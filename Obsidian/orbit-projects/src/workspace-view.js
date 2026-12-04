@@ -8,6 +8,7 @@ const { statusLine, runBusy } = require("../../orbit-core/ui/loading");
 const { frameScheduler } = require("../../orbit-core/runtime/frame");
 const { leafVisible, whenVisible, pollWhileVisible } = require("../../orbit-core/runtime/visibility");
 const { parsePublished, prepare, textHash, PROPERTY } = require("./publish");
+const publications = () => require("./publications");
 const { isGitHubCom } = require("./github");
 const { sourceLabelOf } = require("./settings");
 const { VIEW_TYPE, VIEW_ICON, VIEW_PREFS_STORAGE_PREFIX, VIEW_PREFS_VERSION, viewPrefsKey, storedViewProject } = require("./view-type");
@@ -571,7 +572,8 @@ class ProjectsView extends ItemView {
     const project = this.current();
     if (!project) return;
     const inProject = path => typeof path === "string" && path.endsWith(".md") && this.plugin.projectOf(path)?.id === project.id;
-    if (!inProject(file?.path) && !inProject(oldPath)) return;
+    const record = path => typeof path === "string" && path.endsWith(".json") && publications().isPublicationPath(path);
+    if (!inProject(file?.path) && !inProject(oldPath) && !record(file?.path) && !record(oldPath)) return;
     const win = this.contentEl.ownerDocument.defaultView;
     win.clearTimeout(this.publishedTimer);
     this.publishedTimer = win.setTimeout(() => {
@@ -762,8 +764,11 @@ class ProjectsView extends ItemView {
     const open = new Set((this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items || []).map(pull => pull.number));
     const repoLow = project.repo.toLowerCase();
     const rows = [], seenPaths = new Set();
+    let records = new Map();
+    try { records = await publications().latestPublications(this.plugin); } catch { records = new Map(); }
     for (const file of files) {
-      const rawProp = this.plugin.frontmatterOf(file)?.[PROPERTY];
+      const record = records.get(file.path) || null;
+      const rawProp = record ? `record:${record.id}` : this.plugin.frontmatterOf(file)?.[PROPERTY];
       if (!rawProp || typeof rawProp !== "string") continue;
       const stat = file.stat;
       const hasStat = Boolean(stat && Number.isFinite(stat.mtime) && Number.isFinite(stat.size));
@@ -774,7 +779,7 @@ class ProjectsView extends ItemView {
         rows.push({ file, info: prev.info, changed: prev.changed, open: prev.repoLow === repoLow && open.has(prev.info.pr) });
         continue;
       }
-      const info = prev && prev.rawProp === rawProp ? prev.info : parsePublished(rawProp);
+      const info = prev && prev.rawProp === rawProp ? prev.info : record ? publications().publicationInfo(record) : parsePublished(rawProp);
       if (!info) {
         if (hasStat) this.publishedMemo.set(file.path, { hasStat: true, mtime: stat.mtime, size: stat.size, raw: null, rawProp, info: null, repoLow: "", publishedHash: "", changed: false });
         continue;

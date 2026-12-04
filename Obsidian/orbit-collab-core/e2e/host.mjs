@@ -3,9 +3,13 @@ import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
+import { Aborted, assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
+export const VISIBLE = process.env.ORBIT_E2E_VISIBLE === '1';
+export const VEIL_WAIT_MS = 4000;
+export const VEIL_POLL_MS = 40;
+const HIDDEN = VISIBLE ? [] : ['-j'];
 const BINARY = process.platform === 'darwin' ? path.join(OBSIDIAN_APP, 'Contents/MacOS/Obsidian') : (process.env.ORBIT_E2E_OBSIDIAN_BIN || 'obsidian');
 export const PROCESS_POLL_MS = 250;
 export const LAUNCH_WAIT_MS = 30000;
@@ -17,6 +21,8 @@ export const SIGNAL_WAIT_MS = 5000;
 export const PORT_CLOSE_WAIT_MS = 5000;
 export const RELOAD_WAIT_MS = 60000;
 export const RECORDER_BANNER_WAIT_MS = 5000;
+export const PLUGIN_LOAD_WAIT_MS = 60000;
+export const PLUGIN_LOAD_POLL_MS = 100;
 export const ESCAPE_PRESSES = 3;
 export const PS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 export const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
@@ -25,6 +31,38 @@ const PROCESS_ROW = /^(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/;
 const OVERLAYS = '.modal-container, .menu, .suggestion-container, .orbit-ui-popover, .orbit-ui-overlay';
 const KIT_OVERLAYS_KEY = 'orbit.overlays.v1';
 const runAsync = promisify(execFile);
+
+const VEIL_MAIN = `(() => {
+  if (globalThis.__orbitE2eVeil) return true;
+  const { app, BrowserWindow } = process.mainModule.require('electron');
+  const hide = () => { try { if (!app.isHidden()) app.hide(); } catch {} };
+  const veil = win => { try { win.setOpacity(0); win.setIgnoreMouseEvents(true); win.on('show', hide); } catch {} };
+  BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;
+  BrowserWindow.prototype.focus = function () {};
+  app.focus = () => {};
+  app.show = () => {};
+  for (const win of BrowserWindow.getAllWindows()) veil(win);
+  app.on('browser-window-created', (event, win) => veil(win));
+  hide();
+  globalThis.__orbitE2eVeil = true;
+  return true;
+})()`;
+const TRASH_MAIN = `(() => {
+  if (globalThis.__orbitE2eTrash) return true;
+  const { app, shell } = process.mainModule.require('electron');
+  const fs = process.mainModule.require('fs'), path = process.mainModule.require('path');
+  shell.trashItem = async target => {
+    const folder = path.join(app.getPath('userData'), 'e2e-system-trash');
+    fs.mkdirSync(folder, { recursive: true });
+    const kept = path.join(folder, Date.now() + '-' + path.basename(String(target)));
+    try { fs.renameSync(target, kept); }
+    catch { fs.cpSync(target, kept, { recursive: true }); fs.rmSync(target, { recursive: true, force: true }); }
+  };
+  globalThis.__orbitE2eTrash = true;
+  return true;
+})()`;
+const inMainProcess = script => `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(script)}) === true; } catch { return false; } })()`;
+const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN)];
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -42,6 +80,12 @@ const STUB = `(() => {
   try { const clip = require('electron').clipboard; clip.writeText = text => keep(text); clip.readText = () => window.__e2eClipboard.at(-1) || ''; clip.write = data => keep(data?.text || ''); } catch {}
   window.__e2eRecorder = { at: performance.now(), plugins: Object.keys(window.app?.plugins?.plugins || {}).length };
 })();`;
+
+const pluginLoadsSettled = ids => {
+  const plugins = window.app.plugins;
+  return !plugins.loadingPluginId && ids.every(id => !plugins.enabledPlugins.has(id) || !plugins.manifests[id] || Boolean(plugins.plugins[id]?._loaded));
+};
+const noPluginLoading = () => !window.app.plugins.loadingPluginId;
 
 export class Cdp {
   static async connect(url, { timeoutMs = CDP_CONNECT_TIMEOUT_MS } = {}) {
@@ -184,13 +228,13 @@ export class Host {
     if (await portOpen(port)) throw new Error(`Port ${port} is already in use; refusing to start ${this.name}.`);
     if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
-    const args = [`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
+    const args = ['-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES', `--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
     live.add(this);
     this.pid = 0;
     this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
     if (process.platform === 'darwin') {
-      execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
+      execFileSync('open', ['-n', '-g', ...HIDDEN, '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
     } else {
       const out = await openFile(log, 'a');
       const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
@@ -203,7 +247,24 @@ export class Host {
     if (!this.pid) throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log}).`);
     const version = await this.devtoolsVersion();
     if (earlyAttach) this.early = await this.attachEarly(version.webSocketDebuggerUrl);
-    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}`);
+    const prepared = await this.prepareFirstWindow();
+    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}${VISIBLE ? ' (windows visible)' : ''}${prepared ? '' : ' (its first window could not be prepared)'}`);
+  }
+  async prepareFirstWindow() {
+    for (const end = Date.now() + VEIL_WAIT_MS; Date.now() < end;) {
+      const target = (await this.targets().catch(() => [])).find(item => item.type === 'page');
+      const cdp = target ? await Cdp.connect(target.webSocketDebuggerUrl).catch(() => null) : null;
+      if (cdp) {
+        try {
+          let ready = true;
+          for (const expression of PREPARE) ready = (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, VEIL_WAIT_MS)).result?.value === true && ready;
+          if (ready) return true;
+        } catch {}
+        finally { cdp.close(); }
+      }
+      await sleep(VEIL_POLL_MS);
+    }
+    return false;
   }
   async devtoolsVersion() {
     const { port } = this.device;
@@ -323,20 +384,45 @@ export class Host {
     }
     throw new Error(`${this.name}: timed out waiting for ${label} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
   }
-  async enablePlugins(ids) {
-    return this.eval(async ids => {
+  async enablePlugins(ids, { timeout = PLUGIN_LOAD_WAIT_MS } = {}) {
+    const trusted = await this.eval(async () => {
       const plugins = window.app.plugins;
       const trust = [...document.querySelectorAll('.modal-container button')].find(b => /Trust author/i.test(b.textContent));
-      if (trust) { trust.click(); await new Promise(r => setTimeout(r, 1000)); }
-      if (!plugins.isEnabled()) await plugins.setEnable(true);
-      await plugins.loadManifests();
-      const errors = {};
-      for (const id of ids) if (!plugins.enabledPlugins.has(id) || !plugins.plugins[id]) { try { await plugins.enablePlugin(id); } catch (error) { errors[id] = String(error?.message || error); } }
+      if (trust) trust.click();
+      else if (!plugins.isEnabled()) await plugins.setEnable(true);
+      return Boolean(trust);
+    });
+    const settled = await this.waitForPluginLoads(ids, timeout);
+    const state = await this.eval(async (ids, settled) => {
+      const plugins = window.app.plugins, errors = {};
+      const absent = ids.filter(id => !plugins.enabledPlugins.has(id) && !plugins.plugins[id]);
+      if (settled && absent.some(id => !plugins.manifests[id])) await plugins.loadManifests();
+      for (const id of absent) { try { await plugins.enablePlugin(id); } catch (error) { errors[id] = String(error?.message || error); } }
       await new Promise(r => setTimeout(r, 500));
       try { window.app.setting?.close?.(); } catch {}
       return { enabled: ids.filter(id => Boolean(plugins.plugins[id]?._loaded ?? plugins.plugins[id])), missing: ids.filter(id => !plugins.plugins[id]), errors,
-        versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])) };
-    }, ids);
+        versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])), loading: plugins.loadingPluginId || null };
+    }, ids, settled);
+    return { ...state, trusted, settled };
+  }
+  async waitForPlugins(test, args, timeout) {
+    try { await this.waitFor(test, args, { timeout, interval: PLUGIN_LOAD_POLL_MS, label: 'the plugins Obsidian is loading' }); return true; }
+    catch (error) { if (error instanceof Aborted) throw error; return false; }
+  }
+  async waitForPluginLoads(ids, timeout = PLUGIN_LOAD_WAIT_MS) { return this.waitForPlugins(pluginLoadsSettled, [ids], timeout); }
+  async restorePlugins(ids, timeout = PLUGIN_LOAD_WAIT_MS) {
+    const absent = await this.eval(ids => ids.filter(id => !window.app.plugins.plugins[id]), ids);
+    if (!absent.length) return [];
+    await this.waitForPlugins(noPluginLoading, [], timeout);
+    return this.eval(async ids => {
+      const plugins = window.app.plugins, done = [];
+      for (const id of ids) {
+        if (plugins.plugins[id]) continue;
+        if (plugins.loadingPluginId === id) { done.push(`${id} is still loading`); continue; }
+        try { await plugins.enablePlugin(id); done.push(`enabled ${id}`); } catch (error) { done.push(`could not enable ${id}: ${error?.message || error}`); }
+      }
+      return done;
+    }, absent);
   }
   async captureBaseline() {
     return this.eval(() => {
@@ -370,8 +456,8 @@ export class Host {
       changed.push(open ? 'a dialog, menu or popover stays open' : `closed what Escape left open (${forced.kit} kit overlays, ${forced.modals} dialogs)`);
     }
     if (!baseline) return changed;
-    changed.push(...await this.eval(async baseline => {
-      const done = [], workspace = window.app.workspace, plugins = window.app.plugins;
+    changed.push(...await this.eval(baseline => {
+      const done = [], workspace = window.app.workspace;
       if (document.body.classList.contains('theme-dark') !== baseline.dark) {
         document.body.classList.toggle('theme-dark', baseline.dark); document.body.classList.toggle('theme-light', !baseline.dark);
         done.push(`theme ${baseline.dark ? 'dark' : 'light'}`);
@@ -383,12 +469,9 @@ export class Host {
         const size = Number(split.size) || (split.collapsed ? 0 : Math.round(split.containerEl?.getBoundingClientRect?.().width || 0));
         if (wanted.size && typeof split.setSize === 'function' && Math.abs(size - wanted.size) > 1) { split.setSize(wanted.size); done.push(`${name} sidebar width ${wanted.size}`); }
       }
-      for (const id of baseline.plugins) {
-        if (plugins.plugins[id]) continue;
-        try { await plugins.enablePlugin(id); done.push(`enabled ${id}`); } catch (error) { done.push(`could not enable ${id}: ${error?.message || error}`); }
-      }
       return done;
     }, baseline));
+    changed.push(...await this.restorePlugins(baseline.plugins));
     return changed;
   }
   async type(text) { await this.cdp.send('Input.insertText', { text }); }

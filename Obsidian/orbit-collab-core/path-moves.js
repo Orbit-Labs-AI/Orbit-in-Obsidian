@@ -5,6 +5,8 @@ const { hiddenPath } = require("./markdown");
 const MAX_STEPS = 64;
 const SESSION_SLOTS = 1e6;
 const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
+const spellings = path => [...new Set([path, path.normalize("NFC"), path.normalize("NFD")])];
 const TEMPORARY = /\.tmp$/i;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MOVES_INDEX_PLUGIN = "orbit-identity";
@@ -190,22 +192,31 @@ class PathMoves {
     this.unsavedCommits = 0;
     return Promise.resolve(this.indexSnapshot()?.clear?.());
   }
-  exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
+  fileAt(path) {
+    if (typeof path !== "string" || !path) return null;
+    for (const spelled of spellings(path)) {
+      const file = this.app?.vault?.getAbstractFileByPath?.(spelled);
+      if (file) return file;
+    }
+    return null;
+  }
+  exists(path) { return Boolean(this.fileAt(path)); }
+  spelled(path) { const file = this.fileAt(path); return typeof file?.path === "string" ? file.path : path; }
   departures(path, { after = null, since = null } = {}) {
     return this.candidates("from", path)
       .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
-      .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
+      .map(move => ({ ...move, target: nfc(move.from) === nfc(path) ? move.to : `${move.to}${nfc(path).slice(nfc(move.from).length)}` }));
   }
   resolve(path, { since = null } = {}) {
     if (typeof path !== "string" || !path) return null;
-    if (this.exists(path)) return path;
-    const seen = new Set([path]);
+    if (this.exists(path)) return this.spelled(path);
+    const seen = new Set([nfc(path)]);
     const follow = (current, after, depth) => {
       if (depth >= MAX_STEPS) return null;
       for (const move of this.departures(current, depth ? { after } : { since })) {
-        if (seen.has(move.target)) continue;
-        if (this.exists(move.target)) return move.target;
-        seen.add(move.target);
+        if (seen.has(nfc(move.target))) continue;
+        if (this.exists(move.target)) return this.spelled(move.target);
+        seen.add(nfc(move.target));
         const found = follow(move.target, move.seq, depth + 1);
         if (found) return found;
       }
@@ -221,7 +232,7 @@ class PathMoves {
       const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
       if (!move) break;
       before = move.seq;
-      const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
+      const from = nfc(move.to) === nfc(current) ? move.from : `${move.from}${nfc(current).slice(nfc(move.to).length)}`;
       chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
       current = from;
     }
@@ -237,10 +248,10 @@ class PathMoves {
       const move = moves[index.length];
       index.position.set(move, index.length);
       if (move.folder) { index.folders.push(move); continue; }
-      for (const key of ["from", "to"]) { const list = index[key].get(move[key]); if (list) list.push(move); else index[key].set(move[key], [move]); }
+      for (const key of ["from", "to"]) { const name = nfc(move[key]), list = index[key].get(name); if (list) list.push(move); else index[key].set(name, [move]); }
     }
-    const { position } = index, exact = (index[side].get(path) || []).filter(move => move[side] === path);
-    const folders = index.folders.filter(move => move[side] === path || within(path, move[side]));
+    const wanted = nfc(path), { position } = index, exact = index[side].get(wanted) || [];
+    const folders = index.folders.filter(move => nfc(move[side]) === wanted || within(wanted, nfc(move[side])));
     return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
   }
   list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }

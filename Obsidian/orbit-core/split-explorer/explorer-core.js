@@ -14,15 +14,12 @@ const {
 } = require('obsidian');
 const {
   AGENT,
-  AGENT_FOLD_KEY,
-  AGENT_HEIGHT_KEY,
   AGENT_VIEW,
   BIT,
   BULK_CONCURRENCY,
   CORE_MENU_SOURCES,
   CORE_VIEW,
   DEVICE_KEY,
-  FOLDED_ROW_HEIGHT,
   GIT_ATTRIBUTES,
   GIT_PLUGIN,
   HISTORY_DIR,
@@ -250,7 +247,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.sequence = 0;
     this.historyTime = 0;
     this.markedPaneGroups = new Set();
-    this.foldedPaneGroups = new Set();
+    this.sectionLayout = null;
     this.sortVersion = 0;
     this._hiddenExtList = null;
     this._hiddenExtSet = null;
@@ -298,7 +295,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.scopes = this.loadScopes();
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';
     this.reveals = this.loadReveals();
-    this.agentFolded = this.loadAgentFolded();
     this.unified = this.app.loadLocalStorage(UNIFIED_KEY) === '1';
     this.splitActive = false;
     this.patched = false;
@@ -392,9 +388,21 @@ class SplitExplorerCorePlugin extends Plugin {
     if (this.app.loadLocalStorage(LEGACY_RECORDS_KEY) != null) this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);
   }
 
-  loadAgentFolded() {
-    const folded = this.app.loadLocalStorage(AGENT_FOLD_KEY);
-    return folded === '1' || (folded == null && this.app.loadLocalStorage(AGENT_HEIGHT_KEY) == null);
+  get sections() {
+    if (!this.sectionLayout) {
+      const { SectionLayout } = require('./sections');
+      this.sectionLayout = new SectionLayout(this, { strings: getT });
+    }
+    return this.sectionLayout;
+  }
+
+  get agentFolded() {
+    return this.sections.isFolded(AGENT);
+  }
+
+  set agentFolded(folded) {
+    if (folded) this.sections.folded.add(AGENT);
+    else this.sections.folded.delete(AGENT);
   }
 
   addLocalizedCommand({ name, ...command }) {
@@ -458,6 +466,17 @@ class SplitExplorerCorePlugin extends Plugin {
         return true;
       },
     });
+    for (const key of ['upper', 'middle', AGENT]) {
+      this.addLocalizedCommand({
+        id: `toggle-section-${key}`,
+        name: () => getT().sectionCommand[key],
+        checkCallback: (checking) => {
+          if (!this.canFoldSection(key)) return false;
+          if (!checking) this.setSectionFolded(key, !this.sections.isFolded(key));
+          return true;
+        },
+      });
+    }
     this.addLocalizedCommand({ id: 'undo-last-change', name: () => getT().undoLast, callback: () => this.undoLast() });
     this.addLocalizedCommand({ id: 'show-history', name: () => getT().showHistory, callback: () => new HistoryModal(this.app, this).open() });
     this.addLocalizedCommand({ id: 'save-split', name: () => getT().saveSplit, callback: () => this.promptSnapshot() });
@@ -504,12 +523,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.releaseViews();
     for (const el of this.markedPaneGroups) el.removeClass?.('split-explorer-pane-group');
     this.markedPaneGroups.clear();
-    for (const el of this.foldedPaneGroups) {
-      el.removeClass?.('split-explorer-pane-folded');
-      el.style?.removeProperty?.('--split-explorer-folded-height');
-      if (el.dataset) delete el.dataset.foldMeasured;
-    }
-    this.foldedPaneGroups.clear();
+    this.sectionLayout?.dispose();
     this.forgetHidden();
   }
 
@@ -526,7 +540,10 @@ class SplitExplorerCorePlugin extends Plugin {
     });
     this.startPhase('reveal', () => this.register(patchCoreRevealCommand(this)));
     this.startPhase('creation', () => watchFileManagerCreation(this));
-    this.startPhase('split', () => this.updateSplit(true));
+    this.startPhase('split', () => {
+      this.sections.load();
+      this.updateSplit(true);
+    });
     this.startPhase('folders', () => this.suite?.expandOwnFolders?.());
     if (this.vaultConflict) new Notice(getT().conflictNotice, 10e3);
     this.scheduleIdleWork();
@@ -1020,7 +1037,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.applyUnified();
     if (changed) this.refresh();
     else for (const view of views) this.decorate(view);
-    this.applyAgentFold();
+    this.applySections();
     if (panesChanged && this.isPanes()) this.publishChange();
   }
 
@@ -1056,7 +1073,7 @@ class SplitExplorerCorePlugin extends Plugin {
     return [
       this.isPanes() ? 'panes' : 'lists',
       this.splitOff ? 1 : 0,
-      this.agentFolded ? 1 : 0,
+      this.sections.foldedKeys().join(','),
       active ? 1 : 0,
       unified ? 1 : 0,
       `${idOf(top)}.${top?.children?.length ?? 0}`,
@@ -2012,17 +2029,32 @@ class SplitExplorerCorePlugin extends Plugin {
       this.rows.set(view, row);
     }
     const folders = this.paneFolders(pane);
-    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), t.section[AGENT], t.actionNew, t.switcherPrev, t.switcherNext]);
+    const foldable = this.isPanes();
+    const key = JSON.stringify([pane, foldable, folders.map(({ folder, icon }) => [folder.path, icon]), t.sectionName[pane], t.actionNew, t.switcherPrev, t.switcherNext]);
     if (row.dataset.key !== key) {
       this.unwatchRowResize(view);
       row.dataset.key = key;
       row.empty();
+      let markEl = null;
       const wrap = row.createDiv({ cls: 'split-explorer-switcher-wrap' });
       const showNav = pane !== AGENT && folders.length > 0;
+      if (foldable) {
+        markEl = wrap.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0', 'data-action': 'fold-section', 'data-section': pane } });
+        setIcon(markEl, ICONS[pane === AGENT ? AGENT : HUMAN]);
+        const toggle = () => this.setSectionFolded(pane, !this.sections.isFolded(pane));
+        markEl.addEventListener('click', toggle);
+        markEl.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          toggle();
+        });
+        (this.markScopes ||= new Map()).set(view, require('./sections').markKeyScope(this.app, markEl));
+        require('./sections').followLayers(markEl.ownerDocument, [markEl]);
+        this.sections.watchLayers();
+      }
       let left = null;
       let prevBtn = null;
       let nextBtn = null;
-      let markEl = null;
       const switches = [];
       const modeButtons = [];
       const stepSwitcher = (delta) => {
@@ -2059,16 +2091,6 @@ class SplitExplorerCorePlugin extends Plugin {
         left.scrollLeft = Math.max(0, Math.min(max, (Number(left.scrollLeft) || 0) + event.deltaY));
         this.syncSwitcherOverflow(view);
       }, { passive: false });
-      if (pane === AGENT) {
-        markEl = left.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0' } });
-        setIcon(markEl, ICONS[AGENT]);
-        markEl.addEventListener('click', () => this.setAgentFolded(!this.agentFolded));
-        markEl.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          this.setAgentFolded(!this.agentFolded);
-        });
-      }
       for (const { folder, icon } of folders) {
         const path = folder.path;
         const el = left.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': folder.name } });
@@ -2150,13 +2172,13 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const mark = refs ? refs.mark : row.querySelector('.split-explorer-pane-mark');
     if (mark) {
-      const folded = Boolean(this.agentFolded);
+      const folded = this.sections.isFolded(pane);
       if (mark._orbitFolded !== folded) {
         mark._orbitFolded = folded;
         mark.toggleClass('is-active', folded);
-        mark.setAttribute('aria-pressed', String(folded));
+        mark.setAttribute('aria-expanded', String(!folded));
       }
-      const tip = t.agentFold[folded ? 'unfold' : 'fold'];
+      const tip = t.sectionFold[folded ? 'unfold' : 'fold'](t.sectionName[pane]);
       if (mark.dataset.tip !== tip) {
         mark.dataset.tip = tip;
         mark.setAttribute('aria-label', tip);
@@ -2219,6 +2241,8 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   unwatchRowResize(view) {
+    this.markScopes?.get(view)?.();
+    this.markScopes?.delete(view);
     const observer = this.rowObservers?.get(view);
     if (observer) {
       observer.disconnect();
@@ -2313,40 +2337,22 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   setAgentFolded(folded) {
-    this.agentFolded = Boolean(folded);
-    this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : '0');
-    for (const leaf of this.agentLeaves()) if (leaf.view && this.rows.has(leaf.view)) this.paintRow(leaf.view);
-    this.applyAgentFold();
+    return this.setSectionFolded(AGENT, folded);
   }
 
-  applyAgentFold() {
-    this.foldedPaneGroups = this.foldedPaneGroups ?? new Set();
-    const fold = this.agentFolded && this.isPanes() && this.splitActive;
-    const stillFolded = new Set();
-    for (const leaf of this.agentLeaves()) {
-      const group = leaf.parent, el = group?.containerEl;
-      if (!el?.toggleClass) continue;
-      const folded = fold && (group.children?.length ?? 1) === 1;
-      if (folded && el.dataset.foldMeasured !== '1') {
-        const row = leaf.view ? this.rows.get(leaf.view) : null;
-        const measured = Math.ceil(row?.getBoundingClientRect?.().height || 0);
-        const height = measured >= 20 ? measured + 2 : FOLDED_ROW_HEIGHT;
-        el.style.setProperty('--split-explorer-folded-height', `${height}px`);
-        el.dataset.foldMeasured = measured >= 20 ? '1' : '';
-      }
-      if (folded) {
-        stillFolded.add(el);
-        this.foldedPaneGroups.add(el);
-        el.toggleClass('split-explorer-pane-folded', true);
-      }
-    }
-    for (const el of this.foldedPaneGroups) {
-      if (stillFolded.has(el)) continue;
-      el.removeClass?.('split-explorer-pane-folded');
-      el.style?.removeProperty?.('--split-explorer-folded-height');
-      if (el.dataset) delete el.dataset.foldMeasured;
-      this.foldedPaneGroups.delete(el);
-    }
+  setSectionFolded(key, folded) {
+    const changed = this.sections.setFolded(key, folded);
+    for (const view of this.explorerViews()) if (this.rows.has(view)) this.paintRow(view);
+    return changed;
+  }
+
+  canFoldSection(key) {
+    if (!['upper', 'middle', AGENT].includes(key) || !this.isPanes() || !this.splitActive || this.isUnified()) return false;
+    return Boolean(this.paneView(key));
+  }
+
+  applySections() {
+    this.sections.apply();
   }
 
   removeRow(view) {
@@ -4057,10 +4063,19 @@ class SplitExplorerCorePlugin extends Plugin {
       () => ({ items: items.length, target, archive })));
   }
 
+  async askLifecycle(files) {
+    try {
+      const service = this.app.plugins?.plugins?.['orbit-identity']?.referencesService?.();
+      if (typeof service?.intercept !== 'function') return 'native';
+      return (await service.intercept('archive', files)) || 'native';
+    } catch { return 'native'; }
+  }
+
   async runDrop(items, target, { section, archive, notify }) {
     const t = getT();
     const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     if (files.length === 0) return null;
+    if (archive && (await this.askLifecycle(files)) !== 'native') return null;
     await Promise.all(this.writes.values());
     const plan = planDrop(files.map(describe), target, {
       archive: archive ? this.archivePath() : null,

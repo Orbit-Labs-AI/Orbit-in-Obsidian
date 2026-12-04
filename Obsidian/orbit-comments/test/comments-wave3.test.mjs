@@ -14,8 +14,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const commentsRoot = path.resolve(__dirname, "..");
 const obsidianRoot = path.resolve(commentsRoot, "..");
 const srcDir = path.join(commentsRoot, "src");
+const coreDir = path.resolve(srcDir, "../../orbit-core/comments");
 
-const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection");
+const { SelectionToolbar } = require("../../orbit-core/comments/comment-selection");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { documentFixture, Component, host, cm, workspaceFixture } = require("../../orbit-collab-core/test/comment-dom.cjs");
 
@@ -69,7 +70,7 @@ test("V2-ARCH-06: editor-extension excludes embedded OrbitLiveEditor views via g
     f.body.appendChild(embeddedDom);
 
     const { createCommentsExtension } = loadLocal(
-      path.join(srcDir, "editor-extension.js"),
+      path.join(coreDir, "editor-extension.js"),
       host,
       { overrides: cmWithFacet },
     );
@@ -153,7 +154,7 @@ test("V2-ARCH-06: editor-extension excludes embedded OrbitLiveEditor views via g
   try {
     const f = documentFixture();
     const { createCommentsExtension } = loadLocal(
-      path.join(srcDir, "editor-extension.js"),
+      path.join(coreDir, "editor-extension.js"),
       host,
       { overrides: cm },
     );
@@ -313,11 +314,12 @@ test("Note changes read Git through one pooled reader, at most two at a time, on
 });
 
 test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and covers every key in its compiled bundle", async () => {
-  const srcFiles = fs.readdirSync(srcDir).filter(file => file.endsWith(".js")).sort();
+  const fromSrc = ["margin", "editor-extension", "reading-selection", "structure-mode", "sidebar", "popover", "drafts", "send", "block-labels"].map(name => path.join(coreDir, `${name}.js`));
+  const srcFiles = [...fs.readdirSync(srcDir).filter(file => file.endsWith(".js")).map(file => path.join(srcDir, file)), ...fromSrc].sort();
   assert.ok(srcFiles.length >= 5);
 
   for (const file of srcFiles) {
-    const text = fs.readFileSync(path.join(srcDir, file), "utf8");
+    const text = fs.readFileSync(file, "utf8");
     assert.equal(text.includes("orbit-collab-core/i18n"), false, `${file} must not import legacy orbit-collab-core/i18n`);
   }
 
@@ -350,6 +352,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   };
   instance.addCommand = () => {};
   instance.registerEditorExtension = () => {};
+  instance.registerView = () => {};
   instance.registerMarkdownPostProcessor = () => {};
   instance.addSettingTab = () => {};
   await instance.onload();
@@ -372,7 +375,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   });
 
   for (const file of srcFiles) {
-    const text = fs.readFileSync(path.join(srcDir, file), "utf8");
+    const text = fs.readFileSync(file, "utf8");
     for (const forbidden of [
       "orbit-collab-core/i18n",
       "locales/collab/identity",

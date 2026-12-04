@@ -20,6 +20,7 @@ const DECISION_LOCALES = [
   () => require("../../orbit-core/locales/shared/ui-widgets"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/overlay"),
+  () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/decisions"),
   () => require("../../orbit-core/locales/collab/decision-refusals"),
@@ -134,6 +135,7 @@ class OrbitDecisionsPlugin extends Plugin {
       locate: id => this.locate(id),
       vote: (id, choices) => this.vote(id, choices),
       documentBound: id => { try { return this.homes?.bound(id) || null; } catch { return null; } },
+      placements: () => { try { return Object.fromEntries([...(this.homes?.byPath || [])].map(([path, ids]) => [path, [...ids]])); } catch { return {}; } },
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };

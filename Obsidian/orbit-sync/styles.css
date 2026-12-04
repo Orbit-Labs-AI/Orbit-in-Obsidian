@@ -1,5 +1,5 @@
 .orbit-sync-status { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-.status-bar-item.orbit-sync-status { order: 103; }
+.status-bar-item.orbit-sync-status { order: 103; white-space: nowrap; }
 body.orbit-sync-active .status-bar-item.plugin-obsidian-git.plugin-obsidian-git { display: none; }
 .orbit-sync-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }
 .orbit-sync-status-icon { display: inline-flex; }

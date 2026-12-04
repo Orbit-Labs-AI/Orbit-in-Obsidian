@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2286286,
-      "styles": 20925
+      "main": 2625706,
+      "styles": 22174
     },
     "evaluation": {
-      "ratio": 4.23,
+      "ratio": 4.84,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 117
+      "modulesEvaluated": 134
     },
     "bootModules": [
       "orbit-collab-core/access.js",

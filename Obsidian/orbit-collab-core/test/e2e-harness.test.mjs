@@ -17,7 +17,7 @@ import "../e2e/guide/vault.test.mjs";
 import { Aborted, createScope, assertActive, scopedSleep, whileActive } from "../e2e/scope.mjs";
 import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
-  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf,
+  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf, LaunchFailure, pluginFailures, startProblems,
 } from "../e2e/runner.mjs";
 import { Cdp, cpuSecondsOf, createProcessSampler, mainProcessOf, ownsProcess, parseProcessTable, prepareAttachedTarget, recorderProblems } from "../e2e/host.mjs";
 import { createEnv, destroyEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
@@ -187,6 +187,15 @@ describe("e2e runner: choosing, loading and exiting", () => {
     assert.deepEqual(devicesOf([{ devices: ["carol", "bob2"] }, { devices: ["bob1", "maint"] }]), ["maint", "bob1", "bob2", "carol"]);
   });
 
+  it("an upgrade launch gives every scenario an environment of its own on the previous build; a compare launch runs both sides; a plain launch shares one", () => {
+    const upgrades = [{ name: "upgrade", fixture: "teamhub", upgrade: true, devices: ["maint", "bob1"] }, { name: "lifecycle-upgrade", fixture: "teamhub", upgrade: true, devices: ["maint", "bob1"] }];
+    const fromLaunches = launchesOf(upgrades, { from: "v1" });
+    assert.deepEqual(fromLaunches.map(launch => launch.scenarios.map(item => item.name)), [["upgrade"], ["lifecycle-upgrade"]]);
+    assert.ok(fromLaunches.every(launch => launch.side === null && launch.ref === null));
+    assert.deepEqual(launchesOf(upgrades).map(launch => launch.scenarios.map(item => item.name)), [["upgrade", "lifecycle-upgrade"]]);
+    assert.deepEqual(launchesOf([all[4]], { compare: "v1" }).map(launch => [launch.side, launch.ref, launch.scenarios.length]), [["before", "v1", 1], ["after", null, 1]]);
+  });
+
   it("parses the options and refuses wrong ones", () => {
     const parsed = parseArguments(["--compare", "HEAD~3", "--keep", "startup"]);
     assert.equal(parsed.fixture, "teamhub");
@@ -283,6 +292,28 @@ describe("e2e runner: choosing, loading and exiting", () => {
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
+  });
+});
+
+describe("e2e launches", () => {
+  const failure = 'Plugin failure: orbit-notify Error: Attempting to register an existing view type "orbit-notify-inbox"\n    at py.registerView (app://obsidian.md/app.js:505:84819)';
+
+  it("a Plugin failure in a device's console during the start fails the launch with the plugin's id and its message", () => {
+    assert.deepEqual(pluginFailures([failure, "Uncaught TypeError: not a plugin"]), [{ id: "orbit-notify", message: 'Error: Attempting to register an existing view type "orbit-notify-inbox"' }]);
+    assert.deepEqual(startProblems("bob1", { errors: [failure] }), ['bob1: Plugin failure in orbit-notify: Error: Attempting to register an existing view type "orbit-notify-inbox"']);
+  });
+
+  it("Notify that has not cycled after the wait fails the launch, and a clean start has no problem", () => {
+    assert.deepEqual(startProblems("bob1", { notify: "not cycled", waitedMs: 90000 }), ["bob1: Notify not cycled 90 s after the start"]);
+    assert.deepEqual(startProblems("maint", { errors: ["Uncaught TypeError: not a plugin"], notify: "cycled", waitedMs: 90000 }), []);
+    assert.deepEqual(startProblems("maint", { notify: "absent" }), []);
+  });
+
+  it("a launch failure carries every problem", () => {
+    const launch = new LaunchFailure(["bob1: one", "maint: two"]);
+    assert.ok(launch instanceof Error);
+    assert.equal(launch.message, "bob1: one; maint: two");
+    assert.deepEqual(launch.problems, ["bob1: one", "maint: two"]);
   });
 });
 

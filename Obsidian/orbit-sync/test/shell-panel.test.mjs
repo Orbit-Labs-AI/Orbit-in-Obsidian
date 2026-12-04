@@ -213,3 +213,43 @@ test("Before the engine starts, the status says sync is starting on a device tha
   plugin.unloadAll();
   panel.remove();
 });
+
+test("qa-15 and qa-sync: the status bar item shows a short state that does not wrap, and its label gives the reason to screen readers and the tooltip", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const reason = "Two spellings of one path arrived: README.md and ReadMe.md. Remove one, then sync again.";
+  engine.set({ state: "blocked", message: reason, at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Sync stopped");
+  assert.equal(plugin.statusEl.getAttribute("aria-label"), reason);
+  engine.set({ state: "offline", unpushed: 2, at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Offline");
+  assert.match(plugin.statusEl.getAttribute("aria-label"), /Offline/);
+  engine.set({ state: "synced", at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.match(plugin.statusLabel.textContent, /^\d{1,2}:\d{2}/);
+  assert.notEqual(plugin.statusEl.getAttribute("aria-label"), plugin.statusLabel.textContent);
+  plugin.unloadAll();
+});
+
+test("qa-33: a pull stopped by two spellings names both in the status bar's label and tooltip, the status view and sync.status, while the item stays short", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const message = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.";
+  engine.set({ state: "blocked", message, detail: "ReadMe.md ↔ README.md", nameClashes: [{ path: "ReadMe.md", with: "README.md" }], at: Date.UTC(2026, 11, 3, 8, 0) });
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Sync stopped", "one short line in the item");
+  const label = plugin.statusEl.getAttribute("aria-label");
+  assert.match(label, /README\.md ↔ ReadMe\.md/, "the label and tooltip name both spellings");
+  assert.match(label, /A maintainer removes one of the two names with Git; this device then syncs again by itself/);
+  plugin.openPanel();
+  const panel = panelOf();
+  assert.match(panel.textContent, /Two names for one file/);
+  assert.match(panel.textContent, /README\.md ↔ ReadMe\.md/, "the status view lists both names");
+  assert.match(panel.textContent, /A maintainer removes one of the two names with Git; this device then syncs again by itself/);
+  const status = await plugin.request({ operation: "sync.status" });
+  assert.deepEqual(status.nameClashes, [{ path: "ReadMe.md", with: "README.md" }]);
+  plugin.unloadAll();
+  panel.remove();
+});

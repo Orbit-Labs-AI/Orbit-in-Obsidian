@@ -1,0 +1,304 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const path = require("node:path");
+const loader = require("../../orbit-collab-core/test/load.cjs");
+
+const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {} };
+const src = name => path.resolve(__dirname, "../src", name);
+const core = name => path.resolve(__dirname, "../../orbit-collab-core", name);
+const MEMBERS = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }];
+
+function marksStore() {
+  const values = new Map();
+  return { values, memory: false, get: key => values.get(key), stamp: () => 1, touch: () => false, own: new Map(),
+    entries: prefix => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: 1, device: "" }])),
+    set: (key, value) => { if (value === null) values.delete(key); else values.set(key, value); return true; },
+    setMany: object => { for (const [key, value] of Object.entries(object)) { if (value === null) values.delete(key); else values.set(key, value); } return true; } };
+}
+
+function memoryVault() {
+  const files = new Map(), folders = new Set();
+  const parent = file => file.slice(0, file.lastIndexOf("/"));
+  return {
+    files,
+    adapter: {
+      getBasePath: () => "/vault",
+      exists: async target => files.has(target) || folders.has(target) || [...files.keys()].some(file => file.startsWith(`${target}/`)),
+      mkdir: async target => { for (let at = target; at && !folders.has(at); at = parent(at)) folders.add(at); },
+      write: async (target, text) => { files.set(target, { text, mtime: Date.now() }); },
+      read: async target => { if (!files.has(target)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return files.get(target).text; },
+      stat: async target => (files.has(target) ? { mtime: files.get(target).mtime, size: Buffer.byteLength(files.get(target).text) } : null),
+      remove: async target => { files.delete(target); },
+      list: async target => {
+        const inside = [...files.keys()].filter(file => file.startsWith(`${target}/`)).map(file => file.slice(target.length + 1));
+        return { files: inside.filter(rest => !rest.includes("/")).map(rest => `${target}/${rest}`), folders: [...new Set(inside.filter(rest => rest.includes("/")).map(rest => `${target}/${rest.split("/")[0]}`))] };
+      },
+    },
+    getAbstractFileByPath: () => null,
+  };
+}
+
+function device(login, vault) {
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  const { NotificationDelivery, initialState } = sandbox.require(core("notifications.js"));
+  const state = initialState();
+  state.actors[login] = { receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2, recent: [] };
+  const api = { version: 1, getActor: () => login, getMembers: () => MEMBERS, get: () => null, list: () => [] };
+  const plugin = new Notify(), store = marksStore(), banners = [];
+  Object.assign(plugin, { active: true, epoch: 0, markRevision: 0, device: { seen: {}, titles: {} }, saveDevice() {}, changed() { plugin.markRevision++; }, refresh: async () => {},
+    app: { vault, plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} } }, provider: () => api, current: () => true, store: () => store, allowed: () => true,
+    delivery: new NotificationDelivery({ state, save: async () => {}, notify: input => { banners.push(input); return { ok: true }; }, current: () => true }) });
+  return { plugin, api, store, banners, login };
+}
+
+test("a notice to chosen members reaches each of them as a Notices row with a banner, and its sender only on the message board", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault), carol = device("carol", vault);
+  const posted = await bob.plugin.postNotice({ to: ["alice"], title: "Lunch", body: "The release lunch is at noon." });
+  assert.deepEqual([...posted.notice.authors], ["bob"]);
+  assert.ok([...vault.files.keys()].some(file => file.endsWith(`/${posted.notice.id}.json`)), "the record is one file in the store");
+  for (const member of [alice, bob, carol]) await member.plugin.ingestNotices(member.login, member.api, { force: true });
+  const rows = member => member.plugin.activity(member.login).filter(row => row.kind === "message" || row.kind === "agent");
+  assert.deepEqual(rows(alice).map(row => [row.kind, row.reason, row.sender]), [["message", "notice-you", "bob"]]);
+  assert.equal(alice.plugin.delivery.receipt("alice", rows(alice)[0].id).status, "pending", "the next refresh raises its banner");
+  assert.deepEqual(rows(bob), []);
+  assert.deepEqual(rows(carol), []);
+  const board = bob.plugin.noticeBoard("bob");
+  assert.deepEqual(board.items.map(item => [item.mine, item.read]), [[true, true]]);
+  assert.deepEqual(alice.plugin.noticeBoard("alice").items.map(item => [item.mine, item.read, item.everyone]), [[false, false, false]]);
+});
+
+test("an agent's report to its operator is one agent row on every device of the account, its banner at once on the device that sent it", async () => {
+  const vault = memoryVault(), first = device("bob", vault), second = device("bob", vault);
+  const result = await first.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, body: "Finished the migration; please review.", key: "session-7:done" });
+  assert.equal(result.status, "pending");
+  const notice = first.plugin.noticeOf(result.notice) || (await first.plugin.notices({ force: true })).find(item => item.record.id === result.notice);
+  assert.deepEqual([...notice.record.authors], ["agent", "bob"]);
+  assert.deepEqual({ ...notice.record.agent }, { harness: "Claude Code", model: "Opus 5.5" });
+  await first.plugin.ingestNotices("bob", first.api, { force: true });
+  assert.equal(first.plugin.activity("bob").filter(row => row.kind === "agent").length, 1, "the device that sent it records one row, not two");
+  await second.plugin.ingestNotices("bob", second.api, { force: true });
+  const other = second.plugin.activity("bob").filter(row => row.kind === "agent");
+  assert.deepEqual(other.map(row => row.id), [result.id], "every device of the account derives the same row");
+  await assert.rejects(() => first.plugin.request({ operation: "notify.notice", body: "No agent named" }), /agent is required/);
+});
+
+test("a withdrawn notice leaves the recipients' Activity and the message board; only its sender may withdraw it", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 1);
+  await assert.rejects(() => alice.plugin.withdrawNotice(notice.id), /Only the member who sent/);
+  await bob.plugin.withdrawNotice(notice.id);
+  assert.equal(bob.plugin.noticeBoard("bob").items.length, 0, "the sender's own board drops it at once");
+  await alice.plugin.notices({ force: true });
+  assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 0);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+});
+
+test("a notice withdrawn on another device leaves the open Activity and the message board at the next read of the notices, without reopening the view (qa-26)", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  const shown = () => alice.plugin.activity("alice").filter(row => row.kind === "message").length;
+  assert.equal(shown(), 1);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 1);
+  await bob.plugin.withdrawNotice(notice.id);
+  const revision = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.ok(alice.plugin.markRevision > revision, "reading a changed list of notices announces a change, so open views draw again");
+  assert.equal(shown(), 0);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+  const steady = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.equal(alice.plugin.markRevision, steady, "an unchanged list announces nothing");
+});
+
+test("qa-26: the message board and Notify's Notices hold the same notices for a member and count the same unread ones, whatever came before", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  vault.getAbstractFileByPath = target => (target === "Notes/Plan.md" ? { path: target, extension: "md" } : null);
+  const { activitySection } = loader.createSandbox(HOST).require(core("notify-sections.js"));
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  const everyone = await alice.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  const read = await alice.plugin.postNotice({ to: ["bob"], body: "Read on the message board." });
+  const withdrawn = await alice.plugin.postNotice({ to: ["bob"], body: "Withdrawn by its sender." });
+  const expired = await alice.plugin.postNotice({ to: ["bob"], body: "Past its time." });
+  await alice.plugin.postNotice({ to: ["carol"], body: "For another member." });
+  const report = await bob.plugin.postNotice({ to: ["bob"], body: "Finished the plan.", paths: ["Notes/Plan.md"], agent, byAgent: true });
+  const second = await bob.plugin.postNotice({ to: ["bob"], body: "Finished the totals.", paths: ["Notes/Plan.md"], agent, byAgent: true });
+  const reportGone = await bob.plugin.postNotice({ to: ["bob"], body: "A report withdrawn later.", agent, byAgent: true });
+  const reportOld = await bob.plugin.postNotice({ to: ["bob"], body: "A report past its time.", agent, byAgent: true });
+  const own = await bob.plugin.postNotice({ to: ["*"], body: "Bob's own announcement." });
+  const ownAgent = await bob.plugin.postNotice({ to: ["*"], body: "Bob's agent to everyone.", agent, byAgent: true });
+  await bob.plugin.ingestNotices("bob", bob.api, { force: true });
+  bob.plugin.snapshot = async () => ({ actor: "bob", api: bob.api, rows: [] });
+  const itemOf = id => bob.plugin.noticeBoard("bob").items.find(item => item.id === id);
+  assert.deepEqual(await bob.plugin.markReadIds([itemOf(read.notice.id).row], true), { updated: 1 });
+  await alice.plugin.withdrawNotice(withdrawn.notice.id);
+  await bob.plugin.withdrawNotice(reportGone.notice.id);
+  for (const { notice, path: file } of [expired, reportOld]) vault.files.set(file, { text: JSON.stringify({ ...notice, at: new Date(Date.now() - 40 * 86400000).toISOString(), expires: new Date(Date.now() - 10 * 86400000).toISOString() }), mtime: Date.now() + 1000 });
+  await bob.plugin.notices({ force: true });
+  const ids = list => list.map(entry => entry.notice.id).sort();
+  const notices = bob.plugin.activity("bob").filter(row => activitySection(row) === "notices");
+  const board = bob.plugin.noticeBoard("bob").items, inNotices = board.filter(item => item.row);
+  assert.deepEqual(inNotices.map(item => item.id).sort(), ids([everyone, read, report, second]), "withdrawn, expired and other members' notices leave both");
+  assert.deepEqual(notices.map(row => row.id).sort(), inNotices.map(item => item.row).sort(), "Notices lists exactly the message board's notices to the member, an agent's report to its own member included");
+  assert.deepEqual(board.filter(item => !item.row).map(item => item.id).sort(), ids([own, ownAgent]), "the member's own other notices are only under Sent");
+  bob.plugin.publishSections("bob", [], bob.plugin.activityEntries("bob", bob.api, []));
+  assert.equal(inNotices.filter(item => !item.read).length, 3);
+  assert.equal(bob.plugin.sections().activity.notices, 3, "Notify counts each unread notice of that set once: two reports about one page are two notices, as on the message board");
+});
+
+test("qa-26: a release, Orbit's own notice and a report recorded before the message board are on the message board as in Notices and count alike; a report that notify.review writes now has its notice", async () => {
+  const vault = memoryVault(), bob = device("bob", vault);
+  vault.getAbstractFileByPath = target => (target === "Notes/Plan.md" ? { path: target, extension: "md" } : null);
+  const sandbox = loader.createSandbox(HOST), { activitySection } = sandbox.require(core("notify-sections.js")), { rowId } = sandbox.require(core("notifications.js"));
+  const at = Date.now() - 3600000, paths = ["Notes/Plan.md"], summary = "Finished the plan; please review.";
+  const legacy = { id: rowId("bob", "agent", JSON.stringify([paths, [], [], summary])), group: `agent:page:${paths[0]}`, kind: "agent", reason: "agent-finished", sender: "bob", senders: ["bob"],
+    path: paths[0], paths, decisions: [], tasks: [], summary, agent: true, request: true, at, count: 1 };
+  const releasePath = "Agent/collaboration/releases/orbit-collab-v0.1.0.json";
+  bob.plugin.releaseCache = new Map([[releasePath, { stamp: "1:1", text: "", record: { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
+    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "" } }]]);
+  const release = { id: rowId("bob", "release", "orbit-collab", "0.1.0"), group: "release:orbit-collab:0.1.0", kind: "release", reason: "release-published", sender: "alice", senders: ["alice"], path: releasePath, line: 0, at, count: 1 };
+  const orbit = { id: rowId("bob", "feed-unavailable", at), kind: "notice", reason: "feed-unavailable", at };
+  await bob.plugin.delivery.ingest("bob", { rows: [legacy, release] }, bob.api);
+  await bob.plugin.delivery.ingest("bob", { notices: [orbit] }, bob.api);
+  const review = await bob.plugin.request({ operation: "notify.review", summary: "Wrote the totals.", paths });
+  await bob.plugin.notices({ force: true });
+  bob.plugin.snapshot = async () => ({ actor: "bob", api: bob.api, rows: [] });
+  const both = () => {
+    const notices = bob.plugin.activity("bob").filter(row => activitySection(row) === "notices"), listed = bob.plugin.noticeBoard("bob").items.filter(item => item.row);
+    bob.plugin.publishSections("bob", [], bob.plugin.activityEntries("bob", bob.api, []));
+    return { notify: notices.map(row => row.id).sort(), board: listed.map(item => item.row).sort(), kinds: listed.map(item => item.kind).sort(), counted: bob.plugin.sections().activity.notices, unread: listed.filter(item => !item.read).length };
+  };
+  let now = both();
+  assert.deepEqual(now.board, now.notify, "the message board lists every row of Notices, and nothing else");
+  assert.deepEqual(now.kinds, ["notice", "orbit", "release", "report"]);
+  assert.deepEqual([now.counted, now.unread], [4, 4]);
+  assert.equal(bob.plugin.activity("bob").find(row => row.id === review.id)?.group, `agent:notice:${review.notice}`, "notify.review writes a report with a notice behind it, and the report's row names that notice");
+  await bob.plugin.withdrawNotice(review.notice);
+  now = both();
+  assert.ok(!now.notify.includes(review.id) && !now.board.includes(review.id), "a report whose notice is withdrawn leaves both");
+  assert.ok(now.notify.includes(legacy.id) && now.board.includes(legacy.id), "a report that never had a notice stays on both, unread");
+  assert.deepEqual([now.counted, now.unread], [3, 3]);
+  assert.deepEqual(await bob.plugin.markReadIds([legacy.id], true), { updated: 1 });
+  now = both();
+  assert.ok(now.notify.includes(legacy.id) && now.board.includes(legacy.id), "read, it stays listed on both and counts on neither");
+  assert.deepEqual([now.counted, now.unread], [2, 2]);
+});
+
+test("each section publishes, with its number, the keys of what it holds, so Board's Related to me lists the same set: to-dos by object, activity by unread row", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const todo = [
+    { id: "a1", kind: "task", targetId: "t1", category: "assignment", reason: "Waiting for your acceptance" },
+    { id: "a2", kind: "decision", targetId: "d1", category: "vote" },
+    { id: "a3", kind: "page", targetId: "Agent/Plan.md", category: "page-review" },
+    { id: "a4", kind: "page", targetId: "Notes/Plan.md", category: "page-revise" },
+    { id: "r".repeat(64), kind: "provided", category: "review-request", title: "acme/widgets #3", reason: "@maint asks for your review.", sender: "maint" },
+  ];
+  const entry = (row, read = false) => ({ ...row, read, rows: [{ ...row, read }] });
+  const activity = [
+    entry({ id: "m1", kind: "mention", category: "mention-candidate", reason: "mention", reminder: { kind: "task", targetId: "mention-record-1", category: "mention-candidate" } }),
+    entry({ id: "m2", kind: "mention", reason: "mention", path: "Notes/Now.md", origin: "Notes/Then.md", line: 4 }),
+    entry({ id: "m3", kind: "mention", reason: "mention", path: "Notes/Read.md", line: 9 }, true),
+    entry({ id: "c1", kind: "comment", reason: "comment-reply", topicKind: "document", topicId: "root-1", commentId: "c-1" }),
+    entry({ id: "c2", kind: "comment", reason: "comment-mention", category: "comment-mention", reminder: { kind: "task", targetId: "t9", commentId: "c-2", category: "comment-mention" } }),
+  ];
+  alice.plugin.publishSections("alice", todo, activity);
+  const counts = alice.plugin.sections();
+  assert.deepEqual(counts.todo, { tasks: 1, decisions: 1, reviews: 3, system: 0 });
+  assert.deepEqual(counts.activity, { mentions: 2, discussions: 2, progress: 0, edits: 0, notices: 0 });
+  assert.deepEqual({ tasks: counts.keys.tasks, decisions: counts.keys.decisions, reviews: counts.keys.reviews }, { tasks: ["task:t1"], decisions: ["decision:d1"], reviews: ["page:Agent/Plan.md", "page:Notes/Plan.md", `request:${"r".repeat(64)}`] });
+  assert.deepEqual(counts.keys.mentions, ["line:Notes/Now.md:4", "line:Notes/Then.md:4", "task:mention-record-1"], "an unread mention by its record and by the lines of its page, a moved page's old path included; a read one is not counted");
+  assert.deepEqual(counts.keys.discussions, ["topic:document:root-1", "topic:task:t9"]);
+  assert.deepEqual(counts.rows.mentions, { "line:Notes/Now.md:4": ["m2"], "line:Notes/Then.md:4": ["m2"], "task:mention-record-1": ["m1"] }, "the rows behind each key, so Board can mark them read when it handles the item");
+  assert.deepEqual(counts.rows.discussions, { "topic:document:root-1": ["c1"], "topic:task:t9": ["c2"] });
+});
+
+test("each section publishes one entry for every row it counts, with its keys, title and sentence, so Board can draw a card for a row it has no item of its own for", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const todo = [
+    { id: "a1", kind: "task", targetId: "t1", category: "assignment", reason: "Assigned to you", title: "Plan the release", sender: "bob" },
+    { id: "a2", kind: "task", targetId: "t1", category: "document-review", reason: "Document review pending", title: "Plan the release" },
+    { id: "a3", kind: "decision", targetId: "d1", category: "vote", reason: "Waiting for your vote", title: "Which name?" },
+  ];
+  const entry = (row, read = false) => ({ ...row, read, rows: [{ ...row, read }] });
+  const activity = [
+    entry({ id: "m1", kind: "mention", reason: "mention", path: "Notes/Now.md", line: 4, sender: "bob", at: 1764700000000 }),
+    entry({ id: "r2", kind: "mention", reason: "decision-request", category: "decision-request-candidate", at: 1764700001000, reminder: { id: "r2", kind: "task", targetId: "req-1", category: "decision-request-candidate", reason: "Decision requested", title: "Pick a vendor", sender: "carol" } }),
+    entry({ id: "c3", kind: "comment", reason: "comment-mention", category: "comment-mention", at: 1764700002000, reminder: { id: "c3", kind: "document", targetId: "root-3", commentId: "c-3", category: "comment-mention", reason: "Mentioned in a comment", title: "Spec", sender: "carol" } }),
+    entry({ id: "m3", kind: "mention", reason: "mention", path: "Notes/Read.md", line: 9 }, true),
+  ];
+  alice.plugin.publishSections("alice", todo, activity, alice.api);
+  const counts = alice.plugin.sections();
+  for (const [side, section] of [["todo", "tasks"], ["todo", "decisions"], ["activity", "mentions"], ["activity", "discussions"]]) assert.equal(counts.entries[section].length, counts[side][section], section);
+  assert.deepEqual(counts.entries.tasks.map(item => [item.id, item.keys, item.title]), [["a1", ["task:t1"], "Plan the release"], ["a2", ["task:t1"], "Plan the release"]], "two to-dos of one task are two entries");
+  assert.deepEqual(counts.entries.mentions.map(item => [item.id, item.keys]), [["m1", ["line:Notes/Now.md:4"]], ["r2", ["task:req-1"]]], "a page mention by its line, a decision request by its record");
+  assert.deepEqual(counts.entries.discussions.map(item => [item.id, item.keys]), [["c3", ["topic:document:root-3"]]], "a mention in a comment is an entry of Discussions under its thread's key");
+  assert.ok([...counts.entries.mentions, ...counts.entries.discussions].every(item => typeof item.text === "string" && item.text.length > 0), JSON.stringify(counts.entries));
+  assert.equal(counts.entries.mentions[1].sender, "carol");
+  assert.equal(typeof alice.plugin.api?.openItem === "function" || typeof alice.plugin.openTarget === "function", true);
+});
+
+test("the message board lists a Notices row whose notice record has not loaded yet, so its number never counts a row it does not list", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const item = alice.plugin.noticeItemOf({ id: "n".repeat(64), kind: "message", reason: "notice", title: "Lunch at noon", sender: "bob", at: 1764700000000, read: false });
+  assert.ok(item, "a message row becomes an item of its own");
+  assert.deepEqual([item.kind, item.row, item.title, item.read], ["message", "n".repeat(64), "Lunch at noon", false]);
+});
+
+test("a new review round is a new to-do: an archived earlier round, even under the page's earlier path, does not archive it; the same round archived there does", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const { digest } = loader.createSandbox(HOST).require(core("markdown.js"));
+  const api = { moves: { version: 1, history: () => [{ from: "Old/Plan.md", to: "Notes/Plan.md" }] } };
+  const round2 = { id: digest(JSON.stringify(["alice", "page", "Notes/Plan.md", 2])), kind: "page", targetId: "Notes/Plan.md", category: "page-review", round: 2 };
+  alice.store.set(`a:${digest(JSON.stringify(["alice", "page", "Old/Plan.md"]))}`, 1700000000000);
+  assert.equal(alice.plugin.archivedAt(round2, alice.store, { api, actor: "alice" }), undefined, "round 1 archived before the move leaves round 2 waiting");
+  alice.store.set(`a:${digest(JSON.stringify(["alice", "page", "Old/Plan.md", 2]))}`, 1700000001000);
+  assert.equal(alice.plugin.archivedAt(round2, alice.store, { api, actor: "alice" }), 1700000001000, "round 2 archived before the move stays archived");
+});
+
+test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  await bob.plugin.postNotice({ to: ["alice"], body: "Please look at the plan." });
+  await alice.plugin.notices({ force: true });
+  alice.plugin.snapshot = async () => ({ actor: "alice", api: alice.api, rows: [] });
+  const [item] = alice.plugin.noticeBoard("alice").items;
+  assert.equal(item.read, false);
+  assert.deepEqual(await alice.plugin.markReadIds([item.row], true), { updated: 1 });
+  assert.equal(alice.plugin.noticeBoard("alice").items[0].read, true);
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.equal(alice.plugin.activity("alice").find(row => row.id === item.row)?.read, true);
+});
+
+test("Notify declares notices to the lifecycle layer once, as messages that pages, tasks and decisions leave alone", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), registered = [];
+  bob.api.references = { version: 1, register: provider => { registered.push(provider); return () => { registered.splice(registered.indexOf(provider), 1); }; },
+    declarations: () => registered.map(provider => ({ kind: provider.kind, category: provider.category, written: provider.written, follows: provider.follows })) };
+  await bob.plugin.postNotice({ to: ["alice"], body: "See the plan." });
+  bob.plugin.registerNoticeReferences();
+  bob.plugin.registerNoticeReferences();
+  assert.equal(registered.length, 1, "registered once");
+  assert.equal(registered[0].kind, "notice");
+  assert.deepEqual(Object.keys(registered[0].follows).sort(), ["archive", "delete", "rename", "restore"]);
+  await bob.plugin.notices({ force: true });
+  const records = registered[0].list({});
+  assert.equal(records.length, 1, "the provider lists the notices Notify has read");
+  assert.deepEqual([records[0].kind, records[0].owner, records[0].may.archive, records[0].people], ["notice", "bob", false, ["alice"]]);
+});
+
+test("the plugin's notice methods are the module's, loaded on first use so the bundle does not evaluate them at start", () => {
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js")), { NOTICE_METHODS } = sandbox.require(src("notices.js"));
+  for (const name of NOTICE_METHODS) assert.equal(typeof Notify.prototype[name], "function", name);
+});
+
+test("qa-18: the refusals of notices carry the codes that the bridge reference documents", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent, body: "" }), error => error.code === "INVALID_ARGUMENT");
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: notice.id }), error => error.code === "FORBIDDEN");
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: "0b6f3c1e-8f2a-4c3d-9e4f-5a6b7c8d9e0f" }), error => error.code === "NOT_FOUND");
+  await bob.plugin.withdrawNotice(notice.id);
+});

@@ -14,8 +14,13 @@ const {
 } = require("./ui");
 const { warmRecord, linkedDecisions } = require("./decisions-panel");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
+const documentState = () => require("../../orbit-core/collab/document-state");
+const { taskPlace } = require("../../orbit-collab-core/relevance");
 const { NATURAL } = require("./view-options");
 
+const sectionInfo = () => require("../../orbit-collab-core/notify-sections").SECTION_INFO;
+const waitingModule = () => require("./waiting");
+const WAITING_TASK_GROUPS = Object.freeze([["@waiting", "Waiting for me", "inbox"], ["@others", "In progress or waiting for others", "loader"], ["@done", "Done", "circle-check"], ["@archived", "Archived", "archive"]]);
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
 const INLINE_PARENT = "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.";
@@ -192,24 +197,28 @@ const tasksPanel = {
   renderTasks(tasks, snapshot) {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    const groups = this.taskGroups(tasks, snapshot, layout === "table");
-    if (layout === "board") this.renderLanes(groups, snapshot);
+    const groups = this.taskGroups(tasks, snapshot, layout === "table", layout === "list");
+    if (layout === "board") this.renderLanes(groups, snapshot, this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  taskGroups(tasks, snapshot, flat = false) {
+  taskGroups(tasks, snapshot, flat = false, related = true) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
     const idx = taskIndexOf(snapshot.tasks);
     const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record]));
     const layer = this.editLayer;
     const shown = layer ? tasks.map(record => layer.apply(record.id, record)) : tasks;
     pruneEditMirror(this);
-    const entries = flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    const waiting = related && !flat && this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null;
+    const entries = waiting ? waitingModule().notifyEntries(this, "tasks", snapshot) : null;
+    const groupEntries = waiting ? WAITING_TASK_GROUPS : flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
     const buckets = new Map();
-    for (let i = 0; i < entries.length; i++) buckets.set(entries[i][0], []);
+    for (let i = 0; i < groupEntries.length; i++) buckets.set(groupEntries[i][0], []);
     for (let i = 0; i < shown.length; i++) {
       const task = shown[i];
-      if (flat || field === "none") {
+      if (waiting) {
+        buckets.get(waiting.has(`task:${task.id}`) ? "@waiting" : task.values.archived ? "@archived" : ["done", "canceled"].includes(task.values.status) ? "@done" : "@others").push(task);
+      } else if (flat || field === "none") {
         buckets.get("")?.push(task);
       } else if (field === "status") {
         const k = task.values.archived ? "archived" : (task.values.status || "");
@@ -233,7 +242,14 @@ const tasksPanel = {
         buckets.get(task.values[field] || "")?.push(task);
       }
     }
-    return entries.map(([key, label, icon]) => {
+    let extra = [];
+    if (entries) {
+      const joined = waitingModule().joinWaiting(entries, buckets.get("@waiting"), task => [`task:${task.id}`]);
+      buckets.get("@others").push(...buckets.get("@waiting").filter(task => !joined.items.includes(task)));
+      buckets.set("@waiting", joined.items);
+      extra = joined.entries;
+    }
+    return groupEntries.map(([key, label, icon]) => {
       const other = !flat && field === "assignee" && key === OTHER_ASSIGNEES;
       const records = buckets.get(key) || [];
       const ids = new Set(), childCount = new Map(), siblings = new Map();
@@ -255,6 +271,11 @@ const tasksPanel = {
         items.push({ record, depth: Math.min(depth, MAX_DEPTH), children, folded, groupKey: key, siblings: siblings.get(drawnParent(record, ids)) || [],
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null });
         if (folded) hiddenBelow = depth;
+      }
+      if (waiting) {
+        const notes = key === "@waiting" ? extra.map(entry => ({ record: { id: waitingModule().entryKey(entry), values: {}, heads: [] }, entry, depth: 0, children: 0, folded: false, groupKey: key, siblings: [], parent: null })) : [];
+        return { key, name: t(label), icon, other: true, fixed: true, history: key === "@done" || key === "@archived", items: [...items, ...notes], count: records.length + notes.length,
+          note: key === "@waiting" && !records.length && !notes.length ? t("Nothing waits for you here.") : "", tip: key === "@waiting" ? t(sectionInfo().tasks.describe) : "" };
       }
       return { key, name: flat ? "" : this.groupName(key, label), icon, other, items, count: records.length };
     });
@@ -311,7 +332,7 @@ const tasksPanel = {
     const list = this.taskList = this.taskListOf(listKey, columns, layout);
     if (table) this.tableHead(list, columns);
     const ctx = this.renderContext(snapshot, { list, columns, layout });
-    const shown = groups.filter(group => group.items.length);
+    const shown = groups.filter(group => group.items.length || group.note);
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.list.dispose(); entry.el.remove(); list.groups.delete(key); }
     let anchor = list.head ? list.head.nextSibling : list.root.firstChild, budget = TASK_VIEW_FIRST_PAINT_ROWS;
@@ -320,15 +341,21 @@ const tasksPanel = {
       entry.group = group;
       entry.ctx = ctx;
       if (entry.header) {
-        const folded = this.isFolded(`${this.state.groupBy}:${group.key}`, "tasks");
+        const folded = this.isFolded(`${this.state.groupBy}:${group.key}`, "tasks", Boolean(group.history));
         if (entry.folded !== folded) { entry.folded = folded; entry.handle.setOpen(!folded); }
         entry.handle.setCount(group.count);
         const title = entry.header.querySelector(".orbit-ui-group-title");
         if (title && title.textContent !== group.name) title.textContent = group.name;
+        if (group.tip) entry.header.title = group.tip; else entry.header.removeAttribute("title");
       }
       if (entry.el !== anchor) list.root.insertBefore(entry.el, anchor || null);
       anchor = entry.el.nextSibling;
       if (!entry.folded) budget -= this.fillGroup(entry, ctx, Math.max(0, budget));
+      if (group.note || entry.note) {
+        entry.note ||= kit.el(entry.body, "p", "orbit-board-group-note");
+        entry.note.textContent = group.note || "";
+        entry.note.hidden = !group.note;
+      }
     }
     this.emptyGroups(list, groups, ctx);
     if (!shown.length && !list.empty) list.empty = kit.empty(list.root, { icon: "list-checks", text: t("No tasks match these filters. Clear the search or choose All.") });
@@ -358,7 +385,7 @@ const tasksPanel = {
   },
 
   taskGroup(list, group, ctx) {
-    const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
+    const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || (field === "none" && !group.fixed);
     const foldKey = `${field}:${group.key}`, entry = { key: group.key, drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false, ctx };
     if (plainGroup) {
       entry.el = entry.body = kit.el(list.root, "div", "orbit-board-group-rows");
@@ -367,7 +394,7 @@ const tasksPanel = {
       let icon = groupIcon(group.icon, doc);
       if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
       const label = t("Add task to {label}", { label: group.name });
-      entry.folded = this.isFolded(foldKey, "tasks");
+      entry.folded = this.isFolded(foldKey, "tasks", Boolean(group.history));
       entry.handle = kit.group(list.root, { key: group.key, title: group.name, icon, count: group.count, open: !entry.folded,
         actions: group.other || group.key === "archived" || !ctx.writable ? [] : [{ icon: "plus", label, onClick: () => this.openEditor(null, this.groupDefaults(group.key)) }],
         onToggle: open => { entry.folded = !open; this.setFolded(foldKey, !open, "tasks"); if (open) this.fillGroup(entry, entry.ctx); } });
@@ -421,6 +448,7 @@ const tasksPanel = {
   },
 
   rowSignature(item, ctx) {
+    if (item.entry) { item.model = null; return waitingModule().entrySig(item.entry); }
     item.model = this.rowModel(item, ctx);
     return JSON.stringify(item.model);
   },
@@ -481,6 +509,7 @@ const tasksPanel = {
   },
 
   makeTaskRow(body, item, ctx) {
+    if (item.entry) { const node = waitingModule().renderEntryRow(this, body, item.entry); node.orbitItem = item; return node; }
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
     row.dataset.action = "open-task";
@@ -518,6 +547,7 @@ const tasksPanel = {
   },
 
   fillTaskRow(row, item, ctx) {
+    if (item.entry) { waitingModule().fillEntryRow(this, row, item.entry); row.orbitItem = item; return; }
     keepFocus(row, () => this.drawTaskRow(row, item, ctx));
   },
 
@@ -605,11 +635,16 @@ const tasksPanel = {
     if (model.blockers.length) mark("ban", String(model.blockers.length), t("Blocked by {count}: {titles}", { count: model.blockers.length, titles: model.blockers.join(separator) })).classList.add("is-blocked");
     if (model.related) mark("link-2", String(model.related), t("{count} related tasks", { count: model.related }));
     if (model.documents.length) {
-      mark("paperclip", String(model.documents.length), model.documents.join(separator), (event, node) => openMenu(this.plugin, documentLinks(current().record).map(path => {
-        const gone = deletedDocument(this.app || this.plugin.app, path);
-        return { title: "Open linked note", label: noteName(path) + (gone ? ` · ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
-      }), event, node, this)).dataset.action = "open-documents";
+      mark("paperclip", String(model.documents.length), model.documents.join(separator), (event, node) => {
+        const { documentStates, DOCUMENT_STATE_LOOKS } = documentState(), states = documentStates(this.app || this.plugin.app);
+        openMenu(this.plugin, documentLinks(current().record).map(path => {
+          const info = states.stateOf(path), look = DOCUMENT_STATE_LOOKS[info.state], at = info.state === "archived" && info.path ? info.path : path;
+          const gone = info.state === "deleted" || Boolean(deletedDocument(this.app || this.plugin.app, path));
+          return { title: "Open linked note", label: noteName(path) + (look ? ` · ${t(look.text)}` : ""), icon: look ? look.icon : "file-text", disabled: gone, action: () => this.plugin.openNote(at) };
+        }), event, node, this);
+      }).dataset.action = "open-documents";
     }
+    if (record.lifecycle) documentState().documentStateChip(marks, { state: record.lifecycle.state, path: record.source?.path || documentLinks(record)[0] || "" });
     this.threadMark(cell.parentNode, () => current().record, `${ctx.layout}:${item.groupKey}`, marks, model.thread);
   },
 
@@ -862,10 +897,22 @@ const tasksPanel = {
     });
   },
 
-  renderLanes(groups, snapshot) {
+  laneWaitingOf(groups, snapshot, waiting) {
+    const placed = new Map();
+    for (const group of groups) for (const item of group.items) if (item.record && waiting.has(`task:${item.record.id}`)) placed.set(item.record.id, item.record);
+    const entries = waitingModule().notifyEntries(this, "tasks", snapshot);
+    if (!entries) return { marked: new Set(placed.keys()), more: [...waiting].filter(key => !placed.has(key.slice(5))).length };
+    const joined = waitingModule().joinWaiting(entries, [...placed.values()], task => [`task:${task.id}`]);
+    return { marked: new Set(joined.items.map(task => task.id)), more: joined.entries.length };
+  },
+
+  renderLanes(groups, snapshot, waiting = null) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument;
     const ctx = this.renderContext(snapshot, { layout: "board", field, fields: this.opt("fields", "tasks") });
+    this.laneWaiting = waiting ? this.laneWaitingOf(groups, snapshot, waiting) : null;
+    ctx.waiting = this.laneWaiting?.marked || null;
+    this.showWaitingLine?.(this.laneWaiting?.more || 0);
     let board = this.boardLanesByField?.get(field) || (this.boardLanes?.field === field ? this.boardLanes : null);
     if (!board || board.el !== this.board || board.field !== field) {
       if (board && board.field === field) board.dispose?.();
@@ -976,7 +1023,7 @@ const tasksPanel = {
       id: task.id, status: value.status || "", archived: Boolean(value.archived), priority, depth: item.depth, group: item.groupKey,
       closed: ["done", "canceled"].includes(value.status) || Boolean(value.archived),
       draggable: Boolean(ctx.writable && !lock && !inlineTask(task)), lock: lock?.text || "",
-      title: plainTitleOf(task), showStatus: field !== "status",
+      title: plainTitleOf(task), showStatus: field !== "status", waiting: Boolean(ctx.waiting?.has(task.id)),
       priorityMark: fields.includes("priority") && field !== "priority" && priority !== "none" ? priority : "",
       due: fields.includes("due") && value.due ? [value.due, dueText(value.due, ctx.days), isOverdue(value)] : null,
       progress: subtaskProgress(task, ctx.snapshot.tasks, ctx.taskIndex),
@@ -1028,6 +1075,10 @@ const tasksPanel = {
     card.head.replaceChildren();
     card.meta.replaceChildren();
     if (model.showStatus) kit.statusIcon(card.head, model.archived ? "archived" : model.status);
+    if (model.waiting) {
+      const mark = require("./rows").kindIcon(card.head, "inbox", t("Waiting for me"), "accent");
+      mark.classList.add("orbit-board-card-waiting"); mark.title = t("Waiting for me");
+    }
     kit.el(card.head, "span", "orbit-board-card-title", model.title).title = model.title;
     const more = kit.iconButton(card.head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => {
       event.stopPropagation();
@@ -1068,8 +1119,8 @@ const tasksPanel = {
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      (!task.source || task.source.managed) && "separator",
-      (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
+      (!task.source || task.source.managed) && !task.lifecycle && "separator",
+      (!task.source || task.source.managed) && !task.lifecycle && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
         disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
   },
@@ -1098,7 +1149,7 @@ const tasksPanel = {
   },
 
   openCard(task) {
-    return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
+    return taskPlace(task) !== "details" ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
   useManualOrder(message, render = false) {

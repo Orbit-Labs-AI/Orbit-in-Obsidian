@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2117454,
-      "styles": 16533
+      "main": 2246643,
+      "styles": 17234
     },
     "evaluation": {
-      "ratio": 4.11,
+      "ratio": 3.99,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -124,13 +124,13 @@
   "render": {
     "inbox": {
       "open": {
-        "elements": 594,
-        "layoutReads": 10,
+        "elements": 604,
+        "layoutReads": 5,
         "rowsBuilt": 24
       },
       "unchangedEpoch": {
         "elements": 474,
-        "layoutReads": 10,
+        "layoutReads": 9,
         "rowsBuilt": 24
       }
     },

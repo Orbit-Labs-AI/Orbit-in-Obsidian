@@ -2,9 +2,9 @@
 added: 2026-11-22
 ---
 
-# Orbit Collab Platform Notes
+# Orbit in Obsidian Team Platform Notes
 
-Domain: Orbit Collab. Type: Reference.
+Domain: Orbit in Obsidian Team. Type: Reference.
 
 ## 1. Purpose
 

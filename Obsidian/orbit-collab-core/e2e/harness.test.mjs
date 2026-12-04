@@ -7,7 +7,7 @@ import path from 'node:path';
 import { startMockGitHub } from './mock-github.mjs';
 import { buildPlugins } from './env.mjs';
 import { Host } from './host.mjs';
-import { liftAccessRules, waitForPanes } from './lib.mjs';
+import { liftAccessRules, reloadPlugins, waitForPanes } from './lib.mjs';
 
 const TOKEN = 'harness-token';
 const pageHost = () => ({ eval: async (fn, ...args) => fn(...args) });
@@ -17,6 +17,57 @@ afterEach(() => {
   globalThis.window = saved.window;
   globalThis.document = saved.document;
 });
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function fakePluginManager({ installed, enabled = installed, trusted = true, fetchMs = 20 }) {
+  const loads = {}, overlaps = {}, inFlight = {}, failures = [], views = new Set(), gates = {};
+  const manifestOf = id => ({ id, version: '1.0.0', dir: `.obsidian/plugins/${id}` });
+  const plugins = {
+    enabledPlugins: new Set(enabled), manifests: Object.fromEntries(installed.map(id => [id, manifestOf(id)])), plugins: {}, loadingPluginId: null, trusted,
+    isEnabled() { return this.trusted; },
+    async setEnable(on) { this.trusted = on; if (on) for (const id of [...this.enabledPlugins]) await this.enablePlugin(id); },
+    async loadManifests() { const fresh = this.manifests = {}; for (const id of installed) { await pause(1); fresh[id] = manifestOf(id); } },
+    async loadPlugin(id) {
+      if (!this.isEnabled()) return undefined;
+      if (this.plugins[id]) return this.plugins[id];
+      if (!this.manifests[id]) return null;
+      loads[id] = (loads[id] || 0) + 1;
+      inFlight[id] = (inFlight[id] || 0) + 1;
+      if (inFlight[id] > 1) overlaps[id] = (overlaps[id] || 0) + 1;
+      try { await (gates[id] || pause(fetchMs)); } finally { inFlight[id] -= 1; }
+      const plugin = {
+        _loaded: false,
+        async load() { this._loaded = true; if (views.has(id)) throw new Error(`Attempting to register an existing view type "${id}"`); views.add(id); },
+        unload() { this._loaded = false; views.delete(id); },
+      };
+      this.plugins[id] = plugin;
+      await plugin.load();
+      return plugin;
+    },
+    async enablePlugin(id) {
+      if (!this.manifests[id]) return false;
+      try { this.loadingPluginId = id; await this.loadPlugin(id); this.loadingPluginId = null; }
+      catch (error) { this.loadingPluginId = null; failures.push(`Plugin failure: ${id} ${error}`); return false; }
+      return true;
+    },
+    async enablePluginAndSave(id) { if (!(await this.enablePlugin(id))) return false; this.enabledPlugins.add(id); return true; },
+    async disablePlugin(id) { const plugin = this.plugins[id]; if (plugin) { plugin.unload(); delete this.plugins[id]; } },
+  };
+  const hold = (id, ms) => { let release; gates[id] = new Promise(resolve => { release = resolve; }); setTimeout(() => { delete gates[id]; release(); }, ms); };
+  return { plugins, loads, overlaps, failures, hold };
+}
+
+function fakeVault(manager, { trust = false } = {}) {
+  const screen = { trust, settings: false };
+  const button = { textContent: 'Trust author and enable plugins', click() { screen.trust = false; void manager.plugins.setEnable(true).then(() => { screen.settings = true; }); } };
+  globalThis.document = { querySelectorAll: selector => (selector === '.modal-container button' && screen.trust ? [button] : []) };
+  globalThis.window = { app: { plugins: manager.plugins, setting: { close() { screen.settings = false; } } } };
+  const host = Object.create(Host.prototype);
+  host.device = { name: 'bob1' };
+  host.eval = async (fn, ...args) => fn(...args);
+  return { host, screen };
+}
 
 describe('the GitHub stand-in, as the redrawn Orbit Projects reads it', () => {
   const call = async (mock, route, headers = {}) => {
@@ -149,5 +200,65 @@ describe('the device reset between scenarios', () => {
     const changed = await device.host.restoreBaseline(baseline);
     assert.deepEqual(device.sized, [300]);
     assert.ok(changed.includes('left sidebar width 300'), changed.join('; '));
+  });
+
+  it('waits for a plugin that is still loading and enables only the plugins a scenario turned off', async () => {
+    const device = fakeDevice({ width: 300 });
+    device.overlay.open = false;
+    const manager = fakePluginManager({ installed: ['x', 'y', 'z'] });
+    globalThis.window.app.plugins = manager.plugins;
+    for (const id of ['y', 'z']) await manager.plugins.enablePlugin(id);
+    await manager.plugins.disablePlugin('y');
+    manager.hold('x', 300);
+    const loading = manager.plugins.enablePlugin('x');
+    const changed = await device.host.restoreBaseline({ dark: false, left: null, right: null, plugins: ['x', 'y', 'z'], viewport: { width: 1200, height: 800 } });
+    await loading;
+    assert.deepEqual(manager.loads, { x: 1, y: 2, z: 1 });
+    assert.deepEqual(manager.failures, []);
+    assert.ok(changed.includes('enabled y') && !changed.includes('enabled x'), changed.join('; '));
+  });
+});
+
+describe('starting the plugins of a device', () => {
+  it('waits for the plugins that Obsidian loads after the trust dialog, enables only the others, and loads each plugin once', async () => {
+    const manager = fakePluginManager({ installed: ['a', 'b', 'c', 'd', 'e'], enabled: ['a', 'b', 'c', 'd'], trusted: false });
+    const { host, screen } = fakeVault(manager, { trust: true });
+    manager.hold('c', 1200);
+    const result = await host.enablePlugins(['a', 'b', 'c', 'd', 'e']);
+    assert.deepEqual(manager.loads, { a: 1, b: 1, c: 1, d: 1, e: 1 });
+    assert.deepEqual(manager.overlaps, {});
+    assert.deepEqual(manager.failures, []);
+    assert.deepEqual(result.enabled, ['a', 'b', 'c', 'd', 'e']);
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.trusted, true);
+    assert.equal(screen.settings, false);
+  });
+
+  it('lists a plugin that Obsidian has not loaded within the wait as missing, and never loads it a second time', async () => {
+    const manager = fakePluginManager({ installed: ['a', 'slow'] });
+    const { host } = fakeVault(manager);
+    manager.hold('slow', 1500);
+    const startup = (async () => { for (const id of ['a', 'slow']) await manager.plugins.enablePlugin(id); })();
+    const result = await host.enablePlugins(['a', 'slow'], { timeout: 300 });
+    assert.deepEqual(result.missing, ['slow']);
+    assert.equal(result.settled, false);
+    await startup;
+    assert.deepEqual(manager.loads, { a: 1, slow: 1 });
+    assert.deepEqual(manager.failures, []);
+  });
+
+  it('reloading plugins waits for a reload that Orbit Sync has in flight, and never loads a plugin twice at once', async () => {
+    const manager = fakePluginManager({ installed: ['x', 'w'] });
+    const { host } = fakeVault(manager);
+    for (const id of ['x', 'w']) await manager.plugins.enablePlugin(id);
+    await manager.plugins.disablePlugin('x');
+    manager.hold('x', 300);
+    const syncing = manager.plugins.enablePlugin('x');
+    const loaded = await reloadPlugins(host, ['x', 'w']);
+    await syncing;
+    assert.deepEqual(loaded, ['x', 'w']);
+    assert.deepEqual(manager.overlaps, {});
+    assert.deepEqual(manager.failures, []);
+    assert.deepEqual(manager.loads, { x: 3, w: 2 });
   });
 });

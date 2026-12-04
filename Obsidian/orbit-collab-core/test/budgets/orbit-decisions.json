@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1499443,
+      "main": 1595909,
       "styles": 33876
     },
     "evaluation": {
-      "ratio": 2.56,
+      "ratio": 1.59,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 30
+      "modulesEvaluated": 31
     },
     "bootModules": [
       "orbit-core/collab/notification-links.js",

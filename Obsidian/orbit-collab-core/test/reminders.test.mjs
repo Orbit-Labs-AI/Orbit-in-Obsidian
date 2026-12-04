@@ -327,6 +327,35 @@ test("the navigation matrix loads without the reminder service, the account stat
   assert.equal(typeof reminders.openReminderTarget, "function");
 });
 
+test("a decision to-do opens where Board opens the decision: at its block in its note, else in its details; a decision comment opens the details at the comment", async () => {
+  const opened = [], located = new Map([["d1", { path: "Notes/plan.md", line: 7 }]]);
+  const files = new Set(["Notes/plan.md"]);
+  const app = {
+    vault: { getAbstractFileByPath: path => (files.has(path) ? { path } : null) },
+    plugins: { plugins: { "orbit-decisions": { api: { version: 1, locate: async id => located.get(id) || null, openDecision: (id, options) => { opened.push([id, options]); return "details"; } } } } },
+  };
+  const revealed = [];
+  const targets = loadLocal(path.join(testDir, "../reminder-targets.js"), host, { overrides: { "./reveal": { revealInNote: async (_app, place) => { revealed.push(place); return "note"; }, lineKey: () => "", blockKey: () => "" } } });
+  assert.equal(await targets.openReminderTarget(app, { kind: "decision", targetId: "d1", category: "vote" }), "note");
+  assert.deepEqual(revealed, [{ path: "Notes/plan.md", line: 7 }]);
+  assert.equal(await targets.openReminderTarget(app, { kind: "decision", targetId: "d2", category: "vote" }), "details");
+  assert.equal(await targets.openReminderTarget(app, { kind: "decision", targetId: "d1", commentId: "c1" }), "details");
+  assert.deepEqual(opened, [["d2", undefined], ["d1", { commentId: "c1" }]]);
+});
+
+test("a task to-do opens where Board's row opens the task: a line in a note at that line, a task kept in a member's task document in its details", async () => {
+  const shown = [], revealed = [];
+  const app = { vault: { getAbstractFileByPath: () => null }, plugins: { plugins: { "orbit-board": { api: { version: 1, openTask: (id, options) => { shown.push([id, options]); return "details"; } } } } } };
+  const records = { t1: { id: "t1", source: { path: "Notes/a.md", line: 3, text: "- [ ] Write it" }, values: {} }, t2: { id: "t2", source: { path: "团队/成员与分工/Bob (@bob)/任务与待办.md", line: 9, managed: true }, values: {} } };
+  const targets = loadLocal(path.join(testDir, "../reminder-targets.js"), host, { overrides: { "./reveal": { revealInNote: async (_app, place) => { revealed.push(place.path); return "note"; }, lineKey: () => "k", blockKey: () => "b" } } });
+  const get = (kind, id) => (kind === "task" ? records[id] || null : null);
+  assert.equal(await targets.openReminderTarget(app, { kind: "task", targetId: "t1", category: "assignment" }, { get }), "note");
+  assert.equal(await targets.openReminderTarget(app, { kind: "task", targetId: "t2", category: "assignment" }, { get }), "details");
+  assert.equal(await targets.openReminderTarget(app, { kind: "task", targetId: "t1", commentId: "c9" }, { get }), "details");
+  assert.deepEqual(revealed, ["Notes/a.md"]);
+  assert.deepEqual(shown, [["t2", undefined], ["t1", { commentId: "c9" }]]);
+});
+
 test("opening a decision reminder asks Orbit Decisions for its details, and a missing plugin says what to enable", async () => {
   const opened = [];
   const app = { plugins: { plugins: { "orbit-decisions": { api: { version: 1, openDecision: (id, options) => { opened.push([id, options]); return "shown"; } } } } } };

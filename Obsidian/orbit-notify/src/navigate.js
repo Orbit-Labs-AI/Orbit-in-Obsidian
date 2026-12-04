@@ -45,13 +45,22 @@ class Navigation {
     const rows = entry.rows || [entry];
     return rows.find(row => row.kind === entry.kind && row.reason === entry.reason && (row.line || 0) === (entry.line || 0)) || rows[0];
   }
-  async openActivity(actor, entry, api, event = null) {
+  editSpan(actor, entry, api) {
+    const inbox = new Map((this.delivery?.inbox(actor) || []).map(row => [row.id, row]));
+    const rows = (typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id)).map(id => inbox.get(id)).filter(row => row?.kind === "edit" && row.change);
+    if (!rows.length) return null;
+    const newest = rows.reduce((top, row) => (row.at > top.at ? row : top)), oldest = rows.reduce((low, row) => (row.at < low.at ? row : low));
+    const heads = [...new Set([...rows].sort((a, b) => a.at - b.at).map(row => row.change.head).filter(head => typeof head === "string" && head))].slice(-50);
+    return { path: this.liveRow(newest, api).path, change: { path: newest.change.path, base: oldest.change.base, head: newest.change.head, editor: newest.change.editor, at: newest.change.at, ...(heads.length > 1 ? { heads } : {}) } };
+  }
+  async openActivity(actor, entry, api, event = null, { page = false } = {}) {
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const id = typeof entry === "string" ? entry : this.headRow(entry).id, ids = typeof entry === "string" ? [entry] : (entry.rows || [entry]).map(row => row.id);
     const row = this.liveRow(this.delivery?.inbox(actor).find(item => item.id === id), api);
     if (!row) throw new Error("This notification is no longer in the inbox.");
-    const mode = this.openMode(event);
-    const result = row.kind === "release" ? await this.openRelease(row.path, "notes", event) : row.kind === "notice" ? null : await this.goActivity(row, api, mode);
+    const mode = this.openMode(event), span = row.kind === "edit" && !page ? this.editSpan(actor, entry, api) : null;
+    const result = row.kind === "release" ? await this.openRelease(row.path, "notes", event) : row.kind === "notice" ? null
+      : span ? await this.openEditHistory(span, api) : await this.goActivity(row, api, mode);
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     this.markActivity(ids, true);
     return result;
@@ -81,15 +90,16 @@ class Navigation {
     }
     if (row.kind === "decision") {
       if (gone) throw new Error("This decision was deleted.");
-      return this.openDecision(row.decisionId || row.topicId);
+      return this.openDecisionPlace(row.decisionId || row.topicId, api, options);
     }
+    if (row.kind === "message") return this.openNotice(row, api, options);
     if (row.kind === "agent") {
       if (row.paths?.length) return nav.revealPage(app, page(row.paths[0]), options);
-      if (row.decisions?.length) return this.openDecision(row.decisions[0]);
-      if (row.tasks?.length) return this.openTask(row.tasks[0]);
+      if (row.decisions?.length) return this.openDecisionPlace(row.decisions[0], api, options);
+      if (row.tasks?.length) return this.openTaskPlace(row.tasks[0], api, options);
       return null;
     }
-    if (row.kind === "assignment" && row.topicKind === "task") return this.openTask(row.topicId);
+    if (row.kind === "assignment" && row.topicKind === "task") return this.openTaskPlace(row.topicId, api, options);
     if (row.kind === "assignment") return nav.revealPage(app, page(row.path), options);
     const path = page(row.path);
     if (row.kind === "summary") return openPlace(app, { path }, { mode });
@@ -103,6 +113,18 @@ class Navigation {
     const file = app.vault.getAbstractFileByPath(path), text = await app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
     if (!at) return this.noted(await openPlace(app, { path, line }, { mode: reopen }), this.nearNote(path));
     return this.landed(await openPlace(app, at, { mode: reopen }), path);
+  }
+  async openNotice(row, api, options) {
+    const board = this.boardApi(), item = this.noticeOf(row);
+    if (!item) throw new Error("This notice was withdrawn or has expired.");
+    if (typeof board?.openNotices === "function") return board.openNotices(item.record.id);
+    const path = this.livePath(item.record.paths?.[0], api);
+    if (path && this.allowed(path, api) && this.app.vault.getAbstractFileByPath(path)) return navigation().revealPage(this.app, path, options);
+    return null;
+  }
+  async openEditHistory({ path, change }, api) {
+    if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available.");
+    return changeViews().openChanges(this.app, path, { change });
   }
   landed(result, path) {
     if (!result || typeof result !== "object") return result;
@@ -122,6 +144,13 @@ class Navigation {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
     return openPlace(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
+  }
+  async openDecisionPlace(id, api, options) {
+    return navigation().openDecisionPlace(this.app, id, { get: (kind, key) => record(api, kind, key) }, options);
+  }
+  async openTaskPlace(id, api, options) {
+    const task = record(api, "task", id);
+    return task ? navigation().openTaskPlace(this.app, task, options) : this.openTask(id);
   }
   async openDecision(id, options = {}) {
     const api = this.provider(), decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;

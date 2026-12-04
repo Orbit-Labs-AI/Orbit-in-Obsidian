@@ -1,7 +1,7 @@
 # Orbit Tools Documentation / Orbit Tools 文档库
 
-This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit Collab** (`0.1.0-dev.12`).
-本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit Collab**（`0.1.0-dev.12`）的中英双语产品文档与 Agent 规范。
+This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit in Obsidian Team** (`0.1.0-dev.12`).
+本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit in Obsidian Team**（`0.1.0-dev.12`）的中英双语产品文档与 Agent 规范。
 
 ## Product Documentation (For People) / 产品文档（面向用户与团队）
 
@@ -11,7 +11,7 @@ Product guides explain concepts, workflows, interface controls, and everyday col
 | Topic / 主题 | English (`en-US`) | 简体中文 (`zh-CN`) |
 | --- | --- | --- |
 | **Library Index / 文档总目录** | [English Product Docs](human/en-US/README.md) | [中文产品文档](human/zh-CN/README.md) |
-| **Suite Overview & Quickstart / 套件总览与快速上手** | [Orbit Collab Overview](human/en-US/orbit-collab/index.md) | [Orbit Collab 套件总览](human/zh-CN/orbit-collab/index.md) |
+| **Suite Overview & Quickstart / 套件总览与快速上手** | [Orbit in Obsidian Team Overview](human/en-US/orbit-collab/index.md) | [Orbit in Obsidian Team 套件总览](human/zh-CN/orbit-collab/index.md) |
 | **Architecture & Security / 架构设计与安全模型** | [Architecture & Trust Model](human/en-US/orbit-collab/architecture.md) | [分层架构与安全信任模型](human/zh-CN/orbit-collab/architecture.md) |
 | **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与自动同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
 | **Navigation, Diagrams & Cards / 分栏导航、图表与卡片** | [Navigation & Rich Content](human/en-US/orbit-collab/navigation-and-content.md) | [三栏导航、图表与智能卡片](human/zh-CN/orbit-collab/navigation-and-content.md) |
@@ -24,7 +24,7 @@ Agent specifications use controlled technical English with numbered sections, st
 Agent 与工程规范采用受控技术英文编写，提供编号章节、稳定锚点与严格的契约不变量。
 
 - **[Agent Specifications Index](agent/README.md)**: Entry point for all repository-level engineering specs.
-- **[Orbit Collab Agent Index](agent/orbit-collab/README.md)**: Index of Orbit Collab architecture, bridge operations, and maintenance rules:
+- **[Orbit in Obsidian Team Agent Index](agent/orbit-collab/README.md)**: Index of Orbit in Obsidian Team architecture, bridge operations, and maintenance rules:
 	- [Architecture and Contracts](agent/orbit-collab/architecture-and-contracts.md): Layered module boundaries (`orbit-core` vs `orbit-collab-core`), `app.orbit` capability registry, the kit stylesheet, startup, rendering and change propagation, storage tiers, security invariants, performance guarantees and design rationale.
 	- [Agent Bridge Reference](agent/orbit-collab/agent-bridge-reference.md): Complete CLI transport and JSON operation reference for `agent.mjs` (`identity.*`, `document.*`, `workspace.*`, `task.*`, `comment.*`, `review.*`, `decision.*`, `notify.*`, `sync.*`, `projects.*`, `cards.*`, `journal.*`, `maintenance.*`, `diagnostics.*`).
 	- [Platform Notes](agent/orbit-collab/platform-notes.md): Facts about Obsidian, Electron, Chromium, Git and GitHub that the code depends on and no offline test can hold.
@@ -32,7 +32,7 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 ## Release & Design Records / 发布规范与历史设计记录
 
-- [Release Policy and Workflow](releases.md): Multi-product branch topology, tag prefixes, changelog extraction, and GitHub Actions verification.
+- [Release Policy and Workflow](releases.md): Multi-product branch topology, tag prefixes, the structure of the changelogs, release notes and the local release checks (GitHub Actions is disabled).
 - [Orbit Notifications Design](orbit-notifications-design.md): Notification deduplication, Git activity classification, and system banner design record.
 - [Orbit Suite Roadmap](orbit-suite-roadmap.md): Suite milestones and historical evolution notes.
 - [Orbit Upgrade Verification](orbit-upgrade-verification.md): Host verification records across Obsidian desktop builds.

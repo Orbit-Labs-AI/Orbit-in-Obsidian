@@ -36,9 +36,9 @@ const KIT_BUNDLE_PLUGINS = new Set([
   "split-explorer",
 ]);
 
-const COLLAB_TOTAL_JS_BUDGET_BYTES = 11_077_734;
-const KIT_TEXT_BUDGET_BYTES = 224_772;
-const COLLAB_STYLESHEET_BUDGET_BYTES = 197_237;
+const COLLAB_TOTAL_JS_BUDGET_BYTES = 12_079_327;
+const KIT_TEXT_BUDGET_BYTES = 227_958;
+const COLLAB_STYLESHEET_BUDGET_BYTES = 205_955;
 const KIT_TOKENS_MODULE_ID = `${KIT_STYLES_PATH}/tokens.css`;
 const KIT_TEXT_MODULE = /"orbit-core\/styles\/[^"]+\.css": \(module, exports\) => \{\nmodule\.exports = "(?:[^"\\]|\\.)*";\n\}/g;
 

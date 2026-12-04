@@ -9,7 +9,7 @@ const CAP = 15000, RECENT = 300;
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task", "message"];
 const FEED = 2;
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
   "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
@@ -17,7 +17,7 @@ const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release
 const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task", message: "agent" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
 const ACCEPTANCE = "Waiting for your acceptance";
 const REASONS = [
@@ -42,6 +42,8 @@ const REASONS = [
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
   ["release-published", ["{name} released {item}", "{name} released {title}"]],
   ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
+  ["notice-you", ["{name} left you a message: {item}", "{name} left you a message"]],
+  ["notice-everyone", ["{name} posted a notice for everyone: {item}", "{name} posted a notice for everyone"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -239,18 +241,26 @@ function inboxRow(input, now) {
 }
 const UNREAD_FOLD = DAY;
 const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
-const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
+const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), out = [];
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
-    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
+    if (row.kind === "edit" && row.path) {
+      const previous = edits.get(row.path);
+      if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), sender: row.sender || "" };
+      out.push(next); edits.set(row.path, next);
+      continue;
+    }
+    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
+    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
     const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
     out.push(next);
-    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
+    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
@@ -274,7 +284,7 @@ function plainText(markdown, limit = 160) {
   const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
   let text = String(markdown ?? "").replace(/\u0000/g, "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
     .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
-    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
+    .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
     .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
     .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
@@ -283,7 +293,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
     .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
     .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|?)+[ \t]*$/gm, " ")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?[ \t]*:?-{3,}(?!-)(?:(?::[ \t]*(?:\|[ \t]*)?:?|[ \t]+(?:\|[ \t]*)?:?|\|[ \t]*:?)-{3,}(?!-))*:?[ \t]*\|?[ \t]*$/gm, " ")
     .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")

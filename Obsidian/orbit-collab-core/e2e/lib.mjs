@@ -137,12 +137,15 @@ export const hasMarkers = text => /^(<{7}|={7}|>{7})( |$)/m.test(text || '');
 
 export async function commitOld(host, device, files, message, ageMs) {
   await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
-  for (const [rel, content] of Object.entries(files)) { const file = diskPath(device, rel); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, content); }
-  const date = new Date(Date.now() - ageMs).toISOString();
-  await git(device, ['add', '--', ...Object.keys(files)]);
-  await git(device, ['commit', '-q', '-m', message, '--', ...Object.keys(files)], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
-  await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
-  return date;
+  try {
+    for (const [rel, content] of Object.entries(files)) { const file = diskPath(device, rel); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, content); }
+    const date = new Date(Date.now() - ageMs).toISOString();
+    await git(device, ['add', '--', ...Object.keys(files)]);
+    await git(device, ['commit', '-q', '-m', message, '--', ...Object.keys(files)], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+    return date;
+  } finally {
+    await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
+  }
 }
 
 export async function installNextBuild(host, device, env) {
@@ -168,11 +171,12 @@ export async function installNextBuild(host, device, env) {
   return { commit, plugins: env.nextPlugins, added };
 }
 export async function reloadPlugins(host, ids) {
+  await host.waitForPluginLoads(ids);
   return host.eval(async ids => {
-    const plugins = window.app.plugins;
-    for (const id of ids) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
+    const plugins = window.app.plugins, reload = ids.filter(id => plugins.plugins[id] || plugins.loadingPluginId !== id);
+    for (const id of reload) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
     await plugins.loadManifests?.();
-    for (const id of ids) { try { await plugins.enablePluginAndSave(id); } catch {} }
+    for (const id of reload) { try { await plugins.enablePluginAndSave(id); } catch {} }
     await new Promise(resolve => setTimeout(resolve, 1500));
     return ids.filter(id => Boolean(plugins.plugins[id]));
   }, ids);

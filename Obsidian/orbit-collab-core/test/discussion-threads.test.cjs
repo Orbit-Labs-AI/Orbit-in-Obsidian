@@ -5,7 +5,7 @@ const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const { documentFixture, Component, host, workspaceFixture } = require("./comment-dom.cjs");
 
-const DISCUSSION_PATH = process.env.ORBIT_DISCUSSION_MODULE || path.join(__dirname, "../discussion.js");
+const DISCUSSION_PATH = process.env.ORBIT_DISCUSSION_MODULE || path.join(__dirname, "../../orbit-comments/src/discussion.js");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = () => new Promise(resolve => setTimeout(resolve, 40));
 const load = () => loadLocal(DISCUSSION_PATH, host);
@@ -276,4 +276,62 @@ test("only catalogued messages reach the thread: a provider error that carries a
   assert.match(shown, /Could not save the comment/);
   assert.equal(card.querySelectorAll("textarea")[0].value, "Hello");
   thread(); f.owner.unload();
+});
+
+function documentThread(count) {
+  const f = threadFixture({ topics: 1, comments: 0, kind: "document" });
+  const base = { owner: "alice", taskId: "", decisionId: "", documentId: "topic-0", deleted: false };
+  f.records.push({ id: "topic-0", values: { ...base, parentId: "", text: "First comment", resolved: false }, heads: ["h-root"], conflicts: {}, history: [{ at: at(0) }] });
+  for (let index = 1; index < count; index++) f.records.push({ id: `reply-${index}`, values: { ...base, owner: index % 2 ? "bob" : "alice", parentId: "topic-0", text: `Reply ${index}` }, heads: [`h-${index}`], conflicts: {}, history: [{ at: at(index) }] });
+  return f;
+}
+
+test("a folded card thread shows its first comment, then one line with the count of the earlier replies it folds, then the two newest; no line when nothing is folded", async () => {
+  const { renderDiscussion } = load();
+  for (const [count, earlier] of [[1, 0], [2, 0], [3, 0], [4, 1], [12, 9]]) {
+    const f = documentThread(count);
+    try {
+      const { card, thread } = mount(renderDiscussion, f, "topic-0", { initiallyOpen: true, collapsed: true, peek: 2, pinRoot: true, foldStyle: "link" });
+      await settle();
+      const rows = [...card.querySelectorAll(".orbit-discussion-comment")], shown = rows.filter(row => !row.hidden);
+      const line = card.querySelector(".orbit-discussion-earlier"), fold = card.querySelector(".orbit-discussion-fold");
+      assert.equal(shown.length, Math.min(count, 3), `${count} comments`);
+      assert.ok(shown[0].textContent.includes("First comment"), `${count}: the first comment leads`);
+      if (!earlier) assert.equal(line, null, `${count}: no fold line`);
+      else {
+        assert.ok(line && line.textContent.includes(`Earlier replies: ${earlier}`), `${count}: ${line?.textContent}`);
+        const siblings = [...line.parentNode.children];
+        assert.equal(siblings.indexOf(line), siblings.indexOf(shown[0]) + 1, `${count}: the line follows the first comment`);
+        assert.ok(shown.slice(1).every(row => siblings.indexOf(row) > siblings.indexOf(line)), `${count}: the newest replies follow the line`);
+      }
+      assert.ok(!fold || fold.hidden, `${count}: no fold link above the first comment`);
+      if (earlier) {
+        line.emit("click"); await settle();
+        assert.equal([...card.querySelectorAll(".orbit-discussion-comment")].filter(row => !row.hidden).length, count);
+        assert.equal(card.querySelector(".orbit-discussion-earlier"), null);
+      }
+      thread();
+    } finally { f.owner.unload(); }
+  }
+});
+
+test("a comment this device cannot read is a placeholder in its place: no content, no action of its own, counted, and the thread keeps its reply action", async () => {
+  const { renderDiscussion } = load();
+  const f = documentThread(2);
+  f.api.held = (kind, id) => (kind === "comment" && id === "held-1" ? { key: "comment/held-1", kind: "comment", id: "held-1", hold: "newer", reason: "newer", paths: [] } : null);
+  f.api.comments.heldIn = () => [{ id: "held-1", parentId: "topic-0", at: at(5), actor: "bob", hold: "newer", reason: "newer" }];
+  f.records.push({ id: "reply-after", values: { owner: "alice", taskId: "", decisionId: "", documentId: "topic-0", parentId: "held-1", text: "Answer to the unreadable one", deleted: false }, heads: ["h-after"], conflicts: {}, history: [{ at: at(6) }] });
+  try {
+    const { card, thread } = mount(renderDiscussion, f, "topic-0", { initiallyOpen: true, collapsed: false });
+    await settle();
+    const held = card.querySelector(".is-held");
+    assert.ok(held, "a placeholder row");
+    assert.ok(held.textContent.includes("This comment cannot be read on this device.") && held.textContent.includes("Written by a newer build."), held.textContent);
+    assert.equal(held.querySelector(".orbit-discussion-actions"), null);
+    assert.ok(!held.textContent.includes("from a newer build"));
+    assert.equal([...card.querySelectorAll(".orbit-discussion-comment")].length, 4);
+    assert.equal(thread.count, 4);
+    assert.ok(card.querySelector(".orbit-discussion-start"), "the thread keeps its reply action");
+    thread();
+  } finally { f.owner.unload(); }
 });

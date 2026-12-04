@@ -51,9 +51,9 @@ function parseCompound(text) {
       rest = rest.slice(match[0].length);
       continue;
     }
-    match = rest.match(/^\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+)))?\s*\]/);
+    match = rest.match(/^\[\s*([\w-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))(?:\s+([iIsS]))?)?\s*\]/);
     if (match) {
-      compound.attributes.push({ name: match[1].toLowerCase(), value: match[2] ?? match[3] ?? match[4] ?? null });
+      compound.attributes.push({ name: match[1].toLowerCase(), value: match[2] ?? match[3] ?? match[4] ?? null, fold: match[5]?.toLowerCase() === "i" });
       rest = rest.slice(match[0].length);
       continue;
     }
@@ -130,9 +130,11 @@ function matchesCompound(element, compound, scope) {
   if (compound.tag && element.tagName !== compound.tag) return false;
   if (compound.id !== null && element.getAttribute("id") !== compound.id) return false;
   for (const name of compound.classes) if (!element.classList.contains(name)) return false;
-  for (const { name, value } of compound.attributes) {
+  for (const { name, value, fold } of compound.attributes) {
     if (!element.hasAttribute(name)) return false;
-    if (value !== null && element.getAttribute(name) !== value) return false;
+    if (value === null) continue;
+    const actual = element.getAttribute(name);
+    if (fold ? actual.toLowerCase() !== value.toLowerCase() : actual !== value) return false;
   }
   for (const negation of compound.negations) if (matchesSelector(element, negation, scope)) return false;
   return true;

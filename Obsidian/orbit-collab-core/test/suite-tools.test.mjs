@@ -119,11 +119,11 @@ test("a build folder that lacks a plugin of the suite installs nothing and names
     const vault = await vaultAt(root);
     const result = await tool(INSTALLER, [vault, "--from", out]);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^Orbit Collab installer: .*orbit-split-explorer/);
+    assert.match(result.stderr, /^Orbit in Obsidian Team installer: .*orbit-split-explorer/);
     assert.deepEqual(await installedIds(vault), []);
     const unknown = await tool(INSTALLER, [vault, "--plugin", "not-a-plugin"]);
     assert.equal(unknown.code, 1);
-    assert.match(unknown.stderr, /^Orbit Collab installer: .*not-a-plugin/);
+    assert.match(unknown.stderr, /^Orbit in Obsidian Team installer: .*not-a-plugin/);
     assert.deepEqual(await installedIds(vault), []);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -137,7 +137,7 @@ test("a malformed community-plugins.json stops the installer with its own messag
     const vault = await vaultAt(root, { communityPlugins: "[\"other-plugin\"," });
     const result = await tool(INSTALLER, [vault, "--from", out, "--enable"]);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^Orbit Collab installer: community-plugins\.json/);
+    assert.match(result.stderr, /^Orbit in Obsidian Team installer: community-plugins\.json/);
     assert.doesNotMatch(result.stderr, /\n\s+at /);
     assert.deepEqual(await installedIds(vault), []);
     assert.equal(await readFile(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"), "[\"other-plugin\",");
@@ -154,7 +154,7 @@ test("a configuration name that leaves the vault is refused before the installer
     await writeFile(path.join(root, "community-plugins.json"), "not json");
     const result = await tool(INSTALLER, [vault, "--from", out, "--config", "..", "--enable"]);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^Orbit Collab installer: The config directory must be a single directory name\./);
+    assert.match(result.stderr, /^Orbit in Obsidian Team installer: The config directory must be a single directory name\./);
     assert.deepEqual(await installedIds(vault), []);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -177,8 +177,9 @@ test("--enable adds the installed plugins to community-plugins.json, keeps the o
   }
 });
 
-test("the comment tool and the suite runner cover every plugin folder of plugins.mjs and the two core folders, and nothing else", () => {
+test("the comment tool and the suite runner cover every plugin folder of plugins.mjs and the two core folders, and nothing else; the comment tool also covers the installers", () => {
   const folders = ["orbit-core", "orbit-collab-core", ...Object.values(PLUGIN_FOLDERS)].sort();
-  assert.deepEqual(SUITE_ROOTS.collab.filter(root => root !== "install.sh").sort(), folders);
+  assert.deepEqual(SUITE_ROOTS.collab.filter(root => root !== "install.sh" && root !== "installer").sort(), folders);
+  assert.ok(SUITE_ROOTS.collab.includes("install.sh") && SUITE_ROOTS.collab.includes("installer"));
   assert.deepEqual([...SUITE_FOLDERS].sort(), folders);
 });

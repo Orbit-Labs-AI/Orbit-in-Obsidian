@@ -5,6 +5,8 @@ body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: fl
 .orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }
 .orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
 .orbit-changes-rail > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }
+.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }
+.orbit-changes-note { margin: 0; }
 .orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }
 .orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }
 .orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }
@@ -88,4 +90,4 @@ body button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .orbit-changes-node, body button.orbit-changes-fold { transition: none; } }
 body :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,
   .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,
-  button.orbit-changes-fold)[hidden] { display: none; }
+  .orbit-changes-notes, button.orbit-changes-fold)[hidden] { display: none; }

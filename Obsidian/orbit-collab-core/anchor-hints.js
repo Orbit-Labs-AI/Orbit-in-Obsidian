@@ -1,6 +1,7 @@
 "use strict";
 
-const { safePath, digest, assertPhysicalPath } = require("./markdown");
+const { digest, assertPhysicalPath } = require("./markdown");
+const { commentPath } = require("./comment-anchor");
 const { place, within } = require("./store-layout");
 const { normalized, anchorHash } = require("./comment-anchor");
 
@@ -21,7 +22,7 @@ function validateHint(value, name = "") {
   const fail = () => { throw new Error("Invalid comment position hint."); };
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== KEYS) fail();
   if (value.schema !== 1 || !UUID.test(value.topicId) || !LOGIN.test(value.writer) || !DEVICE.test(value.device) || !SOURCES.has(value.source) || !canonicalTime(value.at)) fail();
-  if (!safePath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || ![value.documentHash, value.textHash, value.anchorHash].every(hash => HASH.test(hash))) fail();
+  if (!commentPath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || ![value.documentHash, value.textHash, value.anchorHash].every(hash => HASH.test(hash))) fail();
   if (!Number.isInteger(value.from) || !Number.isInteger(value.to) || value.from < 0 || value.to < value.from || value.to > MAX_OFFSET) fail();
   if (["quote", "prefix", "suffix"].some(key => typeof value[key] !== "string" || value[key].includes("\0"))) fail();
   if (value.quote.length > MAX_QUOTE || value.prefix.length > CONTEXT || value.suffix.length > CONTEXT || value.to - value.from !== value.quote.length) fail();

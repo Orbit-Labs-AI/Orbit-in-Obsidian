@@ -13,7 +13,8 @@ const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-c
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
-const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const restarts = () => require("./restarts");
 const targets = () => require("./reminder-targets");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
@@ -27,9 +28,23 @@ const ENDED = "Voting has ended: open it to see the result";
 const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
+function decisionReason(todo, state, team, value) {
+  switch (todo.variant) {
+    case "other": return OTHER;
+    case "tie": return team.decisionFormat === 2 || (team.tieBreaker || value.owner) === value.owner ? TIE : TIE_LATER;
+    case "unanswered": return UNANSWERED[state.result.empty ? "empty" : "quorum"];
+    case "ended": return ENDED;
+    case "extended": return EXTENDED[state.unanswered];
+    case "close": return ALL_VOTED;
+    case "vote": return "Your vote is requested";
+    case "voided": return VOIDED;
+    case "edited": return EDITED;
+    default: return "Draft decision needs owner action";
+  }
+}
 function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
 
-function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
+function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date() }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon);
@@ -66,49 +81,28 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const candidate = ["mention", "request"].includes(record.nativeKind);
     if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
-    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
+    let starts = null;
+    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, Array.isArray(record.history) && record.history.length ? null : history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
+    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!candidate && !assigned.includes(actor)) continue;
-    if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
+    if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review", undefined, since("document-review"));
     if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
-    else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
-    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
-    else add("task", record, "Assigned to you", assignment, "assignment");
+    else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment", undefined, since("assignment"));
+    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline", undefined, since("deadline")); }
+    else add("task", record, "Assigned to you", assignment, "assignment", undefined, since("assignment"));
   }
   for (const record of decisions) {
     if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
-    const value = record.values;
-    if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
-    if (value.status !== "open") continue;
-    const decisionBallots = ballotsByDecision.get(record.id) || [];
-    const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
-    changesAt(Date.parse(due || "") + (state.counting ? VOTE_GRACE_MS : 0));
-    const eligible = !value.eligible?.length || value.eligible.includes(actor);
-    if (state.phase === "ended") {
-      if (state.waiting === "owner" && state.result?.other) {
-        if (value.owner === actor) add("decision", record, OTHER, [record.id, "other", due], "decision-unanswered", value.title, { due });
-      } else if (state.waiting && breaker === actor) {
-        const tie = state.waiting === "tiebreak";
-        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
-          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
-      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
-        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
-      }
-      continue;
+    const value = record.values, state = value.status === "open" ? decisionState(record, ballotsByDecision.get(record.id) || [], { team, now }) : null;
+    if (state) changesAt(Date.parse(state.deadline || "") + (state.counting ? VOTE_GRACE_MS : 0));
+    const start = restarts().decisionStart(record);
+    for (const todo of decisionTodos(record, state, actor, { team, memberIds, ballot: ballotsById.get(`${record.id}--${actor}`) || null })) {
+      const reason = decisionReason(todo, state, team, value), since = restarts().sinceField(restarts().decisionSince(start, todo.category, state?.tally?.editedAt));
+      add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? since
+        : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}), ...since });
     }
-    if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
-    if (value.owner === actor && !due && state.phase === "voting") {
-      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
-      const everyone = value.eligible?.length ? value.eligible : memberIds;
-      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
-    }
-    if (!eligible) continue;
-    const ballot = ballotsById.get(`${record.id}--${actor}`);
-    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
-    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
-    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
-      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
     const text = record?.values?.text || "";
@@ -126,7 +120,8 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     return clean(record) ? reviewRequester(info, record, ballotsById.get(`${record.id}--${record.values.owner}`)) : "";
   };
   for (const { page, info } of reviews) {
-    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
+    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round,
+      ...(info.round > 1 && typeof info.since === "string" && info.since ? { since: info.since } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && waitsFor(info, actor, requester(info))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
@@ -136,6 +131,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
 function collectReminders(input) { return computeReminders(input).rows; }
 
 const STORE_FIRST_LOAD_WAIT_MS = 300;
+const HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 1000;
 const RECEIPT_WRITE_WAIT_MS = 10000;
 const STORE_RETRY_MS = 30000, STORE_RETRY_MAX_MS = 600000;
 const REFRESH_DELAY_MS = 500;
@@ -171,6 +167,7 @@ class ReminderService {
     this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
     this.storeDevice = null; this.storeLoading = null; this.storeFailures = 0; this.storeRetryTimer = null;
     this.timer = null; this.boundaryTimer = null; this.listing = null; this.inputsEpoch = 0; this.reviewPaths = new Set(); this.reported = new Set();
+    this.histories = new Map(); this.historyWanted = new Set(); this.historyLoading = null; this.historyTimer = null; this.historyWatch = null;
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
   async readLegacy() {
@@ -239,15 +236,67 @@ class ReminderService {
   list() {
     this.assertAvailable();
     this.accountStore();
-    return this.currentListing().rows.map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
+    return this.currentListing().rows.map(row => ({ ...row, acknowledged: this.receiptHolds("acknowledged", row) }));
+  }
+  receiptHolds(kind, row) {
+    const time = this.receipt(kind, row.id), since = Date.parse(row.since || "");
+    return time > 0 && !(time < since);
+  }
+  historyOf(id) {
+    this.historyWanted.add(id);
+    return this.histories.get(id)?.records || null;
+  }
+  watchHistory() {
+    const store = this.plugin.workspaceService?.historyStore;
+    if (this.disposed || !store) return;
+    if (this.historyWatch?.store !== store) {
+      this.historyWatch?.stop?.();
+      const stop = typeof store.subscribe === "function" ? store.subscribe(() => this.historyChanged()) : null;
+      this.historyWatch = { store, stop };
+    }
+    if (this.historyLoading) return;
+    let actor = "";
+    try { actor = this.plugin.api?.getActor?.() || ""; } catch { actor = ""; }
+    for (const id of this.histories.keys()) if (!this.historyWanted.has(id)) this.histories.delete(id);
+    const revision = store.revision || 0, stale = [...this.historyWanted].filter(id => { const held = this.histories.get(id); return !held || held.revision !== revision || held.actor !== actor; });
+    if (!stale.length || !actor) return;
+    this.historyLoading = this.loadHistories(stale, revision, actor).catch(error => this.reportOnce("reminders.history-failed", error)).finally(() => {
+      this.historyLoading = null;
+      if ((store.revision || 0) !== revision) this.historyChanged();
+    });
+  }
+  historyChanged() {
+    if (this.disposed) return;
+    clearTimeout(this.historyTimer);
+    this.historyTimer = unrefTimer(setTimeout(() => { this.historyTimer = null; this.watchHistory(); }, HISTORY_DELAY_MS));
+  }
+  async loadHistories(ids, revision, actor) {
+    const workspace = this.plugin.workspaceService;
+    if (typeof workspace?.history !== "function") return;
+    let changed = false;
+    for (const id of ids) {
+      let records = [];
+      try { records = await workspace.history(id, HISTORY_LIMIT); } catch (error) { this.reportOnce("reminders.history-failed", error); }
+      if (this.disposed) return;
+      const own = (Array.isArray(records) ? records : []).filter(record => record?.observedBy === actor), key = own.map(record => record.id).sort().join(",");
+      if ((this.histories.get(id)?.key ?? "") !== key) changed = true;
+      this.histories.set(id, { revision, actor, key, records: own });
+    }
+    if (!changed) return;
+    this.inputsEpoch++;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.app.workspace.trigger(REMINDERS_CHANGED, { cause: "history" });
   }
   currentListing() {
     const pages = this.reviewPages(), key = this.listingKey(pages), now = Date.now(), held = this.listing;
     if (held && key !== null && held.key === key && now < held.nextChangeAt) return held;
+    this.historyWanted = new Set();
     const { rows, nextChangeAt } = this.computeListing(pages, now);
     this.listing = { key, rows, nextChangeAt };
     this.reviewPaths = new Set(pages.map(page => page.path));
     this.armBoundary(nextChangeAt);
+    this.watchHistory();
     return this.listing;
   }
   listingKey(pages) {
@@ -288,7 +337,7 @@ class ReminderService {
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
     return computeReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
-      team: api.team?.() || {}, bound, now: new Date(now) });
+      team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now) });
   }
   reviewRows(review) {
     const workspace = this.plugin.workspaceService;
@@ -414,7 +463,7 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     return Boolean(device && this.storeReady && this.store?.has(`reminders.migrated:${device}`));
   }
-  async record(kind, ids, { wait = false } = {}) {
+  async record(kind, ids, { wait = false, since = null } = {}) {
     let store = this.accountStore();
     if (store === PENDING) {
       if (!wait) return false;
@@ -424,13 +473,13 @@ class ReminderService {
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
       if (store === PENDING) throw notReadyError();
     }
-    const time = Date.now();
+    const now = Date.now(), timeOf = id => { const start = since?.get?.(id); return Number.isFinite(start) && start > now ? start : now; };
     if (store) {
-      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
+      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, timeOf(id)])));
       if (wait) await store.flush();
       return true;
     }
-    for (const id of ids) this.state[kind][id] = time;
+    for (const id of ids) this.state[kind][id] = timeOf(id);
     await this.save();
     return true;
   }
@@ -459,16 +508,16 @@ class ReminderService {
     this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
-    const unseen = pending.filter(row => !this.receipt("shown", row.id));
+    const unseen = pending.filter(row => !this.receiptHolds("shown", row));
     if (!unseen.length) return;
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    try { await this.record("shown", unseen.map(row => row.id)); }
+    try { await this.record("shown", unseen.map(row => row.id), { since: new Map(unseen.map(row => [row.id, Date.parse(row.since || "")])) }); }
     catch (error) { this.reportOnce("reminders.shown-failed", error); }
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    await this.record("acknowledged", [id], { wait: true });
+    await this.record("acknowledged", [id], { wait: true, since: new Map([[id, Date.parse(row.since || "")]]) });
     this.remoteChanged();
     return { id, acknowledged: true, deviceLocal: !this.store };
   }
@@ -496,8 +545,9 @@ class ReminderService {
   }
   dispose() {
     this.disposed = true;
-    for (const timer of [this.timer, this.boundaryTimer, this.storeRetryTimer]) clearTimeout(timer);
-    this.timer = this.boundaryTimer = this.storeRetryTimer = null;
+    for (const timer of [this.timer, this.boundaryTimer, this.storeRetryTimer, this.historyTimer]) clearTimeout(timer);
+    this.timer = this.boundaryTimer = this.storeRetryTimer = this.historyTimer = null;
+    this.historyWatch?.stop?.(); this.historyWatch = null;
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const modal of [...this.modals]) modal.close(); this.status?.remove();
   }

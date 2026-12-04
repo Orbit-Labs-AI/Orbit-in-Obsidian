@@ -2,7 +2,7 @@ import { waitFor, layout } from '../ui.mjs';
 
 const S = {
   row: name => ({ fn: `$ => $.pane(${JSON.stringify(name)})?.querySelector('.split-explorer-row')`, describe: `the row of the ${name} pane` }),
-  agentMark: '.split-explorer-pane-mark',
+  agentMark: '.split-explorer-pane-mark[data-section="agent"]',
   sidebar: $ => { const side = $.q('.workspace-split.mod-left-split'), foot = side && $.q('.workspace-sidedock-vault-profile', side), top = $.pane('upper')?.querySelector('.split-explorer-row');
     const r = side.getBoundingClientRect(), y = (top ? top.getBoundingClientRect().y : r.y) - 6; return { x: r.x, y, width: r.width + 44, height: (foot ? foot.getBoundingClientRect().y : r.bottom) - y }; },
   middle: $ => $.pane('middle'),
@@ -48,6 +48,6 @@ export default [
       { target: S.middleAction(LOGS), text: '“日志”显示迭代记录这类日志。' },
       { target: S.middleAction(AGENT_DOCS), text: '“Agent 文档”显示 Agent 写的调研和审计。开关只改变显示，页面不会移动。' },
     ],
-    clip: { target: S.middle, extend: { top: 34, right: -5, bottom: -5, left: -5 } },
+    clip: { target: $ => { const r = $.pane('middle').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, 361) }; }, extend: { top: 34, right: -5, bottom: -5, left: -5 } },
   },
 ];

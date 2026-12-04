@@ -10,6 +10,7 @@ const TABS_MAX_LEAVES = 40;
 const LAYOUT_CAPTURE_DELAY_MS = 4000;
 const OWN_APPLY_QUIET_MS = 6000;
 const STARTUP_QUIET_MS = 8000;
+const CAPTURE_DEFERRALS_MAX = 30;
 const TABS_SAVE_INTERVAL_MS = 10 * 60000;
 const TABS_BLUR_SAVE_GAP_MS = 2 * 60000;
 const PRELOAD_WAIT_MS = 1500;
@@ -20,7 +21,7 @@ const LAYOUT_ACCOUNT_STORAGE_KEY = "orbit-sync-layout-account";
 const VERIFIED_LAYOUT_FORMAT = 1;
 const SIDES = Object.freeze(["left", "right"]);
 const VOLATILE_VIEW_STATE_KEYS = new Set(["file", "query", "searchQuery", "showSearch"]);
-const CAPTURED_NODE_KEYS = Object.freeze(["id", "type", "direction", "width", "dimension", "collapsed", "currentTab", "pinned", "group"]);
+const CAPTURED_NODE_KEYS = Object.freeze(["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"]);
 const GOVERNED_NODE_KEYS = Object.freeze(["type", "direction"]);
 const ACCOUNT_TABS_FILE = /^workspace--([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const RIBBON_ID_ALIASES = Object.freeze({
@@ -140,13 +141,31 @@ function mergeRibbon(device, team) {
   return Object.fromEntries(order);
 }
 
+function keepOwnSizes(sidebar, own) {
+  const sizes = new Map();
+  const collect = node => {
+    if (!isObject(node)) return;
+    if (typeof node.id === "string" && node.dimension !== undefined) sizes.set(node.id, node.dimension);
+    for (const child of Array.isArray(node.children) ? node.children : []) collect(child);
+  };
+  const apply = node => {
+    if (!isObject(node)) return;
+    delete node.dimension;
+    if (typeof node.id === "string" && sizes.has(node.id)) node.dimension = sizes.get(node.id);
+    for (const child of Array.isArray(node.children) ? node.children : []) apply(child);
+  };
+  collect(own);
+  apply(sidebar);
+  return sidebar;
+}
+
 function withTeamLayout(layout, team) {
   const base = isObject(layout) ? layout : {};
   const next = { ...base };
   for (const side of SIDES) {
     if (!isObject(team?.[side]) || structureKey(base[side]) === structureKey(team[side])) continue;
     const own = isObject(base[side]) ? base[side] : {};
-    const sidebar = clone(team[side]);
+    const sidebar = keepOwnSizes(clone(team[side]), own);
     if (own.width !== undefined) sidebar.width = own.width;
     if (own.collapsed !== undefined) sidebar.collapsed = own.collapsed; else delete sidebar.collapsed;
     next[side] = sidebar;
@@ -372,12 +391,23 @@ class LayoutSync {
     try { this.plugin.log?.info?.(event, data); } catch { return; }
   }
   onLayoutChange() {
-    if (this.stopped || !this.desktop || !this.config?.ready) return;
+    if (this.stopped || !this.desktop) return;
+    this.captureDeferrals = 0;
+    this.deferCapture(LAYOUT_CAPTURE_DELAY_MS);
+  }
+  deferCapture(wait) {
+    if (!this.layoutRef || this.stopped) return;
     window.clearTimeout(this.captureTimer);
-    this.captureTimer = window.setTimeout(() => { this.capture().catch(error => this.report("sync.layout-capture-failed", error)); }, LAYOUT_CAPTURE_DELAY_MS);
+    this.captureTimer = window.setTimeout(() => { this.captureTimer = null; this.capture().catch(error => this.report("sync.layout-capture-failed", error)); }, wait);
+  }
+  captureWait() {
+    if (!this.config?.ready || this.config.isReloading?.()) return LAYOUT_CAPTURE_DELAY_MS;
+    return Math.max(0, (this.ownApply || 0) + OWN_APPLY_QUIET_MS - Date.now(), (this.startedAt || 0) + STARTUP_QUIET_MS - Date.now());
   }
   async capture() {
-    if (this.stopped || !this.config?.ready || this.config.isReloading?.() || Date.now() - this.ownApply < OWN_APPLY_QUIET_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
+    if (this.stopped) return;
+    const wait = this.captureWait();
+    if (wait > 0) { if ((this.captureDeferrals = (this.captureDeferrals || 0) + 1) <= CAPTURE_DEFERRALS_MAX) this.deferCapture(wait); return; }
     const layout = this.currentLayout();
     if (!layout || this.syncPaused()) return;
     await this.captureTeam(layout);
@@ -541,6 +571,7 @@ module.exports = {
   LAYOUT_ACCOUNT_STORAGE_KEY,
   TABS_APPLIED_STORAGE_KEY,
   hasGhostLeaf,
+  sidebarsOf,
   sameTeamLayout,
   withTeamLayout,
   mergeRibbon,

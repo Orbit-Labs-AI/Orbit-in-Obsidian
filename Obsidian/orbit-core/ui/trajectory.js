@@ -69,7 +69,7 @@ function doneText(to) { return t("Now {state}.", { state: t(REVIEW_STATES[to]?.l
 
 async function performStep(app, row, to) {
   const reviews = reviewsApi(app);
-  if (!reviews) throw new Error("Enable Orbit Personal first.");
+  if (!reviews) throw new Error("Enable Orbit in Obsidian Personal first.");
   return reviews.transition(row.path, to, { expected: row.state });
 }
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {

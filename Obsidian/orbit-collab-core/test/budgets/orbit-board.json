@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1581126,
-      "styles": 40699
+      "main": 1701192,
+      "styles": 41190
     },
     "evaluation": {
-      "ratio": 2.79,
+      "ratio": 2.38,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -83,7 +83,7 @@
   "render": {
     "board": {
       "open": {
-        "elements": 921,
+        "elements": 924,
         "layoutReads": 2,
         "threadsMounted": 0
       },

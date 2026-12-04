@@ -273,7 +273,7 @@ test("repeated topic queries with the same filters reuse one listing until a cha
 });
 
 test("the admin role check never throws, also while Identity's admin lookup fails", () => {
-  const { adminAccess, adminsOf } = require("../comment-topics");
+  const { adminAccess, adminsOf } = require("../../orbit-core/comments/comment-topics");
   const failing = { getActor: () => "alice", isAdmin: () => { throw new Error("reloading"); }, admins: () => { throw new Error("reloading"); } };
   assert.deepEqual(adminAccess(failing), { admin: false });
   assert.deepEqual(adminsOf(failing), []);

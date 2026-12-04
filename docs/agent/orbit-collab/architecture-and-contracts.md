@@ -3,13 +3,13 @@ added: 2026-11-15
 updated: 2026-11-22
 ---
 
-# Orbit Collab Architecture and Runtime Contracts
+# Orbit in Obsidian Team Architecture and Runtime Contracts
 
-Domain: Orbit Collab. Type: Contract.
+Domain: Orbit in Obsidian Team. Type: Contract.
 
 ## 1. Suite Topology and Package Layers
 
-Orbit Collab (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
+Orbit in Obsidian Team (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
 
 ### 1.1 Layer 1: Shared Foundation (`Obsidian/orbit-core/`)
 
@@ -39,12 +39,12 @@ Orbit Collab (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
 - Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-widgets.js` and `windowed-list.js`; `ui-charts.js` and the folder `locales/` are gone, and bundles require `orbit-core` directly; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
-- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit Personal's semantics by accident.
+- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit in Obsidian Personal's semantics by accident.
 - The task graph's cache sees every in-place change of `id`, `nativeKind`, `values`, `parentId`, `blockedBy`, `related` and `relatedIds` and any replaced element (0.1.0-dev.12); `prepare(records)` gives `refusal`, `edges`, `cycleKeys` and `layered` over one graph.
 
 ### 1.3 Layer 3: Suite Plugins and Product Isolation
 
-Ten Obsidian plugins form the Orbit Collab suite:
+Ten Obsidian plugins form the Orbit in Obsidian Team suite:
 
 | Plugin ID | Directory | Product Name | Primary Responsibility |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Ten Obsidian plugins form the Orbit Collab suite:
 Product-line isolation rules:
 
 - Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, the change bus (`orbit-core/runtime/change-bus.js`), or Obsidian workspace events (`orbit-collab:changed`, `orbit-workspace:changed`, `orbit-identity:changed`, `orbit-sync:pulling`, `orbit-sync:pulled`, `orbit-projects:changed` and the others that CONTRACT.md lists).
-- `Orbit Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
+- `Orbit in Obsidian Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
 
 ## 2. Capability Registry and Plugin Lifecycle
 
@@ -120,7 +120,7 @@ In shared vaults where `.obsidian/plugins/<id>/data.json` may be tracked or copi
 
 - **Shared plugin config (`data.json`)**: MUST contain only team-safe, non-secret defaults (for example, `"source": "auto"` in `orbit-projects`). It MUST NOT store tokens, filesystem paths outside the vault, machine hostnames, or custom API endpoints (`V3-21`).
 - **OS Secret Storage (`app.secretStorage`)**: Holds credentials keyed per actor (`orbit-projects-github-<login>`, lower case, `[a-z0-9-]`, at most 64 characters; the ids `orbit-projects-github:<login>` and `orbit-projects-github` of earlier builds are still read).
-- **Vault-scoped Local Storage (`app.saveLocalStorage`)**: Holds device-specific or per-actor UI preferences, including `orbit-projects:apiBase` (custom GitHub Enterprise endpoint confirmed via `confirmApiHost`) and `orbit-projects:device:<actor>` (per-actor connection source and `allowAccountMismatch`).
+- **Vault-scoped Local Storage (`app.saveLocalStorage`)**: Holds device-specific or per-actor UI preferences, including `orbit-projects:apiBase` (custom GitHub Enterprise endpoint confirmed via `confirmApiHost`) and `orbit-projects:device:<actor>` (per-actor connection source and `allowAccountMismatch`); Orbit Split View's pane heights and folds (`split-explorer-sections:<login>` = `{ v: 1, sizes: { upper, middle, agent }, folded }`, shares in percent, and `split-explorer-sections-account`), which a team layout that Orbit Sync brings MUST NOT change; and Orbit Identity's tour progress (`orbit-guide-progress:<login>` = `{ v: 1, path, seen, tour, solo }`) with a device copy of the guide's decision (`orbit-guide:<login>`; the account state's `onboarding.v1` stays the shared value).
 - **Git-local & Ignored Plugin Caches**: `.git/orbit-sync/` holds machine-only sync locks, access holds, last-read access rules, and routine `perf` / `perf.summary` logs (`.git/orbit-sync/diagnostics/`), while `<config>/plugins/orbit-notify/stats-cache/days-v1.json` (version 4, with a persisted day index), Notify's delivery state (`delivery/<device>/`), Identity's parse cache (`index/sources.cache.json`) and moves index (`snapshots/moves-index.<device>.json`), Comments' locations (`snapshots/comment-locations.<device>.json`) and Projects' GitHub store (`snapshots/`) stay strictly Git-ignored on the local device; `.git/orbit-sync/trust-cache.json` and `transport.json` stay in the Git folder. Nothing device-local is ever committed.
 
 ## 5. Security, Degradation, and Fail-Closed Invariants
@@ -133,8 +133,9 @@ In shared vaults where `.obsidian/plugins/<id>/data.json` may be tracked or copi
 
 ### 5.2 Cryptographic Verification and Untrusted Content Sanitization
 
-- **Commit & Bundle Integrity**: `orbit-sync` judges every commit of the team configuration by the maintainers in force at that commit (the verified chain of `sync.json` versions), requires signatures once `allowed_signers` is active, and verifies `main.js` SHA-256 digests against the maintainers' manifests before loading updated plugins after a pull. A failed or impossible verification never deletes a file and never disables a plugin: the device keeps what it ran and reports the reason. Verified results are kept in `.git/orbit-sync/trust-cache.json`, so a start verifies only what changed since the last session.
+- **Commit & Bundle Integrity**: `orbit-sync` judges every commit of the team configuration by the maintainers in force at that commit (the verified chain of `sync.json` versions), requires signatures once `allowed_signers` is active (the principal Git reports must be the author's address, login or noreply address, so a listed member key never signs for a maintainer), refuses before the fast-forward a pull that would write a second spelling of a tracked path or of the configuration folder (case, NFC, HFS+-ignored characters, trailing dots, 8.3 short names), pulls exactly the commit it checked, signs its own commits and in-memory merges on a maintainer device set up for SSH signing and holds signature-judged paths with "signing is unavailable" when Git cannot sign, ignores every unsigned or foreign-signed version of `allowed_signers` instead of failing closed (versions in history order, chained by signatures from the root this device pinned in `.git/orbit-sync/signers-pin.json`: on first use, at the maintainer's own activation, from a fingerprint pinned in advance or confirmed by the member; a device that sees two unrelated roots before it pinned one chooses neither and asks, and the pin and its changes go to diagnostics as fingerprints; `sync.signers` reads and sets it), and verifies `main.js` SHA-256 digests against the maintainers' manifests before loading updated plugins after a pull. A failed or impossible verification never deletes a file and never disables a plugin: the device keeps what it ran and reports the reason. Verified results are kept in `.git/orbit-sync/trust-cache.json`, so a start verifies only what changed since the last session.
 - **Per-Actor GitHub Isolation (`V3-19`)**: `orbit-projects` resolves credentials strictly for the active TeamHub Git actor (`secretStorage` -> `gh auth token --hostname <host> --user <actor>` -> `git credential fill`, each bounded). If the authenticated GitHub viewer login differs from the TeamHub actor, `orbit-projects` blocks requests unless the user explicitly enables `allowAccountMismatch` for that actor (`TeamHub @actor · GitHub @viewer`).
+- **Installer Integrity (0.1.0)**: The one-step installers (`Obsidian/installer/`) MUST download over HTTPS only, MUST verify every archive against the release's `SHA256SUMS` before unpacking it, MUST accept only the expected plugin's three build files (no other entry, no link, nothing outside `<id>/`), MUST NOT overwrite `data.json`, MUST NOT run elevated or write outside the vault and a private temporary folder, and MUST restore the vault when any step fails. `SHA256SUMS` comes from the same release: it detects damaged downloads, not a replaced release.
 - **DOM & Markdown Sanitization (`V3-01`, `V3-02`, `V3-13`)**: External GitHub Issue/PR bodies, comments, and web card metadata MUST render through sanitized DOM construction (allowlisted tags, stripped event handlers, `http:`/`https:` URL schemes only). Note-to-PR export (`publish.js`) strips vault-internal frontmatter, resolves or strips internal wikilinks, blocks path traversal, and requires explicit confirmation before contacting any non-default API host.
 
 ## 6. Performance and Caching Invariants

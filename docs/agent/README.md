@@ -17,6 +17,6 @@ Human product guides live separately in [`../human/en-US/README.md`](../human/en
 
 | Product | Index | Scope |
 | --- | --- | --- |
-| **Orbit Collab** | [orbit-collab/README.md](orbit-collab/README.md) | Layered architecture (`orbit-core` and `orbit-collab-core`), versioned plugin contracts, `agent.mjs` JSON bridge operations, and mandatory documentation maintenance rules. |
+| **Orbit in Obsidian Team** | [orbit-collab/README.md](orbit-collab/README.md) | Layered architecture (`orbit-core` and `orbit-collab-core`), versioned plugin contracts, `agent.mjs` JSON bridge operations, and mandatory documentation maintenance rules. |
 | **Release Infrastructure** | [../releases.md](../releases.md) | Branch isolation (`main`, `orbit-collab`, `orbit-personal`, `research-workflow`), tag validation, and `scripts/release-policy.mjs` checks. |
 | **Repository Entry** | [../../AGENTS.md](../../AGENTS.md) | Workspace orientation, build and test commands, safety boundaries, and mandatory same-round documentation updates. |

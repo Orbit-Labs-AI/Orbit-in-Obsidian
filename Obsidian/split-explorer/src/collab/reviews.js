@@ -38,7 +38,7 @@ function waitingFor(row, login) {
     state: row.state,
     reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
     authors: Array.isArray(row.authors) ? row.authors : [],
-  }, login);
+  }, login, typeof row.requester === 'string' ? row.requester : '');
 }
 
 function reviewWait(reviews, path, login) {

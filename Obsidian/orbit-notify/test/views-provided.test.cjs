@@ -57,7 +57,7 @@ test("a provider's activity row joins Activity, opens through the provider and i
     await env.settle();
     const row = view.contentEl.querySelector('.orbit-notify-row[data-kind="provided"]');
     assert.ok(row, "the provider's activity row is drawn");
-    assert.equal(row.dataset.section, "updates");
+    assert.equal(row.dataset.section, "progress");
     assert.equal(row.querySelector(".orbit-notify-kind").textContent, env.i18n.t("Pull request"));
     assert.equal(row.querySelector(".orbit-notify-phrase").textContent, "Your pull request was merged.");
     const id = row.dataset.id;

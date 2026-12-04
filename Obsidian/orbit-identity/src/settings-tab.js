@@ -42,7 +42,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     button(identity.controlEl, t("Identity and members"), () => this.plugin.openOverview());
     const alias = new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."));
     button(alias.controlEl, t("Edit my alias"), () => this.plugin.openMemberCard());
-    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated."))
+    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated."))
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
@@ -84,6 +84,9 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addText(text => lock("weeklyFolder", text.setValue(draft.weeklyFolder).setPlaceholder(DEFAULT_LAYOUT.weeklyFolder).onChange(value => { draft.weeklyFolder = value.trim(); edited(); })));
 
     heading(t("New members"));
+    const guide = new Setting(container).setName(t("Getting started")).setDesc(t("The guide and the tour that a new member sees on the first start; open them again here at any time."));
+    button(guide.controlEl, t("Open the guide"), () => { this.app.setting?.close?.(); this.plugin.guide?.open(); }, { hook: "open-guide" });
+    button(guide.controlEl, t("Show me around"), () => { this.app.setting?.close?.(); this.plugin.guide?.startTour(); }, { hook: "start-tour" });
     new Setting(container).setName(t("Full guide page"))
       .setDesc(t("The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link."))
       .addText(text => lock("guidePage", text.setValue(draft.guidePage || "").setPlaceholder("知识与指南/使用说明.md").onChange(value => { draft.guidePage = value.trim(); edited(); })));

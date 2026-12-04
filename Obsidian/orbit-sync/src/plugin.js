@@ -2,6 +2,8 @@
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
+const requestFields = () => require("./request-fields");
 
 registerCatalogs([
   () => require("../../orbit-core/locales/collab/sync"),
@@ -131,6 +133,10 @@ function busyAction(control, action) {
   return runBusy(control, () => action(), { deadlineMs: ACTION_DEADLINE_MS });
 }
 
+function clashNames(clashes) {
+  const shown = clashes.slice(0, 3).map(item => `${item.with} ↔ ${item.path}`).join(", ");
+  return clashes.length > 3 ? `${shown}, …` : shown;
+}
 function panelSection(parent, label, count) {
   const box = kit.el(parent, "section", "orbit-sync-panel-section");
   const head = kit.el(box, "h3", "orbit-sync-panel-section-title", label);
@@ -242,6 +248,7 @@ class SyncPanel extends Modal {
     if (plugin.layoutSync?.pendingTabs) parts.push({ key: "tabs", sig: [plugin.layoutSync.pendingTabs.at], draw: box => this.drawTabs(box) });
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) parts.push({ key: "config", sig: [config.message, config.problems, config.pending], draw: box => this.drawConfig(box, config) });
+    if (info.state === "blocked" && info.nameClashes?.length) parts.push({ key: "clashes", sig: info.nameClashes, draw: box => this.drawClashes(box, info.nameClashes) });
     if (info.detail) parts.push({ key: "detail", sig: [info.detail], draw: box => this.drawDetail(box, info.detail) });
     parts.push({ key: "error", sig: [], draw: box => { this.errorEl = kit.el(box, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert"); } });
     parts.push({ key: "footer", sig: [Boolean(info.staleLock), Boolean(info.paused), ["syncing", "busy", "off", "unsupported"].includes(info.state)], draw: box => this.drawFooter(box, info) });
@@ -323,6 +330,12 @@ class SyncPanel extends Modal {
     if (config.message) kit.el(section, "p", "orbit-ui-meta", t(config.message));
     const list = kit.el(section, "ul", "orbit-sync-list");
     for (const item of [...(config.problems || []), ...(config.pending || [])]) kit.el(list, "li", "", typeof item === "string" ? t(item) : t(item?.message || String(item)));
+  }
+  drawClashes(box, clashes) {
+    const section = panelSection(box, t("Two names for one file"), clashes.length);
+    const list = kit.el(section, "ul", "orbit-sync-list");
+    for (const item of clashes) kit.el(list, "li", "", `${item.with} ↔ ${item.path}`);
+    kit.el(section, "p", "orbit-ui-meta", t("A maintainer removes one of the two names with Git; this device then syncs again by itself."));
   }
   drawDetail(box, detail) {
     const details = kit.el(box, "details", "orbit-sync-panel-detail");
@@ -673,7 +686,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let engine = null;
     const counted = (...args) => { engine?.countGit(); return execFile(...args); };
     const git = createGit({ execFile: counted, cwd: root, binary, env: process.env });
-    engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "", upstream: this.local.upstream || "", log: this.log },
+    engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, configDir: this.app.vault.configDir || ".obsidian", conflictFolder: () => place("conflicts"), branch: this.local.branch || "", upstream: this.local.upstream || "", log: this.log },
       hooks: {
         active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
         protection: () => this.configSync?.protection?.() || null,
@@ -697,14 +710,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         pushed: detail => this.announcePushed(detail),
         remoteHead: input => this.remoteHead(input),
         teamActive: () => this.presence.size(Date.now()) > 0,
-        filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
+        filterCommit: (paths, options) => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths, options) : { stage: paths, revert: [] }),
+        signingRequired: () => this.configSync?.signingRequired?.() || false,
+        signedOnly: path => this.configSync?.signedOnly?.(path) || false,
+        signersFile: path => this.configSync?.signersFile?.(path) || false,
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
         members: () => this.identity()?.getMembers?.() || [],
         devices: () => [this.identity()?.deviceId?.(), this.app.plugins?.plugins?.["orbit-split-explorer"]?.deviceId].filter(id => typeof id === "string" && id),
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
-        afterCommit: (staged, detail) => { this.tracker.committed(staged); this.announceCommit(staged, detail); },
+        afterCommit: (staged, detail) => { this.tracker.committed(staged); this.announceCommit(staged, detail); void this.configSync?.afterCommit?.(staged, detail)?.catch?.(() => {}); },
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
     return engine;
@@ -1109,6 +1125,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
+    if (info.state === "blocked" && info.nameClashes?.length) text = t("Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.", { names: clashNames(info.nameClashes) });
     if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
@@ -1128,7 +1145,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
     const full = this.statusText(info);
-    const label = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
+    const attention = (info.conflicts || 0) + (info.skipped?.length || 0) + (info.heldTotal || info.heldAccess?.length || 0) + (info.waitingMerge?.length || 0) + (info.crossed?.length || 0) + (info.heldDeletes?.count || 0);
+    const short = info.state === "synced" ? clock(info.at) : t((STATE[info.state] || STATE.idle)[1], { time: info.at ? clock(info.at) : "" });
+    const label = attention ? `${short} · ${attention}` : short;
     const warning = ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length);
     const view = JSON.stringify([info.state, info.conflicts ? 1 : 0, label, full, warning]);
     if (view !== this.statusView) {
@@ -1186,7 +1205,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.requireSyncing();
     if (action === "confirm") await this.engine.confirmDeletions();
     else if (action === "restore") await this.engine.restoreDeletions();
-    else throw new Error("action must be confirm or restore.");
+    else throw requestErrors().requestRefusal("action must be confirm or restore.", "INVALID_ARGUMENT");
     return this.statusInfo();
   }
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
@@ -1225,7 +1244,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     };
     if (action === "list") return list();
     if (action === "clear") {
-      if (this.configSync?.role !== "maintainer") throw new Error("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.");
+      if (this.configSync?.role !== "maintainer") throw requestErrors().requestRefusal("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.", "FORBIDDEN");
       await this.engine.clearCrossed();
       return list();
     }
@@ -1326,14 +1345,34 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render(); this.engine?.touch();
     return { ok: true };
   }
+  async signersRequest(input) {
+    const refuse = message => requestErrors().requestRefusal(message, "INVALID_ARGUMENT");
+    if (!this.configSync?.signersStatus) throw requestErrors().requestRefusal("The team settings are not running on this device.", "NOT_READY");
+    const action = input.action === undefined ? "status" : input.action;
+    if (action === "status") return this.configSync.signersStatus();
+    if (action !== "pin") throw refuse("action must be status or pin.");
+    if (input.commit !== undefined && typeof input.commit !== "string") throw refuse("commit must be a string.");
+    if (input.fingerprint !== undefined && typeof input.fingerprint !== "string") throw refuse("fingerprint must be a string.");
+    if (input.fingerprints !== undefined && !(Array.isArray(input.fingerprints) && input.fingerprints.every(item => typeof item === "string"))) throw refuse("fingerprints must be a list of strings.");
+    return this.configSync.pinSigners({ commit: input.commit, fingerprint: input.fingerprint, fingerprints: input.fingerprints });
+  }
   async request(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
+    try { return await this.answerRequest(input); }
+    catch (error) { throw requestErrors().requestError(error); }
+  }
+  async answerRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+    const { SYNC_REQUEST_FIELDS } = requestFields();
+    const fields = Object.hasOwn(SYNC_REQUEST_FIELDS, input.operation) ? SYNC_REQUEST_FIELDS[input.operation] : null;
+    if (!fields) throw requestErrors().requestRefusal(`Unknown operation ${input.operation}. Use ${Object.keys(SYNC_REQUEST_FIELDS).join(", ")}.`, "UNKNOWN_OPERATION");
+    const unknown = Object.keys(input).filter(key => !fields.includes(key));
+    if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
     switch (input.operation) {
       case "sync.status": await this.readAccess(); return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
       case "sync.pause": {
         const minutes = input.minutes === undefined ? 60 : Number(input.minutes);
-        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("minutes must be between 0 (until resumed) and 10080.");
+        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw requestErrors().requestRefusal("minutes must be between 0 (until resumed) and 10080.", "INVALID_ARGUMENT");
         return strip(await this.pause(minutes * 60000));
       }
       case "sync.resume": return strip(await this.resume());
@@ -1341,7 +1380,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
       case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });
-      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions or sync.access.`);
+      case "sync.signers": return this.signersRequest(input);
+      default: throw requestErrors().requestRefusal(`Unknown operation ${input.operation}.`, "UNKNOWN_OPERATION");
     }
   }
 };

@@ -128,6 +128,35 @@ export function devicesOf(chosen) {
   return [...new Set(chosen.flatMap(scenario => scenario.devices))].sort((a, b) => rank(a) - rank(b));
 }
 
+export function launchesOf(chosen, { from = null, compare = null } = {}) {
+  if (compare) return [{ side: 'before', ref: compare, scenarios: chosen }, { side: 'after', ref: null, scenarios: chosen }];
+  if (from) return chosen.map(scenario => ({ side: null, ref: null, scenarios: [scenario] }));
+  return [{ side: null, ref: null, scenarios: chosen }];
+}
+
+export const PLUGIN_FAILURE = /^Plugin failure: (\S+)\s+([^\n]*)/;
+
+export class LaunchFailure extends Error {
+  constructor(problems) {
+    super(problems.join('; '));
+    this.name = 'LaunchFailure';
+    this.problems = problems;
+  }
+}
+
+export function pluginFailures(errors = []) {
+  return errors.flatMap(text => {
+    const match = PLUGIN_FAILURE.exec(String(text));
+    return match ? [{ id: match[1], message: match[2].trim() }] : [];
+  });
+}
+
+export function startProblems(name, { errors = [], notify = null, waitedMs = 0 } = {}) {
+  const problems = pluginFailures(errors).map(({ id, message }) => `${name}: Plugin failure in ${id}: ${message}`);
+  if (notify === 'not cycled') problems.push(`${name}: Notify not cycled ${Math.round(waitedMs / 1000)} s after the start`);
+  return problems;
+}
+
 export function exitCodeOf({ statuses = [], teardownVerified = true, harnessError = false, signal = null } = {}) {
   if (signal) return 128 + (SIGNAL_NUMBERS[signal] || 0);
   if (harnessError || !teardownVerified || statuses.includes('FAIL')) return EXIT_FAILED;

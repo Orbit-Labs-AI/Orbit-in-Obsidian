@@ -132,6 +132,9 @@ function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
   }
   class Notice { constructor(text) { notices.push(text); } }
   const obsidian = { ItemView, Notice, parseYaml: () => ({}) };
+  const { registerCapabilities } = loadOrbitModule("runtime/capabilities.js", { obsidian, modules: NODE_MODULES });
+  const { peopleLanes } = loadOrbitModule("collab/changes-people.js", { obsidian, modules: NODE_MODULES });
+  registerCapabilities(app, { mode: "collab", providerId: "orbit-identity", capabilities: { changes: { lanes: peopleLanes(app) } } });
   const viewModule = loadOrbitModule("collab/changes-view.js", { obsidian, modules: NODE_MODULES });
   const changes = loadOrbitModule("collab/changes.js", { obsidian, modules: NODE_MODULES });
 
@@ -405,6 +408,41 @@ describe("rules of the changes view", () => {
   it("the view has no own icon property: Obsidian's View keeps its tab icon under that name", () => {
     const h = harness();
     assert.equal(Object.hasOwn(h.viewModule.ChangesView.prototype, "icon"), false);
+  });
+
+  it("a change from a caller that spans several commits, as a row of one member's consecutive edits does, selects all of them", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: sha(1), head: sha(3), editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 2)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(2)}:${sha(3)}:Plan.md`, `${sha(1)}:${sha(2)}:Plan.md`]);
+    await view.onClose();
+  });
+
+  it("a row's span whose start is no commit of the note (merges came between) still selects every edit of the row, found by their heads", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: "f".repeat(40), head: sha(3), heads: [sha(2), sha(3)], editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 2)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(2)}:${sha(3)}:Plan.md`, `${sha(1)}:${sha(2)}:Plan.md`]);
+    await view.onClose();
+  });
+
+  it("a row's span whose first edit sits on a merge still selects every change from its start to its end", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "carol"] });
+    history.commits()[2].parents = ["d".repeat(40)];
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: sha(2), head: sha(4), editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 3)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(3)}:${sha(4)}:Plan.md`, `${"d".repeat(40)}:${sha(3)}:Plan.md`]);
+    const fromMerge = { ...caller, base: "d".repeat(40) };
+    await view.setState({ path: "Plan.md", since: 0, change: fromMerge }, {});
+    await settle();
+    assert.deepEqual(view.selected, [`${sha(3)}:${sha(4)}:Plan.md`, `${"d".repeat(40)}:${sha(3)}:Plan.md`], "a span that starts at the merge itself selects the same edits");
+    await view.onClose();
   });
 
   it("a change from a caller is found by its newest commit and selected; one the history lacks is shown as it came", async () => {

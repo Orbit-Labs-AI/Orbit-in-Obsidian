@@ -10,7 +10,7 @@ export async function loadShots(stamp = '') {
   for (const shot of shots) {
     if (ids.has(shot.id)) throw new Error(`Two shots are called ${shot.id}`);
     ids.add(shot.id);
-    if (!(shot.steps?.length >= 2 && shot.steps.length <= 5)) throw new Error(`shot ${shot.id}: give two to five steps`);
+    if (!(shot.steps?.length >= 2 && shot.steps.length <= 6)) throw new Error(`shot ${shot.id}: give two to six steps`);
   }
   return shots;
 }

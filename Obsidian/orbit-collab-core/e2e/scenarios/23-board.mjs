@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises';
-import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement, commitOld } from '../lib.mjs';
 
 const NOTE = '产品与研发/看板测试/相关性.md', BOARDS = 'Collaboration/state/boards/default', ROSTER = '团队/看板测试名册.md';
 const DATA = '.obsidian/plugins/orbit-board/data.json';
@@ -93,24 +93,24 @@ export default {
     ctx.check('the Board opens on both devices', (await openBoard(maint)) && (await openBoard(bob)));
     const bobData = await readDisk(ctx.device('bob1'), DATA), maintData = await readDisk(ctx.device('maint'), DATA);
 
-    await writeNote(maint, NOTE, ['---', 'Author:', '  - bob', 'orbit_owner: bob', '---', '', '## 广播', '', '@all 请大家看一下这一段。', '',
-      '## 提及', '', '@bob 请处理这条提及。', '', '## 待办', '', '- [ ] @maint 完成这条待办', ''].join('\n'));
+    await commitOld(maint, ctx.device('maint'), { [NOTE]: ['---', 'Author:', '  - bob', 'orbit_owner: bob', '---', '', '## 广播', '', '@all 请大家看一下这一段。', '',
+      '## 提及', '', '@bob 请处理这条提及。', '', '## 待办', '', '- [ ] @maint 完成这条待办', ''].join('\n') }, 'board: a note with mentions, written before Orbit Notify\'s hold', 20 * 60000);
     await syncNow(maint); await syncNow(bob);
     const mentions = await until(async () => { const found = await listed(bob, 'mentions', ''); return found.some(row => row.text.includes('请处理这条提及')) ? found : null; });
     ctx.check('bob1 indexed the note', Boolean(mentions), mentions ? `${mentions.length} mentions` : 'not indexed');
     const mine = await listed(bob, 'mentions');
     ctx.check('Related to me on bob1 lists the mention of bob', mine.some(row => row.text.includes('请处理这条提及')));
-    ctx.check('Related to me on bob1 does not list the @all paragraph', !mine.some(row => row.text.includes('请大家看一下')));
+    ctx.check('Related to me on bob1 lists the @all paragraph too, as Orbit Notify counts it (Include @all is on by default since 0.1.0)', mine.some(row => row.text.includes('请大家看一下')));
     const broadcast = await bob.eval(() => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
-      view.selectTab('mentions', '@me'); if (!view.includeBroadcast) view.broadcastPill.click();
-      return view.includeBroadcast === true;
+      view.selectTab('mentions', '@me'); if (view.includeBroadcast) view.broadcastPill.click();
+      return view.includeBroadcast === false;
     });
-    ctx.check('Include @all can be turned on (Mentions tab)', broadcast);
-    ctx.check('with Include @all, the @all paragraph is listed', (await listed(bob, 'mentions')).some(row => row.text.includes('请大家看一下')));
-    const stored = await bob.eval(() => window.app.loadLocalStorage('orbit-board-view:bob')?.tabs?.mentions?.broadcast === true);
+    ctx.check('Include @all can be turned off (Mentions tab)', broadcast);
+    ctx.check('without Include @all, the @all paragraph is not listed', !(await listed(bob, 'mentions')).some(row => row.text.includes('请大家看一下')));
+    const stored = await bob.eval(() => window.app.loadLocalStorage('orbit-board-view:bob')?.tabs?.mentions?.broadcast === false);
     ctx.check('Include @all is kept in this device\'s local storage for the account, and data.json is unchanged', stored && (await readDisk(ctx.device('bob1'), DATA)) === bobData, { stored });
-    await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; if (view.includeBroadcast) view.broadcastPill.click(); return true; });
+    await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; if (!view.includeBroadcast) view.broadcastPill.click(); return true; });
     const todo = (await listed(bob, 'tasks')).some(row => row.text.includes('完成这条待办'));
     ctx.check('an inline to-do assigned to maint in a note bob owns is not listed for bob', !todo);
     const mention = mentions.find(row => row.text.includes('请处理这条提及'));
@@ -147,7 +147,7 @@ export default {
     const more = await until(async () => { const count = await lane(); return count > 30 ? count : null; }, 10, 1000);
     ctx.check('scrolling the end marker into view draws more cards', Boolean(more), more ?? await lane());
     await ctx.shot(bob, 'paged-lane');
-    const listRows = () => bob.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-ui-group[data-key="todo"] .orbit-board-task-row').length);
+    const listRows = () => bob.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-ui-group[data-group="@waiting"] .orbit-board-task-row').length);
     await call(bob, 'setLayout', 'list');
     await bob.eval(async () => {
       for (const leaf of window.app.workspace.getLeavesOfType('orbit-board')) leaf.detach();
@@ -158,9 +158,9 @@ export default {
     await until(async () => (await listRows()) >= 30 || null, 10, 800);
     await sleep(1500);
     const firstPage = await listRows();
-    await bob.eval(() => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelector('.orbit-ui-group[data-key="todo"] .orbit-ui-sentinel')?.scrollIntoView({ block: 'end' }); return true; });
+    await bob.eval(() => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelector('.orbit-ui-group[data-group="@waiting"] .orbit-ui-sentinel')?.scrollIntoView({ block: 'end' }); return true; });
     const nextPage = await until(async () => { const count = await listRows(); return count > firstPage ? count : null; }, 10, 800);
-    ctx.check('the list draws its To do group in pages of 30 and the rest once its end is in view', firstPage >= 30 && firstPage % 30 === 0 && firstPage < 71 && nextPage > firstPage, { firstPage, nextPage });
+    ctx.check('on Related to me the list draws its first group, Waiting for me, in pages of 30 and the rest once its end is in view', firstPage >= 30 && firstPage % 30 === 0 && firstPage < 71 && nextPage > firstPage, { firstPage, nextPage });
 
     const parent = await request(maint, { operation: 'task.create', values: { title: '关系父任务', assignees: ['maint'] } });
     const related = await request(maint, { operation: 'task.create', values: { title: '关系关联任务', assignees: ['maint'] } });

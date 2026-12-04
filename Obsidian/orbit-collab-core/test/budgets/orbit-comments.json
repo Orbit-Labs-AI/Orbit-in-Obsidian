@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1549045,
-      "styles": 30544
+      "main": 1728034,
+      "styles": 36800
     },
     "evaluation": {
-      "ratio": 2.72,
+      "ratio": 2.83,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,28 +17,21 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 64
+      "modulesEvaluated": 66
     },
     "bootModules": [
       "orbit-collab-core/account-state.js",
       "orbit-collab-core/anchor-hints.js",
       "orbit-collab-core/comment-anchor.js",
-      "orbit-collab-core/comment-ranges.js",
-      "orbit-collab-core/comment-reactions.js",
-      "orbit-collab-core/comment-topics.js",
       "orbit-collab-core/comments.js",
       "orbit-collab-core/diagnostics.js",
       "orbit-collab-core/excerpt.js",
       "orbit-collab-core/markdown.js",
       "orbit-collab-core/permissions.js",
-      "orbit-collab-core/person-style.js",
       "orbit-collab-core/store-layout.js",
-      "orbit-collab-core/ui-kit.js",
-      "orbit-comments/src/drafts.js",
-      "orbit-comments/src/editor-extension.js",
-      "orbit-comments/src/margin.js",
       "orbit-comments/src/plugin.js",
       "orbit-comments/src/settings.js",
+      "orbit-comments/src/team-adapter.js",
       "orbit-core/collab/comment-anchor.js",
       "orbit-core/collab/core-constants.js",
       "orbit-core/collab/document-metadata.js",
@@ -54,6 +47,15 @@
       "orbit-core/collab/store-layout.js",
       "orbit-core/collab/ui-kit.js",
       "orbit-core/collab/vault-paths.js",
+      "orbit-core/comments/comment-ranges.js",
+      "orbit-core/comments/comment-reactions.js",
+      "orbit-core/comments/comment-topics.js",
+      "orbit-core/comments/drafts.js",
+      "orbit-core/comments/edition.js",
+      "orbit-core/comments/editor-extension.js",
+      "orbit-core/comments/margin.js",
+      "orbit-core/comments/plugin-core.js",
+      "orbit-core/comments/settings.js",
       "orbit-core/markdown/fences.js",
       "orbit-core/markdown/frontmatter.js",
       "orbit-core/markdown/markdown.js",

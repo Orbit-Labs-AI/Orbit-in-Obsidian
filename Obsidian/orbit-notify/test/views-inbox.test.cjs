@@ -52,6 +52,217 @@ test("while Identity starts the inbox shows its loading state instead of an erro
   } finally { env.done(); }
 });
 
+test("a comment row shows who wrote what on which passage, from the comments read model, in its first drawing, follows changes and replies in the row", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.comments = { revision: (kind, id) => (kind === "document" && id === "root-1" ? { expectedTopicHeads: ["h-root"], expectedSourceHash: "hash-1" } : {}) };
+    const row = { id: hex(7), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    let revision = 1;
+    const added = [];
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan for next week", original: "", headings: ["Plan", "Next week"], startLine: 12 },
+      comments: [{ id: "root-1", author: "alice", authors: ["alice"], agent: null, body: "Is this right?", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "bob", authors: ["agent", "bob"], agent: { harness: "Claude Code", model: "Opus 5.5" }, body: "@reader please check the **numbers**.", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => String(revision), add: async request => { added.push(request); return { ok: true }; } } };
+    const view = openView(env, env.ReminderView, plugin);
+    const builds = countBuilds(view);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    assert.ok(card, "the comment row is drawn as a card");
+    assert.equal(builds.activity, 1, "the first drawing is already the card; the row is not drawn again when the thread arrives");
+    assert.deepEqual([...card.querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@bob"]);
+    const glue = card.querySelector(".orbit-ui-agent-tags > .orbit-notify-glue");
+    assert.ok(glue, "the last tag and the time are one unit inside the tags");
+    assert.deepEqual([...glue.children].map(child => child.classList.contains("orbit-notify-time") ? "time" : child.textContent), ["@bob", "time"], "so the dot between them can never end or start a line");
+    assert.match(card.querySelector(".orbit-notify-comment-text").textContent, /please check the numbers/);
+    assert.equal(card.querySelector(".orbit-notify-comment-quote").textContent, "the plan for next week");
+    assert.match(card.querySelector(".orbit-notify-comment-place").textContent, /Plan › Next week/);
+    thread.comments[1].body = "@reader please check the totals.";
+    revision++;
+    env.host.app.workspace.trigger("orbit-comments:changed");
+    await env.advance(2000);
+    assert.match(view.contentEl.querySelector(".orbit-notify-row.is-comment .orbit-notify-comment-text").textContent, /check the totals/, "an edit from another device shows without a manual refresh");
+    const live = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    live.querySelector('[data-action="reply"]').click();
+    const field = live.querySelector(".orbit-notify-composer textarea");
+    assert.ok(field, "Reply opens a composer in the row");
+    field.value = "Checked, they add up.";
+    live.querySelector('[data-action="send"]').click();
+    await env.advance(500);
+    assert.deepEqual(added, [{ topicKind: "document", topicId: "root-1", parentId: "comment-2", text: "Checked, they add up.", expectedTopicHeads: ["h-root"], expectedParentHeads: ["h-2"], expectedSourceHash: "hash-1" }]);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("Reply opens its composer while the card's own click is still opening the thread, and a second click does not open it twice", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.comments = { revision: () => ({ expectedTopicHeads: ["h-root"], expectedSourceHash: "hash-1" }) };
+    const row = { id: hex(8), group: "thread:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan for next week", original: "", headings: ["Plan"], startLine: 12 },
+      comments: [{ id: "root-1", author: "alice", authors: ["alice"], agent: null, body: "Is this right?", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "alice", authors: ["alice"], agent: null, body: "@reader please check the numbers.", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    let opens = 0, finish = null;
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => "1",
+      open: () => { opens++; return new Promise(resolve => { finish = resolve; }); }, add: async () => ({ ok: true }) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    env.fire(card, "click", { button: 0 });
+    await env.advance(1500);
+    assert.equal(opens, 1, "a click on the card opens its thread");
+    card.querySelector('[data-action="reply"]').click();
+    assert.ok(card.querySelector(".orbit-notify-composer textarea"), "Reply opens its composer while the thread is still opening");
+    env.fire(card, "click", { button: 0 });
+    await env.advance(500);
+    assert.equal(opens, 1, "a second click while the thread opens does not open it again");
+    finish({ ok: true, status: "attached" });
+    await env.advance(2000);
+    assert.equal(plugin.activity(api.getActor()).find(item => item.id === row.id)?.read, true, "the opened card is read");
+    plugin.setPaneOpen("activity", "read", true); plugin.changed();
+    await env.advance(2000);
+    env.fire(view.contentEl.querySelector(".orbit-notify-row.is-comment"), "click", { button: 0 });
+    await env.advance(500);
+    assert.equal(opens, 2, "once the thread has opened, the card opens it again");
+    finish({ ok: true, status: "attached" });
+    await env.advance(500);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a pane whose last row is archived folds only after that row has left, so the panes below glide instead of jumping (qa-6)", async () => {
+  const env = await viewsEnv();
+  try {
+    const plugin = inboxPlugin(env, { inbox: [activityRow(1, { kind: "mention" }), activityRow(2)] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const pane = id => view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${id}"]`);
+    assert.equal(pane("mentions")?.classList.contains("is-folded"), false);
+    pane("mentions").querySelector('[data-action="archive"]').click();
+    await env.drain();
+    assert.equal(pane("mentions").classList.contains("is-folded"), false, "the emptied pane stays open while its last row leaves");
+    assert.equal(pane("mentions").querySelector(".orbit-ui-count")?.textContent, "0");
+    await env.advance(1000);
+    assert.equal(pane("mentions").classList.contains("is-folded"), true, "and folds once the row has left");
+    assert.equal(pane("edits").classList.contains("is-folded"), false);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a row of an archived page keeps the page's last name as its title and shows the shared Archive chip; a held task's to-do stays open as a placeholder", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    api.references = { version: 1, linkState: () => "archived", recordState: () => null, operations: () => [] };
+    api.held = (kind, id) => (kind === "task" && id === "t9" ? { key: "task:t9", kind, id, hold: "newer", reason: "" } : null);
+    const plugin = inboxPlugin(env, { api, inbox: [activityRow(1, { path: "Notes/Launch plan.md" })] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const row = view.contentEl.querySelector(".orbit-notify-row:not(.is-snapshot)");
+    assert.equal(row.querySelector(".orbit-notify-card-title").textContent, "Launch plan", "not just 'Page no longer available'");
+    assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    const listed = await plugin.listRequest();
+    assert.equal(listed.activity.find(item => item.path === "Notes/Launch plan.md")?.state, "archived", "notify.list marks the row with its page's state");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t9" }, api, api.getActor()), "held");
+    assert.equal(plugin.endState({ kind: "task", targetId: "t8" }, api, api.getActor()), "removed");
+    assert.equal(plugin.gone(api, "task", "t9", true, "missing-event"), false, "a held item is never reported as deleted");
+    assert.deepEqual(plugin.target({ kind: "assignment", topicKind: "task", topicId: "t9" }, api).held, "newer");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a comment card of a page that was archived shows the shared Archive chip", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const row = { id: hex(9), group: "thread:root-9", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 3,
+      commentId: "root-9", topicKind: "document", topicId: "root-9", at: Date.now() - 60000, count: 1, read: false };
+    const plugin = inboxPlugin(env, { api, inbox: [row] });
+    const thread = { id: "root-9", path: "Archive/Notes/Plan.md", state: "open", deleted: false, heads: ["h"], anchor: { quote: "x", headings: [], startLine: 2 },
+      document: { state: "archived", path: "Archive/Notes/Plan.md", at: new Date().toISOString(), by: "maint", kept: false },
+      comments: [{ id: "root-9", author: "alice", authors: ["alice"], agent: null, body: "Look here", createdAt: new Date().toISOString(), deleted: false, heads: ["h"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async () => thread, threadsRevision: () => "1", add: async () => ({}) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const card = view.contentEl.querySelector(".orbit-notify-row.is-comment");
+    assert.ok(card);
+    assert.equal(card.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
+    assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Plan");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a focused Activity row keeps the focus when a newer edit joins it and the row's lead changes", async t => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi();
+    const older = activityRow(1, { path: "Notes/Plan.md", sender: "alice" }), other = activityRow(2, { path: "Notes/Other.md", sender: "carol" });
+    const plugin = inboxPlugin(env, { api, inbox: [older, other] });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const rowOf = name => [...view.contentEl.querySelectorAll(".orbit-notify-row:not(.is-snapshot)")].find(row => row.querySelector(".orbit-notify-card-title")?.textContent.includes(name));
+    const before = rowOf("Plan");
+    assert.ok(before, "the Plan row is drawn");
+    const proto = Object.getPrototypeOf(before), rects = Object.getOwnPropertyDescriptor(proto, "getClientRects");
+    proto.getClientRects = function () { return this.isConnected ? [{ width: 1, height: 1 }] : []; };
+    t.after(() => { if (rects) Object.defineProperty(proto, "getClientRects", rects); else delete proto.getClientRects; });
+    before.focus();
+    assert.equal(env.host.document.activeElement, before, "the row takes the focus");
+    const key = before.dataset.key, id = before.dataset.id;
+    const { read: _read, ...newer } = { ...activityRow(3, { path: "Notes/Plan.md", sender: "alice" }), at: older.at + 30000 };
+    await plugin.delivery.ingest(api.getActor(), { rows: [newer], quiet: true }, api);
+    plugin.changed();
+    await env.advance(2000);
+    const after = view.contentEl.querySelector(`.orbit-notify-row[data-key="${key}"]`);
+    assert.ok(after, "the row keeps its key");
+    assert.notEqual(after.dataset.id, id, "the newer edit leads the row now");
+    assert.equal(env.host.document.activeElement?.dataset?.key, key, "the focus stays on the same row, not on its neighbour");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a comment mention that arrives as a reminder is a card from its first drawing, and the feed row that follows updates that card in place", async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi(), actor = api.getActor();
+    const reminder = { id: hex(30), kind: "document", targetId: "root-1", commentId: "comment-2", category: "comment-mention", sender: "alice", title: "Plan", sourcePath: "Notes/Plan.md", reason: "Mentioned in a comment" };
+    const plugin = inboxPlugin(env, { api, reminders: [reminder] });
+    plugin.feed = { status: { state: "unavailable", actor, at: Date.now(), reason: "" }, healthy: () => false, held: () => false };
+    const thread = { id: "root-1", path: "Notes/Plan.md", state: "open", deleted: false, heads: ["h-root"], anchor: { quote: "the plan", headings: ["Plan"], startLine: 4 },
+      comments: [{ id: "root-1", author: "carol", authors: ["carol"], agent: null, body: "Draft", createdAt: new Date(Date.now() - 120000).toISOString(), deleted: false, heads: ["h-root"] },
+        { id: "comment-2", author: "alice", authors: ["alice"], agent: null, body: "@reader have a look", createdAt: new Date(Date.now() - 60000).toISOString(), deleted: false, heads: ["h-2"] }] };
+    env.host.app.plugins.plugins["orbit-comments"] = { api: { version: 1, thread: async id => (id === "root-1" ? structuredClone(thread) : null), threadsRevision: () => "1", add: async () => ({}) } };
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const first = view.contentEl.querySelector(".orbit-notify-row.is-comment:not(.is-snapshot)");
+    assert.ok(first, "the reminder is drawn as the comment's card");
+    assert.equal(first.dataset.comment, "comment-2");
+    plugin.feed.status = { state: "ok", actor, at: Date.now(), reason: "" };
+    plugin.feed.healthy = () => true;
+    await plugin.delivery.ingest(actor, { rows: [{ id: hex(31), group: "thread:document:root-1", kind: "comment", reason: "comment-mention", sender: "alice", senders: ["alice"], path: "Notes/Plan.md", line: 4,
+      commentId: "comment-2", topicKind: "document", topicId: "root-1", at: Date.now() - 60000, count: 1 }], quiet: true }, api);
+    plugin.changed();
+    await env.advance(2000);
+    const cards = [...view.contentEl.querySelectorAll(".orbit-notify-row.is-comment:not(.is-snapshot)")];
+    assert.equal(cards.length, 1, "one card for the comment");
+    assert.equal(cards[0], first, "the feed row updates the same card in place, so the row is not drawn again");
+    assert.equal(cards[0].dataset.id, hex(31));
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("an Identity that stays unavailable past the start shows the error state", async () => {
   const env = await viewsEnv();
   try {
@@ -118,7 +329,7 @@ test("another identity's stored inbox never paints", async () => {
   } finally { env.done(); }
 });
 
-test("an epoch in which no shown row changed builds no row, and a change to one row's facts rebuilds that row only", async () => {
+test("an epoch in which no shown row changed builds no row, and a change to one row's facts rebuilds that row only, in place", async () => {
   const env = await viewsEnv();
   try {
     const inbox = Array.from({ length: 12 }, (_, index) => activityRow(index + 1));
@@ -140,7 +351,8 @@ test("an epoch in which no shown row changed builds no row, and a change to one 
     await view.render(true);
     await env.settle();
     assert.equal(builds.activity, 1);
-    assert.deepEqual([...rowsOf(view)].filter(row => !before.includes(row)).map(row => row.dataset.id), [inbox[4].id]);
+    assert.deepEqual([...rowsOf(view)], before, "every row keeps its element; the changed one is updated in place, not re-created");
+    assert.deepEqual(before.filter(row => row.textContent.includes("Renamed")).map(row => row.dataset.id), [inbox[4].id]);
     await view.onClose();
   } finally { env.done(); }
 });
@@ -163,8 +375,9 @@ test("a sync-conflict to-do shows Orbit Sync's card alone, without Notify's own 
   } finally { env.done(); }
 });
 
-test("a row that is read leaves its pane at once: the list updates without waiting, and the leaving row fades without reading layout", async () => {
+test("a row that is read starts leaving its pane at once, fades in its place without reading layout, and arrives in Read after its rows were measured once", async () => {
   const env = await viewsEnv();
+  let restoreAnimate = () => {};
   try {
     const inbox = [activityRow(1), activityRow(2), activityRow(3, { read: true })];
     const plugin = inboxPlugin(env, { inbox });
@@ -174,15 +387,24 @@ test("a row that is read leaves its pane at once: the list updates without waiti
     await env.settle();
     const leaving = view.contentEl.querySelector(`.orbit-notify-row[data-id="${inbox[1].id}"]`);
     const section = leaving.dataset.section;
-    let rowReads = 0;
+    const reads = new Map(), exits = [];
     for (const row of view.contentEl.querySelectorAll(".orbit-notify-row")) {
-      for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { rowReads++; return 0; } });
-      row.getClientRects = () => { rowReads++; return []; };
-      row.getBoundingClientRect = () => { rowReads++; return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
+      const count = () => reads.set(row.dataset.id, (reads.get(row.dataset.id) || 0) + 1);
+      for (const name of ["offsetHeight", "offsetTop", "clientHeight", "scrollHeight"]) Object.defineProperty(row, name, { configurable: true, get() { count(); return 0; } });
+      row.getClientRects = () => { count(); return []; };
+      row.getBoundingClientRect = () => { count(); return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; };
     }
+    const proto = Object.getPrototypeOf(leaving), had = Object.hasOwn(proto, "animate");
+    proto.animate = function animate(keyframes, options) { const animation = { keyframes, options, cancel() {} }; if (this.dataset?.id === inbox[1].id && keyframes[0]?.opacity === 1) exits.push(animation); return animation; };
+    restoreAnimate = () => { if (!had) delete proto.animate; };
     plugin.markActivity([inbox[1].id], true);
     await view.render(true);
-    assert.equal(rowReads, 0);
+    assert.equal(reads.get(inbox[1].id) || 0, 0, "the leaving row is never measured");
+    assert.equal(reads.get(inbox[0].id) || 0, 0, "the rows of the pane it leaves are not measured while it fades");
+    assert.equal(reads.get(inbox[2].id), 2, "the Read pane's row is measured once before and once after the arrival, for its glide");
+    assert.deepEqual(exits.map(animation => animation.keyframes.map(frame => [frame.opacity, frame.transform])), [[[1, "translateX(0)"], [0, "translateX(24px)"]]]);
+    assert.equal(leaving.isConnected, true, "it stays in its place while it fades");
+    exits[0].onfinish();
     const moved = view.contentEl.querySelector(`.orbit-notify-pane[data-pane="read"] .orbit-notify-row[data-id="${inbox[1].id}"]`);
     assert.ok(moved);
     assert.ok(leaving.classList.contains("is-leaving"));
@@ -190,6 +412,31 @@ test("a row that is read leaves its pane at once: the list updates without waiti
     await env.advance(150);
     assert.equal(leaving.isConnected, false);
     assert.equal(view.contentEl.querySelector(`.orbit-notify-pane[data-pane="${section}"] .orbit-notify-row[data-id="${inbox[1].id}"]`), null);
+    await view.onClose();
+  } finally { restoreAnimate(); env.done(); }
+});
+
+test("a row that gains a newer change of the same person keeps its place: no row leaves and none arrives", async () => {
+  const env = await viewsEnv();
+  try {
+    const page = "Notes/Plan.md";
+    const inbox = [activityRow(2, { path: page }), activityRow(3, { path: page })];
+    for (const row of inbox) row.group = `doc:${page}:alice`;
+    const plugin = inboxPlugin(env, { inbox });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.settle();
+    const pane = () => view.contentEl.querySelector('.orbit-notify-pane[data-pane="edits"]');
+    const before = pane().querySelectorAll(".orbit-notify-row");
+    assert.equal(before.length, 1, "the two edits are one row");
+    const key = before[0].dataset.key;
+    inbox.unshift({ ...activityRow(1, { path: page }), group: `doc:${page}:alice` });
+    plugin.changed();
+    await view.render(true);
+    const after = pane().querySelectorAll(".orbit-notify-row");
+    assert.equal(after.length, 1);
+    assert.equal(after[0].dataset.key, key, "the row keeps its key while its newest change moves on");
+    assert.equal(view.contentEl.querySelectorAll(".orbit-notify-row.is-leaving").length, 0);
     await view.onClose();
   } finally { env.done(); }
 });

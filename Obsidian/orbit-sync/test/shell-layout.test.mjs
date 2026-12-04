@@ -525,3 +525,47 @@ test("Apply now waits for a running sync, and a drag or unsaved text outside a n
   assert.equal(await sync.applyTeamNow(), true);
   assert.equal(sync.blocked, "");
 });
+
+test("a team layout carries no tab-group sizes, and applying it keeps this device's sizes of the groups it shares", () => {
+  const captured = layoutModule.sidebarsOf({
+    left: { id: "L", type: "split", direction: "horizontal", width: 300, children: [{ id: "T1", type: "tabs", dimension: 70, children: [leaf("a", "file-explorer")] }, { id: "T2", type: "tabs", dimension: 30, children: [leaf("b", "search")] }] },
+    right: { id: "R", type: "split", direction: "horizontal", children: [{ id: "T3", type: "tabs", dimension: 100, children: [leaf("c", "outline")] }] },
+  });
+  assert.equal(JSON.stringify(captured).includes("dimension"), false, "the captured file holds the structure but no size");
+  const device = {
+    left: { id: "L", type: "split", direction: "horizontal", width: 260, children: [{ id: "T1", type: "tabs", dimension: 35, children: [leaf("a", "file-explorer")] }] },
+    right: { id: "R", type: "split", direction: "horizontal", children: [{ id: "T3", type: "tabs", dimension: 100, children: [leaf("c", "outline")] }] },
+  };
+  const olderTeamFile = {
+    left: { id: "L", type: "split", direction: "horizontal", children: [{ id: "T1", type: "tabs", dimension: 70, children: [leaf("a", "file-explorer")] }, { id: "T2", type: "tabs", dimension: 30, children: [leaf("b", "search")] }] },
+    right: { id: "R", type: "split", direction: "horizontal", children: [{ id: "T3", type: "tabs", children: [leaf("c", "outline")] }] },
+  };
+  const merged = withTeamLayout(device, olderTeamFile);
+  assert.equal(merged.left.children.length, 2, "the team's structure arrives");
+  assert.equal(merged.left.children[0].dimension, 35, "a group this device has keeps its own size");
+  assert.equal(Object.hasOwn(merged.left.children[1], "dimension"), false, "a new group takes an equal share, never the maintainer's size");
+  assert.equal(merged.left.width, 260);
+});
+
+test("A maintainer's sidebar change in the first seconds after the start reaches the team layout once the start is quiet, instead of being dropped", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const settle = async () => { for (let index = 0; index < 6; index++) await new Promise(resolve => setImmediate(resolve)); };
+  const parts = makeApp({ layoutReady: true });
+  const configParts = makeConfig({ role: "maintainer", login: "maint" });
+  const { sync } = makeSync(parts, configParts);
+  sync.accountState = async () => null;
+  sync.start();
+  const changed = deviceLayout();
+  changed.right.children[0].children.push(leaf("g", "localgraph"));
+  parts.setLive(changed);
+  t.mock.timers.tick(1000);
+  sync.onLayoutChange();
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(configParts.written.length, 0, "nothing is captured while the start is quiet");
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(configParts.written.length, 1, "the change is captured once the start is quiet");
+  assert.match(JSON.stringify(configParts.written[0].value), /localgraph/);
+  sync.stop();
+});

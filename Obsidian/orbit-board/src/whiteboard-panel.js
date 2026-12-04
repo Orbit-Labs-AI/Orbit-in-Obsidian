@@ -65,7 +65,7 @@ function movedLater(own, known) {
 }
 
 function unsupportedLayoutError(error) {
-  if (UNSUPPORTED_LAYOUT_CODES.includes(error?.code)) return true;
+  if (UNSUPPORTED_LAYOUT_CODES.includes(error?.code) || UNSUPPORTED_LAYOUT_CODES.includes(error?.detail)) return true;
   const message = String(error?.message || "").trim();
   return UNSUPPORTED_LAYOUT_MESSAGES.some(text => message === text || message === t(text) || message.startsWith(`${text.replace(/\.$/, "")}:`));
 }

@@ -18,6 +18,29 @@
       "el(…, \"button\")",
       "role=\"button\""
     ],
+    "orbit-core/comments/comment-selection.js": [
+      "createElement(\"button\")",
+      "createElement(\"button\")"
+    ],
+    "orbit-core/comments/discussion.js": [
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")"
+    ],
+    "orbit-core/comments/margin.js": [
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "role=\"button\""
+    ],
     "orbit-core/split-explorer/explorer-core.js": [
       "createElement(\"button\")",
       "role=\"button\"",
@@ -45,6 +68,35 @@
       "orbit-ui-chip",
       "orbit-ui-chip"
     ],
+    "orbit-core/comments/comment-selection.js": [
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn-label",
+      "orbit-ui-btn-label"
+    ],
+    "orbit-core/comments/discussion.js": [
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn-label",
+      "orbit-ui-btn-label",
+      "orbit-ui-chip",
+      "orbit-ui-icon-btn"
+    ],
+    "orbit-core/comments/margin.js": [
+      "orbit-ui-btn-label",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip"
+    ],
     "orbit-core/stats/stats-view.js": [
       "orbit-ui-pop-title"
     ]
@@ -64,6 +116,11 @@
     "orbit-core/node/git-history.js": [
       "Collaboration/**",
       "collaboration/**"
+    ]
+  },
+  "view-writes-data-json": {
+    "orbit-core/comments/margin.js": [
+      "plugin.updateSettings("
     ]
   }
 }

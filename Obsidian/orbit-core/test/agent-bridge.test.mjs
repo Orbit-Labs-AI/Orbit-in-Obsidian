@@ -81,12 +81,40 @@ describe("orbit-core agent bridge (V3-18)", () => {
       }),
       err => {
         assert.ok(err.message.includes(STAGING_SAFETY_WARNING));
-        assert.equal(err.code, "ETIMEDOUT");
+        assert.equal(err.code, "TRANSPORT_ERROR");
+        assert.equal(err.detail, "ETIMEDOUT");
         return true;
       },
     );
     assert.deepEqual(deferred, ["/tmp/orbit-agent-stage-test"]);
     assert.deepEqual(removed, []);
+
+    const results = new Map();
+    await assert.rejects(
+      () => runAgentBridge({
+        argv: ["--vault", "Demo", "--path", "/tmp/demo", "--input", "/tmp/req.json"],
+        readFileFn: async file => {
+          if (String(file).endsWith("req.json")) return Buffer.from('{"operation":"decision.end","id":"x"}', "utf8");
+          if (results.has(String(file))) return results.get(String(file));
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        realpathFn: async target => path.resolve(target),
+        mkdtempFn: async () => "/tmp/orbit-agent-stage-code",
+        writeFileFn: async () => {},
+        rmFn: async () => {},
+        sleep: async () => {},
+        execFile: async (_cmd, args) => {
+          if (args[1] === "vault") return { stdout: "/tmp/demo\n" };
+          results.set(path.join("/tmp/orbit-agent-stage-code", "result.json"), JSON.stringify({ ok: false, error: "Only the decision owner can end the vote.", code: "not-owner" }));
+          return { stdout: "" };
+        },
+      }),
+      err => err.code === "FORBIDDEN" && err.detail === "not-owner" && /decision owner/.test(err.message),
+    );
+    await assert.rejects(
+      () => runAgentBridge({ argv: ["--vault", "Demo", "--path", "/tmp/demo", "--input", "/tmp/req.json"], readFileFn: async () => Buffer.from("{oops", "utf8") }),
+      err => err.code === "INVALID_ARGUMENT" && /not JSON/.test(err.message),
+    );
     assert.equal(normalizeFailureReason(new Error("boom")), "boom");
     assert.equal(asciiJson("中文"), "\"\\u4e2d\\u6587\"");
   });

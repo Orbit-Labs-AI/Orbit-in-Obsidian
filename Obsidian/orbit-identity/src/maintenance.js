@@ -8,7 +8,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { button, banner } = require("./ui");
+const { button, banner, messageOf } = require("./ui");
 
 const DAY = 86400000;
 const INSTALL_LEFTOVER = /^\.orbit-[a-z0-9-]+-(?:backup|install)\.[A-Za-z0-9]+$/, INSTALL_DAYS = 7;
@@ -310,8 +310,67 @@ class NormalizeReportModal extends ReportModal {
   }
 }
 
+const FINDING_TEXT = Object.freeze({
+  dangling: "Records that point to a document gone without a trace", "dangling-record": "Records that point to a record that no longer exists",
+  orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses", cycle: "Chains of tasks that lead to no live document",
+  leak: "Items whose documents were archived or deleted elsewhere", "stale-operation": "Operations left planned for more than 7 days",
+  "partial-operation": "Operations that ended with problems", forked: "Archived copies of pages that live on under another name", "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them", "unreadable-operation": "Operation records that could not be read",
+});
+
 class MaintenanceModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Rebuild caches and clean up")); }
+  journalSection() {
+    let held = null;
+    try { held = this.plugin.journal?.held?.() || null; } catch { held = null; }
+    if (!held) return;
+    const section = this.section(t("Shared log"));
+    section.dataset.section = "journal";
+    const total = held.records.length + held.files.length + held.ignored.length;
+    if (!total) { section.createDiv({ cls: "orbit-ui-empty", text: t("Every record and file of the shared log reads normally.") }); return; }
+    const newer = held.records.some(entry => entry.hold === "newer") || held.files.some(entry => entry.kind === "newer");
+    section.createDiv({ cls: "orbit-ui-field-help", text: t("{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.", { records: held.records.length, files: held.files.length, ignored: held.ignored.length }) });
+    section.createDiv({ cls: "orbit-ui-field-help", text: newer ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.") : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves.") });
+    const holder = section.createDiv();
+    const draw = (by = {}) => {
+      const who = path => by[path] ? " · " + t("added by {who}", { who: by[path] }) : "";
+      const entries = [
+        ...held.records.map(entry => [t("Record {key}", { key: entry.key }), t(entry.reason)]),
+        ...held.files.map(entry => [entry.path, t(entry.reason) + who(entry.path)]),
+        ...held.ignored.map(entry => [entry.path, t("Ignored: {reason}", { reason: t(entry.reason) }) + who(entry.path)]),
+      ];
+      holder.empty();
+      this.ends.push(windowed(holder, entries, (parent, [title, meta]) => row(parent, title, meta), this.modalEl));
+    };
+    draw();
+    void this.plugin.journal.addedBy?.([...held.files, ...held.ignored].map(entry => entry.path))?.then(by => { if (!this.closed) draw(by); }).catch(() => {});
+  }
+  lifecycleSection() {
+    const service = this.plugin.referencesService?.();
+    if (!service) return;
+    const section = this.section(t("Document lifecycle"));
+    section.dataset.section = "lifecycle";
+    section.createDiv({ cls: "orbit-ui-field-help", text: t("Archives and deletions keep track of what belonged to the documents. Whatever a person wrote waits here for a decision; only derived data is collected.") });
+    const holder = section.createDiv();
+    holder.createDiv({ cls: "orbit-ui-empty", text: t("Working…") });
+    void service.scan().then(report => {
+      if (this.closed) return;
+      holder.empty();
+      const entries = Object.entries(report.counts || {});
+      if (!entries.length) { holder.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to review.") }); return; }
+      const list = holder.createDiv({ cls: "orbit-ui-list" });
+      for (const [type, count] of entries) row(list, t(FINDING_TEXT[type] || type), String(count));
+      const actions = holder.createDiv({ cls: "orbit-ui-list-actions" });
+      if (report.counts.leak) button(actions, t("Review {count} item(s)", { count: report.counts.leak }), async () => {
+        const impact = await service.settleImpact({});
+        const { openImpactDialog } = require("../../orbit-collab-core/lifecycle-dialog");
+        const choices = await openImpactDialog(service, { action: "archive", paths: [], impact, mode: "settle" });
+        if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
+      }, { primary: true });
+      const partial = (report.findings || []).filter(finding => finding.type === "partial-operation");
+      if (partial.length) button(actions, t("Try again ({count})", { count: partial.length }), () => this.run(async () => { for (const finding of partial) { try { await service.retry(finding.operation); } catch {} } this.show(await status(this.plugin)); }), { primary: !report.counts.leak });
+      button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });
+    }).catch(error => { if (!this.closed) { holder.empty(); banner(holder, "warning", messageOf(error)); } });
+  }
   load() { return this.run(async () => this.show(await status(this.plugin))); }
   show(state, result = null) {
     if (this.closed) return;
@@ -330,6 +389,8 @@ class MaintenanceModal extends ReportModal {
       const element = row(device, describe(item), t("Empty it yourself when you no longer need what it holds."));
       if (typeof this.app.showInFolder === "function") button(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
     }
+    this.journalSection();
+    this.lifecycleSection();
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
       const waits = state.shared.filter(item => item.action === "wait"), removals = state.shared.filter(item => item.action === "delete");

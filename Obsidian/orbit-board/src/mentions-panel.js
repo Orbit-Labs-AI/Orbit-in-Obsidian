@@ -7,6 +7,7 @@ const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, colla
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 
 const MENTION_ACTION_DEADLINE_MS = 3600000;
+const inlineMark = (parent, options) => require("../../orbit-core/ui/controls").inlineMark(parent, options);
 const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
 const MAX_DEPTH = 3;
 
@@ -44,8 +45,15 @@ function breadcrumb(record) {
   return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
 }
 function textLines(record) {
-  return String(record.source?.text || richText(record, true) || "").split("\n")
-    .map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
+  const lines = String(record.source?.text || richText(record, true) || "").split("\n"), kept = [];
+  let fence = null;
+  for (const line of lines) {
+    const mark = /^(?:\s*>\s?)*\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null; continue; }
+    if (mark && /^\s*orbit-/.test(mark[2])) { fence = mark[1]; continue; }
+    kept.push(line);
+  }
+  return kept.map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
 }
 function notifyTimes(app, ids) {
   try {
@@ -86,6 +94,8 @@ function newestFirst(items, timeOf) {
 
 const mentionsPanel = {
   renderMentions(tasks, snapshot) {
+    const keys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("mentions", snapshot) || null : null;
+    this.mentionsUnread = new Set(keys ? tasks.filter(record => this.mentionUnread(record, keys)).map(record => record.id) : []);
     const groups = new Map();
     for (const record of tasks) {
       const path = record.source?.path || record.values.note || "";
@@ -131,7 +141,20 @@ const mentionsPanel = {
       if (!accessByRecord.has(record.id)) accessByRecord.set(record.id, this.mentionActionAccess(record, snapshot, sharedLinkRefusal));
       return accessByRecord.get(record.id);
     };
-    const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
+    const rowSig = ({ record, depth }) => {
+      const assignees = assigneesOf(record), access = accessOf(record);
+      return JSON.stringify([
+        record.heads, record.values?.title, record.nativeKind, record.source,
+        Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
+        assignees, assignees.map(id => memberLabels.get(id) || ""),
+        docTaskCounts.get(record.id) || 0, snapshot.canWrite, conflicted(record),
+        access.convert?.text || "", access.link?.text || "",
+        this.mentionErrors?.get(record.id)?.text || "", compact, lang, this.mentionsUnread.has(record.id), Boolean(keys),
+      ]);
+    };
+    const renderRow = (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal, accessOf(record));
+    this.mentionPaged = Boolean(keys);
+    const groupSpecs = keys ? this.waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) : !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
       return {
@@ -153,18 +176,8 @@ const mentionsPanel = {
           return byTitle ? hierarchy(sorted) : newestFirst(hierarchy(sorted), timeOf);
         },
         rowKey: ({ record }) => record.id,
-        rowSig: ({ record, depth }) => {
-          const assignees = assigneesOf(record), access = accessOf(record);
-          return JSON.stringify([
-            record.heads, record.values?.title, record.nativeKind, record.source,
-            Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
-            assignees, assignees.map(id => memberLabels.get(id) || ""),
-            docTaskCounts.get(record.id) || 0, snapshot.canWrite, conflicted(record),
-            access.convert?.text || "", access.link?.text || "",
-            this.mentionErrors?.get(record.id)?.text || "", compact, lang,
-          ]);
-        },
-        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal, accessOf(record)),
+        rowSig,
+        renderRow,
       };
     });
     syncPanelGroups(this, {
@@ -172,6 +185,22 @@ const mentionsPanel = {
       groups: groupSpecs,
       empty: !groupSpecs.length ? { icon: "at-sign", text: t("No mentions match these filters. Choose All or clear the search.") } : null,
     });
+  },
+
+  waitingMentionGroups(tasks, { rowSig, renderRow, lang, snapshot }) {
+    const flat = records => [...records].sort((a, b) => String(a.source?.path || "").localeCompare(String(b.source?.path || "")) || (a.source?.line || 0) - (b.source?.line || 0)).map(record => ({ record, depth: 0 }));
+    const { notifyEntries, joinWaiting, withEntries } = require("./waiting"), entries = notifyEntries(this, "mentions", snapshot);
+    let waiting = tasks.filter(record => this.mentionsUnread.has(record.id)), extra = [];
+    if (entries) {
+      const joined = joinWaiting(entries, waiting, record => require("../../orbit-collab-core/notify-sections").mentionKeysOf(record));
+      waiting = joined.items; extra = joined.entries; this.mentionsUnread = new Set(waiting.map(record => record.id));
+    }
+    const rest = tasks.filter(record => !this.mentionsUnread.has(record.id));
+    const spec = (key, title, icon, records, extra) => ({ key: `mentions:${key}`, pageKey: `mentions:${key}`, datasetGroup: key, title: t(title), icon, iconKey: icon, count: records.length,
+      items: () => flat(records), rowKey: ({ record }) => record.id, rowSig, renderRow, ...extra });
+    return [withEntries(spec("@waiting", "Waiting for me", "inbox", waiting, { folded: false, tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.mentions.describe),
+      tail: waiting.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waiting.length ? "" : `nothing:${lang}` }), extra, this),
+    ...(rest.length ? [spec("@history", "Mentions not yet turned into tasks", "at-sign", rest, { folded: true })] : [])];
   },
 
   mentionClock(ids, byTitle) {
@@ -233,7 +262,7 @@ const mentionsPanel = {
   },
 
   renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined, knownAccess = null) {
-    const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
+    const [kind, label, icon] = granularity(record), lines = textLines(record), trail = [...(this.mentionPaged ? [friendly(fileName(record.source?.path))] : []), ...breadcrumb(record)].filter(Boolean).join(" › ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
     row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
     kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
@@ -242,6 +271,7 @@ const mentionsPanel = {
     const text = kind === "document" ? friendly(fileName(record.source?.path)) : lines[0] || plain(record.values.title) || trail;
     kit.el(title, "span", "orbit-board-title", text).title = lines.join("\n") || text;
     const marks = kit.el(title, "span", "orbit-board-marks");
+    if (this.mentionsUnread?.has(record.id)) { row.classList.add("is-unread"); inlineMark(marks, { text: t("Unread"), tone: "accent" }); }
     if (kind === "document") {
       const count = docTaskCounts
         ? (docTaskCounts.get(record.id) || 0)
@@ -300,6 +330,7 @@ const mentionsPanel = {
     try {
       if (control?.isConnected) await runBusy(control, () => action(), { deadlineMs: MENTION_ACTION_DEADLINE_MS });
       else await action();
+      if (["Convert to task", "Link to task", "Propose decision", "Open source"].includes(label)) this.markMentionRead?.(id);
       if (this.mentionErrors?.delete(id)) this.refreshSafely(true);
     } catch (error) {
       if (error?.code === LOAD_TIMEOUT_CODE) return;

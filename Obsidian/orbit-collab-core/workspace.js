@@ -151,25 +151,26 @@ function createdKey(record) {
 }
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const INVALID_FIELD_TEXT = Object.freeze({ title: "Invalid title.", description: "Invalid description.", project: "Invalid project.", cycle: "Invalid cycle.", due: "Invalid due.", decisionId: "Invalid decisionId.", note: "Invalid note.", labels: "Invalid labels.", blockedBy: "Invalid blockedBy." });
+const invalidPatch = message => Object.assign(new Error(message), { code: "INVALID_ARGUMENT" });
 function validateTaskPatch(patch) {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw new Error("Unsupported native task field.");
-  if (patch.mentions !== undefined && (!Array.isArray(patch.mentions) || patch.mentions.length > 100 || patch.mentions.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.mentions).size !== patch.mentions.length)) throw new Error("Link up to 100 distinct mentions.");
-  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw new Error("Link up to 20 distinct Markdown notes outside private and archive folders.");
-  for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw new Error(INVALID_FIELD_TEXT[key]);
-  if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw new Error("Enter a title of 1–300 characters on one line.");
-  if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error("Unknown status.");
-  if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) throw new Error("Unknown priority.");
-  if (patch.permission !== undefined && !["team", "participants", "owner"].includes(patch.permission)) throw new Error("Unknown permission.");
-  if (patch.editors !== undefined && (!Array.isArray(patch.editors) || patch.editors.length > 100 || patch.editors.some(login => !validLogin(login)))) throw new Error("Invalid editors.");
-  if (patch.parentId !== undefined && patch.parentId !== "" && !TASK_ID.test(patch.parentId)) throw new Error("Invalid parentId.");
-  if (patch.assignees !== undefined && (!Array.isArray(patch.assignees) || patch.assignees.length > 100 || patch.assignees.some(v => !validLogin(v)))) throw new Error("Invalid assignees.");
-  if (patch.assignee !== undefined && patch.assignee !== "" && !validLogin(patch.assignee)) throw new Error("Invalid assignee.");
-  if (patch.rank !== undefined && !Number.isFinite(patch.rank)) throw new Error("Invalid rank.");
-  if (patch.archived !== undefined && typeof patch.archived !== "boolean") throw new Error("Invalid archived value.");
-  if (patch.related !== undefined && (!Array.isArray(patch.related) || patch.related.length > 100 || patch.related.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.related).size !== patch.related.length)) throw new Error("Relate up to 100 distinct tasks.");
-  for (const key of ["labels", "blockedBy"]) if (patch[key] !== undefined && (!Array.isArray(patch[key]) || patch[key].length > 100 || patch[key].some(v => typeof v !== "string" || v.length > 100))) throw new Error(INVALID_FIELD_TEXT[key]);
-  if (patch.note && !safePath(patch.note)) throw new Error("Use a safe Markdown related-note path.");
-  if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw invalidPatch("Unsupported native task field.");
+  if (patch.mentions !== undefined && (!Array.isArray(patch.mentions) || patch.mentions.length > 100 || patch.mentions.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.mentions).size !== patch.mentions.length)) throw invalidPatch("Link up to 100 distinct mentions.");
+  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw invalidPatch("Link up to 20 distinct Markdown notes outside private and archive folders.");
+  for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw invalidPatch(INVALID_FIELD_TEXT[key]);
+  if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw invalidPatch("Enter a title of 1–300 characters on one line.");
+  if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw invalidPatch("Unknown status.");
+  if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) throw invalidPatch("Unknown priority.");
+  if (patch.permission !== undefined && !["team", "participants", "owner"].includes(patch.permission)) throw invalidPatch("Unknown permission.");
+  if (patch.editors !== undefined && (!Array.isArray(patch.editors) || patch.editors.length > 100 || patch.editors.some(login => !validLogin(login)))) throw invalidPatch("Invalid editors.");
+  if (patch.parentId !== undefined && patch.parentId !== "" && !TASK_ID.test(patch.parentId)) throw invalidPatch("Invalid parentId.");
+  if (patch.assignees !== undefined && (!Array.isArray(patch.assignees) || patch.assignees.length > 100 || patch.assignees.some(v => !validLogin(v)))) throw invalidPatch("Invalid assignees.");
+  if (patch.assignee !== undefined && patch.assignee !== "" && !validLogin(patch.assignee)) throw invalidPatch("Invalid assignee.");
+  if (patch.rank !== undefined && !Number.isFinite(patch.rank)) throw invalidPatch("Invalid rank.");
+  if (patch.archived !== undefined && typeof patch.archived !== "boolean") throw invalidPatch("Invalid archived value.");
+  if (patch.related !== undefined && (!Array.isArray(patch.related) || patch.related.length > 100 || patch.related.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.related).size !== patch.related.length)) throw invalidPatch("Relate up to 100 distinct tasks.");
+  for (const key of ["labels", "blockedBy"]) if (patch[key] !== undefined && (!Array.isArray(patch[key]) || patch[key].length > 100 || patch[key].some(v => typeof v !== "string" || v.length > 100))) throw invalidPatch(INVALID_FIELD_TEXT[key]);
+  if (patch.note && !safePath(patch.note)) throw invalidPatch("Use a safe Markdown related-note path.");
+  if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) throw invalidPatch("Use a valid YYYY-MM-DD due date.");
 }
 function propertyLines(key, value) {
   try { return serialize({ [key]: value }).split("\n").slice(1, -2); }
@@ -2414,6 +2415,12 @@ class WorkspaceService {
     for (const file of [...cache.keys()]) if (!listed.has(file)) cache.delete(file);
     return foldLayout(lists, { now: Date.now() });
   }
+  journalHolds() {
+    try {
+      const journal = this.plugin.journal, state = journal?.held?.();
+      return Boolean(state && (state.records?.length || state.files?.length)) || Boolean(journal?.errors?.()?.length);
+    } catch { return true; }
+  }
   setBoardLayout({ nodes } = {}) {
     const run = (this.boardQueue || Promise.resolve()).then(async () => {
       this.assertWrite(); await this.indexReady(); const actor = this.actor;
@@ -2425,8 +2432,8 @@ class WorkspaceService {
       const before = await adapter.exists(path) ? await adapter.read(path) : "";
       const peers = await this.foldBoardFiles();
       const preserved = this.quarantinedPersistedIds();
-      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource();
-      const exists = id => !complete || this.records.has(id) || preserved.has(id) || Boolean(this.plugin.journal.get("task", id));
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
+      const exists = id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds?.has(id) || Boolean(this.plugin.journal.get("task", id)) || Boolean(this.plugin.journal.heldRecord?.("task", id));
       const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, { peers }));
       this.assertActor(actor);
       if (text !== before) {

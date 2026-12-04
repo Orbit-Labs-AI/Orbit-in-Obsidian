@@ -253,22 +253,31 @@ async function writeMissingPropertyTypes(plugin) {
   const actor = plugin.getActor();
   if (plugin.typesChecked || plugin.disposed || !actor || !plugin.isAdmin(actor)) return 0;
   plugin.typesChecked = true;
+  const canonical = new Map(properties.ORDER.map(key => [key.toLowerCase(), key]));
+  const nameOf = key => canonical.get(key.toLowerCase()) ?? key;
+  const pageKeys = new Set(properties.KINDS.human.required.map(key => key.toLowerCase()));
   const manager = plugin.app.metadataTypeManager;
   if (typeof manager?.setType === "function" && manager.types && typeof manager.types === "object") {
     const known = new Set(Object.keys(manager.types).map(key => key.toLowerCase()));
     const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-    for (const [key, type] of added) manager.setType(key, type);
+    for (const [key, type] of added) manager.setType(nameOf(key), type);
     return added.length;
   }
   const adapter = plugin.app.vault.adapter, path = `${plugin.app.vault.configDir}/types.json`;
   const value = await adapter.exists(path) ? JSON.parse(await adapter.read(path)) : { types: {} };
   if (!value || typeof value.types !== "object" || Array.isArray(value.types)) return 0;
-  const known = new Set(Object.keys(value.types).map(key => key.toLowerCase()));
-  const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-  if (!added.length) return 0;
-  for (const [key, type] of added) value.types[key] = type;
+  const present = new Map(Object.keys(value.types).map(key => [key.toLowerCase(), key]));
+  let changed = 0;
+  for (const [key, type] of Object.entries(properties.TYPES)) {
+    const name = nameOf(key), found = present.get(key.toLowerCase());
+    if (found === name || (found !== undefined && !pageKeys.has(key.toLowerCase()))) continue;
+    if (found === undefined) value.types[name] = type;
+    else { value.types[name] = value.types[found]; delete value.types[found]; }
+    changed++;
+  }
+  if (!changed) return 0;
   await adapter.write(path, `${JSON.stringify(value, null, 2)}\n`);
-  return added.length;
+  return changed;
 }
 
 async function writeStoreCatalog(plugin) {

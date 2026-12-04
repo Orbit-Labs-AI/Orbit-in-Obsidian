@@ -879,15 +879,18 @@ class AccessPart {
       .split("\n").filter(Boolean).map(line => {
         const [sha, parentsStr, email, name] = line.split("\0");
         const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
-        return { sha, parents, login: loginOf(email, name, members, { strict: true }) };
+        return { sha, parents, email: String(email || "").trim(), login: loginOf(email, name, members, { strict: true }) };
       });
     const adminCandidates = parsed.filter(item => authority.allows(item));
     const mergeAuthored = await mergeCommitsAuthored(this.git, guard.path, adminCandidates.filter(item => item.parents.length > 1));
-    const signers = await loadSigners(this.git, authority, members, { signersPaths: [guard.path.replace(/[^/]+$/, "allowed_signers")] });
+    const signers = guard.signers && typeof guard.signers === "object" ? guard.signers : await loadSigners(this.git, authority, members, { signersPaths: [guard.path.replace(/[^/]+$/, "allowed_signers")] });
+    const roots = Array.isArray(signers.roots) ? signers.roots.filter(root => /^[0-9a-f]{40}$/i.test(String(root))) : [];
+    const before = async sha => roots.length > 0 && (await Promise.all(roots.map(root => this.git.run(["merge-base", "--is-ancestor", sha, root], { ok: [0, 1, 128] })
+      .then(result => result.code === 0, () => false)))).every(Boolean);
     const versions = [];
     for (const item of adminCandidates) {
       if (item.parents.length > 1 && !mergeAuthored.has(item.sha)) continue;
-      if (signers.active && !(await verifyCommitSignature(this.git, item.sha, signers))) continue;
+      if (signers.active && !(await before(item.sha)) && !(await verifyCommitSignature(this.git, item.sha, signers, null, null, item))) continue;
       versions.push(item.sha);
     }
     const left = new Set(shas);

@@ -54,12 +54,18 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   if (onClick) node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); onClick(login); });
   parent.appendChild(node); return node;
 }
+let pickerTitles = 0;
+
 class PickerModal extends Modal {
-  constructor(app, choose, heading) { super(app); this.choose = choose; this.heading = heading; this.busy = false; }
+  constructor(app, choose, heading, { onClosed = null } = {}) { super(app); this.choose = choose; this.heading = heading; this.busy = false; this.onClosed = onClosed; }
   onOpen() {
     ensureKitStyles(this.contentEl, "people");
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
     this.titleEl.setText(this.heading);
+    if (!this.titleEl.id) this.titleEl.id = `orbit-member-picker-title-${++pickerTitles}`;
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" } });
     this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
@@ -112,10 +118,13 @@ class PickerModal extends Modal {
     catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
     finally { this.busy = false; }
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    this.contentEl.empty();
+    if (typeof this.onClosed === "function") Promise.resolve().then(() => this.onClosed());
+  }
 }
 class MemberPicker extends PickerModal {
-  constructor(app, choose, allowEmpty = false) { super(app, choose, t("Choose member")); this.allowEmpty = allowEmpty; }
+  constructor(app, choose, allowEmpty = false, options = {}) { super(app, choose, t("Choose member"), options); this.allowEmpty = allowEmpty; }
   render() {
     this.list.empty(); this.list.setAttribute("role", "listbox");
     const members = this.members(), query = aliasKey(this.search.value.trim());
@@ -135,9 +144,9 @@ class MemberPicker extends PickerModal {
   }
   enter() { this.controls()[0]?.click(); }
 }
-function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
+function pickMember(app, choose, allowEmpty = false, options = {}) { new MemberPicker(app, choose, allowEmpty, options).open(); }
 class MultiMemberPicker extends PickerModal {
-  constructor(app, initial, choose, { extra = [] } = {}) { super(app, choose, t("Select members")); this.selected = new Set(initial); this.extra = extra; }
+  constructor(app, initial, choose, { extra = [], onClosed = null } = {}) { super(app, choose, t("Select members"), { onClosed }); this.selected = new Set(initial); this.extra = extra; }
   build() {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });

@@ -11,6 +11,8 @@ const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
 const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-core/collab/notification-links");
 
 const KIND_ICONS = { task: ["Task", "list-checks"], mention: ["Mention", "at-sign"], decision: ["Decision", "vote"], document: ["Document", "file-text"] };
+const inlineMark = (parent, options) => require("../../orbit-core/ui/controls").inlineMark(parent, options);
+const topicKey = topic => require("../../orbit-collab-core/notify-sections").topicKey(topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), topic.id);
 const PEEK = 2;
 const plainLine = text => friendly(String(text || "").replace(/<!--[\s\S]*?-->/g, "").replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`|^#+\s*|^\s*(?:[-*+>]|\d+[.)])\s+/gm, "")).split("\n").map(line => line.trim()).filter(Boolean).join(" ");
@@ -97,7 +99,19 @@ function revealThread(comments, topicId, commentId = "") {
   return typeof comments?.displayQuote === "function" ? comments.reveal({ topicId, commentId }) : comments.reveal(topicId);
 }
 
+const shapedTopic = topic => (topic.topicKind && topic.section ? topic
+  : { ...topic, topicKind: topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), section: topic.section || sectionOf(topic) });
+
 const postsPanel = {
+  visiblePosts(topics, unread = null) {
+    const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
+    const here = filters.here?.length ? this.plugin.lastNote || "" : "";
+    return topics.filter(topic => {
+      const shaped = shapedTopic(topic);
+      return (state === "all" || resolvedOf(shaped) === (state === "resolved") || Boolean(unread?.has(topicKey(shaped)))) && (!here || documentOf(shaped) === here) && (!kinds.length || kinds.includes(shaped.section));
+    });
+  },
+
   renderPosts(snapshot) {
     const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
     const compact = this.opt("density", "posts") === "compact", lang = language();
@@ -115,17 +129,21 @@ const postsPanel = {
     const keys = new Set(listed.map(topic => `${topic.topicKind}:${topic.id}`));
     for (const [key, topic] of this.postsShown || []) if (!keys.has(key) && pending(topic)) listed.push({ ...topic, ghost: true });
     this.postsShown = new Map(listed.map(topic => [`${topic.topicKind}:${topic.id}`, topic.ghost && this.postsShown?.get(`${topic.topicKind}:${topic.id}`) || topic]));
-    const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
-    const here = filters.here?.length ? this.plugin.lastNote || "" : "";
-    const shown = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here) && (!kinds.length || kinds.includes(topic.section)));
+    const kinds = this.filtersOf("posts").kind || [];
+    const unread = filter === "@me" ? this.notifyKeys?.("discussions", snapshot) || null : null;
+    this.postsUnread = unread;
+    const shown = this.visiblePosts(listed, unread);
     const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
     const olderCount = narrowed ? 0 : older;
     const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;
     const canResolve = typeof service?.resolve === "function";
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    const groups = new Map();
-    if (shown.length) {
-      for (const topic of shown) {
+    const groups = new Map(), entries = unread ? require("./waiting").notifyEntries(this, "discussions", snapshot) : null;
+    let waitingTopics = unread ? shown.filter(topic => unread.has(topicKey(topic))) : [], extra = [];
+    if (entries) { const joined = require("./waiting").joinWaiting(entries, waitingTopics, topic => [topicKey(topic)]); waitingTopics = joined.items; extra = joined.entries; }
+    const browsing = unread ? shown.filter(topic => !waitingTopics.includes(topic)) : shown;
+    if (browsing.length) {
+      for (const topic of browsing) {
         const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
         if (!groups.has(key)) groups.set(key, { key, path, section: topic.section, topics: [] });
         groups.get(key).topics.push(topic);
@@ -161,7 +179,7 @@ const postsPanel = {
         rowSig: ({ topic, place }) => {
           const latest = latestComment(topic), authors = authorsOf(topic);
           return JSON.stringify([
-            topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost,
+            topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost, Boolean(unread?.has(topicKey(topic))),
             topic.source?.path, topic.record?.heads, topic.record?.archived, topic.record?.values?.anchor,
             (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved]), latest ? [latest.id, latest.values?.text] : null,
             snapshot.actor, snapshot.canWrite, isAdmin, canResolve, compact, lang,
@@ -171,10 +189,19 @@ const postsPanel = {
         renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
       };
     });
+    if (unread) groupSpecs.unshift(require("./waiting").withEntries({
+      key: "posts:@waiting", pageKey: "posts:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.discussions.describe),
+      icon: "inbox", iconKey: "post:inbox", count: waitingTopics.length, folded: false,
+      items: () => waitingTopics.map(topic => ({ topic, place: placeOf(topic) })).sort((a, b) => newest(a.topic.last, b.topic.last)),
+      rowKey: ({ topic }) => `${topic.topicKind}:${topic.id}`,
+      rowSig: ({ topic, place }) => JSON.stringify([topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost, true, (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved]), snapshot.actor, compact, lang]),
+      renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
+      tail: waitingTopics.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waitingTopics.length ? "" : `nothing:${lang}`,
+    }, extra, this));
     syncPanelGroups(this, {
       ...list,
       groups: groupSpecs,
-      empty: !shown.length ? { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") } : null,
+      empty: !shown.length && !unread ? { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") } : null,
       older: older ? {
         key: "posts",
         sig: JSON.stringify([olderCount, narrowed, lang]),
@@ -200,7 +227,7 @@ const postsPanel = {
     const { id, section, topicKind: kind } = topic, path = documentOf(topic), key = `${kind}:${id}`, api = this.plugin.provider();
     const record = kind === "document" || !topic.record ? { id, values: { title: topic.title, note: path }, source: topic.source } : topic.record;
     const navigate = this.postTarget(topic, comments);
-    const row = itemRow(parent, { focusKey: `${key}-open`, className: "orbit-board-post orbit-board-thread", onOpen: navigate ? () => { void this.plugin.run("Open discussion", navigate, null, this); } : null });
+    const row = itemRow(parent, { focusKey: `${key}-open`, className: "orbit-board-post orbit-board-thread", onOpen: navigate ? () => { if (this.postsUnread?.has(topicKey(topic))) this.markTopicRead?.(topic); void this.plugin.run("Open discussion", navigate, null, this); } : null });
     row.dataset.kind = section; row.classList.toggle("is-ghost", Boolean(topic.ghost)); row.classList.toggle("is-resolved", resolvedOf(topic));
     const [label, icon] = KIND_ICONS[section] || KIND_ICONS.task;
     kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
@@ -211,6 +238,7 @@ const postsPanel = {
       : plainLine(topic.title) || t("Untitled topic");
     kit.el(title, "span", "orbit-board-title", about).title = about;
     const marks = kit.el(title, "span", "orbit-board-marks");
+    if (this.postsUnread?.has(topicKey(topic))) { row.classList.add("is-unread"); inlineMark(marks, { text: t("Unread"), tone: "accent" }); }
     if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
     if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
     const thread = this.postThread(row, record, kind, comments, marks);
@@ -291,4 +319,4 @@ const postsPanel = {
   },
 };
 
-module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
+module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated, plainLine };

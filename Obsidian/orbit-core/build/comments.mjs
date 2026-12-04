@@ -29,6 +29,7 @@ export const SUITE_ROOTS = Object.freeze({
     "split-explorer",
     "diagrams",
     "install.sh",
+    "installer",
   ]),
   personal: Object.freeze(["orbit-personal", "orbit-core"]),
 });
@@ -743,7 +744,7 @@ export function fixedText(relPath, source) {
 }
 
 function mirrorHeader(sourceRelPath) {
-  return `// Generated from ${sourceRelPath}. Do not edit.`;
+  return languageOf(sourceRelPath) === "css" ? `/* Generated from ${sourceRelPath}. Do not edit. */` : `// Generated from ${sourceRelPath}. Do not edit.`;
 }
 
 export function generatedMirrorText(sourceRelPath, source) {

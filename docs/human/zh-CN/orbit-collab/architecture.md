@@ -12,7 +12,7 @@ status: review
 > [!CAUTION]
 > 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，并按 0.1.0-dev.12 更新，待人工审阅确认。
 
-**Orbit Collab** 的工程设计围绕两个在传统协作软件中难以兼顾的目标展开：**毫秒级响应的本地纯文本所有权**，以及**结构化、可防篡改的多人协同治理**。本文将说明三层架构如何在十款插件之间保持高内聚与松耦合、本地优先的 Git 事件存储如何消除并发冲突，以及默认拒绝（Fail-Closed）的安全边界如何保护共享知识库与外部代码仓库。
+**Orbit in Obsidian 团队协作版** 的工程设计围绕两个在传统协作软件中难以兼顾的目标展开：**毫秒级响应的本地纯文本所有权**，以及**结构化、可防篡改的多人协同治理**。本文将说明三层架构如何在十款插件之间保持高内聚与松耦合、本地优先的 Git 事件存储如何消除并发冲突，以及默认拒绝（Fail-Closed）的安全边界如何保护共享知识库与外部代码仓库。
 
 ## 三层模块化架构
 
@@ -20,8 +20,8 @@ Orbit Tools 如何在十款团队协作插件与独立的个人版产品线之�
 
 ```mermaid
 flowchart TB
-    accTitle: Orbit Collab 三层模块架构图
-    accDescr: 展示底层的 Orbit Core 同时支撑协作分支的 Orbit Collab Core 与独立分支的 Orbit Personal（两者共用同一份 Orbit Core），再由 Orbit Collab Core 协调上层十款业务插件。
+    accTitle: Orbit in Obsidian 团队协作版三层模块架构图
+    accDescr: 展示底层的 Orbit Core 同时支撑协作分支的 Orbit Collab Core 与独立分支的 Orbit in Obsidian 个人效率版（两者共用同一份 Orbit Core），再由 Orbit Collab Core 协调上层十款业务插件。
 
     subgraph Layer1["第一层：共享基础层"]
         Core["Orbit Core（运行时、UI 组件与图表、统计面板、任务图、分栏视图核心、存储、Markdown、样式与打包器）"]
@@ -40,7 +40,7 @@ flowchart TB
         Content["Diagrams / Orbit Cards"]
     end
 
-    Personal["Orbit Personal（独立分支，共用同一份 Orbit Core）"]
+    Personal["Orbit in Obsidian 个人效率版（独立分支，共用同一份 Orbit Core）"]
 
     Core --> CollabCore
     Core --> Personal
@@ -58,15 +58,15 @@ flowchart TB
 
 最底层是 **Orbit Core**，一套零第三方运行时依赖的基础设施库，仅调用 Node 内置模块与 Obsidian 桌面端原生接口。它提供 CommonJS 单文件打包器、运行期能力注册总线、带休眠唤醒校准的结构化诊断模块、原子文件写入工具、安全脱敏的 Markdown 渲染器、活跃度评分数学模型、多语言词典以及模块化设计系统样式表。
 
-从 0.1.0-dev.10 起，团队套件与 Orbit Personal 都要显示的几大部件也只在 Orbit Core 中保留一份：**Orbit Split View** 的文件浏览核心及其样式表、统计面板及其小组件和图表、任务依赖图。团队套件通过轻量适配层把团队数据接入这些部件，Orbit Personal 也通过自己的适配层接入。因此，对这些部件的一次修复或提速，会随两个版本的下一次构建同时生效；同步脚本（`scripts/sync-orbit-core.mjs`）保证两个分支上的 `Obsidian/orbit-core/` 目录逐字节一致。
+从 0.1.0-dev.10 起，团队套件与 Orbit in Obsidian 个人效率版都要显示的几大部件也只在 Orbit Core 中保留一份：**Orbit Split View** 的文件浏览核心及其样式表、统计面板及其小组件和图表、任务依赖图。团队套件通过轻量适配层把团队数据接入这些部件，Orbit in Obsidian 个人效率版也通过自己的适配层接入。因此，对这些部件的一次修复或提速，会随两个版本的下一次构建同时生效；同步脚本（`scripts/sync-orbit-core.mjs`）保证两个分支上的 `Obsidian/orbit-core/` 目录逐字节一致。
 
 ### 2. Orbit Collab Core（协作协调层）
 
 中间层是 **Orbit Collab Core**。它并非安装在 Obsidian 内的第十一款插件，而是编译期与命令行层的协调中枢：负责维护统一版本号的套件清单、第二代协作目录存储规范、正文与 YAML 三路合并辅助逻辑，以及供本地 AI Agent 调用的命令行桥接路由。
 
-### 3. 十大业务插件与 Orbit Personal 边界
+### 3. 十大业务插件与 Orbit in Obsidian 个人效率版边界
 
-最上层是十款独立安装的 Obsidian 插件。每款插件均由模块化源码直接打包为单一脚本，不引入任何外部 npm 运行时包。与此同时，**Orbit Personal** 位于独立产品分支，直接复用同一份 **Orbit Core** 为单人知识库提供轻量插件，将团队花名册与多人同步逻辑彻底隔离在个人版产物之外。
+最上层是十款独立安装的 Obsidian 插件。每款插件均由模块化源码直接打包为单一脚本，不引入任何外部 npm 运行时包。与此同时，**Orbit in Obsidian 个人效率版** 位于独立产品分支，直接复用同一份 **Orbit Core** 为单人知识库提供轻量插件，将团队花名册与多人同步逻辑彻底隔离在个人版产物之外。
 
 ## 高内聚与松耦合机制
 
@@ -84,7 +84,7 @@ flowchart TB
 
 ## 本地优先的 Git 事件日志与无冲突收敛
 
-当多名成员与 Agent 在离线或高并发状态下同时创建任务、回复批注、标记通知已读时，Orbit Collab 如何避免每次推送都陷入 Git 合并冲突？答案在于“追加式事件分片 + 个人单调状态文件 + 本机缓存隔离”的三级存储设计。
+当多名成员与 Agent 在离线或高并发状态下同时创建任务、回复批注、标记通知已读时，Orbit in Obsidian 团队协作版如何避免每次推送都陷入 Git 合并冲突？答案在于“追加式事件分片 + 个人单调状态文件 + 本机缓存隔离”的三级存储设计。
 
 ```mermaid
 flowchart LR
@@ -113,7 +113,7 @@ Orbit Identity 不会在每次勾选任务或回复批注时重写同一个庞�
 
 ### 共享配置与本机存储严格分离
 
-由于团队知识库常会同步插件配置目录，Orbit Collab 严格划定了配置数据的存放边界：
+由于团队知识库常会同步插件配置目录，Orbit in Obsidian 团队协作版严格划定了配置数据的存放边界：
 
 - **知识库共享文件**：`Tools/obsidian/` 下的同步策略、目录权限规则、受保护路径与代码仓库绑定关系，`Collaboration/` 下的协作记录，以及不含敏感信息的默认开关（例如默认启用“自动”凭据匹配模式）。
 - **系统钥匙串与知识库本机存储**：按成员登录名隔离保存个人 GitHub 令牌、经人工确认的企业版 GitHub 接口地址，以及按账号区分的多账号匹配偏好。
@@ -121,7 +121,7 @@ Orbit Identity 不会在每次勾选任务或回复批注时重写同一个庞�
 
 ## 安全防线与默认拒绝的信任模型
 
-Orbit Collab 如何防止误改受保护的规范文档、避免共用设备上的 GitHub 账号串用，并阻断外部拉取请求中的恶意脚本？所有写入链路均遵循**默认拒绝（Fail-Closed）**的校验机制。
+Orbit in Obsidian 团队协作版如何防止误改受保护的规范文档、避免共用设备上的 GitHub 账号串用，并阻断外部拉取请求中的恶意脚本？所有写入链路均遵循**默认拒绝（Fail-Closed）**的校验机制。
 
 ```mermaid
 sequenceDiagram
@@ -150,7 +150,7 @@ sequenceDiagram
 
 ### Git 签名核验与插件产物校验
 
-- **按每个提交当时的维护者判断**：**Orbit Sync** 按写入文件的那个提交当时有效的维护者名单，判断团队 Obsidian 设置和插件文件的每一处修改，合并提交不算；团队保存 `Tools/obsidian/allowed_signers` 之后，维护者的提交还必须通过 SSH 签名校验。
+- **按每个提交当时的维护者判断**：**Orbit Sync** 按写入文件的那个提交当时有效的维护者名单，判断团队 Obsidian 设置和插件文件的每一处修改，合并提交不算；团队保存 `Tools/obsidian/allowed_signers` 之后，维护者的提交还必须通过 SSH 签名校验，且签名密钥对应的主体必须是这位维护者本人。拉取的更改如果会给已跟踪的名字带来第二种写法（大小写、Unicode 形式、Windows 短文件名），在 Git 写入任何内容之前就会被拒绝。
 - **热重载哈希校验**：当后台拉取检测到插件脚本更新时，**Orbit Sync** 会在重新加载进 Obsidian 进程前比对 `main.js` 的 SHA-256 摘要，防止损坏或异常改动的脚本直接执行。
 - **保留已运行的版本**：校验失败或无法校验时绝不删除文件、也不关闭插件：本设备保留拉取之前使用的版本，暂不提交该文件并报告。
 

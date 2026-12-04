@@ -149,4 +149,59 @@ describe("browse decisions", () => {
       globalThis.clearTimeout = clearTimer;
     }
   });
+
+  it("a decision whose page went to the archive shows the page's Archive chip in its row, and Restored once the page comes back", async () => {
+    const ARCHIVED = "Archive/2026-12-01-周会/会议/周会.md", BACK = "会议/周会.md";
+    let files = [ARCHIVED], placed = ARCHIVED, operations = [];
+    const { host, modal, rowOf } = await browse({ prepare: async host => {
+      host.plugin.homes = { ids: () => new Map([[DECISION_ID, [placed]]]) };
+      host.app.vault.getAbstractFileByPath = target => (files.includes(target) ? { path: target } : null);
+      host.api.references = { version: 1, linkState: () => "live", operations: () => operations };
+    } });
+    const stateOf = id => rowOf(id).querySelector(".orbit-document-state");
+    assert.equal(stateOf(DECISION_ID).dataset.documentState, "archived");
+    assert.equal(stateOf(DECISION_ID).textContent, "Archive");
+    assert.equal(stateOf(OTHER_DECISION_ID), null);
+    files = [BACK]; placed = BACK;
+    operations = [{ action: "restore", state: "applied", at: new Date(Date.now() - 60000).toISOString(), actor: "alice", documents: [{ path: BACK, to: "", documentId: "" }] }];
+    host.app.workspace.trigger("orbit-references:changed");
+    host.env.flushFrames();
+    assert.equal(stateOf(DECISION_ID).dataset.documentState, "restored");
+    assert.equal(stateOf(DECISION_ID).textContent, "Restored");
+    modal.close();
+  });
+
+  it("the decision's dialog shows its page's state beside its status, and a linked page that was deleted says Deleted", async () => {
+    const PAGE = "Archive/2026-12-01-x/产品/投票.md", GONE = "产品/删掉的页.md";
+    const host = await dialogHost();
+    host.device.journal.team = () => ({ decisionFormat: 2, tieBreaker: "" });
+    await host.decision({ links: [{ kind: "page", target: GONE, relation: "link" }] });
+    host.plugin.homes = { ids: () => new Map([[DECISION_ID, [PAGE]]]) };
+    host.app.vault.getAbstractFileByPath = target => (target === PAGE ? { path: target } : null);
+    host.api.references = { version: 1, linkState: target => (target === GONE ? "deleted" : "live"), operations: () => [] };
+    const modal = host.openDialog();
+    await host.settle();
+    const chip = modal.contentEl.querySelector(".orbit-decisions-chips .orbit-document-state");
+    assert.equal(chip?.dataset.documentState, "archived");
+    assert.equal(chip.getAttribute("aria-label"), `Page archived: ${PAGE}`);
+    const link = modal.contentEl.querySelector(".orbit-decisions-link-row .orbit-document-state");
+    assert.equal(link?.dataset.documentState, "deleted");
+    modal.close();
+  });
+
+  it("a vote that this device holds unread keeps the decision's result open, and the dialog and the card say so", async () => {
+    const host = await dialogHost();
+    await host.decision({});
+    await host.ballot(DECISION_ID, ["a"], { as: "bob" });
+    host.api.held = () => ({ records: [{ kind: "ballot", id: `${DECISION_ID}--carol`, hold: "newer", reason: "newer" }] });
+    const modal = host.openDialog();
+    await host.settle();
+    const notes = [...modal.contentEl.querySelectorAll(".orbit-decisions-tally-text")].map(node => node.textContent);
+    assert.ok(notes.includes("One vote cannot be read on this device; the result waits for it."), JSON.stringify(notes));
+    const { voteState } = host.load("orbit-decisions/src/vote-view.js");
+    const state = voteState(host.api, host.api.get("decision", DECISION_ID));
+    assert.equal(state.tally.held, 1);
+    assert.equal(state.tally.result.incomplete, true);
+    modal.close();
+  });
 });

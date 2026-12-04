@@ -12,7 +12,7 @@ English | [简体中文](../../zh-CN/orbit-collab/architecture.md) · [Architect
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
-**Orbit Collab** is engineered around two principles that rarely coexist in collaboration software: **instant local plain-text ownership** and **structured, tamper-evident team coordination**. This guide explains how the three-layer architecture keeps ten plugins cohesive without brittle coupling, how Git merges concurrent activity cleanly, and how security boundaries protect shared vaults and external repositories.
+**Orbit in Obsidian Team** is engineered around two principles that rarely coexist in collaboration software: **instant local plain-text ownership** and **structured, tamper-evident team coordination**. This guide explains how the three-layer architecture keeps ten plugins cohesive without brittle coupling, how Git merges concurrent activity cleanly, and how security boundaries protect shared vaults and external repositories.
 
 ## Three-Layer Architecture
 
@@ -20,8 +20,8 @@ How does Orbit Tools share UI components, parsers, and build tooling across ten 
 
 ```mermaid
 flowchart TB
-    accTitle: Orbit Collab three-layer package architecture
-    accDescr: Shows Orbit Core at the foundation feeding both Orbit Collab Core on the collaboration branch and Orbit Personal on its own branch, which use the same Orbit Core files, with Orbit Collab Core coordinating the ten suite plugins.
+    accTitle: Orbit in Obsidian Team three-layer package architecture
+    accDescr: Shows Orbit Core at the foundation feeding both Orbit Collab Core on the collaboration branch and Orbit in Obsidian Personal on its own branch, which use the same Orbit Core files, with Orbit Collab Core coordinating the ten suite plugins.
 
     subgraph Layer1["Layer 1: Shared Foundation"]
         Core["Orbit Core (runtime, UI kit and charts, statistics dashboard, task graph, Split View core, storage, markdown, styles, bundler)"]
@@ -40,7 +40,7 @@ flowchart TB
         Content["Diagrams / Orbit Cards"]
     end
 
-    Personal["Orbit Personal (own branch, same Orbit Core)"]
+    Personal["Orbit in Obsidian Personal (own branch, same Orbit Core)"]
 
     Core --> CollabCore
     Core --> Personal
@@ -58,15 +58,15 @@ Each layer depends only downward, ensuring shared UI or storage improvements ben
 
 At the base sits **Orbit Core**, a zero-dependency toolkit built exclusively on Node built-ins and Obsidian's desktop APIs. It provides the CommonJS bundler, the capability registry, structured diagnostics with laptop-sleep detection, atomic file helpers, sanitized Markdown renderers, numeric scoring curves, locale catalogs, and modular design-system stylesheets.
 
-From 0.1.0-dev.10, Orbit Core also holds the larger parts that the team suite and Orbit Personal both show: the **Orbit Split View** explorer core and its stylesheet, the statistics dashboard with its widgets and charts, and the task-dependency graph. Each part exists once. The team suite connects it to the team's data through thin adapters, and Orbit Personal through its own. A fix or a speed-up in one of these parts therefore reaches both editions with their next builds, and a sync script (`scripts/sync-orbit-core.mjs`) keeps the `Obsidian/orbit-core/` folder byte-identical on both branches.
+From 0.1.0-dev.10, Orbit Core also holds the larger parts that the team suite and Orbit in Obsidian Personal both show: the **Orbit Split View** explorer core and its stylesheet, the statistics dashboard with its widgets and charts, and the task-dependency graph. Each part exists once. The team suite connects it to the team's data through thin adapters, and Orbit in Obsidian Personal through its own. A fix or a speed-up in one of these parts therefore reaches both editions with their next builds, and a sync script (`scripts/sync-orbit-core.mjs`) keeps the `Obsidian/orbit-core/` folder byte-identical on both branches.
 
 ### 2. Orbit Collab Core (Suite Coordinator)
 
 Above the foundation sits **Orbit Collab Core**. Rather than running as an eleventh plugin inside Obsidian, it serves as the compile-time and CLI coordination layer: it defines the lockstep suite manifest, the version-2 collaboration directory schema, three-way prose and YAML helpers, and the local command-line bridge used by AI agents.
 
-### 3. Ten Suite Plugins and the Orbit Personal Boundary
+### 3. Ten Suite Plugins and the Orbit in Obsidian Personal Boundary
 
-At the top sit the ten installable Obsidian plugins. Every plugin compiles from modular source files into a single self-contained script with zero external npm packages. Meanwhile, **Orbit Personal** lives on its own branch and reuses the same **Orbit Core** files to ship lightweight standalone plugins for solo vaults—keeping team roster and Git sync machinery completely out of single-user builds.
+At the top sit the ten installable Obsidian plugins. Every plugin compiles from modular source files into a single self-contained script with zero external npm packages. Meanwhile, **Orbit in Obsidian Personal** lives on its own branch and reuses the same **Orbit Core** files to ship lightweight standalone plugins for solo vaults—keeping team roster and Git sync machinery completely out of single-user builds.
 
 ## High Cohesion and Loose Coupling
 
@@ -84,7 +84,7 @@ Disabling one plugin must never leave the others unstyled. The **Orbit Core** bu
 
 ## Local-First Git Event Log and CRDT Convergence
 
-How can multiple teammates and agents create tasks, resolve comments, and mark notifications read offline without causing Git merge conflicts on every push? Orbit Collab pairs append-only event shards with monotonic per-member state files and strictly isolated local caches.
+How can multiple teammates and agents create tasks, resolve comments, and mark notifications read offline without causing Git merge conflicts on every push? Orbit in Obsidian Team pairs append-only event shards with monotonic per-member state files and strictly isolated local caches.
 
 ```mermaid
 flowchart LR
@@ -113,7 +113,7 @@ When you read notifications on a desktop workstation and open your laptop later,
 
 ### Strict Separation of Shared vs. Device-Local Storage
 
-Because teams often sync `.obsidian/plugins/` settings across members, Orbit Collab enforces strict rules on where settings live:
+Because teams often sync `.obsidian/plugins/` settings across members, Orbit in Obsidian Team enforces strict rules on where settings live:
 
 - **Shared vault files**: Team configuration under `Tools/obsidian/` (sync policy, folder access rules, protected paths, and project folder-to-repo bindings), collaboration records under `Collaboration/`, and safe plugin defaults (such as `"auto"` credential discovery).
 - **OS keychain & vault-local storage**: Personal GitHub tokens (keyed per member login), custom GitHub Enterprise API hosts, and per-actor account mismatch preferences.
@@ -121,7 +121,7 @@ Because teams often sync `.obsidian/plugins/` settings across members, Orbit Col
 
 ## Security and Fail-Closed Trust Model
 
-How does Orbit Collab prevent accidental overwrites of protected guides, credential mix-ups on shared workstations, or malicious HTML inside external pull requests? Write operations follow a **fail-closed** verification sequence.
+How does Orbit in Obsidian Team prevent accidental overwrites of protected guides, credential mix-ups on shared workstations, or malicious HTML inside external pull requests? Write operations follow a **fail-closed** verification sequence.
 
 ```mermaid
 sequenceDiagram
@@ -150,7 +150,7 @@ Every write boundary checks identity and path permissions before anything reache
 
 ### Verified Git Attribution and Bundle Integrity
 
-- **Maintainers in force at each commit**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit; once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also pass SSH signature verification.
+- **Maintainers in force at each commit**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit; once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also pass SSH signature verification with a key whose principal names that maintainer. A pull that would write a second spelling of a tracked name (letter case, Unicode form, Windows short names) is refused before Git writes anything.
 - **Hot-reload hash verification**: When a background Git pull updates plugin bundles inside the vault, **Orbit Sync** verifies `main.js` SHA-256 digests before reloading code into Obsidian's Electron process.
 - **Keep what ran**: A failed or impossible check never deletes a file and never turns a plugin off: the device keeps the version it ran before the pull, holds the file from commits and reports it.
 

@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-03
 origin: agent
 status: review
 ---
@@ -24,7 +24,7 @@ Instead of dumping dozens of top-level folders into one scrolling list, **Orbit 
 - **Middle domain pane**: Focuses on one active functional area at a time—such as Engineering, Research, Operations, or Design—so deep folder hierarchies have room to breathe.
 - **Bottom collapsible Agent section**: Groups English agent directories (specifications, memory, tools, templates, attachments, and collaboration stores) into a dedicated drawer you can expand when inspecting agent state and collapse during focused writing.
 
-The middle and Agent panes are created when you turn the split on, run **Show Agent section**, change the layout or the switcher in this device's settings, or on a new device's first start. On a new device the team's settings often arrive a moment after that first set-up; the set-up then adds the panes they ask for, once, so the middle pane appears without a restart (unless you closed the Agent pane). A synced setting creates no pane on any other device. Closing the Agent pane turns the split off, and Files then lists everything; closing the middle pane makes the upper pane list every switcher folder. Folding the Agent pane leaves the team's pane heights as they are and hides the divider above it.
+The middle and Agent panes are created when you turn the split on, run **Show Agent section**, change the layout or the switcher in this device's settings, or on a new device's first start. On a new device the team's settings often arrive a moment after that first set-up; the set-up then adds the panes they ask for, once, so the middle pane appears without a restart (unless you closed the Agent pane). A synced setting creates no pane on any other device. Closing the Agent pane turns the split off, and Files then lists everything; closing the middle pane makes the upper pane list every switcher folder. Each pane keeps the height you give it on this device and for your account: drag the line between two panes, or focus it with Tab and use the arrow keys. The mark at the start of a pane's row folds that pane down to its row; the pane below it (or above it) takes the space, no other line moves, and unfolding brings back the height it had. Team layouts that arrive through **Orbit Sync** never change your heights.
 
 ### Scrollable 26 px Folder Switcher
 

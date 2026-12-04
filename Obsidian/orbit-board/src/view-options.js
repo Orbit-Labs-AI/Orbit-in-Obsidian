@@ -8,7 +8,7 @@ const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants
 const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = require("./ui");
 const { INVOLVED } = require("./reviews-panel");
 
-const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
+const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Discussions"], ["notices", "Message board"]];
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
 const SORTS = {
@@ -17,6 +17,7 @@ const SORTS = {
   reviews: [["updated", "Latest change"], ["title", "Title"]],
   decisions: [["priority", "Priority"], ["deadline", "Deadline"], ["updated", "Recently updated"]],
   posts: [["activity", "Latest activity"]],
+  notices: [["recent", "Newest first"]],
 };
 const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
 const SHARED_SORTS = ["rank", "priority", "due"];
@@ -27,15 +28,16 @@ const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
 const POST_STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
 const POST_KINDS = [["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
 const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
-const FILTERS = { tasks: ["status", "priority", "assignees", "labels", "project", "due"], mentions: ["priority"], reviews: [], decisions: ["priority"], posts: ["kind", "here"] };
+const FILTERS = { tasks: ["status", "priority", "assignees", "labels", "project", "due"], mentions: ["priority"], reviews: [], decisions: ["priority"], posts: ["kind", "here"], notices: [] };
 const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], assignees: ["Assigned to", "user"], labels: ["Labels", "tag"],
   project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
 const DEFAULTS = {
   tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false },
-  mentions: { sort: "activity", density: "comfortable", broadcast: false },
+  mentions: { sort: "activity", density: "comfortable", broadcast: true },
   reviews: { sort: "updated", density: "comfortable" },
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
+  notices: { sort: "recent", density: "comfortable" },
 };
 const RELATED = {
   tasks: "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).",
@@ -43,8 +45,9 @@ const RELATED = {
   reviews: "Related to me: pages waiting for you to review them or to revise them.",
   decisions: "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.",
   posts: "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.",
+  notices: "Related to me: announcements to everyone, messages to you, and what you or your agents sent; the number counts the unread ones.",
 };
-const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…" };
+const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…", notices: "Search notices…" };
 const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150, ARCHIVED_GROUP = "decisions:archived";
 const REFRESH_DEADLINE_MS = 120000;
 const busy = (control, task, options) => kitLoading().runBusy(control, task, options);
@@ -206,6 +209,7 @@ const viewOptions = {
     }
     for (const option of this.layoutControl.el.children) option.dataset.layout = option.dataset.id;
     this.primaryButton = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => this.primaryFor(this.mode)?.run() });
+    this.primaryButton.dataset.fold = "4"; this.primaryButton.dataset.foldLast = "";
     const sub = this.sub = kit.toolbar(root, { sub: true });
     sub.el.classList.add("orbit-board-sub");
     this.allButton = kit.button(sub.start, { label: t("All"), variant: "quiet", size: "small", onClick: () => this.setScope("") });
@@ -231,7 +235,16 @@ const viewOptions = {
     if (mode === "tasks") return { label: "New task", action: "new-task", run: () => { const { TaskEditorModal } = require("./task-modals"); new TaskEditorModal(this.plugin).open(); } };
     const decisions = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-decisions"]?.api;
     if (mode === "decisions" && typeof decisions?.create === "function") return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
+    if (mode === "notices" && require("./notices-panel").notifyApi(this.app || this.plugin.app)) return { label: "New notice", action: "new-notice", run: () => { void this.plugin.run("New notice", () => this.composeNotice(), this.primaryButton, this); } };
     return null;
+  },
+
+  heldCount(mode) {
+    const kind = mode === "tasks" ? "task" : mode === "decisions" ? "decision" : "";
+    if (!kind) return 0;
+    let held = null;
+    try { const api = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-identity"]?.api; held = typeof api?.held === "function" ? api.held() : null; } catch { held = null; }
+    return (Array.isArray(held?.records) ? held.records : []).filter(entry => entry?.kind === kind).length;
   },
 
   renderHeader(snapshot, revisions) {
@@ -273,6 +286,20 @@ const viewOptions = {
     this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
       names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
+    const heldCount = this.heldCount(mode);
+    const heldKey = heldCount ? `${mode}:${heldCount}:${language()}` : "";
+    if ((this.heldLineKey || "") !== heldKey) {
+      this.heldLineKey = heldKey;
+      this.heldLine?.remove();
+      this.heldLine = null;
+      if (heldCount && this.quarantineLine?.parentNode) {
+        this.heldLine = this.quarantineLine.ownerDocument.createElement("div");
+        this.heldLine.className = "orbit-board-held";
+        this.quarantineLine.after(this.heldLine);
+        require("../../orbit-core/ui/controls").banner(this.heldLine, { tone: "warning", live: true,
+          text: t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) });
+      }
+    }
     if (this.diagnosticErrors !== snapshot.errors) {
       this.diagnosticErrors = snapshot.errors;
       this.diagnostics.hidden = snapshot.errors.length === 0;
@@ -463,7 +490,7 @@ const viewOptions = {
     const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
       ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
-      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.opt("broadcast", "mentions") === true,
+      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.includeBroadcast,
       archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
       projectRoot: this.plugin.prefs?.projectRoot };
   },
