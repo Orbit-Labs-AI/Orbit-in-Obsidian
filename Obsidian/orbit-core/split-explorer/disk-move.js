@@ -1,7 +1,6 @@
 'use strict';
 
 const { TFolder } = require('obsidian');
-const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
 const { safeVaultPath, errorInfo } = require('./settings-core');
 const { parentOf } = require('./hidden');
 
@@ -11,9 +10,11 @@ const joinPath = (f, n) => (f ? `${f}/${n}` : n);
 
 function inside(path, folder) {
   if (folder === '') return true;
-  const p = String(path), f = String(folder);
+  const p = String(path);
+  const f = String(folder);
   if (p === f || (p.length > f.length && p.charCodeAt(f.length) === 47 && p.startsWith(f))) return true;
-  const lp = p.toLowerCase(), lf = f.toLowerCase();
+  const lp = p.toLowerCase();
+  const lf = f.toLowerCase();
   return lp === lf || lp.startsWith(`${lf}/`);
 }
 
@@ -21,14 +22,24 @@ function traceOps(ops, path) {
   let cur = path;
   for (let i = ops.length - 1; i >= 0; i--) {
     const o = ops[i];
-    if (o.kind === 'path') { if (inside(cur, o.to)) cur = o.from + cur.slice(o.to.length); else if (inside(cur, o.from)) return { gone: true }; }
-    else if (o.kind === 'mkdir') { if (cur.toLowerCase() === o.path.toLowerCase()) return { created: true }; if (inside(cur, o.path)) return { gone: true }; }
-    else if (o.kind === 'rmdir' && inside(cur, o.path)) return { gone: true };
+    if (o.kind === 'path') {
+      if (inside(cur, o.to)) cur = o.from + cur.slice(o.to.length);
+      else if (inside(cur, o.from)) return { gone: true };
+    } else if (o.kind === 'mkdir') {
+      if (cur.toLowerCase() === o.path.toLowerCase()) return { created: true };
+      if (inside(cur, o.path)) return { gone: true };
+    } else if (o.kind === 'rmdir' && inside(cur, o.path)) {
+      return { gone: true };
+    }
   }
   return { path: cur };
 }
 
-const kindAfter = (ops, p, kind) => { if (p === '') return 'folder'; const t = traceOps(ops, p); return t.gone ? null : t.created ? 'folder' : kind(t.path) ?? null; };
+function kindAfter(ops, p, kind) {
+  if (p === '') return 'folder';
+  const t = traceOps(ops, p);
+  return t.gone ? null : t.created ? 'folder' : kind(t.path) ?? null;
+}
 
 function checkOp(ops, o, kind) {
   const at = (p) => kindAfter(ops, p, kind);
@@ -43,7 +54,8 @@ function checkOp(ops, o, kind) {
     const cur = at(o.path);
     return cur === 'folder' ? 'present' : cur ? 'exists' : at(parentOf(o.path)) === 'folder' ? null : 'missing';
   }
-  return o.kind === 'rmdir' ? (!safeVaultPath(o.path) ? 'unsafe' : at(o.path) === 'folder' ? null : 'missing') : 'unsafe';
+  if (o.kind === 'rmdir') return !safeVaultPath(o.path) ? 'unsafe' : at(o.path) === 'folder' ? null : 'missing';
+  return 'unsafe';
 }
 
 function hasFolderAbove(lo, dirs) {
@@ -52,30 +64,49 @@ function hasFolderAbove(lo, dirs) {
   return false;
 }
 
-function outermost(items) {
-  const es = items.map((i) => ({ i, lo: String(i.path).toLowerCase() })), dirs = new Set(es.filter(({ i }) => i.folder).map(({ lo }) => lo)), seen = new Set();
-  return es.filter(({ lo }) => !seen.has(lo) && seen.add(lo) && (lo === '' || !hasFolderAbove(lo, dirs))).map(({ i }) => i);
+function filterOutermost(list, isDir, dedupePath) {
+  const es = list.map((i) => ({ i, lo: String(i.path).toLowerCase(), dir: isDir(i) }));
+  const cnt = new Map();
+  for (const { lo, dir } of es) if (dir) cnt.set(lo, (cnt.get(lo) ?? 0) + 1);
+  const dirs = new Set(cnt.keys());
+  const seen = new Set();
+  return es.filter(({ lo, dir }) => {
+    if (dedupePath && (seen.has(lo) || !seen.add(lo))) return false;
+    if (!dedupePath && (cnt.get(lo) ?? 0) - (dir ? 1 : 0) !== 0) return false;
+    return lo === '' || !hasFolderAbove(lo, dirs);
+  }).map(({ i }) => i);
 }
 
-function outermostItems(items) {
-  const es = [...new Set(items)].map((i) => ({ i, lo: String(i.path).toLowerCase() })), cnt = new Map();
-  for (const { i, lo } of es) if (i instanceof TFolder) cnt.set(lo, (cnt.get(lo) ?? 0) + 1);
-  const dirs = new Set(cnt.keys());
-  return es.filter(({ i, lo }) => (cnt.get(lo) ?? 0) - (i instanceof TFolder ? 1 : 0) === 0 && (lo === '' || !hasFolderAbove(lo, dirs))).map(({ i }) => i);
-}
+const outermost = (items) => filterOutermost(items, (i) => i.folder, true);
+const outermostItems = (items) => filterOutermost([...new Set(items)], (i) => i instanceof TFolder, false);
 
 function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
-  const ops = [], skipped = [], placed = [], at = (p) => kindAfter(ops, p, kind);
+  const ops = [];
+  const skipped = [];
+  const placed = [];
+  const at = (p) => kindAfter(ops, p, kind);
   const spell = (p) => p.split('/').reduce((out, n) => {
-    const c = joinPath(out, n), lo = c.toLowerCase(), made = ops.find((o) => o.kind === 'mkdir' && o.path.toLowerCase() === lo)?.path, real = at(c) ? realPath(c) : null;
+    const c = joinPath(out, n);
+    const lo = c.toLowerCase();
+    const made = ops.find((o) => o.kind === 'mkdir' && o.path.toLowerCase() === lo)?.path;
+    const real = at(c) ? realPath(c) : null;
     return made ?? (real && real.toLowerCase() === lo ? joinPath(out, real.slice(real.length - n.length)) : c);
   }, '');
-  const push = (o) => { const r = checkOp(ops, o, kind); if (!r) ops.push(o); return r === 'present' ? null : r; };
+  const push = (o) => {
+    const r = checkOp(ops, o, kind);
+    if (!r) ops.push(o);
+    return r === 'present' ? null : r;
+  };
   const ensure = (p) => at(p) === 'folder' || (!at(p) && ensure(parentOf(p)) && push({ kind: 'mkdir', path: p }) === null);
   const free = (p, dir, sfx) => {
-    const par = parentOf(p), name = par ? p.slice(par.length + 1) : p, dot = dir ? -1 : name.lastIndexOf('.');
+    const par = parentOf(p);
+    const name = par ? p.slice(par.length + 1) : p;
+    const dot = dir ? -1 : name.lastIndexOf('.');
     const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-    for (let n = 1; n < 1000; n++) { const c = joinPath(par, `${base}${sfx(n)}${ext}`); if (at(c) === null) return c; }
+    for (let n = 1; n < 1000; n++) {
+      const c = joinPath(par, `${base}${sfx(n)}${ext}`);
+      if (at(c) === null) return c;
+    }
     return null;
   };
   const move = (it, to) => {
@@ -84,8 +115,13 @@ function planDrop(items, target, { archive = null, kind, children = () => [], da
   };
   const toArch = (it) => {
     if (inside(archive, it.path)) { skipped.push({ path: it.path, reason: 'inside' }); return; }
-    const to = spell(`${archive}/${it.path}`), cur = at(to);
-    if (it.folder && cur === 'folder') { children(it.path).forEach(toArch); push({ kind: 'rmdir', path: it.path, into: to }); return; }
+    const to = spell(`${archive}/${it.path}`);
+    const cur = at(to);
+    if (it.folder && cur === 'folder') {
+      children(it.path).forEach(toArch);
+      push({ kind: 'rmdir', path: it.path, into: to });
+      return;
+    }
     move(it, cur ? free(to, it.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
   };
   const toDir = (it) => {
@@ -93,34 +129,57 @@ function planDrop(items, target, { archive = null, kind, children = () => [], da
     if (it.folder && inside(target, it.path)) { skipped.push({ path: it.path, reason: 'inside' }); return; }
     if (parentOf(it.path).toLowerCase() === target.toLowerCase()) { placed.push({ path: it.path, to: it.path, folder: it.folder }); return; }
     const to = joinPath(target, it.name);
-    if (at(to) === null) move(it, to); else if (it.folder) skipped.push({ path: it.path, reason: 'exists' }); else move(it, free(to, false, (n) => ` ${n}`));
+    if (at(to) === null) move(it, to);
+    else if (it.folder) skipped.push({ path: it.path, reason: 'exists' });
+    else move(it, free(to, false, (n) => ` ${n}`));
   };
   for (const it of outermost(items)) (archive && !inside(it.path, archive) ? toArch : toDir)(it);
   return { ops, skipped, placed };
 }
 
-function movesOf(entries) { const m = []; for (const e of entries) if (e.type === 'rename') m.unshift(e); else if (Array.isArray(e.changes)) m.unshift(...e.changes.filter((c) => c?.kind === 'path')); return m; }
+function movesOf(entries) {
+  const m = [];
+  for (const e of entries) {
+    if (e.type === 'rename') m.unshift(e);
+    else if (Array.isArray(e.changes)) m.unshift(...e.changes.filter((c) => c?.kind === 'path'));
+  }
+  return m;
+}
 
 function resolveLink(dir, href) {
   const ps = dir ? dir.split('/') : [];
-  for (const n of href.split('/')) { if (n === '..') { if (!ps.length) return null; ps.pop(); } else if (n && n !== '.') ps.push(n); }
+  for (const n of href.split('/')) {
+    if (n === '..') { if (!ps.length) return null; ps.pop(); }
+    else if (n && n !== '.') ps.push(n);
+  }
   return ps.length ? ps.join('/') : null;
 }
 
 function relativeLink(dir, p) {
-  const a = dir ? dir.split('/') : [], b = p.split('/');
-  let n = 0; while (n < a.length && n < b.length - 1 && a[n] === b[n]) n++;
+  const a = dir ? dir.split('/') : [];
+  const b = p.split('/');
+  let n = 0;
+  while (n < a.length && n < b.length - 1 && a[n] === b[n]) n++;
   return [...Array(a.length - n).fill('..'), ...b.slice(n)].join('/');
 }
 
 function skipTicks(s, i) {
-  let o = i; while (s[o] === '`') o++;
-  for (let j = o; j < s.length;) { if (s[j] !== '`') { j++; continue; } let e = j; while (s[e] === '`') e++; if (e - j === o - i) return e; j = e; }
+  let o = i;
+  while (s[o] === '`') o++;
+  for (let j = o; j < s.length;) {
+    if (s[j] !== '`') { j++; continue; }
+    let e = j;
+    while (s[e] === '`') e++;
+    if (e - j === o - i) return e;
+    j = e;
+  }
   return o;
 }
 
 function parseDest(s, open) {
-  let i = open + 1, ds, de;
+  let i = open + 1;
+  let ds;
+  let de;
   const ws = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
   ws();
   if (i >= s.length || s[i] === ')') return null;
@@ -132,19 +191,40 @@ function parseDest(s, open) {
   } else {
     ds = i;
     let d = 0;
-    while (i < s.length) { const c = s[i]; if (c === '\\') { i += 2; continue; } if (c === ' ' || c === '\t') break; if (c === '(') d++; else if (c === ')') { if (!d) break; d--; } i++; }
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '\\') { i += 2; continue; }
+      if (c === ' ' || c === '\t') break;
+      if (c === '(') d++;
+      else if (c === ')') { if (!d) break; d--; }
+      i++;
+    }
     if (d || i === ds) return null;
     de = i;
   }
   ws();
-  if (s[i] === '"' || s[i] === "'" || s[i] === '(') { const end = s[i++] === '(' ? ')' : s[i - 1]; while (i < s.length && s[i] !== end) i += s[i] === '\\' ? 2 : 1; if (i >= s.length) return null; i++; ws(); }
+  if (s[i] === '"' || s[i] === "'" || s[i] === '(') {
+    const end = s[i++] === '(' ? ')' : s[i - 1];
+    while (i < s.length && s[i] !== end) i += s[i] === '\\' ? 2 : 1;
+    if (i >= s.length) return null;
+    i++;
+    ws();
+  }
   return s[i] === ')' ? [ds, de] : null;
 }
 
 function rewriteLine(line, fix, st) {
-  let out = '', i = 0;
+  let out = '';
+  let i = 0;
   while (i < line.length) {
-    if (st.rm) { const c = line.indexOf('-->', i); if (c < 0) return out + line.slice(i); out += line.slice(i, c + 3); i = c + 3; st.rm = false; continue; }
+    if (st.rm) {
+      const c = line.indexOf('-->', i);
+      if (c < 0) return out + line.slice(i);
+      out += line.slice(i, c + 3);
+      i = c + 3;
+      st.rm = false;
+      continue;
+    }
     const ch = line[i];
     if (ch === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
     if (ch === '`') { const e = skipTicks(line, i); out += line.slice(i, e); i = e; continue; }
@@ -152,27 +232,48 @@ function rewriteLine(line, fix, st) {
     const img = ch === '!' && line[i + 1] === '[';
     if (img || ch === '[') {
       const open = img ? i + 1 : i;
-      let d = 0, close = -1;
-      for (let j = open; j < line.length;) { const c = line[j]; if (c === '\\') { j += 2; continue; } if (c === '`') { j = skipTicks(line, j); continue; } if (c === '[') d++; else if (c === ']' && !--d) { close = j; break; } j++; }
+      let d = 0;
+      let close = -1;
+      for (let j = open; j < line.length;) {
+        const c = line[j];
+        if (c === '\\') { j += 2; continue; }
+        if (c === '`') { j = skipTicks(line, j); continue; }
+        if (c === '[') d++;
+        else if (c === ']' && !--d) { close = j; break; }
+        j++;
+      }
       const dest = close >= 0 && line[close + 1] === '(' ? parseDest(line, close + 1) : null;
-      if (dest) { const inner = line.slice(open + 1, close); out += `${img ? '!' : ''}[${inner.includes('![') ? rewriteLine(inner, fix, { rm: false }) : inner}${line.slice(close, dest[0])}${fix(line.slice(dest[0], dest[1]))}`; i = dest[1]; continue; }
+      if (dest) {
+        const inner = line.slice(open + 1, close);
+        out += `${img ? '!' : ''}[${inner.includes('![') ? rewriteLine(inner, fix, { rm: false }) : inner}${line.slice(close, dest[0])}${fix(line.slice(dest[0], dest[1]))}`;
+        i = dest[1];
+        continue;
+      }
     }
-    out += ch; i++;
+    out += ch;
+    i++;
   }
   return out;
 }
 
 function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
-  const oldDir = parentOf(from), newDir = parentOf(to);
+  const oldDir = parentOf(from);
+  const newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
   const { properties, prefix, body } = require('../markdown/frontmatter').splitFrontmatter(text);
+  const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
   if (/^(?:tasks|personal-(?:tasks|board))$/.test(String(properties.orbit_kind ?? '')) || MANAGED_PAGE.test(body)) return text;
   const fix = (raw) => {
-    const ang = raw[0] === '<' && raw.endsWith('>'), href = ang ? raw.slice(1, -1) : raw;
+    const ang = raw[0] === '<' && raw.endsWith('>');
+    const href = ang ? raw.slice(1, -1) : raw;
     if (!href || /^[a-z][a-z0-9+.-]*:|^[#?/]/i.test(href)) return raw;
-    const at = href.search(/[?#]/), part = at < 0 ? href : href.slice(0, at), sub = at < 0 ? '' : href.slice(at);
-    let p = part; try { p = decodeURIComponent(part); } catch {}
-    const bef = p && resolveLink(oldDir, p), tgt = bef && moved(bef);
+    const at = href.search(/[?#]/);
+    const part = at < 0 ? href : href.slice(0, at);
+    const sub = at < 0 ? '' : href.slice(at);
+    let p = part;
+    try { p = decodeURIComponent(part); } catch {}
+    const bef = p && resolveLink(oldDir, p);
+    const tgt = bef && moved(bef);
     if (!tgt || !exists(tgt)) return raw;
     const now = resolveLink(newDir, p);
     if (now && now.toLowerCase() === tgt.toLowerCase()) return raw;
@@ -181,11 +282,21 @@ function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
     const enc = (/%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20')).replace(/#/g, '%23').replace(/\?/g, '%3F');
     return /[()<>\s]/.test(enc) ? `<${link}${sub}>` : `${enc}${sub}`;
   };
-  const lines = body.split('\n'), st = { rm: false };
-  let fence = null, fq = 0, math = false, ind = false, blank = true;
+  const lines = body.split('\n');
+  const st = { rm: false };
+  let fence = null;
+  let fq = 0;
+  let math = false;
+  let ind = false;
+  let blank = true;
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i], cr = raw.endsWith('\r') ? '\r' : '', line = cr ? raw.slice(0, -1) : raw;
-    const qm = /^(?: {0,3}> ?)+/.exec(line), qd = qm ? (qm[0].match(/>/g) ?? []).length : 0, rest = qm ? line.slice(qm[0].length) : line, wasBlank = blank;
+    const raw = lines[i];
+    const cr = raw.endsWith('\r') ? '\r' : '';
+    const line = cr ? raw.slice(0, -1) : raw;
+    const qm = /^(?: {0,3}> ?)+/.exec(line);
+    const qd = qm ? (qm[0].match(/>/g) ?? []).length : 0;
+    const rest = qm ? line.slice(qm[0].length) : line;
+    const wasBlank = blank;
     blank = !rest.trim();
     if (!st.rm) {
       if (fence) { if (qd < fq || isFenceClose(rest, fence)) { fence = null; fq = 0; } continue; }
