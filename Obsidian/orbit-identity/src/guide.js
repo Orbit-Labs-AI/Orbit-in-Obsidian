@@ -1,12 +1,15 @@
 "use strict";
-const { Modal, setIcon } = require("obsidian");
-const { t } = require("../../orbit-core/runtime/i18n");
-const { button } = require("./ui");
 
-const KEY = "onboarding.v1", NEW_MS = 86400000;
-const PROGRESS_KEY = "orbit-guide-progress", PROGRESS_VERSION = 1, LOCAL_KEY = "orbit-guide";
-const GUIDE_CHECK_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-sync:changed"]);
+const { setIcon } = require("obsidian");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { OrbitModal, div, span, pluginApi, openNote, button } = require("./ui");
+
+const KEY = "onboarding.v1";
+const NEW_MS = 86400000;
+const PROGRESS_KEY = "orbit-guide-progress";
+const LOCAL_KEY = "orbit-guide";
 const PATHS = Object.freeze(["setup", "join", "tour"]);
+const LOGIN = /^[a-z\d](?:[a-z\d-]{0,38})$/;
 const ARRIVED = Object.freeze([
   ["orbit-identity", "user-round", "Knows you by the Git identity of this vault and keeps the list of members."],
   ["orbit-sync", "refresh-cw", "Saves and shares every change through Git, a few seconds after you make it."],
@@ -19,78 +22,74 @@ const ARRIVED = Object.freeze([
   ["orbit-diagrams", "workflow", "Diagrams in the colors of your theme."],
   ["orbit-tweet-card", "rectangle-horizontal", "Posts shown as cards."],
 ]);
-const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
-const hasCommand = (app, id) => Boolean(app.commands?.commands?.[id]);
-const LOGIN = /^[a-z\d](?:[a-z\d-]{0,38})$/;
 
 function suiteName() {
-  try {
-    const name = require("../../orbit-collab-core/suite.json").name;
-    return typeof name === "string" && name ? t(name) : "";
-  } catch { return ""; }
+  try { const n = require("../../orbit-collab-core/suite.json").name; return typeof n === "string" && n ? t(n) : ""; }
+  catch { return ""; }
 }
 
 function inMainWindow(task) {
-  const main = typeof window === "undefined" ? null : window;
-  const active = main?.activeWindow;
+  const main = typeof window === "undefined" ? null : window, active = main?.activeWindow;
   if (!main || !active || active === main) return task();
   const activeDoc = main.activeDocument;
-  try { main.activeWindow = main; main.activeDocument = main.document; return task(); } finally { main.activeWindow = active; main.activeDocument = activeDoc; }
+  try { main.activeWindow = main; main.activeDocument = main.document; return task(); }
+  finally { main.activeWindow = active; main.activeDocument = activeDoc; }
 }
 
 function readProgress(raw) {
-  let value = raw;
-  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return null; } }
-  if (!value || typeof value !== "object" || value.v !== PROGRESS_VERSION) return null;
+  let v = raw;
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
+  if (!v || typeof v !== "object" || v.v !== 1) return null;
   return {
-    path: PATHS.includes(value.path) ? value.path : null,
-    seen: Array.isArray(value.seen) ? value.seen.filter(id => typeof id === "string").slice(0, 40) : [],
-    tour: value.tour === "done" ? "done" : null,
-    solo: value.solo === true,
+    path: PATHS.includes(v.path) ? v.path : null,
+    seen: Array.isArray(v.seen) ? v.seen.filter(id => typeof id === "string").slice(0, 40) : [],
+    tour: v.tour === "done" ? "done" : null,
+    solo: v.solo === true,
   };
 }
 
 class GuideService {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.value = undefined; this.opened = false; this.modal = null; this.tour = null; }
-  store() { const store = this.plugin.reminderService?.accountStore?.(); return store && typeof store === "object" && typeof store.get === "function" ? store : null; }
+  constructor(plugin) { Object.assign(this, { plugin, app: plugin.app, value: undefined, opened: false, modal: null, tour: null }); }
+  store() { const s = this.plugin.reminderService?.accountStore?.(); return typeof s?.get === "function" ? s : null; }
   start() {
     if (this.started || this.plugin.disposed) return;
     this.started = true;
-    for (const event of GUIDE_CHECK_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.check()));
+    for (const ev of ["orbit-identity:changed", "orbit-collab:changed", "orbit-sync:changed"]) this.plugin.registerEvent(this.app.workspace.on(ev, () => this.check()));
     this.check();
   }
   dispose() { this.disposed = true; this.tour?.end(false); this.tour = null; this.modal?.close(); }
   status() { return { value: this.value ?? null, opened: this.opened, path: this.path(), progress: this.progress(), touring: Boolean(this.tour) }; }
-  login() { const actor = this.plugin.getActor?.(); return typeof actor === "string" && LOGIN.test(actor) ? actor : ""; }
-  progressKey() { const login = this.login(); return login ? `${PROGRESS_KEY}:${login}` : PROGRESS_KEY; }
+  login() { const a = this.plugin.getActor?.(); return typeof a === "string" && LOGIN.test(a) ? a : ""; }
+  progressKey() { const l = this.login(); return l ? `${PROGRESS_KEY}:${l}` : PROGRESS_KEY; }
   progress() { return readProgress(this.app.loadLocalStorage?.(this.progressKey())) || { path: null, seen: [], tour: null, solo: false }; }
   saveProgress(change) {
     const next = { ...this.progress(), ...change };
-    this.app.saveLocalStorage?.(this.progressKey(), { v: PROGRESS_VERSION, path: next.path, seen: [...new Set(next.seen)], tour: next.tour, solo: next.solo });
+    this.app.saveLocalStorage?.(this.progressKey(), { v: 1, path: next.path, seen: [...new Set(next.seen)], tour: next.tour, solo: next.solo });
     this.modal?.render(true);
     return next;
   }
-  markSeen(id) { const progress = this.progress(); if (!progress.seen.includes(id)) this.saveProgress({ seen: [...progress.seen, id] }); }
-  members() { try { return this.plugin.api?.getMembers?.() || []; } catch { return []; } }
+  markSeen(id) { const p = this.progress(); if (!p.seen.includes(id)) this.saveProgress({ seen: [...p.seen, id] }); }
   unconfigured() { return this.plugin.extension?.ready === true && Array.isArray(this.plugin.syncFileAdmins) && !(this.plugin.admins?.() || []).length; }
   path() {
     const saved = this.progress().path;
     if (saved) return saved;
     if (this.unconfigured()) return "setup";
-    const actor = this.login(), card = actor ? this.plugin.journal?.get?.("member", actor) : null;
-    const joined = Date.parse(card?.history?.[0]?.at || "");
-    if (actor && !this.plugin.isAdmin?.(actor) && Number.isFinite(joined) && Date.now() - joined <= NEW_MS) return "join";
-    return "tour";
+    const actor = this.login();
+    const joined = Date.parse(actor && this.plugin.journal?.get?.("member", actor)?.history?.[0]?.at || "");
+    return actor && !this.plugin.isAdmin?.(actor) && Number.isFinite(joined) && Date.now() - joined <= NEW_MS ? "join" : "tour";
   }
-  syncReady() {
-    if (!this.app.plugins?.enabledPlugins?.has?.("orbit-sync")) return true;
-    let status = null;
-    try { status = this.app.plugins.plugins["orbit-sync"]?.api?.status?.() || null; } catch { status = null; }
-    return Boolean(status && status.state === "synced" && status.at);
+  localKeys() { const l = this.login(); return l ? [`${LOCAL_KEY}:${l}`, LOCAL_KEY] : [LOCAL_KEY]; }
+  savedDecision() {
+    const saved = this.store()?.get(KEY);
+    if (typeof saved === "string") return saved;
+    for (const k of this.localKeys()) { const v = this.app.loadLocalStorage?.(k); if (typeof v === "string") return v; }
+    return null;
   }
-  updateWaiting() {
-    const reloads = this.app.plugins?.plugins?.["orbit-sync"]?.configSync?.reloads;
-    return reloads instanceof Map && reloads.size > 0;
+  record(value) {
+    this.value = value;
+    this.app.saveLocalStorage?.(this.localKeys()[0], value);
+    try { this.store()?.setMany({ [KEY]: value }); }
+    catch (err) { this.plugin.logger?.warn?.("guide.record-failed", { error: err.message }); }
   }
   check() {
     if (this.plugin.disposed || this.disposed || this.value !== undefined) return;
@@ -98,11 +97,21 @@ class GuideService {
       const decided = this.savedDecision();
       if (decided && decided !== "shown") { this.value = decided; return; }
       this.saveProgress({ path: "setup" });
-      this.record("shown"); this.open();
+      this.record("shown");
+      this.open();
       return;
     }
-    const actor = this.plugin.getActor(), store = this.store();
-    if (!actor || !store || !this.syncReady()) return;
+    const actor = this.plugin.getActor();
+    let synced = true;
+    if (this.app.plugins?.enabledPlugins?.has?.("orbit-sync")) {
+      try {
+        const s = pluginApi(this.app, "orbit-sync")?.status?.();
+        synced = Boolean(s && s.state === "synced" && s.at);
+      } catch {
+        synced = false;
+      }
+    }
+    if (!actor || !this.store() || !synced) return;
     const saved = this.savedDecision();
     if (saved && saved !== "shown") { this.value = saved; return; }
     const card = this.plugin.journal.get("member", actor);
@@ -110,21 +119,8 @@ class GuideService {
     const joined = Date.parse(card.history?.[0]?.at || "");
     if (this.plugin.isAdmin(actor) || !Number.isFinite(joined) || Date.now() - joined > NEW_MS) { this.record("existing"); return; }
     this.saveProgress({ path: "join" });
-    this.record("shown"); this.open();
-  }
-  localKeys() { const login = this.login(); return login ? [`${LOCAL_KEY}:${login}`, LOCAL_KEY] : [LOCAL_KEY]; }
-  savedDecision() {
-    const store = this.store(), saved = store ? store.get(KEY) : undefined;
-    if (typeof saved === "string") return saved;
-    for (const key of this.localKeys()) { const local = this.app.loadLocalStorage?.(key); if (typeof local === "string") return local; }
-    return null;
-  }
-  record(value) {
-    this.value = value;
-    this.app.saveLocalStorage?.(this.localKeys()[0], value);
-    const store = this.store();
-    if (!store) return;
-    try { store.setMany({ [KEY]: value }); } catch (error) { this.plugin.logger?.warn?.("guide.record-failed", { error: error.message }); }
+    this.record("shown");
+    this.open();
   }
   open() {
     if (this.plugin.disposed) return;
@@ -141,59 +137,71 @@ class GuideService {
     const { Tour, stepsFor } = require("./tour");
     const steps = stepsFor({ team: !this.progress().solo });
     const seen = new Set(this.progress().seen);
-    const from = resume ? Math.max(0, steps.findIndex(step => !seen.has(step.id))) : 0;
     this.tour = new Tour(this.app, {
-      steps, from, owner: this.plugin,
+      steps, from: resume ? Math.max(0, steps.findIndex(s => !seen.has(s.id))) : 0, owner: this.plugin,
       onStep: id => this.markSeen(id),
       onEnd: ({ finished }) => {
         this.tour = null;
         if (finished) this.saveProgress({ tour: "done" });
         if (!this.disposed && !this.plugin.disposed) {
-          const { toast } = require("../../orbit-core/ui/overlay");
-          toast(this.app.workspace.containerEl, { text: finished ? t("Tour finished. Open the getting started guide again from the command palette or Identity's settings.") : t("Tour ended. Resume it any time from the getting started guide."), owner: this.plugin });
+          require("../../orbit-core/ui/overlay").toast(this.app.workspace.containerEl, {
+            text: finished ? t("Tour finished. Open the getting started guide again from the command palette or Identity's settings.") : t("Tour ended. Resume it any time from the getting started guide."),
+            owner: this.plugin,
+          });
         }
       },
     }).start();
     return this.tour;
   }
   steps() {
-    const plugin = this.plugin, app = this.app, actor = plugin.getActor(), api = plugin.api, path = this.path(), progress = this.progress();
-    const list = kind => { try { return api.list(kind); } catch { return []; } };
-    const run = id => () => app.commands.executeCommandById(id);
-    const sync = pluginApi(app, "orbit-sync"), notify = pluginApi(app, "orbit-notify");
-    let status = null;
-    try { status = sync?.status?.() || null; } catch { status = null; }
-    const { stepsFor } = require("./tour");
-    const tourSteps = stepsFor({ team: !progress.solo }), seen = tourSteps.filter(step => progress.seen.includes(step.id)).length;
-    const steps = [
-      { id: "identity", title: t("Your identity is recognized"), text: t("Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name."),
-        done: Boolean(actor && plugin.journal.get("member", actor)), action: () => plugin.openMemberCard(), label: t("Set display name") },
-    ];
+    const { plugin, app } = this;
+    const actor = plugin.getActor(), path = this.path(), progress = this.progress();
+    const list = kind => { try { return plugin.api.list(kind); } catch { return []; } };
+    const run = id => (app.commands?.commands?.[id] ? () => app.commands.executeCommandById(id) : null);
+    const apiV1 = id => { const a = pluginApi(app, id); return a?.version === 1 ? a : null; };
+    const sync = apiV1("orbit-sync"), notify = apiV1("orbit-notify");
+    let st = null;
+    try { st = sync?.status?.() || null; } catch {}
+    const tourSteps = require("./tour").stepsFor({ team: !progress.solo });
+    const seen = tourSteps.filter(s => progress.seen.includes(s.id)).length;
+    const synced = Boolean(st && st.state === "synced" && !st.paused);
+    const out = [{
+      id: "identity", title: t("Your identity is recognized"),
+      text: t("Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name."),
+      done: Boolean(actor && plugin.journal.get("member", actor)),
+      action: () => plugin.openMemberCard(), label: t("Set display name"),
+    }];
     if (path === "setup") {
-      steps.push({ id: "sync", title: t("Share the vault, or work alone for now"), text: progress.solo ? t("You work alone for now. Orbit Sync can share the vault later; its settings tell how.")
-        : t("Orbit Sync shares the vault through a Git repository that your team can reach. You can also work alone for now and share it later."),
-      done: progress.solo || Boolean(status && status.state === "synced" && !status.paused), action: progress.solo ? null : () => this.saveProgress({ solo: true }), label: t("Work alone for now"),
-      secondary: sync && hasCommand(app, "orbit-sync:open-status") && !progress.solo ? { action: run("orbit-sync:open-status"), label: t("Open sync status"), hook: "sync-status" } : null });
-      if (!progress.solo) steps.push({ id: "invite", title: t("Invite your team"), text: t("Give your teammates access to the vault's Git repository; each of them runs the installer and opens the vault, and Orbit adds them to the team."), done: this.members().length > 1, action: null });
+      out.push({
+        id: "sync", title: t("Share the vault, or work alone for now"),
+        text: progress.solo ? t("You work alone for now. Orbit Sync can share the vault later; its settings tell how.") : t("Orbit Sync shares the vault through a Git repository that your team can reach. You can also work alone for now and share it later."),
+        done: progress.solo || synced, action: progress.solo ? null : () => this.saveProgress({ solo: true }), label: t("Work alone for now"),
+        secondary: sync && !progress.solo && run("orbit-sync:open-status") ? { action: run("orbit-sync:open-status"), label: t("Open sync status"), hook: "sync-status" } : null,
+      });
+      if (!progress.solo) {
+        let members = [];
+        try { members = plugin.api?.getMembers?.() || []; } catch {}
+        out.push({ id: "invite", title: t("Invite your team"), text: t("Give your teammates access to the vault's Git repository; each of them runs the installer and opens the vault, and Orbit adds them to the team."), done: members.length > 1, action: null });
+      }
     } else {
-      steps.push({ id: "sync", title: t("Sync is working"), text: sync ? t("Orbit Sync saves and shares your changes every few seconds.") : t("Orbit Sync is not running on this device."),
-        done: Boolean(status && status.state === "synced" && !status.paused), action: sync && hasCommand(app, "orbit-sync:open-status") ? run("orbit-sync:open-status") : null, label: t("Open sync status") });
-      if (typeof notify?.testBanner === "function") steps.push({ id: "notify", title: t("Notifications"), text: t("Orbit tells you when someone mentions you or assigns you work."),
-        done: null, action: () => notify.testBanner(), label: t("Send a test notification") });
+      out.push({ id: "sync", title: t("Sync is working"), text: sync ? t("Orbit Sync saves and shares your changes every few seconds.") : t("Orbit Sync is not running on this device."), done: synced, action: sync ? run("orbit-sync:open-status") : null, label: t("Open sync status") });
+      if (typeof notify?.testBanner === "function") out.push({ id: "notify", title: t("Notifications"), text: t("Orbit tells you when someone mentions you or assigns you work."), done: null, action: () => notify.testBanner(), label: t("Send a test notification") });
     }
-    steps.push({ id: "tour", title: t("A short tour"), text: t("{seen} of {total} stops seen. The tour points at each part of the interface; you can try it, step back or end the tour at any time.", { seen, total: tourSteps.length }),
-      done: progress.tour === "done" || seen === tourSteps.length, action: () => this.startTour({ resume: seen > 0 && seen < tourSteps.length }), label: seen > 0 && seen < tourSteps.length ? t("Resume the tour") : t("Show me around") });
-    if (path !== "setup" || !progress.solo) {
-      steps.push({ id: "task", title: t("Your first task"), text: t("Tasks live in your member folder and on the Board."),
-        done: list("task").some(record => record.values?.owner === actor || record.values?.createdBy === actor), action: hasCommand(app, "orbit-board:new-task") ? run("orbit-board:new-task") : null, label: t("New task") });
-    }
+    out.push({
+      id: "tour", title: t("A short tour"),
+      text: t("{seen} of {total} stops seen. The tour points at each part of the interface; you can try it, step back or end the tour at any time.", { seen, total: tourSteps.length }),
+      done: progress.tour === "done" || seen === tourSteps.length,
+      action: () => this.startTour({ resume: seen > 0 && seen < tourSteps.length }),
+      label: seen > 0 && seen < tourSteps.length ? t("Resume the tour") : t("Show me around"),
+    });
+    if (path !== "setup" || !progress.solo) out.push({ id: "task", title: t("Your first task"), text: t("Tasks live in your member folder and on the Board."), done: list("task").some(r => r.values?.owner === actor || r.values?.createdBy === actor), action: run("orbit-board:new-task"), label: t("New task") });
     if (path === "tour") {
-      steps.push({ id: "comment", title: t("Your first comment"), text: t("Select text in a note and press the comment button beside it to start a thread there."),
-        done: list("comment").some(record => record.values?.owner === actor), action: null },
-      { id: "team", title: t("See what everyone is doing"), text: t("The team activity board lists what changed since your last visit."),
-        done: null, action: hasCommand(app, "orbit-notify:open-bulletin") ? run("orbit-notify:open-bulletin") : null, label: t("Open team activity") });
+      out.push(
+        { id: "comment", title: t("Your first comment"), text: t("Select text in a note and press the comment button beside it to start a thread there."), done: list("comment").some(r => r.values?.owner === actor), action: null },
+        { id: "team", title: t("See what everyone is doing"), text: t("The team activity board lists what changed since your last visit."), done: null, action: run("orbit-notify:open-bulletin"), label: t("Open team activity") }
+      );
     }
-    return steps;
+    return out;
   }
   arrived() {
     const manifests = this.app.plugins?.manifests || {}, enabled = this.app.plugins?.enabledPlugins;
@@ -201,78 +209,78 @@ class GuideService {
   }
 }
 
-class GuideModal extends Modal {
-  constructor(service) { super(service.app); this.service = service; this.plugin = service.plugin; }
+class GuideModal extends OrbitModal {
+  constructor(service) { super(service.plugin); this.service = service; }
   onOpen() {
-    this.plugin.dialogs?.add(this);
-    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-guide");
-    this.titleEl.setText(t("Getting started"));
+    super.onOpen();
+    this.frame(t("Getting started"), { cls: "orbit-guide" });
     this.titleEl.id = `orbit-guide-title-${this.plugin.manifest?.id || "identity"}`;
-    this.modalEl.setAttribute("role", "dialog");
-    this.modalEl.setAttribute("aria-modal", "true");
-    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
-    this.unsubscribe = this.plugin.subscribe(() => this.render());
-    this.ref = this.app.workspace.on("orbit-collab:changed", () => this.render());
-    this.syncRef = this.app.workspace.on("orbit-sync:changed", () => this.render());
-    this.render();
+    for (const [k, v] of [["role", "dialog"], ["aria-modal", "true"], ["aria-labelledby", this.titleEl.id]]) this.modalEl.setAttribute(k, v);
+    this.refs = ["orbit-collab:changed", "orbit-sync:changed"].map(ev => this.app.workspace.on(ev, () => this.render()));
+    this.watch(() => this.render());
   }
   render(force = false) {
-    const steps = this.service.steps(), path = this.service.path(), waiting = this.service.updateWaiting();
-    const revision = JSON.stringify([path, waiting, steps.map(step => [step.id, step.done, step.text, step.label || ""])]);
-    if (!force && revision === this.revision) return;
-    const active = this.contentEl.ownerDocument.activeElement, focused = active && this.contentEl.contains(active) ? active.dataset?.action || "" : "";
-    this.revision = revision; this.steps = steps;
+    const steps = this.service.steps(), path = this.service.path();
+    const reloads = this.app.plugins?.plugins?.["orbit-sync"]?.configSync?.reloads;
+    const waiting = reloads instanceof Map && reloads.size > 0;
+    const rev = JSON.stringify([path, waiting, steps.map(s => [s.id, s.done, s.text, s.label || ""])]);
+    if (!force && rev === this.revision) return;
+    const active = this.contentEl.ownerDocument.activeElement;
+    const focused = active && this.contentEl.contains(active) ? active.dataset?.action || "" : "";
+    this.revision = rev;
+    this.steps = steps;
     this.contentEl.empty();
     this.modalEl.dataset.path = path;
-    const intro = this.contentEl.createDiv({ cls: "orbit-guide-intro" });
     const product = suiteName();
-    intro.createEl("p", { cls: "orbit-guide-lead", text: path === "join" ? t("Welcome to the team. {product} is already set up in this vault; these steps get you started.", { product })
-      : path === "setup" ? t("{product} turns this vault into a workspace for a team: tasks, reviews, decisions, comments and notifications that travel with the notes through Git.", { product })
-        : t("Everything {product} offers, and where to find it.", { product }) });
+    const lead = path === "join"
+      ? t("Welcome to the team. {product} is already set up in this vault; these steps get you started.", { product })
+      : path === "setup"
+        ? t("{product} turns this vault into a workspace for a team: tasks, reviews, decisions, comments and notifications that travel with the notes through Git.", { product })
+        : t("Everything {product} offers, and where to find it.", { product });
+    div(this.contentEl, "orbit-guide-intro").createEl("p", { cls: "orbit-guide-lead", text: lead });
     const arrived = this.service.arrived();
     if (arrived.length && path !== "join") {
-      const section = this.contentEl.createDiv({ cls: "orbit-guide-section" });
-      section.createDiv({ cls: "orbit-guide-heading", text: t("What arrived") });
-      const listEl = section.createEl("ul", { cls: "orbit-guide-arrived" });
+      const sec = div(this.contentEl, "orbit-guide-section");
+      div(sec, "orbit-guide-heading", t("What arrived"));
+      const ul = sec.createEl("ul", { cls: "orbit-guide-arrived" });
       for (const item of arrived) {
-        const row = listEl.createEl("li", { cls: "orbit-guide-plugin", attr: { "data-plugin": item.id } });
-        const mark = row.createSpan({ cls: "orbit-guide-mark", attr: { "aria-hidden": "true" } }); setIcon(mark, item.icon);
-        const body = row.createDiv({ cls: "orbit-guide-body" });
-        body.createDiv({ cls: "orbit-guide-title", text: item.name });
-        body.createDiv({ cls: "orbit-ui-meta", text: item.text });
+        const li = ul.createEl("li", { cls: "orbit-guide-plugin", attr: { "data-plugin": item.id } });
+        setIcon(span(li, "orbit-guide-mark", undefined, { "aria-hidden": "true" }), item.icon);
+        const body = div(li, "orbit-guide-body");
+        div(body, "orbit-guide-title", item.name);
+        div(body, "orbit-ui-meta", item.text);
       }
     }
     if (waiting) {
-      const { banner } = require("../../orbit-core/ui/controls");
-      banner(this.contentEl, { tone: "info", live: true, text: t("An update of the plugins is waiting; it installs as soon as you close this guide.") }).el.classList.add("orbit-guide-update");
+      require("../../orbit-core/ui/controls").banner(this.contentEl, { tone: "info", live: true, text: t("An update of the plugins is waiting; it installs as soon as you close this guide.") }).el.classList.add("orbit-guide-update");
     }
-    const heading = this.contentEl.createDiv({ cls: "orbit-guide-heading", text: t("Your first steps") });
+    const heading = div(this.contentEl, "orbit-guide-heading", t("Your first steps"));
     heading.id = `orbit-guide-steps-${this.plugin.manifest?.id || "identity"}`;
     const list = this.contentEl.createEl("ol", { cls: "orbit-guide-steps", attr: { "aria-labelledby": heading.id } });
+    const runAction = fn => () => { try { void Promise.resolve(fn()).catch(e => this.plugin.notifyError(e)); } catch (e) { this.plugin.notifyError(e); } };
     for (const step of steps) {
-      const item = list.createEl("li", { cls: "orbit-guide-step", attr: { "data-done": String(step.done === true), "data-step": step.id } });
-      const mark = item.createSpan({ cls: "orbit-guide-mark", attr: { role: "img", "aria-label": step.done ? t("Done") : step.done === false ? t("To do") : t("Information") } });
-      setIcon(mark, step.done ? "check-circle" : step.done === false ? "circle" : "info");
-      const body = item.createDiv({ cls: "orbit-guide-body" });
-      body.createDiv({ cls: "orbit-guide-title", text: step.title });
-      body.createDiv({ cls: "orbit-ui-meta", text: step.text });
-      const actions = body.createDiv({ cls: "orbit-guide-actions" });
-      if (step.action && step.label) {
-        button(actions, step.label, () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, hook: step.id });
-      }
-      if (step.secondary) button(actions, step.secondary.label, () => { try { void Promise.resolve(step.secondary.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, quiet: true, hook: step.secondary.hook });
+      const li = list.createEl("li", { cls: "orbit-guide-step", attr: { "data-done": String(step.done === true), "data-step": step.id } });
+      setIcon(span(li, "orbit-guide-mark", undefined, { role: "img", "aria-label": step.done ? t("Done") : step.done === false ? t("To do") : t("Information") }), step.done ? "check-circle" : step.done === false ? "circle" : "info");
+      const body = div(li, "orbit-guide-body");
+      div(body, "orbit-guide-title", step.title);
+      div(body, "orbit-ui-meta", step.text);
+      const actions = div(body, "orbit-guide-actions");
+      if (step.action && step.label) button(actions, step.label, runAction(step.action), { small: true, hook: step.id });
+      if (step.secondary) button(actions, step.secondary.label, runAction(step.secondary.action), { small: true, quiet: true, hook: step.secondary.hook });
     }
-    const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
-    const page = this.plugin.settings?.guidePage, file = page ? this.app.vault.getAbstractFileByPath(page) : null;
-    if (file) button(footer, t("Full guide"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(file); }, { quiet: true, hook: "full-guide" });
-    footer.createDiv({ cls: "orbit-ui-spacer" });
-    button(footer, t("Close the guide"), () => this.close(), { primary: true, hook: "close" });
+    const f = this.footer();
+    const file = this.plugin.settings?.guidePage ? this.app.vault.getAbstractFileByPath(this.plugin.settings.guidePage) : null;
+    if (file) button(f, t("Full guide"), () => { this.close(); openNote(this.plugin, file); }, { quiet: true, hook: "full-guide" });
+    div(f, "orbit-ui-spacer");
+    button(f, t("Close the guide"), () => this.close(), { primary: true, hook: "close" });
     if (focused) this.contentEl.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
   }
   onClose() {
-    this.unsubscribe?.(); this.app.workspace.offref(this.ref); this.app.workspace.offref(this.syncRef); this.contentEl.empty();
-    this.plugin.dialogs?.delete(this); this.service.modal = null;
-    if (this.service.value === "shown" && !this.service.disposed && !this.plugin.disposed) this.service.record((this.steps || []).every(step => step.done !== false) ? "done" : "dismissed");
+    super.onClose();
+    this.service.modal = null;
+    if (this.service.value === "shown" && !this.service.disposed && !this.plugin.disposed) {
+      this.service.record((this.steps || []).every(s => s.done !== false) ? "done" : "dismissed");
+    }
   }
 }
 

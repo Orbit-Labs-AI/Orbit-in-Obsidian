@@ -6,33 +6,24 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
-const requestErrors = () => require("../../orbit-core/runtime/request-errors");
-const { teamSettings, messageOf } = require("./ui");
+const { refuse, fail, teamSettings, messageOf } = require("./ui");
 
-const TEAM_KEY = "orbit-identity-team";
-const TEAM_BYTES = 16384;
-const DEVICE_BYTES = 4096;
-const SYNC_BYTES = 262144;
-const STORE_BUILD = [0, 0, 6];
+const TEAM_KEY = "orbit-identity-team", TEAM_BYTES = 16384, DEVICE_BYTES = 4096, SYNC_BYTES = 262144, STORE_BUILD = [0, 0, 6];
+const mtimeOf = s => (typeof s?.mtimeMs === "number" ? s.mtimeMs : s?.mtime instanceof Date ? s.mtime.getTime() : s?.mtime ?? "");
+const statSig = s => (s ? `${s.size}:${mtimeOf(s)}` : null);
+const parentFolders = p => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"));
+const syncFileOf = app => vaultPaths.teamConfigPath(vaultPaths.rootNames(app), "sync.json");
+const isSyncFile = p => typeof p === "string" && vaultPaths.agentFolderOf(p) === "tools" && p.slice(p.indexOf("/") + 1) === `${vaultPaths.TEAM_CONFIG}/sync.json`;
+const adminLogins = list => (Array.isArray(list) ? [...new Set(list.filter(x => typeof x === "string").map(x => x.trim().toLowerCase()).filter(validLogin))].sort() : []);
 
-function parentFolders(path) {
-  const parts = path.split("/").slice(0, -1);
-  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
-}
-
-function buildAtLeast(build, minimum) {
+function readsLayout2(build) {
   const parts = String(build || "").split("+")[0].split("-")[0].split(".").map(Number);
-  for (let index = 0; index < 3; index++) {
-    if (!Number.isInteger(parts[index])) return false;
-    if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
+  for (let i = 0; i < 3; i++) {
+    if (!Number.isInteger(parts[i])) return false;
+    if (parts[i] !== STORE_BUILD[i]) return parts[i] > STORE_BUILD[i];
   }
   return true;
 }
-
-const readsLayout2 = build => buildAtLeast(build, STORE_BUILD);
-const syncFileOf = app => vaultPaths.teamConfigPath(vaultPaths.rootNames(app), "sync.json");
-const isSyncFile = path => typeof path === "string" && vaultPaths.agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${vaultPaths.TEAM_CONFIG}/sync.json`;
-const adminLogins = list => Array.isArray(list) ? [...new Set(list.filter(item => typeof item === "string").map(item => item.trim().toLowerCase()).filter(validLogin))].sort() : [];
 
 function keptTieBreaker(plugin) {
   const kept = plugin.localValue(TEAM_KEY)?.tieBreaker;
@@ -41,20 +32,21 @@ function keptTieBreaker(plugin) {
 
 async function readTeamState(plugin) {
   if (plugin.disposed) return;
-  let file = plugin.app.vault.getAbstractFileByPath?.(place("team")) || null;
-  if (!file && !plugin.layoutStarted && typeof plugin.app.vault.adapter?.stat === "function") {
-    const disk = await plugin.app.vault.adapter.stat(place("team")).catch(() => null);
-    if (disk?.type === "file") file = { stat: { size: disk.size, mtime: disk.mtime } };
+  const target = place("team"), adapter = plugin.app.vault.adapter;
+  let file = plugin.app.vault.getAbstractFileByPath?.(target) || null;
+  if (!file && !plugin.layoutStarted && typeof adapter?.stat === "function") {
+    const disk = await adapter.stat(target).catch(() => null);
+    if (disk?.type === "file") file = { stat: disk };
   }
-  const stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
+  const stat = file ? statSig(file.stat) : "";
   if (stat !== null && stat === plugin.teamState.stat) return;
   let settings = { ...TEAM_DEFAULTS }, problem = "";
   if (file) {
     try {
-      if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) throw new Error(t("Team settings must be one small JSON file."));
-      assertPhysicalPath(plugin.app.vault.adapter.getBasePath?.(), place("team"));
+      if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) fail("Team settings must be one small JSON file.");
+      assertPhysicalPath(adapter.getBasePath?.(), target);
       let text;
-      try { text = await plugin.app.vault.adapter.read(place("team")); } catch { return; }
+      try { text = await adapter.read(target); } catch { return; }
       settings = validateTeam(JSON.parse(text));
     } catch (error) { problem = messageOf(error); }
   }
@@ -64,101 +56,128 @@ async function readTeamState(plugin) {
   else if (plugin.localValue(TEAM_KEY)?.tieBreaker !== settings.tieBreaker) plugin.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
   const before = JSON.stringify([plugin.teamState.settings, plugin.teamState.problem]);
   plugin.teamState = { settings, stat, problem };
-  plugin.setIssue("team", problem ? new Error(settings.tieBreaker
-    ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: settings.tieBreaker, error: problem })
-    : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }))
-    : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: place("team"), login: kept }))
+  plugin.setIssue("team", problem
+    ? new Error(settings.tieBreaker
+      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: target, login: settings.tieBreaker, error: problem })
+      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: target, error: problem }))
+    : !file && kept
+      ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: target, login: kept }))
       : null);
   if (JSON.stringify([settings, problem]) !== before) plugin.teamChanged();
 }
 
 async function readDevicesState(plugin) {
   if (plugin.disposed) return;
-  const folder = plugin.app.vault.getAbstractFileByPath?.(place("devices")), seen = new Set(), problems = [];
+  const dir = place("devices"), adapter = plugin.app.vault.adapter, seen = new Set(), problems = [];
+  let paths;
+  if (typeof adapter?.list === "function") {
+    try {
+      const exists = typeof adapter.exists === "function" ? await adapter.exists(dir) : true;
+      paths = exists ? ((await adapter.list(dir))?.files || []) : [];
+    } catch { return; }
+  } else {
+    const folder = plugin.app.vault.getAbstractFileByPath?.(dir);
+    if (!folder) return;
+    paths = Array.isArray(folder.children) ? folder.children.filter(c => !Array.isArray(c.children)).map(c => c.path) : [];
+  }
   let changed = false;
-  for (const child of Array.isArray(folder?.children) ? folder.children : []) {
-    const path = child.path, name = path.slice(place("devices").length + 1);
+  for (const p of paths) {
+    const name = p.slice(p.lastIndexOf("/") + 1);
     if (name === "README.md" || name === ".DS_Store") continue;
-    seen.add(path);
-    const stat = child.stat ? `${child.stat.size}:${child.stat.mtime}` : null, cached = plugin.devices.get(path);
+    seen.add(p);
+    const cachedFile = plugin.app.vault.getAbstractFileByPath?.(p);
+    const st = cachedFile?.stat || (typeof adapter?.stat === "function" ? await adapter.stat(p).catch(() => null) : null);
+    const stat = statSig(st), cached = plugin.devices.get(p);
     if (cached && stat !== null && cached.stat === stat) { if (cached.problem) problems.push(cached.problem); continue; }
     let record = null, problem = "";
     try {
-      if (Array.isArray(child.children) || child.stat?.size > DEVICE_BYTES) throw new Error(t("A device readiness record must be one small JSON file."));
-      assertPhysicalPath(plugin.app.vault.adapter.getBasePath?.(), path);
+      if (Array.isArray(cachedFile?.children) || st?.type === "folder" || st?.size > DEVICE_BYTES) fail("A device readiness record must be one small JSON file.");
+      assertPhysicalPath(adapter.getBasePath?.(), p);
       let text;
-      try { text = await plugin.app.vault.adapter.read(path); } catch { continue; }
+      try { text = await adapter.read(p); } catch { continue; }
       record = validateDevice(JSON.parse(text), name);
-    } catch (error) { problem = `${messageOf(error)} (${path})`; }
-    plugin.devices.set(path, { stat, record, problem });
+    } catch (error) { problem = `${messageOf(error)} (${p})`; }
+    plugin.devices.set(p, { stat, record, problem });
     changed = true;
     if (problem) problems.push(problem);
   }
-  for (const path of [...plugin.devices.keys()]) if (!seen.has(path)) { plugin.devices.delete(path); changed = true; }
+  for (const p of [...plugin.devices.keys()]) if (!seen.has(p)) { plugin.devices.delete(p); changed = true; }
   if (plugin.disposed) return;
   plugin.setIssue("devices", problems.length ? new Error(t("{count} device readiness record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).join(" ") })) : null);
   if (changed) plugin.app.workspace.trigger("orbit-team:changed");
 }
 
+function partitionReadiness(plugin, readySet, devices, memberRow) {
+  const members = plugin.getMembers().map(m => m.id);
+  return { ready: members.filter(l => readySet.has(l)), waiting: members.filter(l => !readySet.has(l)), devices, members: members.map(l => ({ login: l, ready: readySet.has(l), ...memberRow(l) })) };
+}
+
 function buildReadinessSummary(plugin) {
-  const devices = [...plugin.devices.values()].map(entry => entry.record).filter(Boolean)
+  const devices = [...plugin.devices.values()].map(e => e.record).filter(Boolean)
     .map(({ login, device, build, decisionFormat, at }) => ({ login, device, build, decisionFormat, at }))
     .sort((a, b) => a.login.localeCompare(b.login) || b.at.localeCompare(a.at));
-  const members = plugin.getMembers().map(member => member.id), ready = new Set(devices.filter(item => item.decisionFormat >= DECISION_FORMAT).map(item => item.login));
-  return {
-    ready: members.filter(login => ready.has(login)),
-    waiting: members.filter(login => !ready.has(login)),
-    devices,
-    members: members.map(login => ({
-      login,
-      ready: ready.has(login),
-      devices: devices.filter(item => item.login === login).map(({ device, build, decisionFormat, at }) => ({ device, build, decisionFormat, recordedAt: at })),
-    })),
-  };
+  const ready = new Set(devices.filter(d => d.decisionFormat >= DECISION_FORMAT).map(d => d.login));
+  return partitionReadiness(plugin, ready, devices, login => ({
+    devices: devices.filter(d => d.login === login).map(({ device, build, decisionFormat, at }) => ({ device, build, decisionFormat, recordedAt: at })),
+  }));
+}
+
+function buildReadiness(plugin, reads, now = Date.now(), { lasting = false } = {}) {
+  const all = [...plugin.devices.values()].map(e => e.record).filter(Boolean);
+  const recent = all.filter(d => now - Date.parse(d.at) <= 30 * 86400000);
+  const blocking = recent.filter(d => !reads(d.build)), pool = lasting ? all : recent;
+  const ready = new Set(plugin.getMembers().map(m => m.id).filter(l => pool.some(d => d.login === l && reads(d.build)) && !blocking.some(d => d.login === l)));
+  const devices = blocking.map(d => ({ login: d.login, device: d.device.slice(0, 8), build: d.build, at: d.at }))
+    .sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
+  return partitionReadiness(plugin, ready, devices, login => ({
+    builds: [...new Set(recent.filter(d => d.login === login).map(d => d.build))],
+    waiting: devices.filter(d => d.login === login),
+  }));
 }
 
 async function saveTeamPatch(plugin, patch) {
   plugin.assertActive();
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["tieBreaker", "decisionFormat", "force"].includes(key))
+  const bad = !patch || typeof patch !== "object" || Array.isArray(patch)
+    || Object.keys(patch).some(k => !["tieBreaker", "decisionFormat", "force"].includes(k))
     || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
     || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2)
-    || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
-    throw requestErrors().requestRefusal(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."), "INVALID_ARGUMENT");
-  }
-  if (plugin.teamSaving) throw requestErrors().requestRefusal(t("Team settings are already being saved. Please wait."), "CONFLICT");
+    || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean");
+  if (bad) throw refuse(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."), "INVALID_ARGUMENT");
+  if (plugin.teamSaving) throw refuse(t("Team settings are already being saved. Please wait."), "CONFLICT");
   plugin.teamSaving = true;
   try {
-    const actor = plugin.getActor(), adapter = plugin.app.vault.adapter, at = new Date().toISOString();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    assertPhysicalPath(adapter.getBasePath?.(), place("team"));
-    const exists = await adapter.exists(place("team"));
+    const actor = plugin.getActor(), adapter = plugin.app.vault.adapter, target = place("team"), at = new Date().toISOString();
+    if (!actor) fail("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
+    assertPhysicalPath(adapter.getBasePath?.(), target);
+    const exists = await adapter.exists(target);
     let current = { ...TEAM_DEFAULTS, tieBreaker: exists ? "" : keptTieBreaker(plugin) };
     if (exists) {
-      try { current = validateTeam(JSON.parse(await adapter.read(place("team")))); }
-      catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: place("team"), error: messageOf(error) })); }
+      try { current = validateTeam(JSON.parse(await adapter.read(target))); }
+      catch (error) { fail("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: target, error: messageOf(error) }); }
     }
-    if (current.tieBreaker && actor !== current.tieBreaker) throw requestErrors().requestRefusal(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }), "FORBIDDEN");
+    if (current.tieBreaker && actor !== current.tieBreaker) throw refuse(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }), "FORBIDDEN");
     const next = { ...current };
     if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
     if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
-      if (patch.decisionFormat < current.decisionFormat) throw new Error(t("Decision editing stays on once the team uses decision format 2."));
-      if (!plugin.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off."));
-      if (plugin.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before switching the decision format."));
+      if (patch.decisionFormat < current.decisionFormat) fail("Decision editing stays on once the team uses decision format 2.");
+      if (!plugin.getMembers().length) fail("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off.");
+      if (plugin.journal.errors().length) fail("Fix the collaboration journal's diagnostics before switching the decision format.");
       await readDevicesState(plugin);
       const { waiting } = buildReadinessSummary(plugin);
-      if (waiting.length && patch.force !== true) throw new Error(t("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
-      next.decisionFormat = patch.decisionFormat;
-      next.decisionFormatBy = actor;
-      next.decisionFormatAt = at;
+      if (waiting.length && patch.force !== true) fail("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(l => `@${l}`).join(", ") });
+      Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
     }
     if (exists && JSON.stringify(next) === JSON.stringify(current)) return plugin.team();
-    const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
-      ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}), changedBy: actor, changedAt: at };
+    const value = {
+      schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
+      ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}),
+      changedBy: actor, changedAt: at,
+    };
     const settings = validateTeam(value);
-    await plugin.ensureFolders(parentFolders(place("team")));
-    assertPhysicalPath(adapter.getBasePath?.(), place("team"));
-    if (plugin.disposed || plugin.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
-    await adapter.write(place("team"), `${JSON.stringify(value, null, 2)}\n`);
+    await plugin.ensureFolders(parentFolders(target));
+    assertPhysicalPath(adapter.getBasePath?.(), target);
+    if (plugin.disposed || plugin.getActor() !== actor) fail("Your Git identity changed. Review it and try again.");
+    await adapter.write(target, `${JSON.stringify(value, null, 2)}\n`);
     const before = JSON.stringify([plugin.teamState.settings, plugin.teamState.problem]);
     plugin.teamState = { settings, stat: null, problem: "" };
     plugin.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
@@ -172,31 +191,9 @@ async function saveTeamPatch(plugin, patch) {
   }
 }
 
-function buildReadiness(plugin, reads, now = Date.now(), { lasting = false } = {}) {
-  const all = [...plugin.devices.values()].map(entry => entry.record).filter(Boolean);
-  const recent = all.filter(item => now - Date.parse(item.at) <= 30 * 86400000);
-  const blocking = recent.filter(item => !reads(item.build));
-  const members = plugin.getMembers().map(member => member.id);
-  const ready = new Set(members.filter(login => (lasting ? all : recent).some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
-  const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at }))
-    .sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
-  return {
-    ready: members.filter(login => ready.has(login)),
-    waiting: members.filter(login => !ready.has(login)),
-    devices,
-    members: members.map(login => ({
-      login,
-      ready: ready.has(login),
-      builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
-      waiting: devices.filter(item => item.login === login),
-    })),
-  };
-}
-
 async function readSyncFileAdmins(plugin) {
   try {
-    const adapter = plugin.app.vault.adapter;
-    const file = syncFileOf(plugin.app);
+    const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
     if (await adapter.exists(file)) {
       const text = await adapter.read(file);
       if (text.length <= SYNC_BYTES) {
@@ -205,11 +202,9 @@ async function readSyncFileAdmins(plugin) {
       }
     }
     if (!plugin.teamState?.settings?.tieBreaker && plugin.teamState?.stat === null) await readTeamState(plugin);
-    const tieBreaker = plugin.teamState?.settings?.tieBreaker;
-    return tieBreaker && validLogin(tieBreaker) ? [tieBreaker] : [];
-  } catch {
-    return [];
-  }
+    const tie = plugin.teamState?.settings?.tieBreaker;
+    return tie && validLogin(tie) ? [tie] : [];
+  } catch { return []; }
 }
 
 async function refreshAdminList(plugin) {
@@ -226,23 +221,13 @@ async function refreshAdminList(plugin) {
   plugin.changed();
   plugin.settingTab?.settingsChanged?.();
   if (plugin.diagnosticsKey) {
-    void plugin.writeCatalog().catch(error => plugin.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
-    void plugin.writePropertyTypes().catch(error => plugin.logger?.warn("properties.types-failed", { error: messageOf(error) }));
+    void plugin.writeCatalog().catch(err => plugin.logger?.warn("catalog.write-failed", { error: messageOf(err) }));
+    void plugin.writePropertyTypes().catch(err => plugin.logger?.warn("properties.types-failed", { error: messageOf(err) }));
   }
 }
 
 module.exports = {
-  parentFolders,
-  readsLayout2,
-  syncFileOf,
-  isSyncFile,
-  adminLogins,
-  readTeamState,
-  keptTieBreaker,
-  readDevicesState,
-  buildReadinessSummary,
-  saveTeamPatch,
-  buildReadiness,
-  refreshAdminList,
-  readSyncFileAdmins,
+  parentFolders, readsLayout2, syncFileOf, isSyncFile, adminLogins,
+  readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary,
+  saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins,
 };
