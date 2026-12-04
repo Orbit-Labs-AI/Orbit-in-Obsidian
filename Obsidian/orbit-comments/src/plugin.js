@@ -13,6 +13,7 @@ const { TEAM_ADAPTER } = require("./team-adapter");
 
 const changes = () => require("../../orbit-collab-core/changes");
 const gitHistory = () => require("../../orbit-collab-core/git-history");
+const { registerHistorySource } = require("../../orbit-core/collab/history-source");
 
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}：{value}",
@@ -121,6 +122,13 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   get historyShown() { return true; }
   watchChanges() {
     if (!this.active) return;
+    this.releaseHistory?.();
+    this.releaseHistory = registerHistorySource(this.app, { kind: "git", revision: () => this.changesHead || "", versions: async (path, basis, options) => {
+      const git = await this.changesGit();
+      if (!git) throw new Error("The note's Git history is not ready.");
+      if (this.gitSource?.git !== git) this.gitSource = { git, source: require("../../orbit-collab-core/history-source-git").createGitHistorySource({ git }) };
+      return this.gitSource.source.versions(path, basis, options);
+    } });
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!root) return;
     const { watchHead, useGitLogger } = gitHistory();
@@ -260,12 +268,14 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
     for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
   }
-  async openNoteChanges(path) {
-    const since = this.changesSince(path), view = changes();
+  async openNoteChanges(path, { since: from } = {}) {
+    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
     view.registerChangesView(this);
     await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   stopHistory() {
+    try { this.releaseHistory?.(); } catch {}
+    this.releaseHistory = null;
     try { this.stopHead?.(); } catch {}
     this.stopHead = null;
     clearTimeout(this.changesTimer);
