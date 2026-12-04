@@ -195,3 +195,37 @@ test("several senders of one notice come from Notify's identities when it gives 
   row.click(); await tick();
   assert.match(rowOf(f, "n1").querySelector(".orbit-board-notice-people").textContent, /bob/i);
 });
+
+test("a notice from Orbit itself shows Orbit as its sender wherever a sender shows or counts, offers no Withdraw and is not the posting member's; an older Notify without the flag keeps today's row", async t => {
+  const system = { ...notice("s1", { by: "carol", to: ["alice", "bob"], body: "Lifecycle: 2 items need a person." }), system: true, mine: false, from: null, senders: [], toMe: true, toMyAgents: false };
+  const own = { ...notice("o1", { by: "alice", to: ["bob"] }), row: "", read: true };
+  const older = { ...notice("s2", { by: "alice", to: ["alice", "bob"], body: "Digest of an older Notify." }), row: "", read: true, mine: true };
+  const f = await boardWith(t, [system, own, older]);
+  unfold(f);
+  const row = rowOf(f, "s1");
+  assert.equal(row.dataset.audience, "orbit");
+  assert.equal(row.dataset.place, "fresh");
+  const from = row.querySelector(".orbit-board-notice-from");
+  assert.equal(from.textContent, "Orbit");
+  assert.match(from.getAttribute("aria-label"), /Orbit/);
+  assert.doesNotMatch(row.querySelector(".orbit-ui-meta").textContent, /carol/i, "the posting member is not named as the sender");
+  assert.equal(row.querySelector('[data-action="withdraw"]'), null);
+  assert.equal(row.querySelector(".orbit-board-kind").getAttribute("aria-label"), "Orbit notice");
+  row.click(); await tick();
+  const people = rowOf(f, "s1").querySelector(".orbit-board-notice-people").textContent;
+  assert.match(people, /From:\s*Orbit/);
+  assert.doesNotMatch(people, /carol/i);
+  assert.equal(rowOf(f, "o1").dataset.audience, "sent", "a member's own notice is still Sent");
+  assert.equal(rowOf(f, "s2").dataset.audience, "sent", "without the flag the row is the posting member's, as before");
+  assert.ok(rowOf(f, "s2").querySelector('[data-action="withdraw"]'));
+  const listed = () => { unfold(f); return [...f.view.board.querySelectorAll(".orbit-board-notice")].map(node => node.dataset.notice).sort(); };
+  f.view.setScope("carol");
+  assert.deepEqual(listed().includes("s1"), false, "Orbit's notice is not from the member whose device posted it");
+  f.view.setScope("bob");
+  assert.equal(listed().includes("s1"), true, "it shows for a member it names");
+  f.view.setScope("@me");
+  f.view.audiencePills.get("sent").click();
+  assert.equal(listed().includes("s1"), false, "From me never lists Orbit's notice");
+  f.view.audiencePills.get("sent").click(); f.view.audiencePills.get("me").click();
+  assert.equal(listed().includes("s1"), true);
+});
