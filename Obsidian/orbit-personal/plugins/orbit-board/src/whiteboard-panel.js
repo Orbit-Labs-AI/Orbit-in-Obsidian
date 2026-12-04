@@ -6,644 +6,325 @@ const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
 const graph = require("../../../core/task-graph");
 const { statusChip } = require("../../../../orbit-core/ui/pickers");
-const { element, dueLabel, isOverdue, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
+const u = require("./ui");
 
-const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8;
-const TIDY_CONFIRM_MS = 4000;
-const stampOf = node => Date.parse(node?.at || "");
-const validStamp = node => Number.isFinite(stampOf(node));
-const SVG = "http://www.w3.org/2000/svg";
-const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
-const snap = value => Math.round(value / GRID) * GRID;
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-const finite = value => typeof value === "number" && Number.isFinite(value);
-
-function layoutSignature(map) {
-  return JSON.stringify([...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([id, n]) => [id, n.x, n.y, String(n.at || "")]));
-}
-
-function nextStamp(wb, ids = []) {
-  let maxMs = wb.lastAt || 0;
-  for (const id of ids) {
-    for (const map of [wb.pending, wb.folded]) {
-      const ms = Date.parse(map?.get(id)?.at || "");
-      if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
-    }
-  }
-  const nextMs = Math.max(Date.now(), maxMs + 1);
-  wb.lastAt = nextMs;
-  return new Date(nextMs).toISOString();
-}
-
-function cardHeightOf(wb, id) {
-  const h = Number(wb?.cards?.get(id)?.offsetHeight || 0);
-  return h > CARD.height ? Math.ceil(h) : CARD.height;
-}
+const CARD = { width: 240, height: 96 }, GAP = 32, SVG = "http://www.w3.org/2000/svg";
+const CONN = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
+const ts = n => Date.parse(n?.at || ""), snp = v => Math.round(v / 8) * 8, clp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lSig = m => JSON.stringify([...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([id, n]) => [id, n.x, n.y, n.at || ""]));
+const xf = w => `translate3d(${w.x}px,${w.y}px,0) scale(${w.zoom})`;
+const cH = (w, id) => Math.max(CARD.height, Math.ceil(w?.heights?.get(id) || 0));
+const cSig = (r, err) => JSON.stringify([r.values.title, r.values.status, r.values.archived, r.values.due, err || ""]);
+const dropCard = (w, id) => { const c = w.cards.get(id); if (!c || c.classList.contains("is-moving")) return false; w.ro?.unobserve?.(c); c.remove(); w.cards.delete(id); return true; };
+const nextAt = (w, ids = []) => { let mx = w.lastAt || 0; for (const id of ids) for (const m of [w.pending, w.folded]) { const v = ts(m?.get(id)); if (v > mx) mx = v; } return new Date((w.lastAt = Math.max(Date.now(), mx + 1))).toISOString(); };
+const svgNode = (doc, tag, attrs = {}) => { const n = doc.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
 
 const whiteboardPanel = {
-  wbState() {
-    return this.wb ||= {
-      x: 40, y: 40, zoom: 1, folded: new Map(), foldedSig: "", pending: new Map(), errors: new Map(),
-      selected: "", loading: null, reloadAfter: false, timer: 0, tidyTimer: 0, edgeNodes: new Map(), cards: new Map(), drag: new Map(),
-      defsReady: false, loadedOnce: false, seenLayoutRev: null, lastAt: 0, eventsViewport: null,
-      emptyEl: null, fallbackBar: null, remove: null, removeKey: "", frames: new Set(), activeCleanup: null,
-    };
-  },
-
+  wbState() { return (this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), heights: new Map(), edgeNodes: new Map(), cards: new Map(), drag: new Map(), frames: new Set(), selected: "", foldedSig: "" }); },
   wbCleanup() {
-    const wb = this.wb;
-    if (!wb) return;
-    clearTimeout(wb.timer); wb.timer = 0;
-    clearTimeout(wb.tidyTimer); wb.tidyTimer = 0;
+    const w = this.wb;
+    if (!w) return;
+    clearTimeout(w.timer);
+    clearTimeout(w.tidyTimer);
     this.wbDisarmTidy();
-    wb.drag?.clear();
-    for (const scheduled of wb.frames || []) scheduled.cancel?.();
-    wb.frames?.clear();
-    wb.activeCleanup?.();
-    wb.activeCleanup = null;
+    w.drag.clear();
+    for (const f of w.frames) f.cancel?.();
+    w.frames.clear();
+    w.ro?.disconnect();
+    w.ro = w.vpBox = null;
+    w.activeCleanup?.();
+    w.activeCleanup = null;
     if (String(this.plugin?.dragged || "").startsWith("whiteboard")) this.plugin.dragged = null;
-    wb.edgeNodes?.clear();
-    wb.remove?.remove(); wb.remove = null; wb.removeKey = "";
-    wb.defsReady = false;
+    w.edgeNodes.clear();
+    w.remove?.remove();
+    w.remove = null;
+    w.removeKey = "";
+    w.defsReady = false;
   },
-
   wbDisarmTidy() {
-    const tidy = this.wb?.tidyButton;
-    if (!tidy || tidy.dataset.armed !== "true") return;
-    delete tidy.dataset.armed;
-    const label = tidy.querySelector(".orbit-ui-btn-label");
-    if (label) label.textContent = t("Tidy layout");
+    const b = this.wb?.tidyButton;
+    if (b?.dataset.armed !== "true") return;
+    delete b.dataset.armed;
+    const l = b.querySelector(".orbit-ui-btn-label");
+    if (l) l.textContent = t("Tidy layout");
   },
-
-  wbCardSignature(task, error = "") {
-    const v = task.values;
-    return JSON.stringify([v.title, v.status, v.archived, v.due, isOverdue(v), error || ""]);
-  },
-
-  renderWhiteboard(tasks, snapshot, revisions = null) {
-    const wb = this.wbState(), doc = this.board.ownerDocument;
-    this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
-    const nodes = tasks;
-    const reuse = Boolean(wb.viewport?.isConnected && wb.viewport.parentNode === this.board);
-    Object.assign(wb, {
-      nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: new Map(), autoKey: "",
-      edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks),
+  wbObs(n) {
+    const w = this.wb, RO = n?.ownerDocument?.defaultView?.ResizeObserver || globalThis.ResizeObserver;
+    if (!w || typeof RO !== "function") return;
+    w.ro ||= new RO(es => {
+      let ch = false;
+      for (const e of es) {
+        const tg = e.target, h = e.borderBoxSize?.[0]?.blockSize || e.contentRect?.height || 0, wi = e.borderBoxSize?.[0]?.inlineSize || e.contentRect?.width || 0;
+        if (tg === w.viewport && wi && h) { w.vpBox = { width: wi, height: h }; ch = true; }
+        else if (tg?.dataset?.taskId && h > 0 && w.heights.get(tg.dataset.taskId) !== Math.ceil(h)) { w.heights.set(tg.dataset.taskId, Math.ceil(h)); ch = true; }
+      }
+      if (ch && w.viewport?.isConnected) this.wbApply();
     });
-    const bar = this.wbBar || (reuse && wb.fallbackBar?.isConnected ? wb.fallbackBar : (wb.fallbackBar = element(this.board, "div", "orbit-board-wb-bar")));
-    const lang = language();
-    if (!bar.childElementCount || bar.dataset.lang !== lang || !wb.zoomLabel?.isConnected) {
+    w.ro.observe(n);
+  },
+  renderWhiteboard(tasks, snap, revs = null) {
+    const w = this.wbState(), doc = this.board.ownerDocument, reuse = Boolean(w.viewport?.isConnected && w.viewport.parentNode === this.board);
+    this.board.classList.remove("is-scroll", "is-lanes");
+    this.board.classList.add("is-whiteboard");
+    Object.assign(w, { nodes: tasks, byId: new Map(tasks.map(r => [r.id, r])), snap, auto: new Map(), autoKey: "", edges: graph.edgesOf(tasks), cycles: graph.cycleKeys(snap.tasks) });
+    const bar = this.wbBar || (reuse && w.fbBar?.isConnected ? w.fbBar : (w.fbBar = u.el(this.board, "div", "ob-wb-bar")));
+    if (!bar.childElementCount || bar.dataset.lang !== language() || !w.zoomLabel?.isConnected) {
       bar.replaceChildren();
-      bar.dataset.lang = lang;
-      const icon = (name, label, action, key) => {
-        const control = kit.iconButton(bar, { icon: name, label: t(label), size: "small", onClick: action });
-        control.dataset.focusKey = `wb-${key}`;
-        return control;
-      };
-      icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
-      wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
-      icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
-      kit.button(bar, { label: t("Fit to window"), icon: "scan", variant: "quiet", size: "small", onClick: () => this.wbFit() }).dataset.focusKey = "wb-fit";
-      const tidy = kit.button(bar, { label: t("Tidy layout"), icon: "layout-grid", variant: "quiet", size: "small", onClick: () => {
-        const label = tidy.querySelector(".orbit-ui-btn-label");
-        if (tidy.dataset.armed !== "true") {
-          tidy.dataset.armed = "true";
-          if (label) label.textContent = t("Press again to arrange every task shown");
-          clearTimeout(wb.tidyTimer);
-          wb.tidyTimer = setTimeout(() => { delete tidy.dataset.armed; if (tidy.isConnected && label) label.textContent = t("Tidy layout"); }, TIDY_CONFIRM_MS);
-          return;
-        }
-        delete tidy.dataset.armed;
-        clearTimeout(wb.tidyTimer); wb.tidyTimer = 0;
-        if (label) label.textContent = t("Tidy layout");
+      bar.dataset.lang = language();
+      kit.iconButton(bar, { icon: "zoom-out", label: t("Zoom out"), size: "small", onClick: () => this.wbZoom(w.zoom / 1.25) });
+      w.zoomLabel = u.el(bar, "span", "ob-wb-zoom");
+      kit.iconButton(bar, { icon: "zoom-in", label: t("Zoom in"), size: "small", onClick: () => this.wbZoom(w.zoom * 1.25) });
+      u.btn(bar, "Fit to window", () => this.wbFit());
+      const td = w.tidyButton = u.btn(bar, "Tidy layout", () => {
+        const l = td.querySelector(".orbit-ui-btn-label");
+        if (td.dataset.armed !== "true") { td.dataset.armed = "true"; if (l) l.textContent = t("Press again to arrange every task shown"); clearTimeout(w.tidyTimer); w.tidyTimer = setTimeout(() => this.wbDisarmTidy(), 4000); return; }
+        this.wbDisarmTidy();
+        clearTimeout(w.tidyTimer);
         void this.wbTidy();
-      } });
-      tidy.dataset.focusKey = "wb-tidy";
-      wb.tidyButton = tidy;
+      });
     }
     if (!reuse) {
-      wb.cards = new Map();
-      wb.edgeNodes = new Map();
-      wb.defsReady = false;
-      wb.remove = null; wb.removeKey = "";
-      wb.emptyEl = null;
-      const viewport = wb.viewport = element(this.board, "div", "orbit-board-wb-viewport");
-      viewport.tabIndex = 0; viewport.setAttribute("role", "application"); viewport.setAttribute("aria-label", t("Whiteboard"));
-      const layer = wb.layer = element(viewport, "div", "orbit-board-wb-layer");
-      const svg = wb.svg = doc.createElementNS?.(SVG, "svg") || element(layer, "div");
-      svg.setAttribute("class", "orbit-board-wb-edges");
-      if (svg.parentNode !== layer) layer.appendChild(svg);
-      this.wbEvents(viewport);
+      Object.assign(w, { cards: new Map(), edgeNodes: new Map(), defsReady: false, remove: null, removeKey: "", emptyEl: null, vpBox: null });
+      const vp = w.viewport = u.el(this.board, "div", "ob-wb-vp");
+      vp.tabIndex = 0;
+      w.layer = u.el(vp, "div", "ob-wb-layer");
+      w.svg = doc.createElementNS ? svgNode(doc, "svg", { class: "ob-wb-edges" }) : u.el(w.layer, "div");
+      if (w.svg.parentNode !== w.layer) w.layer.appendChild(w.svg);
+      this.wbObs(vp);
+      this.wbEvents(vp);
     } else {
-      const wanted = new Map(nodes.map(task => [task.id, task]));
-      for (const [id, card] of wb.cards) {
-        const task = wanted.get(id);
-        if (!task) {
-          if (!card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(id); }
-          continue;
-        }
-        const sig = this.wbCardSignature(task, wb.errors.get(id) || "");
-        if (card.dataset.sig !== sig && !card.classList.contains("is-moving")) {
-          card.remove();
-          wb.cards.delete(id);
-        }
-      }
-      if (wb.eventsViewport !== wb.viewport) this.wbEvents(wb.viewport);
+      for (const [id, c] of w.cards) { const r = w.byId.get(id); if (!r || c.dataset.sig !== cSig(r, w.errors.get(id))) dropCard(w, id); }
+      if (w.evVp !== w.viewport) this.wbEvents(w.viewport);
     }
-    if (!nodes.length) {
-      if (!wb.emptyEl || !wb.emptyEl.isConnected) {
-        wb.emptyEl = element(wb.viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or the filters.");
-      }
-    } else if (wb.emptyEl) {
-      wb.emptyEl.remove();
-      wb.emptyEl = null;
-    }
+    if (!tasks.length) { if (!w.emptyEl?.isConnected) w.emptyEl = u.el(w.viewport, "p", "orbit-ui-empty", "No tasks match these filters."); }
+    else if (w.emptyEl) { w.emptyEl.remove(); w.emptyEl = null; }
     this.wbApply();
-    const layoutRev = revisions?.boardLayout ?? null;
-    if (!wb.loadedOnce || (layoutRev !== null && layoutRev !== wb.seenLayoutRev)) {
-      wb.loadedOnce = true;
-      wb.seenLayoutRev = layoutRev;
-      void this.wbLoad();
+    const rev = revs?.boardLayout ?? null;
+    if (!w.loadedOnce || (rev !== null && rev !== w.seenLayoutRev)) { w.loadedOnce = true; w.seenLayoutRev = rev; void this.wbLoad(); }
+  },
+  wbPosition(id) { const w = this.wb; return w.drag?.get(id) || w.pending.get(id) || w.folded.get(id) || w.auto.get(id) || { x: 0, y: 0 }; },
+  wbArrange(ts, dx = 0, dy = 0) {
+    const w = this.wbState(), st = [...ts].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
+    const dir = new Set(graph.edgesOf(st).filter(e => e.kind !== "related").flatMap(e => [e.from, e.to]));
+    const pl = graph.layered(w.snap?.tasks || ts, st.filter(r => dir.has(r.id)).map(r => r.id), CARD), cols = new Map();
+    for (const [id, p] of pl) (cols.get(p.x) || cols.set(p.x, []).get(p.x)).push({ id, ...p });
+    let ry = 0;
+    for (const c of cols.values()) {
+      c.sort((a, b) => a.y - b.y);
+      let y = 0;
+      for (const it of c) { const ny = snp(Math.max(it.y, y)); pl.set(it.id, { x: it.x + dx, y: ny + dy }); y = ny + cH(w, it.id) + GAP; ry = Math.max(ry, y); }
     }
+    ry = snp(ry);
+    const ls = st.filter(r => !pl.has(r.id)).map(r => r.id), nc = Math.max(1, Math.min(8, Math.ceil(Math.sqrt(ls.length || 1))));
+    for (let i = 0; i < ls.length; i += nc) {
+      let rh = CARD.height;
+      ls.slice(i, i + nc).forEach((id, j) => { pl.set(id, { x: snp(j * (CARD.width + GAP)) + dx, y: ry + dy }); rh = Math.max(rh, cH(w, id)); });
+      ry = snp(ry + rh + GAP);
+    }
+    return pl;
   },
-
-  wbPosition(id) {
-    const wb = this.wb;
-    return wb.drag?.get(id) || wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
-  },
-
   wbAutoPlaces() {
-    const wb = this.wb, placed = [], free = [];
-    for (const task of wb.nodes) (wb.pending.has(task.id) || wb.folded.has(task.id) ? placed : free).push(task);
-    const boxes = placed.map(task => wb.pending.get(task.id) || wb.folded.get(task.id));
-    const right = boxes.length ? Math.max(...boxes.map(place => place.x + CARD.width)) : 0, top = boxes.length ? Math.min(...boxes.map(place => place.y)) : 0;
-    const heights = free.map(task => cardHeightOf(wb, task.id));
-    const key = JSON.stringify([free.map(task => task.id), heights, boxes.length ? [right, top] : null]);
-    if (wb.autoKey === key) return wb.auto;
-    const dx = boxes.length ? snap(right + GAP) : 0, dy = boxes.length ? snap(top) : 0, places = new Map();
-    for (const [id, place] of this.wbArrange(free)) places.set(id, { x: place.x + dx, y: place.y + dy });
-    wb.autoKey = key; wb.auto = places;
-    return places;
+    const w = this.wb, bx = [], free = [];
+    for (const r of w.nodes) { const p = w.pending.get(r.id) || w.folded.get(r.id); p ? bx.push(p) : free.push(r); }
+    const dx = bx.length ? snp(Math.max(...bx.map(p => p.x + CARD.width)) + GAP) : 0, dy = bx.length ? snp(Math.min(...bx.map(p => p.y))) : 0;
+    const k = JSON.stringify([free.map(r => [r.id, cH(w, r.id)]), dx, dy]);
+    return w.autoKey === k ? w.auto : ((w.autoKey = k), (w.auto = this.wbArrange(free, dx, dy)));
   },
-
-  wbArrange(tasks) {
-    const wb = this.wbState();
-    const stable = [...tasks].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
-    const edges = graph.edgesOf(stable);
-    const directedIds = new Set(edges.filter(edge => edge.kind !== "related").flatMap(edge => [edge.from, edge.to]));
-    const places = graph.layered(wb.snapshot?.tasks || tasks, stable.filter(task => directedIds.has(task.id)).map(task => task.id), CARD);
-    const byCol = new Map();
-    for (const [id, place] of places) {
-      const col = byCol.get(place.x) || [];
-      col.push({ id, x: place.x, y: place.y });
-      byCol.set(place.x, col);
-    }
-    let below = 0;
-    for (const col of byCol.values()) {
-      col.sort((a, b) => a.y - b.y);
-      let cursorY = 0;
-      for (const item of col) {
-        const y = snap(Math.max(item.y, cursorY));
-        places.set(item.id, { x: item.x, y });
-        const bottom = y + cardHeightOf(wb, item.id) + GAP;
-        cursorY = bottom;
-        below = Math.max(below, bottom);
-      }
-    }
-    const relatedAdj = new Map();
-    for (const edge of edges) {
-      if (edge.kind !== "related") continue;
-      if (!places.has(edge.from)) {
-        const s = relatedAdj.get(edge.from) || new Set();
-        if (!places.has(edge.to)) s.add(edge.to);
-        relatedAdj.set(edge.from, s);
-      }
-      if (!places.has(edge.to)) {
-        const s = relatedAdj.get(edge.to) || new Set();
-        if (!places.has(edge.from)) s.add(edge.from);
-        relatedAdj.set(edge.to, s);
-      }
-    }
-    const orderIdx = new Map(stable.map((task, idx) => [task.id, idx]));
-    const visited = new Set();
-    const components = [];
-    for (const task of stable) {
-      if (places.has(task.id) || !relatedAdj.has(task.id) || visited.has(task.id)) continue;
-      const comp = [];
-      const queue = [task.id];
-      visited.add(task.id);
-      while (queue.length) {
-        const id = queue.shift();
-        comp.push(id);
-        for (const peer of relatedAdj.get(id) || []) {
-          if (!visited.has(peer)) { visited.add(peer); queue.push(peer); }
-        }
-      }
-      comp.sort((a, b) => (orderIdx.get(a) ?? 0) - (orderIdx.get(b) ?? 0));
-      components.push(comp);
-    }
-    let rowY = snap(below);
-    for (const comp of components) {
-      const cols = Math.max(1, Math.min(COLUMNS, comp.length));
-      for (let start = 0; start < comp.length; start += cols) {
-        const slice = comp.slice(start, start + cols);
-        let rowH = CARD.height;
-        slice.forEach((id, colIdx) => {
-          places.set(id, { x: snap(colIdx * (CARD.width + GAP)), y: rowY });
-          rowH = Math.max(rowH, cardHeightOf(wb, id));
-        });
-        rowY = snap(rowY + rowH + GAP);
-      }
-    }
-    const loose = stable.filter(task => !places.has(task.id));
-    if (loose.length) {
-      const columns = Math.max(1, Math.min(COLUMNS, Math.ceil(Math.sqrt(loose.length))));
-      for (let start = 0; start < loose.length; start += columns) {
-        const slice = loose.slice(start, start + columns);
-        let rowH = CARD.height;
-        slice.forEach((task, colIdx) => {
-          places.set(task.id, { x: snap(colIdx * (CARD.width + GAP)), y: rowY });
-          rowH = Math.max(rowH, cardHeightOf(wb, task.id));
-        });
-        rowY = snap(rowY + rowH + GAP);
-      }
-    }
-    return places;
-  },
-
   async wbLoad() {
-    const wb = this.wbState(), api = this.plugin.provider();
+    const w = this.wbState(), api = this.plugin.provider();
     if (typeof api?.workspace?.boardLayout !== "function") return;
-    if (wb.loading) { wb.reloadAfter = true; return wb.loading; }
-    wb.loading = (async () => {
+    if (w.loading) { w.reloadAfter = true; return w.loading; }
+    return (w.loading = (async () => {
       try {
-        const result = await api.workspace.boardLayout(), folded = new Map();
-        for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
-        for (const [id, saved] of wb.saved || []) {
-          const read = folded.get(id);
-          if (!read || !(stampOf(read) >= stampOf(saved))) folded.set(id, saved);
-        }
-        const nextSig = layoutSignature(folded);
-        if (nextSig !== wb.foldedSig) {
-          wb.folded = folded;
-          wb.foldedSig = nextSig;
-          if (wb.viewport?.isConnected) this.wbApply();
-        }
-      } catch (error) {
-        this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
-      } finally {
-        wb.loading = null;
-        if (wb.reloadAfter) { wb.reloadAfter = false; void this.wbLoad(); }
-      }
-    })();
-    return wb.loading;
+        const res = await api.workspace.boardLayout(), f = new Map();
+        for (const n of Array.isArray(res?.nodes) ? res.nodes : []) if (typeof n?.id === "string" && Number.isFinite(n.x) && Number.isFinite(n.y)) f.set(n.id, { x: n.x, y: n.y, at: String(n.at || "") });
+        for (const [id, sv] of w.saved || []) { const rd = f.get(id); if (!rd || !(ts(rd) >= ts(sv))) f.set(id, sv); }
+        const sg = lSig(f);
+        if (sg !== w.foldedSig) { w.folded = f; w.foldedSig = sg; if (w.viewport?.isConnected) this.wbApply(); }
+      } catch (e) { this.plugin.logger?.warn?.("board.layout-read-failed", { error: e?.name || "Error" }); }
+      finally { w.loading = null; if (w.reloadAfter) { w.reloadAfter = false; void this.wbLoad(); } }
+    })());
   },
-
-  wbMove(id, x, y) {
-    const wb = this.wbState();
-    wb.pending.set(id, { id, x: snap(x), y: snap(y), at: nextStamp(wb, [id]) });
-    clearTimeout(wb.timer);
-    wb.timer = setTimeout(() => { void this.wbSave(); }, SAVE_DELAY);
-    if (wb.viewport?.isConnected) this.wbApply();
-  },
-
+  wbMove(id, x, y) { const w = this.wbState(); w.pending.set(id, { id, x: snp(x), y: snp(y), at: nextAt(w, [id]) }); clearTimeout(w.timer); w.timer = setTimeout(() => void this.wbSave(), 5000); if (w.viewport?.isConnected) this.wbApply(); },
   async wbSave() {
-    const wb = this.wb;
-    clearTimeout(wb?.timer);
-    if (!wb?.pending.size) return false;
-    const api = this.plugin.provider(), nodes = [...wb.pending.values()].filter(validStamp).sort((a, b) => a.id.localeCompare(b.id));
-    if (!nodes.length) return false;
-    if (typeof api?.workspace?.setBoardLayout !== "function") return false;
+    const w = this.wb;
+    clearTimeout(w?.timer);
+    if (!w?.pending.size) return false;
+    const api = this.plugin.provider(), ns = [...w.pending.values()].filter(n => Number.isFinite(ts(n))).sort((a, b) => a.id.localeCompare(b.id));
+    if (!ns.length || typeof api?.workspace?.setBoardLayout !== "function") return false;
     try {
-      await api.workspace.setBoardLayout({ nodes });
-      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); (wb.saved ||= new Map()).set(node.id, node); }
-      wb.foldedSig = layoutSignature(wb.folded);
+      await api.workspace.setBoardLayout({ nodes: ns });
+      for (const n of ns) { if (w.pending.get(n.id) === n) w.pending.delete(n.id); w.folded.set(n.id, n); (w.saved ||= new Map()).set(n.id, n); }
+      w.foldedSig = lSig(w.folded);
       return true;
-    } catch (error) {
-      this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
-      this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
-      return false;
-    }
+    } catch (e) { this.showStatus?.(u.errorText(e)); return false; }
   },
-
-  async wbTidy() {
-    const wb = this.wb, at = nextStamp(wb, wb.nodes.map(task => task.id)), places = this.wbArrange(wb.nodes);
-    for (const task of wb.nodes) { const place = places.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
-    this.wbApply();
-    await this.wbSave();
-  },
-
-  wbZoom(zoom, cx, cy) {
-    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
-    const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
-    wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
-    this.wbApply();
-  },
-
+  async wbTidy() { const w = this.wb, at = nextAt(w, w.nodes.map(r => r.id)), pl = this.wbArrange(w.nodes); for (const r of w.nodes) { const p = pl.get(r.id); if (p) w.pending.set(r.id, { id: r.id, x: p.x, y: p.y, at }); } this.wbApply(); await this.wbSave(); },
+  wbBox() { const w = this.wb; if (w.vpBox?.width) return w.vpBox; const b = w.viewport?.getBoundingClientRect?.(); return b?.width ? (w.vpBox = { width: b.width, height: b.height }) : { width: 1200, height: 800 }; },
+  wbZoom(z, cx, cy) { const w = this.wb, b = this.wbBox(), nz = clp(z, 0.25, 2), px = cx ?? b.width / 2, py = cy ?? b.height / 2; w.x = px - (px - w.x) * nz / w.zoom; w.y = py - (py - w.y) * nz / w.zoom; w.zoom = nz; this.wbApply(); },
   wbFit() {
-    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
-    if (!wb.nodes.length || !box.width) return;
+    const w = this.wb, b = this.wbBox();
+    if (!w.nodes.length || !b.width) return;
     this.wbAutoPlaces();
-    const places = wb.nodes.map(task => ({ ...this.wbPosition(task.id), h: cardHeightOf(wb, task.id) }));
-    const left = Math.min(...places.map(p => p.x)), top = Math.min(...places.map(p => p.y));
-    const right = Math.max(...places.map(p => p.x + CARD.width)), bottom = Math.max(...places.map(p => p.y + p.h));
-    wb.zoom = clamp(Math.min((box.width - 48) / (right - left), (box.height - 48) / (bottom - top)), MIN_ZOOM, MAX_ZOOM);
-    wb.x = (box.width - (right - left) * wb.zoom) / 2 - left * wb.zoom; wb.y = (box.height - (bottom - top) * wb.zoom) / 2 - top * wb.zoom;
+    let l = Infinity, tp = Infinity, rt = -Infinity, bt = -Infinity;
+    for (const r of w.nodes) { const p = this.wbPosition(r.id); l = Math.min(l, p.x); tp = Math.min(tp, p.y); rt = Math.max(rt, p.x + CARD.width); bt = Math.max(bt, p.y + cH(w, r.id)); }
+    w.zoom = clp(Math.min((b.width - 48) / (rt - l), (b.height - 48) / (bt - tp)), 0.25, 2);
+    w.x = (b.width - (rt - l) * w.zoom) / 2 - l * w.zoom;
+    w.y = (b.height - (bt - tp) * w.zoom) / 2 - tp * w.zoom;
     this.wbApply();
   },
-
   wbApply() {
-    const wb = this.wb;
-    if (!wb?.layer) return;
+    const w = this.wb;
+    if (!w?.layer) return;
     this.wbAutoPlaces();
-    wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
-    if (wb.zoomLabel) wb.zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
-    const box = wb.viewport.getBoundingClientRect?.() || { width: 1200, height: 800 };
-    const view = { left: (-wb.x - MARGIN) / wb.zoom, top: (-wb.y - MARGIN) / wb.zoom, right: (box.width - wb.x + MARGIN) / wb.zoom, bottom: (box.height - wb.y + MARGIN) / wb.zoom };
-    wb.view = view;
-    const inView = (place, h = CARD.height) => place.x + CARD.width >= view.left && place.x <= view.right && place.y + h >= view.top && place.y <= view.bottom;
-    for (const task of wb.nodes) {
-      const place = this.wbPosition(task.id), card = wb.cards.get(task.id);
-      if (!inView(place, card ? cardHeightOf(wb, task.id) : CARD.height)) {
-        if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(task.id); }
-        continue;
-      }
-      const shown = card || this.wbCard(task);
-      const nextLeft = `${place.x}px`, nextTop = `${place.y}px`;
-      if (shown.style.left !== nextLeft) shown.style.left = nextLeft;
-      if (shown.style.top !== nextTop) shown.style.top = nextTop;
+    w.layer.style.transform = xf(w);
+    if (w.zoomLabel) w.zoomLabel.textContent = `${Math.round(w.zoom * 100)}%`;
+    const b = this.wbBox(), vw = w.view = { left: (-w.x - 240) / w.zoom, top: (-w.y - 240) / w.zoom, right: (b.width - w.x + 240) / w.zoom, bottom: (b.height - w.y + 240) / w.zoom };
+    for (const r of w.nodes) {
+      const p = this.wbPosition(r.id);
+      if (p.x + CARD.width < vw.left || p.x > vw.right || p.y + cH(w, r.id) < vw.top || p.y > vw.bottom) { dropCard(w, r.id); continue; }
+      const n = w.cards.get(r.id) || this.wbCard(r);
+      n.style.left = `${p.x}px`;
+      n.style.top = `${p.y}px`;
     }
     this.wbEdges();
   },
-
-  wbCard(task) {
-    const wb = this.wb, value = task.values, err = wb.errors.get(task.id) || "";
-    const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
-    card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-wb`; card.tabIndex = 0; card.dataset.status = value.status || "";
-    card.dataset.sig = this.wbCardSignature(task, err);
-    element(card, "div", "orbit-board-wb-title").textContent = plainTitleOf(task);
-    const meta = element(card, "div", "orbit-board-wb-meta");
-    const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
-    if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
-    if (err) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = err; line.setAttribute("role", "alert"); }
-    const handle = element(card, "span", "orbit-board-wb-handle");
-    handle.setAttribute("aria-label", t("Drag to another card to connect them"));
-    card.addEventListener("dblclick", () => { void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); });
-    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); } });
-    card.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
-      event.stopPropagation();
-      if (event.target === handle) this.wbConnectDrag(event, task); else this.wbMoveDrag(event, card, task);
-    });
-    wb.cards.set(task.id, card);
-    return card;
+  wbPtr(tg, ev, { p, m, e }) {
+    const w = this.wb, doc = tg.ownerDocument || tg;
+    let lat = ev;
+    const pt = frameBatched(() => p(lat), () => doc.defaultView || doc.ownerDocument?.defaultView);
+    w.frames.add(pt);
+    const mv = n => { lat = n; if (m(n) !== false) pt(); }, end = n => { off(); e(n, lat); };
+    const off = () => { pt.cancel(); w.frames.delete(pt); tg.removeEventListener("pointermove", mv); tg.removeEventListener("pointerup", end); tg.removeEventListener("pointercancel", end); if (w.activeCleanup === off) w.activeCleanup = null; };
+    w.activeCleanup = off;
+    tg.addEventListener("pointermove", mv);
+    tg.addEventListener("pointerup", end);
+    tg.addEventListener("pointercancel", end);
   },
-
-  wbMoveDrag(event, card, task) {
-    const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
-    const doc = card.ownerDocument;
-    let moved = false, latest = null;
-    card.setPointerCapture?.(event.pointerId);
-    const paint = frameBatched(() => {
-      if (!latest) return;
-      const dx = (latest.clientX - from.x) / wb.zoom, dy = (latest.clientY - from.y) / wb.zoom;
-      wb.drag.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy });
-      card.style.left = `${start.x + dx}px`; card.style.top = `${start.y + dy}px`;
-      this.wbEdges();
-    }, () => doc?.defaultView);
-    wb.frames.add(paint);
-    const move = next => {
-      const dx = (next.clientX - from.x) / wb.zoom, dy = (next.clientY - from.y) / wb.zoom;
-      if (!moved && Math.hypot(dx, dy) < 3) return;
-      if (!moved) { moved = true; card.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; }
-      latest = next;
-      paint();
-    };
-    const cleanup = () => {
-      paint.cancel();
-      wb.frames.delete(paint);
-      card.removeEventListener("pointermove", move);
-      card.removeEventListener("pointerup", end);
-      card.removeEventListener("pointercancel", end);
-      card.classList.remove("is-moving");
-      wb.drag.delete(task.id);
-      if (wb.activeCleanup === cleanup) wb.activeCleanup = null;
-    };
-    const end = next => {
-      cleanup();
-      if (!moved) return;
-      this.plugin.dragged = null;
-      if (next.type === "pointercancel") {
-        this.wbApply();
-      } else {
-        const dx = ((next.clientX ?? latest?.clientX ?? from.x) - from.x) / wb.zoom;
-        const dy = ((next.clientY ?? latest?.clientY ?? from.y) - from.y) / wb.zoom;
-        this.wbMove(task.id, start.x + dx, start.y + dy);
-      }
-      this.plugin.notify();
-    };
-    wb.activeCleanup = cleanup;
-    card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
-  },
-
-  wbConnectDrag(event, task) {
-    const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id);
-    const line = doc.createElementNS?.(SVG, "path");
-    if (!line) return;
-    line.setAttribute("class", "orbit-board-wb-draft"); wb.svg.appendChild(line);
-    this.plugin.dragged = "whiteboard-connect";
-    const box = wb.viewport.getBoundingClientRect();
-    let latest = event;
-    const paint = frameBatched(() => {
-      const p = { x: (latest.clientX - box.left - wb.x) / wb.zoom, y: (latest.clientY - box.top - wb.y) / wb.zoom };
-      line.setAttribute("d", `M ${start.x + CARD.width} ${start.y + CARD.height / 2} L ${p.x} ${p.y}`);
-    }, () => doc?.defaultView);
-    wb.frames.add(paint);
-    const move = next => { latest = next; paint(); };
-    const cleanup = () => {
-      paint.cancel();
-      wb.frames.delete(paint);
-      doc.removeEventListener("pointermove", move);
-      doc.removeEventListener("pointerup", end);
-      doc.removeEventListener("pointercancel", end);
-      line.remove();
-      if (this.plugin.dragged === "whiteboard-connect") this.plugin.dragged = null;
-      if (wb.activeCleanup === cleanup) wb.activeCleanup = null;
-    };
-    const end = next => {
-      cleanup();
-      this.plugin.notify();
-      if (next.type === "pointercancel") return;
-      const target = doc.elementFromPoint?.(next.clientX, next.clientY)?.closest?.(".orbit-board-wb-card")?.dataset.taskId;
-      if (!target || target === task.id || typeof Menu !== "function") return;
-      const menu = new Menu();
-      for (const [kind, label, glyph] of CONNECT) menu.addItem(item => item.setTitle(t(label)).setIcon(glyph).onClick(() => { void this.connectTasks(kind, task.id, target); }));
-      menu.showAtMouseEvent(next);
-    };
-    wb.activeCleanup = cleanup;
-    doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end); doc.addEventListener("pointercancel", end);
-  },
-
-  async connectTasks(kind, from, to) {
-    return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
-  },
-
-  async wbEdit(cardId, action) {
-    const wb = this.wbState();
-    try { await action(); wb.errors.delete(cardId); return { ok: true, error: "" }; }
-    catch (error) { const text = errorText(error); wb.errors.set(cardId, text); return { ok: false, error: text }; }
-    finally {
-      const card = wb.cards?.get(cardId);
-      if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
-    }
-  },
-
-  wbEdges() {
-    const wb = this.wb, svg = wb.svg, doc = svg?.ownerDocument;
-    if (!svg || typeof doc?.createElementNS !== "function") return;
-    if (!wb.defsReady || !svg.querySelector("defs")) {
-      const defs = doc.createElementNS(SVG, "defs"), marker = doc.createElementNS(SVG, "marker"), tip = doc.createElementNS(SVG, "path");
-      for (const [key, value] of Object.entries({ id: `${this.uid}-arrow`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" })) marker.setAttribute(key, value);
-      tip.setAttribute("d", "M 0 0 L 10 5 L 0 10 z"); tip.setAttribute("class", "orbit-board-wb-tip");
-      marker.appendChild(tip); defs.appendChild(marker); svg.prepend(defs);
-      wb.defsReady = true;
-    }
-    const view = wb.view || { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity };
-    const edgeNodes = wb.edgeNodes ||= new Map();
-    const visible = new Set();
-    let selectedEdge = null, selectedMid = null;
-    for (const edge of wb.edges) {
-      if (!wb.byId.has(edge.from) || !wb.byId.has(edge.to)) continue;
-      const a = this.wbPosition(edge.from), b = this.wbPosition(edge.to);
-      const x1 = a.x + CARD.width, y1 = a.y + CARD.height / 2, x2 = b.x, y2 = b.y + CARD.height / 2;
-      if (Math.max(x1, x2) < view.left || Math.min(x1, x2) > view.right || Math.max(y1, y2) < view.top || Math.min(y1, y2) > view.bottom) continue;
-      visible.add(edge.key);
-      const bend = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
-      const cycle = wb.cycles.has(edge.key), isSelected = wb.selected === edge.key;
-      const cls = `orbit-board-wb-edge is-${edge.kind}${cycle ? " is-cycle" : ""}${isSelected ? " is-selected" : ""}`;
-      const tipText = cycle ? t("This relation is part of a cycle of subtasks and prerequisites.") : t({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" }[edge.kind]);
-      let entry = edgeNodes.get(edge.key);
-      if (!entry) {
-        const path = doc.createElementNS(SVG, "path");
-        const title = doc.createElementNS(SVG, "title");
-        path.appendChild(title);
-        if (edge.kind === "blocks") path.setAttribute("marker-end", `url(#${this.uid}-arrow)`);
-        path.addEventListener("pointerdown", event => {
-          event.stopPropagation();
-          wb.selected = wb.selected === edge.key ? "" : edge.key;
-          this.wbEdges();
-          wb.viewport.focus?.({ preventScroll: true });
+  wbCard(r) {
+    const w = this.wb, v = r.values, err = w.errors.get(r.id) || "", c = u.el(w.layer, "article", "ob-wb-card orbit-ui-card");
+    Object.assign(c.dataset, { taskId: r.id, status: v.status || "", sig: cSig(r, err) });
+    c.tabIndex = 0;
+    u.el(c, "div", "ob-wb-t").textContent = u.plainTitle(r);
+    const m = u.el(c, "div", "ob-wb-m"), st = statusChip(r);
+    u.chip(m, st.text, st.tone, true);
+    if (v.due) u.chip(m, u.dueLabel(v.due), u.isOverdue(v) ? "red" : "gray", true);
+    if (err) u.el(c, "p", "ob-wb-err").textContent = err;
+    const h = u.el(c, "span", "ob-wb-hdl"), open = () => void this.runTask("Open details", () => this.plugin.openTask(r.id));
+    c.addEventListener("dblclick", open);
+    c.addEventListener("keydown", e => { if (e.key === "Enter" && e.target === c) { e.preventDefault(); open(); } });
+    c.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const st0 = this.wbPosition(r.id);
+      if (e.target === h) {
+        const doc = w.viewport.ownerDocument, ln = doc.createElementNS ? svgNode(doc, "path", { class: "ob-wb-draft" }) : null;
+        if (!ln) return;
+        w.svg.appendChild(ln);
+        this.plugin.dragged = "whiteboard-connect";
+        const bx = w.viewport.getBoundingClientRect();
+        this.wbPtr(doc, e, {
+          m: () => true,
+          p: n => ln.setAttribute("d", `M ${st0.x + 240} ${st0.y + 48} L ${(n.clientX - bx.left - w.x) / w.zoom} ${(n.clientY - bx.top - w.y) / w.zoom}`),
+          e: n => {
+            ln.remove();
+            if (this.plugin.dragged === "whiteboard-connect") this.plugin.dragged = null;
+            this.plugin.notify();
+            if (n.type === "pointercancel" || typeof Menu !== "function") return;
+            const tg = doc.elementFromPoint?.(n.clientX, n.clientY)?.closest?.(".ob-wb-card")?.dataset.taskId;
+            if (!tg || tg === r.id) return;
+            const menu = new Menu();
+            for (const [k, l, g] of CONN) menu.addItem(i => i.setTitle(t(l)).setIcon(g).onClick(() => void this.wbEdit(tg, () => u.modRel(this.plugin, true, k, r.id, tg))));
+            menu.showAtMouseEvent(n);
+          },
         });
-        svg.appendChild(path);
-        entry = { path, title, d: "", cls: "", tipText: "" };
-        edgeNodes.set(edge.key, entry);
+      } else {
+        const fr = { x: e.clientX, y: e.clientY };
+        let mv = false;
+        try { c.setPointerCapture?.(e.pointerId); } catch {}
+        this.wbPtr(c, e, {
+          m: n => { if (!mv && Math.hypot((n.clientX - fr.x) / w.zoom, (n.clientY - fr.y) / w.zoom) < 3) return false; if (!mv) { mv = true; c.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; } },
+          p: n => { const x = st0.x + (n.clientX - fr.x) / w.zoom, y = st0.y + (n.clientY - fr.y) / w.zoom; w.drag.set(r.id, { id: r.id, x, y }); c.style.left = `${x}px`; c.style.top = `${y}px`; this.wbEdges(); },
+          e: (n, l) => { c.classList.remove("is-moving"); w.drag.delete(r.id); if (!mv) return; this.plugin.dragged = null; n.type === "pointercancel" ? this.wbApply() : this.wbMove(r.id, st0.x + ((n.clientX ?? l.clientX) - fr.x) / w.zoom, st0.y + ((n.clientY ?? l.clientY) - fr.y) / w.zoom); this.plugin.notify(); },
+        });
       }
-      if (entry.d !== d) { entry.path.setAttribute("d", d); entry.d = d; }
-      if (entry.cls !== cls) { entry.path.setAttribute("class", cls); entry.cls = cls; }
-      if (entry.tipText !== tipText) { entry.title.textContent = tipText; entry.tipText = tipText; }
-      if (isSelected) { selectedEdge = edge; selectedMid = { x: (x1 + x2) / 2 - 12, y: (y1 + y2) / 2 - 12 }; }
-    }
-    for (const [key, entry] of edgeNodes) {
-      if (visible.has(key)) continue;
-      entry.path.remove();
-      edgeNodes.delete(key);
-    }
-    if (selectedEdge && selectedMid) {
-      if (!wb.remove || !wb.remove.isConnected || wb.removeKey !== selectedEdge.key) {
-        wb.remove?.remove();
-        wb.remove = kit.iconButton(wb.layer, { icon: "x", label: t("Remove relation"), size: "small", onClick: () => { void this.wbRemoveEdge(selectedEdge); } });
-        wb.remove.classList.add("orbit-board-wb-remove");
-        wb.remove.addEventListener("pointerdown", event => event.stopPropagation());
-        wb.removeKey = selectedEdge.key;
-      }
-      wb.remove.style.left = `${selectedMid.x}px`;
-      wb.remove.style.top = `${selectedMid.y}px`;
-    } else if (wb.remove) {
-      wb.remove.remove(); wb.remove = null; wb.removeKey = "";
-    }
-  },
-
-  async wbRemoveEdge(edge) {
-    this.wb.selected = "";
-    return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
-  },
-
-  wbEvents(viewport) {
-    const wb = this.wb;
-    if (wb.eventsViewport === viewport) return;
-    wb.eventsViewport = viewport;
-    const doc = viewport.ownerDocument;
-    viewport.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || event.target?.closest?.(".orbit-board-wb-remove, .orbit-board-wb-card")) return;
-      if (wb.selected) { wb.selected = ""; this.wbEdges(); }
-      const from = { x: event.clientX - wb.x, y: event.clientY - wb.y };
-      const origin = { x: event.clientX, y: event.clientY };
-      let moved = false;
-      viewport.setPointerCapture?.(event.pointerId);
-      viewport.classList.add("is-panning");
-      const paint = frameBatched(() => {
-        if (wb.layer) wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
-      }, () => doc?.defaultView);
-      wb.frames.add(paint);
-      const move = next => {
-        if (!moved && Math.hypot(next.clientX - origin.x, next.clientY - origin.y) >= 2) {
-          moved = true;
-          this.plugin.dragged = "whiteboard-pan";
-        }
-        wb.x = next.clientX - from.x; wb.y = next.clientY - from.y;
-        paint();
-      };
-      const cleanup = () => {
-        paint.cancel();
-        wb.frames.delete(paint);
-        viewport.removeEventListener("pointermove", move);
-        viewport.removeEventListener("pointerup", end);
-        viewport.removeEventListener("pointercancel", end);
-        viewport.classList.remove("is-panning");
-        if (this.plugin.dragged === "whiteboard-pan") this.plugin.dragged = null;
-        if (wb.activeCleanup === cleanup) wb.activeCleanup = null;
-      };
-      const end = () => {
-        const wasDragged = moved;
-        cleanup();
-        this.wbApply();
-        if (wasDragged) this.plugin.notify();
-      };
-      wb.activeCleanup = cleanup;
-      viewport.addEventListener("pointermove", move); viewport.addEventListener("pointerup", end); viewport.addEventListener("pointercancel", end);
     });
-    let wheelPending = null;
-    const wheelFlush = frameBatched(() => {
-      if (!wheelPending) return;
-      const pending = wheelPending;
-      wheelPending = null;
-      if (pending.zoomDelta !== 0) {
-        this.wbZoom(wb.zoom * Math.exp(-pending.zoomDelta * 0.002), pending.cx, pending.cy);
-      } else {
-        wb.x -= pending.dx; wb.y -= pending.dy;
-        this.wbApply();
+    w.cards.set(r.id, c);
+    this.wbObs(c);
+    return c;
+  },
+  async wbEdit(id, fn) {
+    const w = this.wbState();
+    try { await fn(); w.errors.delete(id); return { ok: true, error: "" }; }
+    catch (e) { const s = u.errorText(e); w.errors.set(id, s); return { ok: false, error: s }; }
+    finally { if (dropCard(w, id) && w.viewport?.isConnected) this.wbApply(); }
+  },
+  wbEdges() {
+    const w = this.wb, svg = w.svg, doc = svg?.ownerDocument;
+    if (!svg || typeof doc?.createElementNS !== "function") return;
+    if (!w.defsReady || !svg.querySelector("defs")) {
+      const df = svgNode(doc, "defs"), m = svgNode(doc, "marker", { id: `${this.uid}-a`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" });
+      m.appendChild(svgNode(doc, "path", { d: "M 0 0 L 10 5 L 0 10 z", class: "ob-wb-tip" }));
+      df.appendChild(m);
+      svg.prepend(df);
+      w.defsReady = true;
+    }
+    const vw = w.view || { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }, ns = (w.edgeNodes ||= new Map()), vis = new Set();
+    let selE = null, mid = null;
+    for (const eg of w.edges) {
+      if (!w.byId.has(eg.from) || !w.byId.has(eg.to)) continue;
+      const a = this.wbPosition(eg.from), b = this.wbPosition(eg.to), x1 = a.x + 240, y1 = a.y + 48, x2 = b.x, y2 = b.y + 48;
+      if (Math.max(x1, x2) < vw.left || Math.min(x1, x2) > vw.right || Math.max(y1, y2) < vw.top || Math.min(y1, y2) > vw.bottom) continue;
+      vis.add(eg.key);
+      const bd = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bd} ${y1},${x2 - bd} ${y2},${x2} ${y2}`, isS = w.selected === eg.key;
+      let e = ns.get(eg.key);
+      if (!e) { const path = svgNode(doc, "path", eg.kind === "blocks" ? { "marker-end": `url(#${this.uid}-a)` } : {}); path.addEventListener("pointerdown", ev => { ev.stopPropagation(); w.selected = w.selected === eg.key ? "" : eg.key; this.wbEdges(); w.viewport.focus?.({ preventScroll: true }); }); svg.appendChild(path); ns.set(eg.key, (e = { path })); }
+      e.path.setAttribute("d", d);
+      e.path.setAttribute("class", `ob-wb-edge is-${eg.kind}${w.cycles.has(eg.key) ? " is-cycle" : ""}${isS ? " is-selected" : ""}`);
+      if (isS) { selE = eg; mid = { x: (x1 + x2) / 2 - 12, y: (y1 + y2) / 2 - 12 }; }
+    }
+    for (const [k, e] of ns) if (!vis.has(k)) { e.path.remove(); ns.delete(k); }
+    if (selE && mid) {
+      if (!w.remove?.isConnected || w.removeKey !== selE.key) {
+        w.remove?.remove();
+        w.remove = kit.iconButton(w.layer, { icon: "x", label: t("Remove relation"), size: "small", onClick: () => void this.wbRemoveEdge(selE) });
+        w.remove.classList.add("ob-wb-rm");
+        w.remove.addEventListener("pointerdown", e => e.stopPropagation());
+        w.removeKey = selE.key;
       }
-    }, () => doc?.defaultView);
-    wb.frames.add(wheelFlush);
-    viewport.addEventListener("wheel", event => {
-      event.preventDefault();
-      if (!wheelPending) wheelPending = { dx: 0, dy: 0, zoomDelta: 0, cx: undefined, cy: undefined };
-      if (event.ctrlKey || event.metaKey) {
-        const box = viewport.getBoundingClientRect();
-        wheelPending.zoomDelta += event.deltaY;
-        wheelPending.cx = event.clientX - box.left;
-        wheelPending.cy = event.clientY - box.top;
-      } else {
-        wheelPending.dx += event.deltaX;
-        wheelPending.dy += event.deltaY;
-      }
-      wheelFlush();
+      w.remove.style.left = `${mid.x}px`;
+      w.remove.style.top = `${mid.y}px`;
+    } else if (w.remove) { w.remove.remove(); w.remove = null; w.removeKey = ""; }
+  },
+  wbRemoveEdge(eg) { this.wb.selected = ""; return this.wbEdit(eg.to, () => u.modRel(this.plugin, false, eg.kind, eg.from, eg.to)); },
+  wbEvents(vp) {
+    const w = this.wb;
+    if (w.evVp === vp) return;
+    w.evVp = vp;
+    vp.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.target?.closest?.(".ob-wb-rm,.ob-wb-card")) return;
+      if (w.selected) { w.selected = ""; this.wbEdges(); }
+      const fr = { x: e.clientX - w.x, y: e.clientY - w.y }, org = { x: e.clientX, y: e.clientY };
+      let mv = false;
+      try { vp.setPointerCapture?.(e.pointerId); } catch {}
+      vp.classList.add("is-panning");
+      this.wbPtr(vp, e, {
+        m: n => { if (!mv && Math.hypot(n.clientX - org.x, n.clientY - org.y) >= 2) { mv = true; this.plugin.dragged = "whiteboard-pan"; } w.x = n.clientX - fr.x; w.y = n.clientY - fr.y; },
+        p: () => { if (w.layer) w.layer.style.transform = xf(w); },
+        e: () => { vp.classList.remove("is-panning"); if (this.plugin.dragged === "whiteboard-pan") this.plugin.dragged = null; this.wbApply(); if (mv) this.plugin.notify(); },
+      });
+    });
+    let wp = null;
+    const fl = frameBatched(() => { if (!wp) return; const p = wp; wp = null; p.z ? this.wbZoom(w.zoom * Math.exp(-p.z * 0.002), p.cx, p.cy) : ((w.x -= p.dx), (w.y -= p.dy), this.wbApply()); }, () => vp.ownerDocument?.defaultView);
+    w.frames.add(fl);
+    vp.addEventListener("wheel", e => {
+      e.preventDefault();
+      wp ||= { dx: 0, dy: 0, z: 0 };
+      if (e.ctrlKey || e.metaKey) { const b = vp.getBoundingClientRect(); wp.z += e.deltaY; wp.cx = e.clientX - b.left; wp.cy = e.clientY - b.top; }
+      else { wp.dx += e.deltaX; wp.dy += e.deltaY; }
+      fl();
     }, { passive: false });
-    viewport.addEventListener("keydown", event => {
-      if (!['Delete', 'Backspace'].includes(event.key) || !wb.selected) return;
-      const edge = wb.edges.find(item => item.key === wb.selected);
-      if (!edge) return;
-      event.preventDefault(); void this.wbRemoveEdge(edge);
-    });
+    vp.addEventListener("keydown", e => { if ((e.key === "Delete" || e.key === "Backspace") && w.selected) { const eg = w.edges.find(x => x.key === w.selected); if (eg) { e.preventDefault(); void this.wbRemoveEdge(eg); } } });
   },
 };
 
