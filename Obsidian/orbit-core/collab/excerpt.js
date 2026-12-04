@@ -1,154 +1,115 @@
 "use strict";
 
-const TAB = 4, MAX_CHARS = 4000;
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
-const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
-const QUOTE = /^\s{0,3}>/;
-const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
-const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
-const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
-const NOTE_MODEL_CACHE_ENTRIES = 4;
-const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/, CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
+const DISPLAY_MATH = /(?<!\\)\$\$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+const lineStarts = text => { const s = [0]; for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.push(i + 1); return s; };
 function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
+  return lo;
 }
-function columns(line) {
-  let width = 0;
-  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
-  return width;
-}
+function columns(line) { let w = 0; for (const c of line) { if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; } return w; }
 function dedentLine(line, count) {
-  let width = 0, index = 0;
-  while (index < line.length && width < count) {
-    const char = line[index];
-    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
-    index++;
-  }
-  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+  let w = 0, i = 0;
+  while (i < line.length && w < count) { const c = line[i]; if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; i++; }
+  return " ".repeat(Math.max(0, w - count)) + line.slice(i);
 }
 const blank = line => !line.trim();
 const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-const DISPLAY_MATH_DELIMITER = /(?<!\\)\$\$/;
-const mathClosedOnLine = line => DISPLAY_MATH_DELIMITER.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
-const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const mathClosedOnLine = line => DISPLAY_MATH.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIM.test(lines[i + 1]);
 const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
 function parseBlocks(lines) {
-  const result = [], n = lines.length;
-  let i = 0, lastItemIndent = -1;
-  const push = (type, start, end, extra = {}) => { result.push(Object.freeze({ type, start, end, ...extra })); i = end + 1; };
-  if (lines[0] === "---") {
-    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
-    if (j < n) push("frontmatter", 0, j);
-  }
+  const out = [], n = lines.length;
+  let i = 0, itemIndent = -1;
+  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
+  const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
+  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
   while (i < n) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
     const fence = FENCE.exec(line);
     if (fence) {
-      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      const m = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${m[0]}{${m.length},}\\s*$`);
       let j = i + 1; while (j < n && !close.test(lines[j])) j++;
       push("code", i, Math.min(j, n - 1)); continue;
     }
     if (mathOpens(line)) {
       if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !DISPLAY_MATH_DELIMITER.test(lines[j])) j++;
+      let j = i + 1; while (j < n && !DISPLAY_MATH.test(lines[j])) j++;
       push("math", i, Math.min(j, n - 1)); continue;
     }
-    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
-    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
-    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
-    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
-    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    if (/^\s*<!--/.test(line) && !line.includes("-->")) { let j = i + 1; while (j < n && !lines[j].includes("-->")) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !lines[j].includes("%%")) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; itemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { itemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; itemIndent = -1; push("table", i, j); continue; }
     const item = LIST.exec(line);
-    if (item) {
-      const indent = columns(item[1]);
-      let j = i;
-      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      lastItemIndent = indent; push("item", i, j, { indent }); continue;
-    }
-    const indent = columns(line);
-    if (lastItemIndent >= 0 && indent > lastItemIndent) {
-      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      push("continuation", i, j, { indent: lastItemIndent }); continue;
-    }
-    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
-    lastItemIndent = -1;
-    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-    push("paragraph", i, j);
+    if (item) { itemIndent = columns(item[1]); push("item", i, scanText(i), { indent: itemIndent }); continue; }
+    const ind = columns(line);
+    if (itemIndent >= 0 && ind > itemIndent) { push("continuation", i, scanText(i), { indent: itemIndent }); continue; }
+    if (ind >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    itemIndent = -1; push("paragraph", i, scanText(i));
   }
-  return Object.freeze(result);
+  return Object.freeze(out);
 }
 
 const noteModels = new Map();
 let noteModelChars = 0;
 function noteModel(text) {
-  const key = String(text ?? "");
-  const cached = noteModels.get(key);
-  if (cached) {
-    noteModels.delete(key);
-    noteModels.set(key, cached);
-    return cached;
-  }
-  const source = normalize(key);
-  const model = { source, lines: source.split("\n"), starts: null, blocks: null };
+  const key = String(text ?? ""), hit = noteModels.get(key);
+  if (hit) { noteModels.delete(key); noteModels.set(key, hit); return hit; }
+  const source = normalize(key), model = { source, lines: source.split("\n"), starts: null, blocks: null };
   if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
-  noteModels.set(key, model);
-  noteModelChars += key.length;
+  noteModels.set(key, model); noteModelChars += key.length;
   for (const [oldest] of noteModels) {
     if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
-    noteModels.delete(oldest);
-    noteModelChars -= oldest.length;
+    noteModels.delete(oldest); noteModelChars -= oldest.length;
   }
   return model;
 }
-const startsOf = model => (model.starts ??= lineStarts(model.source));
-const blocksOf = model => (model.blocks ??= parseBlocks(model.lines));
-function blocks(text) {
-  return blocksOf(noteModel(text));
-}
+const startsOf = m => (m.starts ??= lineStarts(m.source));
+const blocksOf = m => (m.blocks ??= parseBlocks(m.lines));
+const blocks = text => blocksOf(noteModel(text));
 
 function widenModelLines(model, start, end = start) {
-  const list = blocksOf(model), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
-  if (!hit.length) return null;
-  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+  const from = Math.min(start, end), to = Math.max(start, end), hit = blocksOf(model).filter(b => b.end >= from && b.start <= to);
+  return hit.length ? { start: hit[0].start, end: hit[hit.length - 1].end, types: [...new Set(hit.map(b => b.type))] } : null;
 }
-function widenLines(text, start, end = start) {
-  return widenModelLines(noteModel(text), start, end);
-}
+const widenLines = (text, start, end = start) => widenModelLines(noteModel(text), start, end);
 
-function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
-  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
-  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
-    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
-  }
-  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
-  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
-  return balance(out.join("\n").replace(/\s+$/, ""));
-}
-function balance(markdown) {
+function balance(md) {
   let open = null, math = 0;
-  for (const line of markdown.split("\n")) {
-    const fence = FENCE.exec(line);
-    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
-    if (fence) { open = fence[2]; continue; }
+  for (const line of md.split("\n")) {
+    const f = FENCE.exec(line);
+    if (open) { if (f && f[2][0] === open[0] && f[2].length >= open.length && !line.slice(f[0].length).trim()) open = null; continue; }
+    if (f) { open = f[2]; continue; }
     math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
   }
-  if (open) return `${markdown}\n${open}`;
-  return math % 2 ? `${markdown}\n$$` : markdown;
+  return open ? `${md}\n${open}` : math % 2 ? `${md}\n$$` : md;
 }
-function cap(markdown, maxChars) {
-  if (markdown.length <= maxChars) return markdown;
-  const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+function cap(md, maxChars) {
+  if (md.length <= maxChars) return md;
+  const cut = md.lastIndexOf("\n", maxChars);
+  return `${balance(md.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+}
+function dedent(lines) {
+  const ind = Math.min(...lines.filter(l => !blank(l)).map(columns));
+  return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
+}
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
+  let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
+    out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));
+  }
+  return balance(dedent(out).join("\n").replace(/\s+$/, ""));
 }
 
 function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
@@ -156,60 +117,103 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
   const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
   if (!span) return null;
-  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const starts = startsOf(model), from = starts[span.start];
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+  const slice = lines.slice(span.start, span.end + 1), markdown = cap(displayLines(slice, span.types), maxChars), from = startsOf(model)[span.start];
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + slice.join("\n").length, types: span.types } : null;
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
-    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
-    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
-  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  const spans = [], n = line.length, ws = c => !c || /\s/.test(c), word = c => /[\w]/.test(c || "");
+  for (let i = 0; i < n; i++) {
+    const ch = line[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") {
+      let r = 1; while (line[i + r] === "`") r++;
+      for (let j = i + r; j <= n - r; j++) if (line[j] === "`") {
+        let m = 0; while (line[j + m] === "`") m++;
+        if (m === r) { spans.push([i, j + m]); i = j + m - 1; break; }
+        j += m - 1;
+      }
+      continue;
+    }
+    if (ch === "$") {
+      if (line[i + 1] === "$") {
+        const k = line.indexOf("$$", i + 2);
+        if (k > i + 1) { spans.push([i, k + 2]); i = k + 1; }
+      } else if (line[i - 1] !== "$" && !ws(line[i + 1])) {
+        for (let j = i + 1; j < n; j++) { if (line[j] === "\\") j++; else if (line[j] === "$" && !ws(line[j - 1]) && !/\d/.test(line[j + 1] || "")) { spans.push([i, j + 1]); i = j; break; } }
+      }
+      continue;
+    }
+    if (ch === "[" || (ch === "!" && line[i + 1] === "[")) {
+      const s = ch === "!" ? i + 1 : i;
+      if (line[s + 1] === "[") {
+        const k = line.indexOf("]]", s + 2);
+        if (k !== -1 && line.indexOf("]", s + 2) === k) { spans.push([i, k + 2]); i = k + 1; continue; }
+      } else {
+        const k = line.indexOf("]", s + 1);
+        if (k !== -1 && line[k + 1] === "(") { const p = line.indexOf(")", k + 2); if (p !== -1) { spans.push([i, p + 1]); i = p; continue; } }
+      }
+    }
+    if ((ch === "=" || ch === "~" || ch === "*" || ch === "_") && line[i + 1] === ch) {
+      if ((ch === "*" || ch === "_") && (line[i - 1] === ch || ws(line[i + 2]) || line[i + 2] === ch || (ch === "_" && word(line[i - 1])))) continue;
+      if (ch === "~" && ws(line[i + 2])) continue;
+      const tok = ch + ch;
+      let k = line.indexOf(tok, i + 2);
+      while (k !== -1 && (line[k - 1] === "\\" || (ch !== "=" && (ws(line[k - 1]) || line[k - 1] === ch)) || (ch === "*" && line[k + 2] === "*") || (ch === "_" && word(line[k + 2])))) k = line.indexOf(tok, k + 1);
+      if (k !== -1) { spans.push([i, k + 2]); continue; }
+    }
+    if ((ch === "*" || ch === "_") && line[i + 1] !== ch && line[i - 1] !== ch && !ws(line[i + 1]) && !(ch === "_" && word(line[i - 1]))) {
+      let k = line.indexOf(ch, i + 1);
+      while (k !== -1 && (line[k - 1] === "\\" || ws(line[k - 1]) || line[k + 1] === ch || (ch === "_" && word(line[k + 1])))) k = line.indexOf(ch, k + 1);
+      if (k !== -1) spans.push([i, k + 1]);
+    }
+  }
   return spans;
 }
+
 function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
   from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
-  const grow = (line, offset, side) => {
-    const base = starts[line], column = offset - base;
-    let grown = column;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
-    return base + grown;
+  const grow = (line, off, side) => {
+    const base = starts[line], col = off - base;
+    let g = col;
+    for (const [s, e] of inlineSpans(lines[line])) if (s < col && col < e) g = side < 0 ? Math.min(g, s) : Math.max(g, e);
+    return base + g;
   };
   let start = grow(first, from, -1), end = grow(last, to, 1);
-  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
-  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
-  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
-  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  const parsed = blocksOf(model), owner = parsed.find(b => b.start <= first && b.end >= last && (b.type === "code" || b.type === "math"));
+  const findKind = (type, line) => parsed.find(b => b.type === type && b.start <= line && b.end >= line) || null;
+  const head = [], startTable = findKind("table", first), endTable = findKind("table", last);
   if (startTable) {
     start = starts[first <= startTable.start + 1 ? startTable.start : first];
     if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
   }
   if (endTable) end = starts[last] + lines[last].length;
-  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  const startQuote = !startTable && !owner ? findKind("quote", first) : null;
   if (startQuote) {
-    const lead = lines[first].slice(0, start - starts[first]);
-    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (/^\s{0,3}(?:>\s?)*$/.test(lines[first].slice(0, start - starts[first]))) start = starts[first];
     if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
   }
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
-  if (owner?.type === "code" && owner.start < first && owner.end > last) {
-    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
-    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(l => l.replace(ORBIT_BLOCK_ID, ""));
+  if (owner && (owner.start < first || owner.end > last)) {
+    if (owner.type === "code") {
+      const f = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(f[0].length).trim();
+      const hasOpen = first === owner.start && FENCE.test(body[0]), hasClose = last === owner.end && body.length > (hasOpen ? 1 : 0) && FENCE.test(body[body.length - 1]);
+      return cap(`${hasOpen ? "" : `${f[2]}${info}\n`}${body.join("\n")}${hasClose ? "" : `\n${f[2]}`}`, maxChars);
+    }
+    const hasOpen = first === owner.start && mathOpens(body[0]), hasClose = last === owner.end && (body.length > 1 || mathClosedOnLine(body[0])) && DISPLAY_MATH.test(body[body.length - 1]);
+    return cap(`${hasOpen ? "" : "$$\n"}${hasOpen || hasClose ? body.join("\n") : body.join("\n").trim()}${hasClose ? "" : "\n$$"}`, maxChars);
   }
-  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
   if (startQuote) {
-    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    const quoted = [...head, ...body.map((l, idx) => idx === 0 && !QUOTE.test(l) ? `> ${l.replace(/^\s+/, "")}` : l)];
     return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
   }
   if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
-    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
-    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+    if (rest.filter(l => !blank(l)).every(l => QUOTE.test(l))) rest = rest.map(l => l.replace(/^\s{0,3}>\s?/, ""));
+    rest = dedent(rest);
   }
   body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);

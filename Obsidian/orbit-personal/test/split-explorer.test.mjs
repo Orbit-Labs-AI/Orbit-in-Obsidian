@@ -560,11 +560,30 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       await histHost.onHistoryRaw(writtenPath);
       assert.equal(changedCalls, 1, "external append changing byte size must trigger historyChanged");
 
-      const carryHost = Object.assign(Object.create(SplitExplorerPlugin.prototype), {});
-      carryHost.noteCarry("OldDir", "NewDir");
-      assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), true);
+      let recorded = 0;
+      const carryHost = Object.assign(Object.create(SplitExplorerPlugin.prototype), {
+        carried: [],
+        carryTimer: null,
+        pulls: [],
+        ownMoves: new Set(),
+        targets: {},
+        settings: { rules: [], hidden: [] },
+        vaultText: null,
+        unseen: () => true,
+        mayWriteRules: () => true,
+        classifier: { forget() {}, sectionOf: () => "human", refreshRules() {} },
+        parentFolder: () => null,
+        saveScopes() {},
+        relistSoon() {},
+        record: () => { recorded++; },
+      });
+      carryHost.onRename(new MockTFolder("NewDir"), "OldDir");
+      assert.equal(carryHost.carried.length, 1);
+      recorded = 0;
+      carryHost.onRename(new MockTFile("NewDir/sub.md"), "OldDir/sub.md");
+      assert.equal(recorded, 0, "carried child rename returns early without recording external move");
       await new Promise((r) => setTimeout(r, 10));
-      assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), false);
+      assert.equal(carryHost.carried.length, 0, "carried rename window clears after tick");
     } finally {
       globalThis.document = prevDocument;
       globalThis.window = prevWindow;
@@ -676,17 +695,20 @@ describe("Orbit Split Explorer MED-3 review alignment & Personal folder/lifecycl
     assert.deepEqual(transitions[1], ["Projects/Revised.md", "changes-requested"]);
 
     plugin.addCommand = cmd => { localizedCmds.push(cmd); return cmd; };
+    setLanguage("zh-CN");
     plugin.suite.registerCommands();
     plugin.suite.attachEvents();
     assert.equal(localizedCmds.length, 1);
     assert.equal(localizedCmds[0].id, "show-review");
-    setLanguage("zh-CN");
-    plugin.relabelCommands();
     assert.equal(localizedCmds[0].name, "显示待我审阅的页面");
 
     lang = "en";
     app.workspace.trigger("orbit-language:changed");
     assert.equal(localizedCmds[0].name, "Show the pages waiting for my review");
+
+    lang = "zh-CN";
+    app.workspace.trigger("orbit-language:changed");
+    assert.equal(localizedCmds[0].name, "显示待我审阅的页面");
 
     let painted = 0;
     const view = {};

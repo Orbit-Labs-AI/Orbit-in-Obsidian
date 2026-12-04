@@ -1,22 +1,34 @@
 @keyframes orbit-reveal-fade {
-  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
+  0%, 35% {
+    background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+  }
   100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
 }
-.orbit-reveal-flash { animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
-.cm-line.orbit-reveal-flash { border-radius: 0; }
 @keyframes orbit-change-fade {
   0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
   100% { background-color: transparent; }
 }
-.orbit-change-flash { animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px; }
-.cm-line.orbit-change-flash { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
-.orbit-change-flash.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
 @keyframes orbit-change-word {
   0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
   100% { background-color: transparent; }
 }
+.orbit-reveal-flash {
+  animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px);
+}
+.orbit-change-flash {
+  animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px;
+  &.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+}
+.cm-line.orbit-reveal-flash, .cm-line.orbit-change-flash { border-radius: 0; }
+.cm-line.orbit-change-flash { box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
 @media (prefers-reduced-motion: reduce) {
-  .orbit-change-flash, .orbit-change-flash.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
-  .orbit-reveal-flash { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+  .orbit-change-flash, .orbit-change-flash.is-word {
+    animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22);
+  }
+  .orbit-reveal-flash {
+    animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
+    outline: 2px solid var(--interactive-accent); outline-offset: 1px;
+  }
   .cm-line.orbit-reveal-flash { outline: none; }
 }

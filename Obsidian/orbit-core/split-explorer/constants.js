@@ -2,172 +2,73 @@
 
 const AGENT = 'agent';
 const HUMAN = 'human';
-const SECTIONS = Object.freeze([AGENT, HUMAN]);
-const BIT = Object.freeze({ [AGENT]: 1, [HUMAN]: 2 });
-const ICONS = Object.freeze({ [AGENT]: 'bot', [HUMAN]: 'user' });
-
 const CORE_VIEW = 'file-explorer';
-const AGENT_VIEW = 'split-explorer-agent';
-const MIDDLE_VIEW = 'split-explorer-middle';
-const SORT_ORDERS = Object.freeze([
-  'alphabetical',
-  'alphabeticalReverse',
-  'byModifiedTime',
-  'byModifiedTimeReverse',
-  'byCreatedTime',
-  'byCreatedTimeReverse',
-]);
+const scheduleTimeout = (fn, ms) => (typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout)(fn, ms);
+const cancelTimeout = (id) => {
+  if (id != null) (typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout)(id);
+};
+const yieldToFrame = () => new Promise((r) => scheduleTimeout(r, 0));
 
-const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
-const SET_UP_KEY = 'split-explorer-set-up';
-const DEVICE_KEY = 'split-explorer-device';
-const VAULT_RULES_FILE = '.split-explorer';
-const HISTORY_DIR = '.split-explorer-history';
-const HISTORY_VERSION = 1;
-const GIT_ATTRIBUTES = '.gitattributes';
-const UNION_LINE = `${VAULT_RULES_FILE} merge=union`;
-const GIT_PLUGIN = 'obsidian-git';
-const EXPLORER_METHODS = Object.freeze(['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate']);
-const ADAPTER_METHODS = Object.freeze(['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath']);
-const NEVER_SHOWN = new Set(['.git', '.ds_store', 'thumbs.db']);
-const TRASH_DIR = '.trash';
-const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
-const PENDING_TIMEOUT = 10e3;
-const CORE_MENU_SOURCES = Object.freeze(['file-explorer-context-menu', 'file-explorer', 'more-options', 'tab-header']);
-const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
-const HISTORY_KEEP_MONTHS = 3;
-const PLUGIN_ID = 'orbit-split-explorer';
-const RECENT_CHANGES = 5;
-const HISTORY_PAGE = 50;
-const HISTORY_SKELETON_ROWS = 6;
-const PATH_SUGGESTION_LIMIT = 30;
-const VAULT_RULES_HEADER = '# Orbit Split View: Agent rules for this vault, written as in .gitignore';
-const KIND_LINE = /^(record|audit):\s*(.*)$/i;
-const KINDS = Object.freeze(['record', 'audit']);
-const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
-const LEGACY_RECORDS_KEY = 'split-explorer-records';
-const FOLDED_ROW_HEIGHT = 36;
-const AGENT_FOLD_KEY = 'split-explorer-agent-folded';
-const AGENT_HEIGHT_KEY = 'split-explorer-agent-height';
-const REVEALS_KEY = 'split-explorer-reveals';
-const SCOPE_KEY = 'split-explorer-scopes';
-const SPLIT_OFF_KEY = 'split-explorer-split-off';
-const LAYOUTS = Object.freeze(['panes', 'lists']);
-const UNIFIED_KEY = 'split-explorer-unified';
-const TAG_KINDS = Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]);
-const TYPE_KINDS = Object.freeze([['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'],
-  ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((type) => [type, 'none'])]);
-const DEFAULT_TYPES = Object.freeze({ record: 'Log', audit: 'Research' });
-const RELIST_MS = 120;
-const HOVER_OPEN_MS = 700;
-const YIELD_MS = 12;
-const BULK_CONCURRENCY = 8;
-const PULL_SUPPRESS_MS = 2500;
-const VAULT_EVENTS = new Set(['create', 'delete', 'rename', 'modify']);
-
-function yieldToFrame() {
-  return new Promise((resolve) => {
-    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') window.setTimeout(resolve, 0);
-    else setTimeout(resolve, 0);
-  });
+async function runBounded(items, limit, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const work = async () => {
+    while (i < items.length) {
+      const k = i++;
+      out[k] = await fn(items[k], k);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
+  return out;
 }
 
-function createDetachedDiv(opts, parent = null) {
-  if (typeof createDiv === 'function') return createDiv(opts);
-  if (parent && typeof parent.createDiv === 'function') {
-    const el = parent.createDiv(opts);
-    el.remove?.();
+function createDetachedDiv(opts = {}, host = null) {
+  const doc = host?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (typeof doc?.createElement === 'function') {
+    const el = doc.createElement('div');
+    if (opts.cls) el.className = opts.cls;
+    if (opts.text !== undefined) el.textContent = String(opts.text);
+    for (const [k, v] of Object.entries(opts.attr ?? {})) el.setAttribute(k, String(v));
+    return el;
+  }
+  if (typeof host?.createDiv === 'function') {
+    const el = host.createDiv(opts);
+    el?.remove?.();
     return el;
   }
   return null;
 }
 
-function scheduleTimeout(fn, delay) {
-  return typeof window !== 'undefined' && typeof window.setTimeout === 'function'
-    ? window.setTimeout(fn, delay)
-    : setTimeout(fn, delay);
-}
-
-function cancelTimeout(timer) {
-  if (timer == null) return;
-  if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') window.clearTimeout(timer);
-  else clearTimeout(timer);
-}
-
-async function runBounded(items, limit, worker) {
-  const list = Array.from(items ?? []);
-  if (list.length === 0) return [];
-  const cap = Math.max(1, Math.min(limit || BULK_CONCURRENCY, list.length));
-  const results = new Array(list.length);
-  let next = 0;
-  const run = async () => {
-    while (next < list.length) {
-      const index = next++;
-      results[index] = await worker(list[index], index);
-    }
-  };
-  await Promise.all(Array.from({ length: cap }, run));
-  return results;
-}
-
 module.exports = {
-  AGENT,
-  HUMAN,
-  SECTIONS,
-  BIT,
-  ICONS,
-  CORE_VIEW,
-  AGENT_VIEW,
-  MIDDLE_VIEW,
-  SORT_ORDERS,
-  DATED_NAME,
-  SET_UP_KEY,
-  DEVICE_KEY,
-  VAULT_RULES_FILE,
-  HISTORY_DIR,
-  HISTORY_VERSION,
-  GIT_ATTRIBUTES,
-  UNION_LINE,
-  GIT_PLUGIN,
-  EXPLORER_METHODS,
-  ADAPTER_METHODS,
-  NEVER_SHOWN,
-  TRASH_DIR,
-  CONFLICT_MARKER,
-  PENDING_TIMEOUT,
-  CORE_MENU_SOURCES,
-  UNDOABLE,
-  HISTORY_KEEP_MONTHS,
-  PLUGIN_ID,
-  RECENT_CHANGES,
-  HISTORY_PAGE,
-  HISTORY_SKELETON_ROWS,
-  PATH_SUGGESTION_LIMIT,
-  VAULT_RULES_HEADER,
-  KIND_LINE,
-  KINDS,
-  KIND_ICONS,
-  LEGACY_RECORDS_KEY,
-  FOLDED_ROW_HEIGHT,
-  AGENT_FOLD_KEY,
-  AGENT_HEIGHT_KEY,
-  REVEALS_KEY,
-  SCOPE_KEY,
-  SPLIT_OFF_KEY,
-  LAYOUTS,
-  UNIFIED_KEY,
-  TAG_KINDS,
-  TYPE_KINDS,
-  DEFAULT_TYPES,
-  RELIST_MS,
-  HOVER_OPEN_MS,
-  YIELD_MS,
-  BULK_CONCURRENCY,
-  PULL_SUPPRESS_MS,
-  VAULT_EVENTS,
-  yieldToFrame,
-  createDetachedDiv,
-  runBounded,
-  scheduleTimeout,
-  cancelTimeout,
+  AGENT, HUMAN, SECTIONS: [AGENT, HUMAN], BIT: { [AGENT]: 1, [HUMAN]: 2 },
+  KINDS: ['record', 'audit'],
+  KIND_ICONS: { record: 'scroll-text', audit: 'bot-message-square' },
+  CORE_VIEW, AGENT_VIEW: 'split-explorer-agent', MIDDLE_VIEW: 'split-explorer-middle',
+  VAULT_RULES_FILE: '.split-explorer', HISTORY_DIR: '.split-explorer-history', TRASH_DIR: '.trash',
+  GIT_PLUGIN: 'obsidian-git', GIT_ATTRIBUTES: '.gitattributes', UNION_LINE: '.split-explorer merge=union',
+  DEVICE_KEY: 'split-explorer-device', SET_UP_KEY: 'split-explorer-set-up', SCOPE_KEY: 'split-explorer-scope',
+  SPLIT_OFF_KEY: 'split-explorer-off', REVEALS_KEY: 'split-explorer-reveals', UNIFIED_KEY: 'split-explorer-unified',
+  FOLDED_ROW_HEIGHT: 36, HISTORY_VERSION: 1, HISTORY_PAGE: 50, HISTORY_SKELETON_ROWS: 5, RECENT_CHANGES: 5,
+  HISTORY_KEEP_MONTHS: 3, PENDING_TIMEOUT: 10e3, HOVER_OPEN_MS: 600, RELIST_MS: 120, YIELD_MS: 12,
+  BULK_CONCURRENCY: 8, PATH_SUGGESTION_LIMIT: 30, PLUGIN_ID: 'orbit-split-explorer',
+  ICONS: { [AGENT]: 'bot', [HUMAN]: 'user' },
+  CORE_MENU_SOURCES: Object.freeze(['file-explorer-context-menu', 'more-options', 'tab-header', 'link-context-menu']),
+  EXPLORER_METHODS: ['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate'],
+  ADAPTER_METHODS: ['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath'],
+  UNDOABLE: new Set(['move', 'drop', 'create', 'fold', 'rules', 'share', 'resolve', 'restore']),
+  SORT_ORDERS: ['alphabetical', 'alphabeticalReverse', 'byModifiedTime', 'byModifiedTimeReverse', 'byCreatedTime', 'byCreatedTimeReverse'],
+  VAULT_EVENTS: new Set(['create', 'delete', 'rename', 'modify']),
+  DATED_NAME: /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/,
+  NEVER_SHOWN: new Set(['.git', '.ds_store', 'thumbs.db']),
+  CONFLICT_MARKER: /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/,
+  VAULT_RULES_HEADER: '# Orbit Split View: Agent rules for this vault, written as in .gitignore',
+  KIND_LINE: /^(record|audit):\s*(.*)$/i,
+  TAG_KINDS: Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]),
+  TYPE_KINDS: Object.freeze([
+    ['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'],
+    ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((t) => [t, 'none']),
+  ]),
+  DEFAULT_TYPES: Object.freeze({ record: 'Log', audit: 'Research' }),
+  PULL_SUPPRESS_MS: 2500,
+  scheduleTimeout, cancelTimeout, yieldToFrame, runBounded, createDetachedDiv,
 };

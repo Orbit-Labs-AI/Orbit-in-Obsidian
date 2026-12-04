@@ -1,184 +1,98 @@
 "use strict";
 
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]*$/;
 const DIST_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
+const isContained = (p, c) => { const rel = path.relative(p, c); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
+const statOrNull = async t => { try { return await lstat(t); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 
-function isSafeConfigName(name) {
-  return typeof name === "string"
-    && name.length > 0
-    && name !== "."
-    && name !== ".."
-    && !name.includes("/")
-    && !name.includes("\\")
-    && !name.includes("\0")
-    && !/[\r\n]/.test(name);
+async function assertRealDir(target, missingMsg, parentReal, escapeMsg) {
+  const st = await statOrNull(target);
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new Error(missingMsg);
+  const real = await realpath(target);
+  if (parentReal && !isContained(parentReal, real)) throw new Error(escapeMsg);
+  return real;
 }
 
-function isContained(parentReal, childReal) {
-  const rel = path.relative(parentReal, childReal);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-}
-
-async function copyTree(sourceDir, targetDir) {
-  await mkdir(targetDir, { recursive: true });
-  const entries = await readdir(sourceDir, { withFileTypes: true });
-  for (const entry of entries) {
-    const src = path.join(sourceDir, entry.name);
-    const dst = path.join(targetDir, entry.name);
-    const st = await lstat(src);
-    if (st.isSymbolicLink()) throw new Error(`Refusing symlink inside target directory: ${src}`);
-    if (st.isDirectory()) await copyTree(src, dst);
-    else if (st.isFile()) await copyFile(src, dst);
-    else throw new Error(`Unsupported file entry inside target directory: ${src}`);
-  }
-}
-
-async function statOrNull(target) {
-  try { return await lstat(target); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
-
-export async function installPlugin({
-  sourceDir,
-  vaultPath,
-  configDirName = ".obsidian",
-  replace = true,
-  files = DIST_FILES,
-  rename: moveEntry = rename,
-}) {
+export async function installPlugin({ sourceDir, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, rename: moveEntry = rename }) {
   if (!sourceDir || typeof sourceDir !== "string") throw new Error("Source directory is required.");
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
-  if (!isSafeConfigName(configDirName)) throw new Error("The config directory must be a single directory name.");
-
-  const resolvedSource = path.resolve(sourceDir);
-  const sourceStat = await statOrNull(resolvedSource);
-  if (!sourceStat || !sourceStat.isDirectory() || sourceStat.isSymbolicLink()) {
-    throw new Error(`Invalid plugin source directory: ${sourceDir}`);
+  if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
+    throw new Error("The config directory must be a single directory name.");
   }
-  const sourceReal = await realpath(resolvedSource);
 
+  const sourceReal = await assertRealDir(path.resolve(sourceDir), `Invalid plugin source directory: ${sourceDir}`);
   const manifestFile = path.join(sourceReal, "manifest.json");
-  const manifestStat = await statOrNull(manifestFile);
-  if (!manifestStat || !manifestStat.isFile() || manifestStat.isSymbolicLink()) {
-    throw new Error("Missing regular build file: manifest.json.");
-  }
+  const mStat = await statOrNull(manifestFile);
+  if (!mStat || !mStat.isFile() || mStat.isSymbolicLink()) throw new Error("Missing regular build file: manifest.json.");
   const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
-  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID.test(manifest.id)) {
-    throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
-  }
-
+  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID.test(manifest.id)) throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
   for (const name of files) {
-    const file = path.join(sourceReal, name);
-    const st = await statOrNull(file);
-    if (!st || st.isSymbolicLink() || !st.isFile()) {
-      throw new Error(`Missing regular build file: ${name}. Build from source first.`);
-    }
+    const st = await statOrNull(path.join(sourceReal, name));
+    if (!st || st.isSymbolicLink() || !st.isFile()) throw new Error(`Missing regular build file: ${name}. Build from source first.`);
   }
 
-  const cleanedVaultArg = path.resolve(vaultPath);
-  const parsedRoot = path.parse(cleanedVaultArg).root;
-  if (cleanedVaultArg === parsedRoot) {
-    throw new Error("Refusing filesystem root as vault target.");
-  }
-  const vaultStat = await statOrNull(cleanedVaultArg);
-  if (!vaultStat || vaultStat.isSymbolicLink() || !vaultStat.isDirectory()) {
-    throw new Error("The vault must already exist as a real non-symlink directory. Nothing was installed.");
-  }
-  const vaultReal = await realpath(cleanedVaultArg);
-
-  const configPath = path.join(vaultReal, configDirName);
-  const configStat = await statOrNull(configPath);
-  if (!configStat || configStat.isSymbolicLink() || !configStat.isDirectory()) {
-    throw new Error(`The vault config directory ${configDirName} must already exist and must not be a symlink.`);
-  }
-  const configReal = await realpath(configPath);
-  if (!isContained(vaultReal, configReal)) {
-    throw new Error("Vault config directory escaped vault root.");
-  }
+  const cleanedVault = path.resolve(vaultPath);
+  if (cleanedVault === path.parse(cleanedVault).root) throw new Error("Refusing filesystem root as vault target.");
+  const vaultReal = await assertRealDir(cleanedVault, "The vault must already exist as a real non-symlink directory. Nothing was installed.");
+  const configReal = await assertRealDir(
+    path.join(vaultReal, configDirName),
+    `The vault config directory ${configDirName} must already exist and must not be a symlink.`,
+    vaultReal, "Vault config directory escaped vault root.",
+  );
 
   const pluginsPath = path.join(configReal, "plugins");
-  const pluginsStat = await statOrNull(pluginsPath);
-  if (pluginsStat) {
-    if (pluginsStat.isSymbolicLink() || !pluginsStat.isDirectory()) {
-      throw new Error("Refusing symlinked or non-directory plugins folder.");
-    }
-    const pluginsReal = await realpath(pluginsPath);
-    if (!isContained(vaultReal, pluginsReal)) {
-      throw new Error("Plugins directory escaped vault root.");
-    }
-  }
+  if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vaultReal, "Plugins directory escaped vault root.");
 
   const targetPath = path.join(pluginsPath, manifest.id);
-  if (targetPath === sourceReal) {
-    throw new Error("The source is already the installation directory.");
-  }
+  if (targetPath === sourceReal) throw new Error("The source is already the installation directory.");
   const targetStat = await statOrNull(targetPath);
   if (targetStat) {
-    if (targetStat.isSymbolicLink()) {
-      throw new Error("Refusing to replace or follow a plugin directory symlink. Preserve your existing installation link.");
-    }
-    if (!targetStat.isDirectory()) {
-      throw new Error("A plugin directory path is occupied by a non-directory.");
-    }
+    if (targetStat.isSymbolicLink()) throw new Error("Refusing to replace or follow a plugin directory symlink. Preserve your existing installation link.");
+    if (!targetStat.isDirectory()) throw new Error("A plugin directory path is occupied by a non-directory.");
     const targetReal = await realpath(targetPath);
-    if (targetReal === sourceReal) {
-      throw new Error("The source is already the installation directory.");
-    }
-    if (!isContained(vaultReal, targetReal)) {
-      throw new Error("Target plugin directory escaped vault root.");
-    }
-    if (!replace) {
-      throw new Error(`Already installed in ${targetPath}. Pass --replace to upgrade.`);
-    }
+    if (targetReal === sourceReal) throw new Error("The source is already the installation directory.");
+    if (!isContained(vaultReal, targetReal)) throw new Error("Target plugin directory escaped vault root.");
+    if (!replace) throw new Error(`Already installed in ${targetPath}. Pass --replace to upgrade.`);
     for (const name of files) {
-      const destFile = path.join(targetReal, name);
-      const destStat = await statOrNull(destFile);
-      if (!destStat) continue;
-      if (destStat.isSymbolicLink()) {
-        throw new Error(`Refusing to replace or follow the existing ${name} symlink.`);
-      }
-      if (!destStat.isFile()) {
-        throw new Error(`The destination ${name} is not a regular file.`);
-      }
+      const st = await statOrNull(path.join(targetReal, name));
+      if (!st) continue;
+      if (st.isSymbolicLink()) throw new Error(`Refusing to replace or follow the existing ${name} symlink.`);
+      if (!st.isFile()) throw new Error(`The destination ${name} is not a regular file.`);
     }
   }
 
   await mkdir(pluginsPath, { recursive: true });
   const stageDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-stage-`));
-  const backupDir = path.join(configReal, `.orbit-install-${manifest.id}-backup-${process.pid}-${Date.now()}`);
-  let swappedBackup = false;
-  let movedStage = false;
+  let backupDir = "";
+  const backedUp = [], placed = [];
   try {
-    if (targetStat) {
-      await copyTree(targetPath, stageDir);
-    }
-    for (const name of files) {
-      await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
-    }
-    if (targetStat) {
-      await moveEntry(targetPath, backupDir);
-      swappedBackup = true;
-    }
-    await moveEntry(stageDir, targetPath);
-    movedStage = true;
-    if (swappedBackup) {
+    for (const name of files) await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
+    if (!targetStat) {
+      await moveEntry(stageDir, targetPath);
+    } else {
+      backupDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-backup-`));
+      for (const name of files) {
+        const dest = path.join(targetPath, name), bak = path.join(backupDir, name);
+        if (await statOrNull(dest)) { await moveEntry(dest, bak); backedUp.push({ dest, bak }); }
+        await moveEntry(path.join(stageDir, name), dest);
+        placed.push(dest);
+      }
       await rm(backupDir, { recursive: true, force: true });
+      await rm(stageDir, { recursive: true, force: true });
     }
   } catch (error) {
-    if (swappedBackup && !movedStage && !(await statOrNull(targetPath))) {
-      await moveEntry(backupDir, targetPath).catch(() => {});
+    if (targetStat) {
+      for (let i = placed.length - 1; i >= 0; i--) await rm(placed[i], { force: true }).catch(() => {});
+      for (let i = backedUp.length - 1; i >= 0; i--) {
+        if (await statOrNull(backedUp[i].bak)) await moveEntry(backedUp[i].bak, backedUp[i].dest).catch(() => {});
+      }
+      if (backupDir) await rm(backupDir, { recursive: true, force: true }).catch(() => {});
     }
     await rm(stageDir, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
-
-  return {
-    id: manifest.id,
-    version: manifest.version || "",
-    target: targetPath,
-    files: [...files],
-  };
+  return { id: manifest.id, version: manifest.version || "", target: targetPath, files: [...files] };
 }

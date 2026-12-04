@@ -3,243 +3,211 @@ const { Platform } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
-const { ensureKitStyles } = require("./kit-styles");
-
-const DATE_PICKER_OFFSET_PX = 6;
-const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
-const LAST_MONTH = "2100-12-01";
-const pad = number => String(number).padStart(2, "0");
-const iso = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-function today() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
-function fromIso(value) {
-  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
-  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
-  return date && iso(date) === value ? date : null;
-}
-const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-const monthStart = (date, offset = 0) => new Date(date.getFullYear(), date.getMonth() + offset, 1);
-const daysIn = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-function addMonths(date, months) { const first = monthStart(date, months); return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), daysIn(first))); }
-const weekday = date => (date.getDay() + 6) % 7;
-const inRange = value => value >= MIN && value <= MAX;
-const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
-
-const DATE_FORMATS = Object.freeze({
-  "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
-  "day-year-en": ["en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }],
-  "weekday-zh": ["zh-CN", { weekday: "short" }],
-  "weekday-name-en": ["en-US", { weekday: "short" }],
-  "weekday-name-zh": ["zh-CN", { weekday: "narrow" }],
-  "long-en": ["en-US", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
-  "long-zh": ["zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
-  "month-en": ["en-US", { year: "numeric", month: "long" }],
-  "month-zh": ["zh-CN", { year: "numeric", month: "long" }],
-});
-const dateFormatters = new Map();
-function dateFormat(kind) {
-  if (!dateFormatters.has(kind)) {
-    const [tag, options] = DATE_FORMATS[kind];
-    dateFormatters.set(kind, new Intl.DateTimeFormat(tag, options));
+const { DAY_MS, dayKey: iso, today, exactDate, parseDay: fromIso, addDays, monthStart, daysInMonth: daysIn, addMonths, mondayIndex: weekday, cachedDtf, cachedRtf } = require("./dates");
+let dateStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!dateStyles) {
+    dateStyles = true;
+    rt.registerKitLayer("dates", [() => require("../styles/date-picker.css")]);
   }
-  return dateFormatters.get(kind);
+  return rt.ensureKitStyles(target, layer);
 }
-const localKind = kind => `${kind}-${language() === "en" ? "en" : "zh"}`;
-const relativeFormatters = new Map();
-function relativeFormat() {
-  const lang = language();
-  if (!relativeFormatters.has(lang)) relativeFormatters.set(lang, new Intl.RelativeTimeFormat(lang, { numeric: "auto" }));
-  return relativeFormatters.get(lang);
-}
+
+const MIN = "2000-01-01", MAX = "2100-12-31", LAST_MONTH = "2100-12-01";
+const inRange = v => v >= MIN && v <= MAX;
+const daysFrom = (v, base = today()) => Math.round((fromIso(v) - base) / DAY_MS);
+
+const FMT_OPTS = {
+  day: { weekday: "short", month: "short", day: "numeric" },
+  "day-year": { weekday: "short", month: "short", day: "numeric", year: "numeric" },
+  weekday: { weekday: "short" },
+  long: { year: "numeric", month: "long", day: "numeric", weekday: "long" },
+  month: { year: "numeric", month: "long" },
+};
+const fmt = (kind, lang = language() === "en" ? "en" : "zh") => cachedDtf(
+  `${kind}-${lang}`,
+  lang === "en" ? "en-US" : "zh-CN",
+  kind === "weekday-name" ? { weekday: lang === "en" ? "short" : "narrow" } : FMT_OPTS[kind],
+);
 
 function formatDate(value, { relative = true, base = today() } = {}) {
   const date = fromIso(value);
   if (!date) return String(value || "");
   const offset = daysFrom(value, base), other = date.getFullYear() !== base.getFullYear();
   if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
-  if (language() === "en") return dateFormat(other ? "day-year-en" : "day-en").format(date);
-  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${dateFormat("weekday-zh").format(date)}`;
-}
-function longDate(date) { return dateFormat(localKind("long")).format(date); }
-function relativeDays(value, base = today()) {
-  try { return relativeFormat().format(daysFrom(value, base), "day"); } catch { return ""; }
+  if (language() === "en") return fmt(other ? "day-year" : "day", "en").format(date);
+  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${fmt("weekday", "zh").format(date)}`;
 }
 
 const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const EN_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
+
 function amount(text) {
   if (/^\d{1,3}$/.test(text)) return Number(text);
-  const match = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
-  if (!text || !match || (!match[2] && match[3])) return NaN;
-  return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
+  const m = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
+  if (!text || !m || (!m[2] && m[3])) return NaN;
+  return m[2] ? (m[1] ? NUMERALS[m[1]] : 1) * 10 + (m[3] ? NUMERALS[m[3]] : 0) : NUMERALS[m[1]];
 }
-const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) === 7 ? 6 : "一二三四五六日天".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
-const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
+
+function dayIndex(word) {
+  if (word.length === 1) { const i = "一二三四五六日天".indexOf(word); return i === 7 ? 6 : i; }
+  return word.length >= 3 ? EN_DAYS.findIndex(name => name.startsWith(word)) : -1;
+}
 
 function parseDate(input, base = today()) {
   const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
   if (!text) return null;
-  const done = (date, complete = false) => date ? inRange(iso(date)) ? { value: iso(date), complete } : { error: "range" } : { error: "unrecognized" };
-  const exact = (year, month, day) => { const date = new Date(year, month - 1, day); return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null; };
-  let match = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
-  if (match) return done(exact(+match[1], +match[2], +match[3]), true);
-  if ((match = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
-    const date = exact(base.getFullYear(), +match[1], +match[2]);
-    return done(date && date < base ? exact(base.getFullYear() + 1, +match[1], +match[2]) : date);
+  const done = (d, complete = false) => (d ? (inRange(iso(d)) ? { value: iso(d), complete } : { error: "range" }) : { error: "unrecognized" });
+  let m = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
+  if (m) return done(exactDate(+m[1], +m[2], +m[3]), true);
+  if ((m = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
+    for (let y = base.getFullYear(); y <= base.getFullYear() + 8; y++) {
+      const d = exactDate(y, +m[1], +m[2]);
+      if (d && d >= base) return done(d);
+    }
+    return done(null);
   }
-  if ((match = /^(\d{1,2}) ?[日号]$/.exec(text))) {
-    for (let offset = 0; offset < 3; offset++) {
-      const month = monthStart(base, offset), date = exact(month.getFullYear(), month.getMonth() + 1, +match[1]);
-      if (date && date >= base) return done(date);
+  if ((m = /^(\d{1,2}) ?[日号]$/.exec(text))) {
+    for (let o = 0; o < 3; o++) {
+      const mo = monthStart(base, o), d = exactDate(mo.getFullYear(), mo.getMonth() + 1, +m[1]);
+      if (d && d >= base) return done(d);
     }
     return done(null);
   }
   if (Object.hasOwn(WORDS, text)) return done(addDays(base, WORDS[text]));
-  match = /^(本|这|下)?个?(?:周|星期|礼拜)([一二三四五六日天])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
-  const day = match ? dayIndex(match[2]) : -1;
+  m = /^(本|这|下)?个?(?:周|星期|礼拜)([一二三四五六日天])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
+  const day = m ? dayIndex(m[2]) : -1;
   if (day >= 0) {
-    const which = (match[1] || "").trim(), monday = addDays(base, -weekday(base));
+    const which = (m[1] || "").trim(), monday = addDays(base, -weekday(base));
     if (which === "下" || which === "next") return done(addDays(monday, 7 + day));
     return done(which ? addDays(monday, day) : addDays(base, (day - weekday(base) + 7) % 7));
   }
   if (/^下个?(?:周|星期|礼拜)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
   if (/^(?:本|这个?)?周末$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
-  if ((match = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (match[3] || !/^[日月]$/.test(match[2]))) {
-    const count = amount(match[1]);
-    if (Number.isFinite(count)) return done(match[2] === "月" ? addMonths(base, count) : addDays(base, /天|日/.test(match[2]) ? count : count * 7));
+  if ((m = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (m[3] || !/^[日月]$/.test(m[2]))) {
+    const n = amount(m[1]);
+    if (Number.isFinite(n)) return done(m[2] === "月" ? addMonths(base, n) : addDays(base, /天|日/.test(m[2]) ? n : n * 7));
   }
-  if ((match = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
-    const count = Number(match[1]), unit = match[2][0] || "d";
-    return done(unit === "m" ? addMonths(base, count) : addDays(base, unit === "w" ? count * 7 : count));
+  if ((m = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
+    const n = Number(m[1]), u = m[2][0] || "d";
+    return done(u === "m" ? addMonths(base, n) : addDays(base, u === "w" ? n * 7 : n));
   }
   if (/^下个?月$|^next month$/.test(text)) return done(addMonths(base, 1));
-  if ((match = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
-    const month = monthStart(base, /^下|^next/.test(match[1] || "") ? 1 : 0);
-    return done(new Date(month.getFullYear(), month.getMonth(), daysIn(month)));
+  if ((m = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
+    const mo = monthStart(base, /^下|^next/.test(m[1] || "") ? 1 : 0);
+    return done(new Date(mo.getFullYear(), mo.getMonth(), daysIn(mo)));
   }
   return { error: "unrecognized" };
 }
 
-function create(doc, tag, className = "", text) {
-  const node = doc.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-const COMMIT_ON_CLOSE = new Set(["outside"]);
-
 class DatePicker {
   constructor(anchor, { value, onPick, onClear, owner }) {
-    this.anchor = anchor; this.value = value; this.onPick = onPick; this.onClear = onClear; this.owner = owner;
-    this.doc = anchor.ownerDocument;
-    this.active = fromIso(value) || today(); this.view = monthStart(this.active); this.typed = null;
-    this.handle = null; this.days = new Map(); this.shownMonth = "";
+    Object.assign(this, { anchor, value, onPick, onClear, owner, doc: anchor.ownerDocument, typed: null, handle: null, days: new Map(), shownMonth: "" });
+    this.active = fromIso(value) || today();
+    this.view = monthStart(this.active);
   }
 
   open() {
     const { floating } = require("./floating");
     this.handle = floating(this.anchor, panel => this.build(panel), {
-      kind: "dialog",
-      label: t("Choose a date"),
-      className: "orbit-ui-date-picker",
-      offset: DATE_PICKER_OFFSET_PX,
-      owner: this.owner,
-      initialFocus: () => (Platform?.isMobile ? this.dayButton(iso(this.active)) : this.input),
-      onClose: reason => this.closed(reason),
+      kind: "dialog", label: t("Choose a date"), className: "orbit-ui-date-picker", offset: 6, owner: this.owner,
+      initialFocus: () => (Platform?.isMobile ? this.days.get(iso(this.active)) || null : this.input),
+      onClose: reason => {
+        if (reason !== "outside" || !this.input || !this.usable()) return;
+        const typed = parseDate(this.input.value);
+        if (typed?.complete && typed.value !== this.value) this.onPick?.(typed.value);
+      },
     });
     return this.handle;
   }
 
   build(root) {
-    this.root = root;
-    const entry = append(root, "div", "orbit-ui-date-picker-entry");
-    const input = this.input = append(entry, "input", "orbit-ui-date-picker-input");
+    const entry = kit.el(root, "div", "orbit-ui-date-picker-entry");
+    const input = this.input = kit.el(entry, "input", "orbit-ui-date-picker-input");
     input.type = "text"; input.spellcheck = false; input.autocomplete = "off";
-    input.placeholder = t("Type a date: 10-28, tomorrow, next Monday"); input.setAttribute("aria-label", t("Type a date"));
-    this.preview = append(entry, "div", "orbit-ui-date-picker-preview");
+    input.placeholder = t("Type a date: 10-28, tomorrow, next Monday");
+    input.setAttribute("aria-label", t("Type a date"));
+    this.preview = kit.el(entry, "div", "orbit-ui-date-picker-preview");
     this.preview.hidden = true; this.preview.setAttribute("aria-live", "polite");
-    const body = append(root, "div", "orbit-ui-date-picker-body");
-    this.quick = append(body, "div", "orbit-ui-date-picker-quick");
-    this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
+    const body = kit.el(root, "div", "orbit-ui-date-picker-body");
+    this.quick = kit.el(body, "div", "orbit-ui-date-picker-quick");
+    kit.setAttrs(this.quick, { role: "group", "aria-label": t("Quick choices") });
     this.renderQuick();
-    const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
+    const cal = kit.el(body, "div", "orbit-ui-date-picker-calendar"), head = kit.el(cal, "div", "orbit-ui-date-picker-month");
     this.prev = kit.iconButton(head, { icon: "chevron-left", label: t("Previous month"), size: "small", onClick: () => this.shift(-1) });
-    this.title = append(head, "div", "orbit-ui-date-picker-month-title");
+    this.title = kit.el(head, "div", "orbit-ui-date-picker-month-title");
     this.next = kit.iconButton(head, { icon: "chevron-right", label: t("Next month"), size: "small", onClick: () => this.shift(1) });
-    this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
+    this.grid = kit.el(cal, "div", "orbit-ui-date-picker-grid");
     this.grid.setAttribute("role", "grid");
     this.renderMonth();
     input.addEventListener("input", () => this.onType());
-    input.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Enter") { event.preventDefault(); this.commitTyped(); }
-      else if (event.key === "ArrowDown") { event.preventDefault(); this.focusDay(); }
+    input.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") { e.preventDefault(); const p = parseDate(input.value); if (p?.value) this.pick(p.value); else if (!p) this.close(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); this.days.get(iso(this.active))?.focus(); }
     });
-    this.grid.addEventListener("click", event => { const day = event.target.closest?.("[data-date]"); if (day && !day.disabled) this.pick(day.dataset.date); });
-    this.grid.addEventListener("keydown", event => this.gridKey(event));
+    this.grid.addEventListener("click", e => { const d = e.target.closest?.("[data-date]"); if (d && !d.disabled) this.pick(d.dataset.date); });
+    this.grid.addEventListener("keydown", e => this.gridKey(e));
   }
 
   renderQuick() {
     this.quick.replaceChildren();
-    const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
-    const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
-      weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
-      ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
+    const base = today(), wd = weekday(base), section = kit.popSection(this.quick), seen = new Set();
+    const choices = [
+      ["Today", base], ["Tomorrow", addDays(base, 1)],
+      wd > 4 ? ["Next Friday", addDays(base, 11 - wd)] : ["This Friday", addDays(base, 4 - wd)],
+      ["Next Monday", addDays(base, 7 - wd)], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)],
+    ];
     for (const [label, date] of choices) {
       const value = iso(date);
-      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false, base }), checked: value === this.value, onClick: () => this.pick(value) });
-      if (value === this.value) option.setAttribute("aria-current", "true");
+      if (seen.has(value)) continue;
+      seen.add(value);
+      const opt = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false, base }), checked: value === this.value, onClick: () => this.pick(value) });
+      if (value === this.value) opt.setAttribute("aria-current", "true");
     }
-    if (!this.value) return;
-    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => this.clear() });
-  }
-
-  dayButton(value) {
-    return this.days.get(value) || null;
-  }
-
-  buildMonth(view) {
-    const grid = this.grid;
-    grid.replaceChildren();
-    this.days = new Map();
-    const head = append(grid, "div", "orbit-ui-date-picker-row");
-    head.setAttribute("role", "row");
-    for (let index = 0; index < 7; index++) {
-      const monday = new Date(2024, 0, 1 + index);
-      const name = language() === "en" ? dateFormat("weekday-name-en").format(monday).slice(0, 2) : dateFormat("weekday-name-zh").format(monday);
-      append(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
-    }
-    const start = addDays(view, -weekday(view));
-    for (let week = 0; week < 6; week++) {
-      const row = append(grid, "div", "orbit-ui-date-picker-row");
-      row.setAttribute("role", "row");
-      for (let index = 0; index < 7; index++) {
-        const date = addDays(start, week * 7 + index), value = iso(date), day = append(row, "button", "orbit-ui-date-picker-day", String(date.getDate()));
-        day.type = "button"; day.dataset.date = value; day.disabled = !inRange(value);
-        day.setAttribute("role", "gridcell"); day.setAttribute("aria-label", longDate(date));
-        day.classList.toggle("is-outside", date.getMonth() !== view.getMonth());
-        this.days.set(value, day);
-      }
-    }
-    this.shownMonth = iso(view);
+    if (this.value) kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { if (!this.usable()) { this.close("anchor"); return; } this.close("clear"); this.onClear?.(); } });
   }
 
   renderMonth() {
     const view = this.view, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
     if (this.shownMonth !== iso(view)) {
-      this.title.textContent = dateFormat(localKind("month")).format(view);
+      this.title.textContent = fmt("month").format(view);
       this.grid.setAttribute("aria-label", this.title.textContent);
       this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= LAST_MONTH;
-      this.buildMonth(view);
+      this.grid.replaceChildren();
+      this.days = new Map();
+      const head = kit.el(this.grid, "div", "orbit-ui-date-picker-row");
+      head.setAttribute("role", "row");
+      for (let i = 0; i < 7; i++) {
+        const mon = new Date(2024, 0, 1 + i);
+        const name = language() === "en" ? fmt("weekday-name", "en").format(mon).slice(0, 2) : fmt("weekday-name", "zh").format(mon);
+        kit.el(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
+      }
+      const start = addDays(view, -weekday(view));
+      for (let w = 0; w < 6; w++) {
+        const row = kit.el(this.grid, "div", "orbit-ui-date-picker-row");
+        row.setAttribute("role", "row");
+        for (let i = 0; i < 7; i++) {
+          const d = addDays(start, w * 7 + i), val = iso(d);
+          const btn = kit.el(row, "button", "orbit-ui-date-picker-day", String(d.getDate()));
+          btn.type = "button"; btn.dataset.date = val; btn.disabled = !inRange(val);
+          kit.setAttrs(btn, { role: "gridcell", "aria-label": fmt("long").format(d) });
+          btn.classList.toggle("is-outside", d.getMonth() !== view.getMonth());
+          this.days.set(val, btn);
+        }
+      }
+      this.shownMonth = iso(view);
     }
-    for (const [value, day] of this.days) {
-      day.tabIndex = value === active ? 0 : -1;
-      day.setAttribute("aria-selected", String(value === this.value));
-      if (value === base) day.setAttribute("aria-current", "date"); else day.removeAttribute("aria-current");
-      day.classList.toggle("is-past", value < base);
-      day.classList.toggle("is-today", value === base);
-      day.classList.toggle("is-selected", value === this.value);
-      day.classList.toggle("is-candidate", value === candidate && value !== this.value);
+    for (const [val, day] of this.days) {
+      day.tabIndex = val === active ? 0 : -1;
+      day.setAttribute("aria-selected", String(val === this.value));
+      val === base ? day.setAttribute("aria-current", "date") : day.removeAttribute("aria-current");
+      day.classList.toggle("is-past", val < base);
+      day.classList.toggle("is-today", val === base);
+      day.classList.toggle("is-selected", val === this.value);
+      day.classList.toggle("is-candidate", val === candidate && val !== this.value);
     }
   }
 
@@ -251,27 +219,23 @@ class DatePicker {
     this.renderMonth();
   }
 
-  focusDay() {
-    this.dayButton(iso(this.active))?.focus();
-  }
-
-  gridKey(event) {
-    const day = event.target.closest?.("[data-date]");
+  gridKey(e) {
+    const day = e.target.closest?.("[data-date]");
     if (!day) return;
-    const date = fromIso(day.dataset.date), steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    const d = fromIso(day.dataset.date), steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
     let next = null;
-    if (Object.hasOwn(steps, event.key)) next = addDays(date, steps[event.key]);
-    else if (event.key === "Home") next = addDays(date, -weekday(date));
-    else if (event.key === "End") next = addDays(date, 6 - weekday(date));
-    else if (event.key === "PageUp" || event.key === "PageDown") next = addMonths(date, (event.key === "PageUp" ? -1 : 1) * (event.shiftKey ? 12 : 1));
-    else if (event.key === "Enter") { event.preventDefault(); if (!day.disabled) this.pick(day.dataset.date); return; }
+    if (Object.hasOwn(steps, e.key)) next = addDays(d, steps[e.key]);
+    else if (e.key === "Home") next = addDays(d, -weekday(d));
+    else if (e.key === "End") next = addDays(d, 6 - weekday(d));
+    else if (e.key === "PageUp" || e.key === "PageDown") next = addMonths(d, (e.key === "PageUp" ? -1 : 1) * (e.shiftKey ? 12 : 1));
+    else if (e.key === "Enter") { e.preventDefault(); if (!day.disabled) this.pick(day.dataset.date); return; }
     else return;
-    event.preventDefault();
+    e.preventDefault();
     if (!inRange(iso(next))) return;
     this.active = next;
     if (next.getMonth() !== this.view.getMonth() || next.getFullYear() !== this.view.getFullYear()) this.view = monthStart(next);
     this.renderMonth();
-    this.focusDay();
+    this.days.get(iso(this.active))?.focus();
   }
 
   onType() {
@@ -280,9 +244,11 @@ class DatePicker {
     if (parsed?.value) {
       const base = today();
       preview.dataset.state = "ok";
-      append(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false, base }));
-      append(preview, "span", "orbit-ui-date-picker-preview-relative", relativeDays(parsed.value, base));
-      append(preview, "span", "orbit-ui-date-picker-preview-hint", t("Press Enter to set"));
+      kit.el(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false, base }));
+      let rel = "";
+      try { rel = cachedRtf(language()).format(daysFrom(parsed.value, base), "day"); } catch {}
+      kit.el(preview, "span", "orbit-ui-date-picker-preview-relative", rel);
+      kit.el(preview, "span", "orbit-ui-date-picker-preview-hint", t("Press Enter to set"));
       this.active = fromIso(parsed.value); this.view = monthStart(this.active);
     } else if (parsed) {
       preview.dataset.state = "error";
@@ -291,37 +257,13 @@ class DatePicker {
     this.renderMonth();
   }
 
-  commitTyped() {
-    const parsed = parseDate(this.input.value);
-    if (parsed?.value) this.pick(parsed.value);
-    else if (!parsed) this.close();
-  }
-
-  usable() {
-    return this.anchor.isConnected && !this.anchor.disabled;
-  }
-
+  usable() { return this.anchor.isConnected && !this.anchor.disabled; }
+  close(reason = "close") { this.handle?.close(reason); }
   pick(value) {
     if (!fromIso(value) || !inRange(value)) return;
     if (!this.usable()) { this.close("anchor"); return; }
     this.close("pick");
     this.onPick?.(value);
-  }
-
-  clear() {
-    if (!this.usable()) { this.close("anchor"); return; }
-    this.close("clear");
-    this.onClear?.();
-  }
-
-  close(reason = "close") {
-    this.handle?.close(reason);
-  }
-
-  closed(reason) {
-    if (!COMMIT_ON_CLOSE.has(reason) || !this.input || !this.usable()) return;
-    const typed = parseDate(this.input.value);
-    if (typed?.complete && typed.value !== this.value) this.onPick?.(typed.value);
   }
 }
 
@@ -335,12 +277,12 @@ function openDatePicker(anchor, { value = "", onPick, onClear, owner } = {}) {
 function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "", owner } = {}) {
   const doc = parent.ownerDocument;
   ensureKitStyles(doc, "dates");
-  const field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
+  const field = kit.el(parent, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
   field.type = "button";
-  field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
-  kit.fillIcon(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
-  const text = append(field, "span", "orbit-ui-date-field-text");
-  const name = label ? append(field, "span", "orbit-ui-date-field-name") : null;
+  kit.setAttrs(field, { "aria-haspopup": "dialog", "aria-expanded": "false" });
+  kit.iconBox(field, "calendar", "orbit-ui-date-field-icon");
+  const text = kit.el(field, "span", "orbit-ui-date-field-text");
+  const name = label ? kit.el(field, "span", "orbit-ui-date-field-name") : null;
   if (name) { name.id = `orbit-ui-date-field-${++uiState(doc).pickerSerial}`; field.setAttribute("aria-labelledby", name.id); }
   let date = "";
   const render = () => {
@@ -349,13 +291,11 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     const shown = date ? formatDate(date, { base }) : placeholder, full = date ? formatDate(date, { relative: false, base }) : placeholder;
     text.textContent = shown;
     field.dataset.state = !date ? "empty" : late ? "overdue" : "set";
-    if (shown !== full) field.title = full; else field.removeAttribute?.("title");
+    shown !== full ? (field.title = full) : field.removeAttribute?.("title");
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
-  field.refresh = render;
-  field.value = value;
-  field.disabled = Boolean(disabled);
+  field.refresh = render; field.value = value; field.disabled = Boolean(disabled);
   const choose = next => {
     if (next === date) return;
     field.value = next;
@@ -363,11 +303,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     const Change = doc.defaultView?.Event;
     if (Change) field.dispatchEvent(new Change("change", { bubbles: true }));
   };
-  field.addEventListener("click", () => {
-    if (field.disabled) return;
-    openDatePicker(field, { value: date, onPick: choose, onClear: () => choose(""), owner });
-  });
-  parent.appendChild(field);
+  field.addEventListener("click", () => { if (!field.disabled) openDatePicker(field, { value: date, onPick: choose, onClear: () => choose(""), owner }); });
   return field;
 }
 

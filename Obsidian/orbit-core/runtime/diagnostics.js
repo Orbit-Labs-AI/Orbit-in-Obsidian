@@ -2,87 +2,60 @@
 
 const SINK_VERSION = 2;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
-const DEFAULTS = Object.freeze({
-  slowMs: 250,
-  ringSize: 500,
-  flushMs: 30 * 60 * 1000,
-  urgentMs: 60 * 1000,
-  maxPerFlush: 200,
-  maxPending: 1000,
-  writeDeadlineMs: 30 * 1000,
-});
-const MAX_STRING = 300;
-const MAX_DEPTH = 3;
-const MAX_ITEMS = 20;
-const MAX_KEYS = 30;
-const SLOWEST = 3;
-const FILE_BYTES = 4 * 1048576;
-const PERF_BYTES = 3 * 1048576;
-const KEEP_MONTHS = 3;
-const SLEEP_MS = 60 * 1000;
-const HEARTBEAT_MS = 15 * 1000;
+const DEFAULTS = Object.freeze({ slowMs: 250, ringSize: 500, flushMs: 1800000, urgentMs: 60000, maxPerFlush: 200, maxPending: 1000, writeDeadlineMs: 30000 });
+const MAX_STRING = 300, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30, SLOWEST = 3;
+const FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, FILE_URGENT_RESERVE_BYTES = 1048576, KEEP_MONTHS = 3;
+const SLEEP_MS = 60000, HEARTBEAT_MS = 15000, MISSING_FILE = -1;
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
 const CONTENT_KEY = /^(?:text|content|body|markdown|excerpt|note)$/i;
-const REDACTED_CONTENT = "<redacted>";
 const LOCAL_TIER = "local";
 const URGENT_LEVELS = Object.freeze(["error", "warn"]);
-const FILE_URGENT_RESERVE_BYTES = 1048576;
 const DIAGNOSTICS_FULL_CODE = "ORBIT_DIAGNOSTICS_FULL";
-const MISSING_FILE = -1;
 const DIAGNOSTICS_WRITE_TIMEOUT_CODE = "ORBIT_DIAGNOSTICS_WRITE_TIMEOUT";
 
 const now = () => Date.now();
 const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
 const defaultSuiteBuild = () => (typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : undefined);
+const iso = time => new Date(time).toISOString();
+const monthOf = time => iso(time).slice(0, 7);
+const cut = (v, limit) => (v.length > limit ? `${v.slice(0, limit - 1)}…` : v);
+const errorFields = error => require("./error-fields").errorFields(error);
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
 const TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
 
 function homeDirectory() {
-  try {
-    const home = require("os").homedir();
-    if (typeof home === "string" && home.length > 1) return home;
-  } catch {}
-  try {
-    const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : "";
-    if (typeof home === "string" && home.length > 1) return home;
-  } catch {}
+  try { const h = require("os").homedir(); if (typeof h === "string" && h.length > 1) return h; } catch {}
+  try { const h = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof h === "string" && h.length > 1) return h; } catch {}
   return "";
 }
 
 function tryPowerMonitor() {
   try {
-    const electron = require("electron");
-    const pm = electron?.powerMonitor || electron?.remote?.powerMonitor;
-    if (pm && typeof pm.on === "function") return pm;
-  } catch {}
-  return null;
+    const e = require("electron"), pm = e?.powerMonitor || e?.remote?.powerMonitor;
+    return pm && typeof pm.on === "function" ? pm : null;
+  } catch { return null; }
 }
 
 function pathForms(value) {
   if (typeof value !== "string" || value.length < 2) return [];
   const trimmed = value.replace(/[\\/]+$/, "");
-  return [...new Set([trimmed, trimmed.replace(/\\/g, "/")])].filter(form => form.length > 1);
-}
-
-function homeRelativeForms(base, home) {
-  const forms = new Set();
-  for (const baseForm of pathForms(base)) {
-    for (const homeForm of pathForms(home)) {
-      const separator = baseForm[homeForm.length];
-      if (baseForm.startsWith(homeForm) && (separator === "/" || separator === "\\")) forms.add(`~${baseForm.slice(homeForm.length)}`);
-    }
-  }
-  return [...forms];
+  return [...new Set([trimmed, trimmed.replace(/\\/g, "/")])].filter(f => f.length > 1);
 }
 
 function redactor(base, home) {
   const pairs = [];
-  for (const form of pathForms(base)) pairs.push([form, "<vault>"]);
-  for (const form of homeRelativeForms(base, home)) pairs.push([form, "<vault>"]);
-  for (const form of pathForms(home)) pairs.push([form, "~"]);
+  const baseForms = pathForms(base), homeForms = pathForms(home);
+  for (const f of baseForms) pairs.push([f, "<vault>"]);
+  const homeRel = new Set();
+  for (const b of baseForms) for (const h of homeForms) {
+    const sep = b[h.length];
+    if (b.startsWith(h) && (sep === "/" || sep === "\\")) homeRel.add(`~${b.slice(h.length)}`);
+  }
+  for (const f of homeRel) pairs.push([f, "<vault>"]);
+  for (const f of homeForms) pairs.push([f, "~"]);
   pairs.sort((a, b) => b[0].length - a[0].length);
   return text => {
     let out = text;
@@ -98,18 +71,10 @@ function scrubDeep(value, scrub) {
   if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub);
+    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v, scrub);
     return out;
   }
   return value;
-}
-
-const iso = time => new Date(time).toISOString();
-const monthOf = time => iso(time).slice(0, 7);
-const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
-
-function errorFields(error) {
-  return require("./error-fields").errorFields(error);
 }
 
 function clean(value, depth = 0) {
@@ -125,25 +90,23 @@ function clean(value, depth = 0) {
     return items;
   }
   if (typeof value === "object") {
-    const result = {};
-    for (const [key, item] of Object.entries(value).slice(0, MAX_KEYS)) {
-      if (item === undefined) continue;
-      result[cut(key, 60)] = CONTENT_KEY.test(key) ? REDACTED_CONTENT : clean(item, depth + 1);
+    const out = {};
+    for (const [k, v] of Object.entries(value).slice(0, MAX_KEYS)) {
+      if (v !== undefined) out[cut(k, 60)] = CONTENT_KEY.test(k) ? "<redacted>" : clean(v, depth + 1);
     }
-    return result;
+    return out;
   }
   return cut(String(value), MAX_STRING);
 }
 
 function thin(records) {
-  const byEvent = new Map();
-  const kept = new Set();
-  const summaries = [];
-  for (const record of records) {
-    if (record?.level !== "perf") continue;
-    if (record.event === "perf.summary") { summaries.push(record); continue; }
-    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
-    byEvent.get(record.event).push(record);
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const r of records) {
+    if (r?.level !== "perf") continue;
+    if (r.event === "perf.summary") { summaries.push(r); continue; }
+    let list = byEvent.get(r.event);
+    if (!list) byEvent.set(r.event, (list = []));
+    list.push(r);
   }
   let data = null;
   const count = (event, entry) => {
@@ -154,29 +117,16 @@ function thin(records) {
     sum.max = Math.max(sum.max, Number(entry.max) || 0);
     if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
   };
-  for (const summary of summaries) {
-    for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const s of summaries) for (const [ev, entry] of Object.entries(s.data || {})) count(ev, entry || {});
+  for (const [ev, list] of byEvent) {
+    for (const r of [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST)) kept.add(r);
+    for (const r of list) if (!kept.has(r)) count(ev, { n: 1, total: r.ms || 0, max: r.ms || 0, slow: 1 });
   }
-  for (const [event, list] of byEvent) {
-    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
-    for (const record of slowest) kept.add(record);
-    for (const record of list) {
-      if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
-    }
-  }
-  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
+  const out = records.filter(r => r?.level !== "perf" || kept.has(r));
   const from = summaries.at(-1) || records.at(-1);
-  const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
   if (data) {
-    const summaryEntry = {
-      v: 1,
-      ts: from.ts,
-      device: from.device,
-      plugin: "orbit",
-      level: "perf",
-      event: "perf.summary",
-      data,
-    };
+    const summaryEntry = { v: 1, ts: from.ts, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data };
+    const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
     if (summaryBuild) summaryEntry.build = summaryBuild;
     if (from.login) summaryEntry.login = from.login;
     out.push(summaryEntry);
@@ -186,105 +136,59 @@ function thin(records) {
 
 function capWithSummary(records, limit) {
   if (records.length <= limit) return { batch: records, droppedCount: 0 };
-  const summaries = records.filter(r => r?.level === "perf" && r?.event === "perf.summary");
-  const lastSummary = summaries.at(-1) || null;
-  const regular = records.filter(r => !(r?.level === "perf" && r?.event === "perf.summary"));
-  const cap = Math.max(0, limit - (lastSummary ? 1 : 0));
-  const batch = regular.slice(0, cap);
+  let lastSummary = null;
+  const regular = [];
+  for (const r of records) {
+    if (r?.level === "perf" && r?.event === "perf.summary") lastSummary = r;
+    else regular.push(r);
+  }
+  const batch = regular.slice(0, Math.max(0, limit - (lastSummary ? 1 : 0)));
   if (lastSummary) batch.push(lastSummary);
-  const droppedCount = Math.max(0, records.length - batch.length);
-  return { batch, droppedCount };
+  return { batch, droppedCount: Math.max(0, records.length - batch.length) };
 }
 
 function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
   const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
-  const isCustomClock = wallClock !== now || ticks !== defaultMonoTicks;
-  const pm = options?.powerMonitor !== undefined ? options.powerMonitor : (!isCustomClock ? tryPowerMonitor() : null);
+  const isCustom = wallClock !== now || ticks !== defaultMonoTicks;
+  const pm = options?.powerMonitor !== undefined ? options.powerMonitor : (!isCustom ? tryPowerMonitor() : null);
+  let wall = wallClock(), mono = ticks(), lastBeat = wall, sleep = null, suspendAt = NaN, intervalId = null;
 
-  let wall = wallClock();
-  let mono = ticks();
-  let lastBeatWall = wall;
-  let sleep = null;
-  let suspendAt = NaN;
-  let intervalId = null;
-
-  const markSleep = (until, gap) => {
-    const effective = Math.max(sleepMs, Number(gap) || 0);
-    if (!sleep || until >= sleep.until) {
-      sleep = { until, ms: effective };
-    }
+  const mark = (until, gap) => {
+    const eff = Math.max(sleepMs, Number(gap) || 0);
+    if (!sleep || until >= sleep.until) sleep = { until, ms: eff };
   };
-
   const onSuspend = () => { suspendAt = wallClock(); };
-  const onResume = () => {
-    const resumed = wallClock();
-    const gap = Number.isFinite(suspendAt) ? resumed - suspendAt : sleepMs;
-    suspendAt = NaN;
-    markSleep(resumed, gap);
-  };
-
-  if (pm && typeof pm.on === "function") {
-    try {
-      pm.on("suspend", onSuspend);
-      pm.on("resume", onResume);
-    } catch {}
-  }
-
-  const enableHeartbeat = options?.heartbeat ?? !isCustomClock;
-  if (enableHeartbeat && typeof setInterval === "function") {
+  const onResume = () => { const r = wallClock(); mark(r, Number.isFinite(suspendAt) ? r - suspendAt : sleepMs); suspendAt = NaN; };
+  if (pm?.on) { try { pm.on("suspend", onSuspend); pm.on("resume", onResume); } catch {} }
+  if ((options?.heartbeat ?? !isCustom) && typeof setInterval === "function") {
     const beatMs = Number.isFinite(options?.heartbeatMs) && options.heartbeatMs > 0 ? options.heartbeatMs : HEARTBEAT_MS;
     intervalId = setInterval(() => {
-      const current = wallClock();
-      const jumped = current - lastBeatWall;
-      if (jumped >= beatMs + sleepMs) markSleep(current, jumped - beatMs);
-      lastBeatWall = current;
+      const cur = wallClock(), jumped = cur - lastBeat;
+      if (jumped >= beatMs + sleepMs) mark(cur, jumped - beatMs);
+      lastBeat = cur;
     }, beatMs);
     intervalId?.unref?.();
   }
-
   const guard = ms => {
-    const nextWall = wallClock();
-    const nextMono = ticks();
-    const gap = (nextWall - wall) - (nextMono - mono);
-    if (gap >= sleepMs) markSleep(nextWall, gap);
-    const beatJump = nextWall - lastBeatWall;
-    if (!intervalId && !isCustomClock && beatJump >= HEARTBEAT_MS + sleepMs) {
-      markSleep(nextWall, beatJump - HEARTBEAT_MS);
-    }
-    wall = nextWall;
-    mono = nextMono;
-    lastBeatWall = nextWall;
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= sleepMs) mark(nextWall, gap);
+    if (!intervalId && !isCustom && nextWall - lastBeat >= HEARTBEAT_MS + sleepMs) mark(nextWall, nextWall - lastBeat - HEARTBEAT_MS);
+    wall = nextWall; mono = nextMono; lastBeat = nextWall;
     return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
   };
-
   guard.stop = () => {
-    if (intervalId !== null) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
-    if (pm && typeof pm.removeListener === "function") {
-      try {
-        pm.removeListener("suspend", onSuspend);
-        pm.removeListener("resume", onResume);
-      } catch {}
-    } else if (pm && typeof pm.off === "function") {
-      try {
-        pm.off("suspend", onSuspend);
-        pm.off("resume", onResume);
-      } catch {}
-    }
+    if (intervalId !== null) { clearInterval(intervalId); intervalId = null; }
+    const off = pm?.removeListener || pm?.off;
+    if (off) { try { off.call(pm, "suspend", onSuspend); off.call(pm, "resume", onResume); } catch {} }
   };
-
   return guard;
 }
 
 function withinDeadline(work, deadlineMs) {
   const limitMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : DEFAULTS.writeDeadlineMs;
   let timer = null;
-  const deadline = new Promise((resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(Object.assign(new Error("A diagnostics write did not finish in time."), { code: DIAGNOSTICS_WRITE_TIMEOUT_CODE }));
-    }, limitMs);
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("A diagnostics write did not finish in time."), { code: DIAGNOSTICS_WRITE_TIMEOUT_CODE })), limitMs);
     timer?.unref?.();
   });
   return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
@@ -293,65 +197,30 @@ function withinDeadline(work, deadlineMs) {
 function createSink(options = {}) {
   const settings = { ...DEFAULTS, ...options };
   const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
-  const ringSlots = new Array(capacity);
-  const pending = [];
-  const summary = new Map();
-  const attachments = new Map();
-  const localTierRecords = new WeakSet();
+  const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
   const createSleepGuard = typeof options.createSleepGuard === "function" ? options.createSleepGuard : () => sleepGuard();
-
-  let ringStart = 0;
-  let ringLength = 0;
-  let sleepDetector = null;
-  let writer = null;
-  let perfWriter = null;
-  let sharedMode = false;
-  let device = "";
-  let login = "";
-  let timer = null;
-  let timerAt = 0;
-  let flushing = null;
-  let dropped = 0;
-  let fullMonth = "";
-  let latestBuild = defaultSuiteBuild();
   const home = homeDirectory();
-  let scrub = redactor("", home);
-  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
+  let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
+  let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
+  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home);
+  const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
 
   const writable = () => Boolean(writer || perfWriter);
-
-  function clearTimer() {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    timerAt = 0;
-  }
+  const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; timerAt = 0; };
+  const ringRecords = () => Array.from({ length: ringLength }, (_, i) => ringSlots[(ringStart + i) % capacity]);
 
   function schedule(delay) {
     if (!writable() || (!pending.length && !summary.size)) return;
     const at = now() + delay;
     if (timer && timerAt <= at) return;
-    if (timer) clearTimeout(timer);
+    clearTimer();
     timerAt = at;
-    timer = setTimeout(() => {
-      timer = null;
-      timerAt = 0;
-      void sink.flush();
-    }, delay);
+    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
     timer?.unref?.();
   }
 
-  function ringRecords() {
-    const records = new Array(ringLength);
-    for (let index = 0; index < ringLength; index++) records[index] = ringSlots[(ringStart + index) % capacity];
-    return records;
-  }
-
   function remember(record) {
-    if (ringLength < capacity) {
-      ringSlots[(ringStart + ringLength) % capacity] = record;
-      ringLength += 1;
-      return;
-    }
+    if (ringLength < capacity) { ringSlots[(ringStart + ringLength++) % capacity] = record; return; }
     ringSlots[ringStart] = record;
     ringStart = (ringStart + 1) % capacity;
   }
@@ -365,104 +234,86 @@ function createSink(options = {}) {
   }
 
   function count(event, ms) {
-    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
-    entry.n += 1;
-    entry.total += ms;
-    entry.max = Math.max(entry.max, ms);
-    summary.set(event, entry);
+    const e = summary.get(event) || { n: 0, total: 0, max: 0 };
+    e.n += 1; e.total += ms; e.max = Math.max(e.max, ms);
+    summary.set(event, e);
   }
 
-  function attachName(name) {
-    attachments.set(name, (attachments.get(name) || 0) + 1);
-  }
-
-  function stopSleepDetector() {
-    sleepDetector?.stop?.();
-    sleepDetector = null;
-  }
+  const sysEntry = (level, event, data, ts = now(), withActor = false) => ({
+    v: 1, ts: iso(ts), ...(withActor ? { login: login || undefined, device: device || undefined } : {}),
+    plugin: "orbit", level, event, data,
+  });
+  const resetHost = () => {
+    sink.host = null;
+    if ("orbitOwner" in sink) sink.orbitOwner = null;
+    sink.configure({});
+  };
 
   function noteWriteFailure(error, month) {
     if (error?.code === DIAGNOSTICS_FULL_CODE) {
       if (fullMonth === month) return;
       fullMonth = month;
-      remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.file-full", data: { month } });
+      remember(sysEntry("warn", "diagnostics.file-full", { month }));
       return;
     }
-    remember({
-      v: 1,
-      ts: iso(now()),
-      plugin: "orbit",
-      level: "warn",
-      event: "diagnostics.write-failed",
-      data: scrubDeep(errorFields(error), scrub),
-    });
+    remember(sysEntry("warn", "diagnostics.write-failed", scrubDeep(errorFields(error), scrub)));
   }
 
-  async function writeWith(fn, batch) {
+  async function writeWith(fn, batch, requeueOnTransient = false) {
     if (!fn || !batch.length) return 0;
     const byMonth = new Map();
     for (const entry of batch) {
       const month = monthOf(Date.parse(entry.ts) || now());
-      const group = byMonth.get(month) || { text: "", records: [] };
-      group.text += `${JSON.stringify(entry)}\n`;
-      group.records.push(entry);
-      byMonth.set(month, group);
+      let g = byMonth.get(month);
+      if (!g) byMonth.set(month, (g = { text: "", records: [] }));
+      g.text += `${JSON.stringify(entry)}\n`;
+      g.records.push(entry);
     }
     let written = 0;
     for (const [month, { text, records }] of byMonth) {
       try {
-        const countWritten = await withinDeadline(() => fn(month, text, records), settings.writeDeadlineMs);
-        written += Number.isInteger(countWritten) ? countWritten : records.length;
+        const n = await withinDeadline(() => fn(month, text, records), settings.writeDeadlineMs);
+        written += Number.isInteger(n) ? n : records.length;
       } catch (error) {
         noteWriteFailure(error, month);
+        const permanent = error?.code === DIAGNOSTICS_FULL_CODE || error?.code === DIAGNOSTICS_WRITE_TIMEOUT_CODE;
+        if (requeueOnTransient && !permanent) {
+          for (const rec of records) {
+            if (URGENT_LEVELS.includes(rec.level) && !rec._retried) {
+              rec._retried = 1;
+              keep(rec);
+            }
+          }
+        }
       }
     }
     return written;
-  }
-
-  function matchesFilter(entry, filter, since) {
-    return (!filter.level || entry.level === filter.level)
-      && (!filter.plugin || entry.plugin === filter.plugin)
-      && (!filter.event || entry.event.startsWith(filter.event))
-      && (!Number.isFinite(since) || Date.parse(entry.ts) >= since);
   }
 
   const sink = {
     version: SINK_VERSION,
     settings,
     capacity,
-
     push(record) {
       const level = LEVELS.includes(record?.level) ? record.level : "info";
-      const time = now();
       const rawBuild = record?.build || defaultSuiteBuild();
       const build = rawBuild ? cut(String(rawBuild), 64) : undefined;
       if (build) latestBuild = build;
+      const ms = Number.isFinite(record?.ms) ? Math.round(record.ms) : undefined;
+      const fastPerf = level === "perf" && !record?.keep && (ms || 0) < settings.slowMs;
       const entry = {
-        v: 1,
-        ts: iso(time),
-        login: login || undefined,
-        device: device || undefined,
-        plugin: cut(String(record?.plugin || "orbit"), 40),
-        build,
-        level,
-        event: cut(String(record?.event || "event"), 80),
+        v: 1, ts: iso(now()), login: login || undefined, device: device || undefined,
+        plugin: cut(String(record?.plugin || "orbit"), 40), build, level, event: cut(String(record?.event || "event"), 80),
       };
       if (typeof record?.version === "string" && record.version && record.version !== build) entry.version = cut(record.version, 64);
-      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
-      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
+      if (ms !== undefined) entry.ms = ms;
+      if (record?.data !== undefined && !fastPerf) entry.data = scrubDeep(clean(record.data), scrub);
       counts[level] += 1;
       remember(entry);
-      if (level === "error" || level === "warn") {
-        keep(entry);
-        schedule(settings.urgentMs);
-      } else if (level === "perf") {
-        if ((entry.ms || 0) >= settings.slowMs || record?.keep) {
-          keep(entry);
-          schedule(settings.flushMs);
-        } else {
-          count(entry.event, entry.ms || 0);
-        }
+      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
+      else if (level === "perf") {
+        if (!fastPerf) { keep(entry); schedule(settings.flushMs); }
+        else count(entry.event, ms || 0);
       } else if (record?.keep) {
         if (record.keep === LOCAL_TIER) localTierRecords.add(entry);
         keep(entry);
@@ -470,7 +321,6 @@ function createSink(options = {}) {
       }
       return entry;
     },
-
     configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
       login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
       device = typeof id === "string" ? id.slice(0, 8) : "";
@@ -480,193 +330,112 @@ function createSink(options = {}) {
       if (host !== undefined) sink.host = host || null;
       if (typeof base === "string" && base) {
         scrub = redactor(base, home);
-        for (const entry of [...pending, ...ringRecords()]) {
-          if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
-        }
+        for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
       }
-      for (const entry of pending) {
-        if (login) entry.login ??= login;
-        entry.device ??= device || undefined;
-      }
-      if (writable()) schedule(settings.urgentMs);
-      else clearTimer();
+      for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
+      if (writable()) schedule(settings.urgentMs); else clearTimer();
     },
-
-    configured() { return writable(); },
-
+    configured: () => writable(),
     attach(plugin) {
-      attachName(String(plugin));
+      const name = String(plugin);
+      attachments.set(name, (attachments.get(name) || 0) + 1);
       sleepDetector ||= createSleepGuard();
     },
-
     async detach(plugin) {
-      const name = String(plugin);
-      const attached = attachments.get(name) || 0;
-      if (attached > 1) attachments.set(name, attached - 1);
-      else attachments.delete(name);
+      const name = String(plugin), n = attachments.get(name) || 0;
+      if (n > 1) attachments.set(name, n - 1); else attachments.delete(name);
       if (attachments.size) return;
-      stopSleepDetector();
+      sleepDetector?.stop?.(); sleepDetector = null;
       clearTimer();
-      try {
-        await sink.flush();
-      } finally {
-        if (!attachments.size) {
-          sink.host = null;
-          if ("orbitOwner" in sink) sink.orbitOwner = null;
-          sink.configure({});
-          latestBuild = defaultSuiteBuild();
-        }
-      }
+      try { await sink.flush(); }
+      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
     },
-
-    sleptWithin(ms) {
-      return sleepDetector ? sleepDetector(Number(ms) || 0) : false;
-    },
-
+    sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
     async detachHost(host) {
       if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
       clearTimer();
       const flushed = await sink.flush().catch(() => 0);
-      if (!host || sink.host === host || sink.orbitOwner === host) {
-        sink.host = null;
-        if ("orbitOwner" in sink) sink.orbitOwner = null;
-        sink.configure({});
-      }
+      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
       return flushed;
     },
-
     async flush({ includePerf = false } = {}) {
       if (flushing) return flushing;
       if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
       flushing = (async () => {
-        const time = now();
-        const waiting = pending.splice(0);
+        const time = now(), waiting = pending.splice(0);
         if (summary.size) {
           const data = {};
-          for (const [event, entry] of summary) {
-            data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
-          }
+          for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
           summary.clear();
           const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
-          const summaryRecord = {
-            v: 1,
-            ts: iso(time),
-            login: login || undefined,
-            device: device || undefined,
-            plugin: "orbit",
-            level: "perf",
-            event: "perf.summary",
-            data,
-          };
-          if (summaryBuild) summaryRecord.build = summaryBuild;
-          waiting.push(summaryRecord);
+          const rec = sysEntry("perf", "perf.summary", data, time, true);
+          if (summaryBuild) rec.build = summaryBuild;
+          waiting.push(rec);
         }
-
         const thinned = thin(waiting);
-        for (const entry of thinned) {
-          if (entry.event === "perf.summary") entry.data = clean(entry.data);
-        }
-
+        for (const e of thinned) if (e.event === "perf.summary") e.data = clean(e.data);
         let sharedQueue = [];
         const localQueue = [];
         if (perfWriter || sharedMode) {
-          for (const entry of thinned) {
-            if (entry.level === "perf" || localTierRecords.has(entry)) {
-              if (perfWriter) localQueue.push(entry);
-              if (includePerf && writer) sharedQueue.push(entry);
-            } else {
-              sharedQueue.push(entry);
-            }
+          for (const e of thinned) {
+            if (e.level === "perf" || localTierRecords.has(e)) {
+              if (perfWriter) localQueue.push(e);
+              if (includePerf && writer) sharedQueue.push(e);
+            } else sharedQueue.push(e);
           }
-        } else if (writer) {
-          sharedQueue = thinned;
-        }
-
-        let writtenShared = 0;
-        let writtenLocal = 0;
-
+        } else if (writer) sharedQueue = thinned;
+        let writtenShared = 0, writtenLocal = 0;
         if (writer && (sharedQueue.length || dropped)) {
           const { batch, droppedCount } = capWithSummary(sharedQueue, settings.maxPerFlush);
           dropped += droppedCount;
           if (dropped) {
-            batch.push({
-              v: 1,
-              ts: iso(time),
-              login: login || undefined,
-              device: device || undefined,
-              plugin: "orbit",
-              level: "warn",
-              event: "diagnostics.dropped",
-              data: { count: dropped },
-            });
-            counts.dropped += dropped;
-            dropped = 0;
+            batch.push(sysEntry("warn", "diagnostics.dropped", { count: dropped }, time, true));
+            counts.dropped += dropped; dropped = 0;
           }
-          writtenShared = await writeWith(writer, batch);
+          writtenShared = await writeWith(writer, batch, true);
           counts.written += writtenShared;
         }
-
         if (perfWriter && localQueue.length) {
           const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
           if (droppedCount) counts.dropped += droppedCount;
-          writtenLocal = await writeWith(perfWriter, batch);
+          writtenLocal = await writeWith(perfWriter, batch, false);
           counts.writtenLocal += writtenLocal;
         }
-
         return writtenShared + writtenLocal;
       })();
       try { return await flushing; } finally { flushing = null; }
     },
-
-    async exportToShared() {
-      return sink.flush({ includePerf: true });
-    },
-
+    exportToShared: () => sink.flush({ includePerf: true }),
     recent(limit = 100, filter = {}) {
       const since = filter.since ? Date.parse(filter.since) : NaN;
-      const wanted = Math.max(1, Math.min(Number(limit) || 100, capacity));
-      const rows = [];
-      for (let index = ringLength - 1; index >= 0 && rows.length < wanted; index--) {
-        const entry = ringSlots[(ringStart + index) % capacity];
-        if (matchesFilter(entry, filter, since)) rows.push(entry);
+      const wanted = Math.max(1, Math.min(Number(limit) || 100, capacity)), rows = [];
+      for (let i = ringLength - 1; i >= 0 && rows.length < wanted; i--) {
+        const e = ringSlots[(ringStart + i) % capacity];
+        if ((!filter.level || e.level === filter.level) && (!filter.plugin || e.plugin === filter.plugin)
+          && (!filter.event || e.event.startsWith(filter.event)) && (!Number.isFinite(since) || Date.parse(e.ts) >= since)) rows.push(e);
       }
       return rows.reverse();
     },
-
-    stats() {
-      return {
-        ...counts,
-        pending: pending.length,
-        summarized: summary.size,
-        plugins: [...attachments.keys()],
-        configured: writable(),
-        localPerfConfigured: !!perfWriter,
-        capacity,
-        full: fullMonth && fullMonth === monthOf(now()) ? fullMonth : null,
-      };
-    },
+    stats: () => ({
+      ...counts, pending: pending.length, summarized: summary.size, plugins: [...attachments.keys()],
+      configured: writable(), localPerfConfigured: Boolean(perfWriter), capacity,
+      full: fullMonth && fullMonth === monthOf(now()) ? fullMonth : null,
+    }),
   };
 
   Object.defineProperty(sink, DIAG_STATE, {
-    enumerable: false,
-    configurable: false,
+    enumerable: false, configurable: false,
     value: {
-      get ring() { return ringRecords(); },
-      pending,
-      summary,
-      get plugins() { return new Set(attachments.keys()); },
-      counts,
-      clearTimer,
+      get ring() { return ringRecords(); }, pending, summary, get plugins() { return new Set(attachments.keys()); }, counts, clearTimer,
       seedFromLegacy(oldSink) {
         if (!oldSink || typeof oldSink !== "object") return;
         try {
-          for (const entry of oldSink.recent?.(capacity) || []) remember(entry);
-          for (const p of oldSink.stats?.()?.plugins || []) attachName(String(p));
+          for (const e of oldSink.recent?.(capacity) || []) remember(e);
+          for (const p of oldSink.stats?.()?.plugins || []) attachments.set(String(p), (attachments.get(String(p)) || 0) + 1);
         } catch {}
       },
     },
   });
-
   return sink;
 }
 
@@ -674,7 +443,6 @@ function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
   if (existing && Number(existing.version) >= SINK_VERSION) return existing;
-
   const sink = createSink();
   if (existing && typeof existing === "object") {
     sink[DIAG_STATE].seedFromLegacy(existing);
@@ -689,35 +457,26 @@ function sinkOf(app) {
 }
 
 function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app);
-  const name = String(plugin || "orbit");
+  const sink = sinkOf(app), name = String(plugin || "orbit");
   const declaredBuild = typeof build === "string" && build ? build : undefined;
   const recordBuild = defaultSuiteBuild() || declaredBuild;
   const pluginVersion = declaredBuild && declaredBuild !== recordBuild ? declaredBuild : undefined;
   sink.attach(name);
-  const sinkKeepsLocalRecords = typeof sink.sleptWithin === "function";
-  const ownSleepGuard = sinkKeepsLocalRecords ? null : sleepGuard();
+  const sinkKeepsLocal = typeof sink.sleptWithin === "function";
+  const ownSleepGuard = sinkKeepsLocal ? null : sleepGuard();
   const slept = ms => (ownSleepGuard ? ownSleepGuard(ms) : sink.sleptWithin(ms));
   let disposed = false;
 
   const push = (level, event, extra = {}) =>
-    (level === "perf" && slept(Number(extra.ms) || 0)
-      ? null
-      : sink.push({ plugin: name, build: recordBuild, version: pluginVersion, level, event, ...extra }));
-
-  const info = (event, data, { keep = false } = {}) => push("info", event, { data, keep: keep === LOCAL_TIER && !sinkKeepsLocalRecords ? false : keep });
+    (level === "perf" && slept(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build: recordBuild, version: pluginVersion, level, event, ...extra }));
+  const info = (event, data, { keep = false } = {}) => push("info", event, { data, keep: keep === LOCAL_TIER && !sinkKeepsLocal ? false : keep });
 
   return {
-    sink,
-    info,
-    local(event, data) { return info(event, data, { keep: LOCAL_TIER }); },
-    warn(event, data) { return push("warn", event, { data }); },
-    error(event, error, data) {
-      return push("error", event, {
-        data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) },
-      });
-    },
-    perf(event, ms, data, { keep = false } = {}) { return push("perf", event, { ms, data, keep }); },
+    sink, info,
+    local: (event, data) => info(event, data, { keep: LOCAL_TIER }),
+    warn: (event, data) => push("warn", event, { data }),
+    error: (event, error, data) => push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }),
+    perf: (event, ms, data, { keep = false } = {}) => push("perf", event, { ms, data, keep }),
     span(event, data, { keep = false } = {}) {
       const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
       let ended = false;
@@ -725,8 +484,7 @@ function createLogger(app, { plugin, build } = {}) {
         end(extra) {
           if (ended) return 0;
           ended = true;
-          const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
-          const ms = stop - start;
+          const ms = (typeof performance !== "undefined" && performance.now ? performance.now() : now()) - start;
           push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
@@ -747,126 +505,74 @@ function createLogger(app, { plugin, build } = {}) {
   };
 }
 
-function safeSegment(value, fallback) {
-  const text = String(value || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-  return text || fallback;
-}
+const safeSegment = (value, fallback) => String(value || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || fallback;
 
 function diagnosticsFile(month, login, device) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
-  if (!login) return `diagnostics/${month}.jsonl`;
-  return `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl`;
+  return login ? `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl` : `diagnostics/${month}.jsonl`;
 }
 
-function utf8Length(text) {
-  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
-  return new TextEncoder().encode(text).length;
-}
+const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
 
 function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
   let pruned = "";
-  const knownSizes = new Map();
-  const hasIdentity = Boolean(String(login || "").trim());
-  const relPathFor = month => (hasIdentity
-    ? diagnosticsFile(month, login, device)
-    : diagnosticsFile(month).slice("diagnostics/".length));
+  const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
+  const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
 
   return async (month, text, given) => {
-    const root = folder();
-    const target = `${root}/${relPathFor(month)}`;
+    const root = folder(), target = `${root}/${relPathFor(month)}`;
     await check(target);
     let size = knownSizes.get(target);
     if (size === undefined) {
       const found = await adapter.exists(target);
       size = !found ? MISSING_FILE : typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
     }
-    const exists = size !== MISSING_FILE;
-    const bytes = Math.max(0, size);
-    if (bytes > FILE_BYTES + FILE_URGENT_RESERVE_BYTES) {
-      throw Object.assign(new Error("This month's diagnostics file is full."), { code: DIAGNOSTICS_FULL_CODE });
-    }
-
+    const exists = size !== MISSING_FILE, bytes = Math.max(0, size);
+    if (bytes > FILE_BYTES + FILE_URGENT_RESERVE_BYTES) throw Object.assign(new Error("This month's diagnostics file is full."), { code: DIAGNOSTICS_FULL_CODE });
     let parsed = given;
     if (!Array.isArray(parsed)) {
       parsed = [];
-      for (const line of String(text).split("\n")) {
-        if (!line) continue;
-        try { parsed.push(JSON.parse(line)); } catch {}
-      }
+      for (const line of String(text).split("\n")) if (line) { try { parsed.push(JSON.parse(line)); } catch {} }
     }
     const urgentOnly = bytes > FILE_BYTES;
-    const records = thin(parsed)
-      .filter(record => (bytes < PERF_BYTES || record.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(record.level)));
-    const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    const records = thin(parsed).filter(r => (bytes < PERF_BYTES || r.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(r.level)));
+    const lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
     if (lines) {
       try {
-        if (exists) {
-          await adapter.append(target, lines);
-        } else {
-          await mkdir(target);
-          await adapter.write(target, lines);
-        }
+        if (exists) await adapter.append(target, lines);
+        else { await mkdir(target); await adapter.write(target, lines); }
         knownSizes.set(target, bytes + utf8Length(lines));
-      } catch (error) {
-        knownSizes.delete(target);
-        throw error;
-      }
+      } catch (error) { knownSizes.delete(target); throw error; }
     }
-
     if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
       pruned = month;
       try {
         const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS;
         const oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        const baseOf = p => p.slice(p.lastIndexOf("/") + 1);
         if (hasIdentity) {
-          const ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
-          const ownPrefix = `${safeSegment(login, "user")}--`;
-          const listing = await adapter.list(root);
-          for (const dir of listing.folders || []) {
-            const folderName = dir.slice(dir.lastIndexOf("/") + 1);
+          const ownPrefix = `${safeSegment(login, "user")}--`, ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
+          for (const dir of (await adapter.list(root)).folders || []) {
+            const folderName = baseOf(dir);
             if (!MONTH.test(folderName) || folderName >= oldest) continue;
-            const sub = await adapter.list(dir);
-            for (const file of sub.files || []) {
-              const name = file.slice(file.lastIndexOf("/") + 1);
-              if (!name.startsWith(ownPrefix) || !name.endsWith(ownSuffix)) continue;
-              await check(file);
-              await adapter.remove(file);
+            for (const file of (await adapter.list(dir)).files || []) {
+              const name = baseOf(file);
+              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
             }
           }
         } else {
           for (const file of (await adapter.list(root)).files || []) {
-            const name = file.slice(file.lastIndexOf("/") + 1);
-            const match = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
-            if (!match || !MONTH.test(match[1]) || match[1] >= oldest) continue;
-            const old = `${root}/${name}`;
-            await check(old);
-            await adapter.remove(old);
+            const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
+            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
           }
         }
       } catch {}
     }
-
     return records.length;
   };
 }
 
 module.exports = {
-  SINK_VERSION,
-  DEFAULTS,
-  LOCAL_TIER,
-  DIAGNOSTICS_FULL_CODE,
-  DIAGNOSTICS_WRITE_TIMEOUT_CODE,
-  FILE_URGENT_RESERVE_BYTES,
-  sinkOf,
-  createSink,
-  createLogger,
-  diagnosticsFile,
-  errorFields,
-  clean,
-  thin,
-  capWithSummary,
-  sleepGuard,
-  fileWriter,
-  FILE_BYTES,
-  KEEP_MONTHS,
+  SINK_VERSION, DEFAULTS, DIAGNOSTICS_FULL_CODE, DIAGNOSTICS_WRITE_TIMEOUT_CODE, FILE_URGENT_RESERVE_BYTES,
+  sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, capWithSummary, sleepGuard, fileWriter, FILE_BYTES, KEEP_MONTHS,
 };
