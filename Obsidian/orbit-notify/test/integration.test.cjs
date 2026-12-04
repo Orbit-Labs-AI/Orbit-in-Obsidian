@@ -133,7 +133,7 @@ test("at a start only a failure that passes by itself (Identity not ready yet) w
   await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
   assert.equal(warnings.length, 1); assert.deepEqual(waits.map(options => options.after), [["identity:reminders"]]);
   plugin.delivery = { state: {} };
-  const { cycleRunner } = require("../src/refresh-loop");
+  const { cycleRunner } = require("../src/common");
   plugin.cycles = cycleRunner(() => plugin.cycle());
   await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
   let failure = new Error("Local reminders are not ready.");
