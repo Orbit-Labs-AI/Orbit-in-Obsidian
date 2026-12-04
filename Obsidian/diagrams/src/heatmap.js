@@ -54,34 +54,20 @@ function parseColor(css) {
     : { r: 0, g: 0, b: 0, a: 1 };
 }
 
-const rgbOf = (color) => (typeof color === 'string' ? parseColor(color) : color);
-
-function mix(a, b, t) {
-  const x = rgbOf(a);
-  const y = rgbOf(b);
-  return toHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t });
-}
-
-function flatten(color, bg) {
-  const rgb = rgbOf(color);
-  return mix(bg, rgb, rgb.a ?? 1);
-}
-
+const rgbOf = (c) => (typeof c === 'string' ? parseColor(c) : c);
+const mix = (a, b, t) => { const x = rgbOf(a), y = rgbOf(b); return toHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t }); };
+const flatten = (c, bg) => { const r = rgbOf(c); return mix(bg, r, r.a ?? 1); };
 function inkOn(fill, dark, light) {
   const lin = (v) => (v / 255 <= 0.04045 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-  const lum = (c) => {
-    const { r, g, b } = rgbOf(c);
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  };
+  const lum = (c) => { const { r, g, b } = rgbOf(c); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   const f = lum(fill);
   return ratio(f, lum(dark)) >= ratio(f, lum(light)) ? dark : light;
 }
-
 function ramp(stops, t) {
-  const scaled = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
-  const idx = Math.min(stops.length - 2, Math.floor(scaled));
-  return mix(stops[idx], stops[idx + 1], scaled - idx);
+  const s = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(s));
+  return mix(stops[i], stops[i + 1], s - i);
 }
 
 function readTheme(doc) {
@@ -143,20 +129,11 @@ function stripComment(str) {
 function splitList(body, line) {
   if (!String(body || '').trim()) return [];
   const out = [];
-  let cur = '';
-  let quoted = false;
-  let any = false;
+  let cur = '', quoted = false, any = false;
   for (const ch of body) {
-    if (ch === '"') {
-      quoted = !quoted;
-      any = true;
-    } else if (ch === ',' && !quoted) {
-      out.push((any ? cur : cur.trim()).replace(/\s+$/, ''));
-      cur = '';
-      any = false;
-    } else if (quoted || any || cur || !/\s/.test(ch)) {
-      cur += ch;
-    }
+    if (ch === '"') { quoted = !quoted; any = true; }
+    else if (ch === ',' && !quoted) { out.push((any ? cur : cur.trim()).replace(/\s+$/, '')); cur = ''; any = false; }
+    else if (quoted || any || cur || !/\s/.test(ch)) cur += ch;
   }
   if (quoted) throw new Error(`L${line}: quote`);
   out.push((any ? cur : cur.trim()).replace(/\s+$/, ''));
@@ -178,41 +155,34 @@ function applyDir(model, name, val, lineNo) {
 }
 
 function parseHeatmap(text) {
-  const key = String(text ?? '');
-  const hit = C.lruGet(PARSE_CACHE, key);
+  const key = String(text ?? ''), hit = C.lruGet(PARSE_CACHE, key);
   if (hit) return structuredClone(hit);
-  const model = {
-    title: '', accTitle: '', accDescr: '', columns: null, rows: [],
-    scale: null, colors: 'sequential', center: null, values: null, unit: '',
-  };
+  const model = { title: '', accTitle: '', accDescr: '', columns: null, rows: [], scale: null, colors: 'sequential', center: null, values: null, unit: '' };
   let started = false;
   key.split(/\r?\n/).forEach((raw, idx) => {
-    const lineNo = idx + 1;
-    const line = stripComment(raw);
+    const n = idx + 1, line = stripComment(raw);
     if (!line) return;
     if (!started) {
-      if (!/^heatmap\b/i.test(line)) throw new Error(`L${lineNo}: heatmap`);
+      if (!/^heatmap\b/i.test(line)) throw new Error(`L${n}: heatmap`);
       started = true;
       return;
     }
     const dir = /^(title|unit|colors|center|values|scale|columns|accTitle|accDescr)(?:\s*:\s*|\s+)(.+)$/i.exec(line);
-    if (dir && applyDir(model, dir[1].toLowerCase(), dir[2].trim(), lineNo)) return;
+    if (dir && applyDir(model, dir[1].toLowerCase(), dir[2].trim(), n)) return;
     const row = /^row\s+(?:"([^"]*)"|([^"[\]]+?))\s*\[(.*)\]$/i.exec(line);
     const label = row ? (row[1] ?? row[2].trim()) : null;
-    if (!row || (row[1] === undefined && !label)) throw new Error(`L${lineNo}: ${line}`);
-    const values = splitList(row[3], lineNo).map((item) => {
+    if (!row || (row[1] === undefined && !label)) throw new Error(`L${n}: ${line}`);
+    const values = splitList(row[3], n).map((item) => {
       if (!item || item === '-') return null;
       const num = Number(item);
-      if (!Number.isFinite(num)) throw new Error(`L${lineNo}: ${item}`);
+      if (!Number.isFinite(num)) throw new Error(`L${n}: ${item}`);
       return num;
     });
     model.rows.push({ label, values });
   });
   if (!model.columns?.length || model.columns.every((c) => !c.trim())) throw new Error('No columns');
   if (!model.rows.length) throw new Error('No rows');
-  for (const row of model.rows) {
-    if (row.values.length !== model.columns.length) throw new Error(`Row ${row.label}`);
-  }
+  for (const row of model.rows) if (row.values.length !== model.columns.length) throw new Error(`Row ${row.label}`);
   C.lruSet(PARSE_CACHE, key, structuredClone(model), 128);
   return model;
 }
@@ -247,18 +217,11 @@ const forgetTextWidths = () => WIDTH_CACHE.clear();
 
 function fitText(text, font, width) {
   if (textWidth(text, font) <= width) return text;
-  let lo = 1;
-  let hi = Math.max(1, text.length - 1);
-  let best = text[0];
+  let lo = 1, hi = Math.max(1, text.length - 1), best = text[0];
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const cand = text.slice(0, mid);
-    if (measure(`${cand}…`, font) <= width) {
-      best = cand;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
+    if (measure(`${cand}…`, font) <= width) { best = cand; lo = mid + 1; } else hi = mid - 1;
   }
   return `${best}…`;
 }
@@ -270,9 +233,7 @@ function fmt(val) {
 }
 
 function setAttrs(el, attrs) {
-  for (const key in attrs) {
-    if (attrs[key] !== undefined && attrs[key] !== '') el.setAttribute(key, String(attrs[key]));
-  }
+  for (const k in attrs) if (attrs[k] !== undefined && attrs[k] !== '') el.setAttribute(k, String(attrs[k]));
   return el;
 }
 
@@ -288,15 +249,8 @@ function drawHeatmap(model, svg, palette, width) {
   const labelFont = `13px ${font}`;
   const smallFont = `12px ${font}`;
   const cols = model.columns.length;
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const row of model.rows) {
-    for (const val of row.values) {
-      if (val === null) continue;
-      if (val < lo) lo = val;
-      if (val > hi) hi = val;
-    }
-  }
+  let lo = Infinity, hi = -Infinity;
+  for (const row of model.rows) for (const val of row.values) if (val !== null) { if (val < lo) lo = val; if (val > hi) hi = val; }
   const empty = lo > hi;
   if (model.scale) [lo, hi] = model.scale;
   else if (empty) [lo, hi] = [0, 1];
@@ -395,8 +349,7 @@ function heatmapDefinition() {
     getAccDescription: () => db.accDescr || db.model?.accDescr || '',
   };
   const diagram = {
-    db,
-    styles: () => '',
+    db, styles: () => '',
     parser: {
       parse: async (text) => {
         const model = parseHeatmap(text);
@@ -437,42 +390,23 @@ class HeatmapMount {
     const { plugin, element: el } = this;
     if (plugin.unloaded) return;
     const win = C.winOf(el);
-    if (this.parked) {
-      this.parked = false;
-      plugin.heatmaps.add(this);
-    }
+    if (this.parked) { this.parked = false; plugin.heatmaps.add(this); }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver((entries) => {
-      if (el.isConnected) this.refresh(false, entries?.[entries.length - 1]?.contentRect?.width);
-      else this.park();
-    });
+    this.observer = new win.ResizeObserver((es) => (el.isConnected ? this.refresh(false, es?.[es.length - 1]?.contentRect?.width) : this.park()));
     this.observer.observe(el);
   }
 
-  stop() {
-    this.observer?.disconnect();
-    this.observer = this.win = null;
-    this.plugin.heatmaps.delete(this);
-  }
-
-  park() {
-    this.stop();
-    this.parked = true;
-  }
+  stop() { this.observer?.disconnect(); this.observer = this.win = null; this.plugin.heatmaps.delete(this); }
+  park() { this.stop(); this.parked = true; }
 
   draw() {
     if (this.destroyed) return;
     const { plugin, element: el } = this;
     const width = roomOf(el);
-    if (!width) {
-      this.drawn = null;
-      return;
-    }
-    const doc = el.ownerDocument;
-    const t0 = performance.now();
-    const { palette, key } = plugin.paletteFor(doc);
+    if (!width) { this.drawn = null; return; }
+    const doc = el.ownerDocument, t0 = performance.now(), { palette, key } = plugin.paletteFor(doc);
     const cacheKey = C.hashKey(`hm\0${plugin.fontEpoch || 0}\0${key}\0${Math.max(200, Math.round(width))}\0${this.source}`);
     const finish = (svg) => {
       svg.style.maxWidth = '100%';
@@ -481,14 +415,8 @@ class HeatmapMount {
       this.error = undefined;
       this.drawn = { width, palette: key };
       const result = {
-        width: Number(svg.getAttribute('width')),
-        height: Number(svg.getAttribute('height')),
-        type: 'heatmap',
-        mermaidType: 'heatmap',
-        links: [],
-        get svg() {
-          return svg.outerHTML;
-        },
+        width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')),
+        type: 'heatmap', mermaidType: 'heatmap', links: [], get svg() { return svg.outerHTML; },
       };
       this.result = result;
       this.options.onRender?.(result);
@@ -543,10 +471,7 @@ class HeatmapMount {
     this.draw();
   }
 
-  destroy() {
-    this.destroyed = true;
-    this.stop();
-  }
+  destroy() { this.destroyed = true; this.stop(); }
 }
 
 module.exports = {

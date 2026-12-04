@@ -175,6 +175,21 @@ test("dev9: webProvider survives '</head>' inside script tags, matches meta attr
     assert.equal(res.state, "ok");
     assert.equal(res.data.title, "Actual Case-Insensitive Title");
     assert.equal(res.data.text, "Clean metadata summary");
+
+    const scriptBodyHtml = [
+      "<!doctype html><html><head>",
+      '<script>var x="<body>";</script>',
+      '<meta property="og:title" content="Real OG Title">',
+      '<meta property="og:description" content="Real OG Summary">',
+      "<title>Fallback Title</title>",
+      '</head><body><meta property="og:title" content="Body Poison"></body></html>',
+    ].join("");
+    const bodySrv = fakeWebServer(() => ({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: scriptBodyHtml }));
+    const loaded2 = loadPlugin(["resolve", "webProvider"], { overrides: bodySrv.overrides });
+    const res2 = await loaded2.webProvider.fetch(loaded2.resolve("https://example.com/spa", true));
+    assert.equal(res2.state, "ok");
+    assert.equal(res2.data.title, "Real OG Title");
+    assert.equal(res2.data.text, "Real OG Summary");
   } finally {
     globalThis.DOMParser = prevDOMParser;
   }

@@ -12,23 +12,11 @@ const REFUSALS = new Set(['blocked-url', 'blocked-address', 'blocked-redirect'])
 const DECODERS = { gzip: 'createGunzip', 'x-gzip': 'createGunzip', deflate: 'createInflate', br: 'createBrotliDecompress' };
 
 const abortErr = (signal) => (signal.reason instanceof Error ? signal.reason : new Error('timeout'));
-const drop = (stream) => {
-  try {
-    stream?.destroy();
-  } catch {}
-};
+const drop = (s) => { try { s?.destroy(); } catch {} };
 const isRefusal = (err) => REFUSALS.has(err?.message);
-const jsonOf = (res) => {
-  try {
-    return res.json;
-  } catch {
-    return null;
-  }
-};
-const headersOf = (res) => Object.fromEntries(
-  Object.entries(res?.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]),
-);
-const posNum = (v, fallback, min = 1) => (Number.isFinite(v) && v >= min ? v : fallback);
+const jsonOf = (res) => { try { return res.json; } catch { return null; } };
+const headersOf = (res) => Object.fromEntries(Object.entries(res?.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+const posNum = (v, fb, min = 1) => (Number.isFinite(v) && v >= min ? v : fb);
 
 function nodeDeps() {
   try {
@@ -36,13 +24,9 @@ function nodeDeps() {
     const dns = require('node:dns');
     if (typeof https?.request !== 'function' || typeof dns?.lookup !== 'function') return null;
     let zlib = null;
-    try {
-      zlib = require('node:zlib');
-    } catch {}
+    try { zlib = require('node:zlib'); } catch {}
     return { https, http: require('node:http'), dns, zlib };
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 function withTimeout(promise, ms) {
@@ -52,9 +36,7 @@ function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
     settled,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('timeout')), ms);
-    }),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); }),
   ]).finally(() => clearTimeout(timer));
 }
 
@@ -117,26 +99,16 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
       done = true;
       signal?.removeEventListener('abort', onAbort);
       if (err || close) [dec, res, req].forEach(drop);
-      if (err) reject(err);
-      else resolve(val);
+      err ? reject(err) : resolve(val);
     };
     const onAbort = () => end(abortErr(signal));
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    const lookup = (_host, opts, cb) => {
-      if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
-      return opts?.all ? cb(null, addrs) : cb(null, addrs[0].address, addrs[0].family);
-    };
+    const lookup = (_h, opts, cb) => (typeof opts === 'function' ? opts(null, addrs[0].address, addrs[0].family) : opts?.all ? cb(null, addrs) : cb(null, addrs[0].address, addrs[0].family));
     try {
       req = transport({
-        protocol: u.protocol,
-        hostname: u.hostname.replace(/^\[|\]$/g, ''),
-        port: u.port || (u.protocol === 'http:' ? 80 : 443),
-        path: `${u.pathname}${u.search}`,
-        method: 'GET',
-        headers: defaultHeaders(headers),
-        signal,
-        lookup,
+        protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || (u.protocol === 'http:' ? 80 : 443),
+        path: `${u.pathname}${u.search}`, method: 'GET', headers: defaultHeaders(headers), signal, lookup,
       }, (response) => {
         res = response;
         const status = Number(response.statusCode) || 0;
@@ -160,6 +132,7 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
           total += buf.length;
           if (stopAtHead && headComplete(chunks)) reply(true);
         };
+        let resEnded = false;
         const enc = String(rawHeaders['content-encoding'] || '').toLowerCase().trim();
         dec = zlib?.[DECODERS[enc]]?.() || null;
         const out = dec || response;
@@ -167,10 +140,11 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, stopAtHead, signal
         out.on('end', () => reply());
         if (dec) {
           dec.on('error', (err) => end(err));
+          dec.on('close', () => { if (!done) end(new Error('stream-closed')); });
           response.on('data', (c) => { if (!done) dec.write(c); });
-          response.on('end', () => { if (!done) dec.end(); });
+          response.on('end', () => { resEnded = true; if (!done) dec.end(); });
         }
-        response.on('close', () => end(new Error('stream-closed')));
+        response.on('close', () => { if (!done && !resEnded && !response.complete) end(new Error('stream-closed')); });
         response.on('error', (err) => end(err));
       });
       req.on('error', (err) => end(err));
@@ -245,11 +219,7 @@ async function request(url, opts = {}) {
 
 function fixedHostRequest(url, { headers, timeout = TIMEOUT_MS } = {}) {
   let u;
-  try {
-    u = new URL(url);
-  } catch {
-    return Promise.reject(new Error('blocked-url'));
-  }
+  try { u = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
   if (u.protocol !== 'https:' || u.username || u.password || u.port || !FIXED_HOSTS.has(u.hostname)) {
     return Promise.reject(new Error('blocked-url'));
   }

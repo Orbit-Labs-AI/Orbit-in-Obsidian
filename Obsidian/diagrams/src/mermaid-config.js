@@ -64,12 +64,7 @@ function stopWatch(state) {
 }
 
 function pruneWatch(state) {
-  for (const [el, obs] of [...state.containers]) {
-    if (!el.isConnected) {
-      obs.disconnect();
-      state.containers.delete(el);
-    }
-  }
+  for (const [el, obs] of [...state.containers]) if (!el.isConnected) { obs.disconnect(); state.containers.delete(el); }
 }
 
 function observeContainer(plugin, doc, state, el) {

@@ -754,14 +754,12 @@ class CollabSuite extends PolicyController {
   }
 
   registerCommands() {
-    this.plugin.addCommand({
+    this.plugin.addLocalizedCommand({
       id: 'show-review',
-      name: getT().reviewCommand,
-      checkCallback: (chk) => {
+      name: () => getT().reviewCommand,
+      checkCallback: (c) => {
         const v = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane) ?? this.plugin.paneView('upper');
-        if (!v || !this.reviews.reviewable(v)) return false;
-        if (!chk) this.reviews.setReview(v, !this.plugin.modeOf(v).review);
-        return true;
+        return Boolean(v && this.reviews.reviewable(v)) && (!c && this.reviews.setReview(v, !this.plugin.modeOf(v).review), true);
       },
     });
   }
