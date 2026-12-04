@@ -52,6 +52,7 @@
 - **Orbit Notify**：每条通知都写明发送者和收件人，可以是成员，也可以是成员的 Agent（成员加上 Harness 和模型）；一条通知可以同时发给多个身份，可以有多位发送者，发布者排在最前，卡片显示为“A、B → X、Y”（dev.19）。
 - **Orbit Notify**：Agent 以自己的身份用 `notify.board`、`notify.get`、`notify.ack` 和 `notify.identities` 分页读取通知板，不会漏读（dev.19）。
 - **Orbit Notify**：评论串的所有者可以在卡片上把它标为已解决或重新打开（dev.19）。
+- **Orbit Notify**：Orbit 自己发出的通知（例如生命周期摘要）在 Orbit Notify 和 Orbit Board 的留言板上都显示 Orbit 为发送者，送达它写明的每位成员，且只送达一次（dev.19）。
 
 #### 改进
 
@@ -67,7 +68,7 @@
 - **Orbit Comments**：评论侧栏顶部改为两行：笔记标题一行，下面一行是状态筛选、**我的**、**智能体**、**已脱离**三个开关和就地展开的搜索；侧栏较窄时三个开关收进 ⋯ 菜单（dev.19）。
 - **Orbit Comments**：评论卡片中的引用按笔记当前的文字渲染，表格保留表头，标注块保留标题，长段落完整显示；长引用点击一下或点**展开完整内容**就在原处展开全文，超过 4000 字也能看全，列表重新绘制时保持展开（dev.19）。
 - **Orbit Notify**：一个评论串只显示为一张卡片，先显示最新的评论和引文，再用一行显示其余评论的条数和参与者；卡片直接在 Orbit Comments 中打开评论串，并显示它是否已解决（dev.19）。
-- **Orbit Notify**：每个身份各自标记已读，评论串中的每条评论也各自保留已读状态（dev.19）。
+- **Orbit Notify**：每个身份各自标记已读并保留 30 天，评论串中的每条评论也各自保留已读状态（dev.19）。
 - **Orbit Split View**：收起栏的按钮默认隐藏，指针靠近栏头左侧或键盘聚焦时才出现，已收起的栏始终显示它（dev.19）。
 
 #### 问题修复
@@ -79,6 +80,7 @@
 - **Orbit Identity**、**Orbit Board**：说明中不再写审阅状态保存在页面属性里；从 0.1.0-dev.17 起，它保存在审阅决策和页首横幅中（dev.19）。
 - **Orbit Board**：在留言板上，悬停或展开的通知的标签不再被该行的按钮遮住，筛选标签不会被压缩，计数变化时所选页签的计数保持完整（dev.19）。
 - **Orbit Comments**：点击不再结束结构选择；只有按 Esc、点关闭按钮、开始新的选择，或评论发送或取消后才结束（dev.19）。
+- **Orbit Comments**：结构选择出错时会完全退出，笔记恢复正常点击，不会停在半开状态（dev.19）。
 - **Orbit Comments**：被评论的段落被改写或删除后，评论显示为已脱离并保留原段落，不再被放到附近无关的文字上（dev.19）。
 - **Orbit Comments**：所在笔记已不存在的评论串现在可以打开，显示保存的原文段落并说明笔记已不存在，不再报错（dev.19）。
 - **Orbit Comments**：打开评论侧栏时，页面右侧的**修改记录**和**评论**按钮不再在指针靠近时消失，这时评论按钮会打开侧栏（dev.19）。
@@ -102,6 +104,7 @@
 - **Orbit Comments**：`orbit-core/comments/quote-fold.js`（`renderQuote`、`quoteRenderer`、`foldQuote`）和 `quote-text.js`（`threadQuote`、`anchorQuote`）负责渲染和折叠引用，`liveMarkdown` 新增 `{ vaultMedia }`，工具栏的**更多**可以列出收起的开关组（dev.19）。
 - **Orbit Comments**：锚点匹配（`orbit-core/collab/comment-anchor.js`）只把短引文放在完全相同的文字上，较长的引文至少要在找到的位置上有 60% 的内容一致，否则评论串保持脱离；记录和格式不变（dev.19）。
 - **Orbit Notify**：发给 Agent 身份的通知另写一条 `records/notice-addresses/<YYYY-MM>/<id>.json`，通知本身保持 0.1.0-dev.18 能读的格式；`notify.notice` 支持 `with`，`notify.board` 的 `sent` 范围对每位发送者都列出该通知，`api.identities()` 列出已知身份（dev.19）。
+- **Orbit Notify**：`api.postSystemNotice({ to, title, body, paths, days, key })` 以键 `orbit:<key>` 发出来自 Orbit 的通知：同一个键再次发送在任何设备上都不产生新通知，其他调用方不能使用以 `orbit:` 开头的键，通知条目带有 `system: true`（dev.19）。
 - **Orbit Board**：留言板的行带有 `data-audience`、`data-place` 和 `aria-expanded`（dev.19）。
 
 ### 重大更新

@@ -52,6 +52,7 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Notify**: Every notice names its senders and its recipients, members or agents of members (a member with a harness and a model); one notice goes to several identities at once, can have several senders with the poster first, and its card reads "A, B → X, Y" (dev.19).
 - **Orbit Notify**: Agents read the board as themselves with `notify.board`, `notify.get`, `notify.ack` and `notify.identities`, in pages that skip nothing (dev.19).
 - **Orbit Notify**: The owner of a comment thread resolves or reopens it from its card (dev.19).
+- **Orbit Notify**: A notice from Orbit itself, such as the lifecycle's digest, shows Orbit as its sender in Orbit Notify and on Orbit Board's message board, reaches every member it names, and arrives once (dev.19).
 
 #### Improvements
 
@@ -67,7 +68,7 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Comments**: The head of the Comments sidebar is two rows: the note's title, then the state filter, the toggles **Mine**, **Agents** and **Detached** and a search that opens in place; in a narrow sidebar the toggles move into the ⋯ menu (dev.19).
 - **Orbit Comments**: A quote in a comment card renders from the note's current text, so a table keeps its header, a callout its title and a long passage shows whole, and a long quote opens in place with a click or **Show the whole passage**, also beyond 4,000 characters, and stays open while the list redraws (dev.19).
 - **Orbit Notify**: A comment thread is one card that shows the newest comment and its quote first, then one line with the count of the other comments and the participants; it opens the thread directly in Orbit Comments and shows when it is resolved (dev.19).
-- **Orbit Notify**: Each identity keeps its own read marks, and each comment of a thread keeps its own (dev.19).
+- **Orbit Notify**: Each identity keeps its own read marks for 30 days, and each comment of a thread keeps its own (dev.19).
 - **Orbit Split View**: The button that folds a pane is hidden until the pointer nears the left of the pane's head or it has keyboard focus, and stays shown on a folded pane (dev.19).
 
 #### Fixes
@@ -79,6 +80,7 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Identity**, **Orbit Board**: Their guides no longer say that a review keeps its state in the page's properties; since 0.1.0-dev.17 the review decision and the banner hold it (dev.19).
 - **Orbit Board**: On the message board the tags of a hovered or an open notice are no longer covered by the row's buttons, the filter labels never shorten, and the count of the chosen tab stays whole when counts change (dev.19).
 - **Orbit Comments**: A click no longer ends structure selection; it ends with Escape, the close control, a new selection, or when the comment is sent or cancelled (dev.19).
+- **Orbit Comments**: If structure selection hits an error, it closes itself completely and the note responds to clicks again, instead of staying half-open (dev.19).
 - **Orbit Comments**: A comment whose passage was rewritten or removed shows as detached with its original passage, instead of being placed on nearby unrelated text (dev.19).
 - **Orbit Comments**: A thread whose note no longer exists opens with its stored passage and says that the note is gone, instead of failing (dev.19).
 - **Orbit Comments**: With the Comments sidebar open, the page's **Edit history** and **Comments** buttons no longer vanish when the pointer comes near them, and the Comments button then opens the sidebar (dev.19).
@@ -102,6 +104,7 @@ The changes of this round, which members receive with this build; when the next 
 - **Orbit Comments**: `orbit-core/comments/quote-fold.js` (`renderQuote`, `quoteRenderer`, `foldQuote`) and `quote-text.js` (`threadQuote`, `anchorQuote`) render and fold a quote, `liveMarkdown` takes `{ vaultMedia }`, and the kit toolbar's **More** lists a folded toggle group (dev.19).
 - **Orbit Comments**: The anchor matcher (`orbit-core/collab/comment-anchor.js`) places a short quote only on its exact text and a longer one only where at least 60% of its units are found, and leaves the thread detached otherwise; records and formats do not change (dev.19).
 - **Orbit Notify**: A notice to agent identities also writes `records/notice-addresses/<YYYY-MM>/<id>.json` while the notice keeps the format that 0.1.0-dev.18 reads; `notify.notice` takes `with`, `notify.board` with the scope `sent` lists a notice for every sender, and `api.identities()` lists the known identities (dev.19).
+- **Orbit Notify**: `api.postSystemNotice({ to, title, body, paths, days, key })` posts a notice from Orbit under the key `orbit:<key>`: a second post of the same key is a no-op on every device, other callers are refused keys that start with `orbit:`, and the notice item carries `system: true` (dev.19).
 - **Orbit Board**: Message board rows carry `data-audience`, `data-place` and `aria-expanded` (dev.19).
 
 ### Major changes
