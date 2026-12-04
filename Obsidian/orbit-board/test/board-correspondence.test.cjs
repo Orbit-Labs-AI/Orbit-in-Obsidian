@@ -173,8 +173,12 @@ test("the message board lists announcements, messages to me and what I or my age
   noticeBoardFixture(f, { withdrawn, marked });
   f.view.selectTab("notices", "@me");
   const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
-  assert.deepEqual(groups, ["everyone", "direct", "sent"]);
+  assert.equal(groups.length, 3);
+  assert.match(groups[0], /^day:/, "the unread announcement stands first, under its day");
+  assert.deepEqual(groups.slice(1), ["sent", "archive"], "what I sent, then what I read");
+  for (const node of f.view.board.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) node.click();
   const row = id => [...f.view.board.querySelectorAll(".orbit-board-notice")].find(node => node.dataset.notice === id);
+  assert.deepEqual(["n1", "n2", "n3"].map(id => [row(id).dataset.audience, row(id).dataset.place]), [["everyone", "fresh"], ["direct", "archive"], ["sent", "sent"]]);
   assert.deepEqual([...row("n2").querySelectorAll(".orbit-ui-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
   assert.equal(row("n1").classList.contains("is-unread"), true);
   assert.equal(row("n3").querySelector('[data-action="withdraw"]') !== null, true, "the sender can withdraw");
@@ -182,7 +186,7 @@ test("the message board lists announcements, messages to me and what I or my age
   row("n3").querySelector('[data-action="withdraw"]').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(withdrawn, ["n3"]);
-  row("n1").querySelector('[data-action="read"]').click();
+  row("n1").querySelector('[data-action="archive"]').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(marked, [[["r1"], true]]);
 });
@@ -285,8 +289,10 @@ test("qa-26: the message board lists Notify's other Notices rows, a release unde
     openActivity: async id => { opened.push(id); return null; } } };
   f.view.selectTab("notices", "@me");
   f.view.drawStaleCounts();
-  const rows = [...f.view.board.querySelectorAll(".orbit-board-notice")].map(row => [row.closest(".orbit-ui-group")?.dataset.group || "", row.dataset.notice, row.classList.contains("is-unread")]);
+  for (const node of f.view.board.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) node.click();
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-notice")].map(row => [row.dataset.audience, row.dataset.notice, row.classList.contains("is-unread")]);
   assert.deepEqual(rows.sort(), [["direct", "report:r3", false], ["everyone", "release:r1", true], ["orbit", "orbit:r2", true]]);
+  assert.equal(f.view.board.querySelector('.orbit-board-notice[data-notice="report:r3"]').closest(".orbit-ui-group").dataset.group, "archive", "the report I read waits under Archived");
   assert.equal(countOf(f, "notices"), "2", "the number counts the unread rows it lists");
   f.view.board.querySelector('.orbit-board-notice[data-notice="release:r1"] [data-action="open"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
