@@ -183,7 +183,9 @@ test("overlapping note and folder moves own separate deltas and share the true i
 
 test("the first explicit rules save captures a baseline; stale drafts and disk pulls are rejected", async () => {
   const { plugin, files } = fixture();
+  assert.equal(plugin.rulesOf("vault"), null);
   assert.equal(await plugin.saveRulesEdit("vault", "/X", null), true);
+  assert.equal(plugin.rulesOf("vault"), "/X\n");
   const all = await plugin.loadHistory();
   assert.deepEqual(all.map((entry) => entry.type), ["rules", "snapshot"]);
   assert.equal(all[1].state.vault, null);
@@ -192,6 +194,16 @@ test("the first explicit rules save captures a baseline; stale drafts and disk p
   assert.equal(await mutedErrors(() => plugin.saveRulesEdit("vault", "/Draft", "/X\n")), false);
   assert.equal(files.get(".split-explorer"), "/Pulled\n");
   assert.equal((await plugin.loadHistory()).length, 2);
+});
+
+test("rulesOf returns vault text or cloned device rules and pairs with saveRulesEdit", async () => {
+  const { plugin } = fixture();
+  const prev = plugin.rulesOf("device");
+  assert.deepEqual(prev, plugin.settings.rules);
+  assert.notEqual(prev, plugin.settings.rules);
+  assert.equal(await plugin.saveRulesEdit("device", [...prev, "/Y"].join("\n"), prev), true);
+  assert.ok(plugin.rulesOf("device").includes("/Y"));
+  assert.equal(await plugin.saveRulesEdit("device", "/Z", prev), false);
 });
 
 test("a snapshot records only the notes that have the property, and a restore leaves the others alone", () => {
