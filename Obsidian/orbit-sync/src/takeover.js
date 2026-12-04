@@ -2,7 +2,7 @@
 
 const TAKEOVER = Object.freeze({ autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false });
 const SELF = "orbit-sync", GIT = "obsidian-git";
-const { pluginsSettled } = require("./config-apply");
+const configApply = () => require("./config-apply");
 
 const devicePath = app => `${app.vault.configDir}/plugins/${SELF}/device.json`;
 const gitDataPath = app => `${app.vault.configDir}/plugins/${GIT}/data.json`;
@@ -19,7 +19,7 @@ async function applyValues(app, values) {
   if (plugin?.settings && typeof plugin.saveSettings === "function") {
     Object.assign(plugin.settings, values); await plugin.saveSettings();
     if (typeof plugin.automaticsManager?.reload === "function") plugin.automaticsManager.reload("commit", "push", "pull");
-    else if (app.plugins.enabledPlugins?.has(GIT) && await pluginsSettled(app.plugins)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
+    else if (app.plugins.enabledPlugins?.has(GIT) && await configApply().pluginsSettled(app.plugins)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
     return true;
   }
   const data = await readJson(app, gitDataPath(app));
