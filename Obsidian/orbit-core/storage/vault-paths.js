@@ -147,14 +147,21 @@ async function ensureParentDirs(adapter, filePath) {
   }
 }
 
-function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
+function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [] } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
   const next = (async () => {
     if (prev) await prev.catch(() => {});
+    const parts = String(filePath || "").split("/");
+    const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
+    const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
+    if (!parts.length || parts.some(seg => !seg || seg === "." || seg === ".." || seg.includes("\\"))
+      || visibleParts.some(seg => seg.startsWith("."))) {
+      throw new Error(OUTSIDE_MSG);
+    }
     const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
     if (base) {
-      assertPhysicalPath(base, filePath);
+      assertPhysicalPath(base, filePath, { allowHiddenRoots });
       const fs = require("node:fs"), pathMod = require("node:path");
       if (fs.existsSync(base)) {
         const target = pathMod.join(base, ...filePath.split("/"));

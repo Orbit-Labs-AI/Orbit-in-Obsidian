@@ -1,6 +1,5 @@
 "use strict";
 
-const COMMENT_REV = "expectedHeads expectedSourceHash expectedTopicHeads expectedParentHeads agent resolve";
 const SPECS = {
   "identity.get": "",
   "reminders.list": "accept",
@@ -62,21 +61,6 @@ const SPECS = {
   "lifecycle.settle": "choices dryRun agent",
   "lifecycle.health": "refresh",
   "lifecycle.log": "since limit device",
-  "comment.query": "path member text",
-  "comment.capture": "path expectedHash from to mode",
-  "comment.add": "topicKind topicId text parentId anchor expectedSourceHash expectedTopicHeads expectedParentHeads agent",
-  "comment.edit": `id patch ${COMMENT_REV}`,
-  "comment.resolve": `id resolved ${COMMENT_REV}`,
-  "comment.reattach": `id anchor ${COMMENT_REV}`,
-  "comment.open": "id source anchor",
-  "comment.react": "id value expectedHeads expectedCommentHeads expectedTopicHeads expectedSourceHash resolve",
-  "comment.reactions": "id",
-  "comment.threads": "path state author writer since limit cursor document",
-  "comment.thread": "id",
-  "comment.select": "path selector",
-  "comment.post": "path selector text agent",
-  "comment.reply": "threadId parentId text agent expectedHeads",
-  "comment.state": "id resolved deleted agent expectedHeads",
 };
 
 const OPERATION_FIELDS = Object.freeze(

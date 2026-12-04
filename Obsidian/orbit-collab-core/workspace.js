@@ -398,6 +398,12 @@ class WorkspaceService {
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
   localFile(name) { return `${this.plugin.manifest?.dir || `${this.vault.configDir || ".obsidian"}/plugins/orbit-identity`}/${name}`; }
+  localHiddenRoots() {
+    const roots = [this.vault.configDir || ".obsidian"], dir = String(this.plugin.manifest?.dir || "");
+    const first = dir.split("/")[0];
+    if (first && first.startsWith(".") && !roots.includes(first)) roots.push(first);
+    return roots;
+  }
   localIndexPath(actor) { return this.localFile(`index/${actor}.json`); }
   armTimer(field, ms, fn) {
     clearTimeout(this[field]);
@@ -1338,7 +1344,9 @@ class WorkspaceService {
   }
   writeBaselineDisk(snapshot) {
     const p = this.localIndexPath(snapshot.observer);
-    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, { queueKey: `baseline:${p}` });
+    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
+      queueKey: `baseline:${p}`, allowHiddenRoots: this.localHiddenRoots(),
+    });
   }
   queueBaselineWrite(snapshot) {
     const prev = this.baselineFlush;
@@ -1576,7 +1584,9 @@ class WorkspaceService {
       }
       const text = `${JSON.stringify({ schema: 1, identity: this.sourceCacheIdentity(layout), context, entries })}\n`;
       if (Buffer.byteLength(text, "utf8") > 16777216) { this.warn("workspace.source-cache-too-large", { notes: entries.length }); return; }
-      await unifiedStore().atomicWriteFile(this.adapter, p, text, { queueKey: `source-cache:${p}` });
+      await unifiedStore().atomicWriteFile(this.adapter, p, text, {
+        queueKey: `source-cache:${p}`, allowHiddenRoots: this.localHiddenRoots(),
+      });
     }).catch(e => { this.sourceCacheDirty = true; this.warn("workspace.source-cache-failed", { error: errName(e) }); });
     const settle = () => { if (this.sourceCacheWrite === run) this.sourceCacheWrite = null; };
     this.sourceCacheWrite = run;
@@ -2471,7 +2481,11 @@ class WorkspaceService {
   async markRolled(actor, now) {
     await this.rolledAt(actor);
     this.rollTimes[actor] = now;
-    try { await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`); } catch {}
+    try {
+      await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
+        allowHiddenRoots: this.localHiddenRoots(),
+      });
+    } catch {}
   }
   async linkedBlocks(path) {
     const cache = this.app.metadataCache, resolved = cache?.resolvedLinks, adapter = this.adapter;

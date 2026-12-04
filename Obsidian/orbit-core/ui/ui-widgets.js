@@ -27,7 +27,7 @@ function iconInto(box, icon) {
   return box;
 }
 function drawSvg(parent, w, h, shapes, cls) {
-  const doc = docOf(parent), svg = svgEl(doc, "svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, "aria-hidden": "true" }, cls);
+  const doc = docOf(parent), svg = svgEl(doc, "svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, "aria-hidden": "true", ...(cls ? { class: cls } : {}) });
   svg.style.width = `${w}px`;
   svg.style.height = `${h}px`;
   for (const [tag, attrs] of shapes) svg.appendChild(svgEl(doc, tag, attrs));
@@ -848,4 +848,41 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   return handle;
 }
 
-module.exports = { formatNumber, formatPercent, widgetGrid, widget, stat, delta, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable };
+function barList(parent, { items = [], max, format, limit } = {}) {
+  ensureKitStyles(parent, "charts");
+  const root = el(parent, "div", "orbit-ui-barlist");
+  let list = [], open = false;
+  function render() {
+    root.replaceChildren();
+    const values = list.map(item => Math.max(0, Number(item.value) || 0));
+    const largest = Math.max(0, ...values), top = isNum(max) && Number(max) > 0 ? Number(max) : largest;
+    const formatOf = format || (v => formatNumber(v, { compact: largest >= 10000 ? "always" : false }));
+    const shown = limit > 0 && !open ? list.slice(0, limit) : list, acting = list.some(item => item.onClick);
+    root.setAttribute("role", acting ? "group" : "list");
+    shown.forEach((item, index) => {
+      const val = values[index], text = formatOf(item.value, item);
+      const line = el(root, item.onClick ? "button" : "div", "orbit-ui-barlist-row");
+      if (item.onClick) { line.type = "button"; line.addEventListener("click", e => item.onClick(e, item)); }
+      else line.setAttribute("role", "listitem");
+      if (item.id !== undefined) line.dataset.id = String(item.id);
+      if (item.color) line.style.setProperty("--orbit-ui-bar", item.color);
+      line.setAttribute("aria-label", [item.label, text, item.hint].filter(Boolean).join(" · "));
+      const track = el(line, "span", "orbit-ui-barlist-track");
+      el(track, "span", "orbit-ui-barlist-bar").style.width = top > 0 && val > 0 ? `max(3px, ${(val / top) * 100}%)` : "0px";
+      if (item.icon) iconInto(el(track, "span", "orbit-ui-barlist-icon"), item.icon);
+      el(track, "span", "orbit-ui-barlist-label", item.label ?? "");
+      el(line, "span", "orbit-ui-barlist-hint", item.hint ?? "");
+      el(line, "span", "orbit-ui-barlist-value", text);
+    });
+    if (limit > 0 && list.length > limit) {
+      const more = el(root, "button", "orbit-ui-barlist-more", open ? t("Show less") : `${t("Show more")} +${list.length - limit}`);
+      more.type = "button";
+      more.addEventListener("click", () => { open = !open; render(); root.querySelector(".orbit-ui-barlist-more")?.focus(); });
+    }
+  }
+  const set = next => { list = Array.isArray(next) ? next : []; render(); };
+  set(items);
+  return { el: root, set };
+}
+
+module.exports = { formatNumber, formatPercent, widgetGrid, widget, stat, delta, barList, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable };

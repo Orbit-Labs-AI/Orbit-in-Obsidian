@@ -394,4 +394,40 @@ describe("orbit-core storage/view-snapshot", () => {
     assert.throws(() => fileSnapshot(host.app, { ...notifyStats, device: "../other" }), TypeError);
     assert.throws(() => fileSnapshot(host.app, { plugin: "orbit-notify", name: "stats", device: "0123abcd" }), TypeError);
   });
+
+  it("fileSnapshot and atomicWriteFile write into .obsidian on a real disk vault while rejecting escapes", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { createRequire } = await import("node:module");
+    const req = createRequire(import.meta.url);
+    const { atomicWriteFile } = req("../storage/unified-store.js");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-snap-disk-"));
+    try {
+      const adapter = {
+        getBasePath: () => root,
+        exists: async p => fs.existsSync(path.join(root, p)),
+        read: async p => fs.promises.readFile(path.join(root, p), "utf8"),
+        write: async (p, text) => {
+          const target = path.join(root, p);
+          await fs.promises.mkdir(path.dirname(target), { recursive: true });
+          await fs.promises.writeFile(target, text, "utf8");
+        },
+        remove: async p => fs.promises.rm(path.join(root, p), { force: true }),
+      };
+      const host = createHost();
+      host.app.vault = { configDir: ".obsidian", adapter };
+      const snapshot = fileSnapshot(host.app, notifyStats);
+      snapshot.write({ tiles: [7] });
+      await snapshot.flush();
+      assert.equal(diagnosticsOf(host.app, "snapshot.write-failed").length, 0);
+      assert.deepEqual((await snapshot.read()).model, { tiles: [7] });
+      await atomicWriteFile(adapter, ".obsidian/plugins/orbit-identity/index/maint.json", "{\"schema\":1}\n", { allowHiddenRoots: [".obsidian"] });
+      assert.equal(fs.readFileSync(path.join(root, ".obsidian/plugins/orbit-identity/index/maint.json"), "utf8"), "{\"schema\":1}\n");
+      await assert.rejects(() => atomicWriteFile(adapter, ".obsidian/../escape.json", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
+      await assert.rejects(() => atomicWriteFile(adapter, ".git/config", "x", { allowHiddenRoots: [".obsidian"] }), /outside the vault|protected/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

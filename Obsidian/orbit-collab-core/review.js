@@ -27,7 +27,6 @@ const propsRefusal = (path, refused) => new Error(
     path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
   }),
 );
-const legacyAgentWrite = (p, fm) => legacyReview(fm) && /^Agent\//i.test(String(p || ""));
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 
@@ -229,11 +228,11 @@ class ReviewService {
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
-    const writeLegacy = legacyAgentWrite(file.path, parsed.frontmatter);
+    const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
     const decisionId = await this.verdict(info, to, actor, { propose: Boolean(request) });
     const buildChange = fm => {
-      const cur = this.describe(file, fm), leg = legacyAgentWrite(file.path, fm);
+      const cur = this.describe(file, fm), leg = legacyReview(fm);
       if (cur && !MOVES[cur.state].includes(to) && cur.state !== to) throw new Error(t("This review changed. Review the page again before choosing."));
       return { banner: bannerLine(to, reviewersOf(fm), actor, decisionId, { legacy: leg }), patch: leg ? legacyPatch(to, (cur || info).round, decisionId) : null };
     };
@@ -287,9 +286,9 @@ class ReviewService {
       if (propose && !info.canRequest) throw new Error(t("Only the page's reviewers can approve, request changes or reopen it."));
       this.refusedProperties(file, raw);
       const decision = await this.decisionFor(info, { propose });
-      const callout = this.callouts.get(file.path), writeLegacy = legacyAgentWrite(file.path, parsed.frontmatter);
+      const callout = this.callouts.get(file.path), writeLegacy = legacyReview(parsed.frontmatter);
       if (!existingInfo || decision.id !== info.decisionId || (!writeLegacy && callout?.decisionId !== decision.id)) {
-        const nextText = await this.rewrite(file, fm => (legacyAgentWrite(file.path, fm)
+        const nextText = await this.rewrite(file, fm => (legacyReview(fm)
           ? { patch: { orbit_review_decision: decision.id } }
           : { banner: bannerLine(info.state, reviewersOf(fm), "", decision.id) }), raw);
         if (!this.disposed) this.app.workspace.trigger("orbit-reviews:changed", file.path);

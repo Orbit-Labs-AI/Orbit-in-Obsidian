@@ -648,3 +648,22 @@ test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagn
   await plugin.logger.dispose();
   diagnostics.sinkOf(app).configure({});
 });
+
+test("delegated comment operations pass unknownFields without rejecting legacy expectedHeads and MemberCardModal exposes renderAliases", () => {
+  const { unknownFields } = require("../src/operations");
+  assert.deepEqual(
+    unknownFields("comment.add", {
+      operation: "comment.add",
+      topicKind: "document",
+      text: "hello",
+      anchor: { path: "note.md" },
+      expectedSourceHash: "abc",
+      expectedHeads: [],
+    }),
+    [],
+  );
+  const dialogs = loadLocal(path.join(__dirname, "../src/dialogs.js"), {
+    Modal: class {}, AbstractInputSuggest: class {}, EditorSuggest: class {}, TFolder: class {}, setIcon() {}, parseYaml: () => ({}),
+  });
+  assert.equal(typeof dialogs.MemberCardModal.prototype.renderAliases, "function");
+});

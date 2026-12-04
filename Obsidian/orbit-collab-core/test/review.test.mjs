@@ -36,7 +36,7 @@ function vaultFixture(files, { notes = 0 } = {}) {
       getFileCache: file => { counts.fileCache++; return cached.has(file.path) ? { frontmatter: cached.get(file.path) } : null; },
       on: (name, handler) => { handlers[name]?.push(handler); return { name, handler }; },
     },
-    workspace: { getLeavesOfType: () => [], trigger: name => { if (name === "orbit-reviews:changed") reviewsChanged.push(service.get("Agent/p.md")); } },
+    workspace: { getLeavesOfType: () => [], trigger: name => { if (name === "orbit-reviews:changed" && objects.has("Agent/p.md")) reviewsChanged.push(service.get("Agent/p.md")); } },
   };
   let actor = "alice";
   const plugin = {
@@ -120,4 +120,29 @@ test("review steps on one page run one after another, and a settled page leaves 
   assert.equal(f.service.queues.size, 0);
   await f.service.ensureDecision("Agent/p.md");
   assert.equal(f.service.queues.size, 0);
+});
+
+test("legacy review pages outside Agent/ update legacy front matter and banner through changes-requested, revised, and approved", async () => {
+  const notePath = "市场与增长/审阅测试/两轮审阅.md";
+  const initial = [
+    "---", "added: 2026-11-11", "updated: 2026-11-11", "Author: [alice]", "Agent:",
+    "  - e2e:synthetic", "origin: agent", "status: review", "orbit_reviewers: [bob]",
+    "---", "", "> [!danger] Agent 撰写 · 合成的审阅页面", "", "Body", "",
+  ].join("\n");
+  const f = vaultFixture({ [notePath]: initial });
+  f.as("bob");
+  const reqChanges = await f.service.transition(notePath, "changes-requested", { expected: "pending" });
+  assert.equal(reqChanges.state, "changes-requested");
+  assert.ok(reqChanges.decisionId);
+  assert.match(f.texts.get(notePath), /^orbit_review: changes-requested$/m);
+  f.as("alice");
+  const revised = await f.service.transition(notePath, "revised", { expected: "changes-requested" });
+  assert.equal(revised.state, "revised");
+  assert.equal(revised.round, 2);
+  f.as("bob");
+  const approved = await f.service.transition(notePath, "approved", { expected: "revised" });
+  assert.equal(approved.state, "approved");
+  assert.match(f.texts.get(notePath), /^orbit_review: approved$/m);
+  assert.doesNotMatch(f.texts.get(notePath), /^status: review$/m);
+  assert.ok(f.texts.get(notePath).includes("> [!danger] Agent 撰写 · bob 已审阅通过"));
 });

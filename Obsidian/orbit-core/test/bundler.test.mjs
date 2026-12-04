@@ -642,4 +642,27 @@ describe("orbit-core bundle module table", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("refuses dynamic require(...) expressions inside bundled modules while allowing static literals, properties, and declarations", async () => {
+    const root = await temporaryTree({
+      "src/dyn-var.js": "const lazy = p => () => require(p);\nmodule.exports = lazy(\"./ok\");\n",
+      "src/dyn-tpl.js": "const n = \"ok\";\nmodule.exports = require(`./${n}`);\n",
+      "src/ok.js": "module.exports = { value: 1 };\n",
+      "src/static.js": "const ok = require(\"./ok\");\nconst obj = { require: x => x };\nfunction require(x) { return x; }\nmodule.exports = { ok, prop: obj.require(2), fn: typeof require };\n",
+    });
+    try {
+      await assert.rejects(
+        bundleCommonJs({ entryFile: path.join(root, "src/dyn-var.js"), sourceRoot: root }),
+        /Dynamic require\(\.\.\.\) is not supported in bundled module src\/dyn-var\.js:1/,
+      );
+      await assert.rejects(
+        bundleCommonJs({ entryFile: path.join(root, "src/dyn-tpl.js"), sourceRoot: root }),
+        /Dynamic require\(\.\.\.\) is not supported in bundled module src\/dyn-tpl\.js:2/,
+      );
+      const out = await bundleCommonJs({ entryFile: path.join(root, "src/static.js"), sourceRoot: root });
+      assert.ok(out.modules.includes("src/ok.js"));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
