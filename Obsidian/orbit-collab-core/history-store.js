@@ -4,159 +4,197 @@ const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { assertPhysicalPath } = require("./markdown");
-const { place, recordAt, currentLayout, monthFolder } = require("./store-layout");
+const { place, recordAt, currentLayout, monthFolder, within } = require("./store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
+let _uStore = null;
+const mtimeOf = info => (_uStore ||= require("../orbit-core/storage/unified-store")).statMtimeMs(info);
+let _docAst = null;
+const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
+
 async function historyFiles(adapter) {
   const root = HISTORY_ROOT_OF();
   if (!await adapter.exists(root)) return null;
   const listing = await adapter.list(root), files = [...listing.files];
-  if (currentLayout() === 2) for (const folder of listing.folders) if (monthFolder(baseName(folder))) files.push(...(await adapter.list(folder)).files);
+  if (currentLayout() === 2) {
+    const months = listing.folders.filter(f => monthFolder(baseName(f)));
+    const lists = await Promise.all(months.map(f => adapter.list(f)));
+    for (const l of lists) files.push(...l.files);
+  }
   return files;
 }
-const DAY_MS = 86400000, MIB = 1048576;
+
+const DAY_MS = 864e5, MIB = 1048576;
 const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
-const BODY_CACHE_BYTES = 16 * MIB;
+const BODY_CACHE_BYTES = 16 * MIB, CACHE_SAVE_MS = 5000, LISTING_REUSE_MS = 600000;
 const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
 const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
 const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
 const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
 const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
+const MEMBER_META = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
-
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
-const textDigest = text => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? textDigest(text) : text;
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-const clone = value => JSON.parse(JSON.stringify(value));
-function ensure(condition, message) { if (!condition) throw new Error(message); }
-function pick(object, keys) { const result = {}; for (const key of keys) if (object[key] !== undefined) result[key] = object[key]; return result; }
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value) ?? "null";
-}
-function isoTime(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
+const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
+const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
+
+const recordedText = text => (typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? `sha256:${createHash("sha256").update(text).digest("hex")}` : text);
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const clone = v => JSON.parse(JSON.stringify(v));
+const ensure = (ok, msg) => { if (!ok) throw new Error(msg); };
+const pick = (obj, keys) => { const r = {}; for (const k of keys) if (obj[k] !== undefined) r[k] = obj[k]; return r; };
+const stable = v => (Array.isArray(v) ? `[${v.map(stable).join(",")}]` : plain(v) ? `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : (JSON.stringify(v) ?? "null"));
+const isoTime = v => { try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; } catch { return false; } };
+const sameKeys = (v, keys) => plain(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+const inOrder = list => list.every((it, i) => !i || cmpTime(list[i - 1].at, it.at) < 0 || (list[i - 1].at === it.at && cmp(list[i - 1].id, it.id) < 0));
+const tmpOf = p => `${p}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+
 function observedItem(item) {
   if (!plain(item)) return null;
-  const result = pick(item, ITEM_FIELDS);
-  if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
-  if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
-  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
-  if (typeof result.source?.text === "string") result.source.text = recordedText(result.source.text);
-  return result;
+  const r = pick(item, ITEM_FIELDS);
+  if (plain(item.values)) r.values = pick(item.values, VALUE_FIELDS);
+  if (plain(item.source)) r.source = pick(item.source, SOURCE_FIELDS);
+  if (item.source?.personal === true && typeof r.source.text === "string") r.source.text = r.source.text.replace(MEMBER_META, "").replace(MEMBER_LINE, "").replace(MEMBER_COMMENTS, "");
+  if (typeof r.source?.text === "string") r.source.text = recordedText(r.source.text);
+  return r;
 }
+
 function changedPair(before, after) {
   const left = { id: before?.id ?? after?.id }, right = { id: after?.id ?? before?.id };
-  for (const key of ITEM_FIELDS) {
-    if (key === "id" || stable(before?.[key]) === stable(after?.[key])) continue;
-    if (before?.[key] !== undefined) left[key] = before[key];
-    if (after?.[key] !== undefined) right[key] = after[key];
+  for (const k of ITEM_FIELDS) {
+    if (k === "id" || stable(before?.[k]) === stable(after?.[k])) continue;
+    if (before?.[k] !== undefined) left[k] = before[k];
+    if (after?.[k] !== undefined) right[k] = after[k];
   }
   for (const [part, keys] of [["values", VALUE_FIELDS], ["source", SOURCE_FIELDS]]) {
     const a = plain(before?.[part]) ? before[part] : {}, b = plain(after?.[part]) ? after[part] : {}, l = {}, r = {};
     let any = false;
-    for (const key of keys) {
-      if (stable(a[key]) === stable(b[key])) continue;
+    for (const k of keys) {
+      if (stable(a[k]) === stable(b[k])) continue;
       any = true;
-      if (a[key] !== undefined) l[key] = a[key];
-      if (b[key] !== undefined) r[key] = b[key];
+      if (a[k] !== undefined) l[k] = a[k];
+      if (b[k] !== undefined) r[k] = b[k];
     }
     if (any) { left[part] = l; right[part] = r; }
   }
   return [left, right];
 }
+
 function sameChange(record, id, pair) {
-  const find = list => Array.isArray(list) ? list.find(item => plain(item) && item.id === id) : undefined;
-  const before = find(record?.before), after = find(record?.after);
-  if (!before || !after) return false;
-  return stable(changedPair(observedItem(before), observedItem(after))) === stable(pair);
+  const find = l => (Array.isArray(l) ? l.find(i => plain(i) && i.id === id) : undefined);
+  const b = find(record?.before), a = find(record?.after);
+  return Boolean(b && a) && stable(changedPair(observedItem(b), observedItem(a))) === stable(pair);
 }
-const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
+
 function involved(before, after, observer) {
-  const sides = [before, after].filter(plain).map(item => ({ assignees: Array.isArray(item.assignees) ? item.assignees : [],
-    owner: typeof item.values?.owner === "string" ? item.values.owner : "", authors: Array.isArray(item.values?.authors) ? item.values.authors : [] }));
-  if (sides.some(side => side.assignees.includes(observer) || side.owner === observer)) return true;
-  if (sides.some(side => side.assignees.length || side.owner)) return false;
-  if (sides.some(side => side.authors.includes(observer))) return true;
-  return !sides.some(side => side.authors.length);
+  const sides = [before, after].filter(plain).map(i => ({
+    assignees: Array.isArray(i.assignees) ? i.assignees : [],
+    owner: typeof i.values?.owner === "string" ? i.values.owner : "",
+    authors: Array.isArray(i.values?.authors) ? i.values.authors : [],
+  }));
+  if (sides.some(s => s.assignees.includes(observer) || s.owner === observer)) return true;
+  if (sides.some(s => s.assignees.length || s.owner)) return false;
+  if (sides.some(s => s.authors.includes(observer))) return true;
+  return !sides.some(s => s.authors.length);
 }
+
 function entryOf(record) {
   const items = new Set();
-  for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const item of list) if (plain(item) && typeof item.id === "string") items.add(item.id);
+  for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const i of list) if (plain(i) && typeof i.id === "string") items.add(i.id);
   if (Array.isArray(record.ids)) for (const id of record.ids) if (typeof id === "string") items.add(id);
   return { id: record.id, at: record.at, action: record.action, items: [...items], taskId: typeof record.taskId === "string" ? record.taskId : "" };
 }
+
 function recordProblem(record, name) {
   if (!plain(record) || record.schema !== 1) return "not a schema 1 history record";
   if (typeof record.id !== "string" || !RECORD_ID.test(record.id) || (name !== undefined && record.id !== name)) return "its id does not match the file name";
   if (!validLogin(record.observedBy) || !isoTime(record.at) || typeof record.action !== "string" || !record.action || record.action.length > 200) return "invalid observer, time or action";
   return "";
 }
-const sameKeys = (value, keys) => plain(value) && Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
-const inOrder = list => list.every((item, index) => !index || compare(list[index - 1].at, item.at) < 0 || (list[index - 1].at === item.at && compare(list[index - 1].id, item.id) < 0));
+
 function parsePackIndex(raw, file) {
-  const match = PACK_INDEX.exec(file.slice(PACK_ROOT_OF().length + 1)), index = JSON.parse(raw);
-  ensure(match && sameKeys(index, ["schema", "id", "observer", "at", "entries", "count", "bytes"]) && index.schema === 1 && index.id === match[1]
-    && validLogin(index.observer) && isoTime(index.at), "invalid pack index header");
-  ensure(Array.isArray(index.entries) && index.entries.length === index.count && index.count >= 1 && index.count <= PACK_LIMITS.maxRecords
-    && Number.isInteger(index.bytes) && index.bytes > 0 && index.bytes <= PACK_LIMITS.maxBytes, "invalid pack count or size");
-  for (const entry of index.entries) ensure(sameKeys(entry, ["id", "at", "action", "items", "taskId"]) && RECORD_ID.test(entry.id) && isoTime(entry.at)
-    && typeof entry.action === "string" && entry.action && Array.isArray(entry.items) && entry.items.every(item => typeof item === "string")
-    && new Set(entry.items).size === entry.items.length && typeof entry.taskId === "string", "invalid pack index entry");
-  ensure(inOrder(index.entries), "pack index entries are not sorted by time and ID");
-  return { ...index, file, body: `${PACK_ROOT_OF()}/${index.id}.json` };
+  const m = PACK_INDEX.exec(baseName(file)), idx = JSON.parse(raw);
+  ensure(m && sameKeys(idx, ["schema", "id", "observer", "at", "entries", "count", "bytes"]) && idx.schema === 1 && idx.id === m[1]
+    && validLogin(idx.observer) && isoTime(idx.at), "invalid pack index header");
+  ensure(Array.isArray(idx.entries) && idx.entries.length === idx.count && idx.count >= 1 && idx.count <= PACK_LIMITS.maxRecords
+    && Number.isInteger(idx.bytes) && idx.bytes > 0 && idx.bytes <= PACK_LIMITS.maxBytes, "invalid pack count or size");
+  for (const e of idx.entries) ensure(sameKeys(e, ["id", "at", "action", "items", "taskId"]) && RECORD_ID.test(e.id) && isoTime(e.at)
+    && typeof e.action === "string" && e.action && Array.isArray(e.items) && e.items.every(i => typeof i === "string")
+    && new Set(e.items).size === e.items.length && typeof e.taskId === "string", "invalid pack index entry");
+  ensure(inOrder(idx.entries), "pack index entries are not sorted by time and ID");
+  return { ...idx, file, body: `${PACK_ROOT_OF()}/${idx.id}.json` };
 }
+
 function parsePackBody(raw, pack) {
-  ensure(Buffer.byteLength(raw) === pack.bytes && raw.indexOf("\n") === raw.length - 1, "pack body size or layout differs from its index");
-  const body = JSON.parse(raw);
+  const norm = String(raw ?? "").replace(/\r\n/g, "\n");
+  ensure(Buffer.byteLength(norm) === pack.bytes && norm.indexOf("\n") === norm.length - 1, "pack body size or layout differs from its index");
+  const body = JSON.parse(norm);
   ensure(sameKeys(body, ["schema", "id", "observer", "at", "records"]) && body.schema === 1 && body.id === pack.id && body.observer === pack.observer
     && body.at === pack.at && Array.isArray(body.records) && body.records.length === pack.count, "pack body header differs from its index");
-  body.records.forEach((record, index) => ensure(!recordProblem(record) && record.observedBy === pack.observer && stable(entryOf(record)) === stable(pack.entries[index]),
+  body.records.forEach((rec, i) => ensure(!recordProblem(rec) && rec.observedBy === pack.observer && stable(entryOf(rec)) === stable(pack.entries[i]),
     "a packed record differs from its index entry"));
   return body.records;
 }
+
 function packChunks(records, observer, limits, skipped) {
   const overhead = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: newId(), observer, at: new Date(0).toISOString(), records: [] })}\n`);
   const chunks = []; let chunk = [], size = overhead;
-  for (const record of records) {
-    const bytes = Buffer.byteLength(JSON.stringify(record));
-    if (overhead + bytes > limits.maxBytes) { skipped.push(record.id); continue; }
+  for (const r of records) {
+    const bytes = Buffer.byteLength(JSON.stringify(r));
+    if (overhead + bytes > limits.maxBytes) { skipped.push(r.id); continue; }
     if (chunk.length && (chunk.length >= limits.maxRecords || size + 1 + bytes > limits.maxBytes)) { chunks.push(chunk); chunk = []; size = overhead; }
-    size += (chunk.length ? 1 : 0) + bytes; chunk.push(record);
+    size += (chunk.length ? 1 : 0) + bytes; chunk.push(r);
   }
   if (chunk.length) chunks.push(chunk);
   return chunks;
 }
 
-const cachedEntry = value => Array.isArray(value) && value.length === 6 && RECORD_ID.test(value[0]) && isoTime(value[1]) && typeof value[2] === "string" && value[2]
-  && Array.isArray(value[3]) && value[3].every(item => typeof item === "string") && typeof value[4] === "string" && validLogin(value[5]);
-const CACHE_SAVE_MS = 5000;
-const LISTING_REUSE_MS = 600000;
-const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
+const cachedEntry = v => Array.isArray(v) && v.length === 6 && RECORD_ID.test(v[0]) && isoTime(v[1]) && typeof v[2] === "string" && v[2]
+  && Array.isArray(v[3]) && v[3].every(i => typeof i === "string") && typeof v[4] === "string" && validLogin(v[5]);
 
 class HistoryStore {
   constructor(adapter, { cache = "", logger = null } = {}) {
-    this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
-    this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
-    this.listedAt = 0; this.stale = true; this.revision = 0; this.watchers = new Set();
+    Object.assign(this, {
+      adapter, loose: new Map(), packs: new Map(), bodies: new Map(), problems: new Map(),
+      lock: Promise.resolve(), cacheLock: Promise.resolve(), cachePath: typeof cache === "string" ? cache : "",
+      cached: null, cacheTimer: null, logger, listedAt: 0, stale: true, revision: 0,
+      watchers: new Set(), justAdded: new Map(), itemIndex: null, indexDirty: true,
+    });
   }
   subscribe(watcher) { this.watchers.add(watcher); return () => { this.watchers.delete(watcher); }; }
   changed() {
     this.revision++;
-    for (const watcher of [...this.watchers]) { try { watcher(); } catch (error) { this.logger?.warn?.("history.watcher-failed", { error: error?.message }); } }
+    this.indexDirty = true;
+    for (const w of [...this.watchers]) try { w(); } catch (e) { this.logger?.warn?.("history.watcher-failed", { error: e?.message }); }
   }
-  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) { this.stale = true; this.changed(); } }
-  added(file, record) {
-    if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
+  invalidate(filePath) {
+    if (!filePath) { this.stale = true; this.changed(); return; }
+    const raw = String(filePath), clean = raw.replace(/\.tmp$/, ""), recent = this.justAdded.get(clean);
+    if (recent) {
+      if (raw.endsWith(".tmp") && recent.tmp) { recent.tmp = false; if (!recent.own) this.justAdded.delete(clean); return; }
+      if (!raw.endsWith(".tmp") && recent.own) { recent.own = false; if (!recent.tmp) this.justAdded.delete(clean); return; }
+    }
+    this.justAdded.delete(clean);
+    this.loose.delete(clean);
+    this.stale = true;
     this.changed();
+  }
+  added(file, record) {
+    this.justAdded.set(file, { tmp: true, own: true });
+    if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -5))) {
+      this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file });
+      this.saveCacheSoon();
+    }
+    this.changed();
+  }
+  async atomicWrite(target, body) {
+    if (typeof this.adapter.rename !== "function") { await this.adapter.write(target, body); return; }
+    const tmp = tmpOf(target);
+    try { await this.adapter.write(tmp, body); await this.adapter.rename(tmp, target); }
+    catch (err) { await this.adapter.remove?.(tmp).catch?.(() => {}); throw err; }
   }
   async loadCache() {
     if (this.cached) return this.cached;
@@ -164,8 +202,8 @@ class HistoryStore {
     if (!this.cachePath) return this.cached;
     try {
       if (!await this.adapter.exists(this.cachePath)) return this.cached;
-      const value = JSON.parse(await this.adapter.read(this.cachePath));
-      if (value?.schema === 1 && plain(value.entries)) for (const [file, entry] of Object.entries(value.entries)) if (cachedEntry(entry)) this.cached.set(file, entry);
+      const val = JSON.parse(await this.adapter.read(this.cachePath));
+      if (val?.schema === 1 && plain(val.entries)) for (const [f, e] of Object.entries(val.entries)) if (cachedEntry(e)) this.cached.set(f, e);
     } catch {}
     return this.cached;
   }
@@ -174,79 +212,108 @@ class HistoryStore {
     this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.saveCache(); }, CACHE_SAVE_MS);
     this.cacheTimer?.unref?.();
   }
-  async saveCache() {
-    if (!this.cachePath) return;
-    const entries = {};
-    for (const [file, entry] of this.loose) if (entry) entries[file] = [entry.id, entry.at, entry.action, entry.items, entry.taskId, entry.observedBy];
-    try {
-      const folder = this.cachePath.slice(0, this.cachePath.lastIndexOf("/"));
-      if (folder && typeof this.adapter.mkdir === "function" && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
-      await this.adapter.write(this.cachePath, `${JSON.stringify({ schema: 1, entries })}\n`);
-    } catch (error) { this.logger?.warn?.("history.cache-write-failed", { error: error?.message }); }
+  saveCache() {
+    if (!this.cachePath) return Promise.resolve();
+    const run = this.cacheLock.then(async () => {
+      const entries = {};
+      for (const [f, e] of this.loose) if (e) entries[f] = [e.id, e.at, e.action, e.items, e.taskId, e.observedBy];
+      try {
+        const folder = this.cachePath.slice(0, this.cachePath.lastIndexOf("/"));
+        if (folder && typeof this.adapter.mkdir === "function" && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+        await this.atomicWrite(this.cachePath, `${JSON.stringify({ schema: 1, entries })}\n`);
+      } catch (e) { this.logger?.warn?.("history.cache-write-failed", { error: e?.message }); }
+    });
+    this.cacheLock = run.catch(() => {});
+    return run;
   }
-  dispose() { if (this.cacheTimer) { clearTimeout(this.cacheTimer); this.cacheTimer = null; return this.saveCache(); } return Promise.resolve(); }
-  locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
-  read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
-  async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
+  dispose() { if (this.cacheTimer) { clearTimeout(this.cacheTimer); this.cacheTimer = null; return this.saveCache(); } return this.cacheLock; }
+  locked(op) { const run = this.lock.then(op); this.lock = run.catch(() => {}); return run; }
+  read(p) { assertPhysicalPath(this.adapter.getBasePath?.(), p); return this.adapter.read(p); }
+  async readLoose(file) { const r = await this.readLooseSized(file); return r ? r.record : r; }
   async readLooseSized(file) {
     let raw;
-    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw error; }
+    try { raw = await this.read(file); } catch (e) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw e; }
     let record = null; try { record = JSON.parse(raw); } catch {}
-    const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
-    if (problem) { this.problems.set(file, problem); return null; }
+    const prob = recordProblem(record, baseName(file).slice(0, -5));
+    if (prob) { this.problems.set(file, prob); return null; }
     return { record, bytes: Buffer.byteLength(raw) };
+  }
+  ensureItemIndex() {
+    if (!this.indexDirty && this.itemIndex) return this.itemIndex;
+    const idx = new Map();
+    const put = (key, rec) => { if (!key) return; let list = idx.get(key); if (!list) idx.set(key, (list = [])); list.push(rec); };
+    for (const e of this.loose.values()) {
+      if (!e) continue;
+      const item = { entry: e, location: { file: e.file } };
+      if (e.taskId) put(e.taskId, item);
+      for (const id of e.items) if (id !== e.taskId) put(id, item);
+    }
+    for (const pack of this.packs.values()) {
+      if (!pack) continue;
+      pack.entries.forEach((e, index) => {
+        const item = { entry: e, location: { pack, index } };
+        if (e.taskId) put(e.taskId, item);
+        for (const id of e.items) if (id !== e.taskId) put(id, item);
+      });
+    }
+    this.itemIndex = idx;
+    this.indexDirty = false;
+    return idx;
   }
   async refresh({ reuse = false } = {}) {
     const adapter = this.adapter;
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
     this.stale = false;
     let listed;
-    try { listed = await historyFiles(adapter); } catch (error) { this.stale = true; throw error; }
+    try { listed = await historyFiles(adapter); } catch (e) { this.stale = true; throw e; }
     this.listedAt = Date.now();
-    const files = (listed || []).filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
+    const hRoot = HISTORY_ROOT_OF(), pRoot = PACK_ROOT_OF();
+    const files = (listed || []).filter(p => within(p, hRoot) && LOOSE.test(baseName(p)));
     const present = new Set(files), cache = await this.loadCache();
-    let fresh = files.filter(file => !this.loose.has(file));
-    for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
+    let fresh = files.filter(f => !this.loose.has(f)), changed = false;
+    for (const f of this.loose.keys()) if (!present.has(f)) { this.loose.delete(f); changed = true; }
     let reused = 0;
-    fresh = fresh.filter(file => {
-      const entry = cache.get(file);
-      if (!entry) return true;
-      this.loose.set(file, { id: entry[0], at: entry[1], action: entry[2], items: entry[3], taskId: entry[4], observedBy: entry[5], file }); reused++;
+    fresh = fresh.filter(f => {
+      const e = cache.get(f);
+      if (!e) return true;
+      this.loose.set(f, { id: e[0], at: e[1], action: e[2], items: e[3], taskId: e[4], observedBy: e[5], file: f });
+      reused++; changed = true;
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let start = 0; start < fresh.length; start += 16) await Promise.all(fresh.slice(start, start + 16).map(async file => {
-      const record = await this.readLoose(file);
-      if (record !== undefined) this.loose.set(file, record && { ...entryOf(record), observedBy: record.observedBy, file });
+    for (let s = 0; s < fresh.length; s += 16) await Promise.all(fresh.slice(s, s + 16).map(async f => {
+      const r = await this.readLoose(f);
+      if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
     }));
     span?.end({ read: fresh.length, reused, files: files.length });
-    if (fresh.length || cache.size !== this.loose.size) { this.cached = new Map([...this.loose].filter(([, entry]) => entry).map(([file, entry]) => [file, [entry.id, entry.at, entry.action, entry.items, entry.taskId, entry.observedBy]])); this.saveCacheSoon(); }
-    const indexes = await adapter.exists(PACK_ROOT_OF()) ? (await adapter.list(PACK_ROOT_OF())).files.filter(path => path.startsWith(`${PACK_ROOT_OF()}/`) && PACK_INDEX.test(path.slice(PACK_ROOT_OF().length + 1))) : [];
-    const known = new Set(indexes);
-    for (const file of this.packs.keys()) if (!known.has(file)) this.packs.delete(file);
-    for (const file of indexes) if (!this.packs.has(file)) {
-      let pack = null;
-      try { pack = parsePackIndex(await this.read(file), file); } catch (error) { if (!await adapter.exists(file)) continue; this.problems.set(file, error.message); }
-      this.packs.set(file, pack);
+    if (fresh.length || cache.size !== this.loose.size) {
+      this.cached = new Map([...this.loose].filter(([, e]) => e).map(([f, e]) => [f, [e.id, e.at, e.action, e.items, e.taskId, e.observedBy]]));
+      this.saveCacheSoon();
     }
+    const indexes = await adapter.exists(pRoot) ? (await adapter.list(pRoot)).files.filter(p => within(p, pRoot) && PACK_INDEX.test(baseName(p))) : [];
+    const known = new Set(indexes);
+    for (const f of this.packs.keys()) if (!known.has(f)) { this.packs.delete(f); changed = true; }
+    for (const f of indexes) if (!this.packs.has(f)) {
+      let pack = null;
+      try { pack = parsePackIndex(await this.read(f), f); } catch (e) { if (!await adapter.exists(f)) continue; this.problems.set(f, e.message); }
+      this.packs.set(f, pack); changed = true;
+    }
+    if (changed) this.indexDirty = true;
   }
   async packRecords(pack) {
     const cached = this.bodies.get(pack.body);
     if (cached) { this.bodies.delete(pack.body); this.bodies.set(pack.body, cached); return cached.records; }
     let raw;
     try { raw = await this.read(pack.body); }
-    catch (error) { if (await this.adapter.exists(pack.body)) throw error; this.problems.set(pack.body, "the pack body is missing"); return null; }
+    catch (e) { if (await this.adapter.exists(pack.body)) throw e; this.problems.set(pack.body, "the pack body is missing"); return null; }
     let records = null;
-    try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (error) { this.problems.set(pack.body, error.message); }
+    try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (e) { this.problems.set(pack.body, e.message); }
     this.bodies.set(pack.body, { records, bytes: records ? pack.bytes : 0 });
-    let total = 0; for (const entry of this.bodies.values()) total += entry.bytes;
-    for (const [path, entry] of this.bodies) { if (total <= BODY_CACHE_BYTES || path === pack.body) break; this.bodies.delete(path); total -= entry.bytes; }
+    let total = 0; for (const e of this.bodies.values()) total += e.bytes;
+    for (const [p, e] of this.bodies) { if (total <= BODY_CACHE_BYTES || p === pack.body) break; this.bodies.delete(p); total -= e.bytes; }
     return records;
   }
-  async copy(location) {
-    if (location.file) return await this.readLoose(location.file) || null;
-    return (await this.packRecords(location.pack))?.[location.index] || null;
-  }
+  async copy(loc) { return loc.file ? (await this.readLoose(loc.file) || null) : ((await this.packRecords(loc.pack))?.[loc.index] || null); }
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
@@ -257,45 +324,49 @@ class HistoryStore {
     });
   }
   async matching(id, limit) {
-    const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
-    const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
-    for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
-    for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
-    const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
+    const groups = new Map();
+    const add = (entry, loc) => { const g = groups.get(entry.id); if (g) g.locations.push(loc); else groups.set(entry.id, { entry, locations: [loc] }); };
+    if (id) {
+      for (const { entry, location } of this.ensureItemIndex().get(id) || []) add(entry, location);
+    } else {
+      for (const e of this.loose.values()) if (e) add(e, { file: e.file });
+      for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => add(e, { pack: p, index }));
+    }
+    const ordered = [...groups.values()].sort((a, b) => cmpTime(b.entry.at, a.entry.at) || cmp(a.entry.id, b.entry.id)), out = [];
     for (const { entry, locations } of ordered) {
-      if (result.length >= limit) break;
+      if (out.length >= limit) break;
       const copies = [];
-      for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
+      for (const loc of locations) { const c = await this.copy(loc); if (c) copies.push(c); }
       if (!copies.length) continue;
       let copy = copies[0];
       if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
         const { compactedFrom } = require("./history-compact");
-        copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
-        if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+        copy = copies.reduce((s, n) => (JSON.stringify(n).length < JSON.stringify(s).length ? n : s));
+        if (!copies.every(o => compactedFrom(copy, o))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
       }
-      result.push(clone(copy));
+      out.push(clone(copy));
     }
-    return result;
+    return out;
   }
   latest(ids, observer) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
       const wanted = new Set(ids), best = new Map();
-      const consider = (entry, observedBy, location) => {
-        if (observedBy !== observer || !OBSERVATION_ACTIONS.has(entry.action)) return;
-        for (const id of entry.items) {
+      const consider = (e, by, loc) => {
+        if (by !== observer || !OBSERVATION_ACTIONS.has(e.action)) return;
+        for (const id of e.items) {
           if (!wanted.has(id)) continue;
-          const current = best.get(id);
-          if (!current || compare(current.entry.at, entry.at) < 0 || (current.entry.at === entry.at && compare(current.entry.id, entry.id) < 0)) best.set(id, { entry, location });
+          const cur = best.get(id);
+          if (!cur || cmpTime(cur.entry.at, e.at) < 0 || (cur.entry.at === e.at && cmp(cur.entry.id, e.id) < 0)) best.set(id, { entry: e, location: loc });
         }
       };
-      for (const entry of this.loose.values()) if (entry) consider(entry, entry.observedBy, { file: entry.file });
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => consider(entry, pack.observer, { pack, index }));
+      for (const e of this.loose.values()) if (e) consider(e, e.observedBy, { file: e.file });
+      for (const p of this.packs.values()) if (p) p.entries.forEach((e, index) => consider(e, p.observer, { pack: p, index }));
       const result = new Map(), read = new Map();
       for (const [id, { entry, location }] of best) {
         if (!read.has(entry.id)) read.set(entry.id, await this.copy(location));
-        const record = read.get(entry.id);
-        if (record) result.set(id, record);
+        const rec = read.get(entry.id);
+        if (rec) result.set(id, rec);
       }
       return result;
     });
@@ -303,58 +374,62 @@ class HistoryStore {
   removedItems() {
     return this.locked(async () => {
       await this.refresh();
-      const result = { archived: new Set(), deleted: new Set() };
-      const take = entry => { const kind = REMOVAL_ACTIONS[entry.action]; if (!kind) return; for (const id of entry.items) { result.archived.add(id); if (kind === "deleted") result.deleted.add(id); } };
-      for (const entry of this.loose.values()) if (entry) take(entry);
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
-      return result;
+      const out = { archived: new Set(), deleted: new Set() };
+      const take = e => { const k = REMOVAL_ACTIONS[e.action]; if (!k) return; for (const id of e.items) { out.archived.add(id); if (k === "deleted") out.deleted.add(id); } };
+      for (const e of this.loose.values()) if (e) take(e);
+      for (const p of this.packs.values()) if (p) p.entries.forEach(take);
+      return out;
     });
   }
   touched(ids) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
       const wanted = new Set(ids), newest = new Map();
-      const take = entry => { for (const id of entry.taskId ? [entry.taskId, ...entry.items] : entry.items) if (wanted.has(id) && !(compare(newest.get(id) || "", entry.at) >= 0)) newest.set(id, entry.at); };
-      for (const entry of this.loose.values()) if (entry) take(entry);
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
+      const take = e => { for (const id of e.taskId ? [e.taskId, ...e.items] : e.items) if (wanted.has(id) && !(cmpTime(newest.get(id) || "", e.at) >= 0)) newest.set(id, e.at); };
+      for (const e of this.loose.values()) if (e) take(e);
+      for (const p of this.packs.values()) if (p) p.entries.forEach(take);
       return newest;
     });
   }
   async removeLoose(file, copy) {
-    const current = await this.readLoose(file);
-    if (current === undefined) { this.loose.delete(file); return false; }
-    if (!current || (stable(current) !== stable(copy) && !require("./history-compact").compactedFrom(copy, current))) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    const cur = await this.readLoose(file);
+    if (cur === undefined) { this.loose.delete(file); this.indexDirty = true; return false; }
+    if (!cur || (stable(cur) !== stable(copy) && !require("./history-compact").compactedFrom(copy, cur))) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
-    await this.adapter.remove(file); this.loose.delete(file); return true;
+    await this.adapter.remove(file);
+    this.loose.delete(file);
+    this.indexDirty = true;
+    return true;
   }
   async writePack(observer, records, at) {
     const id = newId(), body = `${JSON.stringify({ schema: 1, id, observer, at, records })}\n`;
     const index = `${JSON.stringify({ schema: 1, id, observer, at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`;
     const bodyPath = `${PACK_ROOT_OF()}/${id}.json`, indexPath = `${PACK_ROOT_OF()}/${id}.index.json`;
-    for (const path of [bodyPath, indexPath]) {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      if (await this.adapter.exists(path)) throw new Error("History pack UUID collision; nothing was overwritten.");
+    for (const p of [bodyPath, indexPath]) {
+      assertPhysicalPath(this.adapter.getBasePath?.(), p);
+      if (await this.adapter.exists(p)) throw new Error("History pack UUID collision; nothing was overwritten.");
     }
-    await this.adapter.write(bodyPath, body);
-    await this.adapter.write(indexPath, index);
+    await this.atomicWrite(bodyPath, body);
+    await this.atomicWrite(indexPath, index);
     const pack = parsePackIndex(await this.read(indexPath), indexPath), stored = parsePackBody(await this.read(bodyPath), pack);
-    stored.forEach((record, position) => ensure(stable(record) === stable(records[position]), "A record changed while it was packed; the loose files are kept."));
+    stored.forEach((rec, i) => ensure(stable(rec) === stable(records[i]), "A record changed while it was packed; the loose files are kept."));
     this.packs.set(indexPath, pack);
-    return { pack, records: stored };
+    this.indexDirty = true;
+    return { pack, records: stored, indexBytes: Buffer.byteLength(index) };
   }
   async removeTemporary(now, check) {
     if (typeof this.adapter.stat !== "function") return 0;
-    const listed = await historyFiles(this.adapter);
+    const listed = await historyFiles(this.adapter), root = HISTORY_ROOT_OF();
     if (!listed) return 0;
     let removed = 0;
-    for (const file of listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && TEMPORARY.test(baseName(path)))) {
-      const stat = await this.adapter.stat(file);
-      if (!stat || !(now - stat.mtime > DAY_MS)) continue;
+    for (const file of listed.filter(p => within(p, root) && TEMPORARY.test(baseName(p)))) {
+      const m = mtimeOf(await this.adapter.stat(file));
+      if (!Number.isFinite(m) || !(now - m > DAY_MS)) continue;
       await check(); assertPhysicalPath(this.adapter.getBasePath?.(), file); await this.adapter.remove(file); removed++;
     }
     return removed;
   }
-  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = paths => gitIgnores(this.adapter.getBasePath?.(), paths) } = {}) {
+  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = list => gitIgnores(this.adapter.getBasePath?.(), list) } = {}) {
     return this.locked(async () => {
       let guarded = false;
       const guard = async pack => {
@@ -366,29 +441,34 @@ class HistoryStore {
       const summary = { candidates: 0, packs: [], packed: 0, removed: 0, skipped: [], temporary: await this.removeTemporary(now, check) };
       await this.refresh();
       const cutoff = now - limits.minAge;
-      const own = [...this.loose.values()].filter(entry => entry && entry.observedBy === observer && Date.parse(entry.at) < cutoff);
+      const own = [...this.loose.values()].filter(e => e && e.observedBy === observer && Date.parse(e.at) < cutoff);
       summary.candidates = own.length;
       if (own.length < limits.minFiles) return summary;
-      const known = new Map();
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (!known.has(entry.id)) known.set(entry.id, { pack, index }); });
+      const fileById = new Map(own.map(e => [e.id, e.file])), known = new Map();
+      for (const p of this.packs.values()) if (p) p.entries.forEach((e, i) => { if (!known.has(e.id)) known.set(e.id, { pack: p, index: i }); });
       await prepare(); await check();
       const records = [];
-      for (const entry of own) {
-        const packed = known.has(entry.id) ? await this.copy(known.get(entry.id)) : null;
-        if (packed) { await check(); await guard(known.get(entry.id).pack); if (await this.removeLoose(entry.file, packed)) summary.removed++; continue; }
-        const record = await this.readLoose(entry.file); if (record) records.push(record);
+      for (const e of own) {
+        const packed = known.has(e.id) ? await this.copy(known.get(e.id)) : null;
+        if (packed) { await check(); await guard(known.get(e.id).pack); if (await this.removeLoose(e.file, packed)) summary.removed++; continue; }
+        const rec = await this.readLoose(e.file); if (rec) records.push(rec);
       }
-      records.sort((a, b) => compare(a.at, b.at) || compare(a.id, b.id));
+      records.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
       for (const chunk of packChunks(records, observer, limits, summary.skipped)) {
-        await check(); const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
+        await check();
+        const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
         summary.packs.push(pack.id); summary.packed += stored.length;
         await guard(pack);
-        for (const record of stored) { await check(); if (await this.removeLoose(recordAt("history", record.id, record.at), record)) summary.removed++; }
+        for (const rec of stored) {
+          await check();
+          if (await this.removeLoose(fileById.get(rec.id) || recordAt("history", rec.id, rec.at), rec)) summary.removed++;
+        }
       }
       return summary;
     });
   }
 }
+
 module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

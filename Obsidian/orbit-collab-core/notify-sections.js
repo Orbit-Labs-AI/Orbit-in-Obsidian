@@ -1,5 +1,6 @@
 "use strict";
 const { inCategoryOrder } = require("./categories");
+const COLLAB_SECTIONS = Object.freeze(["tasks", "decisions", "reviews", "mentions", "discussions", "notices"]);
 const TODO_SECTIONS = Object.freeze(inCategoryOrder(["tasks", "decisions", "reviews", "system"]));
 const ACTIVITY_SECTIONS = Object.freeze(inCategoryOrder(["mentions", "discussions", "progress", "edits", "notices"]));
 const TODO_CATEGORIES = Object.freeze({
@@ -32,34 +33,27 @@ const SECTION_INFO = Object.freeze({
   notices: Object.freeze({ label: "Notices", tone: "gray", board: "notices", describe: "Announcements to everyone, messages to you, your agents' reports and Orbit releases." }),
 });
 const LEGACY_SECTIONS = Object.freeze({ comments: "discussions", updates: "progress" });
-const BOARD_PANELS = Object.freeze(Object.fromEntries(Object.entries(SECTION_INFO).filter(([, info]) => info.board).map(([id, info]) => [info.board, id])));
-const invert = table => {
-  const map = new Map();
-  for (const [section, list] of Object.entries(table)) for (const item of list) map.set(item, section);
-  return map;
-};
-const TODO_BY_CATEGORY = invert(TODO_CATEGORIES);
-const ACTIVITY_BY_KIND = invert(ACTIVITY_KINDS);
-const MENTION_CATEGORY_SET = new Set(MENTION_CATEGORIES);
-const DISCUSSION_CATEGORY_SET = new Set(DISCUSSION_CATEGORIES);
-const NEWS_CATEGORY_SET = new Set(NEWS_CATEGORIES);
-const MENTION_REASON_SET = new Set(MENTION_REASONS);
-const DISCUSSION_REASON_SET = new Set(DISCUSSION_REASONS);
+const BOARD_PANELS = Object.freeze(Object.fromEntries(Object.entries(SECTION_INFO).filter(([, i]) => i.board).map(([id, i]) => [i.board, id])));
+const invert = tbl => { const m = new Map(); for (const [s, l] of Object.entries(tbl)) for (const x of l) m.set(x, s); return m; };
+const TODO_BY_CAT = invert(TODO_CATEGORIES), ACT_BY_KIND = invert(ACTIVITY_KINDS);
+const MENTION_CAT_SET = new Set(MENTION_CATEGORIES), DISC_CAT_SET = new Set(DISCUSSION_CATEGORIES), NEWS_CAT_SET = new Set(NEWS_CATEGORIES);
+const MENTION_REASON_SET = new Set(MENTION_REASONS), DISC_REASON_SET = new Set(DISCUSSION_REASONS);
 const KIND_FALLBACK = Object.freeze({ decision: "decisions", page: "reviews", sync: "system", release: "system" });
 const legacyCommentMention = row => row?.category === undefined && Boolean(row?.sender && row?.commentId);
+
 function todoSection(row) {
   const cat = row?.category;
-  if (MENTION_CATEGORY_SET.has(cat) || NEWS_CATEGORY_SET.has(cat) || legacyCommentMention(row)) return "";
-  return TODO_BY_CATEGORY.get(cat) || KIND_FALLBACK[row?.kind] || "tasks";
+  if (MENTION_CAT_SET.has(cat) || NEWS_CAT_SET.has(cat) || legacyCommentMention(row)) return "";
+  return TODO_BY_CAT.get(cat) || KIND_FALLBACK[row?.kind] || "tasks";
 }
 function activitySection(row) {
   const cat = row?.category;
-  if (row?.kind === "comment" || DISCUSSION_CATEGORY_SET.has(cat) || DISCUSSION_REASON_SET.has(row?.reason) || legacyCommentMention(row)) return "discussions";
-  if (MENTION_CATEGORY_SET.has(cat) || MENTION_REASON_SET.has(row?.reason)) return "mentions";
-  if (NEWS_CATEGORY_SET.has(cat)) return "progress";
-  return ACTIVITY_BY_KIND.get(row?.kind) || "progress";
+  if (row?.kind === "comment" || DISC_CAT_SET.has(cat) || DISC_REASON_SET.has(row?.reason) || legacyCommentMention(row)) return "discussions";
+  if (MENTION_CAT_SET.has(cat) || MENTION_REASON_SET.has(row?.reason)) return "mentions";
+  if (NEWS_CAT_SET.has(cat)) return "progress";
+  return ACT_BY_KIND.get(row?.kind) || "progress";
 }
-const legacyPaneOf = id => Object.keys(LEGACY_SECTIONS).find(old => LEGACY_SECTIONS[old] === id) || "";
+const legacyPaneOf = id => Object.keys(LEGACY_SECTIONS).find(o => LEGACY_SECTIONS[o] === id) || "";
 const topicKey = (kind, id) => `topic:${kind || "task"}:${id}`;
 function sectionKeyOf(row) {
   if (row?.kind === "provided") return `request:${row.id}`;
@@ -67,20 +61,23 @@ function sectionKeyOf(row) {
   return `${row?.kind}:${row?.targetId || row?.id}`;
 }
 function activityKeysOf(row) {
-  const reminder = row?.reminder;
-  if (reminder) return [reminder.commentId ? topicKey(reminder.kind, reminder.targetId) : `task:${reminder.targetId}`];
+  const r = row?.reminder;
+  if (r) return [r.commentId ? topicKey(r.kind, r.targetId) : `${r.kind || "task"}:${r.targetId}`];
   if (row?.kind === "comment" && row.topicId) return [topicKey(row.topicKind, row.topicId)];
-  if (row?.kind === "mention") return [...new Set([row.path, row.origin].filter(Boolean))].map(path => `line:${path}:${row.line}`);
+  if (row?.kind === "mention") return [...new Set([row.path, row.origin].filter(Boolean))].map(p => `line:${p}:${row.line}`);
   return [`row:${row?.id}`];
 }
 function mentionKeysOf(record) {
-  const keys = [`task:${record?.id}`], source = record?.source;
-  if (typeof source?.path === "string" && Number.isSafeInteger(source.line) && source.line >= 0) {
-    const end = Number.isSafeInteger(source.endLine) ? Math.min(Math.max(source.endLine, source.line), source.line + 50) : source.line;
-    for (let line = source.line; line <= end; line++) keys.push(`line:${source.path}:${line + 1}`);
+  const keys = [`task:${record?.id}`], s = record?.source;
+  if (typeof s?.path === "string" && Number.isSafeInteger(s.line) && s.line >= 0) {
+    const end = Number.isSafeInteger(s.endLine) ? Math.min(Math.max(s.endLine, s.line), s.line + 50) : s.line;
+    for (let l = s.line; l <= end; l++) keys.push(`line:${s.path}:${l + 1}`);
   }
   return keys;
 }
 
-module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS,
-  SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf };
+module.exports = {
+  COLLAB_SECTIONS, TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES,
+  MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS, SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS,
+  todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf,
+};

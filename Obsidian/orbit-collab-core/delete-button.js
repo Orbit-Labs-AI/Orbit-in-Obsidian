@@ -17,19 +17,29 @@ function deleteButton(parent, armedLabel, onConfirm) {
   };
   const disarm = () => {
     if (timer === null) return;
-    clearTimeout(timer); timer = null;
-    look(false); text?.remove(); text = null; el.setAttribute("aria-label", t("Delete"));
+    clearTimeout(timer);
+    timer = null;
+    if (el.isConnected === false) { text?.remove(); text = null; return; }
+    look(false);
+    text?.remove();
+    text = null;
+    el.setAttribute("aria-label", t("Delete"));
   };
-  el.addEventListener("click", event => {
-    event.stopPropagation?.();
+  el.addEventListener("click", ev => {
+    ev.stopPropagation?.();
     if (timer !== null) { disarm(); onConfirm(); return; }
     look(true);
-    text = el.ownerDocument.createElement("span"); text.className = "orbit-ui-btn-label"; text.textContent = armedLabel;
-    el.appendChild(text); el.setAttribute("aria-label", armedLabel);
+    text = el.ownerDocument.createElement("span");
+    text.className = "orbit-ui-btn-label";
+    text.textContent = armedLabel;
+    el.appendChild(text);
+    el.setAttribute("aria-label", armedLabel);
     timer = setTimeout(disarm, ARM_MS);
+    timer.unref?.();
   });
   el.addEventListener("blur", disarm);
-  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
+  el.addEventListener("keydown", ev => { if (ev.key === "Escape" && timer !== null) { ev.preventDefault(); ev.stopPropagation?.(); disarm(); } });
+  el.orbitDispose = disarm;
   return el;
 }
 

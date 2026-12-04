@@ -161,7 +161,10 @@ function serializeTaskEvent(event) {
 async function ensureParentDirs(adapter, filePath) {
   const slash = filePath.lastIndexOf("/");
   if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
-  const parts = filePath.slice(0, slash).split("/");
+  const folder = filePath.slice(0, slash);
+  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
+  try { await adapter.mkdir(folder); return; } catch {}
+  const parts = folder.split("/");
   for (let i = 1; i <= parts.length; i++) {
     const dir = parts.slice(0, i).join("/");
     if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) {
@@ -170,34 +173,44 @@ async function ensureParentDirs(adapter, filePath) {
   }
 }
 
-async function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
-  if (!adapter) throw new Error("atomicWriteFile requires an adapter.");
+function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
+  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   const key = queueKey || filePath;
-  const prev = WRITE_QUEUES.get(key) || Promise.resolve();
-  const next = prev.catch(() => {}).then(async () => {
+  const prev = WRITE_QUEUES.get(key);
+  const run = async () => {
+    if (prev) await prev.catch(() => {});
     const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
-    if (base) assertPhysicalPath(base, filePath);
-    await ensureParentDirs(adapter, filePath);
     if (base) {
+      assertPhysicalPath(base, filePath);
       const fs = require("node:fs"), pathMod = require("node:path");
-      const target = pathMod.join(base, ...filePath.split("/"));
-      await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
-      const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-      let moved = false;
-      try {
-        await fs.promises.writeFile(tmp, content, "utf8");
-        await fs.promises.rename(tmp, target);
-        moved = true;
-      } finally {
-        if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {});
+      if (fs.existsSync(base)) {
+        const target = pathMod.join(base, ...filePath.split("/"));
+        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+        let moved = false;
+        try {
+          await fs.promises.writeFile(tmp, content, "utf8");
+          await fs.promises.rename(tmp, target);
+          moved = true;
+        } finally {
+          if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {});
+        }
+        return;
       }
-      return;
+    }
+    const slash = filePath.lastIndexOf("/");
+    if (slash > 0 && typeof adapter.mkdir === "function") {
+      const folder = filePath.slice(0, slash);
+      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
+        try { await adapter.mkdir(folder); }
+        catch { await ensureParentDirs(adapter, filePath); }
+      }
     }
     await adapter.write(filePath, content);
-  });
+  };
+  const next = run();
   WRITE_QUEUES.set(key, next);
-  try { await next; }
-  finally { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); }
+  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
 }
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
