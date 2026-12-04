@@ -1,187 +1,137 @@
 "use strict";
-const { Modal, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
+
+const { TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
+const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
-const { runBusy } = require("../../orbit-core/ui/loading");
-const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button, setLabel, chip, banner, personTag, arrowKeys, diagnosticText } = require("./ui");
+const {
+  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, fail, div, span, pluginApi, openNote, fmtTime,
+  messageOf, hasConflicts, memberLabel, button, iconBtn, setLabel, chip, bannerBox, banner,
+  personTag, checkRow, arrowKeys, diagnosticText,
+} = require("./ui");
 
-class IdentityModal extends Modal {
-  constructor(plugin) {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.busy = false;
-    this.closed = false;
-    this.revisions = {};
-  }
-
-  onOpen() {
-    this.closed = false;
-    this.plugin.dialogs.add(this);
-    this.contentEl.addClass("orbit-identity-modal");
-  }
-
-  frame(title, narrow = true) {
-    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog");
-    if (narrow) this.modalEl.addClass("mod-narrow");
-    this.titleEl.setText(title);
-    if (typeof this.submit === "function") this.contentEl.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); }
-    });
-  }
-
-  section(title = "", cls = "") {
-    const section = this.contentEl.createDiv({ cls: `orbit-ui-modal-section${cls ? ` ${cls}` : ""}` });
-    if (title) section.createEl("h3", { cls: "orbit-ui-modal-section-title", text: title });
-    return section;
-  }
-
-  footer() { return this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" }); }
-
-  focusAfterOpen(element) { void Promise.resolve().then(() => { if (!this.closed) element?.focus?.(); }); }
-
-  changedSince(key, value) {
-    const revision = JSON.stringify(value);
-    if (this.revisions[key] === revision) return false;
-    this.revisions[key] = revision;
-    return true;
-  }
-
-  watch(callback) {
-    this.unsubscribe = this.plugin.subscribe(() => { if (!this.closed) callback(); });
-    callback();
-  }
-
-  errorArea() {
-    return this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-identity-error", attr: { "data-tone": "error", role: "alert", "aria-live": "polite" } });
-  }
-
-  showError(error) {
-    if (!this.closed && this.errorEl) this.errorEl.setText(messageOf(error));
-    else this.plugin.notifyError(error);
-  }
-
-  onClose() {
-    this.closed = true;
-    this.unsubscribe?.();
-    this.plugin.dialogs.delete(this);
-    this.contentEl.empty();
-  }
-}
+const SETUP_COMMAND = 'git config --local user.email "123456+your-login@users.noreply.github.com"';
+const PERMISSION_HELP = Object.freeze({
+  team: "Every member can edit.",
+  participants: "Only the owner, assignees and the editors chosen below can edit.",
+  owner: "Only the owner can edit.",
+});
 
 function personHero(hero, login, label, members) {
   hero.empty();
   if (login) renderPerson(hero, login, { label, members, size: "orbit-person-large" });
-  else setIcon(hero.createSpan({ cls: "orbit-person orbit-person-large orbit-identity-placeholder", attr: { "aria-hidden": "true" } }), "user");
-  const copy = hero.createDiv({ cls: "orbit-identity-hero-copy" });
-  copy.createDiv({ cls: "orbit-identity-hero-title", text: login ? label || login : t("Identity not set up") });
-  return copy.createDiv({ cls: "orbit-ui-meta" });
+  else setIcon(span(hero, "orbit-person orbit-person-large orbit-identity-placeholder", undefined, { "aria-hidden": "true" }), "user");
+  const copy = div(hero, "orbit-identity-hero-copy");
+  div(copy, "orbit-identity-hero-title", login ? label || login : t("Identity not set up"));
+  return div(copy, "orbit-ui-meta");
 }
 
-const SETUP_COMMAND = 'git config --local user.email "123456+your-login@users.noreply.github.com"';
+function memberChips(parent, login, actor, member, plugin) {
+  if (login === actor) chip(parent, t("You"), "accent");
+  else if (!member) chip(parent, t("Not in the roster"), "gray");
+  else if (member.joined === false) chip(parent, t("Not joined"), "gray");
+  if (plugin.isAdmin(login)) chip(parent, t("Admin"), "purple", "shield");
+}
+
+const isBlocked = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
+
+class IdentityModal extends OrbitModal {
+  onOpen() { super.onOpen(); this.contentEl.addClass("orbit-identity-modal"); }
+  frame(title, narrow = true) { super.frame(title, { narrow }); }
+}
 
 class IdentityOverviewModal extends IdentityModal {
   onOpen() {
     super.onOpen();
     this.frame(t("Identity and members"));
-    this.hero = this.contentEl.createDiv({ cls: "orbit-ui-modal-hero orbit-identity-hero" });
-    this.banners = this.contentEl.createDiv({ cls: "orbit-identity-banners", attr: { "aria-live": "polite" } });
+    this.hero = div(this.contentEl, "orbit-ui-modal-hero orbit-identity-hero");
+    this.banners = div(this.contentEl, "orbit-identity-banners", undefined, { "aria-live": "polite" });
     this.membersEl = this.section("", "orbit-identity-members-section");
     const setup = this.contentEl.createEl("details", { cls: "orbit-ui-modal-section orbit-identity-setup" });
     setup.open = !this.plugin.getActor();
     setup.createEl("summary", { cls: "orbit-ui-modal-section-title", text: t("How identity works") });
     setup.createEl("p", { text: t("Orbit reads your GitHub login from user.email in this vault's Git configuration. Use the noreply address shown in your GitHub email settings.") });
-    const code = setup.createDiv({ cls: "orbit-identity-code" });
+    const code = div(setup, "orbit-identity-code");
     code.createEl("code", { text: SETUP_COMMAND });
-    const copy = code.createEl("button", { cls: "orbit-ui-icon-btn mod-small", attr: { "aria-label": t("Copy command") } });
-    copy.type = "button";
-    setIcon(copy, "copy");
-    copy.addEventListener("click", () => {
-      void navigator.clipboard?.writeText(SETUP_COMMAND).then(() => {
-        setIcon(copy, "check"); copy.setAttribute("aria-label", t("Copied"));
-        window.setTimeout(() => { setIcon(copy, "copy"); copy.setAttribute("aria-label", t("Copy command")); }, 1600);
-      });
-    });
+    const copy = iconBtn(code, "copy", t("Copy command"), () => void navigator.clipboard?.writeText(SETUP_COMMAND).then(() => {
+      setIcon(copy, "check");
+      copy.setAttribute("aria-label", t("Copied"));
+      window.setTimeout(() => {
+        setIcon(copy, "copy");
+        copy.setAttribute("aria-label", t("Copy command"));
+      }, 1600);
+    }));
     setup.createEl("p", { text: t("Only the lowercase login is used. Orbit stores no email, sends nothing over the network and never commits, pulls or pushes. A noreply identity records who wrote what; it is not a sign-in or a role.") });
-    const footer = this.footer();
-    this.checkedEl = footer.createSpan({ cls: "orbit-identity-footnote" });
-    footer.createDiv({ cls: "orbit-ui-spacer" });
-    this.refreshButton = button(footer, t("Refresh identity"), () => { void this.refreshIdentity(); });
-    this.cardButton = button(footer, t("Edit my alias"), () => { this.close(); this.plugin.openMemberCard(); }, { primary: true });
+    const f = this.footer();
+    this.checkedEl = span(f, "orbit-identity-footnote");
+    div(f, "orbit-ui-spacer");
+    this.refreshButton = button(f, t("Refresh identity"), () => void this.runBusy(this.refreshButton, () => this.plugin.refreshFromCommand()));
+    this.cardButton = button(f, t("Edit my alias"), () => { this.close(); this.plugin.openMemberCard(); }, { primary: true });
     this.watch(() => this.render());
     this.focusAfterOpen(this.cardButton.hidden ? this.refreshButton : this.cardButton);
   }
-
-  async refreshIdentity() {
-    if (this.refreshing) return;
-    this.refreshing = true; this.render();
-    try { await runBusy(this.refreshButton, () => this.plugin.refreshFromCommand()); }
-    finally { this.refreshing = false; if (!this.closed) this.render(); }
-  }
-
   render() {
-    const plugin = this.plugin, actor = plugin.getActor(), members = plugin.getMembers();
-    const label = members.find(member => member.id === actor)?.label || actor;
+    const { plugin } = this;
+    const actor = plugin.getActor();
+    const members = plugin.getMembers();
+    const label = memberLabel(members, actor);
     const member = actor ? plugin.journal.get("member", actor) : null;
-    const state = member ? hasConflicts(member) ? "conflict" : "published" : actor ? "unpublished" : "none";
-    if (this.changedSince("hero", [actor, label, members.map(item => item.id)])) {
+    const state = member ? (hasConflicts(member) ? "conflict" : "published") : actor ? "unpublished" : "none";
+    if (this.changedSince("hero", [actor, label, members.map(m => m.id)])) {
       const meta = personHero(this.hero, actor, label, members);
-      if (actor) meta.createSpan({ text: `@${actor}` });
-      meta.createSpan({ text: t("Git email") });
+      if (actor) span(meta, "", `@${actor}`);
+      span(meta, "", t("Git email"));
       chip(meta, actor ? t("Recognized") : t("Not set up"), actor ? "green" : "orange", actor ? "check" : "alert-circle");
     }
-    const diagnostics = plugin.journal.errors(), problems = plugin.problems();
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) this.renderBanners(state, problems, diagnostics);
-    if (this.changedSince("members", [actor, members, plugin.admins()])) this.renderMembers(actor, members);
+    const diagnostics = plugin.journal.errors();
+    const problems = plugin.problems();
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) {
+      const fix = t("Set user.email as shown under How identity works, then refresh.");
+      this.banners.empty();
+      if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
+      if (state === "unpublished") banner(this.banners, "info", t("Your member card is not published yet."), t("Publish it so teammates see your alias and can @-mention you."));
+      if (state === "conflict") banner(this.banners, "warning", t("Your member card has conflicting changes."), t("Open your member card and keep one alias to resolve them."));
+      for (const p of problems) if (!(diagnostics.length && p === plugin.journalError)) banner(this.banners, "error", p, p === plugin.identityError ? fix : "");
+      if (diagnostics.length) {
+        const ul = banner(
+          this.banners, "error",
+          t("{count} collaboration record(s) cannot be read.", { count: diagnostics.length }),
+          t("Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.")
+        ).createEl("ul", { cls: "orbit-identity-diagnostics" });
+        for (const d of diagnostics.slice(0, 20)) ul.createEl("li", { text: diagnosticText(d) });
+      }
+    }
+    if (this.changedSince("members", [actor, members, plugin.admins()])) {
+      this.membersEl.empty();
+      const head = div(this.membersEl, "orbit-identity-section-header");
+      head.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Members") });
+      span(head, "orbit-ui-count", String(members.length));
+      if (!members.length) div(this.membersEl, "orbit-identity-empty", t("No members yet. Teammates appear here after they join and sync."));
+      else {
+        const list = div(this.membersEl, "orbit-identity-members");
+        for (const m of members) {
+          const name = m.label || m.id;
+          const row = list.createEl("button", { cls: "orbit-identity-member", attr: { "aria-label": t("Open profile of {name}", { name }) } });
+          row.type = "button";
+          renderPerson(row, m.id, { label: m.label, members });
+          const copy = span(row, "orbit-identity-member-copy");
+          span(copy, "orbit-identity-member-name", name);
+          span(copy, "orbit-identity-member-login", `@${m.id}`);
+          memberChips(row, m.id, actor, m, plugin);
+          row.addEventListener("click", () => { this.close(); plugin.openMemberProfile(m.id); });
+        }
+        arrowKeys(list, "button");
+      }
+    }
     this.checkedEl.setText(plugin.lastChecked
       ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) })
       : plugin.journalError ? t("The last journal check failed.") : t("Waiting for the first journal check…"));
-    this.refreshButton.disabled = !!this.refreshing;
+    this.refreshButton.disabled = this.busy;
     this.cardButton.hidden = !actor;
     setLabel(this.cardButton, state === "unpublished" ? t("Publish member card") : state === "conflict" ? t("Resolve card conflict") : t("Edit my alias"));
-  }
-
-  renderBanners(state, problems, diagnostics) {
-    const plugin = this.plugin, setupFix = t("Set user.email as shown under How identity works, then refresh.");
-    this.banners.empty();
-    if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), setupFix);
-    if (state === "unpublished") banner(this.banners, "info", t("Your member card is not published yet."), t("Publish it so teammates see your alias and can @-mention you."));
-    if (state === "conflict") banner(this.banners, "warning", t("Your member card has conflicting changes."), t("Open your member card and keep one alias to resolve them."));
-    for (const problem of problems.filter(problem => !(diagnostics.length && problem === plugin.journalError))) {
-      banner(this.banners, "error", problem, problem === plugin.identityError ? setupFix : "");
-    }
-    if (!diagnostics.length) return;
-    const body = banner(this.banners, "error", t("{count} collaboration record(s) cannot be read.", { count: diagnostics.length }),
-      t("Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history."));
-    const list = body.createEl("ul", { cls: "orbit-identity-diagnostics" });
-    for (const diagnostic of diagnostics.slice(0, 20)) list.createEl("li", { text: diagnosticText(diagnostic) });
-  }
-
-  renderMembers(actor, members) {
-    const section = this.membersEl;
-    section.empty();
-    const header = section.createDiv({ cls: "orbit-identity-section-header" });
-    header.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Members") });
-    header.createSpan({ cls: "orbit-ui-count", text: String(members.length) });
-    if (!members.length) { section.createDiv({ cls: "orbit-identity-empty", text: t("No members yet. Teammates appear here after they join and sync.") }); return; }
-    const list = section.createDiv({ cls: "orbit-identity-members" });
-    for (const member of members) {
-      const name = member.label || member.id;
-      const row = list.createEl("button", { cls: "orbit-identity-member", attr: { "aria-label": t("Open profile of {name}", { name }) } });
-      row.type = "button";
-      renderPerson(row, member.id, { label: member.label, members });
-      const copy = row.createSpan({ cls: "orbit-identity-member-copy" });
-      copy.createSpan({ cls: "orbit-identity-member-name", text: name });
-      copy.createSpan({ cls: "orbit-identity-member-login", text: `@${member.id}` });
-      if (member.id === actor) chip(row, t("You"), "accent");
-      else if (member.joined === false) chip(row, t("Not joined"), "gray");
-      if (this.plugin.isAdmin(member.id)) chip(row, t("Admin"), "purple", "shield");
-      row.addEventListener("click", () => { this.close(); this.plugin.openMemberProfile(member.id); });
-    }
-    arrowKeys(list, "button");
   }
 }
 
@@ -193,364 +143,322 @@ class MemberCardModal extends IdentityModal {
     const member = actor ? this.plugin.journal.get("member", actor) : null;
     this.label = typeof member?.values.label === "string" ? member.values.label : actor || "";
     this.resolve = false;
-    this.preview = this.contentEl.createDiv({ cls: "orbit-ui-modal-hero orbit-identity-hero" });
-    const field = this.contentEl.createDiv({ cls: "orbit-ui-field orbit-identity-field" });
-    field.createEl("label", { cls: "orbit-ui-field-label", text: t("Alias"), attr: { for: "orbit-identity-alias" } });
-    this.inputEl = field.createEl("input", { type: "text", attr: { id: "orbit-identity-alias", autocomplete: "off", spellcheck: "false", placeholder: t("Your public alias"), "aria-describedby": "orbit-identity-alias-hint", "data-field": "alias" } });
-    this.inputEl.value = this.label;
-    this.inputEl.maxLength = MAX_ALIAS_LENGTH;
-    this.inputEl.addEventListener("input", () => { this.label = this.inputEl.value; this.render(); });
-    this.inputEl.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); } });
-    this.validationEl = field.createDiv({ cls: "orbit-identity-validation", attr: { id: "orbit-identity-alias-hint", "aria-live": "polite" } });
-    field.createDiv({ cls: "orbit-ui-field-help", text: t("Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.") });
-    this.aliasesEl = this.contentEl.createDiv();
-    this.conflictEl = this.contentEl.createDiv({ cls: "orbit-identity-banners" });
-    this.noteEl = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-identity-note", attr: { "data-tone": "info", "aria-live": "polite" } });
+    this.preview = div(this.contentEl, "orbit-ui-modal-hero orbit-identity-hero");
+    const { box, inp } = this.textField(this.contentEl, {
+      id: "orbit-identity-alias", label: t("Alias"), placeholder: t("Your public alias"),
+      value: this.label, field: "alias", cls: "orbit-ui-field orbit-identity-field", enterSubmit: true,
+      onInput: v => { this.label = v; },
+      attr: { spellcheck: "false", "aria-describedby": "orbit-identity-alias-hint" },
+    });
+    this.inputEl = inp;
+    inp.maxLength = MAX_ALIAS_LENGTH;
+    this.validationEl = div(box, "orbit-identity-validation", undefined, { id: "orbit-identity-alias-hint", "aria-live": "polite" });
+    this.help(box, t("Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated."));
+    this.aliasesEl = div(this.contentEl);
+    this.conflictEl = div(this.contentEl, "orbit-identity-banners");
+    this.noteEl = bannerBox(this.contentEl, "info", "orbit-identity-note", { "aria-live": "polite" });
     this.errorEl = this.errorArea();
-    const footer = this.footer();
-    button(footer, t("Identity and members"), () => { this.close(); this.plugin.openOverview(); }, { quiet: true, icon: "users" });
-    footer.createDiv({ cls: "orbit-ui-spacer" });
-    button(footer, t("Cancel"), () => this.close(), { quiet: true });
-    this.saveButton = button(footer, t("Save"), () => { void this.submit(); }, { primary: true });
+    this.saveButton = this.cancelSave(t("Save"), f => button(f, t("Identity and members"), () => { this.close(); this.plugin.openOverview(); }, { quiet: true, icon: "users" }));
     this.watch(() => this.render());
-    this.inputEl.focus?.(); this.inputEl.select?.();
+    inp.focus?.();
+    inp.select?.();
   }
-
   render() {
-    const actor = this.plugin.getActor(), members = this.plugin.getMembers();
+    const actor = this.plugin.getActor();
+    const members = this.plugin.getMembers();
     const member = actor ? this.plugin.journal.get("member", actor) : null;
-    const revision = JSON.stringify([actor, member?.heads || [], member?.conflicts || {}]);
-    if (this.memberRevision !== undefined && this.memberRevision !== revision) this.resolve = false;
-    if (this.memberRevision !== revision) { this.memberRevision = revision; this.renderAliases(member); this.renderConflicts(member); }
+    const rev = JSON.stringify([actor, member?.heads || [], member?.conflicts || {}]);
+    if (this.memberRevision !== undefined && this.memberRevision !== rev) this.resolve = false;
+    if (this.memberRevision !== rev) {
+      this.memberRevision = rev;
+      this.aliasesEl.empty();
+      const aliases = [...new Set(member?.values.aliases || [])].filter(a => a !== member?.values.label);
+      this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
+      if (aliases.length) {
+        this.aliasesEl.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
+        const chips = div(this.aliasesEl, "orbit-identity-chips");
+        for (const a of aliases) chip(chips, a, "gray");
+        this.help(this.aliasesEl, t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed."));
+      }
+      this.conflictEl.empty();
+      if (hasConflicts(member)) {
+        const body = banner(this.conflictEl, "warning", t("Your member card has conflicting changes."));
+        const ul = body.createEl("ul", { cls: "orbit-identity-conflict-list" });
+        for (const [f, vals] of Object.entries(member.conflicts)) {
+          for (const e of vals) {
+            ul.createEl("li", {
+              text: t("{field}: {value} · @{login} · {time}", {
+                field: f === "label" ? t("Alias") : f === "aliases" ? t("Historical aliases") : f,
+                value: Array.isArray(e.value) ? e.value.join(", ") : String(e.value),
+                login: e.actor,
+                time: fmtTime(e.at, this.plugin.settings.language, undefined, String(e.at)),
+              }),
+            });
+          }
+        }
+        checkRow(body, t("Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you."), this.resolve, v => { this.resolve = v; this.render(); });
+      }
+    }
     const alias = this.label.trim();
     let problem = actor ? "" : t("Refresh your identity before editing your member card.");
-    if (actor) { try { validateAlias(alias, actor, members); } catch (error) { problem = messageOf(error); } }
+    if (actor) { try { validateAlias(alias, actor, members); } catch (e) { problem = messageOf(e); } }
     this.problem = problem;
-    if (this.changedSince("preview", [actor, alias, members.map(item => item.id)])) {
+    if (this.changedSince("preview", [actor, alias, members.map(m => m.id)])) {
       const meta = personHero(this.preview, actor, alias || actor, members);
-      if (actor) meta.createSpan({ text: t("@{login} · Mentioned as {token}", { login: actor, token: mentionToken({ id: actor, label: alias }, members) }) });
+      if (actor) span(meta, "", t("@{login} · Mentioned as {token}", { login: actor, token: mentionToken({ id: actor, label: alias }, members) }));
     }
     this.validationEl.setText(problem);
     this.validationEl.setAttribute("data-state", problem ? "error" : "ok");
-    this.inputEl.setAttribute("aria-invalid", String(!!problem && !!actor));
-    const conflicted = hasConflicts(member), changed = !member || conflicted || member.values.label !== alias;
-    this.saveButton.disabled = this.busy || !!problem || !changed || (conflicted && !this.resolve);
+    this.inputEl.setAttribute("aria-invalid", String(Boolean(problem && actor)));
+    const conflicted = hasConflicts(member);
+    const changed = !member || conflicted || member.values.label !== alias;
+    this.saveButton.disabled = this.busy || Boolean(problem) || !changed || (conflicted && !this.resolve);
   }
-
-  renderAliases(member) {
-    this.aliasesEl.empty();
-    const aliases = [...new Set(member?.values.aliases || [])].filter(alias => alias !== member?.values.label);
-    this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
-    if (!aliases.length) return;
-    const section = this.aliasesEl;
-    section.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
-    const chips = section.createDiv({ cls: "orbit-identity-chips" });
-    for (const alias of aliases) chip(chips, alias, "gray");
-    section.createDiv({ cls: "orbit-ui-field-help", text: t("Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed.") });
+  submit() {
+    const actor = this.plugin.getActor();
+    const heads = this.plugin.journal.get("member", actor)?.heads || [];
+    return this.runBusy(this.saveButton, () => this.publish(actor, heads));
   }
-
-  renderConflicts(member) {
-    this.conflictEl.empty();
-    if (!hasConflicts(member)) return;
-    const body = banner(this.conflictEl, "warning", t("Your member card has conflicting changes."));
-    const list = body.createEl("ul", { cls: "orbit-identity-conflict-list" });
-    for (const [field, values] of Object.entries(member.conflicts)) {
-      for (const entry of values) {
-        const at = new Date(entry.at), time = Number.isNaN(at.getTime()) ? String(entry.at) : at.toLocaleString(this.plugin.settings.language);
-        list.createEl("li", { text: t("{field}: {value} · @{login} · {time}", { field: field === "label" ? t("Alias") : field === "aliases" ? t("Historical aliases") : field, value: Array.isArray(entry.value) ? entry.value.join(", ") : String(entry.value), login: entry.actor, time }) });
-      }
-    }
-    const option = body.createEl("label", { cls: "orbit-identity-check" });
-    const box = option.createEl("input", { type: "checkbox" });
-    box.checked = this.resolve;
-    box.addEventListener("change", () => { this.resolve = box.checked; this.render(); });
-    option.createSpan({ text: t("Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you.") });
-  }
-
-  async submit() {
-    if (this.busy) return;
-    const expectedActor = this.plugin.getActor();
-    const expectedHeads = this.plugin.journal.get("member", expectedActor)?.heads || [];
-    this.busy = true;
-    this.errorEl.empty();
-    this.render();
-    try {
-      await runBusy(this.saveButton, () => this.publish(expectedActor, expectedHeads));
-    } catch (error) { this.showError(error); }
-    finally {
-      this.busy = false;
-      if (!this.closed) this.render();
-    }
-  }
-
   async publish(expectedActor, expectedHeads) {
     const label = validateAlias(this.label.trim(), expectedActor, this.plugin.getMembers());
     await this.plugin.refresh({ identity: true });
     this.plugin.assertActive();
     if (this.closed) return;
     const actor = this.plugin.getActor();
-    if (!actor || actor !== expectedActor) throw new Error(t("Your Git identity is unavailable or changed. Review the author and try again."));
+    if (!actor || actor !== expectedActor) fail("Your Git identity is unavailable or changed. Review the author and try again.");
     const member = this.plugin.journal.get("member", actor);
-    if (JSON.stringify(member?.heads || []) !== JSON.stringify(expectedHeads)) throw new Error(t("Your member card changed. Review the current versions and confirm again."));
-    if (hasConflicts(member) && !this.resolve) throw new Error(t("Review the conflicts and explicitly enable resolution before publishing."));
-    if (hasConflicts(member) && Object.keys(member.conflicts).some((field) => !["label", "aliases"].includes(field))) {
-      throw new Error(t("This member card has conflicts beyond its aliases. Review the journal before writing."));
+    if (JSON.stringify(member?.heads || []) !== JSON.stringify(expectedHeads)) fail("Your member card changed. Review the current versions and confirm again.");
+    if (hasConflicts(member) && !this.resolve) fail("Review the conflicts and explicitly enable resolution before publishing.");
+    if (hasConflicts(member) && Object.keys(member.conflicts).some(f => !["label", "aliases"].includes(f))) {
+      fail("This member card has conflicts beyond its aliases. Review the journal before writing.");
     }
     if (hasConflicts(member) || member?.values.label !== label) {
       await this.plugin.mutate("member", actor, { label }, { resolve: hasConflicts(member) && this.resolve, expectedHeads });
-      if (this.plugin.folderError && !this.closed) { this.noteEl.setText(t("Alias saved. {status}", { status: this.plugin.folderError })); return; }
+      if (this.plugin.folderError && !this.closed) {
+        this.noteEl.setText(t("Alias saved. {status}", { status: this.plugin.folderError }));
+        return;
+      }
     }
     this.close();
   }
 }
 
 const FolderSuggest = typeof AbstractInputSuggest === "function" ? class extends AbstractInputSuggest {
-  constructor(app, input, folders, choose) { super(app, input); this.folders = folders; this.choose = choose; this.limit = 50; }
-  getSuggestions(query) {
-    const needle = query.trim().toLowerCase();
-    return this.folders().filter(path => path.toLowerCase() !== needle && path.toLowerCase().includes(needle)).slice(0, this.limit);
-  }
-  renderSuggestion(path, el) { el.setText(path); }
-  selectSuggestion(path) { this.setValue(path); this.choose(path); this.close(); }
+  constructor(app, input, folders, choose) { super(app, input); Object.assign(this, { folders, choose }); }
+  getSuggestions(q) { const n = q.trim().toLowerCase(); return this.folders().filter(p => p.toLowerCase() !== n && p.toLowerCase().includes(n)).slice(0, 50); }
+  renderSuggestion(p, el) { el.setText(p); }
+  selectSuggestion(p) { this.setValue(p); this.choose(p); this.close(); }
 } : null;
 
 class NewNoteModal extends IdentityModal {
-  constructor(plugin, folder) {
-    super(plugin);
-    this.folder = folder || "";
-    this.noteTitle = t("Untitled");
-    this.authors = [];
-  }
-
+  constructor(plugin, folder) { super(plugin); Object.assign(this, { folder: folder || "", noteTitle: t("Untitled"), authors: [] }); }
   get path() {
-    const folder = this.folder.trim().replace(/^\/+|\/+$/g, ""), name = `${this.noteTitle.trim().replace(/\.md$/i, "")}.md`;
-    return folder ? `${folder}/${name}` : name;
+    const f = this.folder.trim().replace(/^\/+|\/+$/g, "");
+    const n = `${this.noteTitle.trim().replace(/\.md$/i, "")}.md`;
+    return f ? `${f}/${n}` : n;
   }
-
   onOpen() {
     super.onOpen();
     this.frame(t("New attributed note"));
-    this.contentEl.createDiv({ cls: "orbit-ui-modal-hero orbit-identity-lead", text: t("Creates a new Markdown note that records you as its author and owner. Existing notes are never changed.") });
-    const form = this.contentEl.createDiv({ cls: "orbit-identity-form" });
-    const titleField = form.createDiv({ cls: "orbit-ui-field" });
-    titleField.createEl("label", { cls: "orbit-ui-field-label", text: t("Title"), attr: { for: "orbit-identity-note-title" } });
-    this.titleInput = titleField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-title", autocomplete: "off", placeholder: t("Untitled"), "data-field": "title" } });
-    this.titleInput.value = this.noteTitle;
-    this.titleInput.addEventListener("input", () => { this.noteTitle = this.titleInput.value; this.render(); });
-    this.titleInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); } });
-    const folderField = form.createDiv({ cls: "orbit-ui-field" });
-    folderField.createEl("label", { cls: "orbit-ui-field-label", text: t("Folder"), attr: { for: "orbit-identity-note-folder" } });
-    this.folderInput = folderField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-folder", autocomplete: "off", spellcheck: "false", placeholder: t("Vault root"), "data-field": "folder" } });
-    this.folderInput.value = this.folder;
-    this.folderInput.addEventListener("input", () => { this.folder = this.folderInput.value; this.render(); });
-    if (FolderSuggest) new FolderSuggest(this.app, this.folderInput, () => this.folders(), (folder) => { this.folder = folder; this.render(); });
-    folderField.createDiv({ cls: "orbit-ui-field-help", text: t("An existing folder. Leave it empty for the vault root.") });
-    const authorsField = form.createDiv({ cls: "orbit-ui-field" });
-    authorsField.createDiv({ cls: "orbit-ui-field-label", text: t("Authors") });
-    const people = authorsField.createDiv({ cls: "orbit-identity-people", attr: { "data-field": "authors" } });
-    this.authorsEl = people.createDiv({ cls: "orbit-identity-people-list" });
-    this.addButton = button(people, t("Add"), () => {
-      pickMembers(this.app, this.authors, (selected) => { this.authors = selected.filter(login => login !== this.plugin.getActor()); this.render(); });
-    }, { quiet: true, small: true, icon: "user-plus" });
+    div(this.contentEl, "orbit-ui-modal-hero orbit-identity-lead", t("Creates a new Markdown note that records you as its author and owner. Existing notes are never changed."));
+    const form = div(this.contentEl, "orbit-identity-form");
+    this.titleInput = this.textField(form, {
+      id: "orbit-identity-note-title", label: t("Title"), placeholder: t("Untitled"),
+      value: this.noteTitle, field: "title", enterSubmit: true, onInput: v => { this.noteTitle = v; },
+    }).inp;
+    this.folderInput = this.textField(form, {
+      id: "orbit-identity-note-folder", label: t("Folder"), placeholder: t("Vault root"),
+      value: this.folder, field: "folder", help: t("An existing folder. Leave it empty for the vault root."),
+      onInput: v => { this.folder = v; },
+    }).inp;
+    if (FolderSuggest) new FolderSuggest(this.app, this.folderInput, () => this.folders(), f => { this.folder = f; this.render(); });
+    const af = div(form, "orbit-ui-field");
+    div(af, "orbit-ui-field-label", t("Authors"));
+    const people = div(af, "orbit-identity-people", undefined, { "data-field": "authors" });
+    this.authorsEl = div(people, "orbit-identity-people-list");
+    this.addButton = button(people, t("Add"), () => pickMembers(this.app, this.authors, sel => {
+      this.authors = sel.filter(l => l !== this.plugin.getActor());
+      this.render();
+    }), { quiet: true, small: true, icon: "user-plus" });
     this.addButton.setAttribute("aria-label", t("Add authors"));
-    this.pathEl = this.contentEl.createDiv({ cls: "orbit-identity-path-preview", attr: { "aria-live": "polite" } });
+    this.pathEl = div(this.contentEl, "orbit-identity-path-preview", undefined, { "aria-live": "polite" });
     this.errorEl = this.errorArea();
-    const footer = this.footer();
-    footer.createDiv({ cls: "orbit-ui-spacer" });
-    button(footer, t("Cancel"), () => this.close(), { quiet: true });
-    this.createButton = button(footer, t("Create"), () => { void this.submit(); }, { primary: true });
+    this.createButton = this.cancelSave(t("Create"));
     this.watch(() => this.render());
-    this.titleInput.focus?.(); this.titleInput.select?.();
+    this.titleInput.focus?.();
+    this.titleInput.select?.();
   }
-
-  async create() {
-    await this.plugin.access?.ready?.();
-    const actor = this.plugin.getActor(), path = this.path;
-    const problem = actor ? this.pathProblem() : "";
-    if (problem) { this.errorEl.setText(problem); return null; }
-    try { this.plugin.access?.assert?.("create", path, { actor }); } catch (error) { this.showError(error); return null; }
-    return this.plugin.createAttributedNote(path, actor, () => !this.closed);
-  }
-
   folders() {
     if (!this.folderList) {
-      this.folderList = (this.app.vault.getAllFolders?.() || []).map(folder => folder.path).filter((path) => {
-        if (!path || path === "/") return false;
-        try { this.plugin.validateNotePath(`${path}/Untitled.md`); return true; } catch { return false; }
-      }).sort((a, b) => a.localeCompare(b));
+      this.folderList = (this.app.vault.getAllFolders?.() || [])
+        .map(f => f.path)
+        .filter(p => { if (!p || p === "/") return false; try { this.plugin.validateNotePath(`${p}/Untitled.md`); return true; } catch { return false; } })
+        .sort((a, b) => a.localeCompare(b));
     }
     return this.folderList;
   }
-
   pathProblem() {
     const title = this.noteTitle.trim();
     if (!title) return t("Enter a title.");
     if (/[\\/]/.test(title)) return t("A title cannot contain / or \\.");
-    const path = this.path;
-    try { this.plugin.validateNotePath(path); } catch (error) { return messageOf(error); }
-    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const p = this.path;
+    try { this.plugin.validateNotePath(p); } catch (e) { return messageOf(e); }
+    const parent = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
     if (parent && !(this.app.vault.getAbstractFileByPath(parent) instanceof TFolder)) return t("The folder “{folder}” does not exist.", { folder: parent });
-    if (this.app.vault.getAbstractFileByPath(path)) return t("This folder already has a note with this title.");
-    const verdict = this.plugin.access?.can?.("create", path);
-    if (verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected")) {
-      return this.plugin.access.refusalText(verdict, "create", path);
-    }
-    return "";
+    if (this.app.vault.getAbstractFileByPath(p)) return t("This folder already has a note with this title.");
+    const v = this.plugin.access?.can?.("create", p);
+    return isBlocked(v) ? this.plugin.access.refusalText(v, "create", p) : "";
   }
-
   render() {
-    const actor = this.plugin.getActor(), members = this.plugin.getMembers();
-    if (this.changedSince("authors", [actor, this.authors, members])) this.renderAuthors(actor, members);
+    const actor = this.plugin.getActor();
+    const members = this.plugin.getMembers();
+    if (this.changedSince("authors", [actor, this.authors, members])) {
+      this.authorsEl.empty();
+      if (actor) personTag(this.authorsEl, actor, members, { note: t("You") });
+      for (const l of this.authors) {
+        personTag(this.authorsEl, l, members, {
+          remove: () => {
+            this.authors = this.authors.filter(x => x !== l);
+            this.render();
+            this.addButton.focus();
+          },
+        });
+      }
+    }
     const problem = this.problem = actor ? this.pathProblem() : t("Refresh your identity before creating a note.");
     this.pathEl.empty();
-    if (problem) this.pathEl.createDiv({ cls: "orbit-identity-validation", text: problem, attr: { "data-state": "error" } });
+    if (problem) div(this.pathEl, "orbit-identity-validation", problem, { "data-state": "error" });
     else {
-      this.pathEl.createSpan({ cls: "orbit-identity-path-label", text: t("Will create") });
-      this.pathEl.createSpan({ cls: "orbit-identity-path-value", text: this.path });
+      span(this.pathEl, "orbit-identity-path-label", t("Will create"));
+      span(this.pathEl, "orbit-identity-path-value", this.path);
     }
-    this.createButton.disabled = this.busy || !!problem;
+    this.createButton.disabled = this.busy || Boolean(problem);
   }
-
-  renderAuthors(actor, members) {
-    this.authorsEl.empty();
-    if (actor) personTag(this.authorsEl, actor, members, { note: t("You") });
-    for (const login of this.authors) {
-      personTag(this.authorsEl, login, members, { remove: () => { this.authors = this.authors.filter(item => item !== login); this.render(); this.addButton.focus(); } });
-    }
+  async create() {
+    await this.plugin.access?.ready?.();
+    const actor = this.plugin.getActor();
+    const p = this.path;
+    const problem = actor ? this.pathProblem() : "";
+    if (problem) { this.errorEl.setText(problem); return null; }
+    try { this.plugin.access?.assert?.("create", p, { actor }); } catch (e) { this.showError(e); return null; }
+    return this.plugin.createAttributedNote(p, actor, () => !this.closed);
   }
-
   async submit() {
-    if (this.busy) return;
-    this.busy = true;
-    this.errorEl.empty();
-    this.render();
     const authors = [...this.authors];
-    let file;
-    try {
-      file = await runBusy(this.createButton, () => this.create());
-    } catch (error) {
-      this.showError(error);
-    } finally {
-      this.busy = false;
-      if (!this.closed) this.render();
-    }
+    const file = await this.runBusy(this.createButton, () => this.create());
     if (!file || this.plugin.disposed) return;
     const shouldOpen = !this.closed;
     this.close();
     for (const member of authors) {
       try { await this.plugin.request({ operation: "document.author", path: file.path, member }); }
-      catch (error) { this.plugin.notifyError(new Error(t("The note was created, but {name} could not be added as an author: {error}", { name: member, error: messageOf(error) }))); break; }
+      catch (err) {
+        this.plugin.notifyError(new Error(t("The note was created, but {name} could not be added as an author: {error}", { name: member, error: messageOf(err) })));
+        break;
+      }
     }
     if (shouldOpen) {
       try { await this.app.workspace.getLeaf(false).openFile(file); }
-      catch (error) { this.plugin.notifyError(new Error(t("The note was created, but could not be opened: {error}", { error: messageOf(error) }))); }
+      catch (err) { this.plugin.notifyError(new Error(t("The note was created, but could not be opened: {error}", { error: messageOf(err) }))); }
     }
   }
 }
 
 class MemberProfileModal extends IdentityModal {
   constructor(plugin, login) { super(plugin); this.login = login; }
-
   onOpen() {
     super.onOpen();
     this.frame(t("Member profile"));
-    this.hero = this.contentEl.createDiv({ cls: "orbit-ui-modal-hero orbit-identity-hero" });
-    this.aliasesEl = this.contentEl.createDiv();
-    this.statsEl = this.section("", "orbit-identity-work");
-    this.statsList = this.statsEl.createDiv({ cls: "orbit-identity-stats" });
+    this.hero = div(this.contentEl, "orbit-ui-modal-hero orbit-identity-hero");
+    this.aliasesEl = div(this.contentEl);
+    this.statsList = div(this.section("", "orbit-identity-work"), "orbit-identity-stats");
     this.footerEl = this.footer();
     this.watch(() => this.render());
     this.focusAfterOpen(this.primaryButton);
   }
-
   counts() {
     try {
       let tasks = 0, mentions = 0;
-      for (const record of this.plugin.api.list("task")) {
-        const people = record.assignees || record.values.assignees || (record.values.assignee ? [record.values.assignee] : []);
-        if (record.values.archived || ["done", "canceled"].includes(record.values.status) || !people.includes(this.login)) continue;
-        if (["mention", "request"].includes(record.nativeKind)) mentions += 1; else tasks += 1;
+      for (const r of this.plugin.api.list("task")) {
+        const people = r.assignees || r.values.assignees || (r.values.assignee ? [r.values.assignee] : []);
+        if (r.values.archived || ["done", "canceled"].includes(r.values.status) || !people.includes(this.login)) continue;
+        if (["mention", "request"].includes(r.nativeKind)) mentions += 1;
+        else tasks += 1;
       }
       return { tasks, mentions };
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
-
   render() {
-    const plugin = this.plugin, actor = plugin.getActor(), members = plugin.getMembers();
-    const member = members.find(item => item.id === this.login), label = member?.label || this.login;
+    const { plugin } = this;
+    const actor = plugin.getActor();
+    const members = plugin.getMembers();
+    const member = members.find(m => m.id === this.login);
+    const label = member?.label || this.login;
     const admin = plugin.isAdmin(this.login);
-    if (this.changedSince("hero", [label, actor, member?.joined, !!member, member?.aliases || [], members.map(item => item.id), admin])) {
+    if (this.changedSince("hero", [label, actor, member?.joined, Boolean(member), member?.aliases || [], members.map(m => m.id), admin])) {
       const meta = personHero(this.hero, this.login, label, members);
-      meta.createSpan({ text: `@${this.login}` });
-      if (this.login === actor) chip(meta, t("You"), "accent");
-      else if (!member) chip(meta, t("Not in the roster"), "gray");
-      else if (member.joined === false) chip(meta, t("Not joined"), "gray");
-      if (admin) chip(meta, t("Admin"), "purple", "shield");
+      span(meta, "", `@${this.login}`);
+      memberChips(meta, this.login, actor, member, plugin);
       this.aliasesEl.empty();
-      const aliases = (member?.aliases || []).filter(alias => alias !== label);
+      const aliases = (member?.aliases || []).filter(a => a !== label);
       if (aliases.length) {
-        const row = this.aliasesEl.createDiv({ cls: "orbit-identity-aliases" });
-        row.createSpan({ cls: "orbit-identity-aliases-label", text: t("Also known as") });
-        for (const alias of aliases) chip(row, alias, "gray");
+        const row = div(this.aliasesEl, "orbit-identity-aliases");
+        span(row, "orbit-identity-aliases-label", t("Also known as"));
+        for (const a of aliases) chip(row, a, "gray");
       }
     }
     const counts = this.counts();
     if (this.changedSince("stats", counts)) {
       this.statsList.empty();
-      for (const [key, name] of [["tasks", t("Open tasks")], ["mentions", t("Mentions")]]) {
-        const stat = this.statsList.createDiv({ cls: "orbit-identity-stat" });
-        stat.createDiv({ cls: "orbit-identity-stat-value", text: counts ? String(counts[key]) : "–" });
-        stat.createDiv({ cls: "orbit-identity-stat-label", text: name });
+      for (const [k, name] of [["tasks", t("Open tasks")], ["mentions", t("Mentions")]]) {
+        const s = div(this.statsList, "orbit-identity-stat");
+        div(s, "orbit-identity-stat-value", counts ? String(counts[k]) : "–");
+        div(s, "orbit-identity-stat-label", name);
       }
     }
-    const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
-    const tasks = this.plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, this.plugin.settings).tasksPath);
+    const board = pluginApi(this.app, "orbit-board");
+    const tasks = plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, plugin.settings).tasksPath);
     if (this.changedSince("actions", [typeof board?.openForMember, tasks?.path || "", actor])) {
       this.footerEl.empty();
-      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(tasks).catch(error => this.plugin.notifyError(error)); }, { quiet: true, icon: "file-text" });
-      if (this.login === actor) button(this.footerEl, t("Edit my alias"), () => { this.close(); this.plugin.openMemberCard(); }, { quiet: true });
-      this.footerEl.createDiv({ cls: "orbit-ui-spacer" });
-      this.primaryButton = null;
-      if (typeof board?.openForMember === "function") {
-        this.primaryButton = button(this.footerEl, t("View on the board"), () => { this.close(); Promise.resolve().then(() => board.openForMember(this.login)).catch(error => this.plugin.notifyError(error)); }, { primary: true, icon: "kanban-square" });
-      }
+      if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => { this.close(); openNote(plugin, tasks); }, { quiet: true, icon: "file-text" });
+      if (this.login === actor) button(this.footerEl, t("Edit my alias"), () => { this.close(); plugin.openMemberCard(); }, { quiet: true });
+      div(this.footerEl, "orbit-ui-spacer");
+      this.primaryButton = typeof board?.openForMember === "function"
+        ? button(this.footerEl, t("View on the board"), () => { this.close(); Promise.resolve().then(() => board.openForMember(this.login)).catch(e => plugin.notifyError(e)); }, { primary: true, icon: "kanban-square" })
+        : null;
     }
   }
 }
 
-const PERMISSION_HELP = Object.freeze({
-  team: "Every member can edit.",
-  participants: "Only the owner, assignees and the editors chosen below can edit.",
-  owner: "Only the owner can edit.",
-});
-
 class DocumentPolicyModal extends IdentityModal {
-  constructor(plugin, file) { super(plugin); this.file = file; this.base = null; this.draft = null; }
-
+  constructor(plugin, file) { super(plugin); Object.assign(this, { file, base: null, draft: null }); }
   onOpen() {
     super.onOpen();
     this.frame(t("Document priority and permission"));
-    const hero = this.contentEl.createDiv({ cls: "orbit-ui-modal-hero" });
-    const meta = hero.createDiv({ cls: "orbit-ui-meta orbit-identity-file" });
-    setIcon(meta.createSpan({ cls: "orbit-identity-file-icon", attr: { "aria-hidden": "true" } }), "file-text");
-    meta.createSpan({ cls: "orbit-ui-path orbit-ui-meta-plain", text: this.file.path, attr: { title: this.file.path } });
-    this.notices = this.contentEl.createDiv({ cls: "orbit-identity-banners" });
+    const meta = div(div(this.contentEl, "orbit-ui-modal-hero"), "orbit-ui-meta orbit-identity-file");
+    setIcon(span(meta, "orbit-identity-file-icon", undefined, { "aria-hidden": "true" }), "file-text");
+    span(meta, "orbit-ui-path orbit-ui-meta-plain", this.file.path, { title: this.file.path });
+    this.notices = div(this.contentEl, "orbit-identity-banners");
     this.form = this.contentEl.createEl("dl", { cls: "orbit-ui-props orbit-identity-policy" });
     this.errorEl = this.errorArea();
-    const footer = this.footer();
-    footer.createDiv({ cls: "orbit-ui-spacer" });
-    button(footer, t("Cancel"), () => this.close(), { quiet: true });
-    this.saveButton = button(footer, t("Save"), () => { void this.submit(); }, { primary: true });
+    this.saveButton = this.cancelSave(t("Save"));
     this.saveButton.disabled = true;
     void this.load();
   }
-
   async read() {
-    this.plugin.assertActive(); this.plugin.validateNotePath(this.file.path);
+    this.plugin.assertActive();
+    this.plugin.validateNotePath(this.file.path);
     const raw = await this.app.vault.read(this.file);
-    return { raw, policy: documentPolicy(splitFrontmatter(raw, parseYaml).properties) };
+    const base = documentPolicy(splitFrontmatter(raw, parseYaml).properties);
+    const stored = await this.plugin.readDocumentMeta?.(this.file.path) ?? this.plugin.workspaceService?.getDocumentPolicy?.(this.file.path) ?? null;
+    if (stored && typeof stored === "object") {
+      if (PRIORITIES.includes(stored.priority)) base.values.priority = stored.priority;
+      if (PERMISSIONS.includes(stored.permission)) base.values.permission = stored.permission;
+      if (Array.isArray(stored.editors)) base.values.editors = [...stored.editors];
+    }
+    return { raw, policy: base };
   }
-
   async load() {
     try {
       await this.plugin.access?.ready?.();
@@ -559,108 +467,119 @@ class DocumentPolicyModal extends IdentityModal {
       this.base = policy;
       this.draft = { priority: policy.values.priority, permission: policy.values.permission, editors: [...policy.values.editors] };
       this.render();
-      this.priorityButtons.find(item => item.getAttribute("aria-pressed") === "true" && !item.disabled)?.focus();
-    } catch (error) { this.showError(error); }
+      this.priorityButtons.find(i => i.getAttribute("aria-pressed") === "true" && !i.disabled)?.focus();
+    } catch (err) {
+      this.showError(err);
+    }
   }
-
+  accessDoc() {
+    const v = this.base?.values;
+    return v ? { owner: v.owner || "", permission: v.permission || "team", editors: v.editors || [], assignees: [] } : null;
+  }
   render() {
     if (!this.base || this.closed) return;
-    const actor = this.plugin.getActor(), members = this.plugin.getMembers(), owner = this.base.values.owner;
-    const accessDoc = { owner: owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] };
-    const accessVerdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: accessDoc });
-    const accessBlocked = accessVerdict && !accessVerdict.ok && (accessVerdict.enforced || accessVerdict.reason === "loading" || accessVerdict.reason === "protected");
-    const editable = !accessBlocked && canEdit(this.base, actor), policy = !accessBlocked && canChangePolicy(this.base, actor);
+    const actor = this.plugin.getActor();
+    const members = this.plugin.getMembers();
+    const owner = this.base.values.owner;
+    const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.accessDoc() });
+    const blocked = isBlocked(verdict);
+    const editable = !blocked && canEdit(this.base, actor);
+    const policy = !blocked && canChangePolicy(this.base, actor);
     this.notices.empty();
-    if (accessBlocked) banner(this.notices, "warning", this.plugin.access.refusalText(accessVerdict, "edit", this.file.path));
+    if (blocked) banner(this.notices, "warning", this.plugin.access.refusalText(verdict, "edit", this.file.path));
     else if (!owner) banner(this.notices, "info", t("This document has no recorded owner, so who may edit it cannot be restricted."));
     else if (!editable) banner(this.notices, "warning", t("You do not have permission to edit this document."));
     this.form.empty();
-    const row = (label) => { this.form.createEl("dt", { text: label }); return this.form.createEl("dd"); };
+    const row = label => { this.form.createEl("dt", { text: label }); return this.form.createEl("dd"); };
     const ownerCell = row(t("Document owner"));
     if (owner) personTag(ownerCell, owner, members, { note: owner === actor ? t("You") : "" });
-    else ownerCell.createSpan({ cls: "orbit-identity-muted", text: t("Not recorded") });
-
-    const priorities = row(t("Priority")).createDiv({ cls: "orbit-ui-segmented orbit-identity-priority", attr: { role: "group", "aria-label": t("Priority"), "data-field": "priority" } });
-    this.priorityButtons = PRIORITIES.map((priority) => {
-      const option = priorities.createEl("button", { text: t(PRIORITY_LABELS[priority]), attr: { "data-priority": priority, "aria-pressed": String(this.draft.priority === priority) } });
-      option.type = "button";
-      option.disabled = !editable;
-      option.addEventListener("click", () => {
-        this.draft.priority = priority;
-        for (const item of this.priorityButtons) item.setAttribute("aria-pressed", String(item === option));
+    else span(ownerCell, "orbit-identity-muted", t("Not recorded"));
+    const prio = div(row(t("Priority")), "orbit-ui-segmented orbit-identity-priority", undefined, { role: "group", "aria-label": t("Priority"), "data-field": "priority" });
+    this.priorityButtons = PRIORITIES.map(p => {
+      const opt = prio.createEl("button", { text: t(PRIORITY_LABELS[p]), attr: { "data-priority": p, "aria-pressed": String(this.draft.priority === p) } });
+      opt.type = "button";
+      opt.disabled = !editable;
+      opt.addEventListener("click", () => {
+        this.draft.priority = p;
+        for (const item of this.priorityButtons) item.setAttribute("aria-pressed", String(item === opt));
         this.update();
       });
-      return option;
+      return opt;
     });
-
-    const choices = row(t("Permissions")).createDiv({ cls: "orbit-identity-choices", attr: { role: "radiogroup", "aria-label": t("Permissions"), "data-field": "permission" } });
-    for (const permission of PERMISSIONS) {
-      const option = choices.createEl("label", { cls: "orbit-identity-choice" });
-      const radio = option.createEl("input", { type: "radio", attr: { name: "orbit-identity-permission" } });
-      radio.value = permission;
-      radio.checked = this.draft.permission === permission;
+    const choices = div(row(t("Permissions")), "orbit-identity-choices", undefined, { role: "radiogroup", "aria-label": t("Permissions"), "data-field": "permission" });
+    for (const perm of PERMISSIONS) {
+      const opt = choices.createEl("label", { cls: "orbit-identity-choice" });
+      const radio = opt.createEl("input", { type: "radio", attr: { name: "orbit-identity-permission" } });
+      radio.value = perm;
+      radio.checked = this.draft.permission === perm;
       radio.disabled = !policy;
-      radio.addEventListener("change", () => { if (!radio.checked) return; this.draft.permission = permission; this.renderEditors(policy, members); this.update(); });
-      const copy = option.createDiv({ cls: "orbit-identity-choice-copy" });
-      copy.createDiv({ cls: "orbit-identity-choice-title", text: t(PERMISSION_LABELS[permission]) });
-      copy.createDiv({ cls: "orbit-identity-choice-help", text: t(PERMISSION_HELP[permission]) });
+      radio.addEventListener("change", () => {
+        if (!radio.checked) return;
+        this.draft.permission = perm;
+        this.renderEditors(policy, members);
+        this.update();
+      });
+      const copy = div(opt, "orbit-identity-choice-copy");
+      div(copy, "orbit-identity-choice-title", t(PERMISSION_LABELS[perm]));
+      div(copy, "orbit-identity-choice-help", t(PERMISSION_HELP[perm]));
     }
-    if (owner && editable && !policy) choices.createDiv({ cls: "orbit-ui-field-help", text: t("Only the owner can change who may edit.") });
+    if (owner && editable && !policy) this.help(choices, t("Only the owner can change who may edit."));
     this.editorsLabel = this.form.createEl("dt", { text: t("Editors") });
     this.editorsCell = this.form.createEl("dd");
-    const people = this.editorsCell.createDiv({ cls: "orbit-identity-people", attr: { "data-field": "editors" } });
-    this.editorsList = people.createDiv({ cls: "orbit-identity-people-list" });
-    this.chooseButton = policy ? button(people, t("Choose members"), () => pickMembers(this.app, this.draft.editors, (selected) => { this.draft.editors = selected; this.renderEditors(policy, members); this.update(); }), { quiet: true, small: true, icon: "user-plus" }) : null;
+    const people = div(this.editorsCell, "orbit-identity-people", undefined, { "data-field": "editors" });
+    this.editorsList = div(people, "orbit-identity-people-list");
+    this.chooseButton = policy
+      ? button(people, t("Choose members"), () => pickMembers(this.app, this.draft.editors, sel => {
+        this.draft.editors = sel;
+        this.renderEditors(policy, members);
+        this.update();
+      }), { quiet: true, small: true, icon: "user-plus" })
+      : null;
     this.renderEditors(policy, members);
     this.update();
   }
-
   renderEditors(policy, members) {
-    const hidden = this.draft.permission !== "participants";
-    this.editorsLabel.hidden = hidden; this.editorsCell.hidden = hidden;
+    this.editorsLabel.hidden = this.editorsCell.hidden = this.draft.permission !== "participants";
     this.editorsList.empty();
-    for (const login of this.draft.editors) {
-      const remove = policy ? () => { this.draft.editors = this.draft.editors.filter(item => item !== login); this.renderEditors(policy, members); this.update(); this.chooseButton?.focus(); } : null;
-      personTag(this.editorsList, login, members, { remove });
+    for (const l of this.draft.editors) {
+      personTag(this.editorsList, l, members, {
+        remove: policy ? () => {
+          this.draft.editors = this.draft.editors.filter(x => x !== l);
+          this.renderEditors(policy, members);
+          this.update();
+          this.chooseButton?.focus();
+        } : null,
+      });
     }
-    if (!this.draft.editors.length) this.editorsList.createSpan({ cls: "orbit-identity-muted", text: t("No editors chosen") });
+    if (!this.draft.editors.length) span(this.editorsList, "orbit-identity-muted", t("No editors chosen"));
   }
-
   patch() {
     if (!this.base) return {};
-    const values = this.base.values, patch = {};
-    if (this.draft.priority !== values.priority) patch.priority = this.draft.priority;
-    if (this.draft.permission !== values.permission) patch.permission = this.draft.permission;
-    if (JSON.stringify([...this.draft.editors].sort()) !== JSON.stringify([...values.editors].sort())) patch.editors = [...this.draft.editors];
-    return patch;
+    const v = this.base.values, out = {};
+    if (this.draft.priority !== v.priority) out.priority = this.draft.priority;
+    if (this.draft.permission !== v.permission) out.permission = this.draft.permission;
+    if (JSON.stringify([...this.draft.editors].sort()) !== JSON.stringify([...v.editors].sort())) out.editors = [...this.draft.editors];
+    return out;
   }
-
-  update() {
-    if (!this.saveButton) return;
-    this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length;
-  }
-
-  async submit() {
+  update() { if (this.saveButton) this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length; }
+  submit() {
     const patch = this.patch();
-    if (this.busy || !Object.keys(patch).length) return;
-    this.busy = true; this.errorEl.empty(); this.update();
-    try {
-      await runBusy(this.saveButton, () => this.save(patch));
-    } catch (error) { this.showError(error); }
-    finally { this.busy = false; if (!this.closed) this.update(); }
+    return Object.keys(patch).length ? this.runBusy(this.saveButton, () => this.save(patch), () => this.update()) : Promise.resolve();
   }
-
   async save(patch) {
     await this.plugin.access?.ready?.();
-    const accessDoc = this.base ? { owner: this.base.values.owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] } : null;
-    this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: accessDoc });
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
-    const { raw, policy } = await this.read();
-    if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
-      this.base = policy; this.render();
-      throw new Error(t("This note's priority or permission changed meanwhile. Review the current values and save again."));
+    this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: this.accessDoc() });
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
     }
-    await this.plugin.request({ operation: "document.update", path: this.file.path, patch, expectedHash: digest(raw) });
+    const { policy } = await this.read();
+    if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
+      this.base = policy;
+      this.render();
+      fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
+    }
+    if (typeof this.plugin.saveDocumentPolicy === "function") await this.plugin.saveDocumentPolicy(this.file.path, patch);
+    else if (typeof this.plugin.workspaceService?.setDocumentPolicy === "function") await this.plugin.workspaceService.setDocumentPolicy(this.file.path, patch);
     this.close();
   }
 }

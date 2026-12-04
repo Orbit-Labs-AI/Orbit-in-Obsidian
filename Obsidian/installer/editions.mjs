@@ -4,13 +4,16 @@ import { fileURLToPath } from "node:url";
 
 import { PLUGIN_IDS, PLUGIN_FOLDERS } from "../orbit-collab-core/plugins.mjs";
 
-const installerDir = path.dirname(fileURLToPath(import.meta.url));
-const suite = JSON.parse(readFileSync(path.join(installerDir, "../orbit-collab-core/suite.json"), "utf8"));
-const PERSONAL_PLUGINS = Object.freeze(["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const suite = JSON.parse(readFileSync(path.join(dir, "../orbit-collab-core/suite.json"), "utf8"));
+const PERSONAL_CORE = Object.freeze(["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-diagrams", "orbit-pdf"]);
+const PERSONAL_OPTIONAL = Object.freeze(["orbit-projects", "orbit-tweet-card"]);
+const PERSONAL_PLUGINS = Object.freeze([...PERSONAL_CORE, ...PERSONAL_OPTIONAL]);
+const REPO = "Orbit-Labs-AI/Orbit-in-Obsidian";
 
 export const EDITIONS = Object.freeze({
   team: Object.freeze({
-    repository: "Orbit-Labs-AI/Orbit-in-Obsidian",
+    repository: REPO,
     product: suite.name,
     tagPrefix: "orbit-collab-v",
     plugins: PLUGIN_IDS,
@@ -20,13 +23,16 @@ export const EDITIONS = Object.freeze({
     other: "personal",
   }),
   personal: Object.freeze({
-    repository: "Orbit-Labs-AI/Orbit-in-Obsidian",
+    repository: REPO,
     product: "Orbit in Obsidian Personal",
     tagPrefix: "orbit-personal-v",
+    corePlugins: PERSONAL_CORE,
+    defaultPlugins: PERSONAL_CORE,
+    optionalPlugins: PERSONAL_OPTIONAL,
     plugins: PERSONAL_PLUGINS,
     folders: Object.freeze(Object.fromEntries(PERSONAL_PLUGINS.map(id => [id, `orbit-personal/dist/${id}`]))),
     version: "",
-    refuses: Object.freeze(["orbit-identity", "orbit-sync", "orbit-decisions", "orbit-comments", "orbit-projects"]),
+    refuses: Object.freeze(["orbit-identity", "orbit-sync", "orbit-decisions", "orbit-comments"]),
     other: "team",
   }),
 });

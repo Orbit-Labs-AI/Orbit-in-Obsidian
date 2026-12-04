@@ -1,51 +1,49 @@
 "use strict";
 
 const fs = require("node:fs");
-const nodePath = require("node:path");
+const path = require("node:path");
 const os = require("node:os");
 
-const GIT_DIR_POINTER = /^gitdir:\s*(.+?)\s*$/m;
+const GIT_DIR_RE = /^gitdir:\s*(.+?)\s*$/m;
 
-function homeOf(env) {
-  if (typeof env.HOME === "string" && env.HOME) return env.HOME;
-  try { return os.homedir(); } catch { return ""; }
-}
-
-async function repositoryConfig(basePath, files) {
-  const dot = nodePath.join(basePath, ".git");
+async function repoConfigs(base, files) {
+  const dot = path.join(base, ".git");
   try {
-    const info = await files.stat(dot);
-    if (info.isDirectory()) return nodePath.join(dot, "config");
-  } catch { return ""; }
+    if ((await files.stat(dot)).isDirectory()) return [path.join(dot, "config")];
+  } catch { return []; }
   try {
-    const pointer = GIT_DIR_POINTER.exec(await files.readFile(dot, "utf8"))?.[1];
-    return pointer ? nodePath.join(nodePath.resolve(basePath, pointer), "config") : "";
-  } catch { return ""; }
+    const ptr = GIT_DIR_RE.exec(await files.readFile(dot, "utf8"))?.[1];
+    if (!ptr) return [];
+    const gitDir = path.resolve(base, ptr);
+    const common = await files.readFile(path.join(gitDir, "commondir"), "utf8").then(s => s.trim(), () => "");
+    const commonDir = common ? path.resolve(gitDir, common) : gitDir;
+    return commonDir !== gitDir
+      ? [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]
+      : [path.join(gitDir, "config")];
+  } catch { return []; }
 }
 
 function userConfigs(env) {
-  const home = homeOf(env);
-  const ignoresUser = env.GIT_CONFIG_NOGLOBAL === "1";
-  const globalConfig = env.GIT_CONFIG_GLOBAL || (ignoresUser || !home ? "" : nodePath.join(home, ".gitconfig"));
-  const xdgBase = env.XDG_CONFIG_HOME || (home ? nodePath.join(home, ".config") : "");
-  const xdgConfig = ignoresUser || !xdgBase ? "" : nodePath.join(xdgBase, "git", "config");
-  return [globalConfig, xdgConfig].filter(Boolean);
+  let home = typeof env.HOME === "string" && env.HOME ? env.HOME : "";
+  if (!home) { try { home = os.homedir(); } catch { home = ""; } }
+  const noGlobal = env.GIT_CONFIG_NOGLOBAL === "1";
+  const xdg = env.XDG_CONFIG_HOME || (home ? path.join(home, ".config") : "");
+  return [
+    env.GIT_CONFIG_GLOBAL || (noGlobal || !home ? "" : path.join(home, ".gitconfig")),
+    noGlobal || !xdg ? "" : path.join(xdg, "git", "config"),
+  ].filter(Boolean);
 }
 
-async function identityStamp(basePath, { files = fs.promises, env = process.env } = {}) {
-  if (typeof basePath !== "string" || !basePath) return "";
-  const repository = await repositoryConfig(basePath, files);
-  if (!repository) return "";
-  const parts = [];
-  for (const file of [repository, ...userConfigs(env)]) {
-    try {
-      const info = await files.stat(file);
-      parts.push(`${info.ino || 0}:${info.mtimeMs}:${info.ctimeMs || 0}:${info.size}`);
-    } catch {
-      parts.push("-");
-    }
-  }
-  return parts[0] === "-" ? "" : `${[env.GIT_CONFIG_GLOBAL || "", env.XDG_CONFIG_HOME || "", env.GIT_CONFIG_NOGLOBAL || ""].join("\0")}|${parts.join("|")}`;
+async function identityStamp(base, { files = fs.promises, env = process.env } = {}) {
+  if (typeof base !== "string" || !base) return "";
+  const configs = await repoConfigs(base, files);
+  if (!configs.length) return "";
+  const parts = await Promise.all([...configs, ...userConfigs(env)].map(file =>
+    files.stat(file).then(s => `${s.ino || 0}:${s.mtimeMs}:${s.ctimeMs || 0}:${s.size}`, () => "-"),
+  ));
+  if (parts[0] === "-") return "";
+  const prefix = [env.GIT_CONFIG_GLOBAL || "", env.XDG_CONFIG_HOME || "", env.GIT_CONFIG_NOGLOBAL || ""].join("\0");
+  return `${prefix}|${parts.join("|")}`;
 }
 
 module.exports = { identityStamp };
