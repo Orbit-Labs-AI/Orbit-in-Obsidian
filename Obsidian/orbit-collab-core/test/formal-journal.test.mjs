@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { createRng, forAll, runStateMachine } from "../../orbit-core/test/helpers/model-check.mjs";
-import { createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
+import { createInstrumentedDiskAdapter, createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
 
 const require = createRequire(import.meta.url);
 const layout = require("../../orbit-core/collab/store-layout.js");
@@ -369,14 +369,16 @@ describe("formal verification (a): store & journal convergence, compaction and c
     assert.equal(parsed.events.length, 1);
     assert.equal(parsed.malformedLines, 1);
     await withTempDir("orbit-unified-atomic-", async dir => {
-      const adapter = createMemoryAdapter();
+      const adapter = createInstrumentedDiskAdapter(dir);
+      const rel = "Collaboration/records/tasks-db/test.json";
       await Promise.all([
-        unified.atomicWriteFile(adapter, "Collaboration/records/tasks-db/test.json", "{\"a\":1}"),
-        unified.atomicWriteFile(adapter, "Collaboration/records/tasks-db/test.json", "{\"a\":2}"),
+        unified.atomicWriteFile(adapter, rel, "{\"a\":1}"),
+        unified.atomicWriteFile(adapter, rel, "{\"a\":2}"),
       ]);
-      const finalText = await adapter.read("Collaboration/records/tasks-db/test.json");
+      const finalText = await adapter.read(rel);
       assert.ok(finalText === "{\"a\":1}" || finalText === "{\"a\":2}");
-      assert.ok(dir.length > 0);
+      const diskEntries = await fsp.readdir(path.join(dir, "Collaboration/records/tasks-db"));
+      assert.equal(diskEntries.some(name => name.includes(".tmp")), false, `atomicWriteFile left .tmp files: ${diskEntries.join(",")}`);
     });
   });
 });

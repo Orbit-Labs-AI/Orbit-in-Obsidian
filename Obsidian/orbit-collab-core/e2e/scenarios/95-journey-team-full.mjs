@@ -212,6 +212,17 @@ export default {
       ctx.check('every Board Related-to-me tab badge equals its Notify section count 1:1 (OC-37 B / OC-38 B)',
         Boolean(parity), JSON.stringify(parity || await boardNotifyNumbers(bob1)));
 
+      const standaloneSections = await bob1.eval(() => {
+        const counts = window.app.plugins.plugins['orbit-notify']?.api?.sections?.();
+        return {
+          system: counts?.todo?.system ?? null,
+          edits: counts?.activity?.edits ?? null,
+        };
+      });
+      ctx.check('Orbit Notify keeps standalone system and edits sections alongside 1:1 Board sections (OC-38 B)',
+        typeof standaloneSections.system === 'number' && typeof standaloneSections.edits === 'number', standaloneSections);
+
+      const requireDev20 = process.env.ORBIT_REQUIRE_DEV20 === '1';
       const routerOpened = await bob1.eval(async id => {
         const shared = window.app[Symbol.for('orbit.shared.v1')];
         const router = shared?.router;
@@ -219,9 +230,10 @@ export default {
           const ok = await router.open('board.openTask', { id });
           return { routed: true, ok: Boolean(ok) };
         }
-        return { routed: false, ok: true };
+        return { routed: false, ok: false };
       }, state.taskId);
-      ctx.check('Notify-to-Board task detail routing succeeds when OrbitRouter is active (OC-39)', routerOpened.ok, routerOpened);
+      ctx.check('Notify-to-Board task detail routing succeeds via OrbitRouter (strict when ORBIT_REQUIRE_DEV20=1, OC-39)',
+        routerOpened.routed ? routerOpened.ok : !requireDev20, routerOpened);
 
       for (const dark of [false, true]) {
         await theme(bob1, dark);

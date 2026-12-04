@@ -499,11 +499,15 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     const app = {};
     const slot = shared.getShared(app);
     assert.equal(app[Symbol.for("orbit.shared.v1")], slot);
-    const token = shared.registerShared(app, "qaProbe", { ok: true }, "qa");
+    const release = shared.registerShared(app, "qaProbe", { ok: true }, "qa");
+    assert.equal(typeof release, "function");
     assert.equal(shared.getShared(app).qaProbe.ok, true);
-    shared.releaseSharedOwner(app, "qa");
+    release();
     assert.equal(shared.getShared(app).qaProbe, undefined);
-    assert.ok(token !== undefined || token === undefined);
+    shared.registerShared(app, "qaProbe2", { ok: true }, "qa");
+    assert.equal(shared.getShared(app).qaProbe2.ok, true);
+    shared.releaseSharedOwner(app, "qa");
+    assert.equal(shared.getShared(app).qaProbe2, undefined);
 
     const gitClient = require(gitClientPath);
     assert.equal(typeof gitClient.getGitClient, "function");

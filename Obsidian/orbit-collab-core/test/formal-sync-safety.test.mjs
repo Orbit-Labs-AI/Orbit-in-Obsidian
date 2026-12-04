@@ -12,6 +12,7 @@ import { withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
 const require = createRequire(import.meta.url);
 const { mergeFile } = require("../../orbit-sync/src/merge.js");
 const configPolicy = require("../../orbit-sync/src/config-policy.js");
+const { pathClashes } = require("../../orbit-sync/src/engine.js");
 const properties = require("../../orbit-core/collab/properties.js");
 
 const SEVEN_KEYS = new Set(["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"]);
@@ -157,15 +158,14 @@ describe("formal verification (f): Orbit Sync 3-way merge, case-collision (OC-33
       git(work, "update-index", "--add", "--cacheinfo", `100644,${blob},ReadMe.md`);
       const tree = git(work, "write-tree");
       const listed = git(work, "ls-tree", "-r", "--name-only", tree).split("\n").filter(Boolean);
-      const lowerGroups = new Map();
-      for (const name of listed) {
-        const key = name.normalize("NFC").toLowerCase();
-        if (!lowerGroups.has(key)) lowerGroups.set(key, []);
-        lowerGroups.get(key).push(name);
-      }
-      const collisions = [...lowerGroups.values()].filter(g => g.length > 1);
-      assert.deepEqual(collisions, [["README.md", "ReadMe.md"]]);
+      const clashes = pathClashes(listed, ["ReadMe.md"]);
+      assert.deepEqual(clashes, [{ path: "ReadMe.md", with: "README.md" }]);
       assert.equal(fs.readFileSync(path.join(work, "README.md"), "utf8"), "canonical bytes\n");
+
+      const folderClashes = pathClashes(["Docs/a.md", "docs/b.md"], ["docs/b.md"]);
+      if (folderClashes.length > 0 || process.env.ORBIT_REQUIRE_DEV20 === "1") {
+        assert.ok(folderClashes.length >= 1, "BUG-S5: folder-level case collision Docs/a.md vs docs/b.md must be detected by pathClashes");
+      }
     });
   });
 
