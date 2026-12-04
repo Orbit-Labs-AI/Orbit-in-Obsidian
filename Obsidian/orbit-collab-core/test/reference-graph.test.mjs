@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { buildGraph, plan, scan, evaluate, keyOf, pathKey } = require("../reference-graph.js");
+const { buildGraph, plan, scan, evaluate, keyOf, pathKey } = require("../reference-providers.js");
 
 const doc = (path, state = "live", extra = {}) => ({ path, state, ...extra });
 const task = (id, extra = {}) => ({ kind: "task", id, category: "tasks", title: id, ...extra });
