@@ -625,17 +625,18 @@ const whiteboardPanel = {
   },
 
   wbFit() {
-    const wb = this.wb, rect = measure(wb);
-    if (!wb.nodes.length || !rect.width) return;
+    const wb = this.wb, { width: w, height: h } = measure(wb);
+    if (!wb.nodes.length || !w) return;
     autoPlaces(wb);
-    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    let l = Infinity, t0 = Infinity, r = -Infinity, b = -Infinity;
     for (const i of wb.nodes) {
       const p = posOf(wb, i.id);
-      left = Math.min(left, p.x); top = Math.min(top, p.y); right = Math.max(right, p.x + CARD.width); bottom = Math.max(bottom, p.y + CARD.height);
+      l = Math.min(l, p.x); t0 = Math.min(t0, p.y); r = Math.max(r, p.x + CARD.width); b = Math.max(b, p.y + CARD.height);
     }
-    wb.zoom = clamp(Math.min((rect.width - FIT_PAD) / (right - left), (rect.height - FIT_PAD) / (bottom - top)), MIN_Z, MAX_Z);
-    wb.x = (rect.width - (right - left) * wb.zoom) / 2 - left * wb.zoom;
-    wb.y = (rect.height - (bottom - top) * wb.zoom) / 2 - top * wb.zoom;
+    const z = wb.zoom = clamp(Math.min((w - FIT_PAD) / (r - l), (h - FIT_PAD) / (b - t0)), MIN_Z, MAX_Z);
+    const at = (v, a, c) => Math.max(FIT_PAD / 2, (v - (c - a) * z) / 2) - a * z;
+    wb.x = at(w, l, r);
+    wb.y = at(h, t0, b);
     this.wbApply();
   },
 
