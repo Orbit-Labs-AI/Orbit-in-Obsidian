@@ -31,7 +31,7 @@ body .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: 
 body :is(.orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }
 body .orbit-ui-recipients-arrow { flex: none; color: var(--text-faint); }
 body .orbit-ui-recipients-more { flex: none; color: var(--text-faint); white-space: nowrap; }
-body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { min-width: 0; max-width: 100%; }
+body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }
 @supports (color: oklch(from red l c h)) {
   body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }
   body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }

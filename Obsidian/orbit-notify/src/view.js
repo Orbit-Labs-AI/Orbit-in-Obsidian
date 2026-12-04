@@ -92,9 +92,10 @@ function commentRef(row) {
 function glueTail(meta, group = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags"))) {
   const last = group?.lastElementChild;
   if (!last) return;
-  const after = [];
-  for (let next = group.nextElementSibling; next; next = next.nextElementSibling) if (!next.hidden) after.push(next);
-  if (!after.length || after.length > 3) return;
+  let time = group.nextElementSibling;
+  while (time && time.hidden) time = time.nextElementSibling;
+  if (!time?.classList.contains("orbit-notify-time")) return;
+  const after = [time];
   const glue = meta.ownerDocument.createElement("span");
   glue.className = "orbit-notify-glue";
   group.appendChild(glue);

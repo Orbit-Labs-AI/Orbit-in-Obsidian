@@ -6,6 +6,32 @@ const PI = { harness: 'Pi', model: 'Opus 5.5' };
 const NOTE = '产品与研发/通知测试/多人讨论串.md';
 const QUOTE = '这一段由多位参与者讨论。';
 const board = (host, body) => pluginRequest(host, 'orbit-notify', { operation: 'notify.board', ...body });
+const setWidth = (host, width) => host.eval(async width => {
+  const split = window.app.workspace.rightSplit, measure = () => Math.round(document.querySelector('.orbit-notify-inbox')?.getBoundingClientRect().width || 0);
+  if (split.collapsed) split.expand();
+  for (let attempt = 0; attempt < 20 && Math.abs(measure() - width) > 2; attempt++) {
+    if (typeof split.setSize === 'function') split.setSize(width); else split.containerEl.style.width = `${width}px`;
+    window.app.workspace.onLayoutChange?.();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+  return measure();
+}, width);
+const overlaps = host => host.eval(() => {
+  const problems = [];
+  const cards = [...document.querySelectorAll('.orbit-notify-row.is-card:not(.is-leaving):not(.is-snapshot)')].filter(row => row.querySelector('.orbit-ui-senders, .orbit-ui-participants') && row.getClientRects().length);
+  for (const row of cards) {
+    const box = row.querySelector('.orbit-notify-main').getBoundingClientRect();
+    const items = [...row.querySelectorAll('.orbit-notify-time, .orbit-ui-chip-label, .orbit-notify-card-title, .orbit-ui-recipients-arrow, .orbit-ui-recipients-more, .orbit-notify-more, .orbit-notify-comment-text')].filter(node => node.getClientRects().length && node.textContent.trim()).map(element => ({ element, rect: element.getBoundingClientRect() }));
+    for (const { element, rect } of items) if (rect.right > box.right + 1.5) problems.push(`overflow ${element.className}`);
+    for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) {
+      const one = items[a], two = items[b];
+      if (one.element.contains(two.element) || two.element.contains(one.element)) continue;
+      const w = Math.min(one.rect.right, two.rect.right) - Math.max(one.rect.left, two.rect.left), h = Math.min(one.rect.bottom, two.rect.bottom) - Math.max(one.rect.top, two.rect.top);
+      if (w > 1 && h > 1) problems.push(`overlap ${one.element.className} × ${two.element.className}`);
+    }
+  }
+  return { cards: cards.length, problems: [...new Set(problems)] };
+});
 const addressesOf = (host, id) => host.eval(async id => {
   const adapter = window.app.vault.adapter, found = [];
   const walk = async dir => { if (!await adapter.exists(dir)) return; const list = await adapter.list(dir); found.push(...list.files.filter(file => file.endsWith(`${id}.json`))); for (const sub of list.folders) await walk(sub); };
@@ -105,6 +131,16 @@ export default {
     ctx.check('the thread is one card, led by its newest reply, with its participants and the count of the others', Boolean(threadCard) && threadCard.cards === 1 && threadCard.text.includes('Pi 也看过')
       && ['maint@Claude Code@Opus 5.5', 'bob@Codex@GPT-6', 'bob@Pi@Opus 5.5'].every(key => threadCard.participants.includes(key)) && Boolean(threadCard.more), threadCard);
     await ctx.shot(maint, 'thread-card');
+    const sidebar = await maint.eval(() => ({ collapsed: window.app.workspace.rightSplit.collapsed, width: window.app.workspace.rightSplit.containerEl.getBoundingClientRect().width }));
+    ctx.defer(() => maint.eval(state => { const split = window.app.workspace.rightSplit; if (typeof split.setSize === 'function') split.setSize(state.width); else split.containerEl.style.width = `${state.width}px`; if (state.collapsed) split.collapse(); return true; }, sidebar));
+    await maint.eval(() => { const leaf = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]; if (leaf) window.app.workspace.revealLeaf(leaf); return true; });
+    for (const width of [240, 320]) {
+      const actual = await setWidth(maint, width);
+      await afterFrames(maint, 3);
+      const measured = await overlaps(maint);
+      ctx.check(`at a sidebar of ${width} px the senders and participants groups wrap without overlap (inbox ${actual} px)`, Math.abs(actual - width) <= 2 && measured.cards >= 2 && !measured.problems.length, measured);
+      await ctx.shot(maint, `groups-${width}`);
+    }
     const listed = await pluginRequest(maint, 'orbit-notify', { operation: 'notify.list' });
     const rows = (listed.value?.activity || []).filter(row => row.kind === 'comment' && row.path === NOTE);
     ctx.check('each reply keeps its own row and read mark under the one card', rows.length >= 2 && rows.every(row => row.read === false), JSON.stringify(rows.map(row => ({ id: row.id.slice(0, 8), read: row.read }))));
