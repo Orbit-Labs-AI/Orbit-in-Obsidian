@@ -4,18 +4,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 export const TOOLS = {
-  translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
-  'pi-metrics': { directory: 'Pi/pi-metrics', branch: 'pi-metrics', baseline: '0.0.0', manifests: ['package.json'] },
-  // Last documented local predecessor; only the 0.0.4 source snapshot is available.
-  // See Pi/rich-markdown/docs/provenance.md; do not synthesize older release tags.
-  'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
-  'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
-  'pi-antigravity': { directory: 'Pi/pi-antigravity', branch: 'pi-antigravity', baseline: '0.0.0', manifests: ['package.json', 'package-lock.json'] },
-  // Orbit Personal: five Obsidian plugins for one person's vault, with their own sources (core/ and plugins/). It has
-  // one version, in its package, in suite.json and in each plugin's manifest.
+  // The Personal edition (orbit-personal): five Obsidian plugins for one person's vault, with their own sources (core/
+  // and plugins/). It has one version, in its package, in suite.json and in each plugin's manifest.
   'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0',
     manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json'] },
-  // One suite, Orbit Collab: ten Obsidian plugins released together (eight bundled by the shared
+  // The Team edition (orbit-collab), one suite: ten Obsidian plugins released together (eight bundled by the shared
   // core's build.mjs: the six core plugins, Orbit Projects and, from suite 0.1.0, Orbit Cards in the
   // tweet-card folder; plus Split Explorer and Diagrams, whose main.js is their source). The suite version lives in suite.json,
   // which also lists the version of each plugin in the release; the core package carries the same
@@ -32,8 +25,9 @@ export const TOOLS = {
   // release is 0.0.1.
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
+    paths: ['Obsidian/install.sh'], folders: ['Obsidian/installer'],
     suite: {
-      name: 'Orbit Collab', manifest: 'suite.json', host: 'Obsidian/orbit-identity',
+      name: 'Orbit in Obsidian Team', manifest: 'suite.json', host: 'Obsidian/orbit-identity',
       build: { file: 'Obsidian/orbit-identity/src/plugin.js', pattern: /^const BUILD = "(\d{4}\.\d{2}\.\d{2})";$/m },
     },
     shipped: ['main.js', 'manifest.json', 'styles.css'],
@@ -46,10 +40,10 @@ export const TOOLS = {
   },
 };
 
-const SHARED_PATHS = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.pi-lens\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
+const SHARED_PATHS = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
 const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
 
-const ownsPath = (tool, file) => [tool.directory, ...Object.keys(tool.plugins ?? {})].some(directory => file.startsWith(`${directory}/`));
+const ownsPath = (tool, file) => (tool.paths ?? []).includes(file) || [tool.directory, ...Object.keys(tool.plugins ?? {}), ...(tool.folders ?? [])].some(directory => file.startsWith(`${directory}/`));
 
 function parseJson(text, label) {
   try {

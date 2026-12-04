@@ -1,117 +1,31 @@
-# Orbit Tools repository instructions
+# Orbit in Obsidian repository instructions
 
-These instructions apply to this repository and all tools added to it. Keep
-changes scoped to the requested work; preserve existing commits and unrelated
-working-tree changes. Several sessions share this checkout and switch its branch:
-commit or preserve your work before a switch, and commit only your own paths.
+These instructions apply to this repository: the two editions of Orbit in Obsidian, the Team edition (`orbit-collab`) and the Personal edition (`orbit-personal`). Keep changes scoped to the requested work; preserve existing commits and unrelated working-tree changes. Several sessions may share a checkout and switch its branch: commit or preserve your work before a switch, and commit only your own paths.
 
 ## Language and documentation
 
-- Use English for source identifiers, filenames, comments, user-facing messages,
-  technical documents, commit messages, and project metadata.
-- The repository root and every current or future tool must have an English
-  `README.md` and a complete Simplified Chinese `README.zh-CN.md`.
-- Any adapter/subdirectory that has its own README must use the same pair.
-- Update both language versions in the same change. Keep features, requirements,
-  commands, defaults, configuration, privacy, limitations, and uninstall steps
-  equivalent; a translation cannot be just a summary or redirect.
-- Put reciprocal language links near the top. Link to the matching language when
-  a counterpart exists. Add new tools to both root README directories.
-- Preserve non-English translation examples, regression fixtures, Unicode
-  matching syntax, and user data where exact text is functionally required.
-  Do not change translation behavior to make files appear English-only.
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a tool or changing its
-  documentation. Supporting technical documents remain English by default.
+- Use English for source identifiers, filenames, user-facing message keys, technical documents, commit messages and project metadata. Interface text has English keys and Simplified Chinese catalogs (`Obsidian/orbit-core/locales/`); the interface is Chinese by default.
+- Code holds no comments; a rule becomes a test title, a static check or a runtime guard.
+- The repository root and every package have an English `README.md` and a complete Simplified Chinese `README.zh-CN.md`, updated in the same change, with reciprocal language links near the top.
+- **Same-round documentation.** Every feature, behaviour, interface surface, command, setting, plugin API or agent bridge change updates the repository documentation (`docs/agent/`, `docs/human/en-US/`, `docs/human/zh-CN/`, the affected package READMEs) in the same round. Read [docs/README.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md) and follow [documentation-maintenance.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/documentation-maintenance.md).
+- Preserve non-English fixtures, Unicode matching syntax and user data where exact text is required.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing documentation or adding a package.
 
-## Changes and releases
+## Branches, changes and releases
 
-- Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
-  small pull requests made of focused commits, merged with merge commits.
-- Use independent long-lived branches: `translator`,
-  `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`,
-  `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
-  single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
-  keeping its own Personal storage/product contract) and
-  `orbit-collab` (the Orbit collaboration suite: shared `Obsidian/orbit-core`,
-  `Obsidian/orbit-collab-core` and ten plugins). Keep exactly these long-lived branches and
-  delete a short-lived branch once it is merged into `main`. Commit focused
-  improvements frequently; never mix unpublished
-  changes from different tools. Only tested version-release PRs enter `main`.
-- Develop, debug, fix and upgrade the Orbit collaboration suite by
-  [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
-  rounds with evidence first, contracts before parallel work, isolated end-to-end
-  tests that never touch the team vault, installation into TeamHub, the
-  distribution notice and the bilingual fix record.
-  Keep merge commits and the long-lived branches; merge released main back after
-  publication. Read [the release workflow](docs/releases.md).
-- Record every user-visible change in the tool's `CHANGELOG.md` and
-  `CHANGELOG.zh-CN.md`, under `## Unreleased`.
-- Release by raising only the last version number (`0.6.1` → `0.6.2`), in
-  all of that tool's manifests together (package, plugin/Obsidian manifest or
-  lockfile, as applicable). Never reset existing versions to `0.0.x`. Never raise
-  the middle or first number (`0.7.0`, `1.0.0`) without the user's explicit
-  approval for the exact tool/version: those are periodic milestone releases,
-  not the default for feature work. Do not manufacture approval comments.
-- The Orbit collaboration suite, Orbit Collab, has a suite version in
-  `Obsidian/orbit-collab-core/suite.json` and a version per plugin. Every suite
-  release raises the suite version by one patch; a plugin rises only when the
-  files it ships change. Identity carries the suite version. Follow
-  [Orbit Collab versions](docs/releases.md#orbit-collab-versions).
-- Run `node --test scripts/release-policy.test.mjs` and validate the release
-  against `origin/main` with `scripts/release-policy.mjs`. There is no CI
-  (GitHub Actions is disabled), so record these results in the release PR.
-- After the release PR merges, tag its merge commit `<tool>-v<version>` by hand,
-  for example `translator-v0.6.2`, and publish the GitHub Release with a title
-  and bilingual notes you write, following
-  [Publishing a release by hand](docs/releases.md#publishing-a-release-by-hand).
-  npm publication remains separately authorized. Do not tag development commits
-  or move existing tags. Local checks are not server-side branch protection;
-  report unavailable protections honestly.
+- Long-lived branches: `main` (released versions only), `orbit-collab` (the Team edition: `Obsidian/orbit-core`, `Obsidian/orbit-collab-core` and ten plugins) and `orbit-personal` (the Personal edition, `Obsidian/orbit-personal`). Both lines share the single-source `Obsidian/orbit-core/` through `scripts/sync-orbit-core.mjs`; the Personal edition keeps its own storage and product contract. Keep exactly these long-lived branches and delete a short-lived branch once it is merged.
+- Develop by [the development conventions](Obsidian/orbit-collab-core/docs/development.md) (Team) and [the Personal development guide](Obsidian/orbit-personal/docs/development.md): rounds with evidence first, contracts before parallel work, isolated end-to-end tests that never touch a real vault, then installation and the bilingual records.
+- Commit focused improvements often with explicit pathspecs, as `<type>(<line>): <summary>` with the trailer `Assisted-by: <agent>:<model>`. Never rebase, reset, force-push or amend a pushed commit; keep merge commits.
+- Record every member-visible change once in the edition's changelog, under `## Unreleased`, as [the changelog structure](docs/releases.md#changelogs) describes.
+- Release by raising only the last version number, in every manifest of that edition together; never raise the middle or first number without the maintainer's explicit approval for the exact edition and version. Follow [the release workflow](docs/releases.md); run `node --test scripts/release-policy.test.mjs` and validate the release with `scripts/release-policy.mjs`. There is no CI, so record the results in the release pull request.
+- After the release pull request merges, tag its merge commit `<line>-v<version>` (`orbit-collab-v0.1.0`, `orbit-personal-v0.0.9`) by hand and publish the GitHub Release with bilingual notes. Development builds may be published as pre-releases tagged on the installed commit. Never move or recreate a tag.
+- Plugin IDs, folder and package names and record file names stay as they are; installed devices update without migration. A build that every device needs before it is used (as 0.1.0-dev.18 is for comments) says so first in its changelog's Major changes.
 
 ## Verification and safety
 
-- Run the affected tool's documented tests. For Translator:
-  `cd Hooks/translator && npm run test:all`. For Pi Metrics:
-  `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
-  TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
-  README for path overrides and explicit host-test skips).
-- For Orbit Personal: `cd Obsidian/orbit-personal && npm run check` (syntax, every
-  bundle, no process module, no banned wording; no Obsidian needed). Read
-  [its design](Obsidian/orbit-personal/docs/design.md) before a change: one person,
-  no people fields, no `@`, one store folder. A fix that Orbit Personal and the
-  collaboration suite both need is made in both. Check a build only in an isolated
-  Obsidian with a synthetic vault
-  ([development guide](Obsidian/orbit-personal/docs/development.md)).
-- For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
-  (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
-  and the `npm test` of Split Explorer (`Obsidian/split-explorer`), Diagrams
-  (`Obsidian/diagrams`) and Tweet Card (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
-  harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
-- For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
-  Full tests require macOS/Linux and the selected Pi SDK's own TUI. Check Pi
-  1.5.0 and available older regression hosts with `PI_SDK_PATH`; report missing
-  hosts as unverified, never passed. Runtime support uses API/ownership checks,
-  not a version allowlist or SDK/TUI version-equality gate. Missing selected hosts
-  fail rather than skip. See its README for `PI_SDK_PATH` and standalone Translator
-  overrides. Preserve the documented 0.0.1–0.0.3 local history without inventing
-  source tags; the first available repository snapshot is 0.0.4.
-- For Pi Antigravity: `cd Pi/pi-antigravity && npm ci --ignore-scripts --legacy-peer-deps && npm run typecheck && npm test && npm audit --omit=dev`.
-  Type checking and host runtime tests resolve the installed Pi SDK via
-  `PI_SDK_PATH` or `~/.pi/agent/install/current-version` without paid API calls.
-  Track upstream selectively per `Pi/pi-antigravity/docs/upstream.md`; never replace wholesale from upstream npm releases.
-- Verify README language links, local links/anchors, and example commands after
-  documentation changes. Run `git diff --check` before committing.
-- Host-dependent tests may explicitly skip when the host is unavailable; report
-  skips rather than claiming complete verification. Never use paid model calls
-  merely to validate documentation.
-- Do not commit credentials, personal configuration, prompt/answer history,
-  session logs, generated host declarations, or test artifacts.
-- Deploy running services from stable release snapshots outside Git, never from
-  a checkout used to switch tool branches.
-- Preserve local installation links and ignored runtime data. Do not run the
-  installer against a user's configuration unless the task calls for it.
-- Retain the MIT license and notices. Keep package license/repository metadata
-  and README badges accurate; do not invent build, release, or coverage claims.
-- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit Tools` (Orbit Labs names
-  local folders with spaces, never hyphens; GitHub names keep theirs). Do not change its visibility
-  unless explicitly requested.
+- Team edition: `node Obsidian/orbit-collab-core/build.mjs`, `node Obsidian/orbit-collab-core/build.mjs --check` and `node Obsidian/orbit-collab-core/test/run-suites.mjs` (every test folder of the edition). End-to-end scenarios run only in the isolated harness ([testing guide](Obsidian/orbit-collab-core/docs/testing.md)).
+- Personal edition: `cd Obsidian/orbit-personal && npm run check && npm test`. Read [its design](Obsidian/orbit-personal/docs/design.md) first: one person, no people fields, no `@`, one store folder. A fix that both editions need is made in both.
+- Never test in a shared or personal vault, never open `obsidian://` URLs against a real vault, and never install into a vault unless the task calls for it.
+- Report real results, including skipped and unverified checks (for example Windows). Run `git diff --check` before committing.
+- Do not commit credentials, personal configuration, prompt or answer history, session logs or test artifacts. Retain the MIT license and notices; keep package license and repository metadata accurate.
+- GitHub repository: `Orbit-Labs-AI/Orbit-in-Obsidian`; canonical checkout folder name: `Orbit in Obsidian` (Orbit Labs names local folders with spaces; GitHub names keep their hyphens). Do not change its visibility unless explicitly asked.
