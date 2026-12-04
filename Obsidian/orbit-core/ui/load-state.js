@@ -3,12 +3,9 @@
 const LOAD_DEADLINE_MS = 15000;
 const LOAD_TIMEOUT_CODE = "ORBIT_LOAD_TIMEOUT";
 const LOAD_PHASES = Object.freeze(["idle", "loading", "refreshing", "ready", "empty", "error"]);
-const BUSY = new Set(["loading", "refreshing"]);
-const SETTLED = new Set(["ready", "empty", "error"]);
-
 const hasValue = v => v !== null && v !== undefined;
-const isBusyPhase = phase => BUSY.has(phase);
-const isSettledPhase = phase => SETTLED.has(phase);
+const isBusyPhase = p => p === "loading" || p === "refreshing";
+const isSettledPhase = p => p === "ready" || p === "empty" || p === "error";
 const positiveMs = (v, fallback) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fallback; };
 
 function loadTimeoutError(deadlineMs) {
@@ -33,14 +30,14 @@ const countOrNull = v => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
+const winTimer = k => (...a) => {
+  const w = globalThis.activeWindow;
+  return typeof w?.[k] === "function" ? w[k](...a) : globalThis[k](...a);
+};
+
 function createLoadState({
-  deadlineMs = LOAD_DEADLINE_MS,
-  isEmpty = () => false,
-  onChange,
-  now = () => Date.now(),
-  setTimer = (fn, ms) => (globalThis.activeWindow?.setTimeout || setTimeout)(fn, ms),
-  clearTimer = id => (globalThis.activeWindow?.clearTimeout || clearTimeout)(id),
-  value: initialValue,
+  deadlineMs = LOAD_DEADLINE_MS, isEmpty = () => false, onChange, now = () => Date.now(),
+  setTimer = winTimer("setTimeout"), clearTimer = winTimer("clearTimeout"), value: initialValue,
 } = {}) {
   const limitMs = positiveMs(deadlineMs, LOAD_DEADLINE_MS);
   const emptyTest = typeof isEmpty === "function" ? isEmpty : () => false;
@@ -95,10 +92,12 @@ function createLoadState({
   function finish(rec, outcome) {
     stopTimer(rec);
     rec.settled = true;
-    const fields = settledFields(rec, outcome);
-    const queued = trailing;
+    const fields = settledFields(rec, outcome), queued = trailing;
     trailing = null;
-    if (queued) { begin(queued, fields); return; }
+    if (queued) {
+      if (!rec.spec.quiet && Object.hasOwn(outcome, "error") && queued.quiet) lastRequest = rec.spec;
+      else { begin(queued, fields); return; }
+    }
     commit(fields);
     flushWaiters();
   }

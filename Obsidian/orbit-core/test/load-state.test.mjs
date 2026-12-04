@@ -584,4 +584,50 @@ describe("load state: an indicator always ends (contract section 5)", () => {
       assert.equal(clock.pending, 0);
     }
   });
+
+  it("default timers invoke activeWindow.setTimeout and clearTimeout as bound methods", () => {
+    const had = Object.prototype.hasOwnProperty.call(globalThis, "activeWindow");
+    const prev = globalThis.activeWindow;
+    let setCalls = 0, clearCalls = 0;
+    const fakeWin = {
+      setTimeout(fn, ms) {
+        if (this !== fakeWin) throw new TypeError("Illegal invocation");
+        setCalls++;
+        return { fn, ms };
+      },
+      clearTimeout(id) {
+        if (this !== fakeWin) throw new TypeError("Illegal invocation");
+        if (id) clearCalls++;
+      },
+    };
+    globalThis.activeWindow = fakeWin;
+    try {
+      const state = createLoadState({ deadlineMs: 50 });
+      void state.request(() => new Promise(() => {}));
+      assert.equal(setCalls, 1);
+      state.destroy();
+      assert.equal(clearCalls, 1);
+    } finally {
+      if (had) globalThis.activeWindow = prev;
+      else delete globalThis.activeWindow;
+    }
+  });
+
+  it("a non-quiet timeout or error is not swallowed by a coalesced quiet trailing request", async () => {
+    const { clock, state } = harness({ state: { deadlineMs: 50 } });
+    const { run, calls } = controlledRun();
+    void state.request(run, { quiet: false });
+    void state.request(run, { quiet: true, coalesce: true });
+    await clock.advance(50);
+    assert.equal(state.snapshot.phase, "error");
+    assert.equal(state.snapshot.quiet, false);
+    assert.equal(state.snapshot.error.code, LOAD_TIMEOUT_CODE);
+    assert.equal(state.busy, false);
+    assert.equal(calls.length, 1);
+    const retried = state.retry();
+    assert.equal(calls.length, 2);
+    assert.equal(state.snapshot.quiet, false);
+    calls[1].resolve("ok");
+    assert.equal((await retried).value, "ok");
+  });
 });
