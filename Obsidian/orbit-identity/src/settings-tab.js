@@ -1,43 +1,57 @@
 "use strict";
 
 const { PluginSettingTab, Setting } = require("obsidian");
-const { LEGACY_ROOT, rootOf, place } = require("../../orbit-collab-core/store-layout");
-const { pickMember } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
-const textWidth = require("../../orbit-collab-core/text-width");
-const { div, span, runBusy, fmtTime, teamSettings, messageOf, memberLabel, button, chip, banner, personTag, checkRow } = require("./ui");
 
-const LOCKABLE = Object.freeze([
+const layoutMod = () => require("../../orbit-collab-core/store-layout");
+const peopleMod = () => require("../../orbit-collab-core/people");
+const memberFoldersMod = () => require("../../orbit-collab-core/member-folders");
+const textWidthMod = () => require("../../orbit-collab-core/text-width");
+const uiMod = () => require("./ui");
+
+const BASE_LOCKABLE = Object.freeze([
   "language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder",
-  "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", "guidePage", ...textWidth.KEYS,
+  "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", "guidePage",
 ]);
 
-const SETTING_GROUPS = Object.freeze([
-  ["New notes", [
-    ["toggle", "autoAttributeNewNotes", "Automatically record document authors", "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled."],
-    ["toggle", "enableFolderAttribution", "Attribute new notes from the folder menu", "Adds “New attributed Markdown note” to the folder context menu."],
-    ["text", "defaultFolder", "Default new-note folder", "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.", { placeholder: "Notes" }],
-  ]],
-  ["Reminders", [
-    ["toggle", "remindersEnabled", "Enable local reminders", "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one."],
-  ]],
-  ["Text width", [
-    ["toggle", "textWidthSlider", "Show the text width slider", "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default."],
-    ["slider", "textWidthDefault", "Team default width", "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.", { min: textWidth.MIN, max: textWidth.MAX }],
-    ["slider", "textWidthSliderLength", "Slider length", "Length of the status-bar slider in pixels (60–240).", { min: textWidth.SLIDER_LENGTH.min, max: textWidth.SLIDER_LENGTH.max }],
-  ], "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100)."],
-  ["Member folders", [
-    ["text", "memberRoot", "Member root", "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.", { placeholder: DEFAULT_LAYOUT.memberRoot, raw: true, trim: true }],
-    ["text", "weeklyFolder", "Weekly folder", "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.", { placeholder: DEFAULT_LAYOUT.weeklyFolder, raw: true, trim: true }],
-  ]],
-]);
+function settingGroups() {
+  const tw = textWidthMod(), def = memberFoldersMod().DEFAULT_LAYOUT;
+  return [
+    ["New notes", [
+      ["toggle", "autoAttributeNewNotes", "Automatically record document authors",
+        "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled."],
+      ["toggle", "enableFolderAttribution", "Attribute new notes from the folder menu",
+        "Adds “New attributed Markdown note” to the folder context menu."],
+      ["text", "defaultFolder", "Default new-note folder",
+        "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.", { placeholder: "Notes" }],
+    ]],
+    ["Reminders", [
+      ["toggle", "remindersEnabled", "Enable local reminders",
+        "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one."],
+    ]],
+    ["Text width", [
+      ["toggle", "textWidthSlider", "Show the text width slider",
+        "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default."],
+      ["slider", "textWidthDefault", "Team default width",
+        "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.", { min: tw.MIN, max: tw.MAX }],
+      ["slider", "textWidthSliderLength", "Slider length",
+        "Length of the status-bar slider in pixels (60–240).", { min: tw.SLIDER_LENGTH.min, max: tw.SLIDER_LENGTH.max }],
+    ], "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100)."],
+    ["Member folders", [
+      ["text", "memberRoot", "Member root",
+        "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.", { placeholder: def.memberRoot, raw: true, trim: true }],
+      ["text", "weeklyFolder", "Weekly folder",
+        "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.", { placeholder: def.weeklyFolder, raw: true, trim: true }],
+    ]],
+  ];
+}
 
 const TIME_OPTS = Object.freeze({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const rowSetting = (el, name, desc, vars) => new Setting(el).setName(t(name)).setDesc(desc ? t(desc, vars) : "");
 const setStatus = (el, text, state) => { if (!el) return; el.setText(text); if (state) el.dataset.state = state; else delete el.dataset.state; };
 
 function drawReadiness(box, title, items, members, drawMeta) {
+  const { div, chip, personTag } = uiMod();
   const list = div(box, "orbit-identity-readiness");
   div(list, "orbit-identity-readiness-title", title);
   for (const m of [...items.filter(i => i.ready), ...items.filter(i => !i.ready)]) {
@@ -55,6 +69,9 @@ class IdentitySettingsTab extends PluginSettingTab {
 
   display() {
     this.hide();
+    const { div, runBusy, teamSettings, messageOf, button, banner } = uiMod();
+    const { place } = layoutMod();
+    const lockable = [...BASE_LOCKABLE, ...textWidthMod().KEYS];
     const el = this.containerEl;
     el.empty();
     el.addClass("orbit-identity-settings");
@@ -88,7 +105,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     rowSetting(el, "Language", "Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated.")
       .addDropdown(c => lock("language", c.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(v => { draft.language = v; edited(); })));
 
-    for (const [title, rows, note] of SETTING_GROUPS) {
+    for (const [title, rows, note] of settingGroups()) {
       head(title);
       for (const r of rows) addRow(r);
       if (note) el.createEl("p", { cls: "orbit-identity-settings-note", text: t(note) });
@@ -98,17 +115,27 @@ class IdentitySettingsTab extends PluginSettingTab {
     const guide = rowSetting(el, "Getting started", "The guide and the tour that a new member sees on the first start; open them again here at any time.");
     button(guide.controlEl, t("Open the guide"), () => { this.app.setting?.close?.(); this.plugin.guide?.open(); }, { hook: "open-guide" });
     button(guide.controlEl, t("Show me around"), () => { this.app.setting?.close?.(); this.plugin.guide?.startTour(); }, { hook: "start-tour" });
-    addRow(["text", "guidePage", "Full guide page", "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.", { placeholder: "知识与指南/使用说明.md", raw: true, trim: true }]);
+    addRow([
+      "text", "guidePage", "Full guide page",
+      "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.",
+      { placeholder: "知识与指南/使用说明.md", raw: true, trim: true },
+    ]);
 
     head("Privacy");
-    rowSetting(el, "Additional excluded folders", "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.")
+    rowSetting(
+      el, "Additional excluded folders",
+      "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.",
+    )
       .addTextArea(c => {
         c.setValue(exclusions).setPlaceholder(t("Personal\nResearch/Restricted")).onChange(v => { exclusions = v; edited(); });
         c.inputEl.rows = 4;
         lock("excludedFolders", c);
       });
 
-    const save = rowSetting(el, "Save settings", "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.");
+    const save = rowSetting(
+      el, "Save settings",
+      "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.",
+    );
     const saveBtn = button(save.controlEl, t("Save"), () => {
       setStatus(statusEl, "");
       void runBusy(saveBtn, async () => {
@@ -121,11 +148,17 @@ class IdentitySettingsTab extends PluginSettingTab {
         }
       });
     }, { primary: true, hook: "save" });
-    saveBtn.disabled = LOCKABLE.every(lockedKey);
+    saveBtn.disabled = lockable.every(lockedKey);
     statusEl = this.saveStatusEl = div(save.infoEl, "orbit-identity-settings-status", undefined, { role: "status", "aria-live": "polite" });
     if (this.saved) { setStatus(statusEl, t("Settings saved."), "saved"); this.saved = false; }
 
-    head("Team decisions", this.plugin.getActor() ? "Shared with every member through {path}, and saved at once." : "Shared with every member through {path}. Refresh your GitHub identity to change them.", { path: place("team") });
+    head(
+      "Team decisions",
+      this.plugin.getActor()
+        ? "Shared with every member through {path}, and saved at once."
+        : "Shared with every member through {path}. Refresh your GitHub identity to change them.",
+      { path: place("team") },
+    );
     this.teamEl = div(el, "orbit-identity-team");
     this.teamRevision = null;
     this.teamConfirm = 0;
@@ -139,11 +172,22 @@ class IdentitySettingsTab extends PluginSettingTab {
     this.storeRefs = ["orbit-store:changed", "orbit-team:changed"].map(ev => this.app.workspace.on(ev, () => this.renderStore()));
     this.renderStore();
 
-    head("Owners and permissions", "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.", { path: this.plugin.access?.file || "access.json" });
+    head(
+      "Owners and permissions",
+      "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.",
+      { path: this.plugin.access?.file || "access.json" },
+    );
     const maintainer = this.plugin.isAdmin(this.plugin.getActor()), rules = Object.keys(this.plugin.access?.rules?.() || {}).length;
-    rowSetting(el, "Enforce the rules", "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.", { count: rules })
+    rowSetting(
+      el, "Enforce the rules",
+      "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.",
+      { count: rules },
+    )
       .addToggle(c => c.setValue(Boolean(this.plugin.access?.enforce?.())).setDisabled(!maintainer).onChange(v => void this.plugin.access.setEnforce(v).catch(err => { this.plugin.notifyError(err); c.setValue(!v); })));
-    el.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal refreshes when its store files change, when Orbit Sync pulls and when Git updates; a full check every minute covers the rest and pauses while the window is hidden. A window focus rereads the Git identity only when its configuration changed. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+    el.createEl("p", {
+      cls: "orbit-identity-settings-footnote",
+      text: t("The journal refreshes when its store files change, when Orbit Sync pulls and when Git updates; a full check every minute covers the rest and pauses while the window is hidden. A window focus rereads the Git identity only when its configuration changed. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned."),
+    });
   }
 
   settingsChanged() {
@@ -155,6 +199,9 @@ class IdentitySettingsTab extends PluginSettingTab {
   renderTeam() {
     const { plugin } = this, box = this.teamEl;
     if (!box || plugin.disposed) return;
+    const { div, span, fmtTime, memberLabel, button, chip, banner, personTag, checkRow } = uiMod();
+    const { place } = layoutMod();
+    const { pickMember } = peopleMod();
     let readiness = { ready: [], waiting: [], devices: [], members: [] };
     try { readiness = plugin.readiness(); } catch {}
     const team = plugin.team(), problem = plugin.teamState?.problem || "", actor = plugin.getActor(), members = plugin.getMembers();
@@ -173,12 +220,24 @@ class IdentitySettingsTab extends PluginSettingTab {
     const guard = !problem && team.tieBreaker && actor && actor !== team.tieBreaker ? team.tieBreaker : "";
     const locked = !actor || Boolean(problem || this.teamBusy || guard);
     if (problem) {
-      banner(box, "warning", team.tieBreaker
+      const msg = team.tieBreaker
         ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: team.tieBreaker, error: problem })
-        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }), t("Repair or remove the file, then change the settings here."));
+        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem });
+      banner(box, "warning", msg, t("Repair or remove the file, then change the settings here."));
     } else if (guard) div(box, "orbit-identity-team-guard", t("Only the tie-breaker @{login} can change the team settings.", { login: guard }));
-    rowSetting(box, "Admins", admins.length ? "{members} may resolve, delete and restore others' comments (never change their words) and change others' tasks, documents and decisions." : "Nobody: Orbit Sync's team file names no maintainers.", { members: people(admins) }).settingEl.addClass("orbit-identity-team-admins");
-    const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(l => ({ login: l, ready: readiness.ready.includes(l), devices: readiness.devices.filter(d => d.login === l).map(d => ({ ...d, recordedAt: d.at })) }));
+    rowSetting(
+      box, "Admins",
+      admins.length
+        ? "{members} may resolve, delete and restore others' comments (never change their words) and change others' tasks, documents and decisions."
+        : "Nobody: Orbit Sync's team file names no maintainers.",
+      { members: people(admins) },
+    ).settingEl.addClass("orbit-identity-team-admins");
+    const roster = Array.isArray(readiness.members)
+      ? readiness.members
+      : [...readiness.ready, ...readiness.waiting].map(l => ({
+        login: l, ready: readiness.ready.includes(l),
+        devices: readiness.devices.filter(d => d.login === l).map(d => ({ ...d, recordedAt: d.at })),
+      }));
     const breaker = rowSetting(box, "Tie-breaker", "Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties.");
     breaker.settingEl.addClass("orbit-identity-team-breaker");
     div(breaker.descEl, "orbit-identity-team-warning", t("When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again."));
@@ -189,10 +248,15 @@ class IdentitySettingsTab extends PluginSettingTab {
     const format = new Setting(box).setName(t("Decision format 2 (editing and links)"));
     format.settingEl.addClass("orbit-identity-team-format");
     if (team.decisionFormat >= 2) {
-      format.setDesc(t("On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.", { date: fmtTime(team.decisionFormatAt, lang, TIME_OPTS), name: memberLabel(members, team.decisionFormatBy) }));
+      format.setDesc(t(
+        "On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.",
+        { date: fmtTime(team.decisionFormatAt, lang, TIME_OPTS), name: memberLabel(members, team.decisionFormatBy) },
+      ));
       chip(format.controlEl, t("On"), "green", "check");
     } else {
-      format.setDesc(t("Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on."));
+      format.setDesc(t(
+        "Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on.",
+      ));
       const onBtn = button(format.controlEl, t("Turn on"), () => {
         Object.assign(this, { teamConfirm: 1, teamChecked: false, teamError: "", teamNotice: "", teamFocus: true });
         this.renderTeam();
@@ -209,10 +273,17 @@ class IdentitySettingsTab extends PluginSettingTab {
       const panel = div(box, "orbit-identity-team-confirm"), waiting = people(readiness.waiting);
       let btnLabel = "Turn on", run = () => void this.saveTeam({ decisionFormat: 2 }).catch(() => {}), tone = "primary", last = true;
       if (this.teamConfirm === 1 && readiness.waiting.length) {
-        banner(panel, "warning", t("{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.", { members: waiting }), t("Ask them to update Orbit first; each name leaves this list once its device runs the new build."));
+        banner(
+          panel, "warning",
+          t("{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.", { members: waiting }),
+          t("Ask them to update Orbit first; each name leaves this list once its device runs the new build."),
+        );
         btnLabel = "Turn on anyway"; tone = ""; last = false; run = () => { this.teamConfirm = 2; this.teamFocus = true; this.renderTeam(); };
       } else if (this.teamConfirm === 1) {
-        banner(panel, "info", t("Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off."));
+        banner(
+          panel, "info",
+          t("Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off."),
+        );
       } else {
         banner(panel, "error", t("Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.", { members: waiting }));
         btnLabel = "Turn on now"; tone = "danger"; run = () => void this.saveTeam({ decisionFormat: 2, force: true }).catch(() => {});
@@ -240,6 +311,8 @@ class IdentitySettingsTab extends PluginSettingTab {
   renderStore() {
     const { plugin } = this, box = this.storeEl;
     if (!box || plugin.disposed) return;
+    const { div, fmtTime, messageOf, memberLabel, button, chip, banner } = uiMod();
+    const { LEGACY_ROOT, rootOf } = layoutMod();
     const gen = this.storeGeneration = (this.storeGeneration || 0) + 1;
     void plugin.storeStatus().then(st => {
       if (gen !== this.storeGeneration || !box.isConnected) return;
@@ -251,16 +324,34 @@ class IdentitySettingsTab extends PluginSettingTab {
       const cur = new Setting(box).setName(t("Store layout"));
       if (st.layout === 2) {
         cur.setDesc(st.movedBy
-          ? t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.", { path: `${rootOf(2)}/`, name: memberLabel(members, st.movedBy), date: fmtTime(st.movedAt, lang, TIME_OPTS) })
+          ? t(
+            "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.",
+            { path: `${rootOf(2)}/`, name: memberLabel(members, st.movedBy), date: fmtTime(st.movedAt, lang, TIME_OPTS) },
+          )
           : t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.", { path: `${rootOf(2)}/` }));
         chip(cur.controlEl, t("Layout 2"), "green", "check");
-        if (st.legacy) banner(box, "info", t("{count} file(s) that older Orbit builds wrote are still in {path}.", { count: st.legacy, path: `${LEGACY_ROOT}/` }), t("Orbit moves them into place on its own; a file that differs from its copy stays for review."));
+        if (st.legacy) {
+          banner(
+            box, "info",
+            t("{count} file(s) that older Orbit builds wrote are still in {path}.", { count: st.legacy, path: `${LEGACY_ROOT}/` }),
+            t("Orbit moves them into place on its own; a file that differs from its copy stays for review."),
+          );
+        }
       } else {
-        cur.setDesc(t("The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.", { path: `${LEGACY_ROOT}/`, target: `${rootOf(2)}/` }));
+        cur.setDesc(t(
+          "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.",
+          { path: `${LEGACY_ROOT}/`, target: `${rootOf(2)}/` },
+        ));
         chip(cur.controlEl, t("Layout 1"), "gray");
       }
       if (st.moving) banner(box, "info", st.progress?.total ? t("Moving Orbit's shared records: {done} of {total} files…", st.progress) : t("Pausing Orbit Sync before the move…"));
-      if (st.unfinished && !st.moving) banner(box, "warning", t("A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device."), t("The tie-breaker moves the store again to finish it."));
+      if (st.unfinished && !st.moving) {
+        banner(
+          box, "warning",
+          t("A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device."),
+          t("The tie-breaker moves the store again to finish it."),
+        );
+      }
       if (st.error && !st.moving) banner(box, "error", st.error);
       for (const [list, msg, fmt] of [
         [st.last?.kept, "{count} file(s) kept both copies because of a name clash:", i => `${i.path} → ${i.target}`],
@@ -290,7 +381,11 @@ class IdentitySettingsTab extends PluginSettingTab {
           });
         };
         if (this.storeConfirm && st.waiting.length) {
-          banner(box, "warning", t("{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.", { members: st.waiting.map(l => memberLabel(members, l)).join(", "), path: `${LEGACY_ROOT}/` }), t("Ask them to update Orbit first; each name turns ready once its device runs 0.0.6."));
+          banner(
+            box, "warning",
+            t("{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.", { members: st.waiting.map(l => memberLabel(members, l)).join(", "), path: `${LEGACY_ROOT}/` }),
+            t("Ask them to update Orbit first; each name turns ready once its device runs 0.0.6."),
+          );
           button(move.controlEl, t("Cancel"), () => { this.storeConfirm = false; this.renderStore(); }, { quiet: true });
           button(move.controlEl, t("Move anyway"), () => run(true), { primary: true, danger: true }).disabled = Boolean(this.storeBusy);
         } else {
@@ -315,7 +410,7 @@ class IdentitySettingsTab extends PluginSettingTab {
       this.teamConfirm = 0;
       this.teamNotice = t(Object.hasOwn(patch, "decisionFormat") ? "Decision format 2 is on for the team." : "Saved for the team.");
     } catch (err) {
-      this.teamError = messageOf(err);
+      this.teamError = uiMod().messageOf(err);
       throw err;
     } finally {
       this.teamBusy = false;
@@ -325,6 +420,7 @@ class IdentitySettingsTab extends PluginSettingTab {
 
   renderState() {
     const { plugin } = this, actor = plugin.getActor(), problems = plugin.problems();
+    const { memberLabel, banner } = uiMod();
     const label = memberLabel(plugin.getMembers(), actor), rev = JSON.stringify([actor, label, problems]);
     if (!this.stateEl || this.stateRevision === rev) return;
     this.stateRevision = rev;

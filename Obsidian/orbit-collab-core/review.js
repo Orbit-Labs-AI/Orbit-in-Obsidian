@@ -6,10 +6,14 @@ const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
 const { documentPolicy } = require("./document-metadata");
 const props = require("./properties");
-const { GitHistory, gitBinary } = require("./git-history");
+let _gitHist = null;
+const gitHist = () => (_gitHist ||= require("./git-history"));
 const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
-const { reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT } = require("./review-state");
+const {
+  reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester,
+  waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+} = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
@@ -18,6 +22,11 @@ const digest = s => createHash("sha256").update(normText(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const linkedPath = r => { const m = /\[\[([^\]|#]+)/.exec(String(r || ""))?.[1]?.trim(); return m ? (/\.md$/i.test(m) ? m : `${m}.md`) : ""; };
 const startedAt = rec => String(rec?.history?.[0]?.at || "");
+const propsRefusal = (path, refused) => new Error(
+  t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
+    path, reason: t(props.REFUSALS[refused] || props.REFUSALS.syntax),
+  }),
+);
 const legacyAgentWrite = (p, fm) => legacyReview(fm) && /^Agent\//i.test(String(p || ""));
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
@@ -108,7 +117,7 @@ class ReviewService {
   }
   async readFresh(file) {
     const raw = await this.app.vault.read(file), parsed = props.parse(raw);
-    if (parsed.refused) throw new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path: file.path, reason: t(props.REFUSALS[parsed.refused] || props.REFUSALS.syntax) }));
+    if (parsed.refused) throw propsRefusal(file.path, parsed.refused);
     this.rememberCallout(file.path, raw, { quiet: true });
     return { raw, parsed };
   }
@@ -205,7 +214,7 @@ class ReviewService {
   planOptions(p) { const ext = this.plugin.extension; return { path: p, section: ext?.sectionOf?.(p) ?? null, location: ext?.locationOf?.(p) ?? null }; }
   refusedProperties(file, raw, patch = null) {
     const preview = props.plan(raw, { ...this.planOptions(file.path), ...(patch ? { patch } : {}) });
-    if (preview.refused) throw new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path: file.path, reason: t(props.REFUSALS[preview.refused] || props.REFUSALS.syntax) }));
+    if (preview.refused) throw propsRefusal(file.path, preview.refused);
   }
 
   async step(p, to, expected, request = false) {
@@ -256,7 +265,7 @@ class ReviewService {
       if (expectedDigest && digest(raw) !== expectedDigest) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw), { banner, patch = null } = read.refused ? {} : change(read.frontmatter);
       const res = read.refused ? read : props.plan(raw, { ...opts, patch });
-      if (res.refused) throw new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path: file.path, reason: t(props.REFUSALS[res.refused] || props.REFUSALS.syntax) }));
+      if (res.refused) throw propsRefusal(file.path, res.refused);
       written = banner !== undefined ? withBanner(res.text, banner) : res.text;
       return written;
     });
@@ -349,6 +358,7 @@ class ReviewService {
     const file = this.file(p), info = this.describe(file), events = [], notes = [], api = this.plugin.api;
     let git = null;
     try {
+      const { GitHistory, gitBinary } = gitHist();
       git = new GitHistory({ root: this.app.vault.adapter.getBasePath?.(), gitPath: await gitBinary(this.app) });
       if (!(await git.available())) throw new Error(t("The vault is not a Git repository with commits."));
       const commits = (await git.fileLog(file.path, 80)).reverse();

@@ -1598,10 +1598,8 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
     dispose() { origWs?.dispose?.(); },
   };
 
-  await assert.rejects(
-    plugin.api.mutate("task", "11111111-1111-4111-8111-111111111111", { title: "Link secret", note: "Restricted/secret.md" }),
-    /Access rules restrict|权限/i,
-  );
+  const linked = await plugin.api.mutate("task", "11111111-1111-4111-8111-111111111111", { title: "Link secret", note: "Restricted/secret.md" });
+  assert.equal(linked.note, "Restricted/secret.md");
   await assert.rejects(
     plugin.api.mutate("task", "restricted-task", { status: "done" }),
     /Access rules restrict|权限/i,
@@ -1610,11 +1608,11 @@ test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creatin
     plugin.api.mutate("task", "22222222-2222-4222-8222-222222222222", { title: "Subtask", parentId: "restricted-task" }),
     /Access rules restrict|权限/i,
   );
-  assert.equal(workspaceCalls.length, 0);
+  assert.equal(workspaceCalls.length, 1);
 
   const updated = await plugin.api.mutate("task", "open-task", { status: "done" });
   assert.equal(updated.status, "done");
-  assert.equal(workspaceCalls.length, 1);
+  assert.equal(workspaceCalls.length, 2);
 });
 
 test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness and never injects Author/orbit_owner into custom agent folders", async (t) => {

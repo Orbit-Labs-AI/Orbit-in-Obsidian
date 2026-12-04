@@ -4,18 +4,19 @@ const { Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
-const { renderPerson, pickMembers } = require("../../orbit-collab-core/people");
-const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
-const { parseTrailers } = require("../../orbit-collab-core/editing");
-const { openChanges } = require("../../orbit-collab-core/changes");
-const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
-const kit = require("../../orbit-collab-core/ui-kit");
 const {
   OrbitModal, refuse, fail, div, span, runBusy, fmtTime,
   memberLabel, button, banner, personTag, listRow, PERMISSION_LABELS,
 } = require("./ui");
+
+const peopleMod = () => require("../../orbit-collab-core/people");
+const gitHistoryMod = () => require("../../orbit-collab-core/git-history");
+const editingMod = () => require("../../orbit-collab-core/editing");
+const changesMod = () => require("../../orbit-collab-core/changes");
+const windowedMod = () => require("../../orbit-collab-core/windowed-list");
+const liveEditorMod = () => require("../../orbit-core/ui/live-editor");
+const kitMod = () => require("../../orbit-collab-core/ui-kit");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40, LOG_BUFFER = 64 * 1048576;
 const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
@@ -273,7 +274,7 @@ class AccessHost {
   }
 
   isEmbeddedLiveEditor(view) {
-    const facet = getLiveEditorFacet();
+    const facet = liveEditorMod().getLiveEditorFacet();
     if (facet && typeof view?.state?.facet === "function") { try { if (view.state.facet(facet)) return true; } catch {} }
     return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
   }
@@ -388,6 +389,7 @@ class AccessHost {
   async sessions(folder) {
     const root = this.app.vault.adapter.getBasePath?.();
     if (!root) fail("A desktop filesystem vault is required to read Git identity.");
+    const { GitHistory, gitBinary } = gitHistoryMod();
     const git = new GitHistory({ root, gitPath: await gitBinary(this.app), logger: this.plugin.logger });
     try {
       if (!await git.available()) fail("The vault is not a Git repository with commits.");
@@ -411,7 +413,7 @@ class AccessHost {
         const notes = c.paths.filter(e => /\.md$/i.test(e.path) && within(e.path, folder));
         const changedRules = ruleChanged.has(c.sha);
         if (!notes.length && !changedRules) continue;
-        const trailers = new Map(parseTrailers(c.message).map(i => [i.path, i.session]));
+        const trailers = new Map(editingMod().parseTrailers(c.message).map(i => [i.path, i.session]));
         const login = c.login || c.email || "", day = dayOf(c.at), named = notes.map(e => trailers.get(e.path)).find(Boolean);
         const key = changedRules ? `access:${c.sha}` : named ? `s:${named}:${login}:${day}` : `a:${login}:${day}`;
         let session = open.get(key);
@@ -475,7 +477,7 @@ class AccessHost {
       title.createEl("a", { cls: "orbit-ui-list-text internal-link", text: k, attr: { href: "#" } }).addEventListener("click", e => { e.preventDefault(); this.openDialog(k); });
       if (rule.duty) span(title, "orbit-ui-list-meta", rule.duty);
       const people = span(row, "orbit-ui-list-people");
-      for (const l of rule.owners) renderPerson(people, l, { label: members.find(m => m.id === l)?.label, members });
+      for (const l of rule.owners) peopleMod().renderPerson(people, l, { label: members.find(m => m.id === l)?.label, members });
       const ed = rule.editors == null ? t("Editors: inherited") : rule.editors.includes("*") ? t("Editors: every member")
         : !rule.editors.length ? t("Editors: owners only") : t("Editors: {people}", { people: rule.editors.map(l => `@${memberLabel(members, l)}`).join("、") });
       span(row, "orbit-ui-list-meta", ed);
@@ -496,7 +498,7 @@ class AccessModal extends OrbitModal {
   render() {
     this.clear();
     div(this.contentEl, "orbit-ui-path", this.key);
-    const tabs = kit.segmented(this.contentEl, {
+    const tabs = kitMod().segmented(this.contentEl, {
       label: t("Owners and permissions"), value: this.tab,
       options: [{ id: "rules", label: t("Owners and permissions") }, { id: "history", label: t("Edit history") }],
       onChange: id => {
@@ -564,11 +566,14 @@ class AccessModal extends OrbitModal {
     };
     const ownersRow = mkRow("rule-owners", t("Owners")), ownersEl = span(ownersRow, "orbit-access-value");
     this.drawPeople(ownersEl, draft.owners, members);
-    button(ownersRow, t("Choose"), () => pickMembers(this.app, draft.owners, sel => { draft.owners = [...sel]; this.drawPeople(ownersEl, draft.owners, members); }), { quiet: true, small: true, icon: "user-plus", hook: "choose-owners" });
+    button(ownersRow, t("Choose"), () => peopleMod().pickMembers(this.app, draft.owners, sel => {
+      draft.owners = [...sel];
+      this.drawPeople(ownersEl, draft.owners, members);
+    }), { quiet: true, small: true, icon: "user-plus", hook: "choose-owners" });
     const editorsRow = mkRow("rule-editors", t("Editors")), editorsEl = div(editorsRow, "orbit-access-value");
     const mode = () => (draft.editors === undefined ? "inherit" : draft.editors.includes("*") ? "all" : draft.editors.length ? "people" : "owners");
     const showPeople = () => { editorsEl.empty(); if (mode() === "people") this.drawPeople(editorsEl, draft.editors, members); };
-    const modes = kit.segmented(editorsRow, {
+    const modes = kitMod().segmented(editorsRow, {
       label: t("Editors"), value: mode(),
       options: [{ id: "inherit", label: t("Inherited") }, { id: "all", label: t("Every member") }, { id: "owners", label: t("Owners only") }, { id: "people", label: t("Chosen people") }],
       onChange: id => {
@@ -576,7 +581,11 @@ class AccessModal extends OrbitModal {
         else if (id === "all") draft.editors = ["*"];
         else if (id === "owners") draft.editors = [];
         else {
-          pickMembers(this.app, (draft.editors || []).filter(l => l !== "*"), sel => { draft.editors = [...sel]; modes.set(mode()); showPeople(); });
+          peopleMod().pickMembers(this.app, (draft.editors || []).filter(l => l !== "*"), sel => {
+            draft.editors = [...sel];
+            modes.set(mode());
+            showPeople();
+          });
           modes.set(mode());
           return;
         }
@@ -623,10 +632,13 @@ class AccessModal extends OrbitModal {
         item.createEl("a", { text: t("View changes"), attr: { href: "#" } }).addEventListener("click", e => {
           e.preventDefault();
           this.close();
-          void openChanges(this.app, n.path, { change: { path: n.path, base: n.base, head: n.head, editor: s.login, at: new Date(s.end).toISOString() } }).catch(err => this.plugin.notifyError(err));
+          void changesMod().openChanges(this.app, n.path, {
+            change: { path: n.path, base: n.base, head: n.head, editor: s.login, at: new Date(s.end).toISOString() },
+          }).catch(err => this.plugin.notifyError(err));
         });
       }
     };
+    const { sentinel, nextCount } = windowedMod();
     const end = sentinel(list, {
       root: this.modalEl, label: () => t("Show more"),
       more: async () => {

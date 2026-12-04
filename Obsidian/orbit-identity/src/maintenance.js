@@ -309,8 +309,19 @@ class MaintenanceModal extends ReportModal {
       return;
     }
     const newer = held.records.some(e => e.hold === "newer") || held.files.some(e => e.kind === "newer");
-    this.help(sec, t("{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.", { records: held.records.length, files: held.files.length, ignored: held.ignored.length }));
-    this.help(sec, newer ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.") : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves."));
+    this.help(
+      sec,
+      t(
+        "{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.",
+        { records: held.records.length, files: held.files.length, ignored: held.ignored.length },
+      ),
+    );
+    this.help(
+      sec,
+      newer
+        ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.")
+        : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves."),
+    );
     const holder = div(sec);
     const draw = (by = {}) => {
       const who = p => (by[p] ? ` · ${t("added by {who}", { who: by[p] })}` : "");

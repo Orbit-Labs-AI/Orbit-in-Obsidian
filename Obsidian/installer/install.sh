@@ -120,7 +120,12 @@ need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installe
 os="$(uname -s)"
 case "$os" in
   Darwin) config_candidates=("$HOME/Library/Application Support/obsidian/obsidian.json") ;;
-  Linux) config_candidates=("${XDG_CONFIG_HOME:-$HOME/.config}/obsidian/obsidian.json" "$HOME/.var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json" "$HOME/snap/obsidian/current/.config/obsidian/obsidian.json") ;;
+  Linux)
+    config_candidates=(
+      "${XDG_CONFIG_HOME:-$HOME/.config}/obsidian/obsidian.json"
+      "$HOME/.var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"
+      "$HOME/snap/obsidian/current/.config/obsidian/obsidian.json"
+    ) ;;
   *) die "this installer runs on macOS and Linux; on Windows use install.ps1." ;;
 esac
 
@@ -213,7 +218,10 @@ JXA_HELPER=$(cat <<'JXA'
 ObjC.import("Foundation");
 const read = p => { const t = $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null); return t.isNil() ? null : ObjC.unwrap(t); };
 const load = (p, fb) => { const t = read(p); return t === null ? fb : JSON.parse(t); };
-const writeList = (p, it) => { if (!$.NSString.alloc.initWithUTF8String(JSON.stringify(it, null, 2) + "\n").writeToFileAtomicallyEncodingError(p, true, $.NSUTF8StringEncoding, null)) throw new Error("cannot write " + p); };
+const writeList = (p, it) => {
+  const s = $.NSString.alloc.initWithUTF8String(JSON.stringify(it, null, 2) + "\n");
+  if (!s.writeToFileAtomicallyEncodingError(p, true, $.NSUTF8StringEncoding, null)) throw new Error("cannot write " + p);
+};
 const vkey = t => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(t); return m ? { c: [+m[1], +m[2], +m[3]], p: m[4] ? m[4].split(".") : [] } : null; };
 const cmp = (a, b) => {
   for (let i = 0; i < 3; i++) if (a.c[i] !== b.c[i]) return a.c[i] - b.c[i];
@@ -231,7 +239,12 @@ const cmp = (a, b) => {
 const plist = p => { const v = load(p, []); if (!Array.isArray(v) || !v.every(x => typeof x === "string")) throw new Error("not a JSON list of plugin IDs: " + p); return v; };
 function run(argv) {
   const op = argv[0], args = argv.slice(1);
-  if (op === "vaults") return Object.values((load(args[0], {}) || {}).vaults || {}).filter(e => e && typeof e.path === "string" && e.path && !/[\n\t]/.test(e.path)).map(e => (e.open ? "1" : "0") + "\t" + e.path).join("\n");
+  if (op === "vaults") {
+    return Object.values((load(args[0], {}) || {}).vaults || {})
+      .filter(e => e && typeof e.path === "string" && e.path && !/[\n\t]/.test(e.path))
+      .map(e => (e.open ? "1" : "0") + "\t" + e.path)
+      .join("\n");
+  }
   if (op === "count") { const v = load(args[0], []); return String(Array.isArray(v) ? v.length : 0); }
   if (op === "release") {
     const [pref, want, pre] = [args[0], args[1], args[2] === "1"]; let best = null;
@@ -243,7 +256,12 @@ function run(argv) {
     }
     return best ? best.tag : "";
   }
-  if (op === "assets") return ((load(args[0], {}) || {}).assets || []).filter(a => a && (typeof a.id === "number" || typeof a.id === "string") && /^[0-9]+$/.test(String(a.id)) && typeof a.name === "string" && /^[0-9A-Za-z.+_-]+$/.test(a.name)).map(a => a.id + "\t" + a.name).join("\n");
+  if (op === "assets") {
+    return ((load(args[0], {}) || {}).assets || [])
+      .filter(a => a && (typeof a.id === "number" || typeof a.id === "string") && /^[0-9]+$/.test(String(a.id)) && typeof a.name === "string" && /^[0-9A-Za-z.+_-]+$/.test(a.name))
+      .map(a => a.id + "\t" + a.name)
+      .join("\n");
+  }
   if (op === "compare") { const a = vkey(args[0]), b = vkey(args[1]); return a && b ? String(Math.sign(cmp(a, b))) : "?"; }
   if (op === "manifest") { const v = load(args[0], {}) || {}; return (v.id || "") + "\t" + (v.version || ""); }
   if (op === "check") { plist(args[0]); return ""; }
@@ -433,12 +451,20 @@ for id in $REFUSES; do
     if [[ "$edition" == "personal" && "$id" == "orbit-identity" ]]; then
       hint=" (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)"
     fi
-    die "this vault runs $OTHER_PRODUCT: it has the plugin $id$hint. $PRODUCT is never installed beside $OTHER_PRODUCT, and removing it here would delete plugins that both editions share. Nothing was changed. Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
+    die "this vault runs $OTHER_PRODUCT: it has the plugin $id$hint. $PRODUCT is never installed beside $OTHER_PRODUCT, "\
+"and removing it here would delete plugins that both editions share. Nothing was changed. "\
+"Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
   fi
 done
 if [[ -n "$team_reason" ]]; then
-  [[ $uninstall -eq 0 ]] || die_u "this is a team vault ($team_reason): Orbit Sync shares its plugins with the whole team, so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
-  [[ $team_vault -eq 1 ]] || die "this is a team vault ($team_reason): Orbit Sync brings the team's plugins and keeps every device on the team's build. Nothing was changed. A maintainer who means to replace the team's builds here passes --team-vault."
+  if [[ $uninstall -ne 0 ]]; then
+    die_u "this is a team vault ($team_reason): Orbit Sync shares its plugins with the whole team, "\
+"so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
+  fi
+  if [[ $team_vault -ne 1 ]]; then
+    die "this is a team vault ($team_reason): Orbit Sync brings the team's plugins and keeps every device on the team's build. "\
+"Nothing was changed. A maintainer who means to replace the team's builds here passes --team-vault."
+  fi
   warn "team vault ($team_reason): installing because of --team-vault; Orbit Sync will share these builds and the plugin list with the team."
 fi
 
@@ -486,7 +512,8 @@ else
     pages=()
     for p in $(seq 1 20); do
       pf="$work/releases-$p.json"
-      fetch "$API_BASE/repos/$REPO/releases?per_page=100&page=$p" "$pf" "application/vnd.github+json" || die_u "cannot reach $REPO's releases: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
+      fetch "$API_BASE/repos/$REPO/releases?per_page=100&page=$p" "$pf" "application/vnd.github+json" \
+        || die_u "cannot reach $REPO's releases: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
       pages+=("$pf")
       if [[ "$(json count "$pf")" -lt 100 ]]; then break; fi
     done

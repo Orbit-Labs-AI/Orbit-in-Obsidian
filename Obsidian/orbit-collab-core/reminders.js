@@ -3,7 +3,7 @@
 const { Modal } = require("obsidian");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
-const kit = require("./ui-kit");
+const kit = () => require("./ui-kit");
 const { reviewState, reviewRequester, waitsFor } = require("./review-state");
 const { decisionState } = require("../orbit-core/collab/decisions-tally");
 const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
@@ -28,8 +28,14 @@ const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:change
 const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Reviewer", "Author", "orbit_author"]);
 
-const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
-const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
+const UNANSWERED = Object.freeze({
+  empty: "No votes by the deadline: the vote waits until decision editing is switched on",
+  quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on",
+});
+const EXTENDED = Object.freeze({
+  empty: "No votes by the deadline: the vote now runs until {date}",
+  quorum: "Too few voters by the deadline: the vote now runs until {date}",
+});
 const DEC_REASON = Object.freeze({
   other: "Other leads at the deadline: decide the outcome",
   ended: "Voting has ended: open it to see the result",
@@ -41,7 +47,11 @@ const DEC_REASON = Object.freeze({
 
 function decisionReason(todo, state, team, value) {
   if (DEC_REASON[todo.variant]) return DEC_REASON[todo.variant];
-  if (todo.variant === "tie") return team.decisionFormat === 2 || (team.tieBreaker || value.owner) === value.owner ? "Tied at the deadline: break the tie" : "Tied at the deadline: you can break the tie once decision editing is switched on";
+  if (todo.variant === "tie") {
+    return team.decisionFormat === 2 || (team.tieBreaker || value.owner) === value.owner
+      ? "Tied at the deadline: break the tie"
+      : "Tied at the deadline: you can break the tie once decision editing is switched on";
+  }
   if (todo.variant === "unanswered") return UNANSWERED[state.result.empty ? "empty" : "quorum"];
   if (todo.variant === "extended") return EXTENDED[state.unanswered];
   return "Draft decision needs owner action";
@@ -58,7 +68,10 @@ const rowsKey = rows => rows.map(r => `${r.id}:${r.reason}`).join(",");
 const receiptKeys = keys => !keys || typeof keys[Symbol.iterator] !== "function" || [...keys].some(k => typeof k !== "string" || k.startsWith("reminder."));
 const workspaceMatters = d => !d || typeof d !== "object" || d.records === null || d.documents === null || Boolean(d.records?.changed?.length || d.records?.removed?.length || d.documents?.removed?.length);
 
-function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date() }) {
+function computeReminders({
+  actor, tasks = [], decisions = [], ballots = [], comments = [], members = [],
+  documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
+}) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon), nowMs = now.getTime();
@@ -95,15 +108,23 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const since = cat => { if (cand) return {}; starts ||= restarts().taskStartsOf(rec, actor, Array.isArray(rec.history) && rec.history.length ? null : history(rec.id)); return restarts().sinceField(restarts().taskSince(starts, cat)); };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!cand && !assigned.includes(actor)) continue;
-    if (rec.source?.structure === "document" && rec.values.documentReview && !reviewed.has(rec.source.path)) add("task", rec, "Document review pending", [rec.id, "document-review"], "document-review", undefined, since("document-review"));
+    if (rec.source?.structure === "document" && rec.values.documentReview && !reviewed.has(rec.source.path)) {
+      add("task", rec, "Document review pending", [rec.id, "document-review"], "document-review", undefined, since("document-review"));
+    }
     if (submitted || rec.values.status === "done" || rec.values.status === "canceled") continue;
     const assignKey = [rec.id, "assignment"];
-    if (cand) add("task", rec, rec.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignKey, rec.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
-    else if (!rec.values.due) add("task", rec, "Deadline needs confirmation", assignKey, "assignment", undefined, since("assignment"));
-    else if (rec.values.due <= soonKey) {
+    if (cand) {
+      const reason = rec.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned";
+      const cat = rec.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate";
+      add("task", rec, reason, assignKey, cat);
+    } else if (!rec.values.due) {
+      add("task", rec, "Deadline needs confirmation", assignKey, "assignment", undefined, since("assignment"));
+    } else if (rec.values.due <= soonKey) {
       const reason = rec.values.due < today ? "Overdue" : "Due soon";
       add("task", rec, reason, [rec.id, reason, rec.values.due, today], "deadline", undefined, since("deadline"));
-    } else add("task", rec, "Assigned to you", assignKey, "assignment", undefined, since("assignment"));
+    } else {
+      add("task", rec, "Assigned to you", assignKey, "assignment", undefined, since("assignment"));
+    }
   }
   for (const rec of decisions) {
     if (!clean(rec) || rec.archived || isRevDec(rec) || bound(rec)) continue;
@@ -130,9 +151,22 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, "");
     const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };
-    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
-    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
-    else if (info.state === "changes-requested" && waitsFor(info, actor, reqOf(info))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    if (info.reviewers.includes(actor) && info.state === "pending") {
+      rows.push({
+        id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])),
+        reason: "Agent page waits for your review", category: "page-review", ...base, agent: true,
+      });
+    } else if (info.reviewers.includes(actor) && info.state === "revised") {
+      rows.push({
+        id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])),
+        reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true,
+      });
+    } else if (info.state === "changes-requested" && waitsFor(info, actor, reqOf(info))) {
+      rows.push({
+        id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])),
+        reason: "Changes were requested on your page", category: "page-revise", ...base,
+      });
+    }
   }
   return { rows, nextChangeAt };
 }
@@ -154,12 +188,20 @@ class ReminderService {
     try {
       if (!await adapter.exists(this.path)) return;
       const st = JSON.parse(await adapter.read(this.path));
-      if (st.schema !== 1 || ![st.shown, st.acknowledged].every(m => m && typeof m === "object" && !Array.isArray(m) && Object.entries(m).every(([id, tm]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(tm)))) throw new Error("invalid");
+      if (
+        st.schema !== 1
+        || ![st.shown, st.acknowledged].every(
+          m => m && typeof m === "object" && !Array.isArray(m) && Object.entries(m).every(([id, tm]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(tm)),
+        )
+      ) throw new Error("invalid");
       this.state = st;
       this.plugin.setIssue?.("reminder-receipts", null);
     } catch {
       this.legacyBlocked = true;
-      this.plugin.setIssue?.("reminder-receipts", new Error(t("Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.", { path: this.path })));
+      this.plugin.setIssue?.(
+        "reminder-receipts",
+        new Error(t("Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.", { path: this.path })),
+      );
     }
   }
   async start() {
@@ -279,7 +321,11 @@ class ReminderService {
     const d = new Date(now);
     const membersSig = (api.getMembers() || []).map(m => `${m?.id || ""}:${m?.agent ? 1 : 0}`).join(",");
     const pagesSig = pages.map(p => `${p.path}:${p.info ? `${p.info.state}:${p.info.round}:${p.info.decisionId || ""}` : JSON.stringify(p.frontmatter)}`).join("|");
-    return JSON.stringify([this.inputsEpoch, journal, ws.recordsRevision, dateKey(d), d.getTimezoneOffset(), api.getActor(), api.team?.() || {}, membersSig, ws.scope ?? null, this.plugin.settings?.excludedFolders ?? null, this.plugin.settingsTrusted ?? null, ignored, pagesSig]);
+    return JSON.stringify([
+      this.inputsEpoch, journal, ws.recordsRevision, dateKey(d), d.getTimezoneOffset(), api.getActor(),
+      api.team?.() || {}, membersSig, ws.scope ?? null, this.plugin.settings?.excludedFolders ?? null,
+      this.plugin.settingsTrusted ?? null, ignored, pagesSig,
+    ]);
   }
   taskRecords() {
     const api = this.plugin.api, ws = this.plugin.workspaceService, j = this.plugin.journal;
@@ -301,7 +347,11 @@ class ReminderService {
       if (!doc || !allowedSrc(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
-    return computeReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages, team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now) });
+    return computeReminders({
+      actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"),
+      comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
+      team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now),
+    });
   }
   reviewPages() {
     const review = this.plugin.reviewService, ws = this.plugin.workspaceService;
@@ -455,7 +505,10 @@ class ReminderService {
   save() {
     if (this.legacyBlocked) return Promise.resolve();
     const op = this.queue.then(async () => {
-      for (const n of ["shown", "acknowledged"]) this.state[n] = Object.fromEntries(Object.entries(this.state[n]).filter(([, tm]) => Date.now() - tm < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
+      for (const n of ["shown", "acknowledged"]) {
+        const recent = Object.entries(this.state[n]).filter(([, tm]) => Date.now() - tm < 90 * DAY);
+        this.state[n] = Object.fromEntries(recent.sort((a, b) => b[1] - a[1]).slice(0, 10000));
+      }
       await this.app.vault.adapter.write(this.path, `${JSON.stringify(this.state, null, 2)}\n`);
     });
     this.queue = op.catch(() => {});
@@ -520,7 +573,11 @@ class ReminderModal extends Modal {
   render() {
     let rows = null, failure = null;
     const late = r => r.reason === "Overdue" || r.category === "expired";
-    try { rows = this.service.list().filter(r => !r.acknowledged).sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title))); }
+    try {
+      rows = this.service.list()
+        .filter(r => !r.acknowledged)
+        .sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title)));
+    }
     catch (e) { failure = e; }
     const key = JSON.stringify([t("My reminders"), failure ? msgOf(failure) : rows.map(r => [r.id, r.title, r.reason, r.due])]);
     if (key === this.renderedKey) return;
@@ -538,7 +595,7 @@ class ReminderModal extends Modal {
       const errEl = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
       const actions = item.createDiv({ cls: "orbit-ui-toolbar orbit-reminder-actions" });
       for (const [label, action, variant, name] of [["Open item", () => this.service.open(row), "", "open"], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet", "acknowledge"]]) {
-        const btn = kit.button(actions, { label: t(label), variant, size: "small" });
+        const btn = kit().button(actions, { label: t(label), variant, size: "small" });
         btn.dataset.action = name;
         btn.addEventListener("click", () => { errEl.setText(""); void runBusy(btn, () => action()).then(() => this.render(), f => errEl.setText(t(f.message))); });
       }

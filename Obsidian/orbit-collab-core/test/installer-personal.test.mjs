@@ -82,15 +82,22 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.throws(() => packageRelease({ out: path.join(root, "unlabelled"), label: PERSONAL.version, from: path.join(root, "builds"), edition: "personal" }), /label/, "a Personal release names its version");
   });
 
-  it("installs the five plugins into a person's vault from verified archives, keeps the settings already there and enables its own after the others", async () => {
+  it("installs the offline core plugins by default and all Personal plugins with --with-network from verified archives, keeping existing settings", async () => {
     const target = vault("Personal Vault 个人", { plugins: ["other-plugin", "orbit-board"], files: { "plugins/orbit-board/main.js": "// old\n", "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.0.8\"}", "plugins/orbit-board/data.json": "{\"keep\":true}\n" } });
     const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes"]);
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /Orbit in Obsidian Personal \(offline\) into/);
-    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-board", ...PERSONAL.plugins.filter(id => id !== "orbit-board")]);
-    for (const id of PERSONAL.plugins) assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-board", ...PERSONAL.defaultPlugins.filter(id => id !== "orbit-board")]);
+    for (const id of PERSONAL.defaultPlugins) assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
+    for (const id of PERSONAL.optionalPlugins) assert.equal(existsSync(path.join(target, ".obsidian", "plugins", id)), false);
     assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-board", "data.json"), "utf8"), "{\"keep\":true}\n");
     assert.equal(existsSync(path.join(target, ".obsidian", "plugins", "orbit-identity")), false);
+
+    const netTarget = vault("Personal Vault Network");
+    const netResult = await install(["--edition", "personal", "--with-network", "--offline", release, "--vault", netTarget, "--yes"]);
+    assert.equal(netResult.code, 0, netResult.out);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(netTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", ...PERSONAL.plugins]);
+    for (const id of PERSONAL.plugins) assert.equal(readFileSync(path.join(netTarget, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
   });
 
   it("the installer that comes with a Personal release installs Orbit in Obsidian Personal without being told the edition", async () => {

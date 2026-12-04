@@ -6,8 +6,11 @@ const ribbon = id => app => app.plugins?.plugins?.[id]?.ribbon || null;
 const cmd = id => app => app.commands.executeCommandById(id);
 
 const TOUR_STEPS = Object.freeze([
-  ["panes", false, "The panes of Split View", "People's folders are in the upper and middle panes, the agents' files in the lower one. The mark at the start of a pane's row folds it; drag the line between two panes, or focus it and use the arrow keys, to change their height.",
-    app => app.workspace.getLeavesOfType("file-explorer")[0]?.view?.containerEl?.querySelector(".split-explorer-row") || null, "Fold the Agent pane", "orbit-split-explorer:toggle-section-agent"],
+  [
+    "panes", false, "The panes of Split View",
+    "People's folders are in the upper and middle panes, the agents' files in the lower one. The mark at the start of a pane's row folds it; drag the line between two panes, or focus it and use the arrow keys, to change their height.",
+    app => app.workspace.getLeavesOfType("file-explorer")[0]?.view?.containerEl?.querySelector(".split-explorer-row") || null, "Fold the Agent pane", "orbit-split-explorer:toggle-section-agent",
+  ],
   ["board", true, "The Board", "Tasks, the pages waiting for your review and the team's decisions, in one place. Open it from this button in the ribbon.",
     ribbon("orbit-board"), "Open the Board", "orbit-board:open-board"],
   ["notify", true, "Notifications", "What needs you (to-dos) and what changed (activity). The bell shows how many items wait.",

@@ -120,7 +120,10 @@ function Get-Token {
 
 function Fetch([string]$url, [string]$out, [string]$accept = '') {
   if (-not $url.StartsWith('https://')) { Stop-Install 'Refusing a non-HTTPS address.' }
-  $a = @('--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https', '--tlsv1.2', '--connect-timeout', '20', '--max-time', '600', '--output', $out, '--header', 'User-Agent: orbit-installer')
+  $a = @(
+    '--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https',
+    '--tlsv1.2', '--connect-timeout', '20', '--max-time', '600', '--output', $out, '--header', 'User-Agent: orbit-installer'
+  )
   if ($accept) { $a += @('--header', "Accept: $accept") }
   Rm-Quiet $out
   if ($script:Token -and $url.StartsWith("$ApiBase/")) { ('header = "Authorization: Bearer ' + $script:Token + '"') | & curl.exe --config - @a $url }
@@ -254,12 +257,26 @@ try {
   foreach ($id in $Refuses) {
     if (Has (P $pluginsDir $id)) {
       $hint = if ($Edition -eq 'personal' -and $id -eq 'orbit-identity') { ' (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)' } else { '' }
-      Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, and removing it here would delete plugins that both editions share. Nothing was changed. Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
+      Stop-Install (
+        "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, " +
+        "and removing it here would delete plugins that both editions share. Nothing was changed. " +
+        "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
+      )
     }
   }
   if ($teamReason) {
-    if ($Uninstall) { Stop-U "This is a team vault ($teamReason): Orbit Sync shares its plugins with the whole team, so the installer removes nothing here; a maintainer changes the team's plugins for everyone." }
-    if (-not $TeamVault) { Stop-Install "This is a team vault ($teamReason): Orbit Sync brings the team's plugins and keeps every device on the team's build. Nothing was changed. A maintainer who means to replace the team's builds here passes -TeamVault." }
+    if ($Uninstall) {
+      Stop-U (
+        "This is a team vault ($teamReason): Orbit Sync shares its plugins with the whole team, " +
+        "so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
+      )
+    }
+    if (-not $TeamVault) {
+      Stop-Install (
+        "This is a team vault ($teamReason): Orbit Sync brings the team's plugins and keeps every device on the team's build. " +
+        "Nothing was changed. A maintainer who means to replace the team's builds here passes -TeamVault."
+      )
+    }
     Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault; Orbit Sync will share these builds and the plugin list with the team."
   }
   $work = P ([System.IO.Path]::GetTempPath()) ('orbit-install-' + [guid]::NewGuid().ToString('N')); Mkdir $work; $backup = P $work 'backup'
@@ -294,7 +311,9 @@ try {
         $best = $null
         for ($pg = 1; $pg -le 20; $pg++) {
           $pf = P $work "releases-$pg.json"
-          if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) { Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4 }
+          if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
+            Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
+          }
           $list = @(Read-Json $pf)
           foreach ($r in $list) {
             $name = [string]$r.tag_name

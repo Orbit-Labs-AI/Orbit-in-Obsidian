@@ -4,42 +4,26 @@ const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
 const { Journal, readIdentity } = require("../../orbit-core/collab/journal");
 const { enhanceJournal } = require("../../orbit-collab-core/core");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
-const { newId } = require("../../orbit-core/runtime/ids");
 const { validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, isReviewDecision } = require("../../orbit-core/collab/core-constants");
 const { inStore, place, placeOf, currentLayout, setLayout, layoutOf, watchLayout } = require("../../orbit-collab-core/store-layout");
-const { WorkspaceService } = require("../../orbit-collab-core/workspace");
-const { todayIso: localDate } = require("../../orbit-core/runtime/dates");
-const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
-const { ReminderService } = require("../../orbit-collab-core/reminders");
-const { ReviewService } = require("../../orbit-collab-core/review");
-const { renderPerson, pickMember, pickMembers, validateAlias, personColor } = require("../../orbit-collab-core/people");
 const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
-const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
-const { startupScheduler } = require("../../orbit-core/runtime/startup");
-const { changeBus } = require("../../orbit-core/runtime/change-bus");
-const { viewSnapshot } = require("../../orbit-core/storage/view-snapshot");
-const { assertPhysicalPath, forgetPhysicalPaths, inScope, safePath, within, archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
-const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
-const { PERMISSIONS, configurePermissions } = require("../../orbit-collab-core/permissions");
-const { layoutOf: memberLayoutOf, DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
-const { PathMoves } = require("../../orbit-collab-core/path-moves");
-const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
-const properties = require("../../orbit-collab-core/properties");
-const textWidth = require("../../orbit-collab-core/text-width");
-const vaultPaths = require("../../orbit-collab-core/vault-paths");
-const { createLogger } = require("../../orbit-collab-core/diagnostics");
-const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
-const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
-const { fencedBlocks } = require("../../orbit-core/markdown/fences");
 const { PRIORITY_LABELS, PERMISSION_LABELS, refuse, fail, span, pluginApi, messageOf, hasConflicts } = require("./ui");
-const { IdentitySettingsTab } = require("./settings-tab");
-const { AccessHost } = require("./access");
-const { GuideService } = require("./guide");
-const { identityStamp } = require("./git-identity");
-const teamAdmin = require("./team-admin");
-const storeOps = require("./store-ops");
-const { dispatchRequest, assertTaskCreateAccess } = require("./request-router");
+
+const DEFAULT_MEMBER_ROOT = "\u56e2\u961f/\u6210\u5458\u4e0e\u5206\u5de5";
+const DEFAULT_WEEKLY_FOLDER = "\u56e2\u961f/\u8fdb\u5c55\u6c47\u62a5/\u5468\u62a5/{name}";
+const memberFoldersMod = () => require("../../orbit-collab-core/member-folders");
+const gitHistoryMod = () => require("../../orbit-collab-core/git-history");
+const peopleMod = () => require("../../orbit-collab-core/people");
+const teamAdminMod = () => require("./team-admin");
+const storeOpsMod = () => require("./store-ops");
+const gitIdentityMod = () => require("./git-identity");
+const routerReqMod = () => require("./request-router");
+const mdMod = () => require("../../orbit-collab-core/markdown");
+const textWidthMod = () => require("../../orbit-collab-core/text-width");
+const propsMod = () => require("../../orbit-collab-core/properties");
+const permMod = () => require("../../orbit-collab-core/permissions");
+const vaultPathsMod = () => require("../../orbit-collab-core/vault-paths");
+const TEXT_WIDTH_DEFAULTS = Object.freeze({ textWidthSlider: false, textWidthDefault: 0, textWidthSliderLength: 100 });
 
 const IDENTITY_FALLBACK_ZH = Object.freeze({
   Documents: "\u6587\u6863",
@@ -56,7 +40,8 @@ const IDENTITY_FALLBACK_ZH = Object.freeze({
   "Open team activity": "\u6253\u5f00\u56e2\u961f\u52a8\u6001",
   "The vault is not a Git repository with commits.": "\u6b64\u4ed3\u5e93\u4e0d\u662f\u5df2\u6709\u63d0\u4ea4\u7684 Git \u4ed3\u5e93\u3002",
   "View changes": "\u67e5\u770b\u6539\u52a8",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git \u5ffd\u7565\u4e86\u5386\u53f2\u8bb0\u5f55\u5305\u6587\u4ef6\u5939 {path}\uff0c\u56e0\u6b64\u6253\u5305\u5728\u79fb\u9664\u4efb\u4f55\u6587\u4ef6\u4e4b\u524d\u5df2\u505c\u6b62\u3002\u8bf7\u5220\u9664\u8fd9\u6761\u5ffd\u7565\u89c4\u5219\uff0c\u8ba9\u5386\u53f2\u8bb0\u5f55\u5305\u80fd\u540c\u6b65\u7ed9\u56e2\u961f\u3002",
+  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.":
+    "Git \u5ffd\u7565\u4e86\u5386\u53f2\u8bb0\u5f55\u5305\u6587\u4ef6\u5939 {path}\uff0c\u56e0\u6b64\u6253\u5305\u5728\u79fb\u9664\u4efb\u4f55\u6587\u4ef6\u4e4b\u524d\u5df2\u505c\u6b62\u3002\u8bf7\u5220\u9664\u8fd9\u6761\u5ffd\u7565\u89c4\u5219\uff0c\u8ba9\u5386\u53f2\u8bb0\u5f55\u5305\u80fd\u540c\u6b65\u7ed9\u56e2\u961f\u3002",
 });
 
 registerCatalogs([
@@ -94,12 +79,12 @@ const CAPACITY_WARNINGS = Object.freeze({
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false, autoAttributeNewNotes: true, remindersEnabled: true,
   defaultFolder: "", excludedFolders: [], language: "zh-CN",
-  memberRoot: DEFAULT_LAYOUT.memberRoot, weeklyFolder: DEFAULT_LAYOUT.weeklyFolder,
-  ...textWidth.DEFAULTS, guidePage: "",
+  memberRoot: DEFAULT_MEMBER_ROOT, weeklyFolder: DEFAULT_WEEKLY_FOLDER,
+  ...TEXT_WIDTH_DEFAULTS, guidePage: "",
 });
 const DISPOSABLE_FIELDS = Object.freeze([
-  "reminderService", "reviewService", "reviews", "commentsService", "extension",
-  "access", "guide", "references", "lifecycle", "moves", "statusSnapshot", "_docStore", "textWidth",
+  "_reminderService", "_reviewService", "reviews", "commentsService", "extension",
+  "access", "_guide", "references", "_lifecycle", "_moves", "statusSnapshot", "_docStore", "textWidth",
 ]);
 
 const changesMod = () => require("../../orbit-collab-core/changes");
@@ -112,6 +97,7 @@ const topicSpec = a => Object.fromEntries(["keys", "kind", "path", "review", "hi
 const windowHidden = () => { try { return window.document?.hidden === true; } catch { return false; } };
 const foldPath = s => String(s ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
 const bindMethods = (obj, keys, wrap = fn => fn) => Object.fromEntries(keys.map(k => [k, wrap((...a) => obj[k](...a))]));
+const bindLazy = (getObj, keys) => Object.fromEntries(keys.map(k => [k, (...a) => getObj()[k](...a)]));
 
 function relativeSegments(p, allowEmpty = false) {
   if (allowEmpty && p === "") return [];
@@ -132,7 +118,7 @@ function settingsFrom(data) {
   const bad = typeof s.autoAttributeNewNotes !== "boolean" || typeof s.enableFolderAttribution !== "boolean"
     || typeof s.remindersEnabled !== "boolean" || typeof s.defaultFolder !== "string"
     || !Array.isArray(s.excludedFolders) || s.excludedFolders.length > 100
-    || !["zh-CN", "en"].includes(s.language) || !textWidth.validSettings(s)
+    || !["zh-CN", "en"].includes(s.language) || !textWidthMod().validSettings(s)
     || typeof s.guidePage !== "string" || s.guidePage.length > 512;
   if (bad) fail("Local settings are invalid. Review and save the settings to reset them safely.");
   relativeSegments(s.defaultFolder, true);
@@ -144,7 +130,8 @@ function settingsFrom(data) {
     remindersEnabled: s.remindersEnabled, defaultFolder: s.defaultFolder,
     excludedFolders: [...new Set(s.excludedFolders)], language: s.language,
     textWidthSlider: s.textWidthSlider, textWidthDefault: s.textWidthDefault,
-    textWidthSliderLength: s.textWidthSliderLength, guidePage, ...memberLayoutOf(s),
+    textWidthSliderLength: s.textWidthSliderLength, guidePage,
+    ...(data == null ? { memberRoot: DEFAULT_MEMBER_ROOT, weeklyFolder: DEFAULT_WEEKLY_FOLDER } : memberFoldersMod().layoutOf(s)),
   };
 }
 
@@ -157,7 +144,7 @@ function paintedStatusOf(m) {
 function extractDecisionIds(text, wanted) {
   const found = new Set();
   const norm = String(text ?? "").replace(/^((?:[ \t]{0,3}>[ \t]?)*[ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?=(?:`{3,}|~{3,})[ \t]*orbit-decision(?:\s|$))/gim, (_, p) => `${p}  `);
-  for (const block of fencedBlocks(norm)) {
+  for (const block of require("../../orbit-core/markdown/fences").fencedBlocks(norm)) {
     if (!/^orbit-decision(?:\s|$)/i.test(String(block.info || ""))) continue;
     try {
       const id = String(JSON.parse(block.body)?.id || "").toLowerCase();
@@ -176,16 +163,51 @@ class OrbitIdentityPlugin extends Plugin {
     if (!this.disposed) this.app.workspace.trigger(...args);
   }
 
+  get reminderService() { return (this._reminderService ||= new (require("../../orbit-collab-core/reminders").ReminderService)(this)); }
+  set reminderService(v) { this._reminderService = v; }
+  get reviewService() { return (this._reviewService ||= new (require("../../orbit-collab-core/review").ReviewService)(this)); }
+  set reviewService(v) { this._reviewService = v; }
+  get guide() { return (this._guide ||= new (require("./guide").GuideService)(this)); }
+  set guide(v) { this._guide = v; }
+  get moves() {
+    return (this._moves ||= new (require("../../orbit-collab-core/path-moves").PathMoves)({
+      app: this.app, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
+    }));
+  }
+  set moves(v) { this._moves = v; }
+  get lifecycle() {
+    if (!this._lifecycle) {
+      const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
+      this._lifecycle = new DocumentLifecycle({
+        app: this.app, moves: this.moves, tracked: p => this.trackedPath(p), documents: () => this.workspaceService?.documents,
+        canWrite: () => {
+          try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; }
+          catch { return false; }
+        },
+        ensureFolder: p => this.workspaceService.ensureFolder(p),
+        onChange: () => this.emit("orbit-identity:lifecycle"),
+        onNotice: probs => this.setIssue("lifecycle", probs.length
+          ? new Error(t("{count} document lifecycle record(s) could not be read and are ignored: {files}", {
+            count: probs.length, files: probs.slice(0, 3).map(i => i.path).join(", "),
+          }))
+          : null),
+      });
+    }
+    return this._lifecycle;
+  }
+  set lifecycle(v) { this._lifecycle = v; }
+
   async onload() {
     const { app } = this, { workspace, vault } = app;
     const id = this.manifest?.id || "orbit-identity";
     this.disposed = false;
     changesMod().registerChangesView(this);
-    this.logger = createLogger(app, { plugin: id, build: this.suiteBuild() });
-    useGitLogger(this.logger);
+    this.logger = require("../../orbit-collab-core/diagnostics").createLogger(app, { plugin: id, build: this.suiteBuild() });
     const loadSpan = this.logger.span("plugin.load");
     Object.assign(this, {
-      startup: startupScheduler(app), bus: changeBus(app), lifetime: new AbortController(),
+      startup: require("../../orbit-core/runtime/startup").startupScheduler(app),
+      bus: require("../../orbit-core/runtime/change-bus").changeBus(app),
+      lifetime: new AbortController(),
       layoutStarted: false, layoutConfirmed: false, actor: null, identityError: "", journalError: "", settingsError: "",
       lastChecked: null, refreshPromise: null, identityRequested: false, journalRequested: false, journalPaths: null,
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
@@ -194,11 +216,11 @@ class OrbitIdentityPlugin extends Plugin {
       commentsService: null, _docStore: null, _docStoreReady: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
-    configurePermissions({ isAdmin: l => this.isAdmin(l) });
+    permMod().configurePermissions({ isAdmin: l => this.isAdmin(l) });
     try { this.deviceId(); } catch {}
     this.settings = settingsFrom(null);
     configureI18n(() => this.settings.language);
-    this.statusSnapshot = viewSnapshot(app, { plugin: id, view: "status", version: 1 });
+    this.statusSnapshot = require("../../orbit-core/storage/view-snapshot").viewSnapshot(app, { plugin: id, view: "status", version: 1 });
     this.paintedStatus = paintedStatusOf(this.statusSnapshot.read()?.model);
     this.registerIdentityCommands();
     try { this.settings = settingsFrom(await this.loadData()); this.settingsTrusted = true; }
@@ -207,8 +229,8 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.settings.language !== DEFAULT_SETTINGS.language) this.registerIdentityCommands();
 
     setLayout(layoutOf(app));
-    this.workspaceService = new WorkspaceService(this);
-    this.extension = new IdentityExtension(this);
+    this.workspaceService = new (require("../../orbit-collab-core/workspace").WorkspaceService)(this);
+    this.extension = new (require("../../orbit-collab-core/identity-extension").IdentityExtension)(this);
     this.extension.registerEditor();
     this.journal = new Journal({
       adapter: vault.adapter, configDir: vault.configDir, logger: this.logger,
@@ -221,29 +243,21 @@ class OrbitIdentityPlugin extends Plugin {
       actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
     });
     enhanceJournal(this.journal);
-    this.reminderService = new ReminderService(this);
+    this._reminderService = null;
+    this._reviewService = null;
+    this._guide = null;
+    this._moves = null;
+    this._lifecycle = null;
     this.remindersReady = typeof workspace?.layoutReady === "boolean" ? new Promise(r => { this.resolveRemindersReady = r; }) : null;
-    this.access = new AccessHost(this);
-    this.guide = new GuideService(this);
-    this.reviewService = new ReviewService(this);
-    this.moves = new PathMoves({ app, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed") });
-    this.lifecycle = new DocumentLifecycle({
-      app, moves: this.moves, tracked: p => this.trackedPath(p), documents: () => this.workspaceService?.documents,
-      canWrite: () => { try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; } catch { return false; } },
-      ensureFolder: p => this.workspaceService.ensureFolder(p),
-      onChange: () => this.emit("orbit-identity:lifecycle"),
-      onNotice: probs => this.setIssue("lifecycle", probs.length
-        ? new Error(t("{count} document lifecycle record(s) could not be read and are ignored: {files}", { count: probs.length, files: probs.slice(0, 3).map(i => i.path).join(", ") }))
-        : null),
-    });
+    this.access = new (require("./access").AccessHost)(this);
 
     this.api = Object.freeze(this.buildApi());
-    this.unregisterCapabilities = registerCapabilities(app, {
+    this.unregisterCapabilities = require("../../orbit-core/runtime/capabilities").registerCapabilities(app, {
       mode: "collab", providerId: id,
       capabilities: {
         identity: this.api, access: this.api.access, reviews: this.api.reviews, properties: this.api.properties,
         documentLifecycle: this.api.documentLifecycle, moves: this.api.moves, references: this.api.references,
-        changes: Object.freeze({ lanes: require("../../orbit-core/collab/changes-people").peopleLanes(app) }),
+        changes: Object.freeze({ get lanes() { return require("../../orbit-core/collab/changes-people").peopleLanes(app); } }),
         shared: {
           get registry() { return sharedMod().getShared(app); },
           get router() { return routerMod().getRouter(app); },
@@ -256,9 +270,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.statusDot = span(this.statusEl, "orbit-identity-status-person", undefined, { "aria-hidden": "true" });
     this.statusText = span(this.statusEl);
 
-    this.textWidth = new textWidth.TextWidth(this);
+    this.textWidth = new (textWidthMod().TextWidth)(this);
     this.textWidth.load();
-    this.settingTab = new IdentitySettingsTab(app, this);
+    this.settingTab = new (require("./settings-tab").IdentitySettingsTab)(app, this);
     this.addSettingTab(this.settingTab);
     this.registerEvent(workspace.on("file-menu", (menu, file) => {
       if (this.policyTarget(file)) {
@@ -313,12 +327,12 @@ class OrbitIdentityPlugin extends Plugin {
       membersRevision: () => (this.disposed ? 0 : this.membersRevision()),
       renderPerson: (parent, login, opts) => {
         const members = this.memberList();
-        return renderPerson(parent, login, { label: this.memberLabel(login), members, ...opts });
+        return peopleMod().renderPerson(parent, login, { label: this.memberLabel(login), members, ...opts });
       },
-      personColor: login => personColor(login, this.memberList()),
+      personColor: login => peopleMod().personColor(login, this.memberList()),
       openMember: login => this.extension?.openMember(login),
-      pickMember: (choose, allowEmpty = false) => pickMember(this.app, choose, allowEmpty),
-      pickMembers: (initial, choose) => pickMembers(this.app, initial, choose),
+      pickMember: (choose, allowEmpty = false) => peopleMod().pickMember(this.app, choose, allowEmpty),
+      pickMembers: (initial, choose) => peopleMod().pickMembers(this.app, initial, choose),
       workspace: this.workspaceService,
       mutate: (kind, id, patch, opts = { resolve: false }) => this.mutate(kind, id, patch, opts),
       receipts: active(() => this.journal.receiptList()),
@@ -330,7 +344,7 @@ class OrbitIdentityPlugin extends Plugin {
       isAdmin: l => this.isAdmin(l === undefined ? this.getActor() : l),
       deviceId: () => (this.disposed ? null : this.deviceId()),
       build: this.suiteBuild(),
-      moves: Object.freeze({ version: 1, ...bindMethods(this.moves, ["resolve", "history", "list"]) }),
+      moves: Object.freeze({ version: 1, ...bindLazy(() => this.moves, ["resolve", "history", "list"]) }),
       documentLifecycle: Object.freeze({
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
@@ -338,9 +352,9 @@ class OrbitIdentityPlugin extends Plugin {
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
       }),
       properties: Object.freeze({
-        ...properties,
+        ...propsMod(),
         version: 1,
-        order: properties.ORDER,
+        order: propsMod().ORDER,
         plan: (txt, o = {}) => this.extension.planText(typeof txt === "string" ? txt : "", o?.path),
       }),
       references: Object.freeze({
@@ -359,7 +373,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindMethods(this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
@@ -380,9 +394,10 @@ class OrbitIdentityPlugin extends Plugin {
 
   startAfterLayout() {
     if (this.disposed || this.layoutStarted) return;
+    gitHistoryMod().useGitLogger(this.logger);
     const { workspace } = this.app;
     this.layoutStarted = true;
-    if (!this.remindersReady && !this.reminderService?.started) this.remindersReady = new Promise(r => { this.resolveRemindersReady = r; });
+    if (!this.remindersReady && !this._reminderService?.started) this.remindersReady = new Promise(r => { this.resolveRemindersReady = r; });
     this.watchVault();
     this.registerEvent(workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
     void this.refreshAdmins();
@@ -514,7 +529,7 @@ class OrbitIdentityPlugin extends Plugin {
   lifecycleMenu(menu, files) {
     const arr = Array.isArray(files) ? files : [];
     const single = arr.length === 1 ? arr[0] : null;
-    if (single && typeof single.path === "string" && archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
+    if (single && typeof single.path === "string" && mdMod().archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
       let ok = false;
       try { ok = this.referencesService()?.restorable?.(single.path) === true; } catch {}
       if (ok) {
@@ -525,7 +540,7 @@ class OrbitIdentityPlugin extends Plugin {
       }
       return;
     }
-    const list = arr.filter(f => typeof f?.path === "string" && f.path && !archivedPath(f.path, this.app) && !hiddenPath(f.path) && !inStore(f.path));
+    const list = arr.filter(f => typeof f?.path === "string" && f.path && !mdMod().archivedPath(f.path, this.app) && !mdMod().hiddenPath(f.path) && !inStore(f.path));
     if (!list.length || list.length !== arr.length || this.disposed || !this.getActor()) return;
     menu.addItem(i => {
       i.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
@@ -560,7 +575,7 @@ class OrbitIdentityPlugin extends Plugin {
   signalMilestone(name) { if (!this.disposed) this.startup.signal(name); }
   async currentStamp() {
     const root = this.app.vault.adapter?.getBasePath?.();
-    return { root, stamp: typeof root === "string" && root ? await identityStamp(root) : "" };
+    return { root, stamp: typeof root === "string" && root ? await gitIdentityMod().identityStamp(root) : "" };
   }
   async resolveActor() {
     try {
@@ -624,7 +639,7 @@ class OrbitIdentityPlugin extends Plugin {
     }
     const root = this.app.vault.adapter?.getBasePath?.();
     if (typeof root === "string" && root) {
-      try { this.stopHead = watchHead({ root, app: this.app, onChange: () => {} }); }
+      try { this.stopHead = gitHistoryMod().watchHead({ root, app: this.app, onChange: () => {} }); }
       catch { this.stopHead = null; }
     }
   }
@@ -632,6 +647,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.disposed) return;
     const paths = [p, old].filter(x => typeof x === "string" && x);
     if (kind !== "modify") {
+      const { forgetPhysicalPaths } = mdMod();
       if (paths.length) for (const item of paths) forgetPhysicalPaths(item);
       else forgetPhysicalPaths();
     }
@@ -645,7 +661,7 @@ class OrbitIdentityPlugin extends Plugin {
     return false;
   }
   routeStorePath(kind, p) {
-    if (teamAdmin.isSyncFile(p)) {
+    if (teamAdminMod().isSyncFile(p)) {
       this.syncFileAdmins = null;
       this.debounce("admin", 300, () => void this.refreshAdmins());
       return;
@@ -723,13 +739,17 @@ class OrbitIdentityPlugin extends Plugin {
       ["start-tour", "Show me around: a tour of the interface", () => this.guide?.startTour({ resume: true })],
       ["normalize-all-document-properties", "Normalize all document properties", () => { if (!this.disposed && this.extension) new (require("./maintenance").NormalizeReportModal)(this).open(); }],
       ["rebuild-caches", "Rebuild caches and clean up", () => { if (!this.disposed && this.journal) new (require("./maintenance").MaintenanceModal)(this).open(); }],
-      ["text-width-wider", "Make text wider", () => this.textWidth?.step(textWidth.STEP)],
-      ["text-width-narrower", "Make text narrower", () => this.textWidth?.step(-textWidth.STEP)],
+      ["text-width-wider", "Make text wider", () => this.textWidth?.step(textWidthMod().STEP)],
+      ["text-width-narrower", "Make text narrower", () => this.textWidth?.step(-textWidthMod().STEP)],
       ["text-width-reset", "Reset text width", () => this.textWidth?.reset()],
       ["set-document-policy", "Set document priority and permission", f => this.openDocumentPolicy(f), active("journal", f => this.policyTarget(f))],
       ["open-access", "Owners and permissions of this note", f => this.access.openDialog(f.path), active("access")],
-      ["archive-document", "Archive this document with what belongs to it", f => void this.archiveFromMenu([f]), active("journal", f => !archivedPath(f.path, this.app))],
-      ["restore-document", "Restore this archived document with what went with it", f => void this.restoreFromMenu(f), active("journal", f => { try { return this.referencesService()?.restorable?.(f.path) === true; } catch { return false; } })],
+      ["archive-document", "Archive this document with what belongs to it", f => void this.archiveFromMenu([f]), active("journal", f => !mdMod().archivedPath(f.path, this.app))],
+      [
+        "restore-document", "Restore this archived document with what went with it",
+        f => void this.restoreFromMenu(f),
+        active("journal", f => { try { return this.referencesService()?.restorable?.(f.path) === true; } catch { return false; } }),
+      ],
       ["normalize-document-properties", "Normalize document properties", f => void this.normalizeFromCommand(f), active("extension", f => this.policyTarget(f))],
     ];
     for (const [id, name, run, ok] of specs) {
@@ -764,11 +784,11 @@ class OrbitIdentityPlugin extends Plugin {
     const el = this.badgeEl;
     if (!el || this.disposed) return;
     const file = this.activeMarkdownFile(), allowed = this.policyTarget(file);
-    const policy = documentPolicy(allowed ? this.app.metadataCache.getFileCache(file)?.frontmatter : null);
+    const policy = require("../../orbit-collab-core/document-metadata").documentPolicy(allowed ? this.app.metadataCache.getFileCache(file)?.frontmatter : null);
     const meta = allowed ? (this.cachedDocumentMeta(file.path) || this.workspaceService?.getDocumentPolicy?.(file.path) || null) : null;
     const priority = meta?.priority || policy.values.priority;
     const permission = meta?.permission || policy.values.permission;
-    const restricted = PERMISSIONS.includes(permission) && permission !== "team";
+    const restricted = permMod().PERMISSIONS.includes(permission) && permission !== "team";
     const rev = JSON.stringify([allowed && file.path, priority, permission, this.settings.language]);
     if (el.dataset.revision === rev) return;
     el.dataset.revision = rev;
@@ -830,7 +850,7 @@ class OrbitIdentityPlugin extends Plugin {
           try {
             const adapter = this.app.vault.adapter;
             if (typeof adapter.getBasePath !== "function") fail("A desktop filesystem vault is required to read Git identity.");
-            const root = adapter.getBasePath(), stamp = await identityStamp(root);
+            const root = adapter.getBasePath(), stamp = await gitIdentityMod().identityStamp(root);
             this.assertActive();
             const login = await readIdentity(root);
             this.assertActive();
@@ -968,8 +988,8 @@ class OrbitIdentityPlugin extends Plugin {
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
   teamChanged() { this.emit("orbit-team:changed"); this.emit("orbit-collab:changed"); }
-  storeReadiness(now = Date.now()) { return teamAdmin.buildReadiness(this, teamAdmin.readsLayout2, now); }
-  buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdmin.buildReadiness(this, reads, now, opts); }
+  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now); }
+  buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdminMod().buildReadiness(this, reads, now, opts); }
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
   adminReadiness() { return { ready: true, waiting: [], devices: [] }; }
@@ -1002,7 +1022,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (typeof this.device === "string" && UUID.test(this.device)) return this.device;
     const stored = this.localValue(DEVICE_KEY);
     if (typeof stored === "string" && UUID.test(stored)) return (this.device = stored);
-    const id = newId();
+    const id = require("../../orbit-core/runtime/ids").newId();
     this.saveLocalValue(DEVICE_KEY, id);
     return (this.device = id);
   }
@@ -1016,7 +1036,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.deviceAnnounced === key || (this.deviceFailed?.key === key && Date.now() < this.deviceFailed.until)) return;
     this.deviceAnnounced = key;
     try {
-      assertPhysicalPath(adapter.getBasePath?.(), p);
+      mdMod().assertPhysicalPath(adapter.getBasePath?.(), p);
       if (await adapter.exists(p)) {
         let cur = null;
         try { cur = validateDevice(JSON.parse(await adapter.read(p)), file); } catch {}
@@ -1027,8 +1047,8 @@ class OrbitIdentityPlugin extends Plugin {
         }
       }
       const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
-      await this.ensureFolders([...teamAdmin.parentFolders(place("devices")), place("devices")]);
-      assertPhysicalPath(adapter.getBasePath?.(), p);
+      await this.ensureFolders([...teamAdminMod().parentFolders(place("devices")), place("devices")]);
+      mdMod().assertPhysicalPath(adapter.getBasePath?.(), p);
       if (this.disposed || this.getActor() !== actor) { this.deviceAnnounced = null; return; }
       await adapter.write(p, `${JSON.stringify(record, null, 2)}\n`);
       this.deviceFailed = null;
@@ -1069,7 +1089,7 @@ class OrbitIdentityPlugin extends Plugin {
         if (!this.disposed && !plugins.plugins?.["orbit-sync"]) require("./sync-takeover").reportSyncNotLoaded(this);
         return;
       }
-      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(teamAdmin.syncFileOf(this.app)))) return;
+      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(teamAdminMod().syncFileOf(this.app)))) return;
       await plugins.loadManifests();
       if (this.disposed || !plugins.manifests?.["orbit-sync"]) return;
       if (!(await plugins.enablePluginAndSave("orbit-sync"))) fail("Obsidian did not load it.");
@@ -1134,7 +1154,7 @@ class OrbitIdentityPlugin extends Plugin {
         await this.access.ready?.();
         this.assertActive();
         if (existing) { if (existing.source?.path) this.access.assert("edit", existing.source.path); }
-        else await assertTaskCreateAccess(this, patch);
+        else await routerReqMod().assertTaskCreateAccess(this, patch);
       }
       return existing ? this.workspaceService.updateTask(id, patch, options) : this.workspaceService.createTask(patch, id);
     }
@@ -1253,10 +1273,10 @@ class OrbitIdentityPlugin extends Plugin {
     const cur = this.journal.get("member", id);
     const conflictVals = rec => [...(rec?.conflicts?.aliases || []).flatMap(e => e.value), ...(rec?.conflicts?.label || []).map(e => e.value)];
     const all = [...this.getMembers(), ...this.journal.list("member").map(r => ({ id: r.id, label: r.values.label, aliases: [...(r.values.aliases || []), ...conflictVals(r)] }))];
-    const label = validateAlias(patch.label ?? cur?.values.label, id, all);
+    const label = peopleMod().validateAlias(patch.label ?? cur?.values.label, id, all);
     if (patch.aliases !== undefined && (!Array.isArray(patch.aliases) || patch.aliases.some(v => typeof v !== "string"))) fail("Historical aliases must be a list of names.");
     const historical = [...(cur?.values.aliases || []), ...conflictVals(cur), ...(cur?.values.label ? [cur.values.label] : [])];
-    for (const a of patch.aliases || []) if (!historical.includes(a)) validateAlias(a, id, all);
+    for (const a of patch.aliases || []) if (!historical.includes(a)) peopleMod().validateAlias(a, id, all);
     const retained = [...new Set([...(cur?.values.aliases || []), ...(patch.aliases || []), ...conflictVals(cur), ...(cur?.values.label && cur.values.label !== label ? [cur.values.label] : [])])];
     return { ...patch, label, ...(retained.length || cur?.values.aliases ? { aliases: retained } : {}) };
   }
@@ -1286,7 +1306,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   async request(request) {
-    try { return await dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec }); }
+    try { return await routerReqMod().dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec }); }
     catch (err) { throw require("../../orbit-core/runtime/request-errors").requestError(err); }
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -1352,10 +1372,10 @@ class OrbitIdentityPlugin extends Plugin {
     const text = pending ? t("Orbit · {name} · Folders pending", { name: label }) : failed ? t("Orbit · Needs attention")
       : this.actor ? t("Orbit · {name}", { name: label }) : loading ? (label ? t("Orbit · {name}", { name: label }) : t("Orbit · Reading identity…")) : t("Orbit · Set up identity");
     this.statusEl.dataset.state = state;
-    const avatar = `${login || ""}:${label || ""}:${personColor(login, members)}`;
+    const avatar = `${login || ""}:${label || ""}:${peopleMod().personColor(login, members)}`;
     if (this.statusDot.dataset.actor !== avatar) {
       this.statusDot.empty();
-      renderPerson(this.statusDot, login, { label, members });
+      peopleMod().renderPerson(this.statusDot, login, { label, members });
       this.statusDot.dataset.actor = avatar;
     }
     this.statusText.setText(text);
@@ -1411,6 +1431,7 @@ class OrbitIdentityPlugin extends Plugin {
     const ws = this.workspaceService;
     try {
       if (this.app.vault.getAbstractFileByPath(p)) return ws.allowedSource(p);
+      const { inScope, safePath, within } = mdMod();
       if (!inScope(p, ws.scope) && !(safePath(p) && ws.personalPaths.has(p) && !ws.scope.excludedFolders.some(f => within(p, f)))) return false;
       this.validateNotePath(p, this.settings, { physical: false });
       return true;
@@ -1422,10 +1443,13 @@ class OrbitIdentityPlugin extends Plugin {
     if (settings === this.settings && !this.settingsTrusted) throw refuse(t("Local exclusion settings could not be read. Repair and save preferences before file operations."), "NOT_READY");
     const segs = relativeSegments(p);
     if (!/\.md$/i.test(p) || segs.some(s => s.startsWith(".") || PROTECTED_FOLDER.test(s))) throw refuse(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
-    if (!safeNotePath(p)) throw refuse(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
-    if (physical) assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
+    if (!require("../../orbit-core/storage/vault-paths").safeNotePath(p)) throw refuse(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
+    if (physical) mdMod().assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
     const lower = foldPath(p);
-    if (settings.excludedFolders.some(f => { const n = foldPath(f); return Boolean(n) && (lower === n || lower.startsWith(`${n}/`)); })) throw refuse(t("This path is excluded in Orbit Identity settings."), "HIDDEN_PATH");
+    if (settings.excludedFolders.some(f => {
+      const n = foldPath(f);
+      return Boolean(n) && (lower === n || lower.startsWith(`${n}/`));
+    })) throw refuse(t("This path is excluded in Orbit Identity settings."), "HIDDEN_PATH");
     if (typeof this.app.metadataCache?.isUserIgnored === "function" && this.app.metadataCache.isUserIgnored(p)) throw refuse(t("This path is excluded in Obsidian settings."), "HIDDEN_PATH");
     return p;
   }
@@ -1456,15 +1480,15 @@ class OrbitIdentityPlugin extends Plugin {
       if (!alive()) return null;
       this.validateNotePath(p);
       if (this.getActor() !== actor) fail("Your Git identity changed. Review it and try again.");
-      const added = localDate();
-      let section = vaultPaths.agentFolderOf(p) !== null ? "agent" : this.extension?.sectionOf?.(p);
+      const added = require("../../orbit-core/runtime/dates").todayIso(), props = propsMod();
+      let section = vaultPathsMod().agentFolderOf(p) !== null ? "agent" : this.extension?.sectionOf?.(p);
       if (section === null) {
         section = await this.waitForSplitExplorerSection(p, stillRequested);
         if (!alive()) return null;
         await assertMissing();
       }
-      const payload = section === "agent" || section === null ? { added, updated: added } : { added, updated: added, ...properties.pageProperties(actor) };
-      return await vault.create(p, `${properties.serialize(payload)}\n`);
+      const payload = section === "agent" || section === null ? { added, updated: added } : { added, updated: added, ...props.pageProperties(actor) };
+      return await vault.create(p, `${props.serialize(payload)}\n`);
     } finally {
       this.noteCreationPending = false;
     }
@@ -1587,7 +1611,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.badgeEl?.remove();
     this.app.workspace.trigger("orbit-identity:changed");
     this.unloadStep("overlays", () => require("../../orbit-core/ui/floating").closeOverlays(this));
-    this.unloadStep("kit-styles", () => releaseKitStyles(this));
+    this.unloadStep("kit-styles", () => require("../../orbit-core/ui/kit-styles").releaseKitStyles(this));
   }
   unloadStep(label, work) {
     try { work(); }
@@ -1595,16 +1619,16 @@ class OrbitIdentityPlugin extends Plugin {
   }
 }
 
-for (const [name, target, fn] of [
-  ["readTeam", teamAdmin, "readTeamState"], ["keptTieBreaker", teamAdmin, "keptTieBreaker"],
-  ["readDevices", teamAdmin, "readDevicesState"], ["readiness", teamAdmin, "buildReadinessSummary"],
-  ["setTeam", teamAdmin, "saveTeamPatch"], ["refreshAdmins", teamAdmin, "refreshAdminList"],
-  ["readSyncFileAdmins", teamAdmin, "readSyncFileAdmins"], ["storeStatus", storeOps, "getStoreStatus"],
-  ["migrateStore", storeOps, "migrateStoreLayout"], ["layoutSwitched", storeOps, "onLayoutSwitched"],
-  ["tidyStore", storeOps, "tidyLegacyStore"], ["configureDiagnostics", storeOps, "configureDiagnosticsSink"],
-  ["writePropertyTypes", storeOps, "writeMissingPropertyTypes"], ["writeCatalog", storeOps, "writeStoreCatalog"],
+for (const [name, mod, fn] of [
+  ["readTeam", teamAdminMod, "readTeamState"], ["keptTieBreaker", teamAdminMod, "keptTieBreaker"],
+  ["readDevices", teamAdminMod, "readDevicesState"], ["readiness", teamAdminMod, "buildReadinessSummary"],
+  ["setTeam", teamAdminMod, "saveTeamPatch"], ["refreshAdmins", teamAdminMod, "refreshAdminList"],
+  ["readSyncFileAdmins", teamAdminMod, "readSyncFileAdmins"], ["storeStatus", storeOpsMod, "getStoreStatus"],
+  ["migrateStore", storeOpsMod, "migrateStoreLayout"], ["layoutSwitched", storeOpsMod, "onLayoutSwitched"],
+  ["tidyStore", storeOpsMod, "tidyLegacyStore"], ["configureDiagnostics", storeOpsMod, "configureDiagnosticsSink"],
+  ["writePropertyTypes", storeOpsMod, "writeMissingPropertyTypes"], ["writeCatalog", storeOpsMod, "writeStoreCatalog"],
 ]) {
-  OrbitIdentityPlugin.prototype[name] = function (...args) { return target[fn](this, ...args); };
+  OrbitIdentityPlugin.prototype[name] = function (...args) { return mod()[fn](this, ...args); };
 }
 
 for (const [name, modal, requireArg] of [

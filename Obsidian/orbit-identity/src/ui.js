@@ -1,19 +1,25 @@
 "use strict";
 
-const { Modal, setIcon } = require("obsidian");
-const { renderPerson } = require("../../orbit-collab-core/people");
-const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
+const { Modal } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+
+const kitMod = () => require("../../orbit-core/ui/ui-kit");
+const controlsMod = () => require("../../orbit-core/ui/controls");
+const peopleMod = () => require("../../orbit-collab-core/people");
+const listMod = () => require("../../orbit-collab-core/windowed-list");
 
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
-const BANNER_ICONS = Object.freeze({ info: "info", warning: "alert-triangle", error: "alert-circle", success: "check-circle" });
 
 const refuse = (msg, code) => require("../../orbit-core/runtime/request-errors").requestRefusal(msg, code);
 const fail = (msg, vars) => { throw new Error(t(msg, vars)); };
 const hasConflicts = r => Boolean(r && Object.keys(r.conflicts || {}).length);
 const memberLabel = (members, login) => members?.find(m => m.id === login)?.label || login;
-const setLabel = (el, text) => (el?.labelEl ? el.labelEl.setText(text) : el?.setText(text));
+const setLabel = (el, text) => {
+  if (!el) return;
+  if (el.labelEl) { el.labelEl.textContent = text; el.labelEl.setText?.(text); }
+  else { el.textContent = text; el.setText?.(text); }
+};
 const nodeOpts = (cls, text, attr) => ({ ...(cls ? { cls } : {}), ...(text !== undefined ? { text } : {}), ...(attr ? { attr } : {}) });
 const div = (parent, cls, text, attr) => parent.createDiv(nodeOpts(cls, text, attr));
 const span = (parent, cls, text, attr) => parent.createSpan(nodeOpts(cls, text, attr));
@@ -41,48 +47,40 @@ function messageOf(error) {
 }
 
 function button(parent, text, action, { primary, quiet, danger, small, icon = "", hook = "" } = {}) {
-  const cls = ["orbit-ui-btn", primary && "mod-primary", quiet && "mod-quiet", danger && "mod-danger", small && "mod-small", !text && "mod-icon"].filter(Boolean).join(" ");
-  const el = parent.createEl("button", { cls });
-  el.type = "button";
-  if (icon) setIcon(el, icon);
-  if (text) el.labelEl = span(el, "orbit-ui-btn-label", text);
+  const variant = [primary && "primary", quiet && "quiet", danger && "danger"].filter(Boolean).join(" ");
+  const el = kitMod().button(parent, {
+    label: text, icon: icon || undefined, variant, size: small ? "small" : undefined, onClick: action,
+  });
   if (hook) el.dataset.action = hook;
-  el.addEventListener("click", action);
+  el.labelEl = [...(el.children || [])].find(c => String(c.className || "").includes("btn-label")) || null;
   return el;
 }
 
-function iconBtn(parent, icon, label, action) {
-  const el = parent.createEl("button", { cls: "orbit-ui-icon-btn mod-small", attr: { "aria-label": label } });
-  el.type = "button";
-  setIcon(el, icon);
-  el.addEventListener("click", action);
-  return el;
-}
-
-function chip(parent, text, tone = "gray", icon = "") {
-  const el = span(parent, "orbit-ui-chip", undefined, { "data-tone": tone });
-  if (icon) setIcon(el, icon);
-  span(el, "", text);
-  return el;
-}
+const iconBtn = (parent, icon, label, action) => kitMod().iconButton(parent, { icon, label, size: "small", onClick: action });
+const chip = (parent, text, tone = "gray", icon = "") => controlsMod().chip(parent, { text, tone, icon: icon || undefined });
 
 function bannerBox(parent, tone, cls = "", attr = {}) {
-  return div(parent, `orbit-ui-banner${cls ? ` ${cls}` : ""}`, undefined, { "data-tone": tone, ...attr });
+  const b = controlsMod().banner(parent, { tone, live: attr.role === "alert" || Boolean(attr["aria-live"]) });
+  if (cls) b.el.classList?.add(...cls.split(/\s+/).filter(Boolean));
+  for (const [k, v] of Object.entries(attr)) b.el.setAttribute(k, v);
+  b.el.hidden = true;
+  const mock = typeof globalThis.Element !== "function" || !(b.el instanceof globalThis.Element);
+  b.el.setText = text => {
+    const val = text || "";
+    b.set({ text: val });
+    if (mock) b.el.textContent = b.el.text = val;
+    b.el.hidden = !val;
+  };
+  b.el.empty = () => b.el.setText("");
+  return b.el;
 }
 
-function banner(parent, tone, message, fix = "") {
-  const el = bannerBox(parent, tone);
-  setIcon(el, BANNER_ICONS[tone]);
-  const body = div(el, "orbit-identity-banner-body");
-  div(body, "", message);
-  if (fix) div(body, "orbit-identity-banner-fix", fix);
-  return body;
-}
+const banner = (parent, tone, message, fix = "") => controlsMod().banner(parent, { tone, text: message, fix }).body;
 
 function personTag(parent, login, members, { note = "", remove = null, nameCls = "orbit-identity-person-name" } = {}) {
   const label = memberLabel(members, login);
   const tag = span(parent, "orbit-identity-person");
-  renderPerson(tag, login, { label, members });
+  peopleMod().renderPerson(tag, login, { label, members });
   span(tag, nameCls, label);
   if (note) span(tag, "orbit-identity-person-note", note);
   if (remove) iconBtn(tag, "x", t("Remove {name}", { name: label }), remove);
@@ -108,6 +106,7 @@ function listRow(list, title, meta = "", cls = "") {
 }
 
 function windowed(parent, rows, draw, root) {
+  const { sentinel, nextCount } = listMod();
   const list = div(parent, "orbit-ui-list");
   let drawn = 0;
   const fill = to => { for (; drawn < to; drawn++) draw(list, rows[drawn]); };

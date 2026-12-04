@@ -46,7 +46,11 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const clone = v => JSON.parse(JSON.stringify(v));
 const ensure = (ok, msg) => { if (!ok) throw new Error(msg); };
 const pick = (obj, keys) => { const r = {}; for (const k of keys) if (obj[k] !== undefined) r[k] = obj[k]; return r; };
-const stable = v => (Array.isArray(v) ? `[${v.map(stable).join(",")}]` : plain(v) ? `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : (JSON.stringify(v) ?? "null"));
+const stable = v => {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (!plain(v)) return JSON.stringify(v) ?? "null";
+  return `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+};
 const isoTime = v => { try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; } catch { return false; } };
 const sameKeys = (v, keys) => plain(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const inOrder = list => list.every((it, i) => !i || cmpTime(list[i - 1].at, it.at) < 0 || (list[i - 1].at === it.at && cmp(list[i - 1].id, it.id) < 0));
@@ -394,7 +398,9 @@ class HistoryStore {
   async removeLoose(file, copy) {
     const cur = await this.readLoose(file);
     if (cur === undefined) { this.loose.delete(file); this.indexDirty = true; return false; }
-    if (!cur || (stable(cur) !== stable(copy) && !require("./history-compact").compactedFrom(copy, cur))) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    if (!cur || (stable(cur) !== stable(copy) && !require("./history-compact").compactedFrom(copy, cur))) {
+      throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    }
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
     await this.adapter.remove(file);
     this.loose.delete(file);
@@ -434,7 +440,11 @@ class HistoryStore {
       let guarded = false;
       const guard = async pack => {
         if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }));
+        if (await ignored([pack.file, pack.body]) === true) {
+          throw new Error(
+            t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }),
+          );
+        }
         guarded = true;
       };
       ensure(validLogin(observer), "Packing needs a valid observer login.");

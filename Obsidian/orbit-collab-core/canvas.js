@@ -16,8 +16,11 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
   if (new Set(records.map(r => r.id)).size !== records.length) throw new Error("Canvas task IDs must be unique.");
   const groups = [...STATUSES, "candidates"].map(status => ({ status, items: records.filter(r => statusOf(r) === status) })).filter(g => g.items.length);
   if (groups.reduce((s, g) => s + g.items.length, 0) !== records.length) throw new Error("Canvas contains an unsupported task status.");
-  const nodes = [{ id: "snapshot", type: "text", x: 0, y: -210, width: 760, height: 170,
-    text: `# ${escape(title)}\n\nSnapshot by @${escape(actor)}. Move cards freely; positions and captions do not update task status or people. Edit the linked Markdown file or use Orbit Board. Export again for a fresh layout; this file is never overwritten.` }];
+  const nodes = [{
+    id: "snapshot", type: "text", x: 0, y: -210, width: 760, height: 170,
+    text: `# ${escape(title)}\n\nSnapshot by @${escape(actor)}. Move cards freely; positions and captions do not update task status or people.`
+      + " Edit the linked Markdown file or use Orbit Board. Export again for a fresh layout; this file is never overwritten.",
+  }];
   const cards = [], edges = [], nodeIds = new Map();
   groups.forEach(({ status, items }, col) => {
     const x = col * 440;
@@ -26,7 +29,9 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
       const id = `task-${r.id}`, y = row * 350 + 50;
       const people = r.assignees || (r.values?.assignee ? [r.values.assignee] : []);
       const shownStatus = statusOf(r) === "candidates" ? (r.values?.status || "todo") : statusOf(r);
-      const caption = `**${escape(r.values?.title)}**\n\n${people.map(l => `@${escape(l)}`).join(" · ") || "Unassigned"} · ${escape(shownStatus)}\n\n${r.source ? "Linked source below" : "Legacy task snapshot; edit in Orbit Board"}`;
+      const peopleText = people.map(l => `@${escape(l)}`).join(" · ") || "Unassigned";
+      const footer = r.source ? "Linked source below" : "Legacy task snapshot; edit in Orbit Board";
+      const caption = `**${escape(r.values?.title)}**\n\n${peopleText} · ${escape(shownStatus)}\n\n${footer}`;
       cards.push({ id, type: "text", x: x + 20, y, width: 380, height: 110, text: caption });
       nodeIds.set(r.id, id);
       if (r.source) {

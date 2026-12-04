@@ -36,6 +36,7 @@ class Element {
   removeAttribute(key) { delete this.attributes[key]; }
   setText(text) { this.text = text; }
   empty() { this.children = []; this.text = ""; }
+  replaceChildren(...nodes) { this.children = [...nodes]; this.text = ""; }
   remove() { this.removed = true; }
   focus() {}
   addEventListener(name, handler) { this.handlers[name] = handler; }

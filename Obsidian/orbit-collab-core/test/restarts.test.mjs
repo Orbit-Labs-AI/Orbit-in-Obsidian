@@ -113,7 +113,7 @@ test("Identity's acknowledge and shown receipts count only when made at or after
   assert.equal(service.receiptHolds("acknowledged", row), true);
 });
 
-test("the reminder service reads a source task's history once, keeps only the member's own records, and lists the start after it loaded", async () => {
+test("the reminder service reads a source task's history once, keeps teammate reopen records alongside own records, and lists the start after it loaded", async () => {
   const subscribers = new Set(), historyStore = { revision: 0, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); } };
   const calls = [];
   const workspaceService = { historyStore, history: async (id, limit) => { calls.push([id, limit]); return [...SOURCE_HISTORY, { ...SOURCE_HISTORY[1], id: "r-9", observedBy: "bob", at: "2026-12-03T09:00:00.000Z" }]; } };
@@ -124,7 +124,7 @@ test("the reminder service reads a source task's history once, keeps only the me
   service.watchHistory();
   await service.historyLoading;
   assert.deepEqual(calls, [["t-source", 200]]);
-  assert.deepEqual(service.historyOf("t-source").map(record => record.id), ["r-1", "r-2", "r-3"]);
+  assert.deepEqual(service.historyOf("t-source").map(record => record.id), ["r-1", "r-2", "r-3", "r-9"]);
   service.watchHistory();
   assert.equal(service.historyLoading, null, "nothing is read again while the history store has not changed");
   historyStore.revision = 1;

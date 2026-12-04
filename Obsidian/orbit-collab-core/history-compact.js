@@ -120,7 +120,11 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
       if (dryRun) {
         for (const { observer, records } of chunks) {
           const body = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: "00000000-0000-4000-8000-000000000000", observer, at: new Date(now).toISOString(), records })}\n`);
-          const index = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: "00000000-0000-4000-8000-000000000000", observer, at: new Date(now).toISOString(), entries: records.map(entryOf), count: records.length, bytes: body })}\n`);
+        const indexPayload = {
+          schema: 1, id: "00000000-0000-4000-8000-000000000000", observer,
+          at: new Date(now).toISOString(), entries: records.map(entryOf), count: records.length, bytes: body,
+        };
+        const index = Buffer.byteLength(`${JSON.stringify(indexPayload)}\n`);
           summary.bytes.after += body + index;
         }
         for (const p of plans) if (loose.has(p.id)) summary.bytes.after += p.bytes;
@@ -132,7 +136,13 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
       let guarded = false;
       const guard = async pack => {
         if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${pack.file.slice(0, pack.file.lastIndexOf("/"))}/` }));
+        if (await ignored([pack.file, pack.body]) === true) {
+          throw new Error(
+            t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", {
+              path: `${pack.file.slice(0, pack.file.lastIndexOf("/"))}/`,
+            }),
+          );
+        }
         guarded = true;
       };
       const stored = new Map();

@@ -64,7 +64,9 @@ class IdentityOverviewModal extends IdentityModal {
         copy.setAttribute("aria-label", t("Copy command"));
       }, 1600);
     }));
-    setup.createEl("p", { text: t("Only the lowercase login is used. Orbit stores no email, sends nothing over the network and never commits, pulls or pushes. A noreply identity records who wrote what; it is not a sign-in or a role.") });
+    setup.createEl("p", {
+      text: t("Only the lowercase login is used. Orbit stores no email, sends nothing over the network and never commits, pulls or pushes. A noreply identity records who wrote what; it is not a sign-in or a role."),
+    });
     const f = this.footer();
     this.checkedEl = span(f, "orbit-identity-footnote");
     div(f, "orbit-ui-spacer");
@@ -153,7 +155,10 @@ class MemberCardModal extends IdentityModal {
     this.inputEl = inp;
     inp.maxLength = MAX_ALIAS_LENGTH;
     this.validationEl = div(box, "orbit-identity-validation", undefined, { id: "orbit-identity-alias-hint", "aria-live": "polite" });
-    this.help(box, t("Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated."));
+    this.help(
+      box,
+      t("Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated."),
+    );
     this.aliasesEl = div(this.contentEl);
     this.conflictEl = div(this.contentEl, "orbit-identity-banners");
     this.noteEl = bannerBox(this.contentEl, "info", "orbit-identity-note", { "aria-live": "polite" });
@@ -467,7 +472,7 @@ class DocumentPolicyModal extends IdentityModal {
       this.base = policy;
       this.draft = { priority: policy.values.priority, permission: policy.values.permission, editors: [...policy.values.editors] };
       this.render();
-      this.priorityButtons.find(i => i.getAttribute("aria-pressed") === "true" && !i.disabled)?.focus();
+      this.priorityButtons.find(i => (i.getAttribute("aria-checked") === "true" || i.getAttribute("aria-pressed") === "true") && !i.disabled)?.focus();
     } catch (err) {
       this.showError(err);
     }
@@ -494,18 +499,21 @@ class DocumentPolicyModal extends IdentityModal {
     const ownerCell = row(t("Document owner"));
     if (owner) personTag(ownerCell, owner, members, { note: owner === actor ? t("You") : "" });
     else span(ownerCell, "orbit-identity-muted", t("Not recorded"));
-    const prio = div(row(t("Priority")), "orbit-ui-segmented orbit-identity-priority", undefined, { role: "group", "aria-label": t("Priority"), "data-field": "priority" });
-    this.priorityButtons = PRIORITIES.map(p => {
-      const opt = prio.createEl("button", { text: t(PRIORITY_LABELS[p]), attr: { "data-priority": p, "aria-pressed": String(this.draft.priority === p) } });
-      opt.type = "button";
-      opt.disabled = !editable;
-      opt.addEventListener("click", () => {
-        this.draft.priority = p;
-        for (const item of this.priorityButtons) item.setAttribute("aria-pressed", String(item === opt));
-        this.update();
-      });
-      return opt;
+    const prioCell = row(t("Priority"));
+    const seg = require("../../orbit-core/ui/ui-kit").segmented(prioCell, {
+      options: PRIORITIES.map(p => ({ id: p, label: t(PRIORITY_LABELS[p]) })),
+      value: this.draft.priority,
+      label: t("Priority"),
+      onChange: p => { if (!editable) return; this.draft.priority = p; this.update(); },
     });
+    seg.el.classList.add("orbit-identity-priority");
+    seg.el.dataset.field = "priority";
+    this.priorityButtons = [...(seg.el.querySelectorAll?.("button") || [])];
+    this.priorityButtons.forEach((opt, idx) => {
+      opt.dataset.priority = PRIORITIES[idx];
+      opt.disabled = !editable;
+    });
+    this.ends.push({ disconnect: () => seg.destroy?.() });
     const choices = div(row(t("Permissions")), "orbit-identity-choices", undefined, { role: "radiogroup", "aria-label": t("Permissions"), "data-field": "permission" });
     for (const perm of PERMISSIONS) {
       const opt = choices.createEl("label", { cls: "orbit-identity-choice" });

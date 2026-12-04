@@ -58,8 +58,14 @@ async function readTeamState(plugin) {
   plugin.teamState = { settings, stat, problem };
   plugin.setIssue("team", problem
     ? new Error(settings.tieBreaker
-      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: target, login: settings.tieBreaker, error: problem })
-      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: target, error: problem }))
+      ? t(
+        "The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}",
+        { path: target, login: settings.tieBreaker, error: problem },
+      )
+      : t(
+        "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}",
+        { path: target, error: problem },
+      ))
     : !file && kept
       ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: target, login: kept }))
       : null);
@@ -164,7 +170,12 @@ async function saveTeamPatch(plugin, patch) {
       if (plugin.journal.errors().length) fail("Fix the collaboration journal's diagnostics before switching the decision format.");
       await readDevicesState(plugin);
       const { waiting } = buildReadinessSummary(plugin);
-      if (waiting.length && patch.force !== true) fail("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(l => `@${l}`).join(", ") });
+      if (waiting.length && patch.force !== true) {
+        fail(
+          "Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.",
+          { members: waiting.map(l => `@${l}`).join(", ") },
+        );
+      }
       Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
     }
     if (exists && JSON.stringify(next) === JSON.stringify(current)) return plugin.team();
