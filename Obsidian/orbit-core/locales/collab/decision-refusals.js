@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "This record changed during your action. Refresh and review before saving; your draft is not discarded.": "操作期间此记录已改变。请刷新并查看后再保存；你的草稿不会丢失。",
   "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
@@ -75,5 +74,5 @@ module.exports = {
   "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
   "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "Invalid write time.": "写入时间无效。",
-  "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。"
+  "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。",
 };

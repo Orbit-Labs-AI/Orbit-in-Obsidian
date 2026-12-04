@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Comments": "评论",
   "No unread comments.": "没有未读的评论。",
@@ -13,9 +12,9 @@ module.exports = {
   "Your reply": "你的回复",
   "Send": "发送",
   "Write the reply first.": "请先写下回复。",
-  "Written by the agent {agent}": "由智能体 {agent} 写下",
-  "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 写下",
-  "Written by an agent for @{login}": "由智能体代 @{login} 写下",
+  "Written by the agent {agent}": "由智能体 {agent} 撰写",
+  "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 撰写",
+  "Written by an agent for @{login}": "由智能体代 @{login} 撰写",
   "Everyone": "所有人",
   "Yourself": "你",
   "Every {agent}": "所有 {agent}",

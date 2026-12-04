@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Team settings": "团队设置",
   "Team settings are not running.": "团队设置同步未运行。",
@@ -48,5 +47,5 @@ module.exports = {
   "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.": "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
   "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.": "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
   "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
-  "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。"
+  "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
 };

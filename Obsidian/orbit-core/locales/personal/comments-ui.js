@@ -1,6 +1,5 @@
 "use strict";
-
-module.exports = {
+module.exports = Object.assign({}, require("../shared/loading"), require("../shared/common"), {
   "You": "你",
   "Comment on selection": "评论",
   "Comment on selection (Mod+Shift+M)": "评论选中的文字（Mod+Shift+M）",
@@ -35,7 +34,6 @@ module.exports = {
   "{count} need attention": "{count} 条无法定位原文",
   "Show comments ({count})": "展开评论（{count}）",
   "Show {count} older resolved threads": "显示更早的 {count} 条已解决评论",
-  "Loading took too long.": "加载用时过长。",
   "Edit history of this note": "修改记录",
   "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
   "Comment on this passage": "评论这段文字",
@@ -51,7 +49,6 @@ module.exports = {
   "The commented text was deleted.": "被评论的文字已删除。",
   "Select text inside the note to comment on it.": "请在笔记中选中文字后再评论。",
   "Source or identity changed. Capture the passage again.": "原文或身份已改变，请重新选择文字。",
-  "Not saved.": "未保存。",
   "Lines {from}–{to}": "第 {from}–{to} 行",
   "Line {line}": "第 {line} 行",
   "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
@@ -84,16 +81,12 @@ module.exports = {
   "Show the whole passage": "展开完整内容",
   "Fold the passage": "收起内容",
   "{count} structures": "{count} 个结构",
-  "Written by an agent for @{login}": "由智能体代 @{login} 写下",
+  "Written by an agent for @{login}": "由智能体代 @{login} 撰写",
   "Written by an agent": "Agent 撰写",
-  "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 写下",
-  "Written by the agent {agent}": "由智能体 {agent} 写下",
+  "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 撰写",
+  "Written by the agent {agent}": "由智能体 {agent} 撰写",
   "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
   "{state}: {path}": "{state}：{path}",
-  "Could not load.": "无法加载。",
-  "Loading…": "正在加载…",
-  "Saving…": "正在保存…",
-  "Nothing to show.": "暂无内容。",
   "Paragraph": "段落",
   "List": "列表",
   "List item": "列表项",
@@ -195,4 +188,4 @@ module.exports = {
   "Every agent of @{login}": "@{login} 的所有智能体",
   "Your agent {agent}": "你的智能体 {agent}",
   "{agent} of @{login}": "@{login} 的 {agent}",
-};
+});

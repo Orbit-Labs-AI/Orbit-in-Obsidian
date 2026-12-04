@@ -1,36 +1,39 @@
 body .modal.orbit-ui-modal {
   display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));
   max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);
+  & > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }
+  & > :is(.modal-header, .modal-title) { padding: 20px 56px 0 24px; margin: 0; }
+  & .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
+  & > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }
 }
 .modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }
 .modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }
-.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }
-.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }
-.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
-.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }
 .orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }
-.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+.orbit-ui-modal-section {
+  display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border);
+  &:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+}
 .orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
 .orbit-ui-modal-footer {
-  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);
+  position: sticky; bottom: var(--orbit-ui-modal-pad-b, -20px); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 20px -24px var(--orbit-ui-modal-pad-b, -20px); padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);
+  & > .orbit-ui-spacer { flex: 1 1 auto; }
+  & > button.orbit-ui-btn.mod-quiet:first-child, & > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }
+  & > button.orbit-ui-btn.mod-quiet.mod-small:first-child, & > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }
 }
-.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }
-.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,
-.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }
-.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,
-.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }
-
-.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }
-.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }
-.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.orbit-ui-props {
+  display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0;
+  & > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }
+  & > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+}
 .orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }
-.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
+.orbit-ui-field {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0;
+  & select, & textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
+  & textarea { min-height: 88px; resize: vertical; line-height: 1.5; }
+}
+body .orbit-ui-field input:not([type="checkbox"], [type="radio"]) { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
 .orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
 .orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }
-body .orbit-ui-field input:not([type="checkbox"]):not([type="radio"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
-.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }
-.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
-.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }
+.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; & > .is-wide { grid-column: 1 / -1; } }
 body :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }

@@ -1,7 +1,5 @@
 "use strict";
-
-module.exports = {
-  "Project": "项目",
+module.exports = Object.assign({}, require("../shared/board"), {
   "Lists": "列表",
   "Scope": "范围",
   "State": "状态",
@@ -36,11 +34,8 @@ module.exports = {
   "Reply on GitHub…": "在 GitHub 上回复…",
   "Review": "审阅",
   "Posting to GitHub as @{login}": "以 @{login} 的身份发表到 GitHub",
-  "Labels": "标签",
   "Assignees": "负责人",
   "Branch": "分支",
-  "Created": "创建时间",
-  "Updated": "更新时间",
   "Mergeable": "可以合并",
   "Conflicts": "有冲突",
   "Behind {branch}": "落后于 {branch}",
@@ -50,5 +45,5 @@ module.exports = {
   "reviewed {time}": "审阅于 {time}",
   "Copy the branch name": "复制分支名",
   "Branch name copied.": "分支名已复制。",
-  "Refresh the item": "刷新这一项"
-};
+  "Refresh the item": "刷新这一项",
+});

@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Send": "发送",
   "Actions": "操作",
@@ -9,5 +8,5 @@ module.exports = {
   "Could not be sent.": "发送失败。",
   "No answer yet. It may still arrive; check before you retry.": "长时间没有回应，可能已经发出。重试前请先确认。",
   "Draft discarded.": "草稿已丢弃。",
-  "Undo": "撤销"
+  "Undo": "撤销",
 };

@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Projects": "项目",
   "Open projects": "打开项目",
@@ -230,5 +229,5 @@ module.exports = {
   "Loading your open pull requests…": "正在加载你尚未关闭的拉取请求…",
   "Your open pull requests could not be loaded.": "无法加载你尚未关闭的拉取请求。",
   "Remove the binding of {name}?": "解除 {name} 的仓库绑定？",
-  "Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay.": "成员将不再在 Orbit 项目中看到这个项目的拉取请求和议题。文件夹和其中的笔记保留不变。"
+  "Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay.": "成员将不再在 Orbit 项目中看到这个项目的拉取请求和议题。文件夹和其中的笔记保留不变。",
 };

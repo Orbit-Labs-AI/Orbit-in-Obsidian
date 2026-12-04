@@ -10,241 +10,135 @@ const OVERLAY_KINDS = Object.freeze(["menu", "listbox", "dialog", "tooltip"]);
 const OVERLAYS_KEY = Symbol.for("orbit.overlays.v1");
 const TOASTS_KEY = Symbol.for("orbit.toasts.v1");
 const OVERLAY_DOCUMENTS_KEY = Symbol.for("orbit.overlayDocuments.v1");
-const FOCUSABLE_SELECTOR = "button, input, select, textarea, a[href], [tabindex], [contenteditable=\"true\"]";
+const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]';
 const MENU_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
-const CLOSE_REASONS_WITHOUT_FOCUS_RETURN = new Set(["outside", "anchor", "unload", "quiet"]);
+const NO_RETURN = new Set(["outside", "anchor", "unload", "quiet"]);
+const NON_TEXT_INPUTS = new Set(["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"]);
 const bundleOwner = Object.freeze({ overlayBundle: true });
 
-function overlayDocuments() {
-  const existing = globalThis[OVERLAY_DOCUMENTS_KEY];
-  if (existing && existing.documents instanceof Set) return existing.documents;
-  const registry = { documents: new Set() };
-  globalThis[OVERLAY_DOCUMENTS_KEY] = registry;
-  return registry.documents;
-}
+const overlayDocs = () => {
+  const cur = globalThis[OVERLAY_DOCUMENTS_KEY];
+  if (cur?.documents instanceof Set) return cur.documents;
+  return (globalThis[OVERLAY_DOCUMENTS_KEY] = { documents: new Set() }).documents;
+};
 
 function liveDocuments() {
-  const documents = [];
-  const overlayDocumentSet = overlayDocuments();
-  for (const reference of [...overlayDocumentSet]) {
-    const doc = typeof reference?.deref === "function" ? reference.deref() : reference;
-    if (!doc || doc.defaultView === null || doc.defaultView?.closed) overlayDocumentSet.delete(reference);
-    else documents.push(doc);
+  const docs = [], set = overlayDocs();
+  for (const ref of [...set]) {
+    const doc = typeof ref?.deref === "function" ? ref.deref() : ref;
+    if (!doc || doc.defaultView === null || doc.defaultView?.closed) set.delete(ref);
+    else docs.push(doc);
   }
-  return documents;
+  return docs;
 }
 
 function trackDocument(doc) {
-  if (liveDocuments().includes(doc)) return;
-  overlayDocuments().add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
+  if (!liveDocuments().includes(doc)) overlayDocs().add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
 }
 
-function ownedBy(entry, owner) {
-  return entry.owner === owner || (owner !== bundleOwner && entry.owner === bundleOwner);
-}
+const ownedBy = (entry, owner) => entry.owner === owner || (owner !== bundleOwner && entry.owner === bundleOwner);
+const documentOf = target => (!target || typeof target !== "object" ? null : target.nodeType === 9 ? target : target.ownerDocument || null);
+const contains = (node, target) => Boolean(node && target && (node === target || node.contains?.(target)));
+const isVisible = node => !node.hidden && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
+const focusNode = node => node?.focus?.({ preventScroll: true });
+const focusablesIn = el => [...el.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && isVisible(n));
 
 function closeOverlays(owner = bundleOwner) {
   let closed = 0;
   for (const doc of liveDocuments()) {
     for (const entry of [...(doc[OVERLAYS_KEY]?.stack || [])].reverse()) {
-      if (!ownedBy(entry, owner) || !doc[OVERLAYS_KEY].stack.includes(entry)) continue;
-      entry.close("unload");
-      closed += 1;
+      if (ownedBy(entry, owner) && doc[OVERLAYS_KEY].stack.includes(entry)) { entry.close("unload"); closed++; }
     }
     for (const entry of [...(doc[TOASTS_KEY]?.toasts || [])]) {
-      if (!ownedBy(entry, owner)) continue;
-      entry.close("unload");
-      closed += 1;
+      if (ownedBy(entry, owner)) { entry.close("unload"); closed++; }
     }
   }
   return closed;
 }
 
-function documentOf(target) {
-  if (!target || typeof target !== "object") return null;
-  return target.nodeType === 9 ? target : target.ownerDocument || null;
-}
-
 function overlayRegistry(doc) {
-  const existing = doc[OVERLAYS_KEY];
-  if (existing && Array.isArray(existing.stack)) return existing;
-  const registry = { stack: [], serial: 0, detach: null };
-  doc[OVERLAYS_KEY] = registry;
-  return registry;
+  const cur = doc[OVERLAYS_KEY];
+  return Array.isArray(cur?.stack) ? cur : (doc[OVERLAYS_KEY] = { stack: [], serial: 0, detach: null });
 }
 
 function overlayPosition({ box, width, height, viewportWidth, viewportHeight, placement = "bottom-start", offset = OVERLAY_OFFSET_PX, margin = OVERLAY_VIEWPORT_MARGIN_PX }) {
   const [side = "bottom", align = "start"] = String(placement).split("-");
-  const right = viewportWidth - margin;
-  const bottom = viewportHeight - margin;
-  const below = box.bottom + offset;
-  const above = box.top - offset - height;
-  const fitsBelow = below + height <= bottom;
-  const fitsAbove = above >= margin;
+  const below = box.bottom + offset, above = box.top - offset - height;
+  const fitsBelow = below + height <= viewportHeight - margin, fitsAbove = above >= margin;
   const roomierAbove = box.top > viewportHeight - box.bottom;
   const up = side === "top" ? fitsAbove || (!fitsBelow && roomierAbove) : !fitsBelow && (fitsAbove || roomierAbove);
-  const top = Math.max(margin, Math.min(up ? above : below, bottom - height));
+  const top = Math.max(margin, Math.min(up ? above : below, viewportHeight - margin - height));
   const preferred = align === "end" ? box.right - width : align === "center" ? box.left + (box.width - width) / 2 : box.left;
-  const left = Math.max(margin, Math.min(preferred, right - width));
+  const left = Math.max(margin, Math.min(preferred, viewportWidth - margin - width));
   return { left: Math.round(left), top: Math.round(top), side: up ? "top" : "bottom" };
 }
 
-function contains(node, target) {
-  return Boolean(node && target && (node === target || node.contains?.(target)));
-}
-
-function within(entry, target) {
-  return contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
-}
-
-function topmostEntry(registry, { tooltips = true } = {}) {
-  for (let index = registry.stack.length - 1; index >= 0; index--) {
-    const entry = registry.stack[index];
-    if (tooltips || entry.kind !== "tooltip") return entry;
-  }
+const within = (entry, target) => contains(entry.el, target) || contains(entry.anchor, target) || contains(entry.referenceNode?.(), target);
+const topmost = (reg, tooltips = true) => {
+  for (let i = reg.stack.length - 1; i >= 0; i--) if (tooltips || reg.stack[i].kind !== "tooltip") return reg.stack[i];
   return null;
-}
+};
 
-function descendantsOf(registry, ancestor) {
-  return registry.stack.filter(entry => {
-    for (let parent = entry.parent; parent; parent = parent.parent) if (parent === ancestor) return true;
-    return false;
-  });
-}
-
-function ancestorsOf(entry) {
-  const chain = new Set();
-  for (let current = entry; current; current = current.parent) chain.add(current);
-  return chain;
-}
-
-function escapeTopmost(registry) {
-  const top = topmostEntry(registry);
+function escapeTopmost(reg) {
+  const top = topmost(reg);
   if (!top) return false;
   if (top.dismiss.escape) top.close("escape");
   return true;
 }
 
-function composingTopmost(registry) {
-  return Boolean(topmostEntry(registry)?.composing);
-}
-
-function searchClaimsEscape(doc, registry) {
-  const active = doc.activeElement;
-  const top = topmostEntry(registry);
+function searchClaimsEscape(doc, reg) {
+  const active = doc.activeElement, top = topmost(reg);
   return Boolean(top && active?.classList?.contains("orbit-ui-search-input") && active.value && contains(top.el, active));
 }
 
-function dismissesOnPress(entry, event) {
-  const rule = entry.dismiss.outside;
-  return typeof rule === "function" ? rule(event) === true : Boolean(rule);
-}
+const dismissOnPress = (entry, event) => (typeof entry.dismiss.outside === "function" ? entry.dismiss.outside(event) === true : Boolean(entry.dismiss.outside));
 
-function pressAt(registry, event) {
-  const target = event.target;
-  for (const entry of [...registry.stack].reverse()) {
-    if (entry.kind === "tooltip" && !within(entry, target) && dismissesOnPress(entry, event)) entry.close("outside");
-  }
-  const top = topmostEntry(registry, { tooltips: false });
-  if (!top || within(top, target)) return;
-  if (dismissesOnPress(top, event)) top.close("outside");
-}
-
-function positionsDue(registry, { all, targets }) {
-  return registry.stack.filter(entry => all || targets.some(target => !contains(entry.el, target)));
-}
-
-function placeAll(entries) {
-  const measured = entries.map(entry => [entry, typeof entry.measure === "function" ? entry.measure() : undefined]);
-  return () => {
-    for (const [entry, position] of measured) {
-      if (position === undefined) entry.update();
-      else entry.place(position);
-    }
-  };
-}
-
-function listen(doc, registry) {
-  if (registry.detach) return;
+function listen(doc, reg) {
+  if (reg.detach) return;
   const view = doc.defaultView;
   const pending = { all: false, targets: [] };
-  let cancelRead = null;
-  let cancelWrite = null;
+  let cancelRead = null, cancelWrite = null;
   const flush = () => {
     cancelRead = null;
-    const due = positionsDue(registry, pending);
-    pending.all = false;
-    pending.targets = [];
-    const write = placeAll(due);
+    const due = reg.stack.filter(e => pending.all || pending.targets.some(t => !contains(e.el, t)));
+    pending.all = false; pending.targets = [];
+    const measured = due.map(e => [e, typeof e.measure === "function" ? e.measure() : undefined]);
     cancelWrite = frameScheduler(view).write(() => {
       cancelWrite = null;
-      write();
+      for (const [e, pos] of measured) pos === undefined ? e.update() : e.place(pos);
     });
   };
-  const schedule = () => {
-    if (!cancelRead) cancelRead = frameScheduler(view).read(flush);
+  const schedule = () => { if (!cancelRead) cancelRead = frameScheduler(view).read(flush); };
+  const onPointerDown = event => {
+    const target = event.target;
+    for (const e of [...reg.stack].reverse()) if (e.kind === "tooltip" && !within(e, target) && dismissOnPress(e, event)) e.close("outside");
+    const top = topmost(reg, false);
+    if (top && !within(top, target) && dismissOnPress(top, event)) top.close("outside");
   };
-  const onPointerDown = event => pressAt(registry, event);
   const onKeyDown = event => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composingTopmost(registry) || searchClaimsEscape(doc, registry)) return;
-    if (!escapeTopmost(registry)) return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return;
+    if (!escapeTopmost(reg)) return;
+    event.preventDefault(); event.stopPropagation();
   };
-  const onScroll = event => {
-    pending.targets.push(event.target);
-    schedule();
-  };
-  const onResize = () => {
-    pending.all = true;
-    schedule();
-  };
+  const onScroll = event => { pending.targets.push(event.target); schedule(); };
+  const onResize = () => { pending.all = true; schedule(); };
+  const onUnload = () => { for (const e of [...reg.stack].reverse()) e.close("unload"); };
   doc.addEventListener("pointerdown", onPointerDown, true);
   doc.addEventListener("keydown", onKeyDown, true);
   doc.addEventListener("scroll", onScroll, true);
   view?.addEventListener?.("resize", onResize);
-  registry.detach = () => {
+  view?.addEventListener?.("pagehide", onUnload);
+  view?.addEventListener?.("unload", onUnload);
+  reg.detach = () => {
     doc.removeEventListener("pointerdown", onPointerDown, true);
     doc.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("scroll", onScroll, true);
     view?.removeEventListener?.("resize", onResize);
-    cancelRead?.();
-    cancelWrite?.();
-    cancelRead = null;
-    cancelWrite = null;
-    registry.detach = null;
+    view?.removeEventListener?.("pagehide", onUnload);
+    view?.removeEventListener?.("unload", onUnload);
+    cancelRead?.(); cancelWrite?.();
+    cancelRead = cancelWrite = reg.detach = null;
   };
-}
-
-function settleListeners(registry) {
-  if (!registry.stack.length) registry.detach?.();
-}
-
-function parentFor(registry, anchor) {
-  for (let index = registry.stack.length - 1; index >= 0; index--) {
-    const entry = registry.stack[index];
-    if (entry.kind !== "tooltip" && contains(entry.el, anchor)) return entry;
-  }
-  return null;
-}
-
-function closeUnrelated(registry, parent, kind) {
-  const keep = ancestorsOf(parent);
-  for (const entry of [...registry.stack].reverse()) {
-    if (keep.has(entry)) continue;
-    if (entry.kind === "tooltip") entry.close("replaced");
-    else if (kind !== "tooltip" && entry.dismiss.outside === true) entry.close("replaced");
-  }
-}
-
-function isVisible(node) {
-  if (node.hidden) return false;
-  if (typeof node.getClientRects !== "function") return true;
-  return node.getClientRects().length > 0;
-}
-
-function isElement(node) {
-  return node?.nodeType === 1;
 }
 
 function borderBoxOf(record) {
@@ -252,73 +146,40 @@ function borderBoxOf(record) {
   return box && Number.isFinite(box.inlineSize) && Number.isFinite(box.blockSize) ? { width: box.inlineSize, height: box.blockSize } : null;
 }
 
-function clampWidth(width, { min = 0, max = Infinity } = {}) {
-  return Math.min(Math.max(width, min), max);
-}
-
-function focusablesIn(el) {
-  return [...el.querySelectorAll(FOCUSABLE_SELECTOR)].filter(node => node.tabIndex >= 0 && !node.disabled && isVisible(node));
-}
-
 function isTextField(node) {
-  if (!node || node.nodeType !== 1) return false;
-  if (node.isContentEditable || node.getAttribute?.("contenteditable") === "true") return true;
-  if (node.tagName === "TEXTAREA") return true;
-  return node.tagName === "INPUT" && !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"].includes(String(node.type || "text").toLowerCase());
+  if (node?.nodeType !== 1) return false;
+  if (node.isContentEditable || node.getAttribute?.("contenteditable") === "true" || node.tagName === "TEXTAREA") return true;
+  return node.tagName === "INPUT" && !NON_TEXT_INPUTS.has(String(node.type || "text").toLowerCase());
 }
 
-function focusIsWithin(doc, el) {
-  const active = doc.activeElement;
-  return !active || active === doc.body || contains(el, active);
-}
+const restoreAttr = (node, name, prev) => (prev === null || prev === undefined ? node.removeAttribute(name) : node.setAttribute(name, prev));
+const editTokens = (val, token, add) => {
+  const list = String(val || "").split(/\s+/).filter(t => t && t !== token);
+  if (add) list.push(token);
+  return list.join(" ");
+};
 
-function focusNode(node) {
-  node?.focus?.({ preventScroll: true });
-}
-
-function addToken(value, token) {
-  const tokens = String(value || "").split(/\s+/).filter(Boolean);
-  if (!tokens.includes(token)) tokens.push(token);
-  return tokens.join(" ");
-}
-
-function removeToken(value, token) {
-  return String(value || "").split(/\s+/).filter(name => name && name !== token).join(" ");
-}
-
-function restoreAttribute(node, name, previous) {
-  if (previous === null || previous === undefined) node.removeAttribute(name);
-  else node.setAttribute(name, previous);
+function containingOffset(parent, doc, view) {
+  if (!parent || parent === doc.body) return null;
+  const style = view?.getComputedStyle?.(parent);
+  if (!style) return null;
+  const hasBlock = (style.transform && style.transform !== "none") || (style.filter && style.filter !== "none") || /layout|paint|strict|content/.test(style.contain || "");
+  if (!hasBlock || typeof parent.getBoundingClientRect !== "function") return null;
+  const rect = parent.getBoundingClientRect();
+  return rect ? { left: rect.left || 0, top: rect.top || 0 } : null;
 }
 
 function floating(anchor, build, options = {}) {
   const {
-    kind = "dialog",
-    label = "",
-    placement = "bottom-start",
-    offset = OVERLAY_OFFSET_PX,
-    width,
-    anchorWidth = null,
-    trapFocus = kind !== "tooltip",
-    dismiss = {},
-    className = "",
-    reference = null,
-    initialFocus = null,
-    onClose = null,
-    app = null,
-    owner = bundleOwner,
-    keys = [],
+    kind = "dialog", label = "", placement = "bottom-start", offset = OVERLAY_OFFSET_PX,
+    width, anchorWidth = null, trapFocus = kind !== "tooltip", dismiss = {}, className = "",
+    reference = null, initialFocus = null, onClose = null, app = null, owner = bundleOwner, keys = [],
   } = options;
   if (!OVERLAY_KINDS.includes(kind)) throw new RangeError(`Unknown overlay kind: ${String(kind)}`);
-  if (!Array.isArray(keys) || keys.some(entry => typeof entry?.key !== "string" || typeof entry.run !== "function")) throw new TypeError("Overlay keys take { modifiers, key, run }.");
-  const doc = anchor.ownerDocument;
-  const view = doc.defaultView;
-  const registry = overlayRegistry(doc);
-  const open = registry.stack.find(entry => entry.anchor === anchor && entry.kind === kind);
-  if (open) {
-    open.close("toggle");
-    return open;
-  }
+  if (!Array.isArray(keys) || keys.some(k => typeof k?.key !== "string" || typeof k.run !== "function")) throw new TypeError("Overlay keys take { modifiers, key, run }.");
+  const doc = anchor.ownerDocument, view = doc.defaultView, reg = overlayRegistry(doc);
+  const existing = reg.stack.find(e => e.anchor === anchor && e.kind === kind);
+  if (existing) { existing.close("toggle"); return existing; }
   ensureKitStyles(doc, "overlay");
   const dismissal = Object.freeze({
     escape: dismiss.escape !== false,
@@ -326,76 +187,58 @@ function floating(anchor, build, options = {}) {
     anchorGone: dismiss.anchorGone !== false,
   });
   const el = doc.createElement("div");
-  el.className = ["orbit-ui-overlay", className].filter(Boolean).join(" ");
-  el.id = `orbit-ui-overlay-${++registry.serial}`;
+  el.className = className ? `orbit-ui-overlay ${className}` : "orbit-ui-overlay";
+  el.id = `orbit-ui-overlay-${++reg.serial}`;
   el.setAttribute("role", kind);
   el.setAttribute("data-kind", kind);
   if (label) el.setAttribute("aria-label", label);
   if (kind !== "tooltip") el.tabIndex = -1;
   if (width) el.style.width = `${width}px`;
 
-  let closed = false;
-  let attached = false;
-  let scope = null;
-  let observer = null;
-  let host = null;
-  let measuredSize = null;
+  let closed = false, attached = false, scope = null, observer = null, host = null, measuredSize = null;
   const anchorControls = anchor.getAttribute("aria-controls");
-  const referenceElement = () => (typeof reference === "function" ? reference() : reference) || anchor;
-  const referenceNode = () => {
-    const node = referenceElement();
-    return isElement(node) ? node : null;
-  };
-  const parent = anchor.isConnected ? parentFor(registry, anchor) : null;
-  const entry = { el, anchor, kind, parent, owner: owner ?? bundleOwner, dismiss: dismissal, composing: false, close, update, measure, place, referenceNode };
-  const onCompositionStart = () => { entry.composing = true; };
-  const onCompositionEnd = () => { entry.composing = false; };
-
-  function sizeOf() {
-    return measuredSize || { width: el.offsetWidth, height: el.offsetHeight };
+  const refEl = () => (typeof reference === "function" ? reference() : reference) || anchor;
+  const referenceNode = () => { const n = refEl(); return n?.nodeType === 1 ? n : null; };
+  let parent = null;
+  if (anchor.isConnected) {
+    for (let i = reg.stack.length - 1; i >= 0; i--) {
+      if (reg.stack[i].kind !== "tooltip" && contains(reg.stack[i].el, anchor)) { parent = reg.stack[i]; break; }
+    }
   }
+  const entry = { el, anchor, kind, parent, owner: owner ?? bundleOwner, dismiss: dismissal, composing: false, close, update, measure, place, referenceNode };
+  const onCompStart = () => { entry.composing = true; };
+  const onCompEnd = () => { entry.composing = false; };
 
-  function measure() {
+  function measure(fresh = false) {
     if (closed) return null;
     if (!anchor.isConnected) return { gone: true };
-    const box = referenceElement().getBoundingClientRect();
-    const size = sizeOf();
-    const minWidth = anchorWidth ? Math.round(clampWidth(box.width, anchorWidth)) : 0;
-    const position = overlayPosition({
-      box,
-      width: Math.max(size.width, minWidth),
-      height: size.height,
-      viewportWidth: view?.innerWidth ?? 0,
-      viewportHeight: view?.innerHeight ?? 0,
-      placement,
-      offset,
+    if (fresh) measuredSize = null;
+    const box = refEl().getBoundingClientRect();
+    const size = measuredSize || { width: el.offsetWidth, height: el.offsetHeight };
+    const minWidth = anchorWidth ? Math.round(Math.min(Math.max(box.width, anchorWidth.min ?? 0), anchorWidth.max ?? Infinity)) : 0;
+    const pos = overlayPosition({
+      box, width: Math.max(size.width, minWidth), height: size.height,
+      viewportWidth: view?.innerWidth ?? 0, viewportHeight: view?.innerHeight ?? 0, placement, offset,
     });
-    return minWidth ? { ...position, minWidth } : position;
+    const shift = containingOffset(el.parentNode, doc, view);
+    if (shift) { pos.left -= Math.round(shift.left); pos.top -= Math.round(shift.top); }
+    return minWidth ? { ...pos, minWidth } : pos;
   }
 
-  function place(position) {
-    if (closed || !position) return;
-    if (position.gone) {
-      if (dismissal.anchorGone) close("anchor");
-      return;
-    }
-    if (position.minWidth) el.style.minWidth = `${position.minWidth}px`;
-    el.style.left = `${position.left}px`;
-    el.style.top = `${position.top}px`;
-    el.setAttribute("data-side", position.side);
+  function place(pos) {
+    if (closed || !pos) return;
+    if (pos.gone) { if (dismissal.anchorGone) close("anchor"); return; }
+    if (pos.minWidth) el.style.minWidth = `${pos.minWidth}px`;
+    el.style.left = `${pos.left}px`;
+    el.style.top = `${pos.top}px`;
+    el.setAttribute("data-side", pos.side);
   }
 
-  function update() {
-    place(measure());
-  }
+  function update(fresh = false) { place(measure(fresh === true)); }
 
   function moveFocus(event, items) {
-    const index = items.indexOf(doc.activeElement);
-    const last = items.length - 1;
-    const next = event.key === "Home" ? 0
-      : event.key === "End" ? last
-        : event.key === "ArrowDown" ? (index + 1) % items.length
-          : (index - 1 + items.length) % items.length;
+    const i = items.indexOf(doc.activeElement), n = items.length;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? n - 1 : (i + (event.key === "ArrowDown" ? 1 : -1) + n) % n;
     event.preventDefault();
     focusNode(items[next]);
   }
@@ -403,84 +246,66 @@ function floating(anchor, build, options = {}) {
   function onKey(event) {
     if (event.key === "Tab" && trapFocus) {
       const items = focusablesIn(el);
-      if (!items.length) {
-        event.preventDefault();
-        focusNode(el);
-        return;
-      }
-      const active = doc.activeElement;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const outside = !items.includes(active);
-      if (event.shiftKey ? active === first || active === el || outside && active !== el : active === last || outside && active !== el) {
-        event.preventDefault();
-        focusNode(event.shiftKey ? last : first);
+      if (!items.length) { event.preventDefault(); focusNode(el); return; }
+      const active = doc.activeElement, first = items[0], last = items.at(-1), outside = !items.includes(active) && active !== el;
+      if (event.shiftKey ? active === first || active === el || outside : active === last || outside) {
+        event.preventDefault(); focusNode(event.shiftKey ? last : first);
       }
       return;
     }
-    if (!MENU_KEYS.has(event.key)) return;
-    if (isTextField(event.target) && (event.key === "Home" || event.key === "End")) return;
-    if (kind === "menu") {
-      const items = focusablesIn(el);
-      if (items.length) moveFocus(event, items);
-      return;
+    if (!MENU_KEYS.has(event.key) || (isTextField(event.target) && (event.key === "Home" || event.key === "End"))) return;
+    if (kind === "menu") { const items = focusablesIn(el); if (items.length) moveFocus(event, items); return; }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const rows = focusablesIn(el).filter(n => n.classList?.contains("orbit-ui-pop-row"));
+      if (rows.includes(doc.activeElement)) moveFocus(event, rows);
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = focusablesIn(el).filter(node => node.classList?.contains("orbit-ui-pop-row"));
-    if (rows.includes(doc.activeElement)) moveFocus(event, rows);
-  }
-
-  function focusReturnTarget() {
-    if (isVisible(anchor)) return anchor;
-    const node = referenceNode();
-    return node && node.isConnected ? node : anchor;
   }
 
   function close(reason = "close") {
     if (closed) return;
     closed = true;
-    for (const child of descendantsOf(registry, entry).reverse()) child.close(reason === "unload" ? "unload" : "parent");
-    const index = registry.stack.indexOf(entry);
-    if (index >= 0) registry.stack.splice(index, 1);
-    const returnFocus = kind !== "tooltip" && !CLOSE_REASONS_WITHOUT_FOCUS_RETURN.has(reason) && el.isConnected && focusIsWithin(doc, el);
-    const back = returnFocus ? focusReturnTarget() : null;
+    const children = reg.stack.filter(e => { for (let p = e.parent; p; p = p.parent) if (p === entry) return true; return false; });
+    for (const child of children.reverse()) child.close(reason === "unload" ? "unload" : "parent");
+    const idx = reg.stack.indexOf(entry);
+    if (idx >= 0) reg.stack.splice(idx, 1);
+    const active = doc.activeElement;
+    const withinEl = !active || active === doc.body || contains(el, active);
+    const back = kind !== "tooltip" && !NO_RETURN.has(reason) && el.isConnected && withinEl
+      ? (isVisible(anchor) ? anchor : (referenceNode()?.isConnected ? referenceNode() : anchor))
+      : null;
     el.removeEventListener("keydown", onKey);
-    el.removeEventListener("compositionstart", onCompositionStart);
-    el.removeEventListener("compositionend", onCompositionEnd);
-    observer?.disconnect();
-    observer = null;
+    el.removeEventListener("compositionstart", onCompStart);
+    el.removeEventListener("compositionend", onCompEnd);
+    observer?.disconnect(); observer = null;
     if (scope) host.keymap.popScope(scope);
     scope = null;
     el.remove();
-    if (attached && kind === "tooltip") {
-      restoreAttribute(anchor, "aria-describedby", removeToken(anchor.getAttribute("aria-describedby"), el.id) || null);
-    } else if (attached) {
-      anchor.setAttribute("aria-expanded", "false");
-      restoreAttribute(anchor, "aria-controls", anchorControls);
-    }
-    settleListeners(registry);
+    if (attached && kind === "tooltip") restoreAttr(anchor, "aria-describedby", editTokens(anchor.getAttribute("aria-describedby"), el.id, false) || null);
+    else if (attached) { anchor.setAttribute("aria-expanded", "false"); restoreAttr(anchor, "aria-controls", anchorControls); }
+    if (!reg.stack.length) reg.detach?.();
     if (back?.isConnected) focusNode(back);
     onClose?.(reason);
   }
 
-  if (!anchor.isConnected) {
-    closed = true;
-    onClose?.("anchor");
-    return entry;
+  if (!anchor.isConnected) { closed = true; onClose?.("anchor"); return entry; }
+  const keep = new Set();
+  for (let cur = parent; cur; cur = cur.parent) keep.add(cur);
+  for (const e of [...reg.stack].reverse()) {
+    if (keep.has(e)) continue;
+    if (e.kind === "tooltip" || (kind !== "tooltip" && e.dismiss.outside === true)) e.close("replaced");
   }
-  closeUnrelated(registry, parent, kind);
   build?.(el, close);
   if (closed) return entry;
 
   (anchor.closest?.(".modal-container") || doc.body).appendChild(el);
   attached = true;
-  registry.stack.push(entry);
+  reg.stack.push(entry);
   trackDocument(doc);
-  listen(doc, registry);
-  el.addEventListener("compositionstart", onCompositionStart);
-  el.addEventListener("compositionend", onCompositionEnd);
+  listen(doc, reg);
+  el.addEventListener("compositionstart", onCompStart);
+  el.addEventListener("compositionend", onCompEnd);
   if (kind === "tooltip") {
-    anchor.setAttribute("aria-describedby", addToken(anchor.getAttribute("aria-describedby"), el.id));
+    anchor.setAttribute("aria-describedby", editTokens(anchor.getAttribute("aria-describedby"), el.id, true));
   } else {
     anchor.setAttribute("aria-expanded", "true");
     anchor.setAttribute("aria-controls", el.id);
@@ -489,18 +314,17 @@ function floating(anchor, build, options = {}) {
     if (typeof Scope === "function" && host?.keymap && host.scope) {
       scope = new Scope(host.scope);
       scope.register([], "Escape", event => {
-        if (event?.isComposing || composingTopmost(registry) || searchClaimsEscape(doc, registry)) return true;
-        escapeTopmost(registry);
+        if (event?.isComposing || topmost(reg)?.composing || searchClaimsEscape(doc, reg)) return true;
+        escapeTopmost(reg);
         return false;
       });
-      for (const { modifiers = [], key, run } of keys) scope.register(modifiers, key, (event, context) => run(event, context));
+      for (const { modifiers = [], key, run } of keys) scope.register(modifiers, key, (e, c) => run(e, c));
       host.keymap.pushScope(scope);
     }
   }
-  const Observer = view?.ResizeObserver;
-  if (typeof Observer === "function") {
-    observer = new Observer(records => {
-      for (const record of records || []) if (record?.target === el) measuredSize = borderBoxOf(record) || measuredSize;
+  if (typeof view?.ResizeObserver === "function") {
+    observer = new view.ResizeObserver(records => {
+      for (const rec of records || []) if (rec?.target === el) measuredSize = borderBoxOf(rec);
       update();
     });
     observer.observe(anchor);
@@ -518,16 +342,6 @@ function floating(anchor, build, options = {}) {
 }
 
 module.exports = {
-  OVERLAY_OFFSET_PX,
-  OVERLAY_VIEWPORT_MARGIN_PX,
-  OVERLAY_KINDS,
-  OVERLAYS_KEY,
-  TOASTS_KEY,
-  bundleOwner,
-  floating,
-  closeOverlays,
-  overlayPosition,
-  documentOf,
-  contains,
-  trackDocument,
+  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
+  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
 };

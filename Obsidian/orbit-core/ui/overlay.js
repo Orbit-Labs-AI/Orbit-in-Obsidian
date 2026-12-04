@@ -4,38 +4,20 @@ const { t, registerCatalogs } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
 const { ensureKitStyles } = require("./kit-styles");
 const {
-  OVERLAY_OFFSET_PX,
-  OVERLAY_VIEWPORT_MARGIN_PX,
-  OVERLAY_KINDS,
-  TOASTS_KEY,
-  bundleOwner,
-  floating,
-  closeOverlays,
-  overlayPosition,
-  documentOf,
-  contains,
-  trackDocument,
+  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
+  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
 } = require("./floating");
 
-registerCatalogs([require("../locales/shared/overlay")]);
+const OVERLAY_CATALOG = () => require("../locales/shared/overlay");
+registerCatalogs?.([OVERLAY_CATALOG]);
 
-const TOAST_TIMEOUT_MS = 4000;
 const TOAST_EXIT_MS = 100;
 const TOAST_STACK_LIMIT = 3;
 
-function toastRegistry(doc) {
-  const existing = doc[TOASTS_KEY];
-  if (existing && Array.isArray(existing.toasts)) return existing;
-  const registry = { region: null, toasts: [] };
-  doc[TOASTS_KEY] = registry;
-  return registry;
-}
-
 function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel = "", tone = "", placement = "bottom-start", width, owner = bundleOwner } = {}) {
+  registerCatalogs?.([OVERLAY_CATALOG]);
   return new Promise(resolve => {
-    let answer = false;
-    let built = false;
-    let preferred = null;
+    let answer = false, built = false, preferred = null;
     floating(anchor, (panel, close) => {
       built = true;
       const kit = require("./ui-kit");
@@ -56,51 +38,34 @@ function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel
       const accept = kit.button(actions, {
         label: confirmLabel || t("Confirm"),
         variant: tone === "danger" ? "primary danger" : "primary",
-        onClick: () => {
-          answer = true;
-          close("confirm");
-        },
+        onClick: () => { answer = true; close("confirm"); },
       });
       accept.setAttribute("data-action", "confirm");
       preferred = tone === "danger" ? cancel : accept;
     }, {
-      kind: "dialog",
-      label: title ? "" : t("Confirm"),
-      placement,
-      width,
-      className: "orbit-ui-confirm",
-      initialFocus: () => preferred,
-      onClose: () => resolve(answer),
-      owner,
+      kind: "dialog", label: title ? "" : t("Confirm"), placement, width,
+      className: "orbit-ui-confirm", initialFocus: () => preferred, onClose: () => resolve(answer), owner,
     });
     if (!built) resolve(false);
   });
 }
 
-function prefersReducedMotion(view) {
-  try {
-    return Boolean(view?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-  } catch {
-    return false;
-  }
-}
-
-function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = TOAST_TIMEOUT_MS, owner = bundleOwner } = {}) {
+function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = 4000, owner = bundleOwner } = {}) {
+  registerCatalogs?.([OVERLAY_CATALOG]);
   const doc = documentOf(target);
+  if (!doc?.body) return { el: null, close() {} };
   const view = doc.defaultView;
   const kit = require("./ui-kit");
   ensureKitStyles(doc, "overlay");
-  const registry = toastRegistry(doc);
-  let region = registry.region;
-  const fresh = !region || !region.isConnected;
+  const reg = Array.isArray(doc[TOASTS_KEY]?.toasts) ? doc[TOASTS_KEY] : (doc[TOASTS_KEY] = { region: null, toasts: [] });
+  let region = reg.region;
+  const fresh = !region?.isConnected;
   if (fresh) {
     region = doc.createElement("div");
     region.className = "orbit-ui-toasts";
-    region.setAttribute("aria-live", "polite");
-    region.setAttribute("aria-atomic", "false");
-    region.setAttribute("aria-relevant", "additions text");
+    kit.setAttrs(region, { "aria-live": "polite", "aria-atomic": "false", "aria-relevant": "additions text" });
     doc.body.appendChild(region);
-    registry.region = region;
+    reg.region = region;
   }
   const el = doc.createElement("div");
   el.className = "orbit-ui-toast";
@@ -108,107 +73,66 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   if (icon) {
     const mark = kit.el(el, "span", "orbit-ui-toast-icon");
     mark.setAttribute("aria-hidden", "true");
-    try { require("obsidian").setIcon?.(mark, icon); } catch { mark.remove(); }
+    if (!kit.fillIcon(mark, icon)) mark.remove();
   }
   kit.el(el, "span", "orbit-ui-toast-text", text);
-  let closed = false;
-  let timer = 0;
-  let cancelEntryFrame = null;
+  let closed = false, timer = 0, cancelFrame = null;
   const entry = { el, close, owner: owner ?? bundleOwner };
   if (action?.label) {
-    const button = kit.button(el, {
-      label: action.label,
-      variant: "quiet",
-      size: "small",
-      onClick: event => {
-        if (closed) return;
-        try { action.onClick?.(event); } finally { close("action"); }
-      },
+    const btn = kit.button(el, {
+      label: action.label, variant: "quiet", size: "small",
+      onClick: event => { if (closed) return; try { action.onClick?.(event); } finally { close("action"); } },
     });
-    button.setAttribute("data-action", "toast-action");
+    btn.setAttribute("data-action", "toast-action");
   }
-  const dismissButton = kit.iconButton(el, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => close("dismiss") });
-  dismissButton.setAttribute("data-action", "dismiss");
+  kit.iconButton(el, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => close("dismiss") }).setAttribute("data-action", "dismiss");
 
-  const stopTimer = () => {
-    if (timer) view?.clearTimeout?.(timer);
-    timer = 0;
+  const stop = () => { if (timer) view?.clearTimeout?.(timer); timer = 0; };
+  const start = () => {
+    stop();
+    if (!closed && timeoutMs > 0 && Number.isFinite(timeoutMs) && view?.setTimeout) {
+      timer = view.setTimeout(() => { timer = 0; close("timeout"); }, timeoutMs);
+    }
   };
-  const startTimer = () => {
-    stopTimer();
-    if (closed || !(timeoutMs > 0) || !Number.isFinite(timeoutMs) || !view?.setTimeout) return;
-    timer = view.setTimeout(() => {
-      timer = 0;
-      close("timeout");
-    }, timeoutMs);
-  };
-  const onEnter = () => stopTimer();
-  const onLeave = event => {
-    if (event?.type === "focusout" && contains(el, event.relatedTarget)) return;
-    startTimer();
-  };
-  el.addEventListener("pointerenter", onEnter);
-  el.addEventListener("pointerleave", onLeave);
-  el.addEventListener("focusin", onEnter);
-  el.addEventListener("focusout", onLeave);
-
-  function settleRegion() {
-    if (registry.toasts.length || !region || region.children?.length) return;
-    region.remove();
-    if (registry.region === region) registry.region = null;
-  }
+  const onLeave = e => { if (e?.type !== "focusout" || !contains(el, e.relatedTarget)) start(); };
+  const book = kit.listenBook();
+  book.add(el, "pointerenter", stop);
+  book.add(el, "pointerleave", onLeave);
+  book.add(el, "focusin", stop);
+  book.add(el, "focusout", onLeave);
 
   function finish() {
-    el.removeEventListener("pointerenter", onEnter);
-    el.removeEventListener("pointerleave", onLeave);
-    el.removeEventListener("focusin", onEnter);
-    el.removeEventListener("focusout", onLeave);
+    book.clear();
     el.remove();
-    settleRegion();
+    if (!reg.toasts.length && region && !region.children?.length) {
+      region.remove();
+      if (reg.region === region) reg.region = null;
+    }
   }
 
   function close(reason = "close") {
     if (closed) return;
     closed = true;
-    stopTimer();
-    cancelEntryFrame?.();
-    cancelEntryFrame = null;
-    const index = registry.toasts.indexOf(entry);
-    if (index >= 0) registry.toasts.splice(index, 1);
-    if (reason === "unload" || !el.isConnected || prefersReducedMotion(view) || !view?.setTimeout) {
-      finish();
-      return reason;
-    }
+    stop();
+    cancelFrame?.(); cancelFrame = null;
+    const i = reg.toasts.indexOf(entry);
+    if (i >= 0) reg.toasts.splice(i, 1);
+    if (reason === "unload" || !el.isConnected || kit.reducedMotion(view) || !view?.setTimeout) { finish(); return reason; }
     el.classList.add("is-leaving");
     view.setTimeout(finish, TOAST_EXIT_MS);
     return reason;
   }
 
-  registry.toasts.push(entry);
+  reg.toasts.push(entry);
   trackDocument(doc);
-  while (registry.toasts.length > TOAST_STACK_LIMIT) registry.toasts[0].close("limit");
-  if (fresh && view) {
-    cancelEntryFrame = nextFrame(view, () => {
-      cancelEntryFrame = null;
-      if (!closed) region.insertBefore(el, region.firstChild || null);
-    });
-  } else {
-    region.appendChild(el);
-  }
-  startTimer();
+  while (reg.toasts.length > TOAST_STACK_LIMIT) reg.toasts[0].close("limit");
+  if (fresh && view) cancelFrame = nextFrame(view, () => { cancelFrame = null; if (!closed) region.insertBefore(el, region.firstChild || null); });
+  else region.appendChild(el);
+  start();
   return entry;
 }
 
 module.exports = {
-  OVERLAY_OFFSET_PX,
-  OVERLAY_VIEWPORT_MARGIN_PX,
-  TOAST_TIMEOUT_MS,
-  TOAST_EXIT_MS,
-  TOAST_STACK_LIMIT,
-  OVERLAY_KINDS,
-  floating,
-  confirm,
-  toast,
-  closeOverlays,
-  overlayPosition,
+  OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, TOAST_EXIT_MS, TOAST_STACK_LIMIT, OVERLAY_KINDS,
+  floating, confirm, toast, closeOverlays, overlayPosition,
 };

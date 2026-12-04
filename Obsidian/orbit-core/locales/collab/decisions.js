@@ -1,5 +1,4 @@
 "use strict";
-
 module.exports = {
   "Orbit Decisions: {message}": "Orbit Decisions：{message}",
   "Unknown error": "未知错误",
@@ -409,5 +408,5 @@ module.exports = {
   "Still saving…": "仍在保存…",
   "Nothing changed.": "没有任何更改。",
   "A newer Orbit build changed this decision. Update Orbit to show it.": "更新版本的 Orbit 修改了此决策。请更新 Orbit 后查看。",
-  "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "此决策无法在此设备上读取。维护者可在「重建缓存并清理」中找到它。"
+  "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "此决策无法在此设备上读取。维护者可在「重建缓存并清理」中找到它。",
 };
