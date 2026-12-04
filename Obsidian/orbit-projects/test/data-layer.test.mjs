@@ -8,8 +8,7 @@ installObsidianMock();
 const require = createRequire(import.meta.url);
 const auth = require("../src/auth.js");
 const github = require("../src/github.js");
-const { createProjectsData, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
-const { deviceIdOf } = require("../../orbit-core/projects/store.js");
+const { createProjectsData, deviceIdOf, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../../orbit-core/projects/engine.js");
 
 const BASE = "https://api.github.com";
 const PLUGIN_DIR = ".obsidian/plugins/orbit-projects";
