@@ -510,6 +510,7 @@ class AccessModal extends OrbitModal {
     });
     tabs.el.dataset.group = "tab";
     for (const item of tabs.el.querySelectorAll("button[data-id]")) item.dataset.tab = item.dataset.id;
+    this.ends.push({ disconnect: () => tabs.destroy?.() });
     if (this.tab === "rules") this.renderRules();
     else void this.renderHistory();
   }
@@ -592,6 +593,7 @@ class AccessModal extends OrbitModal {
         showPeople();
       },
     });
+    this.ends.push({ disconnect: () => modes.destroy?.() });
     showPeople();
     const duty = mkRow("rule-duty", t("Duty")).createEl("input", { cls: "orbit-access-duty", attr: { type: "text", maxlength: "200", placeholder: t("What the owners are responsible for here") } });
     duty.value = draft.duty;
