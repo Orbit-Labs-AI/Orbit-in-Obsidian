@@ -104,6 +104,7 @@ function taskBlockHead(fm, blockText) {
 function documentHashes(raw, known) {
   const documentHash = SHA256_HEX.test(known?.documentHash ?? "") ? known.documentHash : digest(raw);
   if (SHA256_HEX.test(known?.editorHash ?? "")) return { documentHash, editorHash: known.editorHash };
+  if (!raw.includes("\r") && raw.charCodeAt(0) !== 0xfeff) return { documentHash, editorHash: documentHash };
   const editorText = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
   return { documentHash, editorHash: editorText === raw ? documentHash : digest(editorText) };
 }
@@ -113,7 +114,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   if (hasConflictMarkers(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
   const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
   if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
-  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
+  const normBody = body.includes("\r") ? body.replace(/\r\n/g, "\n") : body;
+  const lines = normBody.split("\n"), records = [], provisional = [], duplicate = new Map();
   const { documentHash, editorHash } = documentHashes(raw, known), own = documentOwner(fm);
   const managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
   if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
@@ -156,17 +158,24 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     for (let i = Math.max(0, lineOf(personal.begin.start) - offset), end = lineOf(personal.end.start) - offset; i <= end && i < lines.length; i++) lines[i] = "";
   }
 
-  const nodes = structuralBlocks(lines), roster = rosterIndex(members), maskedBody = maskLiterals(lines.join("\n"));
-  let pos = 0;
-  const assignmentLines = lines.map(l => {
-    const m = maskedBody.slice(pos, pos + l.length);
-    pos += l.length + 1;
-    return m;
-  });
+  const nodes = structuralBlocks(lines), roster = rosterIndex(members);
+  const bodyForMask = personal ? lines.join("\n") : normBody;
+  const needMask = bodyForMask.includes("@") || bodyForMask.includes("#") || bodyForMask.includes("📅") || /[🔺⏫🔼🔽⏬]/.test(bodyForMask);
+  const maskedBody = needMask ? maskLiterals(bodyForMask) : bodyForMask;
+  let assignmentLines;
+  if (maskedBody === bodyForMask) assignmentLines = lines;
+  else {
+    let pos = 0;
+    assignmentLines = lines.map(l => {
+      const m = maskedBody.slice(pos, pos + l.length);
+      pos += l.length + 1;
+      return m;
+    });
+  }
   const assignedDocument = resolveAssignments(fm.orbit_assignees, members), firstLine = lines.findIndex(l => l.trim());
   const declaration = lines[firstLine] || "", declarationSpans = firstLine >= 0 ? spansOfMasked(assignmentLines[firstLine], roster) : [];
   const declared = loginsOfSpans(declarationSpans, roster);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], roster));
   if (isDeclaration) assignedDocument.push(...declared.filter(l => !assignedDocument.includes(l)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
   if (isDeclaration) {
@@ -187,12 +196,15 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const n of nodes) n.lines = n.type === "document" ? [] : (n.type === "paragraph" || n.type === "table") ? Array.from({ length: n.end - n.start + 1 }, (_, i) => n.start + i) : [n.start];
   for (const n of nodes) if (n.type === "paragraph" && n.parent?.type === "list") n.parent.lines.push(...n.lines);
-  const textOf = nums => nums.map(l => assignmentLines[l]).join("\n");
+  const textOf = nums => (nums.length === 0 ? "" : nums.length === 1 ? assignmentLines[nums[0]] : nums.map(l => assignmentLines[l]).join("\n"));
   const claimed = (n, l) => { for (let p = n.parent; p; p = p.parent) if (p.lines.includes(l)) return true; return false; };
   const headingTexts = new Map();
   const headingLink = n => n.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
   const headingText = n => {
-    if (!headingTexts.has(n)) headingTexts.set(n, replaceMentions(headingLink(n), [], members).replace(/\s+/g, " ").trim());
+    if (!headingTexts.has(n)) {
+      const link = headingLink(n);
+      headingTexts.set(n, (link.includes("@") ? replaceMentions(link, [], roster) : link).replace(/\s+/g, " ").trim());
+    }
     return headingTexts.get(n);
   };
 
@@ -201,8 +213,11 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const node of nodes) {
     const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines);
-    const ownText = textOf(node.lines.filter(l => !claimed(node, l))), assignmentSpans = spansOfMasked(assignmentText, roster);
-    let ownSpans = null;
+    let hasClaimed = false;
+    for (let i = 0; i < node.lines.length; i++) if (claimed(node, node.lines[i])) { hasClaimed = true; break; }
+    const ownText = hasClaimed ? textOf(node.lines.filter(l => !claimed(node, l))) : assignmentText;
+    const assignmentSpans = spansOfMasked(assignmentText, roster);
+    let ownSpans = hasClaimed ? null : assignmentSpans;
     const ownSpansOf = () => (ownSpans ??= spansOfMasked(ownText, roster));
     const assigned = [...new Set([...inherited, ...loginsOfSpans(assignmentSpans, roster)])];
     node.assigned = assigned;
@@ -303,7 +318,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox), wholeTask = documentTask && node.type === "document";
     let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
     if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
-    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
+    const cleanLead = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "");
+    let lead = cleanLead.includes("@") ? replaceMentions(cleanLead, [], roster) : cleanLead;
     if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
     const title = safeSlice(String(managed ? fm.orbit_title || clean : lead.replace(/^[\s:：,，;；、]+/, "")).replace(/\s+/g, " ").trim(), 0, 300) || "Assignment";
     const trail = [];

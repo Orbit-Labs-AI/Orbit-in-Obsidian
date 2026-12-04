@@ -240,7 +240,7 @@ class HistoryStore {
     let record = null; try { record = JSON.parse(raw); } catch {}
     const prob = recordProblem(record, baseName(file).slice(0, -5));
     if (prob) { this.problems.set(file, prob); return null; }
-    return { record, bytes: Buffer.byteLength(raw) };
+    return { record, bytes: Buffer.byteLength(raw), raw };
   }
   ensureItemIndex() {
     if (!this.indexDirty && this.itemIndex) return this.itemIndex;
@@ -264,7 +264,7 @@ class HistoryStore {
     this.indexDirty = false;
     return idx;
   }
-  async refresh({ reuse = false } = {}) {
+  async refresh({ reuse = false, keepBodies = null } = {}) {
     const adapter = this.adapter;
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
     this.stale = false;
@@ -285,8 +285,10 @@ class HistoryStore {
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let s = 0; s < fresh.length; s += 16) await Promise.all(fresh.slice(s, s + 16).map(async f => {
-      const r = await this.readLoose(f);
+    for (let s = 0; s < fresh.length; s += 64) await Promise.all(fresh.slice(s, s + 64).map(async f => {
+      const sized = keepBodies ? await this.readLooseSized(f) : null;
+      const r = keepBodies ? (sized ? sized.record : sized) : await this.readLoose(f);
+      if (keepBodies && sized) keepBodies.set(f, sized);
       if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
     }));
     span?.end({ read: fresh.length, reused, files: files.length });

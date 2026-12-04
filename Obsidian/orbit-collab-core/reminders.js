@@ -68,11 +68,42 @@ const rowsKey = rows => rows.map(r => `${r.id}:${r.reason}`).join(",");
 const receiptKeys = keys => !keys || typeof keys[Symbol.iterator] !== "function" || [...keys].some(k => typeof k !== "string" || k.startsWith("reminder."));
 const workspaceMatters = d => !d || typeof d !== "object" || d.records === null || d.documents === null || Boolean(d.records?.changed?.length || d.records?.removed?.length || d.documents?.removed?.length);
 
+const REMINDER_ID_CACHE = new Map(), REMINDER_ID_MAX = 8192, COMMENT_MENTIONS = new WeakMap();
+function reminderId(actor, key) {
+  let k = typeof actor === "string" && !actor.includes("\x1f") ? actor : null;
+  if (k !== null) {
+    for (let i = 0; i < key.length; i++) {
+      const part = key[i];
+      if (typeof part === "string" && !part.includes("\x1f")) k += `\x1fs:${part}`;
+      else if (typeof part === "number" && Number.isFinite(part)) k += `\x1fn:${part}`;
+      else { k = null; break; }
+    }
+  }
+  if (k !== null) {
+    const hit = REMINDER_ID_CACHE.get(k);
+    if (hit) return hit;
+    const id = digest(JSON.stringify([actor, ...key]));
+    if (REMINDER_ID_CACHE.size >= REMINDER_ID_MAX) REMINDER_ID_CACHE.clear();
+    REMINDER_ID_CACHE.set(k, id);
+    return id;
+  }
+  return digest(JSON.stringify([actor, ...key]));
+}
+function membersSignature(members) {
+  let out = "";
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    out += `${i ? "\x1e" : ""}${m?.id || ""}\x1f${m?.label || ""}\x1f${Array.isArray(m?.aliases) ? m.aliases.join(",") : ""}`;
+  }
+  return out;
+}
+
 function computeReminders({
   actor, tasks = [], decisions = [], ballots = [], comments = [], members = [],
   documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date(),
 }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
+  const rst = restarts(), mSig = membersSignature(members);
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon), nowMs = now.getTime();
   let nextChangeAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
@@ -94,7 +125,7 @@ function computeReminders({
   const reviewDecs = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
   const isRevDec = r => reviewDecs.has(r.id) || isReviewDecision(r.values);
   const add = (kind, rec, reason, key, category, title = rec.values.title, extra = {}) => rows.push({
-    id: digest(JSON.stringify([actor, ...key])), kind, targetId: rec.id, reason, category,
+    id: reminderId(actor, key), kind, targetId: rec.id, reason, category,
     title: title || t("Untitled"), sourcePath: rec.source?.path || rec.values.note || "", due: rec.values.due || "", ...extra,
   });
 
@@ -108,8 +139,8 @@ function computeReminders({
     const since = cat => {
       if (cand) return {};
       const list = Array.isArray(rec.history) && rec.history.length ? null : history(rec.id);
-      starts ||= restarts().taskStartsOf(rec, actor, list);
-      return restarts().sinceField(restarts().taskSince(starts, cat));
+      starts ||= rst.taskStartsOf(rec, actor, list);
+      return rst.sinceField(rst.taskSince(starts, cat));
     };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!cand && !assigned.includes(actor)) continue;
@@ -135,16 +166,22 @@ function computeReminders({
     if (!clean(rec) || rec.archived || isRevDec(rec) || bound(rec)) continue;
     const v = rec.values, st = v.status === "open" ? decisionState(rec, ballotsByDec.get(rec.id) || [], { team, now }) : null;
     if (st) changesAt(Date.parse(st.deadline || "") + (st.counting ? VOTE_GRACE_MS : 0));
-    const start = restarts().decisionStart(rec);
+    const start = rst.decisionStart(rec);
     for (const todo of decisionTodos(rec, st, actor, { team, memberIds, ballot: ballotsById.get(`${rec.id}--${actor}`) || null })) {
-      const reason = decisionReason(todo, st, team, v), since = restarts().sinceField(restarts().decisionSince(start, todo.category, st?.tally?.editedAt));
+      const reason = decisionReason(todo, st, team, v), since = rst.sinceField(rst.decisionSince(start, todo.category, st?.tally?.editedAt));
       add("decision", rec, reason, [rec.id, ...todo.key], todo.category, v.title, todo.category === "draft" || todo.category === "decision-close" ? since
         : { due: todo.due, ...(todo.category === "decision-edited" && v.owner !== actor ? { sender: v.owner } : {}), ...since });
     }
   }
   for (const rec of comments) {
     const text = rec?.values?.text || "";
-    if (!clean(rec) || rec.values.deleted || rec.values.owner === actor || !text.includes("@") || !mentions(text, members).includes(actor)) continue;
+    if (!clean(rec) || rec.values.deleted || rec.values.owner === actor || !text.includes("@")) continue;
+    let mentioned = COMMENT_MENTIONS.get(rec);
+    if (!mentioned || mentioned.text !== text || (mentioned.members !== members && mentioned.mSig !== mSig)) {
+      mentioned = { text, members, mSig, ids: mentions(text, members) };
+      COMMENT_MENTIONS.set(rec, mentioned);
+    }
+    if (!mentioned.ids.includes(actor)) continue;
     const dec = rec.values.decisionId ? decsById.get(rec.values.decisionId) : undefined;
     const task = rec.values.taskId ? tasksById.get(rec.values.taskId) : undefined;
     const doc = rec.values.documentId ? documentTopic(rec) : null;
@@ -158,17 +195,17 @@ function computeReminders({
     const base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round, ...(info.round > 1 && info.since ? { since: info.since } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") {
       rows.push({
-        id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])),
+        id: reminderId(actor, ["page", page.path, ...(info.round > 1 ? [info.round] : [])]),
         reason: "Agent page waits for your review", category: "page-review", ...base, agent: true,
       });
     } else if (info.reviewers.includes(actor) && info.state === "revised") {
       rows.push({
-        id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])),
+        id: reminderId(actor, ["page-revised", page.path, info.round]),
         reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true,
       });
     } else if (info.state === "changes-requested" && waitsFor(info, actor, reqOf(info))) {
       rows.push({
-        id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])),
+        id: reminderId(actor, ["page-changes", page.path, info.round]),
         reason: "Changes were requested on your page", category: "page-revise", ...base,
       });
     }

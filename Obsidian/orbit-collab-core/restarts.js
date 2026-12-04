@@ -14,9 +14,16 @@ const ordered = list => (Array.isArray(list) ? list : []).filter(plain)
   .sort((a, b) => cmpTime(a.at, b.at) || String(a.id || "").localeCompare(String(b.id || "")));
 const itemIn = (list, id) => (Array.isArray(list) ? list.find(i => plain(i) && i.id === id) : undefined);
 
+const EMPTY_STARTS = Object.freeze({ reopened: NaN, assigned: NaN, moved: NaN });
+const decStartCache = new WeakMap(), journalStepCache = new WeakMap();
+
 function decisionStart(record) {
+  const hist = record?.history;
+  if (!Array.isArray(hist) || hist.length < 2) return NaN;
+  const last = hist[hist.length - 1], cached = decStartCache.get(hist);
+  if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.start;
   let status = null, closesAt = "", start = NaN;
-  for (const ev of ordered(record?.history)) {
+  for (const ev of ordered(hist)) {
     const p = plain(ev.patch) ? ev.patch : {}, at = timeOf(ev.at), first = status === null;
     const next = has(p, "status") ? p.status : first ? "open" : status;
     const dl = has(p, "closesAt") ? p.closesAt : closesAt;
@@ -25,6 +32,7 @@ function decisionStart(record) {
     status = next;
     closesAt = typeof dl === "string" ? dl : "";
   }
+  decStartCache.set(hist, { len: hist.length, lastId: last?.id, lastAt: last?.at, start });
   return start;
 }
 
@@ -48,7 +56,15 @@ function itemState(item, full) {
   return s;
 }
 
-const journalSteps = rec => ordered(rec?.history).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
+function journalSteps(rec) {
+  const hist = rec?.history;
+  if (!Array.isArray(hist) || !hist.length) return [];
+  const last = hist[hist.length - 1], cached = journalStepCache.get(hist);
+  if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.steps;
+  const steps = ordered(hist).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
+  journalStepCache.set(hist, { len: hist.length, lastId: last?.id, lastAt: last?.at, steps });
+  return steps;
+}
 
 function historySteps(records, id) {
   const list = ordered(records), steps = [];
@@ -92,7 +108,15 @@ function taskStarts(steps, actor) {
   return { reopened, assigned, moved };
 }
 
-const taskStartsOf = (rec, actor, records) => taskStarts(Array.isArray(rec?.history) && rec.history.length ? journalSteps(rec) : historySteps(records, rec?.id), actor);
+function taskStartsOf(rec, actor, records) {
+  const hist = rec?.history;
+  if (Array.isArray(hist) && hist.length) {
+    if (hist.length < 2) return EMPTY_STARTS;
+    return taskStarts(journalSteps(rec), actor);
+  }
+  if (!Array.isArray(records) || !records.length) return EMPTY_STARTS;
+  return taskStarts(historySteps(records, rec?.id), actor);
+}
 const taskSince = (starts, cat) => (!starts ? NaN : cat === "deadline" ? latest(starts.reopened, starts.assigned, starts.moved) : latest(starts.reopened, starts.assigned));
 const decisionSince = (start, cat, editedAt) => (SINCE_EDIT.has(cat) ? latest(start, timeOf(editedAt)) : start);
 const sinceField = time => (Number.isFinite(time) ? { since: new Date(time).toISOString() } : {});

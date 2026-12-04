@@ -7,7 +7,7 @@ const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = 
 const { t } = require("../orbit-core/runtime/i18n");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
-const HOUR_MS = 36e5, READ_BATCH = 16;
+const HOUR_MS = 36e5, READ_BATCH = 64;
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 let _docAst = null;
@@ -31,17 +31,28 @@ function compactRecord(record) {
   if (!OBSERVATIONS.has(record.action) || (record.before === undefined && record.after === undefined)) return record;
   const before = sideOf(record.before), after = sideOf(record.after);
   if (!before || !after) return record;
-  const left = [], right = []; let pairs = false;
+  const left = [], right = [];
+  let pairs = false, changed = false;
   for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const old = before.has(id) ? observedItem(before.get(id)) : null, next = after.has(id) ? observedItem(after.get(id)) : null;
+    const rawOld = before.has(id) ? before.get(id) : null, rawNext = after.has(id) ? after.get(id) : null;
+    const old = rawOld ? observedItem(rawOld) : null, next = rawNext ? observedItem(rawNext) : null;
     if (old && next) {
       const [l, r] = changedPair(old, next);
-      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue;
+      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) { changed = true; continue; }
       left.push(l); right.push(r); pairs = true;
-    } else if (old) left.push(old); else right.push(next);
+      if (!changed && (Object.keys(l).length !== Object.keys(rawOld).length || Object.keys(r).length !== Object.keys(rawNext).length)) changed = true;
+    } else if (old) {
+      left.push(old);
+      if (!changed && old !== rawOld && Object.keys(old).length !== Object.keys(rawOld).length) changed = true;
+    } else {
+      right.push(next);
+      if (!changed && next !== rawNext && Object.keys(next).length !== Object.keys(rawNext).length) changed = true;
+    }
   }
+  if (pairs && record.changes !== "fields") changed = true;
   const compact = { ...record, before: left, after: right };
   if (pairs) compact.changes = "fields";
+  if (changed) return compact;
   return stable(compact) === stable(record) ? record : compact;
 }
 
@@ -84,18 +95,20 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
     const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
     const span = store.logger?.span?.("history.compact");
     try {
-      await store.refresh();
+      const keepBodies = new Map();
+      await store.refresh({ keepBodies });
       const files = [...store.loose].filter(([, e]) => e).map(([f]) => f);
       summary.records.skipped = store.loose.size - files.length;
       const packed = new Map();
       for (const p of store.packs.values()) if (p) p.entries.forEach((e, i) => { if (!packed.has(e.id)) packed.set(e.id, { pack: p, index: i }); });
       const plans = [];
       for (let s = 0; s < files.length; s += READ_BATCH) await Promise.all(files.slice(s, s + READ_BATCH).map(async file => {
-        const read = await store.readLooseSized(file);
+        const read = keepBodies.get(file) ?? await store.readLooseSized(file);
         if (!read) { if (read === null) summary.records.skipped++; return; }
-        const { record, bytes } = read, compact = compactRecord(record);
-        plans.push({ file, id: record.id, at: record.at, bytes, compact, digest: digest(stable(compact)), changed: compact !== record });
+        const { record, bytes, raw } = read, compact = compactRecord(record);
+        plans.push({ file, id: record.id, at: record.at, bytes, raw, record, compact, digest: "", changed: compact !== record });
       }));
+      keepBodies.clear();
       plans.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
       summary.records.loose = plans.length;
       for (const p of plans) summary.bytes.before += p.bytes;
@@ -154,25 +167,47 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         summary.bytes.after += w.pack.bytes + (w.indexBytes ?? Buffer.byteLength(await store.read(w.pack.file)));
         for (const r of w.records) stored.set(r.id, r);
       }
+      const toRemove = [];
       for (const p of plans) {
         if (loose.has(p.id)) { summary.bytes.after += p.bytes; continue; }
-        await check();
-        const cur = await store.readLoose(p.file);
-        if (cur === undefined) { store.loose.delete(p.file); continue; }
-        if (!cur || digest(stable(compactRecord(cur))) !== p.digest) throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+        toRemove.push(p);
+      }
+      const verifyRemove = async p => {
+        let curRaw;
+        try { curRaw = await store.read(p.file); }
+        catch (err) {
+          if (!await store.adapter.exists(p.file)) { store.loose.delete(p.file); return; }
+          throw err;
+        }
+        let cur = p.record;
+        if (p.raw === undefined || curRaw !== p.raw) {
+          cur = null;
+          try { cur = JSON.parse(curRaw); } catch {}
+          if (!cur || digest(stable(compactRecord(cur))) !== (p.digest ||= digest(stable(p.compact)))) {
+            throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+          }
+        }
         const earlier = packed.get(p.id);
         if (earlier) {
           const copy = await store.copy(earlier);
           if (!copy || !compactedFrom(copy, cur)) throw new Error(`History record ${p.file} differs from its packed copy; both are kept for review.`);
           await guard(earlier.pack);
-        } else if (kept.has(p.id) && stable(stored.get(p.id)) !== stable(kept.get(p.id))) {
-          throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+        } else if (kept.has(p.id)) {
+          const saved = stored.get(p.id), want = kept.get(p.id);
+          if (saved !== want && stable(saved) !== stable(want)) {
+            throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+          }
         }
         assertPhysicalPath(store.adapter.getBasePath?.(), p.file);
         await store.adapter.remove(p.file);
+        p.raw = "";
         store.loose.delete(p.file);
         store.indexDirty = true;
         summary.removed++;
+      };
+      for (let s = 0; s < toRemove.length; s += READ_BATCH) {
+        await check();
+        await Promise.all(toRemove.slice(s, s + READ_BATCH).map(verifyRemove));
       }
       store.saveCacheSoon();
       return summary;

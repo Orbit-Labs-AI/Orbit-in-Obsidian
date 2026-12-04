@@ -29,7 +29,7 @@ function trimTrailingSpace(line) {
 
 function fastTextHash(str) {
   let h1 = 0x811c9dc5, h2 = 0x01000193;
-  const len = str.length, step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  const len = str.length, step = len > 128 ? Math.max(1, (len / 64) | 0) : 1;
   for (let i = 0; i < len; i += step) {
     const c = str.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 0x01000193);
@@ -114,7 +114,7 @@ function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   const n = endA - start, m = endB - start;
   if (!n && !m) return [];
   const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n || !m || maxEdits <= 0) return whole;
+  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
   const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
   const use = !sBusy;
   if (use) sBusy = true;
@@ -158,7 +158,15 @@ const WORD = new RegExp([
   `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*`,
   "[^\\s\\p{L}\\p{N}_\\p{M}]\\p{M}*",
 ].join("|"), "gu");
-const words = text => String(text ?? "").match(WORD) || [];
+const ASCII_WORD = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
+function isAscii(s) {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false;
+  return true;
+}
+const words = text => {
+  const s = String(text ?? "");
+  return s ? (isAscii(s) ? s.match(ASCII_WORD) : s.match(WORD)) || [] : [];
+};
 
 function wordRanges(a, b, maxEdits = 400) {
   const sA = String(a ?? ""), sB = String(b ?? "");
@@ -204,9 +212,9 @@ function rememberDiff(key, entry) {
 
 const lineDiffCacheUsage = () => ({ entries: cache.size, chars: cacheChars });
 
-function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "", cache: useCache = true } = {}) {
   const sA = String(before ?? ""), sB = String(after ?? ""), byBlob = Boolean(oidA && oidB);
-  const key = sA.length + sB.length <= MAX_CACHE_CHARS
+  const key = useCache && sA.length + sB.length <= MAX_CACHE_CHARS
     ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
     : "";
   if (key) {

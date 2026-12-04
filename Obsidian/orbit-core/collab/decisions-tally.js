@@ -13,8 +13,9 @@ const {
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const historyChangeCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
+const tallyWeak = new WeakMap(), stateWeak = new WeakMap();
 const tallyCache = new Map(), stateCache = new Map();
-const CACHE_MAX = 256;
+const CACHE_MAX = 4096;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
 const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
@@ -106,47 +107,87 @@ function latestBallotAt(history) {
   return latest;
 }
 
+function allFrozen(bucket) {
+  for (let i = 0; i < bucket.length; i++) if (!Object.isFrozen(bucket[i])) return false;
+  return true;
+}
+function sameRefs(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function freezeTally(t) {
+  Object.freeze(t.counts);
+  for (const b of t.ballots) { Object.freeze(b.choices); Object.freeze(b); }
+  Object.freeze(t.ballots);
+  for (const v of t.void) { Object.freeze(v.choices); Object.freeze(v); }
+  Object.freeze(t.void);
+  if (t.result.tied) Object.freeze(t.result.tied);
+  Object.freeze(t.result);
+  return Object.freeze(t);
+}
+function freezeState(s) {
+  if (s.tally && !Object.isFrozen(s.tally)) freezeTally(s.tally);
+  return Object.freeze(s);
+}
+function weakGet(wmap, rec, key, bucket) {
+  const m = wmap.get(rec), hit = m?.get(key);
+  return hit && sameRefs(hit.bucket, bucket) ? hit.value : null;
+}
+function weakSet(wmap, rec, key, bucket, value) {
+  let m = wmap.get(rec);
+  if (!m) wmap.set(rec, (m = new Map()));
+  else if (m.size >= 16) m.clear();
+  m.set(key, { bucket: bucket.slice(), value });
+  return value;
+}
+
 function decisionSignatureKey(d) {
   const v = d.values || {}, hist = d.history || [], lastEv = hist.at(-1);
-  return JSON.stringify([
-    d.id, d.heads || [], d.conflicts ? Object.keys(d.conflicts).sort() : [], hist.length, lastEv?.id || "", lastEv?.at || "",
-    v.status || "", v.outcome || "", v.mode || "", Boolean(v.allowOther), v.quorum ?? null, v.closesAt || "", v.owner || "",
-    Array.isArray(v.options) ? v.options.map(o => [o?.id || "", o?.label || ""]) : [],
-    Array.isArray(v.eligible) ? v.eligible : [],
-    d.tiebreak ? [d.tiebreak.choice, d.tiebreak.actor, d.tiebreak.at, d.tiebreak.flag] : null,
-    d.extension ? [d.extension.extensions, d.extension.deadline, d.extension.since, d.extension.reason] : null,
-  ]);
+  const cKeys = d.conflicts ? Object.keys(d.conflicts) : [];
+  if (cKeys.length > 1) cKeys.sort();
+  let opts = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) opts += `${i ? "," : ""}${v.options[i]?.id || ""}:${v.options[i]?.label || ""}`;
+  }
+  const elig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = d.tiebreak ? `${d.tiebreak.choice}|${d.tiebreak.actor}|${d.tiebreak.at}|${d.tiebreak.flag}` : "";
+  const ex = d.extension ? `${d.extension.extensions}|${d.extension.deadline}|${d.extension.since}|${d.extension.reason}` : "";
+  const heads = Array.isArray(d.heads) ? d.heads.join(",") : "";
+  return `${d.id}\x1f${heads}\x1f${cKeys.join(",")}\x1f${hist.length}\x1f${lastEv?.id || ""}\x1f${lastEv?.at || ""}\x1f`
+    + `${v.status || ""}\x1f${v.outcome || ""}\x1f${v.mode || ""}\x1f${v.allowOther ? 1 : 0}\x1f${v.quorum ?? ""}\x1f`
+    + `${v.closesAt || ""}\x1f${v.owner || ""}\x1f${opts}\x1f${elig}\x1f${tb}\x1f${ex}`;
 }
 
 function ballotBucketSignature(bucket) {
-  if (!bucket.length) return "[]";
-  return JSON.stringify(bucket.map(b => {
-    const v = b.values || {}, h = b.history || [];
-    return [
-      b.id, b.heads || [], b.conflicts ? Object.keys(b.conflicts).length : 0, v.owner || "", v.decisionId || "",
-      Boolean(v.withdrawn), Array.isArray(v.choices) ? v.choices : [], v.otherText || "", h.length, latestBallotAt(h),
-    ];
-  }));
+  if (!bucket.length) return "";
+  let out = "";
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i], v = b.values || {}, h = b.history || [];
+    const heads = Array.isArray(b.heads) ? b.heads.join(",") : "";
+    const cc = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    const ch = Array.isArray(v.choices) ? v.choices.join(",") : "";
+    out += `${i ? "\x1d" : ""}${b.id}\x1f${heads}\x1f${cc}\x1f${v.owner || ""}\x1f${v.decisionId || ""}\x1f`
+      + `${v.withdrawn ? 1 : 0}\x1f${ch}\x1f${v.otherText || ""}\x1f${h.length}\x1f${latestBallotAt(h)}`;
+  }
+  return out;
 }
 
-const cloneTally = t => ({
-  counts: { ...t.counts }, voters: t.voters, quorumMet: t.quorumMet,
-  ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })), excluded: t.excluded, closed: t.closed,
-  void: t.void.map(v => ({ ...v, choices: [...v.choices] })), editedAt: t.editedAt,
-  result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
-});
-const cloneDecisionState = s => { const tally = s.tally ? cloneTally(s.tally) : null; return { ...s, tally, result: tally ? tally.result : null }; };
-const lruGet = (map, key, clone) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return clone(hit); };
-const lruSet = (map, key, value, clone) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return clone(value); };
+const lruGet = (map, key) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return hit; };
+const lruSet = (map, key, value) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return value; };
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "", _frozen = null } = {}) {
   const values = decision.values, ends = deadline === undefined ? values?.closesAt : deadline;
   const endsMs = ends ? Date.parse(ends) : NaN, nowNum = now instanceof Date ? now.getTime() : Number(now);
   const closedFlag = values?.status !== "open" || Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
   const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
-  const cacheKey = (!ends || Number.isFinite(endsMs)) && !(held > 0)
-    ? JSON.stringify([_decSig || decisionSignatureKey(decision), _balSig || ballotBucketSignature(bucket), ends || "", closedFlag, format]) : "";
-  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey, cloneTally); if (hit) return hit; }
+  const cacheable = (!ends || Number.isFinite(endsMs)) && !(held > 0);
+  const useWeak = cacheable && (_frozen !== null ? _frozen : Object.isFrozen(decision) && allFrozen(bucket));
+  const weakKey = useWeak ? `${ends || ""}\x1f${closedFlag ? 1 : 0}\x1f${format}` : "";
+  if (weakKey) { const hit = weakGet(tallyWeak, decision, weakKey, bucket); if (hit) return hit; }
+  const cacheKey = cacheable && !useWeak
+    ? `${_decSig || decisionSignatureKey(decision)}\x1e${_balSig || ballotBucketSignature(bucket)}\x1e${ends || ""}\x1e${closedFlag ? 1 : 0}\x1e${format}` : "";
+  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey); if (hit) return hit; }
 
   const tally = {
     counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
@@ -215,7 +256,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     delete result.otherText;
     result.incomplete = true;
   }
-  return cacheKey ? lruSet(tallyCache, cacheKey, tally, cloneTally) : tally;
+  if (weakKey) return weakSet(tallyWeak, decision, weakKey, bucket, freezeTally(tally));
+  return cacheKey ? lruSet(tallyCache, cacheKey, freezeTally(tally)) : tally;
 }
 
 const laterIso = (a, b) => (!a ? b : !b ? a : compareIsoTime(a, b) >= 0 ? a : b);
@@ -240,11 +282,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "", _frozen = null) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig, _frozen }).ballots
     .map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times.at(-1) : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
@@ -327,26 +369,33 @@ function stateTimeBucket(record, settings, time) {
 function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
   const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const held = heldOf(settings, record.id), bucket = getBallotsForDecision(ballots, record.id);
-  const tBucket = stateTimeBucket(record, settings, time), decSig = decisionSignatureKey(record), balSig = ballotBucketSignature(bucket);
-  const cacheKey = tBucket !== null && !(held > 0) ? JSON.stringify([decSig, balSig, settings.decisionFormat, settings.tieBreaker || "", tBucket]) : "";
-  if (cacheKey) { const hit = lruGet(stateCache, cacheKey, cloneDecisionState); if (hit) return hit; }
+  const tBucket = stateTimeBucket(record, settings, time), cacheable = tBucket !== null && !(held > 0);
+  const useWeak = cacheable && Object.isFrozen(record) && allFrozen(bucket);
+  const weakKey = useWeak ? `${settings.decisionFormat}\x1f${settings.tieBreaker || ""}\x1f${tBucket}` : "";
+  if (weakKey) { const hit = weakGet(stateWeak, record, weakKey, bucket); if (hit) return hit; }
+  const decSig = !useWeak && cacheable ? decisionSignatureKey(record) : "";
+  const balSig = !useWeak && cacheable ? ballotBucketSignature(bucket) : "";
+  const cacheKey = cacheable && !useWeak ? `${decSig}\x1e${balSig}\x1e${settings.decisionFormat}\x1e${settings.tieBreaker || ""}\x1e${tBucket}` : "";
+  if (cacheKey) { const hit = lruGet(stateCache, cacheKey); if (hit) return hit; }
+  const store = st => (weakKey ? weakSet(stateWeak, record, weakKey, bucket, freezeState(st))
+    : cacheKey ? lruSet(stateCache, cacheKey, freezeState(st)) : st);
 
   const state = {
     phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "",
     tally: null, result: null, outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0,
   };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
     state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
-    return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+    return store(state);
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig, useWeak));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -358,7 +407,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
-  return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+  return store(state);
 }
 
 function tiedAt(record, ballots, team, time) {
