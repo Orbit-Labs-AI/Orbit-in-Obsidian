@@ -42,6 +42,9 @@ async function pointAt(path, needle, selector, scrollTo) {
   if (!reading) {
     const lines = view.editor.getValue().split('\n'), line = lines.findIndex(text => text.includes(scrollTo || needle));
     if (line >= 0) { view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true); for (let index = 0; index < 3; index++) await frame(); }
+  } else {
+    const lines = String(view.data || '').split('\n'), line = lines.findIndex(text => text.includes(scrollTo || needle));
+    if (line >= 0) { view.previewMode.applyScroll(Math.max(0, line - 2)); for (let index = 0; index < 6; index++) await frame(); }
   }
   const root = reading ? view.previewMode.containerEl : view.editor.cm.contentDOM;
   if (selector) {
@@ -290,15 +293,24 @@ export default {
     }
     ctx.check('select, comment and reopen work twenty times in a row', rounds === 20, { rounds, failures: failures.slice(0, 4) });
 
+    await maint.eval(() => { const split = window.app.workspace.rightSplit; split.setSize?.(300); return true; });
     await open(maint, NOTE, 'preview'); await sleep(1200);
     await runCommand(maint, 'orbit-comments:comment-structure'); await sleep(400);
     const reading = await maint.eval(state);
     const readItem = await maint.eval(pointAt, NOTE, '第二项');
+    const readProbe = readItem ? await maint.eval((point, path) => {
+      const el = document.elementFromPoint(point.x, point.y), chain = [];
+      for (let node = el; node && chain.length < 5; node = node.parentElement) chain.push(node.tagName + '.' + String(node.className || '').split(' ').slice(0, 2).join('.'));
+      const mode = window.app.plugins.plugins['orbit-comments'].structureMode, hit = mode && el ? mode.blockAt({ target: el, clientX: point.x, clientY: point.y }) : null;
+      const leaf = window.app.workspace.getLeavesOfType('markdown').find(item => item.view?.file?.path === path && item.view.getMode() === 'preview');
+      const scroller = leaf?.view.previewMode.containerEl;
+      return { point, chain, hit: hit ? hit.kind + '@' + hit.line : null, sections: mode ? mode.sections().length : -1, paneWidth: scroller?.clientWidth ?? null, scrollTop: scroller?.scrollTop ?? null, leaves: window.app.workspace.getLeavesOfType('markdown').length, right: window.app.workspace.rightSplit.collapsed ? 'collapsed' : Math.round(window.app.workspace.rightSplit.containerEl.getBoundingClientRect().width), sameLeaf: mode?.view === leaf?.view };
+    }, readItem, NOTE) : null;
     if (readItem) { await click(maint, readItem); await sleep(250); }
     const readPicked = await maint.eval(state);
     const readRest = await maint.eval(framesStable, 10);
     const readScroll = await maint.eval(blockOffset, NOTE, '第二项');
-    ctx.check('Reading view: the frame sits in the reading scroller, a click picks the list item, the frame holds still at rest and keeps its offset while scrolling', reading.active && reading.inScroller && /列表项/.test(readPicked.status) && readRest.distinct.length === 1 && Boolean(readScroll) && Math.abs(readScroll.before.dy - readScroll.later.dy) <= 0.5, { reading: reading.status, picked: readPicked.status, readRest, readScroll });
+    ctx.check('Reading view: the frame sits in the reading scroller, a click picks the list item, the frame holds still at rest and keeps its offset while scrolling', reading.active && reading.inScroller && /列表项/.test(readPicked.status) && readRest.distinct.length === 1 && Boolean(readScroll) && Math.abs(readScroll.before.dy - readScroll.later.dy) <= 0.5, { reading: reading.status, picked: readPicked.status, readRest, readScroll, readProbe });
     await ctx.shot(maint, 'select-reading-light');
     await press(maint, 'Escape'); await sleep(200);
     ctx.check('Escape ends the selection', !(await maint.eval(state)).active, await maint.eval(state));

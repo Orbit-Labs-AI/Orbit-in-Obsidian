@@ -1,7 +1,7 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
-const { nextFrame } = require("../runtime/frame");
+const { nextFrame, reportUncaught } = require("../runtime/frame");
 const { normalized } = require("../collab/comment-anchor");
 const { BLOCK_LABELS, BLOCK_ICONS } = require("./block-labels");
 const { chip } = require("../ui/controls");
@@ -52,6 +52,10 @@ class StructureMode {
     this.useText(raw, snapshot);
     if (!pick.basicBlocks(this.parsed).length) throw new Error(t("This note has no structure to comment on yet."));
     this.span = null; this.hovered = null; this.drawn = new Map(); this.tag = null; this.tagKey = ""; this.labelWidth = 0;
+    try { this.enter(view, plugin); }
+    catch (error) { this.fail(error, "start"); throw error; }
+  }
+  enter(view, plugin) {
     let positioned = true;
     try { positioned = this.win.getComputedStyle(this.scroller).position !== "static"; } catch {}
     this.hostClasses = ["orbit-comments-structure-host", ...(positioned ? [] : ["is-static"])];
@@ -74,7 +78,7 @@ class StructureMode {
     this.listen(this.win, "resize", () => this.schedule(), { passive: true });
     const Observer = this.win.ResizeObserver;
     if (Observer) {
-      this.resizer = new Observer(() => this.schedule());
+      this.resizer = new Observer(() => this.guard("resize", () => this.schedule()));
       this.resizer.observe(this.scroller);
       const inner = this.reading ? this.scroller.querySelector(".markdown-preview-sizer") : view.editor?.cm?.contentDOM;
       if (inner) this.resizer.observe(inner);
@@ -82,19 +86,30 @@ class StructureMode {
     const Mutations = this.win.MutationObserver;
     if (this.reading && Mutations) {
       const sizer = this.scroller.querySelector(".markdown-preview-sizer") || this.scroller;
-      this.mutations = new Mutations(() => this.schedule());
+      this.mutations = new Mutations(() => this.guard("sections", () => this.schedule()));
       this.mutations.observe(sizer, { childList: true });
     }
     const workspace = plugin.app.workspace;
     for (const name of ["layout-change", "file-open"]) {
-      const ref = workspace.on(name, () => this.check());
+      const ref = workspace.on(name, () => this.guard(name, () => this.check()));
       this.listeners.push(() => workspace.offref(ref));
     }
     const start = this.startBlock();
     if (start) this.select(start, start, { reveal: false });
     this.sink.focus({ preventScroll: true });
   }
-  listen(target, type, callback, options) { target.addEventListener(type, callback, options); this.listeners.push(() => target.removeEventListener(type, callback, options)); }
+  listen(target, type, callback, options) {
+    const guarded = event => this.guard(type, () => callback(event));
+    target.addEventListener(type, guarded, options); this.listeners.push(() => target.removeEventListener(type, guarded, options));
+  }
+  guard(phase, run) {
+    if (!this.alive) return undefined;
+    try { return run(); } catch (error) { this.fail(error, phase); return undefined; }
+  }
+  fail(error, phase) {
+    try { reportUncaught(this.win, error, "comments.structure-mode-failed", { phase: String(phase || "") }); } catch {}
+    this.exit();
+  }
   useText(raw, snapshot = this.snapshot) {
     this.raw = raw; this.snapshot = snapshot; this.text = normalized(raw);
     this.shift = !this.reading && raw.startsWith(BOM) ? 1 : 0;
@@ -165,7 +180,7 @@ class StructureMode {
     if (extend) { anchor = this.span.anchor; this.select(anchor, block, { button: false }); }
     else if (!pick.covers(this.span, block)) this.select(block, block, { button: false });
     this.drag = { anchor, from: block, last: block, moved: false };
-    const move = next => this.dragged(next), up = () => this.dropped();
+    const move = next => this.guard("pointermove", () => this.dragged(next)), up = () => this.guard("pointerup", () => this.dropped());
     this.win.addEventListener("pointermove", move, true); this.win.addEventListener("pointerup", up, true); this.win.addEventListener("pointercancel", up, true);
     this.drag.release = () => { this.win.removeEventListener("pointermove", move, true); this.win.removeEventListener("pointerup", up, true); this.win.removeEventListener("pointercancel", up, true); };
     this.doc.body.classList.add("orbit-comments-structure-dragging");
@@ -224,7 +239,7 @@ class StructureMode {
   }
   schedule() {
     if (this.frame !== null || !this.alive) return;
-    this.frame = nextFrame(this.win, () => { this.frame = null; this.place(); });
+    this.frame = nextFrame(this.win, () => { this.frame = null; this.guard("place", () => this.place()); });
   }
   syncSnapshot() {
     if (!this.reading) return true;
@@ -241,7 +256,8 @@ class StructureMode {
     if (!span) this.toolbar()?.hide(this);
     return true;
   }
-  editorUpdate(cm, update) {
+  editorUpdate(cm, update) { this.guard("update", () => this.applyUpdate(cm, update)); }
+  applyUpdate(cm, update) {
     if (!this.alive || this.reading || cm !== this.view.editor?.cm) return;
     if (update.docChanged) {
       const span = this.span, shift = this.shift, raw = cm.state.doc.toString();
@@ -418,15 +434,15 @@ class StructureMode {
     this.alive = false;
     if (typeof this.frame === "function") this.frame();
     this.frame = null;
-    if (this.drag) { this.drag.release?.(); this.drag = null; }
+    if (this.drag) { try { this.drag.release?.(); } catch {} this.drag = null; }
     for (const off of this.listeners) { try { off(); } catch {} }
     this.listeners.length = 0;
-    this.resizer?.disconnect(); this.mutations?.disconnect();
-    const focused = this.doc.activeElement === this.sink;
-    this.toolbar()?.hide(this);
-    this.layer.remove(); this.label.remove(); this.sink.remove();
-    this.scroller.classList.remove(...this.hostClasses);
-    this.doc.body.classList.remove("orbit-comments-structure-mode", "orbit-comments-structure-dragging");
+    try { this.resizer?.disconnect(); this.mutations?.disconnect(); } catch {}
+    const focused = Boolean(this.sink) && this.doc.activeElement === this.sink;
+    try { this.toolbar()?.hide(this); } catch {}
+    for (const el of [this.layer, this.label, this.sink]) { try { el?.remove(); } catch {} }
+    try { if (this.hostClasses) this.scroller.classList.remove(...this.hostClasses); } catch {}
+    try { this.doc.body.classList.remove("orbit-comments-structure-mode", "orbit-comments-structure-dragging"); } catch {}
     try { this.onExit(this); } catch {}
     if (focused && !this.reading) { try { this.view.editor?.focus?.(); } catch {} }
   }
