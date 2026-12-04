@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
+import { parseCss, specificity, compareSpecificity } from "../../orbit-core/test/helpers/kit-css-rules.mjs";
 
 const require = createRequire(import.meta.url);
 const collabDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -164,4 +166,56 @@ test("a change of the access rules or of the roster draws every open page again"
   h.fire("orbit-identity:changed");
   await h.round();
   assert.deepEqual([...h.calls].sort(), [A, B]);
+});
+
+test("a removable person carries a named remove button with an icon and no text, and the choose button is the quiet add button", async t => {
+  const h = harness(t);
+  await h.round();
+  const author = h.control(h.views[0], "Author");
+  const chip = author.querySelector(".orbit-author-chip");
+  const remove = chip.querySelector(":scope > button.orbit-author-remove");
+  assert.ok(chip.classList.contains("is-removable"));
+  assert.equal(remove.type, "button");
+  assert.equal(remove.getAttribute("aria-label"), "Remove Alice from the document authors");
+  assert.equal(remove.textContent, "");
+  assert.equal(remove.hasAttribute("title"), false);
+  const add = author.querySelector(":scope > button.orbit-person");
+  assert.ok(add.classList.contains("orbit-person-add"));
+  assert.equal(add.getAttribute("aria-label"), "Choose document authors");
+  h.state.verdict = { ok: false, enforced: true, reason: "rule" };
+  h.fire("orbit-access:changed");
+  await h.round();
+  const locked = h.control(h.views[0], "Author");
+  assert.equal(locked.querySelectorAll(".orbit-author-chip.is-removable, button.orbit-author-remove, button.orbit-person-add").length, 0);
+});
+
+test("the remove control sits on its chip without taking room, shows on hover and keyboard focus, and out-specifies Obsidian's button rule", () => {
+  const sheet = parseCss(fs.readFileSync(path.join(collabDir, "../orbit-core/styles/collab-people.css"), "utf8"));
+  const rules = sheet.rules.filter(rule => !rule.context.length);
+  const declared = (selector, property) => rules.filter(rule => rule.selectors.some(item => item.trim() === selector)).flatMap(rule => rule.declarations).filter(item => item.property === property).map(item => item.value).pop();
+  const obsidianButton = specificity("button:not(.clickable-icon)");
+  const base = "body button.orbit-author-remove";
+  assert.ok(compareSpecificity(specificity(base), obsidianButton) > 0);
+  assert.equal(declared(base, "position"), "absolute");
+  assert.equal(declared(base, "opacity"), "0");
+  assert.equal(declared(base, "pointer-events"), "none");
+  assert.equal(declared(base, "width"), "24px");
+  assert.equal(declared(base, "height"), "24px");
+  assert.equal(declared(base, "background"), "transparent");
+  assert.equal(declared(base, "box-shadow"), "none");
+  for (const shown of ["body .orbit-author-chip:hover > button.orbit-author-remove", "body button.orbit-author-remove:focus-visible"]) {
+    assert.equal(declared(shown, "opacity"), "1", shown);
+    assert.equal(declared(shown, "pointer-events"), "auto", shown);
+  }
+  const add = "body button.orbit-person-add";
+  assert.ok(compareSpecificity(specificity(add), obsidianButton) > 0);
+  assert.ok(rules.some(rule => rule.selectors.some(item => item.trim() === add) && rule.selectors.some(item => compareSpecificity(specificity(item.trim()), specificity(".theme-dark .orbit-person")) > 0)));
+  const order = selector => rules.findIndex(rule => rule.selectors.some(item => item.trim() === selector));
+  const kitHover = "body button.orbit-person:hover", addHover = "body button.orbit-person-add:hover";
+  assert.ok(compareSpecificity(specificity(addHover), specificity(kitHover)) >= 0 && order(addHover) > order(kitHover));
+  assert.equal(declared(addHover, "box-shadow"), "none");
+  assert.equal(declared(add, "background"), "transparent");
+  assert.equal(declared(add, "box-shadow"), "none");
+  assert.match(declared(add, "border"), /var\(--background-modifier-border-hover\)/);
+  assert.match(declared(add, "color"), /^var\(--text-/);
 });
