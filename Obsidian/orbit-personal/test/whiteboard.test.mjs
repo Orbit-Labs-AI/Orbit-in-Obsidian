@@ -147,6 +147,21 @@ describe("Board's whiteboard", () => {
     assert.deepEqual({ ...view.wbPosition(id) }, { ...saved });
     view.wbCleanup();
   });
+
+  it("applies GPU translate3d transform without reading offsetHeight in wbApply", () => {
+    const { view } = whiteboard();
+    let reads = 0;
+    for (const card of view.wb.cards.values()) {
+      Object.defineProperty(card, "offsetHeight", { get() { reads++; return 96; }, configurable: true });
+    }
+    view.wb.x = 120;
+    view.wb.y = 45;
+    view.wb.zoom = 1.25;
+    view.wbApply();
+    assert.equal(view.wb.layer.style.transform, "translate3d(120px,45px,0) scale(1.25)");
+    assert.equal(reads, 0);
+    view.wbCleanup();
+  });
 });
 
 describe("Board's filter chips", () => {

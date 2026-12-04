@@ -1,472 +1,154 @@
 "use strict";
 
-const { setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
-const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../../core/constants");
-const { friendly, titleCase, display, openMenu, isTodo } = require("./ui");
-const { ScopeModal } = require("./modals");
+const u = require("./ui");
 
-const TABS = [["tasks", "Tasks"], ["reviews", "Reviews"]];
-const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
-const GROUPS = [["status", "Status"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
-const SORTS = {
-  tasks: [["rank", "Manual order"], ["created", "Created"], ["due", "Due date"], ["priority", "Priority"], ["updated", "Updated"], ["title", "Title"]],
-  reviews: [["updated", "Latest change"], ["title", "Title"]],
-};
+const TABS = [["tasks", "Tasks"], ["choices", "Choices"], ["reviews", "Reviews"], ["comments", "Comments"]];
+const LYS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
+const FM = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], labels: ["Labels", "tag"], project: ["Project", "folder"], due: ["Due date", "calendar"], created: ["Created", "calendar-plus"], updated: ["Updated", "clock"] };
+const FLD = ["priority", "labels", "project", "due", "created", "updated"], FLT = ["status", "priority", "labels", "project", "due"];
+const GRPS = [["status", FM.status[0]], ["priority", FM.priority[0]], ["project", FM.project[0]], ["none", "No grouping"]];
+const LT = [["updated", "Latest change"], ["title", "Title"]];
+const SORTS = { tasks: [["rank", "Manual order"], ["created", FM.created[0]], ["due", FM.due[0]], ["priority", FM.priority[0]], ["updated", FM.updated[0]], ["title", "Title"]], choices: LT, reviews: LT, comments: [LT[0]] };
 const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
-const FIELDS = [["priority", "Priority", "signal-high"], ["labels", "Labels", "tag"], ["project", "Project", "folder"], ["due", "Due date", "calendar"],
-  ["created", "Created", "calendar-plus"], ["updated", "Updated", "clock"]];
-const DEFAULT_FIELDS = ["priority", "labels", "project", "due"];
-const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
 const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
-const FILTERS = { tasks: ["status", "priority", "labels", "project", "due"], reviews: [] };
-const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], labels: ["Labels", "tag"], project: ["Project", "folder"], due: ["Due date", "calendar"] };
-const DEFAULTS = {
-  tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false, todos: false },
-  reviews: { sort: "updated", density: "comfortable", waiting: true },
-};
-const SEARCHES = { tasks: "Search tasks…", reviews: "Search reviews…" };
-const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const oneOf = (list, value) => list.some(([id]) => id === value) ? value : undefined;
-const flag = value => typeof value === "boolean" ? value : undefined;
-const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => FIELDS.some(([key]) => key === id)))] : undefined;
-const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
-
-function tabPrefs(tab, raw) {
-  if (!plain(raw)) return {};
-  const out = {}, put = (key, value) => { if (value !== undefined) out[key] = value; };
-  if (tab === "tasks") {
-    put("layout", oneOf(LAYOUTS, raw.layout)); put("groupBy", oneOf(GROUPS, raw.groupBy)); put("fields", fieldsOf(raw.fields));
-    put("showDone", flag(raw.showDone)); put("showCanceled", flag(raw.showCanceled)); put("todos", flag(raw.todos));
-    put("dir", ["asc", "desc"].includes(raw.dir) ? raw.dir : undefined);
-  }
-  if (tab === "reviews") put("waiting", flag(raw.waiting));
-  put("sort", oneOf(SORTS[tab] || [], raw.sort)); put("density", oneOf(DENSITIES, raw.density));
-  if (plain(raw.folded)) {
-    const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
-    if (folded.length) out.folded = Object.fromEntries(folded);
-  }
-  if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(field => [field, valuesOf(raw.filters[field])]).filter(([, list]) => list.length));
-  return out;
-}
-
-function defaultsFrom(data) {
-  const value = plain(data) ? data : {};
-  const tasks = tabPrefs("tasks", { layout: value.layout, groupBy: value.groupBy, sort: value.sort ?? value.sorts?.tasks, fields: value.fields, density: value.density,
-    showDone: value.showDone, showCanceled: value.showCanceled ?? value.showSecondary });
-  return { tabs: { tasks, reviews: tabPrefs("reviews", { density: value.density }) }, projectRoot: projectRootOf(value.projectRoot) };
-}
-function projectRootOf(value) {
-  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "";
-}
-
-function loadLocal(app, name) {
-  try { return typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(name) : null; } catch { return null; }
-}
-function saveLocal(app, name, value) {
-  try { app?.saveLocalStorage?.(name, value); } catch {}
-}
-function localNames(app, prefix) {
-  const storage = globalThis.localStorage, base = typeof app?.appId === "string" && app.appId ? `${app.appId}-` : "";
-  if (!base || !storage) return [];
-  const names = [];
-  try { for (let index = 0; index < storage.length; index++) { const key = storage.key(index); if (key?.startsWith(`${base}${prefix}`)) names.push(key.slice(base.length)); } }
-  catch { return []; }
-  return names;
-}
-function readDevice(app) {
-  let value = loadLocal(app, DEVICE);
-  const older = localNames(app, `${DEVICE}:`);
-  if (older.length) {
-    if (!plain(value?.tabs)) {
-      value = older.map(name => loadLocal(app, name)).find(item => plain(item?.tabs)) || null;
-      if (value) saveLocal(app, DEVICE, { v: 1, tabs: value.tabs });
-    }
-    for (const name of older) saveLocal(app, name, null);
-  }
-  const tabs = plain(value?.tabs) ? value.tabs : {};
-  return Object.fromEntries(Object.keys(DEFAULTS).map(tab => [tab, tabPrefs(tab, tabs[tab])]));
-}
-const scratch = doc => doc.createElement("span");
+const DEFS = { tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: ["priority", "labels", "project", "due"], density: "comfortable", showDone: true, showCanceled: false, todos: false }, choices: { sort: "updated", density: "comfortable", choiceScope: "open" }, reviews: { sort: "updated", density: "comfortable", waiting: true }, comments: { sort: "updated", density: "comfortable" } };
+const SCOPES = { reviews: ["waiting", [[true, "Waiting for review"], [false, "All"]], true], choices: ["choiceScope", [["open", "Open"], ["settled", "Settled"], ["archived", "Archived"], ["all", "All"]], "open"] };
+const DEV = "orbit-board-view";
 
 const viewOptions = {
   device() {
-    const plugin = this.plugin;
-    plugin.deviceState ||= { tabs: readDevice(this.app || plugin.app) };
-    return plugin.deviceState;
+    if (this.plugin.deviceState) return this.plugin.deviceState;
+    let v = null;
+    try { v = (this.app || this.plugin.app)?.loadLocalStorage?.(DEV) ?? null; } catch {}
+    return (this.plugin.deviceState = { tabs: Object.fromEntries(Object.keys(DEFS).map(k => [k, v?.tabs?.[k] && typeof v.tabs[k] === "object" ? { ...v.tabs[k] } : {}])) });
   },
-  saveDevice() {
-    saveLocal(this.app || this.plugin.app, DEVICE, { v: 1, tabs: this.device().tabs });
-  },
-  opt(key, tab = this.mode) {
-    const visit = this.visitOf(tab);
-    if (visit && Object.hasOwn(visit, key)) return visit[key];
-    const own = this.device().tabs[tab]?.[key];
-    if (own !== undefined) return own;
-    const preset = this.plugin.defaults?.tabs?.[tab]?.[key];
-    return preset !== undefined ? preset : DEFAULTS[tab]?.[key];
-  },
-  setOpt(key, value, tab = this.mode) {
-    const visit = this.visitOf(tab);
-    if (visit) delete visit[key];
-    const tabs = this.device().tabs;
-    (tabs[tab] ||= {})[key] = value;
-    this.saveDevice();
-  },
-  visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
-  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...this.visits.get(tab), ...values }); },
+  saveDevice() { try { (this.app || this.plugin.app)?.saveLocalStorage?.(DEV, { v: 1, tabs: this.device().tabs }); } catch {} },
+  opt(k, tab = this.mode) { const v = this.visits?.get(tab); if (v && Object.hasOwn(v, k)) return v[k]; const o = this.device().tabs[tab]?.[k]; return o !== undefined ? o : DEFS[tab]?.[k]; },
+  setOpt(k, v, tab = this.mode) { if (this.visits?.get(tab)) delete this.visits.get(tab)[k]; (this.device().tabs[tab] ||= {})[k] = v; this.saveDevice(); },
+  setVisit(tab, vals) { (this.visits ||= new Map()).set(tab, { ...this.visits.get(tab), ...vals }); },
   endVisit(tab) { this.visits?.delete(tab); },
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
-  isFolded(key, tab = this.mode, fallback = false) {
-    const own = this.device().tabs[tab]?.folded?.[key];
-    if (typeof own === "boolean") return own;
-    const preset = this.plugin.defaults?.tabs?.[tab]?.folded?.[key];
-    return typeof preset === "boolean" ? preset : fallback;
-  },
-  setFolded(key, folded, tab = this.mode) {
-    const prefs = this.device().tabs[tab] ||= {}, map = prefs.folded ||= {};
-    delete map[key]; map[key] = Boolean(folded);
-    const keys = Object.keys(map);
-    for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
-    this.saveDevice();
-  },
-  filtersOf(tab = this.mode) {
-    const visit = this.visitOf(tab)?.filters;
-    if (visit) return { ...visit };
-    return { ...this.device().tabs[tab]?.filters };
-  },
-  setFilter(field, values, tab = this.mode) {
-    const filters = this.filtersOf(tab);
-    if (values.length) filters[field] = [...values]; else delete filters[field];
-    this.setOpt("filters", filters, tab);
-  },
-  tabGroup(list, { key, title, icon, count, folded = false, actions = [], build }) {
-    const mode = this.mode, closed = this.isFolded(key, mode, folded);
-    let built = false;
-    const draw = () => { if (!built) { built = true; build?.(handle.body); } };
-    const handle = kit.group(list, { key, title, icon, count, open: !closed, actions, onToggle: open => { this.setFolded(key, !open, mode); if (open) draw(); } });
-    handle.header.querySelector(".orbit-ui-group-toggle").dataset.focusKey = `group:${key}`;
-    handle.body.setAttribute("role", "list");
-    if (!closed) draw();
-    return handle;
-  },
-  activeFilters(tab = this.mode) {
-    const filters = this.filtersOf(tab);
-    return (FILTERS[tab] || []).filter(field => filters[field]?.length).length;
-  },
+  isFolded(k, tab = this.mode, fb = false) { const o = this.device().tabs[tab]?.folded?.[k]; return typeof o === "boolean" ? o : fb; },
+  setFolded(k, v, tab = this.mode) { ((this.device().tabs[tab] ||= {}).folded ||= {})[k] = Boolean(v); this.saveDevice(); },
+  filtersOf(tab = this.mode) { return { ...(this.visits?.get(tab)?.filters || this.device().tabs[tab]?.filters) }; },
+  setFilter(f, vs, tab = this.mode) { const fl = this.filtersOf(tab); vs.length ? (fl[f] = [...vs]) : delete fl[f]; this.setOpt("filters", fl, tab); },
+  activeFilters(tab = this.mode) { return tab === "tasks" ? FLT.filter(k => this.filtersOf(tab)[k]?.length).length : 0; },
 
   buildHeader(root) {
-    const bar = this.bar = kit.toolbar(root), end = bar.end;
-    bar.el.classList.add("orbit-board-bar");
-    this.tabsControl = kit.segmented(bar.start, { label: t("Board tabs"), value: this.mode, onChange: id => this.selectTab(id),
-      options: TABS.map(([id, label]) => ({ id, label: t(label), count: "" })) });
-    this.tabsControl.el.classList.add("orbit-board-tabs");
-    this.tabs = new Map([...this.tabsControl.el.children].map(node => [node.dataset.id, node]));
-    for (const [id, tab] of this.tabs) { tab.id = `${this.uid}-tab-${id}`; tab.dataset.tab = id; }
-    this.searchControl = kit.search(end, { placeholder: t(SEARCHES.tasks), delay: SEARCH_DELAY, onInput: () => this.applySearch() });
+    const bar = this.bar = kit.toolbar(root), end = bar.end, sub = kit.toolbar(root, { sub: true });
+    this.tabsControl = kit.segmented(bar.start, { label: t("Board tabs"), value: this.mode, onChange: id => this.selectTab(id), options: TABS.map(([id, l]) => ({ id, label: t(l), count: "" })) });
+    this.searchControl = kit.search(end, { placeholder: t("Search tasks…"), delay: 150, onInput: () => this.applySearch() });
     this.search = this.searchControl.input;
-    this.filterButton = kit.iconButton(end, { icon: "list-filter", label: t("Filter"), expand: true, onClick: () => this.openFilters(this.filterButton) });
-    this.displayButton = kit.iconButton(end, { icon: "sliders-horizontal", label: t("Display"), expand: true, onClick: () => this.openDisplay(this.displayButton) });
-    this.layoutControl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id),
-      options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })) });
-    this.moreButton = kit.iconButton(end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openBoardMenu(event) });
-    for (const [node, fold] of [[this.moreButton, "0"], [this.layoutControl.el, "1"], [this.filterButton, "2"], [this.displayButton, "3"]]) node.dataset.fold = fold;
-    for (const node of [this.filterButton, this.displayButton]) node.setAttribute("aria-haspopup", "dialog");
-    this.moreButton.setAttribute("aria-haspopup", "menu");
-    for (const [node, action, name] of [[this.filterButton, "filter", "Filter"], [this.displayButton, "display", "Display"], [this.moreButton, "more", "More actions"]]) {
-      node.dataset.action = action; node.setAttribute("aria-label", t(name));
-    }
-    for (const option of this.layoutControl.el.children) option.dataset.layout = option.dataset.id;
-    this.primaryButton = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => { if (this.mode === "tasks") this.openEditor(null); } });
-    this.primaryButton.dataset.action = "new-task";
-    const sub = this.sub = kit.toolbar(root, { sub: true });
-    sub.el.classList.add("orbit-board-sub");
-    this.todosButton = kit.button(sub.start, { label: t("Checkboxes of notes"), icon: "list-checks", variant: "quiet", size: "small", onClick: () => {
-      this.setOpt("todos", this.opt("todos", "tasks") !== true, "tasks"); this.renderData();
-    } });
-    this.todosButton.dataset.filter = "todos";
-    this.reviewScope = kit.el(sub.start, "div", "orbit-board-review-scope");
-    this.reviewScope.setAttribute("role", "group"); this.reviewScope.setAttribute("aria-label", t("Reviews"));
-    this.waitingButton = kit.button(this.reviewScope, { label: t("Waiting for review"), variant: "quiet", size: "small", onClick: () => this.setWaiting(true) });
-    this.waitingButton.dataset.filter = "waiting";
-    this.allReviewsButton = kit.button(this.reviewScope, { label: t("All"), variant: "quiet", size: "small", onClick: () => this.setWaiting(false) });
-    this.allReviewsButton.dataset.filter = "all";
-    this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
-    this.progress = kit.el(sub.end, "span", "orbit-board-progress");
-    this.wbBar = kit.el(sub.end, "div", "orbit-board-wb-bar");
-    this.wbBar.hidden = true;
+    const ib = (icon, label, onClick) => kit.iconButton(end, { icon, label: t(label), onClick });
+    this.filterBtn = ib("list-filter", "Filter", () => this.openFilters(this.filterBtn));
+    ib("sliders-horizontal", "Display", e => this.openDisplay(e.currentTarget));
+    this.layoutCtrl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id), options: LYS.map(([id, l, icon]) => ({ id, label: t(l), icon })) });
+    this.moreBtn = ib("more-horizontal", "More actions", e => u.openMenu(this.plugin, [
+      { title: "Refresh", icon: "refresh-cw", action: async () => { await this.plugin.rescanProvider(); this.renderData(); } },
+      { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: this.mode !== "tasks", action: () => this.exportCanvas() },
+      { title: "Scan scope…", icon: "folder-search", action: () => this.openScopeModal() },
+    ], e, this.moreBtn, this));
+    this.primaryBtn = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => (this.mode === "choices" ? this.openChoicePane(null) : this.openEditor(null)) });
+    this.scopeBar = kit.el(sub.start, "div", "ob-scope");
+    this.filterChips = kit.el(sub.start, "div", "ob-chips");
+    this.progress = kit.el(sub.end, "span", "ob-prog");
+    this.wbBar = Object.assign(kit.el(sub.end, "div", "ob-wb-bar"), { hidden: true });
   },
 
-  setWaiting(waiting) {
-    this.setOpt("waiting", Boolean(waiting), "reviews");
-    this.renderData();
-  },
-
-  renderHeader(snapshot, tasks, revisions) {
-    const mode = this.mode, tasksMode = mode === "tasks";
-    this.tabsControl.set(mode);
-    this.renderCounts(snapshot, revisions);
-    this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
-    this.search.placeholder = t(SEARCHES[mode]); this.search.setAttribute("aria-label", t(SEARCHES[mode]));
-    const active = this.activeFilters(mode), filterLabel = this.filterButton.querySelector(".orbit-ui-btn-label");
-    this.filterButton.hidden = !(FILTERS[mode] || []).length && !active;
-    if (filterLabel) filterLabel.textContent = active ? `${t("Filter")} · ${active}` : t("Filter");
-    this.filterButton.classList.toggle("has-value", active > 0);
-    this.layoutControl.el.hidden = !tasksMode;
-    this.layoutControl.set(this.layout);
-    this.primaryButton.hidden = !tasksMode;
-    this.primaryButton.disabled = !snapshot.canWrite;
-    this.todosButton.hidden = !tasksMode;
-    this.todosButton.setAttribute("aria-pressed", String(this.opt("todos", "tasks") === true));
-    this.reviewScope.hidden = mode !== "reviews";
-    const waiting = this.opt("waiting", "reviews") !== false;
-    this.waitingButton.setAttribute("aria-pressed", String(waiting));
-    this.allReviewsButton.setAttribute("aria-pressed", String(!waiting));
+  renderHeader(snap) {
+    const m = this.mode, isT = m === "tasks", isC = m === "choices";
+    this.tabsControl.set(m);
+    this.renderCounts(snap);
+    this.filterBtn.hidden = !isT && !this.activeFilters(m);
+    this.layoutCtrl.el.hidden = !isT;
+    this.layoutCtrl.set(this.layout);
+    this.primaryBtn.hidden = !isT && !isC;
+    this.primaryBtn.disabled = !snap.canWrite && isT;
+    const pl = this.primaryBtn.querySelector(".orbit-ui-btn-label");
+    if (pl) pl.textContent = t(isC ? "New choice" : "New task");
+    this.scopeBar.replaceChildren();
+    if (isT) u.btn(this.scopeBar, "Checkboxes of notes", () => { this.setOpt("todos", !this.opt("todos", "tasks"), "tasks"); this.renderData(); }).setAttribute("aria-pressed", String(this.opt("todos", "tasks") === true));
+    else if (SCOPES[m]) { const [k, opts, def] = SCOPES[m], cur = this.opt(k, m) ?? def; for (const [v, l] of opts) u.btn(this.scopeBar, l, () => { this.setOpt(k, v, m); this.renderData(); }).setAttribute("aria-pressed", String(v === cur)); }
     this.renderChips();
-    const whiteboard = tasksMode && this.layout === "whiteboard";
-    const workload = tasksMode ? this.visibleTasks(snapshot, { display: false }).filter(task => !["backlog", "canceled"].includes(task.values.status)) : [];
-    const done = workload.filter(task => task.values.status === "done").length;
-    this.progress.textContent = t("{done} / {count} complete", { done, count: workload.length });
-    this.progress.hidden = !tasksMode || whiteboard || !workload.length;
-    this.wbBar.hidden = !whiteboard;
-    this.banner.hidden = !snapshot.available || snapshot.canWrite;
-    this.banner.textContent = t(snapshot.reason || "");
-    const quarantined = snapshot.quarantined || [];
-    this.quarantineLine.hidden = !quarantined.length;
-    this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
-      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
-    if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
-    this.diagnostics.hidden = snapshot.errors.length === 0;
-    this.diagnosticBody.textContent = friendly(snapshot.errors.map(error => display(t(String(error)))).join("\n"));
+    const wb = isT && this.layout === "whiteboard", wk = isT ? this.visibleTasks(snap, { display: false }).filter(r => !["backlog", "canceled"].includes(r.values.status)) : [];
+    this.progress.textContent = t("{done} / {count} complete", { done: wk.filter(r => r.values.status === "done").length, count: wk.length });
+    this.progress.hidden = !isT || wb || !wk.length;
+    this.wbBar.hidden = !wb;
+    if (!this.statusMsg) { this.banner.hidden = !snap.available || (snap.canWrite && !snap.errors.length); this.banner.dataset.tone = "warning"; this.banner.textContent = u.fr(t(snap.reason || snap.errors[0] || "")); }
     this.bar.fit();
   },
 
   renderChips() {
-    const mode = this.mode, filters = this.filtersOf(mode), entries = [];
-    for (const field of FILTERS[mode] || []) {
-      const values = filters[field] || [];
-      if (values.length) entries.push([field, FILTER_DEFS[field][1], FILTER_DEFS[field][0], this.valueText(field, values)]);
+    const fl = this.filtersOf(this.mode), es = [];
+    for (const f of this.mode === "tasks" ? FLT : []) { const vs = fl[f] || []; if (vs.length) es.push([f, FM[f][1], FM[f][0], this.valueText(f, vs)]); }
+    const box = this.filterChips, old = new Map([...box.children].filter(n => n.dataset.field).map(n => [n.dataset.field, n])), placed = [];
+    for (const [f, icon, name, value] of es) {
+      let c = old.get(f);
+      if (!c || c.dataset.name !== name) { c?.remove(); c = kit.filterChip(box, { icon, field: t(name), value, onOpen: a => this.openFilters(a, f), onRemove: () => { this.setFilter(f, []); this.renderData(); } }); Object.assign(c.dataset, { field: f, name }); }
+      old.delete(f);
+      const tx = c.querySelector(".orbit-ui-filter-chip-value");
+      if (tx && tx.textContent !== value) tx.textContent = value;
+      placed.push(c);
     }
-    const box = this.filterChips, chips = new Map([...box.children].filter(node => node.dataset.field).map(node => [node.dataset.field, node])), placed = [];
-    for (const [field, icon, name, value] of entries) {
-      let chip = chips.get(field);
-      if (!chip || chip.dataset.name !== name) {
-        chip?.remove();
-        chip = kit.filterChip(box, { icon, field: t(name), value, onOpen: anchor => this.openFilters(anchor, field), onRemove: () => this.clearFilter(field) });
-        chip.dataset.field = field; chip.dataset.name = name;
-      }
-      chips.delete(field);
-      const text = chip.querySelector(".orbit-ui-filter-chip-value");
-      if (text && text.textContent !== value) text.textContent = value;
-      placed.push(chip);
-    }
-    for (const chip of chips.values()) chip.remove();
-    this.clearChips ||= kit.button(box, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clearFilters() });
+    for (const c of old.values()) c.remove();
+    this.clearChips ||= u.btn(box, "Clear", () => { this.setOpt("filters", {}, this.mode); this.renderData(); });
     placed.push(this.clearChips);
-    placed.forEach((node, index) => { if (box.children[index] !== node) box.insertBefore(node, box.children[index] || null); });
-    this.clearChips.hidden = entries.length < 1;
-    box.hidden = !entries.length;
+    placed.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
+    this.clearChips.hidden = box.hidden = !es.length;
   },
+  valueText(f, vs) { const nm = v => (f === "status" || f === "priority" ? t(u.tCase(v)) : f === "due" ? t(DUE.find(([id]) => id === v)?.[1] || v) : u.fr(v)); return vs.length > 1 ? `${nm(vs[0])} +${vs.length - 1}` : nm(vs[0]); },
 
-  valueText(field, values) {
-    const name = value => this.choiceLabel(field, value);
-    return values.length > 1 ? `${name(values[0])} +${values.length - 1}` : name(values[0]);
-  },
-  choiceLabel(field, value) {
-    if (field === "status" || field === "priority") return t(titleCase(value));
-    if (field === "due") return t(DUE.find(([id]) => id === value)?.[1] || value);
-    return friendly(value);
-  },
-
-  clearFilter(field) {
-    this.setFilter(field, []);
-    this.renderData();
-    (this.filterChips.querySelector("button") || this.filterButton).focus();
-  },
-  clearFilters() {
-    this.setOpt("filters", {}, this.mode);
-    this.renderData();
-    this.filterButton.focus();
-  },
-
-  openDisplay(anchor) {
-    const mode = this.mode;
-    let page = null;
-    kit.popover(anchor, panel => {
-      const draw = (next = page) => {
-        const doc = panel.ownerDocument, turned = next !== page;
-        const focused = !turned && panel.contains(doc.activeElement) ? doc.activeElement.closest?.("[data-key]")?.dataset.key : turned ? page && `${page}` : null;
-        page = next;
-        panel.replaceChildren();
-        if (page) this.buildDisplayChoices(panel, mode, page, () => draw(null));
-        else this.buildDisplay(panel, mode, draw);
-        const target = focused ? [...panel.querySelectorAll("[data-key]")].find(node => node.dataset.key === focused) : turned ? panel.querySelector("button.orbit-ui-pop-row") : null;
-        target?.focus({ preventScroll: true });
-      };
-      draw(null);
-    }, { placement: "bottom-end", width: 284 });
-  },
-
-  buildDisplayChoices(panel, mode, which, back) {
-    const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
-    row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
-    const list = kit.popSection(panel);
-    if (which === "group") {
-      for (const [id, label] of GROUPS) row(list, `group:${id}`, { label: t(label), checked: this.state.groupBy === id, onClick: () => { this.setOpt("groupBy", id, "tasks"); this.renderData(); back(); } });
-      return;
-    }
-    const current = this.opt("sort", mode);
-    for (const [id, label] of SORTS[mode] || []) row(list, `sort:${id}`, { label: t(label), checked: current === id, onClick: () => { this.setOpt("sort", id, mode); this.renderData(); back(); } });
-  },
-
-  buildDisplay(panel, mode, redraw) {
-    const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
-    const opener = (section, key, label, value) => {
-      const node = row(section, key, { label: t(label), hint: value, onClick: () => redraw(key) });
-      node.setAttribute("aria-haspopup", "true");
-      const chevron = kit.el(node.control, "span", "orbit-board-pop-chevron");
-      setIcon(chevron, "chevron-right"); chevron.setAttribute("aria-hidden", "true");
-      return node;
-    };
-    const tasks = mode === "tasks", layout = this.layout;
-    const top = kit.popSection(panel);
-    if (tasks) {
-      const switcher = kit.segmented(row(top, "layout", { label: t("Layout") }).control, { iconsOnly: true, label: t("Layout"), value: layout,
-        options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })), onChange: id => { this.setLayout(id); redraw(); } });
-      for (const option of switcher.el.children) option.dataset.layout = option.dataset.id;
-      if (["list", "board"].includes(layout)) opener(top, "group", "Group by", t(GROUPS.find(([id]) => id === this.state.groupBy)?.[1] || "Status"));
-    }
-    const sorts = SORTS[mode] || [], current = this.opt("sort", mode);
-    if (sorts.length > 1 && !(tasks && layout === "whiteboard")) {
-      opener(top, "sort", "Sort", t(sorts.find(([id]) => id === current)?.[1] || sorts[0][1]));
-      if (tasks && current !== "rank") {
-        kit.segmented(row(top, "direction", { label: t("Order") }).control, { label: t("Order"), value: this.direction(),
-          options: [{ id: "asc", label: t("Ascending") }, { id: "desc", label: t("Descending") }], onChange: id => { this.setOpt("dir", id, "tasks"); this.renderData(); } });
-      }
-    }
-    if (!top.childElementCount) top.remove();
-    if (tasks && layout !== "whiteboard") {
-      const fields = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
-      const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
-      order.forEach((id, index) => {
-        const [, label, icon] = FIELDS.find(([key]) => key === id), on = shown.includes(id);
-        const line = row(fields, `field:${id}`, { label: t(label), icon });
-        if (layout === "table" && on && index > 0) {
-          const up = kit.iconButton(line.control, { icon: "arrow-up", label: t("Move up"), size: "small", onClick: event => {
-            event.stopPropagation();
-            const next = [...shown]; next.splice(index, 1); next.splice(index - 1, 0, id);
-            this.setOpt("fields", next, "tasks"); this.renderData(); redraw();
-          } });
-          up.dataset.key = `up:${id}`;
+  openDisplay(anc) {
+    const m = this.mode, isT = m === "tasks";
+    kit.popover(anc, p => {
+      const draw = () => {
+        p.replaceChildren();
+        const ly = this.layout, top = kit.popSection(p), wb = isT && ly === "whiteboard";
+        const sw = (sec, l, ic, val, fn) => kit.switchControl(kit.popRow(sec, { label: t(l), icon: ic }).control, { value: val, label: t(l), onChange: v => { fn(v); this.renderData(); } });
+        const dd = (l, opts, val, fn) => u.sel(kit.popRow(top, { label: t(l) }).control, opts, val).addEventListener("change", e => { fn(e.target.value); this.renderData(); draw(); });
+        if (isT) {
+          kit.segmented(kit.popRow(top, { label: t("Layout") }).control, { iconsOnly: true, label: t("Layout"), value: ly, options: LYS.map(([id, l, icon]) => ({ id, label: t(l), icon })), onChange: id => { this.setLayout(id); draw(); } });
+          if (["list", "board"].includes(ly)) dd("Group by", GRPS, this.state.groupBy, v => this.setOpt("groupBy", v, "tasks"));
         }
-        kit.switchControl(line.control, { value: on, label: t(label), onChange: value => {
-          this.setOpt("fields", value ? [...this.opt("fields", "tasks"), id] : this.opt("fields", "tasks").filter(item => item !== id), "tasks");
-          this.renderData(); if (layout === "table") redraw();
-        } });
-      });
-    }
-    const tail = kit.popSection(panel);
-    if (!(tasks && layout === "whiteboard")) {
-      kit.segmented(row(tail, "density", { label: t("Density") }).control, { label: t("Density"), value: this.opt("density", mode),
-        options: DENSITIES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("density", id, mode); this.renderData(); } });
-    }
-    if (tasks) {
-      for (const [key, label] of [["showDone", "Show done"], ["showCanceled", "Show canceled"]]) {
-        kit.switchControl(row(tail, key, { label: t(label) }).control, { value: this.opt(key, "tasks"), label: t(label), onChange: value => { this.setOpt(key, value, "tasks"); this.renderData(); } });
-      }
-    }
-    if (!tail.childElementCount) tail.remove();
+        const ss = SORTS[m] || [];
+        if (ss.length > 1 && !wb) dd("Sort", ss, this.opt("sort", m), v => this.setOpt("sort", v, m));
+        if (isT && !wb) { const sec = kit.popSection(p, t("Fields")), sh = this.opt("fields", "tasks"); for (const id of FLD) sw(sec, FM[id][0], FM[id][1], sh.includes(id), on => { const c = this.opt("fields", "tasks"); this.setOpt("fields", on ? [...c, id] : c.filter(x => x !== id), "tasks"); }); }
+        const tl = kit.popSection(p);
+        if (!wb) kit.segmented(kit.popRow(tl, { label: t("Density") }).control, { label: t("Density"), value: this.opt("density", m), options: [{ id: "comfortable", label: t("Comfortable") }, { id: "compact", label: t("Compact") }], onChange: id => { this.setOpt("density", id, m); this.renderData(); } });
+        if (isT) for (const [k, l] of [["showDone", "Show done"], ["showCanceled", "Show canceled"]]) sw(tl, l, "", this.opt(k, "tasks"), v => this.setOpt(k, v, "tasks"));
+      };
+      draw();
+    }, { placement: "bottom-end", width: 256 });
   },
 
-  openFilters(anchor, field = null) {
-    const mode = this.mode;
-    kit.popover(anchor, panel => {
-      const draw = which => {
-        panel.replaceChildren();
-        if (which) this.buildFilterValues(panel, mode, which, field ? null : () => draw(null));
-        else this.buildFilterFields(panel, mode, draw);
-        (panel.querySelector("input") || panel.querySelector("button"))?.focus({ preventScroll: true });
+  openFilters(anc, field = null) {
+    const m = this.mode;
+    kit.popover(anc, p => {
+      const draw = f => {
+        p.replaceChildren();
+        if (!f) {
+          const fl = this.filtersOf(m), sec = kit.popSection(p);
+          for (const k of FLT) kit.popRow(sec, { label: t(FM[k][0]), icon: FM[k][1], hint: fl[k]?.length ? String(fl[k].length) : "", onClick: () => draw(k) });
+          if (this.activeFilters(m)) kit.popRow(kit.popSection(p), { label: t("Clear filters"), icon: "x", onClick: () => { this.setOpt("filters", {}, m); this.renderData(); draw(null); } });
+          return;
+        }
+        const s = new Set(this.filtersOf(m)[f] || []), ts = this.plugin.snapshot().tasks.filter(r => this.opt("todos", "tasks") === true || !u.isTodo(r));
+        const used = fn => [...new Set(ts.flatMap(fn).filter(Boolean))].sort().map(id => [id, u.fr(id)]);
+        const opts = f === "status" ? [...STATUSES, "archived"].map(id => [id, t(u.tCase(id))]) : f === "priority" ? ["urgent", "high", "medium", "low", "none"].map(id => [id, t(u.tCase(id))]) : f === "labels" ? used(r => r.values.labels || []) : f === "project" ? used(r => [r.values.project]) : DUE.map(([id, l]) => [id, t(l)]);
+        if (!field) kit.popRow(kit.popSection(p), { label: t(FM[f][0]), icon: "chevron-left", onClick: () => draw(null) });
+        const sec = kit.popSection(p);
+        for (const [id, label] of opts) { const r = kit.popRow(sec, { label, checked: s.has(id), onClick: () => { s.has(id) ? s.delete(id) : s.add(id); r.setAttribute("aria-pressed", String(s.has(id))); this.setFilter(f, opts.map(x => x[0]).filter(x => s.has(x)), m); this.renderData(); } }); }
+        if (!opts.length) kit.el(sec, "p", "ob-empty", t("Nothing to choose yet."));
       };
       draw(field);
-    }, { placement: field ? "bottom-start" : "bottom-end", width: 264 });
+    }, { placement: field ? "bottom-start" : "bottom-end", width: 232 });
   },
 
-  buildFilterFields(panel, mode, draw) {
-    const filters = this.filtersOf(mode), section = kit.popSection(panel);
-    for (const field of FILTERS[mode] || []) {
-      const [label, icon] = FILTER_DEFS[field], count = filters[field]?.length || 0;
-      const row = kit.popRow(section, { label: t(label), icon, hint: count ? String(count) : "", onClick: () => draw(field) });
-      const chevron = kit.el(row.control, "span", "orbit-board-pop-chevron");
-      setIcon(chevron, "chevron-right"); chevron.setAttribute("aria-hidden", "true");
-    }
-    if (this.activeFilters(mode)) kit.popRow(kit.popSection(panel), { label: t("Clear filters"), icon: "x", onClick: () => { this.clearFilters(); draw(null); } });
-  },
-
-  buildFilterValues(panel, mode, field, back) {
-    const snapshot = this.plugin.snapshot(), selected = new Set(this.filtersOf(mode)[field] || []), choices = this.filterChoices(field, snapshot);
-    if (back) kit.popRow(kit.popSection(panel), { label: t(FILTER_DEFS[field][0]), icon: "chevron-left", onClick: back });
-    const list = kit.popSection(panel), rows = [];
-    for (const choice of choices) {
-      const row = kit.popRow(list, { label: choice.label, icon: choice.icon, hint: choice.hint, checked: selected.has(choice.id), onClick: () => {
-        if (selected.has(choice.id)) selected.delete(choice.id); else selected.add(choice.id);
-        row.setAttribute("aria-pressed", String(selected.has(choice.id)));
-        this.setFilter(field, choices.map(item => item.id).filter(id => selected.has(id)), mode);
-        this.renderData();
-      } });
-      row.dataset.search = choice.label.toLocaleLowerCase();
-      rows.push(row);
-    }
-    if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
-    if (choices.length > 8) {
-      const search = kit.search(panel, { placeholder: t("Search…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
-      search.el.classList.remove("mod-expand");
-      search.el.classList.add("orbit-board-pop-search");
-      panel.insertBefore(search.el, list);
-    }
-  },
-
-  filterChoices(field, snapshot) {
-    const doc = this.contentEl.ownerDocument, todos = this.opt("todos", "tasks") === true;
-    const tasks = snapshot.tasks.filter(task => todos || !isTodo(task));
-    const used = pick => [...new Set(tasks.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, language() === "en" ? "en" : "zh-CN"));
-    if (field === "status") return [...STATUSES, "archived"].map(id => ({ id, label: t(titleCase(id)), icon: id === "archived" ? "archive" : kit.statusIcon(scratch(doc), id) }));
-    if (field === "priority") return ["urgent", "high", "medium", "low", "none"].map(id => ({ id, label: t(titleCase(id)), icon: kit.priorityIcon(scratch(doc), id) }));
-    if (field === "labels") return used(task => task.values.labels || []).map(id => ({ id, label: friendly(id), icon: "tag" }));
-    if (field === "project") return used(task => [task.values.project]).map(id => ({ id, label: friendly(id), icon: "folder" }));
-    if (field === "due") return DUE.map(([id, label]) => ({ id, label: t(label) }));
-    return [];
-  },
-
-  setLayout(layout) {
-    if (!LAYOUTS.some(([id]) => id === layout)) return;
-    this.layout = layout;
-    this.renderData();
-  },
-  setGroup(groupBy) {
-    if (!GROUPS.some(([id]) => id === groupBy)) return;
-    this.state.groupBy = groupBy;
-    this.renderData();
-  },
+  setLayout(l) { if (LYS.some(([id]) => id === l)) { this.layout = l; this.renderData(); } },
   sortFor(tab) { return tab === "tasks" ? this.state.sortBy : this.opt("sort", tab); },
-  setSort(tab, key, direction) {
-    if (!SORTS[tab]?.some(([id]) => id === key)) return;
-    this.setOpt("sort", key, tab);
-    if (direction) this.setOpt("dir", direction, "tasks");
-    this.renderData();
-  },
-
-  openBoardMenu(event) {
-    const tasks = this.mode === "tasks";
-    openMenu(this.plugin, [
-      { title: "Refresh", icon: "refresh-cw", action: async () => { await this.plugin.rescanProvider(); this.renderData(); } },
-      { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !tasks, action: () => this.exportCanvas() },
-      { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
-    ], event, this.moreButton.classList.contains("is-folded") ? this.bar.el.querySelector(".orbit-ui-toolbar-more") || this.moreButton : this.moreButton, this);
-  },
 };
 
-module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, DUE, defaultsFrom, projectRootOf, tabPrefs, readDevice };
+module.exports = { viewOptions, TABS, NATURAL };

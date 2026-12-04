@@ -1,12 +1,17 @@
 "use strict";
+
 const TABS = Object.freeze({
-  todo: Object.freeze({ sections: Object.freeze(["tasks", "reviews"]), last: "archived" }),
+  todo: Object.freeze({ sections: Object.freeze(["tasks", "reviews", "choices", "provided"]), last: "archived" }),
   notices: Object.freeze({ sections: Object.freeze(["unread"]), last: "read" }),
   comments: Object.freeze({ sections: Object.freeze(["unread"]), last: "read" }),
 });
 
-function todoSection(row) { return row?.kind === "page" || row?.category === "page-review" ? "reviews" : "tasks"; }
-function noticeSection(notice) { return notice?.read === true ? "read" : "unread"; }
-function commentSection(row) { return row?.read === true ? "read" : "unread"; }
+function todoSection(row) {
+  if (row?.kind === "provided") return "provided";
+  if (row?.kind === "choice" || row?.category === "choice-revisit") return "choices";
+  return row?.kind === "page" || row?.category === "page-review" ? "reviews" : "tasks";
+}
+const noticeSection = n => (n?.read === true ? "read" : "unread");
+const commentSection = r => (r?.read === true ? "read" : "unread");
 
 module.exports = { TABS, todoSection, noticeSection, commentSection };
