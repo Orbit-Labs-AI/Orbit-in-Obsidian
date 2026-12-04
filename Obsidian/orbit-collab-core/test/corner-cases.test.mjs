@@ -17,9 +17,9 @@ const properties = require("../properties.js");
 const anchor = require("../comment-anchor.js");
 const track = require("../../orbit-core/collab/anchor-track.js");
 const safeMd = require("../../orbit-core/markdown/safe-markdown.js");
-const safeHtml = require("../../orbit-projects/src/safe-html.js");
+const safeHtml = require("../../orbit-core/projects/safe-gfm.js");
 const publish = require("../../orbit-projects/src/publish.js");
-const policy = require("../../tweet-card/src/policy.js");
+const policy = require("../../tweet-card/src/links.js");
 const { Journal } = require("../../orbit-core/collab/journal.js");
 const layout = require("../../orbit-core/collab/store-layout.js");
 const { mergeFile } = require("../../orbit-sync/src/merge.js");
@@ -153,9 +153,11 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
       assert.ok(String(a.href || "").startsWith("https://"), `disallowed href survived: ${a.href}`);
     }
 
-    const hugeHtml = `<p>${"a".repeat(safeHtml.MAX_HTML + 1024)}</p>`;
+    const hugeHtml = `<p>${"a".repeat(safeHtml.MAX_HTML + 1024)}</p><script>alert(1)</script><a href="https://example.com">x</a>`;
     const hugeFrag = safeHtml.safeFragment(doc, hugeHtml);
-    assert.equal(elementsOf(hugeFrag).length, 0, "oversized HTML must fall back to plain text node");
+    const hugeEls = elementsOf(hugeFrag);
+    assert.ok(hugeEls.length === 0 || (hugeEls.length === 1 && hugeEls[0].localName === "p" && hugeEls[0].className === "op-p"), "oversized HTML must fall back to inert plain text");
+    assert.equal(hugeEls.some(e => e.localName === "script" || e.localName === "a"), false);
   });
 
   it("strips internal properties, comments, vault links and card hints in publish.prepare (TR-42)", () => {

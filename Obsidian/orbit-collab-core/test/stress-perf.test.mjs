@@ -22,7 +22,7 @@ const structure = require("../../orbit-core/collab/structure.js");
 const { computeReminders } = collabLoad("orbit-collab-core/reminders.js");
 const relevance = require("../relevance.js");
 const { ReadModel, applyTaskDelta } = require("../../orbit-board/src/read-model.js");
-const entities = require("../../orbit-projects/src/data/entities.js");
+const entities = require("../../orbit-core/projects/entities.js");
 const { parsePatch } = collabLoad("orbit-core/ui/diff-view.js");
 const diffMod = require("../../orbit-core/ui/diff.js");
 

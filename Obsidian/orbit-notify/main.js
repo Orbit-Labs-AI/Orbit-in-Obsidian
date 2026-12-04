@@ -5221,155 +5221,116 @@ module.exports = { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER, FLASH_DURATI
 "orbit-core/collab/excerpt.js": (module, exports) => {
 "use strict";
 
-const TAB = 4, MAX_CHARS = 4000;
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
-const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
-const QUOTE = /^\s{0,3}>/;
-const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
-const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
-const CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
-const NOTE_MODEL_CACHE_ENTRIES = 4;
-const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/, CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
+const DISPLAY_MATH = /(?<!\\)\$\$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+const lineStarts = text => { const s = [0]; for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.push(i + 1); return s; };
 function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
+  return lo;
 }
-function columns(line) {
-  let width = 0;
-  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
-  return width;
-}
+function columns(line) { let w = 0; for (const c of line) { if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; } return w; }
 function dedentLine(line, count) {
-  let width = 0, index = 0;
-  while (index < line.length && width < count) {
-    const char = line[index];
-    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
-    index++;
-  }
-  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+  let w = 0, i = 0;
+  while (i < line.length && w < count) { const c = line[i]; if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; i++; }
+  return " ".repeat(Math.max(0, w - count)) + line.slice(i);
 }
 const blank = line => !line.trim();
 const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-const DISPLAY_MATH_DELIMITER = /(?<!\\)\$\$/;
-const mathClosedOnLine = line => DISPLAY_MATH_DELIMITER.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
-const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const mathClosedOnLine = line => DISPLAY_MATH.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIM.test(lines[i + 1]);
 const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
 function parseBlocks(lines) {
-  const result = [], n = lines.length;
-  let i = 0, lastItemIndent = -1;
-  const push = (type, start, end, extra = {}) => { result.push(Object.freeze({ type, start, end, ...extra })); i = end + 1; };
-  if (lines[0] === "---") {
-    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
-    if (j < n) push("frontmatter", 0, j);
-  }
+  const out = [], n = lines.length;
+  let i = 0, itemIndent = -1;
+  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
+  const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
+  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
   while (i < n) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
     const fence = FENCE.exec(line);
     if (fence) {
-      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      const m = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${m[0]}{${m.length},}\\s*$`);
       let j = i + 1; while (j < n && !close.test(lines[j])) j++;
       push("code", i, Math.min(j, n - 1)); continue;
     }
     if (mathOpens(line)) {
       if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !DISPLAY_MATH_DELIMITER.test(lines[j])) j++;
+      let j = i + 1; while (j < n && !DISPLAY_MATH.test(lines[j])) j++;
       push("math", i, Math.min(j, n - 1)); continue;
     }
-    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
-    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
-    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
-    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
-    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    if (/^\s*<!--/.test(line) && !line.includes("-->")) { let j = i + 1; while (j < n && !lines[j].includes("-->")) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !lines[j].includes("%%")) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; itemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { itemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; itemIndent = -1; push("table", i, j); continue; }
     const item = LIST.exec(line);
-    if (item) {
-      const indent = columns(item[1]);
-      let j = i;
-      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      lastItemIndent = indent; push("item", i, j, { indent }); continue;
-    }
-    const indent = columns(line);
-    if (lastItemIndent >= 0 && indent > lastItemIndent) {
-      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      push("continuation", i, j, { indent: lastItemIndent }); continue;
-    }
-    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
-    lastItemIndent = -1;
-    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-    push("paragraph", i, j);
+    if (item) { itemIndent = columns(item[1]); push("item", i, scanText(i), { indent: itemIndent }); continue; }
+    const ind = columns(line);
+    if (itemIndent >= 0 && ind > itemIndent) { push("continuation", i, scanText(i), { indent: itemIndent }); continue; }
+    if (ind >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    itemIndent = -1; push("paragraph", i, scanText(i));
   }
-  return Object.freeze(result);
+  return Object.freeze(out);
 }
 
 const noteModels = new Map();
 let noteModelChars = 0;
 function noteModel(text) {
-  const key = String(text ?? "");
-  const cached = noteModels.get(key);
-  if (cached) {
-    noteModels.delete(key);
-    noteModels.set(key, cached);
-    return cached;
-  }
-  const source = normalize(key);
-  const model = { source, lines: source.split("\n"), starts: null, blocks: null };
+  const key = String(text ?? ""), hit = noteModels.get(key);
+  if (hit) { noteModels.delete(key); noteModels.set(key, hit); return hit; }
+  const source = normalize(key), model = { source, lines: source.split("\n"), starts: null, blocks: null };
   if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
-  noteModels.set(key, model);
-  noteModelChars += key.length;
+  noteModels.set(key, model); noteModelChars += key.length;
   for (const [oldest] of noteModels) {
     if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
-    noteModels.delete(oldest);
-    noteModelChars -= oldest.length;
+    noteModels.delete(oldest); noteModelChars -= oldest.length;
   }
   return model;
 }
-const startsOf = model => (model.starts ??= lineStarts(model.source));
-const blocksOf = model => (model.blocks ??= parseBlocks(model.lines));
-function blocks(text) {
-  return blocksOf(noteModel(text));
-}
+const startsOf = m => (m.starts ??= lineStarts(m.source));
+const blocksOf = m => (m.blocks ??= parseBlocks(m.lines));
+const blocks = text => blocksOf(noteModel(text));
 
 function widenModelLines(model, start, end = start) {
-  const list = blocksOf(model), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
-  if (!hit.length) return null;
-  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+  const from = Math.min(start, end), to = Math.max(start, end), hit = blocksOf(model).filter(b => b.end >= from && b.start <= to);
+  return hit.length ? { start: hit[0].start, end: hit[hit.length - 1].end, types: [...new Set(hit.map(b => b.type))] } : null;
 }
-function widenLines(text, start, end = start) {
-  return widenModelLines(noteModel(text), start, end);
-}
+const widenLines = (text, start, end = start) => widenModelLines(noteModel(text), start, end);
 
-function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
-  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
-  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
-    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
-  }
-  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
-  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
-  return balance(out.join("\n").replace(/\s+$/, ""));
-}
-function balance(markdown) {
+function balance(md) {
   let open = null, math = 0;
-  for (const line of markdown.split("\n")) {
-    const fence = FENCE.exec(line);
-    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
-    if (fence) { open = fence[2]; continue; }
+  for (const line of md.split("\n")) {
+    const f = FENCE.exec(line);
+    if (open) { if (f && f[2][0] === open[0] && f[2].length >= open.length && !line.slice(f[0].length).trim()) open = null; continue; }
+    if (f) { open = f[2]; continue; }
     math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
   }
-  if (open) return `${markdown}\n${open}`;
-  return math % 2 ? `${markdown}\n$$` : markdown;
+  return open ? `${md}\n${open}` : math % 2 ? `${md}\n$$` : md;
 }
-function cap(markdown, maxChars) {
-  if (markdown.length <= maxChars) return markdown;
-  const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
+function cap(md, maxChars) {
+  if (md.length <= maxChars) return md;
+  const cut = md.lastIndexOf("\n", maxChars);
+  return `${balance(md.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
+}
+function dedent(lines) {
+  const ind = Math.min(...lines.filter(l => !blank(l)).map(columns));
+  return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
+}
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
+  let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
+    out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));
+  }
+  return balance(dedent(out).join("\n").replace(/\s+$/, ""));
 }
 
 function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
@@ -5377,60 +5338,103 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
   const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
   if (!span) return null;
-  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const starts = startsOf(model), from = starts[span.start];
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+  const slice = lines.slice(span.start, span.end + 1), markdown = cap(displayLines(slice, span.types), maxChars), from = startsOf(model)[span.start];
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + slice.join("\n").length, types: span.types } : null;
 }
 
 function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g,
-    /(?<![*\\])\*\*(?![\s*])[^\n]*?[^\s\\*]\*\*(?!\*)/g, /(?<![_\w\\])__(?![\s_])[^\n]*?[^\s\\_]__(?![_\w])/g, /(?<![~\\])~~(?!\s)[^~\n]*?[^\s\\~]~~/g,
-    /(?<![*\\])\*(?![\s*])[^*\n]*?[^\s\\*]\*(?!\*)/g, /(?<![_\w\\])_(?![\s_])[^_\n]*?[^\s\\_]_(?![_\w])/g];
-  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  const spans = [], n = line.length, ws = c => !c || /\s/.test(c), word = c => /[\w]/.test(c || "");
+  for (let i = 0; i < n; i++) {
+    const ch = line[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") {
+      let r = 1; while (line[i + r] === "`") r++;
+      for (let j = i + r; j <= n - r; j++) if (line[j] === "`") {
+        let m = 0; while (line[j + m] === "`") m++;
+        if (m === r) { spans.push([i, j + m]); i = j + m - 1; break; }
+        j += m - 1;
+      }
+      continue;
+    }
+    if (ch === "$") {
+      if (line[i + 1] === "$") {
+        const k = line.indexOf("$$", i + 2);
+        if (k > i + 1) { spans.push([i, k + 2]); i = k + 1; }
+      } else if (line[i - 1] !== "$" && !ws(line[i + 1])) {
+        for (let j = i + 1; j < n; j++) { if (line[j] === "\\") j++; else if (line[j] === "$" && !ws(line[j - 1]) && !/\d/.test(line[j + 1] || "")) { spans.push([i, j + 1]); i = j; break; } }
+      }
+      continue;
+    }
+    if (ch === "[" || (ch === "!" && line[i + 1] === "[")) {
+      const s = ch === "!" ? i + 1 : i;
+      if (line[s + 1] === "[") {
+        const k = line.indexOf("]]", s + 2);
+        if (k !== -1 && line.indexOf("]", s + 2) === k) { spans.push([i, k + 2]); i = k + 1; continue; }
+      } else {
+        const k = line.indexOf("]", s + 1);
+        if (k !== -1 && line[k + 1] === "(") { const p = line.indexOf(")", k + 2); if (p !== -1) { spans.push([i, p + 1]); i = p; continue; } }
+      }
+    }
+    if ((ch === "=" || ch === "~" || ch === "*" || ch === "_") && line[i + 1] === ch) {
+      if ((ch === "*" || ch === "_") && (line[i - 1] === ch || ws(line[i + 2]) || line[i + 2] === ch || (ch === "_" && word(line[i - 1])))) continue;
+      if (ch === "~" && ws(line[i + 2])) continue;
+      const tok = ch + ch;
+      let k = line.indexOf(tok, i + 2);
+      while (k !== -1 && (line[k - 1] === "\\" || (ch !== "=" && (ws(line[k - 1]) || line[k - 1] === ch)) || (ch === "*" && line[k + 2] === "*") || (ch === "_" && word(line[k + 2])))) k = line.indexOf(tok, k + 1);
+      if (k !== -1) { spans.push([i, k + 2]); continue; }
+    }
+    if ((ch === "*" || ch === "_") && line[i + 1] !== ch && line[i - 1] !== ch && !ws(line[i + 1]) && !(ch === "_" && word(line[i - 1]))) {
+      let k = line.indexOf(ch, i + 1);
+      while (k !== -1 && (line[k - 1] === "\\" || ws(line[k - 1]) || line[k + 1] === ch || (ch === "_" && word(line[k + 1])))) k = line.indexOf(ch, k + 1);
+      if (k !== -1) spans.push([i, k + 1]);
+    }
+  }
   return spans;
 }
+
 function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
   from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
   const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
-  const grow = (line, offset, side) => {
-    const base = starts[line], column = offset - base;
-    let grown = column;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) grown = side < 0 ? Math.min(grown, start) : Math.max(grown, end);
-    return base + grown;
+  const grow = (line, off, side) => {
+    const base = starts[line], col = off - base;
+    let g = col;
+    for (const [s, e] of inlineSpans(lines[line])) if (s < col && col < e) g = side < 0 ? Math.min(g, s) : Math.max(g, e);
+    return base + g;
   };
   let start = grow(first, from, -1), end = grow(last, to, 1);
-  const parsed = blocksOf(model), owner = parsed.find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
-  const tableAt = line => parsed.find(block => block.type === "table" && block.start <= line && block.end >= line) || null;
-  const quoteAt = line => parsed.find(block => block.type === "quote" && block.start <= line && block.end >= line) || null;
-  const head = [], startTable = tableAt(first), endTable = tableAt(last);
+  const parsed = blocksOf(model), owner = parsed.find(b => b.start <= first && b.end >= last && (b.type === "code" || b.type === "math"));
+  const findKind = (type, line) => parsed.find(b => b.type === type && b.start <= line && b.end >= line) || null;
+  const head = [], startTable = findKind("table", first), endTable = findKind("table", last);
   if (startTable) {
     start = starts[first <= startTable.start + 1 ? startTable.start : first];
     if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
   }
   if (endTable) end = starts[last] + lines[last].length;
-  const startQuote = !startTable && !owner ? quoteAt(first) : null;
+  const startQuote = !startTable && !owner ? findKind("quote", first) : null;
   if (startQuote) {
-    const lead = lines[first].slice(0, start - starts[first]);
-    if (/^\s{0,3}(?:>\s?)*$/.test(lead)) start = starts[first];
+    if (/^\s{0,3}(?:>\s?)*$/.test(lines[first].slice(0, start - starts[first]))) start = starts[first];
     if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
   }
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
-  if (owner?.type === "code" && owner.start < first && owner.end > last) {
-    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
-    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(l => l.replace(ORBIT_BLOCK_ID, ""));
+  if (owner && (owner.start < first || owner.end > last)) {
+    if (owner.type === "code") {
+      const f = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(f[0].length).trim();
+      const hasOpen = first === owner.start && FENCE.test(body[0]), hasClose = last === owner.end && body.length > (hasOpen ? 1 : 0) && FENCE.test(body[body.length - 1]);
+      return cap(`${hasOpen ? "" : `${f[2]}${info}\n`}${body.join("\n")}${hasClose ? "" : `\n${f[2]}`}`, maxChars);
+    }
+    const hasOpen = first === owner.start && mathOpens(body[0]), hasClose = last === owner.end && (body.length > 1 || mathClosedOnLine(body[0])) && DISPLAY_MATH.test(body[body.length - 1]);
+    return cap(`${hasOpen ? "" : "$$\n"}${hasOpen || hasClose ? body.join("\n") : body.join("\n").trim()}${hasClose ? "" : "\n$$"}`, maxChars);
   }
-  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
   if (startQuote) {
-    const quoted = [...head, ...body.map((line, index) => index === 0 && !QUOTE.test(line) ? `> ${line.replace(/^\s+/, "")}` : line)];
+    const quoted = [...head, ...body.map((l, idx) => idx === 0 && !QUOTE.test(l) ? `> ${l.replace(/^\s+/, "")}` : l)];
     return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
   }
   if (head.length) body = [...head, ...body];
   let rest = body.slice(1);
   if (rest.length) {
-    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
-    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+    if (rest.filter(l => !blank(l)).every(l => QUOTE.test(l))) rest = rest.map(l => l.replace(/^\s{0,3}>\s?/, ""));
+    rest = dedent(rest);
   }
   body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
@@ -6405,54 +6409,46 @@ module.exports = {
 "use strict";
 
 const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
-const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
-const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
-const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
-const MODES = Object.freeze(["text", "structure"]);
-const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
-const ORIGIN_KEYS = "block,endLine,from,headings,length,line,quote,state,to,version";
-const RANGE_KEYS = "anchor,end,length,mode,start,structure";
-const END_KEYS = "block,context,inner,line,offset,quote";
-const END_BLOCK_KEYS = "headings,index,kind,ordinal";
-const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
-const BLOCKS = new Set([...KINDS, "document"]);
+const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16, QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
+const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]), MODES = Object.freeze(["text", "structure"]);
 const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
+const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/, BLOCKS = new Set([...KINDS, "document"]);
 
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const keysOf = value => Object.keys(value).sort().join(",");
-const offset = value => Number.isInteger(value) && value >= 0 && value <= MAX_OFFSET;
-const shortText = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
-const headingList = value => Array.isArray(value) && value.length <= MAX_HEADINGS && value.every(item => shortText(item, MAX_TITLE));
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const hasKeys = (v, ks) => plain(v) && Object.keys(v).sort().join(",") === ks;
+const offset = v => Number.isInteger(v) && v >= 0 && v <= MAX_OFFSET;
+const shortText = (v, max) => typeof v === "string" && v.length <= max && !v.includes("\0");
+const headingList = v => Array.isArray(v) && v.length <= MAX_HEADINGS && v.every(x => shortText(x, MAX_TITLE));
 
-function validateOrigin(value) {
-  const fail = () => { throw new Error("Invalid comment origin."); };
-  if (!plain(value) || keysOf(value) !== ORIGIN_KEYS || !plain(value.version) || keysOf(value.version) !== "blob,hash") fail();
-  if (!HASH.test(value.version.hash) || !BLOB.test(value.version.blob) || !ORIGIN_STATES.includes(value.state)) fail();
-  if (!shortText(value.quote, QUOTE_MAX + 2) || ![value.length, value.from, value.to, value.line, value.endLine].every(offset) || value.to < value.from || value.endLine < value.line) fail();
-  if (!headingList(value.headings) || !BLOCKS.has(value.block)) fail();
-  if (value.state === "range" ? !value.quote || value.length < 1 : value.quote || value.length || value.from || value.to) fail();
-  return value;
+function validateOrigin(v) {
+  if (!hasKeys(v, "block,endLine,from,headings,length,line,quote,state,to,version") || !hasKeys(v.version, "blob,hash")
+    || !HASH.test(v.version.hash) || !BLOB.test(v.version.blob) || !ORIGIN_STATES.includes(v.state)
+    || !shortText(v.quote, QUOTE_MAX + 2) || ![v.length, v.from, v.to, v.line, v.endLine].every(offset) || v.to < v.from || v.endLine < v.line
+    || !headingList(v.headings) || !BLOCKS.has(v.block)
+    || (v.state === "range" ? !v.quote || v.length < 1 : v.quote || v.length || v.from || v.to)) throw new Error("Invalid comment origin.");
+  return v;
 }
 
-function validEnd(value) {
-  return plain(value) && keysOf(value) === END_KEYS && offset(value.offset) && offset(value.line) && offset(value.inner) && shortText(value.quote, END_TEXT) && shortText(value.context, END_TEXT)
-    && plain(value.block) && keysOf(value.block) === END_BLOCK_KEYS && BLOCKS.has(value.block.kind) && headingList(value.block.headings) && offset(value.block.index) && offset(value.block.ordinal);
+const validEnd = v => hasKeys(v, "block,context,inner,line,offset,quote") && offset(v.offset) && offset(v.line) && offset(v.inner)
+  && shortText(v.quote, END_TEXT) && shortText(v.context, END_TEXT) && hasKeys(v.block, "headings,index,kind,ordinal")
+  && BLOCKS.has(v.block.kind) && headingList(v.block.headings) && offset(v.block.index) && offset(v.block.ordinal);
+
+const validStructure = v => hasKeys(v, "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail")
+  && KINDS.includes(v.kind) && headingList(v.headings) && [v.index, v.count, v.ordinal, v.level, v.size, v.lines].every(offset)
+  && shortText(v.info, 40) && shortText(v.head, 64) && shortText(v.tail, 64) && Array.isArray(v.signature)
+  && (v.signature.length === 0 || v.signature.length === SIGNATURE_SIZE) && v.signature.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff);
+
+function validateRange(v) {
+  if (!hasKeys(v, "anchor,end,length,mode,start,structure") || !HASH.test(v.anchor) || !MODES.includes(v.mode) || !offset(v.length) || v.length < 1
+    || !validEnd(v.start) || !validEnd(v.end) || v.end.offset - v.start.offset !== v.length
+    || (v.mode === "structure" ? !validStructure(v.structure) : v.structure !== null)) throw new Error("Invalid comment range.");
+  return v;
 }
 
-function validStructure(value) {
-  return plain(value) && keysOf(value) === STRUCTURE_KEYS && KINDS.includes(value.kind) && headingList(value.headings) && [value.index, value.count, value.ordinal, value.level, value.size, value.lines].every(offset)
-    && shortText(value.info, 40) && shortText(value.head, 64) && shortText(value.tail, 64) && Array.isArray(value.signature) && (value.signature.length === 0 || value.signature.length === SIGNATURE_SIZE)
-    && value.signature.every(item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
-}
-
-function validateRange(value) {
-  if (!plain(value) || keysOf(value) !== RANGE_KEYS || !HASH.test(value.anchor) || !MODES.includes(value.mode) || !offset(value.length) || value.length < 1
-    || !validEnd(value.start) || !validEnd(value.end) || value.end.offset - value.start.offset !== value.length
-    || (value.mode === "structure" ? !validStructure(value.structure) : value.structure !== null)) throw new Error("Invalid comment range.");
-  return value;
-}
-
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
+module.exports = {
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
+  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
+};
 
 },
 "orbit-core/collab/review-state.js": (module, exports) => {
@@ -7658,346 +7654,246 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath, excludedFolderPath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const editionRules = () => __orbitUse("orbit-core/comments/edition.js");
 const { UUID_RE: UUID } = __orbitUse("orbit-core/runtime/ids.js");
+
 const HASH = /^[0-9a-f]{64}$/;
-const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
-  ? text
-  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+const ANCHOR_KEYS = ["documentHash", "documentKey", "from", "kind", "path", "prefix", "quote", "suffix", "textHash", "to"];
+const ANCHOR_KEY_STR = ANCHOR_KEYS.join(",");
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3, ALIGNED = 6, KEEP = 0.75;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16], EDGE = [24, 16, 12, 8, 6, 4, 3];
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+const CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
+
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff ? text : text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""));
+const excludedNote = path => { const { edition, excludedIn } = editionRules(), ed = edition(); return ed ? excludedIn(path, ed) : excludedFolderPath(path); };
+const archivedNote = (path, app = null) => { const { edition, archivedIn } = editionRules(), ed = edition(); return ed ? archivedIn(path, app, ed) : archivedPath(path, app); };
+const commentPath = path => safePath(path, "md", { excluded: excludedNote });
 
 let nextAnchorId = 1;
 const validatedAnchors = new WeakMap();
-
-function getValidatedMeta(anchor) {
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
-  const cached = validatedAnchors.get(anchor);
-  if (cached && cached.keyCount === Object.keys(anchor).length
-    && cached.kind === anchor.kind && cached.path === anchor.path
-    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
-    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
-    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
-    return cached;
-  }
-  return null;
+function getValidatedMeta(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  const c = validatedAnchors.get(a);
+  return c && Object.keys(a).length === 10 && ANCHOR_KEYS.every(k => c[k] === a[k]) ? c : null;
 }
 
-function excludedNote(path) {
-  const { edition, excludedIn } = editionRules(), installed = edition();
-  return installed ? excludedIn(path, installed) : excludedFolderPath(path);
+function validateAnchor(a) {
+  if (getValidatedMeta(a)) return a;
+  if (!a || typeof a !== "object" || Array.isArray(a) || Object.keys(a).sort().join(",") !== ANCHOR_KEY_STR
+    || !commentPath(a.path) || !HASH.test(a.documentHash) || !HASH.test(a.textHash)
+    || !(a.documentKey === "" || UUID.test(a.documentKey)) || (a.kind !== "document" && a.kind !== "range")
+    || !Number.isInteger(a.from) || !Number.isInteger(a.to) || a.from < 0 || a.to < a.from || a.to > 1048576
+    || ["quote", "prefix", "suffix"].some(k => typeof a[k] !== "string" || a[k].includes("\0"))
+    || a.quote.length > 4000 || a.prefix.length > 64 || a.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+  if (a.kind === "document" ? a.from || a.to || a.quote || a.prefix || a.suffix : !a.quote.trim() || a.to - a.from !== a.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(a, { id: nextAnchorId++, hash: "", ...a });
+  return a;
 }
-function archivedNote(path, app = null) {
-  const { edition, archivedIn } = editionRules(), installed = edition();
-  return installed ? archivedIn(path, app, installed) : archivedPath(path, app);
-}
-function commentPath(path) { return safePath(path, "md", { excluded: excludedNote }); }
 
-function validateAnchor(anchor) {
-  if (getValidatedMeta(anchor)) return anchor;
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
-    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !commentPath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
-    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
-    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
-    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
-    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
-  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
-    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
-  validatedAnchors.set(anchor, {
-    id: nextAnchorId++,
-    keyCount: 10,
-    kind: anchor.kind,
-    path: anchor.path,
-    documentKey: anchor.documentKey,
-    documentHash: anchor.documentHash,
-    textHash: anchor.textHash,
-    from: anchor.from,
-    to: anchor.to,
-    quote: anchor.quote,
-    prefix: anchor.prefix,
-    suffix: anchor.suffix,
-    hash: "",
-  });
-  return anchor;
-}
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
-  const text = normalized(raw), kind = from === to ? "document" : "range";
+  const text = normalized(raw), kind = from === to ? "document" : "range", r = kind === "range";
   if (to > text.length) throw new Error("Selection is outside the saved document.");
-  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
-    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
-    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
-    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
+  return validateAnchor({
+    kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
+    from: r ? from : 0, to: r ? to : 0, quote: r ? text.slice(from, to) : "",
+    prefix: r ? text.slice(Math.max(0, from - 64), from) : "", suffix: r ? text.slice(to, to + 64) : "",
+  });
 }
 
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
-const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3;
-const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
-const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
-const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
-const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function weightedLength(text) {
-  const str = String(text || "");
+  const s = String(text || "");
   let score = 0;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code < 0x2e80) {
-      score++;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const pair = str.slice(i, i + 2);
-      score += CJK_CHAR.test(pair) ? 3 : 1;
-      i++;
-    } else {
-      score += CJK_CHAR.test(str[i]) ? 3 : 1;
-    }
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x2e80) score++;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) { score += CJK_CHAR.test(s.slice(i, i + 2)) ? 3 : 1; i++; }
+    else score += CJK_CHAR.test(s[i]) ? 3 : 1;
   }
   return score;
 }
+
 function cjkSimilarity(a, b) {
   const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
   if (!ca.length || !cb.length) return 0;
   const counts = new Map();
   for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
   let shared = 0;
-  for (const ch of cb) {
-    const left = counts.get(ch) || 0;
-    if (left > 0) { shared++; counts.set(ch, left - 1); }
-  }
+  for (const ch of cb) { const n = counts.get(ch) || 0; if (n > 0) { shared++; counts.set(ch, n - 1); } }
   return 2 * shared / (ca.length + cb.length);
 }
-const RANK = { selected: 3, mapped: 2, confirmed: 1 };
-const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-const DOC_CACHE_MAX = 32;
-const DOC_CACHE_MAX_LEN = 262144;
-const DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
-const LARGE_DOC_CACHE_MAX = 2;
-const ANCHOR_RES_CACHE_MAX = 512;
-const docCache = new Map();
-const largeDocCache = new Map();
-const lineStartsCache = new Map();
-const cachedChars = new Map([[docCache, 0], [largeDocCache, 0], [lineStartsCache, 0]]);
 
-function touchCached(cache, key) {
-  const value = cache.get(key);
-  if (value === undefined) return undefined;
-  cache.delete(key);
-  cache.set(key, value);
-  return value;
-}
-function rememberCached(cache, key, value, maxEntries) {
-  cache.set(key, value);
-  cachedChars.set(cache, cachedChars.get(cache) + key.length);
-  for (const oldest of cache.keys()) {
-    if (cache.size <= maxEntries && cachedChars.get(cache) <= DOC_CACHE_MAX_CHARS) break;
-    if (oldest === key) break;
-    cache.delete(oldest);
-    cachedChars.set(cache, cachedChars.get(cache) - oldest.length);
+const makeCache = max => ({ map: new Map(), chars: 0, max });
+const docCache = makeCache(DOC_CACHE_MAX), largeDocCache = makeCache(LARGE_DOC_CACHE_MAX), lineStartsCache = makeCache(DOC_CACHE_MAX);
+function cacheGet(c, key) { const v = c.map.get(key); if (v !== undefined) { c.map.delete(key); c.map.set(key, v); } return v; }
+function cacheSet(c, key, val) {
+  c.map.set(key, val); c.chars += key.length;
+  for (const old of c.map.keys()) {
+    if ((c.map.size <= c.max && c.chars <= DOC_CACHE_MAX_CHARS) || old === key) break;
+    c.map.delete(old); c.chars -= old.length;
   }
-  return value;
+  return val;
 }
 
-function buildLineStartsArray(text) {
-  let count = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
-  const arr = new Int32Array(count);
-  let idx = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+function buildLineStarts(text) {
+  let n = 1; for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) n++;
+  const arr = new Int32Array(n); let idx = 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) arr[idx++] = i + 1;
   return arr;
 }
-
-function getLineStartsFor(text) {
-  if (text.length > DOC_CACHE_MAX_LEN) return buildLineStartsArray(text);
-  return touchCached(lineStartsCache, text) ?? rememberCached(lineStartsCache, text, buildLineStartsArray(text), DOC_CACHE_MAX);
+const getLineStarts = text => text.length > DOC_CACHE_MAX_LEN ? buildLineStarts(text) : cacheGet(lineStartsCache, text) ?? cacheSet(lineStartsCache, text, buildLineStarts(text));
+function makeDoc(raw, knownHash) {
+  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
+  return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+}
+function docOf(raw, knownHash = "") {
+  const small = raw.length <= DOC_CACHE_MAX_LEN;
+  if (!small && raw.length > LARGE_DOC_MAX_LEN) return makeDoc(raw, knownHash);
+  const c = small ? docCache : largeDocCache;
+  return cacheGet(c, raw) || cacheSet(c, raw, makeDoc(raw, knownHash));
 }
 
-function docOf(raw, knownDocumentHash = "") {
-  const cache = raw.length <= DOC_CACHE_MAX_LEN ? docCache : largeDocCache;
-  const hit = touchCached(cache, raw);
-  if (hit) return hit;
-  const text = normalized(raw);
-  const hash = text === raw && HASH.test(knownDocumentHash) ? knownDocumentHash : digest(text);
-  const entry = { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  return rememberCached(cache, raw, entry, cache === docCache ? DOC_CACHE_MAX : LARGE_DOC_CACHE_MAX);
+const canonical = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]))) : v;
+function anchorHash(a) {
+  let meta = getValidatedMeta(a);
+  if (!meta) { try { validateAnchor(a); meta = getValidatedMeta(a); } catch { meta = null; } }
+  if (meta) return (meta.hash ||= digest(JSON.stringify(canonical(a))));
+  return digest(JSON.stringify(canonical(a)));
 }
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-function validatedMetaOf(anchor) {
-  const meta = getValidatedMeta(anchor);
-  if (meta) return meta;
-  try {
-    validateAnchor(anchor);
-  } catch {
-    return null;
-  }
-  return getValidatedMeta(anchor);
-}
-function anchorHash(anchor) {
-  const meta = validatedMetaOf(anchor);
-  if (meta) {
-    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
-    return meta.hash;
-  }
-  return digest(JSON.stringify(canonical(anchor)));
-}
-function lineIndexIn(starts, length, offset) {
-  if (offset <= 0 || !length) return 0;
-  if (offset >= length) return starts.length - 1;
+function lineIndexIn(starts, len, offset) {
+  if (offset <= 0 || !len) return 0;
+  if (offset >= len) return starts.length - 1;
   let lo = 0, hi = starts.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (starts[mid] <= offset) lo = mid + 1;
-    else hi = mid;
-  }
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (starts[mid] <= offset) lo = mid + 1; else hi = mid; }
   return lo - 1;
 }
-function lineAt(text, offset) {
-  if (offset <= 0 || !text) return 0;
-  return lineIndexIn(getLineStartsFor(text), text.length, offset);
-}
-function entryLineAt(entry, offset) {
-  if (offset <= 0 || !entry.text) return 0;
-  entry.lineStarts ??= getLineStartsFor(entry.text);
-  return lineIndexIn(entry.lineStarts, entry.text.length, offset);
-}
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
+const lineAt = (text, off) => off <= 0 || !text ? 0 : lineIndexIn(getLineStarts(text), text.length, off);
+const entryLineAt = (e, off) => off <= 0 || !e.text ? 0 : lineIndexIn((e.lineStarts ??= getLineStarts(e.text)), e.text.length, off);
+const commonSuffix = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
+const commonPrefix = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
 function frontMatterEnd(text) {
   if (!text.startsWith("---\n")) return 0;
-  const close = text.indexOf("\n---", 3);
-  return close === -1 ? 0 : close + 4;
-}
-function plausibleGap(text, from, to, basis, matterEnd) {
-  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
-  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
-  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
-}
-function lastHeadingEnd(region) {
-  let end = -1;
-  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
-  return end;
-}
-function tokenList(text, base = 0) {
-  const tokens = [];
-  for (const match of text.matchAll(TOKEN)) {
-    const value = match[0], at = base + match.index;
-    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    const chars = Array.from(value);
-    let offset = at;
-    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
+  for (let pos = 4; pos <= text.length;) {
+    const nl = text.indexOf("\n", pos), end = nl === -1 ? text.length : nl, line = text.slice(pos, end);
+    if (line === "---" || line === "...") return end;
+    if (nl === -1) break;
+    pos = nl + 1;
   }
-  return tokens;
+  return 0;
 }
-function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
+const plausibleGap = (text, from, to, basis, matterEnd) =>
+  !(matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---"))
+  && (!HEADING_INSIDE.test((from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to)) || HEADING_LINE.test(basis.quote));
+
+function tokenList(text, base = 0) {
+  const out = [];
+  for (const m of text.matchAll(TOKEN)) {
+    const v = m[0], at = base + m.index;
+    if (!CJK_RUN.test(v)) { out.push({ value: v, from: at, to: at + v.length }); continue; }
+    const chars = Array.from(v);
+    if (chars.length === 1) { out.push({ value: v, from: at, to: at + v.length }); continue; }
+    for (let i = 0, off = at; i + 1 < chars.length; off += chars[i].length, i++) out.push({ value: chars[i] + chars[i + 1], from: off, to: off + chars[i].length + chars[i + 1].length });
+  }
+  return out;
+}
+const bag = tokens => { const counts = new Map(); for (const tk of tokens) counts.set(tk.value, (counts.get(tk.value) || 0) + 1); return { counts, size: tokens.length }; };
 function likeness(a, b) {
   if (!a.size || !b.size) return 0;
   let shared = 0;
-  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
+  for (const [v, c] of b.counts) shared += Math.min(c, a.counts.get(v) || 0);
   return 2 * shared / (a.size + b.size);
 }
 function attached(entry, from, to, exact, strong = exact) {
-  const result = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
-  if (to === from) result.deleted = true;
-  return result;
+  const res = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
+  if (to === from) res.deleted = true;
+  return res;
 }
-function validBasis(basis, hash) {
-  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
-    && (basis.anchorHash === undefined || basis.anchorHash === hash);
-}
+const validBasis = (b, hash) => Boolean(b) && typeof b === "object" && Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to >= b.from
+  && ["quote", "prefix", "suffix", "textHash"].every(k => typeof b[k] === "string") && b.to - b.from === b.quote.length && (b.anchorHash === undefined || b.anchorHash === hash);
+
 function hitsOf(text, needle, keepLast) {
   const hits = [];
   for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
   return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
 }
-function contextEnds(text, prefix) {
-  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
+
+function contextEdges(text, edge, isPrefix) {
+  if (!edge) return { list: [{ at: isPrefix ? 0 : text.length, size: 0 }], overflow: false };
+  const tails = CJK_CHAR.test(edge) ? [...TAILS, 4] : TAILS;
   for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > prefix.length) continue;
-    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
+    if (size + skip > edge.length) continue;
+    const piece = isPrefix ? edge.slice(edge.length - size - skip, edge.length - skip) : edge.slice(skip, skip + size);
     if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, true);
+    const found = hitsOf(text, piece, isPrefix);
     if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
+    if (found.hits.length) {
+      const w = weightedLength(piece);
+      return { list: found.hits.map(at => ({ at: isPrefix ? at + size + skip : Math.max(0, at - skip), size: w })), overflow: false };
+    }
   }
-  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
+  const ok = edge.length < tails.at(-1) && (isPrefix ? text.startsWith(edge) : text.endsWith(edge));
+  return { list: ok ? [{ at: isPrefix ? edge.length : text.length - edge.length, size: weightedLength(edge) }] : [], overflow: false };
 }
-function contextStarts(text, suffix) {
-  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
-  for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > suffix.length) continue;
-    const piece = suffix.slice(skip, skip + size);
-    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, false);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
-  }
-  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
-}
+
 function trimmed(text, from, to, quote) {
   if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
 function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
-  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
-  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjk = CJK_CHAR.test(quote);
+  if (gap === quote || (!cjk && quote.length < ALIGNED) || quote.length < 2) return [from, to];
+  const edges = cjk ? [...EDGE, 2] : EDGE, minMatch = cjk ? 2 : ALIGNED;
   let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const head = quote.slice(0, size);
-    if (size < 3 && !CJK_CHAR.test(head)) continue;
-    const at = gap.indexOf(head);
-    if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at;
-    break;
-  }
-  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const tail = quote.slice(-size);
-    if (size < 3 && !CJK_CHAR.test(tail)) continue;
-    const at = gap.lastIndexOf(tail);
-    if (at === -1) continue;
-    if (at + size < gap.length && at + size - start >= keep) end = at + size;
-    break;
-  }
+  const scan = (isEnd, common) => {
+    if (common >= minMatch) return;
+    for (const sz of edges) {
+      if (sz > quote.length) continue;
+      const piece = isEnd ? quote.slice(-sz) : quote.slice(0, sz);
+      if (sz < 3 && !CJK_CHAR.test(piece)) continue;
+      const at = isEnd ? gap.lastIndexOf(piece) : gap.indexOf(piece);
+      if (at === -1) continue;
+      if (isEnd) { if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; }
+      else if (at > 0 && gap.length - at >= keep) start = at;
+      break;
+    }
+  };
+  scan(false, commonPrefix(gap, quote));
+  scan(true, commonSuffix(gap, quote));
   return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
 }
+
 function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
-  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
-  const reach = 2 * basis.quote.length + 200;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE, reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
   if (!HEADING_LINE.test(basis.quote)) {
     if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
-    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
+    else { let cut = -1; for (const m of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) cut = m.index + m[0].length; if (cut !== -1) { base += cut; region = region.slice(cut); } }
   }
-  const tokens = tokenList(region, base);
-  if (!forward) tokens.reverse();
+  const tokens = tokenList(region, base); if (!forward) tokens.reverse();
   const seen = new Map(); let shared = 0, best = null;
   for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
-    const value = tokens[i].value, count = seen.get(value) || 0;
-    if (count < (quote.counts.get(value) || 0)) shared++;
-    seen.set(value, count + 1);
+    const v = tokens[i].value, c = seen.get(v) || 0;
+    if (c < (quote.counts.get(v) || 0)) shared++;
+    seen.set(v, c + 1);
     let dice = 2 * shared / (quote.size + i + 1);
-    if (cjkShort) {
-      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
-      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
-      if (charSim > dice) dice = charSim;
-    }
+    if (cjkShort) dice = Math.max(dice, cjkSimilarity(basis.quote, text.slice(forward ? edge : tokens[i].from, forward ? tokens[i].to : edge)));
     if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
   }
-  if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
+  return best && best.dice >= SIMILAR ? (forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice }) : null;
 }
-function ownUnits(text) {
-  const counts = new Map();
-  for (const match of String(text || "").matchAll(OWN_UNIT)) { const unit = match[0].toLowerCase(); counts.set(unit, (counts.get(unit) || 0) + 1); }
-  return counts;
-}
+
 function ownShare(quote, located) {
-  const want = ownUnits(quote), have = ownUnits(located);
+  const countOf = s => { const m = new Map(); for (const x of String(s || "").matchAll(OWN_UNIT)) { const u = x[0].toLowerCase(); m.set(u, (m.get(u) || 0) + 1); } return m; };
+  const want = countOf(quote), have = countOf(located);
   let total = 0, shared = 0;
-  for (const [unit, count] of want) { total += count; shared += Math.min(count, have.get(unit) || 0); }
+  for (const [u, c] of want) { total += c; shared += Math.min(c, have.get(u) || 0); }
   return total ? shared / total : 0;
 }
 function evidenced(text, item, quote) {
@@ -8005,189 +7901,145 @@ function evidenced(text, item, quote) {
   const located = text.slice(item.from, item.to);
   if (located === quote) return true;
   if (item.from === item.to) return Boolean(item.strong);
-  if (weightedLength(quote.trim()) < EVIDENCE_MIN || located.length > SPAN_SLACK * quote.length + 20) return false;
-  return ownShare(quote, located) >= OWN_SHARE;
+  return weightedLength(quote.trim()) >= EVIDENCE_MIN && located.length <= SPAN_SLACK * quote.length + 20 && ownShare(quote, located) >= OWN_SHARE;
 }
+
 function locateBasis(text, basis, matterEnd, memo) {
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  let quoteBag = null;
-  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
-  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let qBag = null; const getBag = () => (qBag ||= bag(tokenList(basis.quote)));
+  const cands = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
-    const key = `${from}:${to}`, old = candidates.get(key);
-    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    const key = `${from}:${to}`, old = cands.get(key);
+    if (!old || old.score < score) cands.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
     else if (exact) old.exact = true;
+  };
+  const edgeScore = (at, end) => {
+    const rb = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
+    const ra = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+    return [rb ? weightedLength(basis.prefix.slice(basis.prefix.length - rb)) : 0, ra ? weightedLength(basis.suffix.slice(0, ra)) : 0];
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
     if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length;
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
-        && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end)
-        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
-        const sHead = basis.suffix.slice(0, TAILS[0]);
-        const pPos = at - TAILS[0];
-        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
-          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
-          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
-          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+      const at = found.hits[0], end = at + basis.quote.length, pPos = at - TAILS[0];
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end) && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pt = basis.prefix.slice(-TAILS[0]), sh = basis.suffix.slice(0, TAILS[0]);
+        if (text.indexOf(pt) === pPos && text.indexOf(pt, pPos + 1) === -1 && text.indexOf(sh) === end && text.indexOf(sh, end + 1) === -1) {
+          const ctx = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: ctx + LIKENESS, strong: ctx >= 2 * STRONG, exact: true } };
         }
       }
     }
     for (const at of found.hits) {
-      const end = at + basis.quote.length;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
-      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
+      const end = at + basis.quote.length, [b, a] = edgeScore(at, end), ctx = b + a;
+      if (!short || ctx >= MIN_CONTEXT) offer(at, end, ctx + LIKENESS, ctx >= 2 * STRONG, true);
     }
   }
-  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
-  const maxGap = 4 * basis.quote.length + 200;
-  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  const ends = once("ends", basis.prefix, () => contextEdges(text, basis.prefix, true));
+  const starts = once("starts", basis.suffix, () => contextEdges(text, basis.suffix, false));
+  const maxGap = 4 * basis.quote.length + 200, sorted = [...starts.list].sort((a, b) => a.at - b.at);
   let pairs = 0;
   for (const end of ends.list) {
-    let low = 0, high = sorted.length;
-    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
-    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
-      const start = sorted[i];
-      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid].at < end.at - 8) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const st = sorted[i];
+      let [from, to] = st.at < end.at ? [st.at, st.at] : trimmed(text, end.at, st.at, basis.quote);
       if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
-      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
-      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      const [rb, ra] = edgeScore(end.at, st.at), before = Math.max(end.size, rb), after = Math.max(st.size, ra), gap = text.slice(from, to);
+      let like = basis.quote ? likeness(getBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
-  if (!candidates.size && basis.quote) {
-    const qBag = getQuoteBag();
-    for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, end.at, true);
+  if (!cands.size && basis.quote) {
+    const qb = getBag();
+    for (const [list, fwd] of [[ends.list, true], [starts.list, false]]) for (const edge of list.slice(0, 20)) {
+      const found = approximate(text, basis, qb, edge.at, fwd);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
-    }
-    for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, start.at, false);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, edge.size + LIKENESS * found.dice, false);
     }
   }
-  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
-  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
-    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
-    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
+  if (!short && [...cands.values()].some(x => x.exact)) for (const [k, x] of cands) if (x.from === x.to) cands.delete(k);
+  for (const hit of [...cands.values()].filter(x => x.exact)) for (const [k, x] of cands) {
+    if (x.exact || x.from > hit.from || x.to < hit.to) continue;
+    cands.delete(k); if (x.score > hit.score) { hit.score = x.score; hit.strong ||= x.strong; }
   }
-  for (const [key, item] of candidates) if (!evidenced(text, item, basis.quote)) candidates.delete(key);
-  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  for (const [k, x] of cands) if (!evidenced(text, x, basis.quote)) cands.delete(k);
+  const ranked = [...cands.values()].sort((a, b) => b.score - a.score);
   if (!ranked.length) return overflow ? { ambiguous: true } : null;
-  const [best, second] = ranked;
-  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
-  return { found: best };
+  if (overflow || (ranked[1] && ranked[0].score - ranked[1].score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: ranked[0] };
 }
+
 function strictly(entry, bases) {
-  const text = entry.text;
-  let ambiguous = false;
-  for (const basis of bases) {
-    if (!basis.quote) continue;
-    const { hits, overflow } = hitsOf(text, basis.quote, false);
+  const text = entry.text; let ambiguous = false;
+  for (const b of bases) {
+    if (!b.quote) continue;
+    const { hits, overflow } = hitsOf(text, b.quote, false);
     if (hits.length > 1 || overflow) { ambiguous = true; continue; }
-    const at = hits[0];
-    if (at === undefined) continue;
-    const end = at + basis.quote.length;
-    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(entry, at, end, false, true);
+    const at = hits[0]; if (at === undefined) continue;
+    const end = at + b.quote.length;
+    if (text.slice(Math.max(0, at - b.prefix.length), at) === b.prefix && text.slice(end, end + b.suffix.length) === b.suffix) return attached(entry, at, end, false, true);
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
-function placeOf(text, hash, basis) {
-  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
-  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
-}
+
+const placeOf = (text, hash, b) => (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote)
+  ? { from: b.from, to: b.to } : locateBasis(text, b, frontMatterEnd(text), new Map())?.found || null;
 const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
 function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
-  const span = placeOf(text, hash, pick);
-  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
-    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+  const pick = hints.filter(h => h.source === "selected" && String(h.at || "") === chosen).sort(order)[0], span = placeOf(text, hash, pick);
+  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= chosen
+    && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
 }
-function hintsCacheKey(hints) {
-  if (!Array.isArray(hints) || !hints.length) return "";
-  let out = "";
-  for (let i = 0; i < hints.length; i++) {
-    const h = hints[i];
-    if (!h || typeof h !== "object") { out += "?;"; continue; }
-    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
-  }
-  return out;
-}
+const hintsCacheKey = hints => Array.isArray(hints) && hints.length
+  ? hints.map(h => h && typeof h === "object"
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    : "?").join(";")
+  : "";
 
 function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
   validateAnchor(anchor);
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
-  const docEntry = docOf(raw, documentHash);
-  const { text, hash, matterEnd, resolutions } = docEntry;
-  const meta = getValidatedMeta(anchor);
-  const hKey = hintsCacheKey(hints);
-  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
-  if (resKey) {
-    const hit = resolutions.get(resKey);
-    if (hit) return { ...hit };
-  }
-  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const entry = docOf(raw, documentHash), { text, hash, matterEnd, resolutions } = entry, meta = getValidatedMeta(anchor);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hintsCacheKey(hints)}` : "";
+  const remember = res => {
+    if (resKey) { if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value); resolutions.set(resKey, res); }
+    return { ...res };
+  };
+  if (resKey && resolutions.has(resKey)) return { ...resolutions.get(resKey) };
+  const rev = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
-  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  let valid = (Array.isArray(hints) ? hints : []).filter(h => validBasis(h, rev));
+  const chosen = valid.filter(h => h.source === "selected").map(h => String(h.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) {
-    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
-      const exactRes = attached(docEntry, basis.from, basis.to, true);
-      if (resKey) {
-        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-        resolutions.set(resKey, exactRes);
-      }
-      return { ...exactRes };
-    }
-  }
-  if (strict) {
-    const strictRes = strictly(docEntry, bases);
-    if (resKey) {
-      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-      resolutions.set(resKey, strictRes);
-    }
-    return { ...strictRes };
-  }
-  const memo = new Map();
-  let ambiguous = false, best = null, verbatim = null;
-  for (const basis of bases) {
-    const found = locateBasis(text, basis, matterEnd, memo);
+  for (const b of bases) if (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote) return remember(attached(entry, b.from, b.to, true));
+  if (strict) return remember(strictly(entry, bases));
+  const memo = new Map(); let ambiguous = false, best = null, verbatim = null;
+  for (const b of bases) {
+    const found = locateBasis(text, b, matterEnd, memo);
     if (found?.ambiguous) ambiguous = true;
     else if (found && (!best || found.found.score > best.score)) best = found.found;
     if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
-    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
+    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(b.prefix) + weightedLength(b.suffix) + LIKENESS) break;
   }
   if (best && best.from === best.to && verbatim) best = verbatim;
-  const computed = best ? attached(docEntry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
-  if (resKey) {
-    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-    resolutions.set(resKey, computed);
-  }
-  return { ...computed };
+  return remember(best ? attached(entry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" });
 }
-function commentTopic(values) {
-  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
-}
-module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+
+const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
+
+module.exports = {
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+};
 
 },
 "orbit-core/runtime/ids.js": (module, exports) => {
@@ -8226,10 +8078,14 @@ const DEFAULT_TEXTS = Object.freeze({
   "attention": "Comments need attention. Review the diagnostics.",
   "range-denied": "The range of this comment cannot be changed here.",
 });
-const DEFAULT_EVENTS = Object.freeze({ thread: Object.freeze(["orbit-comments:changed"]), sidebar: Object.freeze(["orbit-comments:changed"]), posted: Object.freeze(["orbit-comments:changed"]) });
-const holds = new Map();
-const loadedCatalogs = new WeakMap();
+const DEFAULT_EVENTS = Object.freeze({
+  thread: Object.freeze(["orbit-comments:changed"]),
+  sidebar: Object.freeze(["orbit-comments:changed"]),
+  posted: Object.freeze(["orbit-comments:changed"]),
+});
+const holds = new Map(), loadedCatalogs = new WeakMap();
 let current = null;
+const call = (fn, fb) => { try { return fn(); } catch { return fb; } };
 
 function useEdition(adapter) {
   if (!adapter || typeof adapter !== "object") return () => {};
@@ -8239,63 +8095,46 @@ function useEdition(adapter) {
   return () => {
     if (!held) return;
     held = false;
-    const count = (holds.get(adapter) || 1) - 1;
-    if (count > 0) { holds.set(adapter, count); return; }
+    const n = (holds.get(adapter) || 1) - 1;
+    if (n > 0) { holds.set(adapter, n); return; }
     holds.delete(adapter);
     if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
   };
 }
-function edition() { return current; }
-function serviceOf(app, adapter = current) {
-  if (typeof adapter?.service !== "function") return null;
-  try { return adapter.service(app) || null; } catch { return null; }
-}
-function allows(action, record, actor, adapter = current) {
-  if (typeof adapter?.can === "function") {
-    try { return adapter.can(action, record, actor) === true; } catch { return false; }
-  }
-  return Boolean(actor && record && !Object.keys(record.conflicts || {}).length);
-}
-function wordingOf(key, adapter = current) {
-  if (typeof adapter?.text === "function") {
-    try { const value = adapter.text(key); if (typeof value === "string") return value; } catch {}
-  }
-  return Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "";
-}
-function eventsOf(view, adapter = current) {
-  const list = adapter?.events?.[view];
-  return Array.isArray(list) ? list : DEFAULT_EVENTS[view] || [];
-}
-function hostOf(adapter = current) { return typeof adapter?.host === "string" ? adapter.host : ""; }
-function catalogsOf(adapter = current) { return Array.isArray(adapter?.catalogs) ? adapter.catalogs : []; }
-function knownMessage(message, adapter = current) {
-  if (!adapter || typeof message !== "string") return false;
-  let list = loadedCatalogs.get(adapter);
-  if (!list) {
-    list = catalogsOf(adapter).map(source => { try { return typeof source === "function" ? source() : source; } catch { return null; } }).filter(catalog => catalog && typeof catalog === "object");
-    loadedCatalogs.set(adapter, list);
-  }
-  return list.some(catalog => Object.hasOwn(catalog, message));
-}
-function storeFoldersOf(adapter = current) {
-  const store = adapter?.store;
-  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
-}
-function excludedIn(path, adapter = current) {
-  if (typeof path !== "string" || !path) return false;
-  if (typeof adapter?.excluded === "function") {
-    try { return Boolean(adapter.excluded(path)); } catch { return true; }
-  }
-  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
-}
-function archivedIn(path, app, adapter = current) {
-  try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
-}
-function hiddenIn(path, adapter = current) {
-  try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
+
+const edition = () => current;
+const serviceOf = (app, ad = current) => (typeof ad?.service === "function" ? call(() => ad.service(app) || null, null) : null);
+const allows = (action, record, actor, ad = current) => (typeof ad?.can === "function"
+  ? call(() => ad.can(action, record, actor) === true, false)
+  : Boolean(actor && record && !Object.keys(record.conflicts || {}).length));
+const wordingOf = (key, ad = current) => {
+  const v = typeof ad?.text === "function" ? call(() => ad.text(key), null) : null;
+  return typeof v === "string" ? v : (Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "");
+};
+const eventsOf = (view, ad = current) => (Array.isArray(ad?.events?.[view]) ? ad.events[view] : DEFAULT_EVENTS[view] || []);
+const hostOf = (ad = current) => (typeof ad?.host === "string" ? ad.host : "");
+const catalogsOf = (ad = current) => (Array.isArray(ad?.catalogs) ? ad.catalogs : []);
+const storeFoldersOf = (ad = current) => (Array.isArray(ad?.store) ? ad.store : [ad?.store]).filter(s => typeof s === "string" && s);
+const archivedIn = (path, app, ad = current) => call(() => Boolean(ad?.archived?.(path, app)), false);
+const hiddenIn = (path, ad = current) => call(() => Boolean(ad?.hidden?.(path)), false);
+
+function knownMessage(msg, ad = current) {
+  if (!ad || typeof msg !== "string") return false;
+  let list = loadedCatalogs.get(ad);
+  if (!list) loadedCatalogs.set(ad, (list = catalogsOf(ad).map(s => call(() => (typeof s === "function" ? s() : s), null)).filter(c => c && typeof c === "object")));
+  return list.some(c => Object.hasOwn(c, msg));
 }
 
-module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
+function excludedIn(path, ad = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof ad?.excluded === "function") return call(() => Boolean(ad.excluded(path)), true);
+  return storeFoldersOf(ad).some(f => path === f || path.startsWith(`${f}/`));
+}
+
+module.exports = {
+  DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf,
+  hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn,
+};
 
 },
 "orbit-core/storage/vault-paths.js": (module, exports) => {
