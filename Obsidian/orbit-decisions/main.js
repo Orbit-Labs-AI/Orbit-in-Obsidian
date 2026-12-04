@@ -28,7 +28,7 @@ const __orbitModules = {
 "orbit-decisions/src/plugin.js": (module, exports) => {
 "use strict";
 
-const { Plugin, MarkdownView, EditorSuggest, TFile, setIcon } = require("obsidian");
+const { Plugin, MarkdownView, EditorSuggest, TFile } = require("obsidian");
 const { t, configureI18n, registerCatalogs, languageResolver } = __orbitUse("orbit-core/runtime/i18n.js");
 const { releaseKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { createLogger } = __orbitUse("orbit-core/runtime/diagnostics.js");
@@ -38,10 +38,10 @@ const permissions = __orbitUse("orbit-core/collab/permissions.js");
 const { safePath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { place, followLayout } = __orbitUse("orbit-core/collab/store-layout.js");
 const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-const { splitLinePrefix, decisionBlocks } = __orbitUse("orbit-decisions/src/fences.js");
 const { DecisionHomes } = __orbitUse("orbit-decisions/src/homes.js");
-const { errorMessage, coded, endRefusal, notifyError } = __orbitUse("orbit-decisions/src/errors.js");
-const { provider, manages, isAdmin, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity } = __orbitUse("orbit-decisions/src/providers.js");
+const P = __orbitUse("orbit-decisions/src/providers.js");
+
+const { provider, manages, requireIdentity, errorMessage, need, must } = P;
 
 registerCatalogs([
   () => __orbitUse("orbit-core/locales/shared/controls.js"),
@@ -56,22 +56,20 @@ registerCatalogs([
   () => __orbitUse("orbit-core/locales/collab/ui-dialogs.js"),
 ]);
 
-let quickModule = null, requestsMixed = false;
-const quickVotes = () => (quickModule ||= __orbitUse("orbit-decisions/src/quick.js"));
+let modalsMod = null, requestsMixed = false;
+const forms = () => (modalsMod ||= __orbitUse("orbit-decisions/src/modals.js"));
 const dialogs = () => __orbitUse("orbit-decisions/src/dialog/shell.js");
-const forms = () => __orbitUse("orbit-decisions/src/modals.js");
 const notes = () => __orbitUse("orbit-decisions/src/blocks.js");
 const views = () => __orbitUse("orbit-decisions/src/vote-view.js");
-const rules = () => __orbitUse("orbit-decisions/src/results.js");
 const ui = () => __orbitUse("orbit-decisions/src/ui.js");
 const blockedAtLine = (...a) => __orbitUse("orbit-core/collab/placement.js").blockedAtLine(...a);
 const reviewsOf = app => __orbitUse("orbit-core/collab/trajectory.js").reviewsByDecision(app);
 
-const SLASH_COMMANDS = [
+const SLASH = [
   { id: "vote", names: ["vote", "\u6295\u7968"], title: "Start a vote", note: "Question and options, right here", icon: "vote" },
   { id: "decision", names: ["decision", "\u51b3\u7b56"], title: "New decision\u2026", note: "Every setting in one dialog", icon: "scale" },
 ];
-const slashMatches = q => SLASH_COMMANDS.filter(c => c.names.some(n => n.startsWith(String(q || "").toLowerCase())));
+const slashMatches = q => SLASH.filter(c => c.names.some(n => n.startsWith(String(q || "").toLowerCase())));
 const LIST_REASONS = { few: "it needs at least two items", nesting: "the list levels are unclear", outside: "other text is selected" };
 
 class DecisionSlashSuggest extends EditorSuggest {
@@ -83,39 +81,38 @@ class DecisionSlashSuggest extends EditorSuggest {
     if (typeof raw !== "string" || raw.length > 4096) return null;
     const before = raw.slice(0, cursor.ch);
     if (!before.includes("/")) return null;
-    const parts = splitLinePrefix(before);
+    const parts = notes().splitLinePrefix(before);
     if (!parts.body.startsWith("/")) return null;
     const query = parts.body.slice(1);
     if (query.length > 12 || /[\s/]/.test(query) || !slashMatches(query).length || blockedAtLine(editor, cursor.line, before)) return null;
     return { start: { line: cursor.line, ch: before.length - parts.body.length }, end: cursor, query };
   }
 
-  getSuggestions(context) { return slashMatches(context?.query); }
+  getSuggestions(ctx) { return slashMatches(ctx?.query); }
 
-  renderSuggestion(command, box) {
-    const { el } = ui();
+  renderSuggestion(cmd, box) {
+    const { el, ico } = ui();
     box.addClass?.("od-flex");
-    const icon = el(box, "span", "od-ico");
-    if (typeof setIcon === "function") setIcon(icon, command.icon);
+    ico(box, cmd.icon);
     const text = el(box, "div", "od-col");
-    el(text, "div", "", t(command.title));
-    el(text, "small", "od-sub", t(command.note));
+    el(text, "div", "", t(cmd.title));
+    el(text, "small", "od-sub", t(cmd.note));
   }
 
-  selectSuggestion(command) {
+  selectSuggestion(cmd) {
     const ctx = this.context;
     if (!ctx) return;
     void this.plugin.guard(() => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-      if (!view || view.editor !== ctx.editor) throw new Error("Return to the original Markdown editor.");
-      const api = requireIdentity(this.app), { lineInsertPrefix, captureSource } = notes();
+      must(view && view.editor === ctx.editor, "Return to the original Markdown editor.");
+      const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource } = notes();
       ctx.editor.replaceRange("", ctx.start, ctx.end);
       ctx.editor.setCursor(ctx.start);
-      const lineText = ctx.editor.getLine(ctx.start.line) || "", replaceEmptyLine = !splitLinePrefix(lineText).body.trim();
-      const range = replaceEmptyLine ? { from: { line: ctx.start.line, ch: 0 }, to: { line: ctx.start.line, ch: lineText.length } } : { from: ctx.start, to: ctx.start };
-      const source = captureSource(this.app, ctx.editor, view, { range, prefix: lineInsertPrefix(lineText, ctx.editor, ctx.start.line), replaceEmptyLine });
+      const lineText = ctx.editor.getLine(ctx.start.line) || "", empty = !splitLinePrefix(lineText).body.trim();
+      const range = empty ? { from: { line: ctx.start.line, ch: 0 }, to: { line: ctx.start.line, ch: lineText.length } } : { from: ctx.start, to: ctx.start };
+      const source = captureSource(this.app, ctx.editor, view, { range, prefix: lineInsertPrefix(lineText, ctx.editor, ctx.start.line), replaceEmptyLine: empty });
       this.close();
-      if (command?.id === "vote") this.plugin.quickVote(source);
+      if (cmd?.id === "vote") this.plugin.quickVote(source);
       else new (forms().CreateDecisionModal)(this.plugin, source, api.getActor()).open();
     });
   }
@@ -124,72 +121,67 @@ class DecisionSlashSuggest extends EditorSuggest {
 class OrbitDecisionsPlugin extends Plugin {
   onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-decisions", build: this.manifest?.version });
-    permissions.configurePermissions?.({ isAdmin: login => isAdmin(this.app, login) });
+    permissions.configurePermissions?.({ isAdmin: login => P.isAdmin(this.app, login) });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
-    this.active = true;
-    this.lifetime = new AbortController();
-    try { this.startup = startupScheduler(this.app); } catch (e) { this.startup = null; this.logger?.warn?.("decisions.scheduler-missing", { error: e?.message || "Error" }); }
+    Object.assign(this, { active: true, lifetime: new AbortController(), renderers: new Set(), modals: new Set(), commands: [] });
+    try { this.startup = startupScheduler(this.app); }
+    catch (e) { this.startup = null; this.logger?.warn?.("decisions.scheduler-missing", { error: e?.message || "Error" }); }
     void followLayout(this);
-    this.renderers = new Set();
-    this.modals = new Set();
-    this.commands = [];
+    const forward = ["mountDecisionDetail", "openDiscussion", "proposeFromTask", "create", "locate", "vote", "request"];
     this.api = {
       version: 1,
-      openDecision: (id, opts) => this.guard(() => this.openDecision(id, opts)),
-      mountDecisionDetail: (containerEl, id, opts) => this.mountDecisionDetail(containerEl, id, opts),
-      openDiscussion: (id, opts) => this.openDiscussion(id, opts),
-      proposeFromTask: id => this.proposeFromTask(id),
-      create: defaults => this.create(defaults),
-      locate: id => this.locate(id),
-      vote: (id, choices) => this.vote(id, choices),
+      openDecision: (id, o) => this.guard(() => this.openDecision(id, o)),
+      ...Object.fromEntries(forward.map(k => [k, (...a) => this[k](...a)])),
       documentBound: id => { try { return this.homes?.bound(id) || null; } catch { return null; } },
       placements: () => { try { return Object.fromEntries([...(this.homes?.byPath || [])].map(([p, ids]) => [p, [...ids]])); } catch { return {}; } },
       query: () => provider(this.app)?.list("decision") || [],
-      request: req => this.request(req),
     };
     const ws = this.app.workspace;
-    this.registerEvent(ws.on("orbit-comments:ready", () => this.commentsChanged(false)));
-    this.registerEvent(ws.on("orbit-comments:unload", () => this.commentsChanged(true)));
+    for (const [ev, fn] of [
+      ["orbit-comments:ready", () => this.commentsChanged(false)],
+      ["orbit-comments:unload", () => this.commentsChanged(true)],
+      ["editor-menu", (m, ed, info) => this.offerListVote(m, ed, info)],
+      ["active-leaf-change", () => modalsMod?.openQuickVote()?.close()],
+    ]) this.registerEvent(ws.on(ev, fn));
     this.watchHomes();
     this.watchViews();
     this.registerEditorSuggest(new DecisionSlashSuggest(this.app, this));
-    this.registerMarkdownCodeBlockProcessor("orbit-decision", (source, container, ctx) => {
+    this.registerMarkdownCodeBlockProcessor("orbit-decision", (src, box, ctx) => {
       try {
-        const { blockId, renderArchivedBlock } = notes(), id = blockId(source);
-        if (archivedPath(ctx.sourcePath, this.app)) { renderArchivedBlock(container, provider(this.app)?.get("decision", id)); return; }
-        ctx.addChild(new (__orbitUse("orbit-decisions/src/card.js").DecisionCardChild)(container, this, id, ctx.sourcePath));
-      } catch (e) { ui().element(container, "p", t("Invalid orbit-decision block: {message}", { message: errorMessage(e) }), "orbit-decisions-missing"); }
+        const { blockId, renderArchivedBlock } = notes(), id = blockId(src);
+        if (archivedPath(ctx.sourcePath, this.app)) { renderArchivedBlock(box, provider(this.app)?.get("decision", id)); return; }
+        ctx.addChild(new (__orbitUse("orbit-decisions/src/card.js").DecisionCardChild)(box, this, id, ctx.sourcePath));
+      } catch (e) { ui().el(box, "p", "orbit-decisions-missing", t("Invalid orbit-decision block: {message}", { message: errorMessage(e) })); }
     });
-    this.addNamedCommand("insert-decision", "Insert a new decision", {
-      editorCallback: (editor, ctx) => this.guard(() => new (forms().CreateDecisionModal)(this, notes().commandSource(this.app, editor, ctx), requireIdentity(this.app).getActor()).open()),
-    });
-    this.addNamedCommand("start-vote", "Start a vote at the cursor", {
-      editorCallback: (editor, ctx) => this.guard(() => {
-        requireIdentity(this.app);
-        const offer = this.listOffer(editor, ctx);
-        if (offer?.parsed.ok) this.listToVote(editor, ctx, offer); else this.quickVote(notes().commandSource(this.app, editor, ctx));
-      }),
-    });
-    this.addNamedCommand("open-decision", "Browse decisions or open the selected reference", {
-      callback: () => this.guard(() => {
-        const sel = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor.getSelection().trim() || "";
-        if (sel) { try { this.openDecision(notes().referenceId(sel)); return; } catch {} }
-        new (forms().OpenDecisionModal)(this, sel).open();
-      }),
-    });
-    this.registerEvent(ws.on("editor-menu", (menu, editor, info) => this.offerListVote(menu, editor, info)));
-    this.registerEvent(ws.on("active-leaf-change", () => quickModule?.openQuickVote()?.close()));
+    const cmds = [
+      ["insert-decision", "Insert a new decision", {
+        editorCallback: (ed, ctx) => this.guard(() => new (forms().CreateDecisionModal)(this, notes().commandSource(this.app, ed, ctx), requireIdentity(this.app).getActor()).open()),
+      }],
+      ["start-vote", "Start a vote at the cursor", {
+        editorCallback: (ed, ctx) => this.guard(() => {
+          requireIdentity(this.app);
+          const offer = this.listOffer(ed, ctx);
+          if (offer?.parsed.ok) this.listToVote(ed, ctx, offer); else this.quickVote(notes().commandSource(this.app, ed, ctx));
+        }),
+      }],
+      ["open-decision", "Browse decisions or open the selected reference", {
+        callback: () => this.guard(() => {
+          const sel = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor.getSelection().trim() || "";
+          if (sel) { try { this.openDecision(notes().referenceId(sel)); return; } catch {} }
+          new (forms().OpenDecisionModal)(this, sel).open();
+        }),
+      }],
+    ];
+    for (const [id, key, spec] of cmds) this.commands.push({ cmd: this.addCommand({ id, name: t(key), ...spec }) || { id }, key });
     this.startup?.mark?.("decisions:onload-end");
   }
 
-  addNamedCommand(id, key, spec) { this.commands.push({ cmd: this.addCommand({ id, name: t(key), ...spec }) || { id }, key }); }
-
   relabelCommands() {
-    const prefix = `${this.manifest?.id || "orbit-decisions"}:`, reg = this.app.commands?.commands;
+    const pre = `${this.manifest?.id || "orbit-decisions"}:`, reg = this.app.commands?.commands;
     for (const { cmd, key } of this.commands || []) {
       const name = t(key);
       cmd.name = name;
-      if (reg?.[`${prefix}${cmd.id}`]) reg[`${prefix}${cmd.id}`].name = name;
+      if (reg?.[`${pre}${cmd.id}`]) reg[`${pre}${cmd.id}`].name = name;
     }
   }
 
@@ -221,8 +213,8 @@ class OrbitDecisionsPlugin extends Plugin {
   watchViews() {
     const ws = this.app.workspace;
     try {
-      this.register(changeBus(this.app).subscribe(["store.records", "identity.actor"], (detail, kind) => {
-        if (kind === "store.records") this.recordsChanged(Array.isArray(detail?.keys) ? detail.keys : null); else this.cardsChanged();
+      this.register(changeBus(this.app).subscribe(["store.records", "identity.actor"], (d, k) => {
+        if (k === "store.records") this.recordsChanged(Array.isArray(d?.keys) ? d.keys : null); else this.cardsChanged();
       }));
     } catch (e) { this.logger?.warn?.("decisions.change-bus-missing", { error: e?.message || "Error" }); }
     this.registerEvent(ws.on("orbit-collab:changed", d => { if (!d || typeof d !== "object" || !Object.hasOwn(d, "keys")) this.recordsChanged(null); }));
@@ -233,7 +225,7 @@ class OrbitDecisionsPlugin extends Plugin {
   recordsChanged(keys) { for (const r of [...(this.renderers || [])]) r.recordsChanged?.(keys); }
   cardsChanged() { for (const r of [...(this.renderers || [])]) if (typeof r.recordsChanged === "function") r.refreshSoon?.(); }
   refreshViews() { for (const r of [...(this.renderers || [])]) (r.refreshSoon || r.refresh)?.call(r); }
-  enqueue(action) { const run = (this.writes || Promise.resolve()).then(action); this.writes = run.catch(() => {}); return run; }
+  enqueue(fn) { const run = (this.writes || Promise.resolve()).then(fn); this.writes = run.catch(() => {}); return run; }
 
   track(modal) {
     if (!modal || typeof modal.onClose !== "function") return modal;
@@ -253,10 +245,8 @@ class OrbitDecisionsPlugin extends Plugin {
     const settle = err => {
       this.warming.delete(id);
       const warm = !err && !views().coldDecision(api, id);
-      if (warm) {
-        this.warmErrors?.delete(id);
-        this.warmFailedAt?.delete(id);
-      } else {
+      if (warm) { this.warmErrors?.delete(id); this.warmFailedAt?.delete(id); }
+      else {
         (this.warmErrors ||= new Map()).set(id, err ? errorMessage(err) : t("The history files may not have synced yet."));
         (this.warmFailedAt ||= new Map()).set(id, Date.now());
         this.logger?.warn?.("decisions.warm-failed", { retry, error: err?.message || "still-cold" });
@@ -265,7 +255,9 @@ class OrbitDecisionsPlugin extends Plugin {
       return warm;
     };
     let started;
-    try { started = Promise.resolve(typeof api.warming === "function" && (!retry || typeof api.thaw !== "function") ? (api.get("decision", id), api.warming([key])) : api.thaw({ keys: [key] })); } catch (e) { started = Promise.reject(e); }
+    try {
+      started = Promise.resolve(typeof api.warming === "function" && (!retry || typeof api.thaw !== "function") ? (api.get("decision", id), api.warming([key])) : api.thaw({ keys: [key] }));
+    } catch (e) { started = Promise.reject(e); }
     const run = started.then(() => settle(null), e => settle(e || new Error("Unknown error")));
     this.warming.set(id, run);
     return run;
@@ -274,22 +266,23 @@ class OrbitDecisionsPlugin extends Plugin {
   async vote(id, choices) {
     try {
       const actor = provider(this.app)?.getActor?.() || "", api = requireIdentity(this.app, actor);
-      if (!this.active) throw new Error("The decision view closed before saving. No new ballot was submitted.");
+      must(this.active, P.CLOSED_BALLOT);
       if (typeof id === "string" && id) await this.thawDecision(api, id);
-      const { hasConflicts, pageDeleted, voteState, isReviewDecision } = views(), d = typeof id === "string" && id ? api.get("decision", id) : null;
-      if (!d || hasConflicts(d)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
-      if (d.archived || pageDeleted(this.app, d)) throw new Error("This decision is archived. Unarchive it to vote again.");
-      if (isReviewDecision(this.app, d)) throw new Error("Answer a review on its page: approve it or request changes.");
+      const { hasConflicts, pageDeleted, voteState, isReviewDecision } = views();
+      const d = typeof id === "string" && id ? api.get("decision", id) : null;
+      must(d && !hasConflicts(d), P.MISSING_CONFLICT);
+      must(!d.archived && !pageDeleted(this.app, d), "This decision is archived. Unarchive it to vote again.");
+      must(!isReviewDecision(this.app, d), "Answer a review on its page: approve it or request changes.");
       const v = d.values, vote = voteState(api, d);
-      if (vote?.phase !== "voting") throw new Error(vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
-      if (vote.counting) throw new Error("The deadline has passed and the votes are being counted.");
-      if (v.eligible?.length && !v.eligible.includes(actor)) throw new Error("This identity is not eligible for this decision.");
+      must(vote?.phase === "voting", vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
+      must(!vote.counting, "The deadline has passed and the votes are being counted.");
+      must(!v.eligible?.length || v.eligible.includes(actor), "This identity is not eligible for this decision.");
       const list = [...new Set(Array.isArray(choices) ? choices : [choices])], allowed = new Set((v.options || []).map(o => o.id));
-      if (list.includes("other")) throw new Error("Type your Other response before saving.");
-      if (!list.length || !list.every(c => typeof c === "string" && allowed.has(c))) throw new Error("Unknown ballot option.");
-      if (v.mode !== "multiple" && list.length !== 1) throw new Error("Choose the required number of options.");
+      must(!list.includes("other"), "Type your Other response before saving.");
+      must(list.length && list.every(c => typeof c === "string" && allowed.has(c)), "Unknown ballot option.");
+      must(v.mode === "multiple" || list.length === 1, "Choose the required number of options.");
       const own = api.get("ballot", `${id}--${actor}`);
-      if (hasConflicts(own)) throw new Error("Your ballot has conflicts. Review More before saving.");
+      must(!hasConflicts(own), "Your ballot has conflicts. Review More before saving.");
       await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, { expectedHeads: own ? own.heads : [] });
       this.refreshViews();
       return { decisionId: id, choices: list };
@@ -302,19 +295,22 @@ class OrbitDecisionsPlugin extends Plugin {
     const api = requireIdentity(this.app, actor);
     await this.thawDecision(api, id);
     const d = api.get("decision", id), me = api.getActor();
-    if (!d) throw coded("not-found", "Decision unavailable.");
-    if (ownerOnly ? d.values.owner !== me : !manages(api, d, me)) throw coded("not-owner", ownerErr);
-    if (!views().sameHeads(expectedHeads, d.heads)) throw coded("stale", "The decision changed during this action. Review the refreshed record and try again.");
+    need(d, "not-found", "Decision unavailable.");
+    need(ownerOnly ? d.values.owner === me : manages(api, d, me), "not-owner", ownerErr);
+    need(views().sameHeads(expectedHeads, d.heads), "stale", "The decision changed during this action. Review the refreshed record and try again.");
     return { api, d, me };
   }
 
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, teamOf } = views(), { endPlan, tieBreakerOf } = rules(), now = Date.now();
-      const plan = endPlan(effective(this.app, d), voteState(api, d, now), { actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id), stopTie: teamOf(api).decisionFormat >= 2, admin: d.values.owner !== me, now });
-      if (!plan.ok) throw endRefusal(plan, api);
-      if (choice && !plan.choice) throw coded("stale", "The votes changed while you chose. Review them and end the vote again.");
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf } = views(), now = Date.now();
+      const plan = endPlan(effective(this.app, d), voteState(api, d, now), {
+        actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
+        stopTie: teamOf(api).decisionFormat >= 2, admin: d.values.owner !== me, now,
+      });
+      if (!plan.ok) throw P.endRefusal(plan, api);
+      need(!choice || plan.choice, "stale", "The votes changed while you chose. Review them and end the vote again.");
       return api.mutate("decision", id, plan.patch, { expectedHeads: d.heads });
     });
   }
@@ -322,20 +318,23 @@ class OrbitDecisionsPlugin extends Plugin {
   repairVote(id, { expectedHeads, actor, patch } = {}) {
     return this.enqueue(async () => {
       const { api, d } = await this.loadOwned(id, expectedHeads, actor, { ownerOnly: true, ownerErr: "Only the decision owner can resolve its conflict." });
-      const { repairable, REPAIRABLE } = rules();
-      if (!repairable(d)) throw coded("conflict", "Only a conflict in the status, result or deadline can be resolved here.");
+      const { repairable, REPAIRABLE, optionIds } = views();
+      need(repairable(d), "conflict", "Only a conflict in the status, result or deadline can be resolved here.");
       const fields = Object.keys(patch || {});
-      if (fields.some(f => !REPAIRABLE.includes(f)) || Object.keys(d.conflicts).some(f => !fields.includes(f))) throw coded("invalid", "Choose a value for every conflicting field: {fields}.", { fields: Object.keys(d.conflicts).join(", ") });
-      const kept = { ...d.values, ...patch }, ids = [...(kept.options || []).map(o => o.id), ...(kept.allowOther ? ["other"] : [])];
-      if (kept.status === "closed" && kept.mode !== "multiple" && !ids.includes(kept.outcome)) throw coded("invalid", "Choose a result for a closed vote.");
-      if (kept.status !== "closed" && kept.outcome) throw coded("invalid", "An open vote has no result: choose Closed, or no result.");
+      need(
+        !fields.some(f => !REPAIRABLE.includes(f)) && !Object.keys(d.conflicts).some(f => !fields.includes(f)),
+        "invalid", "Choose a value for every conflicting field: {fields}.", { fields: Object.keys(d.conflicts).join(", ") },
+      );
+      const kept = { ...d.values, ...patch }, ids = optionIds(kept);
+      need(kept.status !== "closed" || kept.mode === "multiple" || ids.includes(kept.outcome), "invalid", "Choose a result for a closed vote.");
+      need(kept.status === "closed" || !kept.outcome, "invalid", "An open vote has no result: choose Closed, or no result.");
       return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true });
     });
   }
 
   quickVote(source, { title = "", options = [] } = {}) {
     const actor = requireIdentity(this.app).getActor(), { cursorRect, restoreEditor } = notes();
-    return new (quickVotes().QuickVote)(this.app, {
+    return new (forms().QuickVote)(this.app, {
       title, options, replace: source.replace, anchor: () => cursorRect(source.editor, source.from), owner: this,
       onSubmit: v => this.createInPlace(source, actor, v),
       onMore: v => new (forms().CreateDecisionModal)(this, source, actor, { title: v.title, options: v.labels, closesAt: v.closesAt, expand: true }).open(),
@@ -344,27 +343,30 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   async createInPlace(source, actor, values) {
-    if (values.closesAt && Date.parse(values.closesAt) <= Date.now()) throw new Error("Choose a deadline in the future.");
+    must(!values.closesAt || Date.parse(values.closesAt) > Date.now(), "Choose a deadline in the future.");
     source.assertCurrent();
     const api = requireIdentity(this.app, actor);
-    if (!this.active) throw new Error("Orbit Decisions is disabled. Enable it and try again.");
+    must(this.active, P.DISABLED_MSG);
     source.assertCurrent();
-    const id = newId();
-    await this.enqueue(() => api.mutate("decision", id, { title: values.title, options: values.labels.map((label, i) => ({ id: `option-${i + 1}`, label })), mode: "single", allowOther: true, eligible: [], quorum: 1, closesAt: values.closesAt || "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team" }));
-    let placement = null;
-    try { placement = notes().insertBlock(source, id); } catch (e) { new (forms().CreatedModal)(this, id, e).open(); }
-    if (placement) this.offerStartUndo(id, placement);
+    const id = newId(), rec = views().newDecisionValues({ title: values.title, options: values.labels.map((label, i) => ({ id: `option-${i + 1}`, label })), closesAt: values.closesAt || "" });
+    await this.enqueue(() => api.mutate("decision", id, rec));
+    let placed = null;
+    try { placed = notes().insertBlock(source, id); } catch (e) { new (forms().CreatedModal)(this, id, e).open(); }
+    if (placed) this.offerStartUndo(id, placed);
   }
 
   offerStartUndo(id, placement) {
-    return ui().undoToast(globalThis.activeDocument || globalThis.document, { text: t("Vote started"), undoName: t("Undo: delete this vote and take it out of the note"), owner: this, onUndo: () => this.guard(() => this.undoStart(id, placement)) });
+    return ui().undoToast(null, {
+      text: t("Vote started"), undoName: t("Undo: delete this vote and take it out of the note"), owner: this,
+      onUndo: () => this.guard(() => this.undoStart(id, placement)),
+    });
   }
 
-  notify(text, tone = "neutral") { return __orbitUse("orbit-core/ui/overlay.js").toast(globalThis.activeDocument || globalThis.document, { text, tone, owner: this }); }
+  notify(text, tone = "neutral") { return ui().showToast({ text, tone, owner: this }); }
 
   async undoStart(id, placement) {
     const d = requireIdentity(this.app).get("decision", id);
-    if (!d) throw new Error("This vote is no longer available.");
+    must(d, "This vote is no longer available.");
     await this.enqueue(() => this.deleteDecision(id, d.heads, { notice: false }));
     try { await notes().removePlacement(this.app, placement); this.notify(t("Vote removed.")); }
     catch (e) { this.notify(t("The vote was deleted, but its block could not be taken out of the note: {message}", { message: errorMessage(e) }), "warning"); }
@@ -386,7 +388,7 @@ class OrbitDecisionsPlugin extends Plugin {
     if (!this.active || !file || file.extension !== "md" || !safePath(file.path) || archivedPath(file.path, this.app) || !editor?.somethingSelected?.()) return null;
     const from = editor.getCursor("from"), to = editor.getCursor("to"), last = to.ch === 0 && to.line > from.line ? to.line - 1 : to.line, lines = [];
     for (let l = from.line; l <= last; l++) lines.push(editor.getLine(l));
-    const { listItem, parseListSelection } = __orbitUse("orbit-decisions/src/lists.js");
+    const { listItem, parseListSelection } = notes();
     if (!lines.some(listItem) || blockedAtLine(editor, from.line)) return null;
     const parsed = parseListSelection(lines, from.line > 0 ? editor.getLine(from.line - 1) : "");
     return parsed.code === "no-list" ? null : { parsed, start: from.line };
@@ -413,11 +415,12 @@ class OrbitDecisionsPlugin extends Plugin {
   async locate(id) {
     const review = reviewsOf(this.app).get(id);
     if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
-    const reference = `${place("decisions")}/${id}.md`, key = String(id || "").toLowerCase(), blockIn = text => decisionBlocks(text).find(b => b.id === key);
+    const { decisionBlocks } = __orbitUse("orbit-core/collab/decisions-tally.js");
+    const ref = `${place("decisions")}/${id}.md`, key = String(id || "").toLowerCase(), blockIn = s => decisionBlocks(s).find(b => b.id === key);
     const usable = f => f instanceof TFile && f.extension === "md" && safePath(f.path) && !archivedPath(f.path, this.app);
     const indexed = async () => {
       for (const p of this.homes?.ids().get(key) || []) {
-        if (p === reference) continue;
+        if (p === ref) continue;
         const f = this.app.vault.getAbstractFileByPath(p);
         if (usable(f)) { try { const b = blockIn(await this.app.vault.cachedRead(f)); if (b) return { path: f.path, line: b.line }; } catch {} }
       }
@@ -426,29 +429,30 @@ class OrbitDecisionsPlugin extends Plugin {
     const known = await indexed();
     if (known) return known;
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const f = leaf.view?.file, b = f?.path !== reference && usable(f) ? blockIn(leaf.view.editor?.getValue?.() ?? "") : null;
+      const f = leaf.view?.file, b = f?.path !== ref && usable(f) ? blockIn(leaf.view.editor?.getValue?.() ?? "") : null;
       if (b) return { path: f.path, line: b.line };
     }
     if (this.homes && !this.homes.scanned && await this.homes.scan()) { const found = await indexed(); if (found) return found; }
-    return this.app.vault.getAbstractFileByPath(reference) instanceof TFile ? { path: reference, line: 0 } : null;
+    return this.app.vault.getAbstractFileByPath(ref) instanceof TFile ? { path: ref, line: 0 } : null;
   }
 
-  async openPage(path) {
+  async openFile(path, state) {
     const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile) || file.extension !== "md") throw new Error("This page is not available for review.");
-    await this.app.workspace.getLeaf(false).openFile(file);
+    if (!(file instanceof TFile && file.extension === "md")) return false;
+    await this.app.workspace.getLeaf(false).openFile(file, state);
+    return true;
   }
+
+  async openPage(path) { must(await this.openFile(path), "This page is not available for review."); }
 
   async openDocument(id) {
-    const found = await this.locate(id), file = found && this.app.vault.getAbstractFileByPath(found.path);
-    if (!(file instanceof TFile)) return false;
-    await this.app.workspace.getLeaf(false).openFile(file, found.line > 0 ? { eState: { line: found.line } } : {});
-    return true;
+    const f = await this.locate(id);
+    return !!f && this.openFile(f.path, f.line > 0 ? { eState: { line: f.line } } : {});
   }
 
   async deleteDecision(id, expectedHeads, { notice = true } = {}) {
     const api = requireIdentity(this.app);
-    if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
+    must(typeof api.purge === "function", "Update Orbit Identity to delete decisions.");
     const keys = await api.purge("decision", id, { expectedHeads });
     const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
@@ -464,48 +468,56 @@ class OrbitDecisionsPlugin extends Plugin {
     let receipt = "";
     try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch {}
     if (!receipt || typeof api.restore !== "function") { this.notify(t("Decision deleted.")); return; }
-    ui().undoToast(globalThis.activeDocument || globalThis.document, { text: t("Decision deleted."), owner: this, onUndo: () => this.guard(async () => { await api.restore(receipt); this.notify(t("Decision restored.")); }) });
+    ui().undoToast(null, {
+      text: t("Decision deleted."), owner: this,
+      onUndo: () => this.guard(async () => { await api.restore(receipt); this.notify(t("Decision restored.")); }),
+    });
   }
 
   async proposeFromTask(id) {
     const api = requireIdentity(this.app), { hasConflicts, priorityOf } = views();
     let task = api.get("task", id), note = "";
-    if (!task || hasConflicts(task)) throw new Error("Refresh the source task or request before proposing a decision.");
+    must(task && !hasConflicts(task), "Refresh the source task or request before proposing a decision.");
     if ((task.nativeKind === "mention" || task.nativeKind === "request") && task.source && !task.source.managed && !task.source.stable && typeof api.workspace?.pinTask === "function") {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
       catch (e) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(e) }); }
     }
-    new (forms().CreateDecisionModal)(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values), note }).open();
+    new (forms().CreateDecisionModal)(this, null, api.getActor(), {
+      title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []),
+      draft: true, priority: priorityOf(task.values), note,
+    }).open();
   }
 
-  commentsChanged(unloading) { if (unloading) retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
+  commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
 
   openDiscussion(id, { anchor = null } = {}) {
-    if (!this.active || !provider(this.app)?.get("decision", id)) throw new Error("Decision unavailable.");
-    const comments = commentsApi(this.app);
-    if (typeof comments?.openDiscussion !== "function") throw new Error(t(COMMENTS_MISSING));
-    const renderer = [...this.renderers].find(c => c.id === id && c.alive && c.root?.isConnected !== false && (typeof c.root?.isShown !== "function" || c.root.isShown()));
+    must(this.active && provider(this.app)?.get("decision", id), "Decision unavailable.");
+    const comments = P.commentsApi(this.app);
+    must(typeof comments?.openDiscussion === "function", t(P.COMMENTS_MISSING));
+    const r = [...this.renderers].find(c => c.id === id && c.alive && c.root?.isConnected !== false && (typeof c.root?.isShown !== "function" || c.root.isShown()));
     if (anchor) {
       this.commentDrafts ||= new Map();
-      try { return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: renderer?.sourcePath || "" }); } catch {}
+      try { return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: r?.sourcePath || "" }); } catch {}
     }
-    if (renderer?.discussionCleanup?.open) { renderer.discussionCleanup.open({ scroll: true }); return true; }
+    if (r?.discussionCleanup?.open) { r.discussionCleanup.open({ scroll: true }); return true; }
     return this.openDecision(id, { discussion: true });
   }
 
-  mountDecisionDetail(containerEl, id, options = {}) {
-    if (!this.active) throw new Error("Orbit Decisions is disabled. Enable it and try again.");
-    return dialogs().mountDecisionDetail(containerEl, this, notes().blockId(JSON.stringify({ id })), options);
+  mountDecisionDetail(box, id, options = {}) {
+    must(this.active, P.DISABLED_MSG);
+    return dialogs().mountDecisionDetail(box, this, notes().blockId(JSON.stringify({ id })), options);
   }
 
-  openDecision(id, options = {}) {
-    if (!this.active) throw new Error("Orbit Decisions is disabled. Enable it and try again.");
-    new (dialogs().DecisionModal)(this, notes().blockId(JSON.stringify({ id })), { discussion: options?.discussion === true, ballot: options?.ballot === true, commentId: options?.commentId || "" }).open();
+  openDecision(id, o = {}) {
+    must(this.active, P.DISABLED_MSG);
+    new (dialogs().DecisionModal)(this, notes().blockId(JSON.stringify({ id })), {
+      discussion: o?.discussion === true, ballot: o?.ballot === true, commentId: o?.commentId || "",
+    }).open();
     return true;
   }
 
   async copy(text) {
-    if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable. Select and copy the reference manually.");
+    must(globalThis.navigator?.clipboard?.writeText, "Clipboard access is unavailable. Select and copy the reference manually.");
     await globalThis.navigator.clipboard.writeText(text);
     return true;
   }
@@ -514,7 +526,7 @@ class OrbitDecisionsPlugin extends Plugin {
     if (feedback) ui().report(feedback, "");
     try { return await action(); } catch (e) {
       this.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
-      if (feedback && feedback.isConnected !== false) ui().report(feedback, errorMessage(e), "error"); else notifyError(e);
+      if (feedback && feedback.isConnected !== false) ui().report(feedback, errorMessage(e), "error"); else P.notifyError(e);
       return false;
     }
   }
@@ -522,8 +534,8 @@ class OrbitDecisionsPlugin extends Plugin {
   request(req) {
     const { DecisionRequests } = __orbitUse("orbit-decisions/src/agent.js");
     if (!requestsMixed) {
-      for (const [name, desc] of Object.entries(Object.getOwnPropertyDescriptors(DecisionRequests.prototype))) {
-        if (name !== "constructor" && !Object.hasOwn(OrbitDecisionsPlugin.prototype, name)) Object.defineProperty(OrbitDecisionsPlugin.prototype, name, desc);
+      for (const [n, d] of Object.entries(Object.getOwnPropertyDescriptors(DecisionRequests.prototype))) {
+        if (n !== "constructor" && !Object.hasOwn(OrbitDecisionsPlugin.prototype, n)) Object.defineProperty(OrbitDecisionsPlugin.prototype, n, d);
       }
       requestsMixed = true;
     }
@@ -536,7 +548,7 @@ class OrbitDecisionsPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.api = undefined;
     this.homes?.dispose();
-    quickModule?.openQuickVote()?.close();
+    modalsMod?.openQuickVote()?.close();
     for (const m of [...this.modals]) m.close();
     for (const r of [...this.renderers]) r.unload();
     try { __orbitUse("orbit-core/ui/overlay.js").closeOverlays?.(this); }
@@ -3417,203 +3429,204 @@ const { newId } = __orbitUse("orbit-core/runtime/ids.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { reviewsByDecision, journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { placeBlock } = __orbitUse("orbit-core/collab/placement.js");
-const {
-  voteResult, tieBreakerOf, tiebreakReady, reviewShape, GRACE_MS, DEFINITION, RELATIONS, MAX_LINKS, OPTION_ID,
-  assignOptionIds, definitionChanges, editEffects, normalizeLogins, parseClosesAt, validateDecisionInput, applyLinkChanges, linkPatch, linksTo,
-} = __orbitUse("orbit-decisions/src/results.js");
-const { checkVote } = __orbitUse("orbit-decisions/src/lists.js");
-const { errorMessage, coded, agentError } = __orbitUse("orbit-decisions/src/errors.js");
-const {
-  PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, deadlineIso,
-  voteState, heldBallotsFor, coldDecision, olderDecisions, pageDeleted, deletedPage, sameHeads,
-} = __orbitUse("orbit-decisions/src/vote-view.js");
-const { provider, manages, validateNotePath, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = __orbitUse("orbit-decisions/src/providers.js");
-const { checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
+const V = __orbitUse("orbit-decisions/src/vote-view.js");
+const P = __orbitUse("orbit-decisions/src/providers.js");
 const { decisionBlock, editRefusal } = __orbitUse("orbit-decisions/src/blocks.js");
 
+const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
+const { provider, manages, followPage, followedLinks, coded, need } = P;
+
 const EVERYONE_MENTION = "@\u6240\u6709\u4eba";
-const RESERVED_MENTIONS = new Set(["all", "everyone"]);
+const RESERVED = new Set(["all", "everyone"]);
 const CREATE_KEYS = ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "priority", "context", "taskId"];
 const PROPOSE_KEYS = [...CREATE_KEYS, "links"];
 const EDIT_KEYS = ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "context", "priority"];
-const DEFAULT_PROPOSE_OPTIONS = [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }];
-const latestAt = rec => (rec?.history || []).reduce((m, e) => (e.at > m ? e.at : m), "");
+const DEFAULT_OPTS = [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }];
+const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+const latestAt = r => (r?.history || []).reduce((m, e) => (e.at > m ? e.at : m), "");
+
+function checkKeys(obj, allowed, msg) {
+  const unknown = Object.keys(obj).filter(k => !allowed.includes(k));
+  need(!unknown.length, "invalid", msg, { keys: unknown.join(", "), allowed: allowed.join(", ") });
+}
 
 function parseRawOptions(raw, { collapse = false } = {}) {
-  if (!Array.isArray(raw)) throw coded("invalid", "values.options must list the options, as labels or {id, label}.");
+  need(Array.isArray(raw), "invalid", "values.options must list the options, as labels or {id, label}.");
   const clean = s => (collapse ? s.replace(/\s+/g, " ").trim() : s.trim());
-  const rows = raw.map(item => (typeof item === "string" ? { label: clean(item) }
-    : item && typeof item === "object" && !Array.isArray(item) && typeof item.label === "string" && Object.keys(item).every(k => k === "id" || k === "label")
-      ? { id: item.id, label: clean(item.label) } : null));
-  if (rows.some(r => r === null)) throw coded("invalid", "Each option is a label or {id, label}.");
+  const rows = raw.map(x => (
+    typeof x === "string" ? { label: clean(x) }
+      : isObj(x) && typeof x.label === "string" && Object.keys(x).every(k => k === "id" || k === "label")
+        ? { id: x.id, label: clean(x.label) } : null
+  ));
+  need(!rows.some(r => r === null), "invalid", "Each option is a label or {id, label}.");
   for (const r of rows) {
-    if (r.id !== undefined && (typeof r.id !== "string" || !OPTION_ID.test(r.id) || r.id === "other")) {
-      throw coded("invalid", "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) });
-    }
+    need(
+      r.id === undefined || (typeof r.id === "string" && V.OPTION_ID.test(r.id) && r.id !== "other"),
+      "invalid", "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(r.id) },
+    );
   }
   return rows;
 }
 
-function checkExtraFields(input, target) {
-  if (Object.hasOwn(input, "context")) {
-    if (typeof input.context !== "string" || input.context.length > 10000) throw coded("invalid", "context must be Markdown text of at most 10000 characters.");
+function checkExtra(input, target) {
+  if (has(input, "context")) {
+    need(typeof input.context === "string" && input.context.length <= 10000, "invalid", "context must be Markdown text of at most 10000 characters.");
     target.rationale = input.context.trim();
   }
-  if (Object.hasOwn(input, "priority")) {
-    if (!PRIORITIES.includes(input.priority)) throw coded("invalid", "priority must be one of {priorities}.", { priorities: PRIORITIES.join(", ") });
+  if (has(input, "priority")) {
+    need(V.PRIORITIES.includes(input.priority), "invalid", "priority must be one of {priorities}.", { priorities: V.PRIORITIES.join(", ") });
     target.priority = input.priority;
   }
 }
 
 function createValues(input, { draft = false } = {}) {
-  const allowed = draft ? PROPOSE_KEYS : CREATE_KEYS;
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw coded("invalid", "values must be an object with title and options.");
-  const unknown = Object.keys(input).filter(k => !allowed.includes(k));
-  if (unknown.length) throw coded("invalid", "Unknown values: {keys}. Use {allowed}.", { keys: unknown.join(", "), allowed: allowed.join(", ") });
-  const rows = parseRawOptions(draft && input.options === undefined ? DEFAULT_PROPOSE_OPTIONS : input.options);
-  const valid = validateDecisionInput({
-    title: typeof input.title === "string" ? input.title.trim() : "", labels: rows.map(r => r.label), mode: input.mode ?? "single",
-    allowOther: input.allowOther ?? true, eligible: input.eligible ?? [], quorum: input.quorum ?? 1, closesAt: parseClosesAt(input.closesAt, { deadlineIso }), cleanLogins: true, strictQuorum: true,
+  need(isObj(input), "invalid", "values must be an object with title and options.");
+  checkKeys(input, draft ? PROPOSE_KEYS : CREATE_KEYS, "Unknown values: {keys}. Use {allowed}.");
+  const rows = parseRawOptions(draft && input.options === undefined ? DEFAULT_OPTS : input.options);
+  const valid = V.validateDecisionInput({
+    title: typeof input.title === "string" ? input.title.trim() : "", labels: rows.map(r => r.label),
+    mode: input.mode ?? "single", allowOther: input.allowOther ?? true, eligible: input.eligible ?? [],
+    quorum: input.quorum ?? 1, closesAt: V.parseClosesAt(input.closesAt), cleanLogins: true, strictQuorum: true,
   });
-  const given = new Set(rows.map(r => r.id).filter(Boolean));
-  let next = 1;
-  const options = rows.map(r => { if (r.id !== undefined) return { id: r.id, label: r.label }; while (given.has(`option-${next}`)) next++; return { id: `option-${next++}`, label: r.label }; });
-  if (new Set(options.map(o => o.id)).size !== options.length) throw coded("invalid", "Option IDs must differ.");
+  const options = V.assignOptionIds(null, rows);
+  need(new Set(options.map(o => o.id)).size === options.length, "invalid", "Option IDs must differ.");
   const extra = { priority: "none", rationale: "" };
-  checkExtraFields({ priority: input.priority ?? "none", context: input.context ?? "" }, extra);
+  checkExtra({ priority: input.priority ?? "none", context: input.context ?? "" }, extra);
   const taskId = input.taskId ?? "";
-  if (typeof taskId !== "string") throw coded("invalid", "taskId must be a task ID or \"\".");
-  return { ...valid, options, ...extra, permission: "team", outcome: "", taskId };
+  need(typeof taskId === "string", "invalid", "taskId must be a task ID or \"\".");
+  return V.newDecisionValues({ ...valid, options, ...extra, taskId });
 }
 
-function editPatch(decision, input, now = Date.now()) {
-  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).length) throw coded("invalid", "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
-  const unknown = Object.keys(input).filter(k => !EDIT_KEYS.includes(k));
-  if (unknown.length) throw coded("invalid", "Unknown patch fields: {keys}. Use {allowed}.", { keys: unknown.join(", "), allowed: EDIT_KEYS.join(", ") });
-  const values = decision.values, draft = {}, given = k => Object.hasOwn(input, k);
-  if (given("title")) { if (typeof input.title !== "string") throw coded("invalid", "title must be text."); draft.title = input.title.trim(); }
+function editPatch(d, input, now = Date.now()) {
+  need(isObj(input) && Object.keys(input).length > 0, "invalid", "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
+  checkKeys(input, EDIT_KEYS, "Unknown patch fields: {keys}. Use {allowed}.");
+  const v = d.values, given = k => has(input, k);
+  need(!given("title") || typeof input.title === "string", "invalid", "title must be text.");
+  let rows = null;
   if (given("options")) {
-    const rows = parseRawOptions(input.options, { collapse: true });
-    if (rows.some(r => !r.label)) throw coded("invalid", "Each option needs a label.");
-    for (const r of rows) if (r.id === undefined) r.id = (values.options || []).find(o => o.label.trim() === r.label)?.id;
-    const problem = checkVote(draft.title ?? values.title, rows.map(r => r.label));
-    if (problem) throw coded("invalid", problem);
+    rows = parseRawOptions(input.options, { collapse: true });
+    need(!rows.some(r => !r.label), "invalid", "Each option needs a label.");
+    for (const r of rows) if (r.id === undefined) r.id = (v.options || []).find(o => o.label.trim() === r.label)?.id;
     const ids = rows.map(r => r.id).filter(Boolean);
-    if (new Set(ids).size !== ids.length) throw coded("invalid", "Option IDs must differ.");
-    try { draft.options = assignOptionIds(decision, rows); } catch (e) { throw coded("invalid", e.message); }
-  } else if (given("title")) {
-    const problem = checkVote(draft.title, (values.options || []).map(o => o.label));
-    if (problem) throw coded("invalid", problem);
+    need(new Set(ids).size === ids.length, "invalid", "Option IDs must differ.");
   }
-  if (given("mode")) { if (input.mode !== "single" && input.mode !== "multiple") throw coded("invalid", "mode must be single or multiple."); draft.mode = input.mode; }
-  if (given("allowOther")) { if (typeof input.allowOther !== "boolean") throw coded("invalid", "allowOther must be true or false."); draft.allowOther = input.allowOther; }
-  if (given("eligible")) draft.eligible = normalizeLogins(input.eligible, { clean: true, message: "eligible must list GitHub logins; [] lets every member vote." });
-  if (given("quorum")) { if (!Number.isSafeInteger(input.quorum) || input.quorum < 0 || input.quorum > 10000) throw coded("invalid", "quorum must be a whole number from 0 to 10000."); draft.quorum = input.quorum; }
-  if (given("closesAt")) {
-    const iso = parseClosesAt(input.closesAt, { deadlineIso });
-    if (iso && iso !== values.closesAt && Date.parse(iso) <= now) throw coded("invalid", "closesAt must be in the future.");
-    draft.closesAt = iso;
-  }
-  const patch = definitionChanges(values, draft), extra = {};
-  checkExtraFields(input, extra);
-  if (Object.hasOwn(extra, "rationale") && extra.rationale !== (values.rationale || "")) patch.rationale = extra.rationale;
-  if (Object.hasOwn(extra, "priority") && extra.priority !== priorityOf(values)) patch.priority = extra.priority;
+  const iso = given("closesAt") ? V.parseClosesAt(input.closesAt) : v.closesAt;
+  need(!given("closesAt") || !iso || iso === v.closesAt || Date.parse(iso) > now, "invalid", "closesAt must be in the future.");
+  const fields = ["title", "mode", "allowOther", "eligible", "quorum", "closesAt"];
+  const valid = V.validateDecisionInput({
+    ...v, ...input, title: given("title") ? input.title.trim() : v.title,
+    labels: rows ? rows.map(r => r.label) : (v.options || []).map(o => o.label),
+    closesAt: iso, cleanLogins: true, strictQuorum: true,
+  });
+  const draft = {};
+  for (const k of fields) if (given(k)) draft[k] = valid[k];
+  if (rows) { try { draft.options = V.assignOptionIds(d, rows); } catch (e) { throw coded("invalid", e.message); } }
+  const patch = V.definitionChanges(v, draft), extra = {};
+  checkExtra(input, extra);
+  if (has(extra, "rationale") && extra.rationale !== (v.rationale || "")) patch.rationale = extra.rationale;
+  if (has(extra, "priority") && extra.priority !== V.priorityOf(v)) patch.priority = extra.priority;
   return patch;
 }
 
 function linkItems(list, name, { remove = false } = {}) {
   if (list === undefined) return [];
-  if (!Array.isArray(list) || !list.every(x => x && typeof x === "object" && !Array.isArray(x) && Object.keys(x).every(k => k === "kind" || k === "target" || k === "relation"))) {
-    throw coded("invalid", "{name} must list links {kind, target, relation}.", { name });
-  }
+  need(
+    Array.isArray(list) && list.every(x => isObj(x) && Object.keys(x).every(k => k === "kind" || k === "target" || k === "relation")),
+    "invalid", "{name} must list links {kind, target, relation}.", { name },
+  );
   return list.map(x => {
     const kind = x.kind, target = typeof x.target === "string" ? x.target.trim() : "";
-    if (!Object.hasOwn(RELATIONS, kind) || !target) throw coded("invalid", "A link needs kind task, page or decision and a target.");
+    need(has(V.RELATIONS, kind) && target, "invalid", "A link needs kind task, page or decision and a target.");
     const relation = x.relation ?? (kind === "decision" ? "" : "link");
-    if (!remove && !RELATIONS[kind].includes(relation)) throw coded("invalid", kind === "decision" ? "A decision link needs the relation supersedes, follows or related." : "Task and page links use the relation link.");
+    need(
+      remove || V.RELATIONS[kind].includes(relation), "invalid",
+      kind === "decision" ? "A decision link needs the relation supersedes, follows or related." : "Task and page links use the relation link.",
+    );
     return { kind, target, relation };
   });
 }
 
 class DecisionRequests {
-  async request(request) {
-    try { return await this.handle(request); }
-    catch (error) { throw __orbitUse("orbit-core/runtime/request-errors.js").requestError(agentError(error)); }
+  async request(req) {
+    try { return await this.handle(req); }
+    catch (error) { throw __orbitUse("orbit-core/runtime/request-errors.js").requestError(P.agentError(error)); }
   }
 
-  async handle(request) {
-    if (!this.active || !request || typeof request !== "object") throw coded("invalid", "Provide a JSON request to an enabled Decisions plugin.");
-    const operation = request.operation, { DECISIONS_REQUEST_FIELDS } = __orbitUse("orbit-decisions/src/request-fields.js");
-    const fields = Object.hasOwn(DECISIONS_REQUEST_FIELDS, operation) ? DECISIONS_REQUEST_FIELDS[operation] : null;
-    if (!fields) throw Object.assign(new Error("Unknown Decisions request operation."), { code: "UNKNOWN_OPERATION" });
-    const unknown = Object.keys(request).filter(k => !fields.includes(k));
-    if (unknown.length) throw coded("invalid", "Unknown {operation} fields: {fields}. It takes {accepted}.", { operation, fields: unknown.join(", "), accepted: fields.filter(k => k !== "operation").join(", ") || "no parameters" });
+  async handle(req) {
+    need(this.active && req && typeof req === "object", "invalid", "Provide a JSON request to an enabled Decisions plugin.");
+    const operation = req.operation, { DECISIONS_REQUEST_FIELDS } = __orbitUse("orbit-decisions/src/request-fields.js");
+    const fields = has(DECISIONS_REQUEST_FIELDS, operation) ? DECISIONS_REQUEST_FIELDS[operation] : null;
+    need(fields, "UNKNOWN_OPERATION", "Unknown Decisions request operation.");
+    const unknown = Object.keys(req).filter(k => !fields.includes(k));
+    need(!unknown.length, "invalid", "Unknown {operation} fields: {fields}. It takes {accepted}.", {
+      operation, fields: unknown.join(", "), accepted: fields.filter(k => k !== "operation").join(", ") || "no parameters",
+    });
     if (operation === "decision.query") {
       const api = provider(this.app);
-      if (!api) throw Object.assign(new Error("Enable Orbit Identity with API v1, then refresh this decision."), { code: "NOT_READY" });
-      return this.queryDecisions(api, request);
+      need(api, "NOT_READY", P.NO_IDENTITY);
+      return this.queryDecisions(api, req);
     }
-    const api = await refreshedIdentity(this.app), actor = api.getActor();
+    const api = await P.refreshedIdentity(this.app), actor = api.getActor();
     switch (operation) {
-      case "decision.get": {
-        const id = await this.resolveDecision(api, request.id), rec = api.get("decision", id);
-        if (!rec) throw coded("not-found", "No decision matches {id}.", { id });
-        return this.describeWithRef(api, rec);
-      }
-      case "decision.create": return this.createVote(api, request);
-      case "decision.propose": return this.proposeVote(api, request);
-      case "decision.edit": return this.editVote(api, request, actor);
-      case "decision.link": return this.linkVote(api, request, actor);
-      case "decision.end": return this.endRequest(api, request, actor);
-      case "decision.tiebreak": return this.tiebreakVote(api, request, actor);
-      case "decision.delete": return this.deleteRequest(api, request, actor);
-      case "decision.open":
-      case "decision.conclude":
-      case "decision.apply": return this.ownerAction(api, operation, request, actor);
-      default: throw Object.assign(new Error("Unknown Decisions request operation."), { code: "UNKNOWN_OPERATION" });
+      case "decision.get": return this.describeWithRef(api, await this.getRecord(api, req.id));
+      case "decision.create": return this.createVote(api, req);
+      case "decision.propose": return this.proposeVote(api, req);
+      case "decision.edit": return this.editVote(api, req, actor);
+      case "decision.link": return this.linkVote(api, req, actor);
+      case "decision.end": return this.endRequest(api, req, actor);
+      case "decision.tiebreak": return this.tiebreakVote(api, req, actor);
+      case "decision.delete": return this.deleteRequest(api, req, actor);
+      case "decision.open": case "decision.conclude": case "decision.apply": return this.ownerAction(api, operation, req, actor);
     }
   }
 
-  async describeWithRef(api, record) { return this.describeDecision(api, record, { reference: (await this.locate(record.id))?.path || "" }); }
+  async getRecord(api, rawId) {
+    const id = await this.resolveDecision(api, rawId), d = api.get("decision", id);
+    need(d, "not-found", P.NO_DECISION, { id });
+    return d;
+  }
 
-  async endRequest(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id);
-    if (request.choice !== undefined && typeof request.choice !== "string") throw coded("invalid", "choice must be the ID of one of the tied options.");
+  async describeWithRef(api, r) { return this.describeDecision(api, r, { reference: (await this.locate(r.id))?.path || "" }); }
+
+  async endRequest(api, req, actor) {
+    const id = await this.resolveDecision(api, req.id);
+    need(req.choice === undefined || typeof req.choice === "string", "invalid", "choice must be the ID of one of the tied options.");
     const rec = api.get("decision", id), state = voteState(api, rec);
-    const breaks = Boolean(request.choice) && state?.phase === "ended" && ((state.waiting === "tiebreak" && (tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && Boolean(state.result?.other)));
+    const breaks = !!req.choice && state?.phase === "ended"
+      && ((state.waiting === "tiebreak" && (V.tieBreakerOf(api) || rec?.values.owner) === actor) || (state.waiting === "owner" && !!state.result?.other));
     if (manages(api, rec, actor) && !hasConflicts(rec) && (state?.phase === "ended" || state?.phase === "closed") && !breaks) {
-      const described = await this.describeWithRef(api, rec);
-      return { decision: described, state: described.state, ended: true };
+      const d = await this.describeWithRef(api, rec);
+      return { decision: d, state: d.state, ended: true };
     }
-    const ended = await this.endVote(id, { expectedHeads: request.expectedHeads, choice: request.choice || "", actor });
-    return { decision: await this.describeWithRef(api, ended), ...(ended?.values?.status === "open" ? { stopped: true, decider: tieBreakerOf(api) || ended.values.owner } : {}) };
+    const ended = await this.endVote(id, { expectedHeads: req.expectedHeads, choice: req.choice || "", actor });
+    return {
+      decision: await this.describeWithRef(api, ended),
+      ...(ended?.values?.status === "open" ? { stopped: true, decider: V.tieBreakerOf(api) || ended.values.owner } : {}),
+    };
   }
 
-  async deleteRequest(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id), d = api.get("decision", id);
-    if (!d) throw coded("not-found", "No decision matches {id}.", { id });
-    if (!manages(api, d, actor)) throw coded("not-owner", "Only the owner can delete this decision.");
-    if (!sameHeads(request.expectedHeads, d.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    const keys = await this.enqueue(() => this.deleteDecision(id, d.heads, { notice: false }));
+  async deleteRequest(api, req, actor) {
+    const d = await this.getRecord(api, req.id);
+    need(manages(api, d, actor), "not-owner", "Only the owner can delete this decision.");
+    need(sameHeads(req.expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
+    const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { notice: false }));
     let receipt = "";
-    try { receipt = api.hidden?.("decision", id)?.receipt || ""; } catch {}
+    try { receipt = api.hidden?.("decision", d.id)?.receipt || ""; } catch {}
     return { receipt, keys };
   }
 
-  async proposeVote(api, request) {
-    const input = request.values, values = createValues(input, { draft: true });
+  async proposeVote(api, req) {
+    const input = req.values, values = createValues(input, { draft: true });
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
     const task = values.taskId ? api.get("task", values.taskId) : null;
     if (input.eligible === undefined && task) {
       const raw = task.assignees?.length ? task.assignees : task.values?.assignee ? [task.values.assignee] : [];
-      values.eligible = [...new Set(raw.map(l => String(l).trim().replace(/^@/, "").toLowerCase()).filter(validLogin))];
+      values.eligible = [...new Set(raw.map(V.cleanLogin).filter(validLogin))];
     }
     checkQuorum(api, values.quorum, values.eligible);
     const id = newId();
     if (input.links !== undefined) {
-      const parsed = await this.validateAddLinks(api, id, linkItems(input.links, "links"));
-      const next = applyLinkChanges({ taskId: values.taskId, links: [] }, { add: parsed }, { taskExists: k => { const r = api.get("task", k); return Boolean(r) && !hasConflicts(r); } });
-      if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
+      const next = V.computeLinks(api, { taskId: values.taskId, links: [] }, { add: await this.validateAddLinks(api, id, linkItems(input.links, "links")) });
       values.taskId = next.taskId;
       if (next.links.length) values.links = next.links;
     }
@@ -3626,186 +3639,213 @@ class DecisionRequests {
       }
     }
     try { await this.saveReference(id); }
-    catch (err) { throw new Error(t("The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.", { message: errorMessage(err) })); }
+    catch (err) {
+      throw new Error(t("The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.", { message: P.errorMessage(err) }));
+    }
     return api.get("decision", id);
   }
 
-  async ownerAction(api, operation, request, actor) {
-    const id = await this.resolveDecision(api, request.id), d = api.get("decision", id);
-    if (!d || !manages(api, d, actor) || hasConflicts(d)) throw coded(d ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
-    if (!sameHeads(request.expectedHeads, d.heads)) throw coded("stale", "Provide the current decision expectedHeads after reviewing it.");
-    if (operation === "decision.open") return this.reopenVote(api, d, request);
-    if (operation === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: request.outcome, rationale: request.rationale || "" }, { expectedHeads: d.heads }));
-    const settled = v => (v?.phase === "ended" || v?.phase === "closed") && Boolean(v.outcome), state = voteState(api, d);
-    if (request.confirmed !== true || !settled(state) || !d.values.taskId) throw coded("invalid", "Explicit confirmation, a result of an ended vote and a linked task are required.");
-    if (!request.patch || Object.keys(request.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") || !Array.isArray(request.expectedTaskHeads)) {
-      throw coded("invalid", "Supply only the reviewed task status/people patch and current expectedTaskHeads.");
-    }
+  async ownerAction(api, op, req, actor) {
+    const id = await this.resolveDecision(api, req.id), d = api.get("decision", id);
+    need(d && manages(api, d, actor) && !hasConflicts(d), d ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
+    need(sameHeads(req.expectedHeads, d.heads), "stale", "Provide the current decision expectedHeads after reviewing it.");
+    if (op === "decision.open") return this.reopenVote(api, d, req);
+    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
+    const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
+    need(req.confirmed === true && settled(state) && d.values.taskId, "invalid", "Explicit confirmation, a result of an ended vote and a linked task are required.");
+    need(
+      req.patch && !Object.keys(req.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") && Array.isArray(req.expectedTaskHeads),
+      "invalid", "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
+    );
     const beforeWrite = () => {
-      if (!this.active || requireIdentity(this.app, actor) !== api) throw coded("stale", "Decision or Identity provider changed before application.");
+      need(this.active && P.requireIdentity(this.app, actor) === api, "stale", "Decision or Identity provider changed before application.");
       const cur = api.get("decision", d.id), now = voteState(api, cur);
-      if (!cur || hasConflicts(cur) || !manages(api, cur, actor) || !settled(now) || now.outcome !== state.outcome || !sameHeads(cur.heads, d.heads)) {
-        throw coded("stale", "Decision changed before task application. Review the current outcome again.");
-      }
+      need(
+        cur && !hasConflicts(cur) && manages(api, cur, actor) && settled(now) && now.outcome === state.outcome && sameHeads(cur.heads, d.heads),
+        "stale", "Decision changed before task application. Review the current outcome again.",
+      );
     };
-    const intent = await api.workspace.audit({ action: "apply-decision-intent", actor, decisionId: d.id, taskId: d.values.taskId, outcome: state.outcome, patch: request.patch });
+    const intent = await api.workspace.audit({ action: "apply-decision-intent", actor, decisionId: d.id, taskId: d.values.taskId, outcome: state.outcome, patch: req.patch });
     beforeWrite();
-    const task = await api.mutate("task", d.values.taskId, request.patch, { expectedHeads: request.expectedTaskHeads, beforeWrite });
+    const task = await api.mutate("task", d.values.taskId, req.patch, { expectedHeads: req.expectedTaskHeads, beforeWrite });
     await api.workspace.audit({ action: "apply-decision-completed", actor, intent, decisionId: d.id, taskId: d.values.taskId });
     return task;
   }
 
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
-    if (!/^[0-9a-f-]{8,36}$/.test(text)) throw coded("invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
+    need(/^[0-9a-f-]{8,36}$/.test(text), "invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(r => r.id));
     try { for (const x of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(x.id); } catch {}
-    const matches = text.length === 36 ? (ids.has(text) || coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
+    const matches = text.length === 36 ? (ids.has(text) || V.coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
       let hidden = null;
       try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch {}
-      if (hidden) throw coded("deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden.receipt });
-      throw coded("not-found", "No decision matches {id}.", { id: text });
+      need(!hidden, "deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden?.receipt });
+      throw coded("not-found", P.NO_DECISION, { id: text });
     }
-    if (matches.length > 1) throw coded("ambiguous", "{count} decisions match {id}; use more characters.", { id: text, count: matches.length });
+    need(matches.length === 1, "ambiguous", "{count} decisions match {id}; use more characters.", { id: text, count: matches.length });
     await this.thawDecision(api, matches[0]);
     return matches[0];
   }
 
-  baseSummary(api, record, vote, reviews) {
-    const v = record?.values || {};
+  baseSummary(api, r, reviews) {
+    const v = r?.values || {};
     return {
-      id: record.id, title: v.title, mode: v.mode, eligible: v.eligible, quorum: v.quorum, closesAt: v.closesAt,
-      priority: priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, v).links || [],
-      heads: record.heads, archived: Boolean(record.archived) || pageDeleted(this.app, record), ...deletedPage(this.app, record),
-      review: reviews.has(record.id) || reviewShape(v),
+      id: r.id, title: v.title, mode: v.mode, eligible: v.eligible, quorum: v.quorum, closesAt: v.closesAt,
+      priority: V.priorityOf(v), owner: v.owner, status: v.status, taskId: v.taskId || "", links: followedLinks(api, v).links || [],
+      heads: r.heads, archived: !!r.archived || V.pageDeleted(this.app, r), ...V.deletedPage(this.app, r),
+      review: reviews.has(r.id) || V.reviewShape(v),
     };
   }
 
-  describeDecision(api, record, { reference = "" } = {}) {
-    const v = record?.values || {}, conflicts = Object.keys(record?.conflicts || {}), ballots = decisionRecords(api, "ballot", record.id);
-    const vote = voteState(api, record), tally = conflicts.length ? null : vote?.tally || null;
+  describeDecision(api, r, { reference = "" } = {}) {
+    const v = r?.values || {}, conflicts = Object.keys(r?.conflicts || {}), ballots = decisionRecords(api, "ballot", r.id);
+    const vote = voteState(api, r), tally = conflicts.length ? null : vote?.tally || null;
     const castAt = actor => latestAt(ballots.find(b => b.values.owner === actor));
     const label = id => (id === "other" ? "Other" : v.options?.find(o => o.id === id)?.label || "");
     return {
-      ...this.baseSummary(api, record, vote, reviewsByDecision(this.app)),
-      state: vote && { phase: vote.phase, deadline: vote.deadline, extensions: vote.extensions, unanswered: vote.unanswered, outcome: vote.outcome, outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy, waiting: vote.waiting, counting: Boolean(vote.counting), conflicted: vote.conflicted },
-      options: v.options, allowOther: v.allowOther, context: v.rationale || "", outcome: v.outcome || "", outcomeLabel: v.outcome ? label(v.outcome) : "", reference,
-      tally: tally && { counts: tally.counts, voters: tally.voters, quorumMet: tally.quorumMet, excluded: tally.excluded, ballots: tally.ballots.map(b => ({ actor: b.actor, choices: b.choices, otherText: b.otherText, at: typeof b.at === "number" ? new Date(b.at).toISOString() : b.at || castAt(b.actor), ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}) })), ...(Array.isArray(tally.void) ? { void: tally.void } : {}) },
-      result: tally ? voteResult(v, tally) : null,
-      tiebreak: record.tiebreak ? { choice: record.tiebreak.choice, label: label(record.tiebreak.choice), actor: record.tiebreak.actor, at: record.tiebreak.at } : null,
-      linkedFrom: linksTo(journalListing(api, "decision"), record.id).map(e => ({ id: e.record.id, title: e.record.values?.title || "", relation: e.relation })),
-      comments: decisionRecords(api, "comment", record.id).filter(c => !c.values.deleted).length,
+      ...this.baseSummary(api, r, reviewsByDecision(this.app)),
+      state: vote && {
+        phase: vote.phase, deadline: vote.deadline, extensions: vote.extensions, unanswered: vote.unanswered,
+        outcome: vote.outcome, outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy,
+        waiting: vote.waiting, counting: !!vote.counting, conflicted: vote.conflicted,
+      },
+      options: v.options, allowOther: v.allowOther, context: v.rationale || "", outcome: v.outcome || "",
+      outcomeLabel: v.outcome ? label(v.outcome) : "", reference,
+      tally: tally && {
+        counts: tally.counts, voters: tally.voters, quorumMet: tally.quorumMet, excluded: tally.excluded,
+        ballots: tally.ballots.map(b => ({
+          actor: b.actor, choices: b.choices, otherText: b.otherText,
+          at: typeof b.at === "number" ? new Date(b.at).toISOString() : b.at || castAt(b.actor),
+          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}),
+        })),
+        ...(Array.isArray(tally.void) ? { void: tally.void } : {}),
+      },
+      result: tally ? V.voteResult(v, tally) : null,
+      tiebreak: r.tiebreak ? { choice: r.tiebreak.choice, label: label(r.tiebreak.choice), actor: r.tiebreak.actor, at: r.tiebreak.at } : null,
+      linkedFrom: V.linksTo(journalListing(api, "decision"), r.id).map(e => ({ id: e.record.id, title: e.record.values?.title || "", relation: e.relation })),
+      comments: decisionRecords(api, "comment", r.id).filter(c => !c.values.deleted).length,
       ...(conflicts.length ? { conflicts } : {}),
     };
   }
 
-  ownerRecord(api, id, expectedHeads, actor) {
-    const d = api.get("decision", id);
-    if (!d) throw coded("not-found", "No decision matches {id}.", { id });
-    if (!manages(api, d, actor)) throw coded("not-owner", "Only the decision owner can change it.");
-    if (hasConflicts(d)) throw coded("conflict", "Resolve the decision's conflicts first.");
-    if (d.archived || pageDeleted(this.app, d)) throw coded("archived", "This decision is archived. Unarchive it before changing it.");
-    if (reviewsByDecision(this.app).has(id) || reviewShape(d.values)) throw coded("review", "A review decision follows its page's review; it is not edited here.");
-    if (!sameHeads(expectedHeads, d.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
+  async ownerRecord(api, rawId, expectedHeads, actor) {
+    const d = await this.getRecord(api, rawId);
+    need(manages(api, d, actor), "not-owner", "Only the decision owner can change it.");
+    need(!hasConflicts(d), "conflict", P.END_ERRORS.conflict);
+    need(!d.archived && !V.pageDeleted(this.app, d), "archived", "This decision is archived. Unarchive it before changing it.");
+    need(!reviewsByDecision(this.app).has(d.id) && !V.reviewShape(d.values), "review", "A review decision follows its page's review; it is not edited here.");
+    need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
     return d;
   }
 
-  async editVote(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id), d = this.ownerRecord(api, id, request.expectedHeads, actor);
-    const patch = editPatch(d, request.patch), def = Object.keys(patch).filter(f => DEFINITION.includes(f));
+  async editVote(api, req, actor) {
+    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const patch = editPatch(d, req.patch), def = Object.keys(patch).filter(f => V.DEFINITION.includes(f));
     if (def.length) {
-      if (teamOf(api).decisionFormat < 2) throw coded("format", EDITING_OFF);
-      if (d.values.status !== "draft" && d.values.status !== "open") throw coded("not-editable", "Only a draft or an open vote can change its question, options or rules. Reopen voting first.");
+      need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+      need(d.values.status === "draft" || d.values.status === "open", "not-editable", "Only a draft or an open vote can change its question, options or rules. Reopen voting first.");
     }
-    if (Object.hasOwn(patch, "quorum") || Object.hasOwn(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
+    if (has(patch, "quorum") || has(patch, "eligible")) checkQuorum(api, patch.quorum ?? d.values.quorum, patch.eligible ?? d.values.eligible);
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [], recheck: false, voided: [] };
-    const eff = def.length ? editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: heldBallotsFor(api)(d.id) }) : { recheck: false, voided: [] };
-    const rec = await this.enqueue(() => api.mutate("decision", id, withMovedLinks(api, d.values, patch), { expectedHeads: d.heads }));
-    return { decision: await this.describeWithRef(api, rec), changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)), recheck: eff.recheck, voided: eff.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };
+    const eff = def.length
+      ? V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) })
+      : { recheck: false, voided: [] };
+    const rec = await this.enqueue(() => api.mutate("decision", d.id, P.withMovedLinks(api, d.values, patch), { expectedHeads: d.heads }));
+    return {
+      decision: await this.describeWithRef(api, rec),
+      changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
+      recheck: eff.recheck,
+      voided: eff.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })),
+    };
+  }
+
+  pageFile(path, pathErr, missErr = pathErr) {
+    need(typeof path === "string" && safeNotePath(path) && safePath(path) && !archivedPath(path, this.app) && !inStore(path), "path", pathErr);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    need(file instanceof TFile && file.extension === "md", "path", missErr);
+    return file;
   }
 
   async validateAddLinks(api, id, add) {
-    for (const link of add) {
-      if (link.kind === "decision") {
-        link.target = await this.resolveDecision(api, link.target);
-        if (link.target === id) throw coded("invalid", "A decision cannot link to itself.");
-      } else if (link.kind === "task") {
-        const task = api.get("task", link.target);
-        if (!task) throw coded("not-found", "No task matches {id}.", { id: link.target });
-        if (hasConflicts(task)) throw coded("conflict", "Choose an existing, conflict-free task, or remove the task link.");
-      } else {
-        const file = this.app.vault.getAbstractFileByPath(link.target);
-        if (!safeNotePath(link.target) || !safePath(link.target) || archivedPath(link.target, this.app) || inStore(link.target) || !(file instanceof TFile) || file.extension !== "md") {
-          throw coded("path", "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.");
-        }
-      }
+    for (const l of add) {
+      if (l.kind === "decision") {
+        l.target = await this.resolveDecision(api, l.target);
+        need(l.target !== id, "invalid", "A decision cannot link to itself.");
+      } else if (l.kind === "task") {
+        const task = api.get("task", l.target);
+        need(task, "not-found", "No task matches {id}.", { id: l.target });
+        need(!hasConflicts(task), "conflict", "Choose an existing, conflict-free task, or remove the task link.");
+      } else this.pageFile(l.target, "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.");
     }
     return add;
   }
 
-  async linkVote(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id), d = this.ownerRecord(api, id, request.expectedHeads, actor);
-    if (teamOf(api).decisionFormat < 2) throw coded("format", EDITING_OFF);
-    const add = linkItems(request.add, "add"), remove = linkItems(request.remove, "remove", { remove: true });
-    if (!add.length && !remove.length) throw coded("invalid", "Pass add, remove or both.");
-    await this.validateAddLinks(api, id, add);
+  async linkVote(api, req, actor) {
+    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    need(teamOf(api).decisionFormat >= 2, "format", V.EDITING_OFF);
+    const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
+    need(add.length || remove.length, "invalid", "Pass add, remove or both.");
+    await this.validateAddLinks(api, d.id, add);
     for (const l of remove) {
-      if (l.kind === "decision" && l.target.length < 36) { const m = (d.values.links || []).filter(i => i.kind === "decision" && i.target.startsWith(l.target.toLowerCase())); if (m.length === 1) l.target = m[0].target; }
-      else if (l.kind === "page") l.target = followPage(api, l.target);
+      if (l.kind === "decision" && l.target.length < 36) {
+        const m = (d.values.links || []).filter(i => i.kind === "decision" && i.target.startsWith(l.target.toLowerCase()));
+        if (m.length === 1) l.target = m[0].target;
+      } else if (l.kind === "page") l.target = followPage(api, l.target);
     }
-    const next = applyLinkChanges(followedLinks(api, d.values), { add, remove }, { taskExists: k => { const x = api.get("task", k); return Boolean(x) && !hasConflicts(x); } });
-    if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
-    const patch = linkPatch(d.values, next);
+    const patch = V.linkPatch(d.values, V.computeLinks(api, followedLinks(api, d.values), { add, remove }));
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
-    const rec = await this.enqueue(() => api.mutate("decision", id, patch, { expectedHeads: d.heads }));
-    return { decision: await this.describeWithRef(api, rec), changed: Object.keys(patch) };
+    return {
+      decision: await this.describeWithRef(api, await this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads }))),
+      changed: Object.keys(patch),
+    };
   }
 
-  async tiebreakVote(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id), d = api.get("decision", id), team = teamOf(api);
-    if (!d) throw coded("not-found", "No decision matches {id}.", { id });
-    if (typeof request.choice !== "string" || !request.choice) throw coded("invalid", "choice must be the ID of one of the tied options.");
-    if (team.decisionFormat < 2) throw coded("format", EDITING_OFF);
-    if (typeof api.tiebreak !== "function") throw coded("format", "Update Orbit Identity to break ties.");
-    if (!team.tieBreaker || team.tieBreaker !== actor) throw coded("not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
-    if (d.values.owner === actor) throw coded("owner", "This is your own vote: end it with decision.end and choice.");
-    if (hasConflicts(d)) throw coded("conflict", "Resolve the decision's conflicts first.");
-    if (d.archived || pageDeleted(this.app, d)) throw coded("archived", "This decision is archived. Unarchive it before ending the vote.");
+  async tiebreakVote(api, req, actor) {
+    const d = await this.getRecord(api, req.id), team = teamOf(api), E = P.END_ERRORS;
+    need(typeof req.choice === "string" && req.choice, "invalid", "choice must be the ID of one of the tied options.");
+    need(team.decisionFormat >= 2, "format", V.EDITING_OFF);
+    need(typeof api.tiebreak === "function", "format", "Update Orbit Identity to break ties.");
+    need(team.tieBreaker && team.tieBreaker === actor, "not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
+    need(d.values.owner !== actor, "owner", "This is your own vote: end it with decision.end and choice.");
+    need(!hasConflicts(d), "conflict", E.conflict);
+    need(!d.archived && !V.pageDeleted(this.app, d), "archived", E.archived);
     const state = voteState(api, d), result = state?.result || {};
-    if (state?.phase === "closed" || state?.phase === "draft") throw coded("not-open", "Only an open vote can end.");
-    if (state?.phase !== "ended") throw coded("running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
-    if (result.kind !== "single" || !(result.tied || []).length) throw coded("not-tied", "This vote is not tied.");
-    if (!tiebreakReady(state)) throw coded("running", "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.", { time: new Date(Date.parse(state.deadline) + GRACE_MS).toISOString() });
-    if (state.waiting !== "tiebreak") throw coded("decided", "This tie is already broken.");
-    if (!result.tied.includes(request.choice)) throw coded("choice", "Choose one of the tied options: {options}.", { options: result.tied.join(", ") });
-    return { decision: await this.describeWithRef(api, (await api.tiebreak(id, request.choice)) || api.get("decision", id)) };
+    need(state?.phase !== "closed" && state?.phase !== "draft", "not-open", E["not-open"]);
+    need(state?.phase === "ended", "running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
+    need(result.kind === "single" && (result.tied || []).length > 0, "not-tied", "This vote is not tied.");
+    need(V.tiebreakReady(state), "running", E.running, { time: new Date(Date.parse(state.deadline) + V.GRACE_MS).toISOString() });
+    need(state.waiting === "tiebreak", "decided", "This tie is already broken.");
+    need(result.tied.includes(req.choice), "choice", E.choice, { options: result.tied.join(", ") });
+    return { decision: await this.describeWithRef(api, (await api.tiebreak(d.id, req.choice)) || api.get("decision", d.id)) };
   }
 
-  async reopenVote(api, decision, request) {
-    const state = voteState(api, decision), format2 = teamOf(api).decisionFormat >= 2, v = decision.values;
+  async reopenVote(api, d, req) {
+    const state = voteState(api, d), f2 = teamOf(api).decisionFormat >= 2, v = d.values;
     let closesAt = "";
-    if (request.closesAt !== undefined && request.closesAt !== "") {
-      if (!format2) throw coded("format", EDITING_OFF);
-      closesAt = parseClosesAt(request.closesAt, { deadlineIso, now: Date.now() });
+    if (req.closesAt !== undefined && req.closesAt !== "") {
+      need(f2, "format", V.EDITING_OFF);
+      closesAt = V.parseClosesAt(req.closesAt, { now: Date.now() });
     }
-    const past = state?.phase !== "draft" && Boolean(state?.deadline) && Date.parse(state.deadline) <= Date.now();
+    const past = state?.phase !== "draft" && !!state?.deadline && Date.parse(state.deadline) <= Date.now();
     if (past && !closesAt) {
-      if (format2) throw coded("deadline", "The deadline has passed: pass a new closesAt in the future to reopen voting.");
-      if (v.status === "open") throw coded("format", "The deadline has passed, and only decision format 2 can move it.");
+      need(!f2, "deadline", "The deadline has passed: pass a new closesAt in the future to reopen voting.");
+      need(v.status !== "open", "format", "The deadline has passed, and only decision format 2 can move it.");
     }
     const patch = { ...(v.status !== "open" ? { status: "open" } : {}), ...(v.outcome ? { outcome: "" } : {}), ...(closesAt ? { closesAt } : {}) };
-    return Object.keys(patch).length ? this.enqueue(() => api.mutate("decision", decision.id, patch, { expectedHeads: decision.heads })) : decision;
+    return Object.keys(patch).length ? this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads })) : d;
   }
 
-  async queryDecisions(api, request) {
-    const { status, owner, text, eligible, linked, includeOlder = false, results = false, limit = 50 } = request;
-    if (status !== undefined && status !== "draft" && status !== "open" && status !== "closed") throw coded("invalid", "status must be draft, open or closed.");
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw coded("invalid", "limit must be a whole number from 1 to 500.");
-    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) if (v !== undefined && typeof v !== "string") throw coded("invalid", "{name} must be a string.", { name: k });
-    if (includeOlder === true && olderDecisions(api)) await api.thaw({ kind: "decision" });
-    const me = api.getActor(), who = v => (v === "@me" ? me : String(v).trim().replace(/^@/, "").toLowerCase()), needle = (text || "").trim().toLocaleLowerCase();
-    const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)])), phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] };
+  async queryDecisions(api, req) {
+    const { status, owner, text, eligible, linked, includeOlder = false, results = false, limit = 50 } = req;
+    need(status === undefined || ["draft", "open", "closed"].includes(status), "invalid", "status must be draft, open or closed.");
+    need(Number.isSafeInteger(limit) && limit >= 1 && limit <= 500, "invalid", "limit must be a whole number from 1 to 500.");
+    for (const [k, v] of Object.entries({ owner, text, eligible, linked })) need(v === undefined || typeof v === "string", "invalid", "{name} must be a string.", { name: k });
+    if (includeOlder === true && V.olderDecisions(api)) await api.thaw({ kind: "decision" });
+    const me = api.getActor(), who = v => (v === "@me" ? me : V.cleanLogin(v)), needle = (text || "").trim().toLocaleLowerCase();
+    const records = journalListing(api, "decision"), votes = new Map(records.map(r => [r.id, voteState(api, r)]));
+    const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] };
     const matches = records.filter(r => {
       const v = r.values || {};
       if (status && !phases[status].includes(votes.get(r.id)?.phase)) return false;
@@ -3816,11 +3856,12 @@ class DecisionRequests {
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
     return {
-      count: matches.length, older: olderDecisions(api),
+      count: matches.length, older: V.olderDecisions(api),
       decisions: matches.slice(0, limit).map(r => {
         const v = r.values || {}, vote = votes.get(r.id);
         return {
-          ...this.baseSummary(api, r, vote, reviews), phase: vote?.phase || "", deadline: vote?.deadline ?? v.closesAt,
+          ...this.baseSummary(api, r, reviews),
+          phase: vote?.phase || "", deadline: vote?.deadline ?? v.closesAt,
           outcome: vote ? vote.outcome : v.outcome || "", waiting: vote?.waiting || "", updated: latestAt(r),
           ...(results && !hasConflicts(r) && vote?.tally ? { tally: { counts: vote.tally.counts, voters: vote.tally.voters, quorumMet: vote.tally.quorumMet }, result: vote.result } : {}),
         };
@@ -3829,17 +3870,14 @@ class DecisionRequests {
   }
 
   insertTarget(insert) {
-    if (!insert || typeof insert !== "object" || Array.isArray(insert)) throw coded("invalid", "insert must be {path} with at most one of line, after or heading.");
-    const unknown = Object.keys(insert).filter(k => !["path", "line", "after", "heading"].includes(k));
-    if (unknown.length) throw coded("invalid", "Unknown insert fields: {keys}.", { keys: unknown.join(", ") });
-    const path = insert.path;
-    if (typeof path !== "string" || !safeNotePath(path) || !safePath(path) || archivedPath(path, this.app) || inStore(path)) {
-      throw coded("path", "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.");
-    }
-    try { validateNotePath(this.app, path); } catch (e) { throw coded("path", e.message); }
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile) || file.extension !== "md") throw coded("path", "insert.path must name an existing Markdown page.");
-    return file;
+    need(isObj(insert), "invalid", "insert must be {path} with at most one of line, after or heading.");
+    checkKeys(insert, ["path", "line", "after", "heading"], "Unknown insert fields: {keys}.");
+    try { provider(this.app)?.validateNotePath?.(insert.path); } catch (e) { throw coded("path", e.message); }
+    return this.pageFile(
+      insert.path,
+      "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.",
+      "insert.path must name an existing Markdown page.",
+    );
   }
 
   mentionGoesOut(mention, placed) {
@@ -3850,31 +3888,31 @@ class DecisionRequests {
     let roster = [];
     try { roster = provider(this.app)?.getMembers?.() || []; } catch {}
     const members = new Set(roster.map(m => m?.id).filter(id => typeof id === "string" && id));
-    return mention.split(" ").every(w => !RESERVED_MENTIONS.has(w.slice(1)) && members.has(w.slice(1)));
+    return mention.split(" ").every(w => !RESERVED.has(w.slice(1)) && members.has(w.slice(1)));
   }
 
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
     if (mention === "all") return EVERYONE_MENTION;
-    if (!Array.isArray(mention) || !mention.length) throw coded("invalid", "mention must be \"all\" or a list of GitHub logins.");
-    return normalizeLogins(mention, { clean: true, message: "mention must be \"all\" or a list of GitHub logins." }).map(l => `@${l}`).join(" ");
+    need(Array.isArray(mention) && mention.length > 0, "invalid", "mention must be \"all\" or a list of GitHub logins.");
+    return V.normalizeLogins(mention, { clean: true, message: "mention must be \"all\" or a list of GitHub logins." }).map(l => `@${l}`).join(" ");
   }
 
-  async createVote(api, request) {
-    const values = createValues(request.values);
+  async createVote(api, req) {
+    const values = createValues(req.values);
     checkQuorum(api, values.quorum, values.eligible);
-    if (request.start !== undefined && typeof request.start !== "boolean") throw coded("invalid", "start must be true or false.");
-    const start = request.start !== false;
-    if (start && values.closesAt && Date.parse(values.closesAt) <= Date.now()) throw coded("invalid", "closesAt must be in the future.");
+    need(req.start === undefined || typeof req.start === "boolean", "invalid", "start must be true or false.");
+    const start = req.start !== false;
+    need(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "invalid", "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
     let file = null, mention = "";
-    if (request.insert !== undefined) {
-      file = this.insertTarget(request.insert);
-      mention = this.mentionLine(request.mention);
-      const placed = placeBlock(await this.app.vault.read(file), request.insert, { block: decisionBlock(newId()), mention });
+    if (req.insert !== undefined) {
+      file = this.insertTarget(req.insert);
+      mention = this.mentionLine(req.mention);
+      const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
       const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
       if (refusal) throw refusal;
-    } else if (request.mention !== undefined) throw coded("invalid", "mention needs insert: the @ line goes into the page, right above the block.");
+    } else need(req.mention === undefined, "invalid", "mention needs insert: the @ line goes into the page, right above the block.");
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
     if (!file) {
@@ -3885,12 +3923,17 @@ class DecisionRequests {
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
-    try { await this.app.vault.process(file, text => { const placed = placeBlock(text, request.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; }); }
+    try { await this.app.vault.process(file, s => { const placed = placeBlock(s, req.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; }); }
     catch (err) {
       let reference = "";
       try { reference = await this.saveReference(id); } catch {}
-      throw coded("insert-failed", reference ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
-        : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.", { id, path: file.path, message: err.message, reference });
+      throw coded(
+        "insert-failed",
+        reference
+          ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
+          : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.",
+        { id, path: file.path, message: err.message, reference },
+      );
     }
     return { decision: this.describeDecision(api, api.get("decision", id), { reference: file.path }), path: file.path, line };
   }
@@ -3981,26 +4024,116 @@ module.exports = { REQUEST_CODES, DETAIL_CODES, requestRefusal, stableCode, requ
 const { TFile } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { safePath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { parseDecisionBlock } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, RECORD_TITLE_MAX_CHARS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { parseDecisionBlock, isDecisionFence } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { fenceOpener: coreOpener, fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
 const { blockedAtLine } = __orbitUse("orbit-core/collab/placement.js");
-const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine } = __orbitUse("orbit-decisions/src/fences.js");
-const { listItem } = __orbitUse("orbit-decisions/src/lists.js");
-const { element, chip } = __orbitUse("orbit-decisions/src/ui.js");
-const { provider } = __orbitUse("orbit-decisions/src/providers.js");
-const { coded } = __orbitUse("orbit-decisions/src/errors.js");
+const { el, chip } = __orbitUse("orbit-decisions/src/ui.js");
+const { provider, coded, must } = __orbitUse("orbit-decisions/src/providers.js");
 
+const MAX_SCAN_LINE = 4096;
 const REFERENCE_HEADING = "# Decision proposal";
 
+const normQuote = q => (!q ? "" : /[ \t]$/.test(q) ? q : `${q} `);
+const quoteBlank = p => { const s = String(p || ""), at = s.lastIndexOf(">"); return at >= 0 ? s.slice(0, at + 1) : ""; };
+const indentOf = s => [...String(s || "").match(/^[ \t]*/)[0]].reduce((d, c) => d + (c === "\t" ? 4 : 1), 0);
+
+function unquote(line) {
+  const raw = String(line ?? "");
+  let i = 0, depth = 0;
+  while (i < raw.length) {
+    let k = i, s = 0;
+    while (k < raw.length && s < 3 && (raw[k] === " " || raw[k] === "\t")) { k++; s++; }
+    if (raw[k] !== ">") break;
+    depth++;
+    i = k + 1 + (raw[k + 1] === " " || raw[k + 1] === "\t" ? 1 : 0);
+  }
+  return { depth, quote: raw.slice(0, i), rest: raw.slice(i) };
+}
+
+function splitLinePrefix(line) {
+  const { depth, quote, rest } = unquote(line), indent = /^[ \t]*/.exec(rest)[0];
+  return { depth, rawQuote: quote, quote: normQuote(quote), indent, body: rest.slice(indent.length) };
+}
+
+function fenceOpener(line) {
+  const raw = String(line ?? "");
+  return raw && raw.length <= MAX_SCAN_LINE && (raw.includes("```") || raw.includes("~~~")) ? coreOpener(raw) : null;
+}
+
+function listItem(line) {
+  const raw = String(line ?? "");
+  if (raw.length > MAX_SCAN_LINE) return null;
+  const { depth: quoteDepth, quote: rawQuote, rest } = unquote(raw);
+  const m = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/.exec(rest);
+  if (!m) return null;
+  const [, indent, marker, space = "", tail = ""] = m;
+  const markerWidth = !tail || space.length > 4 ? marker.length + 1 : marker.length + space.length;
+  const text = tail.replace(/^\[.\](?:[ \t]+|$)/, "").replace(/\s+/g, " ").trim();
+  return { depth: indentOf(indent), indent, markerWidth, quoteDepth, quote: normQuote(rawQuote), text };
+}
+
+function cleanQuestion(line) {
+  const raw = String(line || "");
+  return raw.length > MAX_SCAN_LINE ? "" : unquote(raw).rest.trim().replace(/^#{1,6}(?:[ \t]+|$)/, "").trim().replace(/[:\uff1a]+$/, "").trim();
+}
+
+function parseListSelection(lines, before = "") {
+  const rows = (lines || []).map(String);
+  let first = 0, last = rows.length - 1;
+  while (first <= last && !unquote(rows[first]).rest.trim()) first++;
+  while (last >= first && !unquote(rows[last]).rest.trim()) last--;
+  const start = rows.findIndex((r, i) => i >= first && i <= last && !!listItem(r));
+  if (start < 0) return { ok: false, code: "no-list" };
+  const firstItem = listItem(rows[start]), lead = rows.slice(first, start).filter(l => unquote(l).rest.trim());
+  if (lead.length > 1 || lead.some(listItem)) return { ok: false, code: "outside" };
+  const questionSelected = lead.length === 1;
+  const question = cleanQuestion(questionSelected ? lead[0] : start === first && unquote(before).rest.trim() && !listItem(before) ? before : "");
+  const top = firstItem.depth, qd = firstItem.quoteDepth, items = [];
+  let nested = false;
+  for (let i = start; i <= last; i++) {
+    const s = unquote(rows[i]);
+    if (!s.rest.trim()) continue;
+    if (s.depth !== qd) return { ok: false, code: "outside" };
+    const item = listItem(rows[i]), d = indentOf(s.rest);
+    if (item && d === top) items.push([item.text]);
+    else if (item && d < top) return { ok: false, code: "nesting" };
+    else if (d > top) { nested = true; items.at(-1).push(item ? item.text : s.rest.trim()); }
+    else return { ok: false, code: "outside" };
+  }
+  const options = items.map(p => p.filter(Boolean).join(" \u00b7 ")).filter(Boolean);
+  if (options.length < 2) return { ok: false, code: nested ? "nesting" : "few" };
+  let prefix = `${firstItem.quote}${firstItem.indent}`;
+  if (questionSelected) {
+    const ls = unquote(lead[0]), li = /^[ \t]*/.exec(ls.rest)[0];
+    if (ls.depth === qd && indentOf(li) <= top) prefix = `${firstItem.quote}${li}`;
+    else if (ls.depth < qd) prefix = `${normQuote(ls.quote)}${li}`;
+  }
+  return { ok: true, options, question, questionSelected, from: first, to: last, prefix };
+}
+
+const optionLines = text => String(text || "").split(/\r?\n/).map(l => (listItem(l)?.text ?? l).replace(/\s+/g, " ").trim()).filter(Boolean);
+
+function checkVote(title, labels) {
+  const q = String(title || "").trim();
+  if (!q) return "Enter a decision title.";
+  if (q.length > RECORD_TITLE_MAX_CHARS) return "Keep the question under 300 characters.";
+  if (labels.length < 2) return "Add at least two options.";
+  if (labels.length > DECISION_OPTIONS_MAX) return "A decision needs 2\u201320 option labels.";
+  if (labels.some(l => l.length > OPTION_LABEL_MAX_CHARS)) return "Keep each option under 200 characters.";
+  return new Set(labels.map(l => l.toLocaleLowerCase())).size !== labels.length ? "Each option needs its own wording." : "";
+}
+
 function blockId(source) {
-  const parsed = parseDecisionBlock(source), id = typeof parsed === "string" ? parsed : parsed?.id;
-  if (typeof id !== "string") throw new Error("Expected an orbit-decision JSON object containing only a UUID id.");
+  const p = parseDecisionBlock(source), id = typeof p === "string" ? p : p?.id;
+  must(typeof id === "string", "Expected an orbit-decision JSON object containing only a UUID id.");
   return id;
 }
 
 function referenceId(source) {
-  const text = String(source || "").trim();
-  const fence = fenceOpener(text.split(/\r?\n/)[0]) ? fencedBlocks(text).find(b => isDecisionFence(b.info)) : null;
-  return blockId(fence ? fence.body.trim() : text.startsWith("{") ? text : JSON.stringify({ id: text }));
+  const s = String(source || "").trim();
+  const f = fenceOpener(s.split(/\r?\n/)[0]) ? fencedBlocks(s).find(b => isDecisionFence(b.info)) : null;
+  return blockId(f ? f.body.trim() : s.startsWith("{") ? s : JSON.stringify({ id: s }));
 }
 
 function decisionBlock(id, prefix = "") {
@@ -4014,12 +4147,12 @@ function generatedReference(text, id) {
 }
 
 function renderArchivedBlock(container, decision) {
-  const root = element(container, "section", undefined, "orbit-ui-card is-muted orbit-decisions-card", { data: { state: "archived" } });
-  const header = element(root, "div", undefined, "orbit-ui-card-header");
+  const root = el(container, "section", "orbit-ui-card is-muted orbit-decisions-card", undefined, { data: { state: "archived" } });
+  const header = el(root, "div", "orbit-ui-card-header");
   chip(header, t("Archived"), "gray").dataset.state = "archived";
-  const heading = element(header, "div", undefined, "orbit-ui-card-heading");
-  element(heading, "div", decision?.values.title || t("Decision"), "orbit-ui-card-title od-title");
-  element(heading, "div", t("This note is archived. Its decision block is read-only here: no voting, owner actions or comments."), "orbit-ui-meta");
+  const head = el(header, "div", "orbit-ui-card-heading");
+  el(head, "div", "orbit-ui-card-title od-title", decision?.values.title || t("Decision"));
+  el(head, "div", "orbit-ui-meta", t("This note is archived. Its decision block is read-only here: no voting, owner actions or comments."));
   return root;
 }
 
@@ -4035,131 +4168,137 @@ function lineInsertPrefix(lineText, editor = null, line = 0) {
 }
 
 function editRefusal(app, path) {
-  let verdict = null;
-  try { verdict = provider(app)?.access?.can?.("edit", path) ?? null; } catch { return null; }
-  if (!verdict || verdict.ok !== false || verdict.enforced !== true || verdict.reason === "unknown") return null;
-  if (verdict.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
-  const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(l => typeof l === "string" && l).map(l => `@${l}`).join(language() === "en" ? ", " : "\u3001");
-  return owners ? coded("access", "{owners} in charge \u00b7 you cannot edit this note", { owners }, { owners: verdict.owners }) : coded("access", "You cannot edit this note");
+  let v = null;
+  try { v = provider(app)?.access?.can?.("edit", path) ?? null; } catch { return null; }
+  if (!v || v.ok !== false || v.enforced !== true || v.reason === "unknown") return null;
+  if (v.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
+  const owners = (Array.isArray(v.owners) ? v.owners : []).filter(l => typeof l === "string" && l).map(l => `@${l}`).join(language() === "en" ? ", " : "\u3001");
+  return owners ? coded("access", "{owners} in charge \u00b7 you cannot edit this note", { owners }, { owners: v.owners }) : coded("access", "You cannot edit this note");
 }
 
 function captureSource(app, editor, context, { range = null, replace = false, prefix = "", replaceEmptyLine = false } = {}) {
   const file = context.file;
-  if (file && (!safePath(file.path) || archivedPath(file.path, app))) throw new Error("Protected or unsafe note paths cannot receive collaboration blocks.");
-  if (!file || file.extension !== "md") throw new Error("Open a Markdown note before inserting a decision.");
+  must(!file || (safePath(file.path) && !archivedPath(file.path, app)), "Protected or unsafe note paths cannot receive collaboration blocks.");
+  must(file && file.extension === "md", "Open a Markdown note before inserting a decision.");
   const refusal = replace ? editRefusal(app, file.path) : null;
   if (refusal) throw refusal;
   const source = {
     editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,
     from: { ...(range?.from || editor.getCursor("from")) }, to: { ...(range?.to || editor.getCursor("to")) },
   };
-  source.assertCurrent = () => {
-    const live = context.file === file && file.path === source.path && context.editor === editor
+  source.assertCurrent = () => must(
+    context.file === file && file.path === source.path && context.editor === editor
       && app.vault.getAbstractFileByPath(source.path) === file && editor.getValue() === source.text
-      && app.workspace.getLeavesOfType("markdown").some(l => l.view.editor === editor && l.view.file === file);
-    if (!live) throw new Error("The original note or editor changed. Nothing was inserted into another note.");
-  };
+      && app.workspace.getLeavesOfType("markdown").some(l => l.view.editor === editor && l.view.file === file),
+    "The original note or editor changed. Nothing was inserted into another note.",
+  );
   return source;
 }
 
 function commandSource(app, editor, context) {
-  const from = editor.getCursor("from"), to = editor.getCursor("to"), selected = from.line !== to.line || from.ch !== to.ch;
-  const line = selected ? (to.ch === 0 && to.line > from.line ? to.line - 1 : to.line) : from.line;
-  const text = editor.getLine(line), empty = !selected && !splitLinePrefix(text).body.trim();
-  const at = { line, ch: empty ? 0 : text.length }, range = empty ? { from: at, to: { line, ch: text.length } } : { from: at, to: at };
-  if (blockedAtLine(editor, at.line, text.slice(0, at.ch))) throw new Error("A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
-  return captureSource(app, editor, context, { range, prefix: lineInsertPrefix(text, editor, line), replaceEmptyLine: empty });
+  const from = editor.getCursor("from"), to = editor.getCursor("to"), sel = from.line !== to.line || from.ch !== to.ch;
+  const line = sel ? (to.ch === 0 && to.line > from.line ? to.line - 1 : to.line) : from.line;
+  const text = editor.getLine(line), empty = !sel && !splitLinePrefix(text).body.trim();
+  const at = { line, ch: empty ? 0 : text.length };
+  must(!blockedAtLine(editor, at.line, text.slice(0, at.ch)), "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
+  return captureSource(app, editor, context, { range: empty ? { from: at, to: { line, ch: text.length } } : { from: at, to: at }, prefix: lineInsertPrefix(text, editor, line), replaceEmptyLine: empty });
 }
 
 function insertBlock(source, id) {
   source.assertCurrent();
-  const editor = source.editor, prefix = source.prefix || "", block = decisionBlock(id, prefix);
-  const qb = quoteBlankLine(prefix), trail = qb ? `\n${qb}` : "\n", line = source.from.line;
-  const last = source.replace && source.to.line >= (editor.lineCount?.() ?? Infinity) - 1;
-  const prevEmpty = line === 0 || !splitLinePrefix(editor.getLine(line - 1) || "").body.trim();
-  const emptyLine = Boolean(source.replaceEmptyLine || (!source.replace && source.from.ch === 0 && !splitLinePrefix(editor.getLine(line) || "").body.trim()));
+  const ed = source.editor, prefix = source.prefix || "", block = decisionBlock(id, prefix);
+  const qb = quoteBlank(prefix), trail = qb ? `\n${qb}` : "\n", line = source.from.line;
+  const last = source.replace && source.to.line >= (ed.lineCount?.() ?? Infinity) - 1;
+  const prevEmpty = line === 0 || !splitLinePrefix(ed.getLine(line - 1) || "").body.trim();
+  const emptyLine = !!(source.replaceEmptyLine || (!source.replace && source.from.ch === 0 && !splitLinePrefix(ed.getLine(line) || "").body.trim()));
   const spaced = !source.replace && emptyLine && prevEmpty;
   const above = spaced ? "" : !source.replace && source.from.ch > 0 ? "\n" : `${qb}\n`;
   const text = source.replace ? `${block}${last ? trail : ""}` : `${above}${block}${trail}`;
   let replaced = "";
-  try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch {}
-  editor.replaceRange(text, source.from, source.to);
+  try { replaced = ed.getRange?.(source.from, source.to) ?? ""; } catch {}
+  ed.replaceRange(text, source.from, source.to);
   try {
-    const below = line + (source.replace || spaced ? 3 : 4), target = Math.min(below, Math.max(0, (editor.lineCount?.() ?? below + 1) - 1));
-    const after = editor.getLine?.(target) || "";
-    editor.setCursor({ line: target, ch: qb && after.trim() === qb ? after.length : 0 });
-    editor.focus?.();
+    const below = line + (source.replace || spaced ? 3 : 4);
+    const target = Math.min(below, Math.max(0, (ed.lineCount?.() ?? below + 1) - 1));
+    const after = ed.getLine?.(target) || "";
+    ed.setCursor({ line: target, ch: qb && after.trim() === qb ? after.length : 0 });
+    ed.focus?.();
   } catch {}
   return { path: source.path, block, inserted: text, replaced };
 }
 
 async function removePlacement(app, { path, block, inserted, replaced }) {
   const tries = [[inserted, replaced], [`${block}\n`, ""], [block, ""]];
+  const hitOf = s => tries.map(([n, r]) => [s.indexOf(n), n, r]).find(([i]) => i >= 0);
   const view = app.workspace.getLeavesOfType("markdown").map(l => l.view).find(v => v?.file?.path === path && v.editor);
   if (view) {
-    const ed = view.editor, text = ed.getValue();
-    for (const [needle, rep] of tries) {
-      const idx = text.indexOf(needle);
-      if (idx >= 0 && text.indexOf(needle, idx + 1) < 0) { ed.replaceRange(rep, ed.offsetToPos(idx), ed.offsetToPos(idx + needle.length)); return; }
-    }
-    throw new Error("The vote's block is no longer in the note.");
+    const ed = view.editor, s = ed.getValue(), hit = hitOf(s);
+    must(hit && s.indexOf(hit[1], hit[0] + 1) < 0, "The vote's block is no longer in the note.");
+    ed.replaceRange(hit[2], ed.offsetToPos(hit[0]), ed.offsetToPos(hit[0] + hit[1].length));
+    return;
   }
   const file = app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof TFile)) throw new Error("The note is no longer there.");
+  must(file instanceof TFile, "The note is no longer there.");
   let removed = false;
-  await app.vault.process(file, text => {
-    for (const [needle, rep] of tries) {
-      const idx = text.indexOf(needle);
-      if (idx >= 0) { removed = true; return text.slice(0, idx) + rep + text.slice(idx + needle.length); }
-    }
-    return text;
+  await app.vault.process(file, s => {
+    const hit = hitOf(s);
+    if (!hit) return s;
+    removed = true;
+    return s.slice(0, hit[0]) + hit[2] + s.slice(hit[0] + hit[1].length);
   });
-  if (!removed) throw new Error("The vote's block is no longer in the note.");
+  must(removed, "The vote's block is no longer in the note.");
 }
 
-const restoreEditor = source => { try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch {} };
+const restoreEditor = s => { try { s.editor.focus?.(); s.editor.setSelection?.(s.from, s.to); } catch {} };
 
 function cursorRect(editor, pos) {
   try {
-    const cm = editor?.cm, rect = cm?.coordsAtPos?.(editor.posToOffset(pos));
-    if (rect) return rect;
-    const box = cm?.contentDOM?.getBoundingClientRect?.();
-    if (box) return { left: box.left + 24, top: box.top + 24, bottom: box.top + 24 };
+    const cm = editor?.cm, r = cm?.coordsAtPos?.(editor.posToOffset(pos));
+    if (r) return r;
+    const b = cm?.contentDOM?.getBoundingClientRect?.();
+    if (b) return { left: b.left + 24, top: b.top + 24, bottom: b.top + 24 };
   } catch {}
   return null;
 }
 
 module.exports = {
-  blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock,
-  lineInsertPrefix, editRefusal, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect,
+  MAX_SCAN_LINE, REFERENCE_HEADING, VOTE_OPTIONS_MAX: DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS,
+  QUESTION_MAX_CHARS: RECORD_TITLE_MAX_CHARS, unquote, splitLinePrefix, fenceOpener, listItem,
+  cleanQuestion, parseListSelection, optionLines, checkVote, blockId, referenceId, decisionBlock,
+  generatedReference, renderArchivedBlock, lineInsertPrefix, editRefusal, captureSource,
+  commandSource, insertBlock, removePlacement, restoreEditor, cursorRect,
 };
 
 },
-"orbit-decisions/src/errors.js": (module, exports) => {
+"orbit-decisions/src/providers.js": (module, exports) => {
 "use strict";
 
 const { Notice } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 
+const SHARED_KEY = Symbol.for("orbit.shared.v1");
+const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
+const NO_IDENTITY = "Enable Orbit Identity with API v1, then refresh this decision.";
+const NO_DECISION = "No decision matches {id}.";
+const DISABLED_MSG = "Orbit Decisions is disabled. Enable it and try again.";
+const OWNER_ONLY = "Only the owner can update a conflict-free decision.";
+const CLOSED_BALLOT = "The decision view closed before saving. No new ballot was submitted.";
+const CLOSED_OWNER = "The decision view closed before saving. No owner change was submitted.";
+const MISSING_CONFLICT = "The decision is missing or conflicted. Refresh before voting.";
+const MAX_LINKS_MSG = "A decision links at most 50 tasks, pages and decisions.";
 const UNTRANSLATED = "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.";
 const REF_RE = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi;
+const IDENTITY_METHODS = ["getActor", "refresh", "list", "get", "mutate", "errors"];
+const retired = new WeakSet();
 
-function errorMessage(error) {
-  const source = error instanceof Error ? error.message : String(error || "Unknown error");
-  const text = t(source, error?.values || {});
-  const shown = text !== source || language() === "en" || /[\u3400-\u9fff]/u.test(text) ? text : t(UNTRANSLATED);
-  return shown.replace(REF_RE, hit => t(hit.includes("-") ? "[record reference]" : "[revision]")).slice(0, 500);
-}
+const END_REASONS = {
+  empty: "No votes yet",
+  "below-quorum": "Quorum not reached",
+  tie: "Tied: {name} decides",
+  counting: "Counting votes",
+};
 
-const coded = (code, message, values = {}, extra = {}) => Object.assign(new Error(message), { code, values, ...extra });
-
-function agentError(error) {
-  if (!(error instanceof Error)) return new Error(String(error || "Unknown error"));
-  error.message = error.message.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(error.values || {}, k) ? String(error.values[k]) : m));
-  return error;
-}
-
-const END_REASONS = { empty: "No votes yet", "below-quorum": "Quorum not reached", tie: "Tied: {name} decides", counting: "Counting votes" };
 const END_ERRORS = {
   conflict: "Resolve the decision's conflicts first.",
   archived: "This decision is archived. Unarchive it before ending the vote.",
@@ -4178,37 +4317,424 @@ const END_ERRORS = {
   "other-choice": "Choose one of the options: {options}.",
 };
 
+const coded = (code, msg, values = {}, extra = {}) => Object.assign(new Error(msg), { code, values, ...extra });
+const need = (ok, code, msg, values) => { if (!ok) throw coded(code, msg, values); };
+const must = (ok, msg) => { if (!ok) throw new Error(msg); };
+const queued = (plugin, fn) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(fn) : fn());
+const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
+const routerOf = app => app?.[SHARED_KEY]?.router || null;
+const canPickMembers = api => typeof api?.pickMembers === "function";
+
+function provider(app) {
+  const api = pluginApi(app, "orbit-identity");
+  return api?.version === 1 && api.workspace?.version === 1 && IDENTITY_METHODS.every(m => typeof api[m] === "function") ? api : null;
+}
+
+function isAdminApi(api, actor) {
+  try { return !!actor && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; }
+  catch { return false; }
+}
+
+const manages = (api, d, actor) => !!actor && !!d && (d.values?.owner === actor || isAdminApi(api, actor));
+const isAdmin = (app, login) => isAdminApi(provider(app), login);
+
+function personName(api, login) {
+  if (!login) return t("Unknown");
+  try { return api?.getMembers?.().find(m => m.id === login)?.label || login; }
+  catch { return login; }
+}
+
+function followPage(api, path) {
+  let next = null;
+  try { next = api?.moves?.resolve?.(path) ?? null; } catch {}
+  return typeof next === "string" && next && safeNotePath(next) ? next : path;
+}
+
+function followedLinks(api, values) {
+  if (!Array.isArray(values?.links) || !values.links.some(l => l?.kind === "page")) return values;
+  const seen = new Set(), links = [];
+  for (const l of values.links) {
+    const next = l?.kind === "page" ? { ...l, target: followPage(api, l.target) } : l;
+    const k = `${next?.kind}\0${next?.target}`;
+    if (!seen.has(k)) { seen.add(k); links.push(next); }
+  }
+  return { ...values, links };
+}
+
+function withMovedLinks(api, values, patch) {
+  if (patch.links) return patch;
+  let fmt = 1;
+  try { fmt = api?.team?.()?.decisionFormat === 2 ? 2 : 1; } catch {}
+  if (fmt < 2) return patch;
+  const f = followedLinks(api, values);
+  return f === values || JSON.stringify(f.links) === JSON.stringify(values.links) ? patch : { ...patch, links: f.links };
+}
+
+function boardProvider(app) {
+  const api = pluginApi(app, "orbit-board");
+  return api?.version === 1 && typeof api.openTask === "function" ? api : null;
+}
+
+function canOpenTask(app, api, taskId) {
+  if (!taskId) return false;
+  if (routerOf(app)?.has?.("board.openTask") || boardProvider(app)) return true;
+  const p = typeof api?.workspace?.openSource === "function" && api.get?.("task", taskId)?.source?.path;
+  return !!p && !!app?.vault?.getAbstractFileByPath?.(p);
+}
+
+async function openLinkedTask(app, api, taskId) {
+  must(taskId, "This decision has no available task link. Refresh its journal first.");
+  const r = routerOf(app);
+  if (typeof r?.open === "function" && await r.open("board.openTask", { id: taskId })) return true;
+  const board = boardProvider(app);
+  if (board) return board.openTask(taskId);
+  must(canOpenTask(app, api, taskId), "Enable Orbit Board with API v1 to open the linked task.");
+  return api.workspace.openSource(taskId);
+}
+
+function commentsApi(app) {
+  const api = pluginApi(app, "orbit-comments");
+  return api?.version === 1 && typeof api.renderDiscussion === "function" && !retired.has(api) ? api : null;
+}
+
+function retireComments(app) {
+  const api = pluginApi(app, "orbit-comments");
+  if (api && typeof api === "object") retired.add(api);
+}
+
+function requireIdentity(app, expected) {
+  const api = provider(app);
+  must(api, NO_IDENTITY);
+  const actor = api.getActor();
+  must(actor, "Refresh your Git identity in Orbit Identity before writing.");
+  must(!expected || actor === expected, "Your identity changed. Review the form under the current identity before saving.");
+  must(!api.errors().length, "The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.");
+  return api;
+}
+
+async function refreshedIdentity(app, actor) {
+  const api = requireIdentity(app, actor);
+  await api.refresh();
+  must(requireIdentity(app, actor) === api, "Orbit Identity reloaded during this action. Review and try again.");
+  return api;
+}
+
+function errorMessage(error) {
+  const src = error instanceof Error ? error.message : String(error || "Unknown error");
+  const text = t(src, error?.values || {});
+  const shown = text !== src || language() === "en" || /[\u3400-\u9fff]/u.test(text) ? text : t(UNTRANSLATED);
+  return shown.replace(REF_RE, h => t(h.includes("-") ? "[record reference]" : "[revision]")).slice(0, 500);
+}
+
+function agentError(error) {
+  if (!(error instanceof Error)) return new Error(String(error || "Unknown error"));
+  error.message = error.message.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(error.values || {}, k) ? String(error.values[k]) : m));
+  return error;
+}
+
 function endRefusal(plan, api) {
   const key = plan.other && (plan.code === "choose" || plan.code === "choice") ? `other-${plan.code}` : plan.code;
-  return coded(plan.code, END_ERRORS[key] || "The vote cannot end now.",
-    { name: __orbitUse("orbit-decisions/src/ui.js").personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
-    { tied: plan.tied || [], decider: plan.decider || "" });
+  return coded(
+    plan.code, END_ERRORS[key] || "The vote cannot end now.",
+    { name: personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
+    { tied: plan.tied || [], decider: plan.decider || "" },
+  );
 }
 
 const notifyError = error => new Notice(t("Orbit Decisions: {message}", { message: errorMessage(error) }));
 
-module.exports = { errorMessage, coded, agentError, END_REASONS, endRefusal, notifyError };
+module.exports = {
+  COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
+  MISSING_CONFLICT, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
+  manages, isAdmin, personName, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask,
+  openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
+  errorMessage, agentError, endRefusal, notifyError,
+};
+
+},
+"orbit-core/storage/vault-paths.js": (module, exports) => {
+"use strict";
+
+const PHYSICAL_TTL = 2000;
+const PHYSICAL_BACKSTOP = 600000;
+const PHYSICAL_MAX = 20000;
+const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
+const BASE_REALPATHS_MAX = 256;
+const DIR_REALPATHS_MAX = 4096;
+
+function isPathCheckRegistry(value) {
+  return Boolean(value) && typeof value === "object"
+    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
+    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
+}
+
+function pathCheckRegistry() {
+  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
+  if (isPathCheckRegistry(existing)) return existing;
+  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
+  try {
+    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
+  } catch {
+    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
+  }
+  return registry;
+}
+
+function normalizePath(value) {
+  return String(value ?? "").replace(/\\/g, "/");
+}
+
+function within(target, folder) {
+  if (typeof target !== "string" || typeof folder !== "string") return false;
+  if (folder === "") return true;
+  return target === folder || target.startsWith(`${folder}/`);
+}
+
+const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
+const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
+
+function archivedPath(path, app = null) {
+  if (typeof path !== "string" || !path) return false;
+  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
+  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+}
+
+function excludedFolderPath(path) {
+  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
+function hiddenPath(path) {
+  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
+}
+
+function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
+  if (typeof path !== "string" || hiddenPath(path)) return true;
+  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
+  return extraProtectedPrefixes.some(prefix => within(path, prefix));
+}
+
+function safePath(path, extension = "md", { excluded } = {}) {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
+    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
+    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
+    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
+    && !(typeof excluded === "function" && excluded(path));
+}
+
+function vaultRelative(path) {
+  return normalizePath(path).replace(/^\/+|\/+$/g, "");
+}
+
+function namedRelatives(paths) {
+  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
+  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
+  return relatives.length && relatives.every(Boolean) ? relatives : null;
+}
+
+function forgetPhysicalPaths(paths) {
+  const registry = pathCheckRegistry();
+  const relatives = namedRelatives(paths);
+  if (relatives) {
+    for (const relative of relatives) registry.forgotten.add(relative);
+    return;
+  }
+  registry.forgotten.clear();
+  registry.checks.clear();
+  registry.bases.clear();
+  registry.dirs.clear();
+}
+
+function coveredByForgotten(forgotten, relative) {
+  if (forgotten.has(relative)) return true;
+  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
+    if (forgotten.has(relative.slice(0, slash))) return true;
+  }
+  return false;
+}
+
+function applyForgotten(registry) {
+  const { forgotten } = registry;
+  if (!forgotten.size) return;
+  for (const [key, entry] of registry.checks) {
+    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
+  }
+  for (const [key, entry] of registry.dirs) {
+    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
+  }
+  forgotten.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const { bases } = pathCheckRegistry();
+  const cached = bases.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
+  bases.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const { dirs } = pathCheckRegistry();
+  const key = `${base}\0${relDir}`;
+  const cached = dirs.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
+  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
+  dirs.set(key, entry);
+  return entry;
+}
+
+function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
+  let fs;
+  let paths;
+  try {
+    fs = require("node:fs");
+    paths = require("node:path");
+  } catch {
+    return;
+  }
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
+  let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  while (true) {
+    try {
+      fs.lstatSync(candidate);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = paths.dirname(candidate);
+      if (parent === candidate) break;
+      candidate = parent;
+    }
+  }
+  const target = fs.realpathSync(candidate);
+  const resolved = paths.relative(root, target);
+  let visible = resolved.split(paths.sep).join("/");
+  for (const prefix of allowHiddenRoots) {
+    if (within(visible, prefix)) {
+      visible = `Hidden${visible.slice(prefix.length)}`;
+      break;
+    }
+  }
+  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || (resolved && !safePath(`${visible}/probe.md`))) {
+    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+  }
+}
+
+function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const registry = pathCheckRegistry();
+  applyForgotten(registry);
+  const { checks } = registry;
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
+  const now = Date.now();
+  const cached = checks.get(key);
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
+    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
+    return;
+  }
+  let outside = false;
+  try {
+    checkPhysicalPath(base, relative, allowHiddenRoots);
+  } catch (error) {
+    if (error?.physical !== true) throw error;
+    outside = true;
+  }
+  if (checks.size >= PHYSICAL_MAX) checks.clear();
+  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+
+function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
+  return safePath(path, "md") && path.length > 3
+    && path.split("/").every(part => !excludedPattern.test(part));
+}
+
+function parentFolders(path) {
+  const parts = String(path || "").split("/").slice(0, -1);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    out.push(parts.slice(0, i + 1).join("/"));
+  }
+  return out;
+}
+
+module.exports = {
+  ARCHIVE_FOLDER_SEGMENT,
+  EXCLUDED_FOLDER_SEGMENT,
+  PATH_CHECKS_REGISTRY_KEY,
+  BASE_REALPATHS_MAX,
+  DIR_REALPATHS_MAX,
+  normalizePath,
+  within,
+  archivedPath,
+  excludedFolderPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  safeNotePath,
+  forgetPhysicalPaths,
+  assertPhysicalPath,
+  parentFolders,
+};
 
 },
 "orbit-decisions/src/ui.js": (module, exports) => {
 "use strict";
 
-const { Component, setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { Component } = require("obsidian");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { createLiveEditor } = __orbitUse("orbit-core/ui/live-editor.js");
 const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
+const { chip: kitChip, banner: kitBanner } = __orbitUse("orbit-core/ui/controls.js");
+const { pickTasks, chipList, taskItem } = __orbitUse("orbit-core/collab/pickers.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-const { renderSafeMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
+const { renderSafeMarkdown, splitPlainTextParagraphs } = __orbitUse("orbit-core/markdown/safe-markdown.js");
+const { provider, canPickMembers, commentsApi, personName, NO_IDENTITY } = __orbitUse("orbit-decisions/src/providers.js");
 
 const LONG_TOAST_MS = 10000;
-const PLAIN_SYNTAX = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
-const PLAIN_BLOCK = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+const MOD_MAP = { p: "primary", q: "quiet", l: "link", d: "danger" };
 let uid = 0;
 
-function element(parent, tag, text, className, attrs) {
+function element(parent, tag, text, cls, attrs) {
   const node = parent.ownerDocument.createElement(tag);
   if (text !== undefined) node.textContent = String(text);
-  if (className) node.className = className;
+  if (cls) node.className = cls;
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v === undefined) continue;
@@ -4222,19 +4748,42 @@ function element(parent, tag, text, className, attrs) {
   return node;
 }
 
-const el = (parent, tag, cls, text, attrs) => element(parent, tag, text, cls, attrs);
+const el = (p, tag, cls, text, attrs) => element(p, tag, text, cls, attrs);
+const button = (p, text, fn, cls) => element(p, "button", t(text), cls, { type: "button", on: { click: fn } });
+const ico = (p, name, cls = "od-ico", attrs) => { const s = el(p, "span", cls, undefined, attrs); kit.fillIcon(s, name); return s; };
+const spacer = p => el(p, "span", "orbit-ui-spacer");
+const heading = (p, key) => el(p, "h3", "orbit-ui-modal-section-title", t(key));
+const help = (p, key, cls = "orbit-ui-field-help") => el(p, "p", cls, t(key));
+const option = (sel, value, label) => el(sel, "option", undefined, label, { value });
+const setLabel = (node, text) => { (node.labelEl || node).textContent = text; };
+const uniqueId = prefix => `${prefix}-${++uid}`;
+const feedbackLine = p => el(p, "p", "orbit-decisions-feedback od-sub", "", { role: "status", hidden: true });
+const chip = (p, text, tone = "gray", cls = "") => {
+  const n = kitChip(p, { text, tone });
+  if (cls) n.classList.add(...cls.split(/\s+/));
+  return n;
+};
+const setChip = (n, text, tone, hide = false) => {
+  n.hidden = hide;
+  if (!hide) { (n.querySelector(".orbit-ui-chip-label") || n).textContent = text; n.dataset.tone = tone; }
+};
+const banner = (p, { cls = "", hidden = false, ...opts } = {}) => {
+  const b = kitBanner(p, opts);
+  if (cls) b.el.classList.add(...cls.split(/\s+/));
+  if (hidden) b.el.hidden = true;
+  return b;
+};
 
-function button(parent, text, action, className) {
-  return element(parent, "button", t(text), className, { type: "button", on: { click: action } });
-}
-
-function kitButton(parent, label, action, { icon = "", mods = [], actionName = "", hidden = false, title = "", cls = "" } = {}) {
-  const size = mods.find(m => m === "small" || m === "large");
-  const node = kit.button(parent, { label: t(label), icon: icon || undefined, size, variant: mods.filter(m => m !== size && m !== "flush").join(" "), onClick: action || undefined });
-  if (mods.includes("flush")) node.classList.add("mod-flush");
+function kb(p, label, fn, mods = "", icon = "", actionName = "", { hidden = false, title = "", cls = "" } = {}) {
+  const variant = [...mods].map(c => MOD_MAP[c]).filter(Boolean).join(" ");
+  const node = kit.button(p, {
+    label: t(label), icon: icon || undefined, size: mods.includes("s") ? "small" : undefined,
+    variant, onClick: fn || undefined,
+  });
+  if (mods.includes("f")) node.classList.add("mod-flush");
   if (cls) node.classList.add(...cls.split(/\s+/));
   node.labelEl = node.querySelector(".orbit-ui-btn-label");
-  if (!node.labelEl) { node.classList.remove("mod-icon"); node.labelEl = element(node, "span", undefined, "orbit-ui-btn-label"); }
+  if (!node.labelEl) { node.classList.remove("mod-icon"); node.labelEl = el(node, "span", "orbit-ui-btn-label"); }
   if (icon) node.dataset.icon = icon;
   if (actionName) node.dataset.action = actionName;
   if (hidden) node.hidden = true;
@@ -4242,13 +4791,11 @@ function kitButton(parent, label, action, { icon = "", mods = [], actionName = "
   return node;
 }
 
-const setLabel = (node, text) => { (node.labelEl || node).textContent = text; };
-
 function setButtonIcon(node, icon) {
-  if (node.dataset.icon === icon || typeof setIcon !== "function") return;
-  const holder = node.ownerDocument.createElement("span");
-  setIcon(holder, icon);
-  const svg = holder.querySelector("svg");
+  if (node.dataset.icon === icon) return;
+  const h = node.ownerDocument.createElement("span");
+  if (!kit.fillIcon(h, icon)) return;
+  const svg = h.querySelector("svg");
   if (!svg) return;
   svg.setAttribute("aria-hidden", "true");
   const old = [...node.children].find(c => c.tagName?.toLowerCase() === "svg");
@@ -4256,106 +4803,91 @@ function setButtonIcon(node, icon) {
   node.dataset.icon = icon;
 }
 
-function chip(parent, text, tone = "gray", className = "") {
-  return element(parent, "span", text, `orbit-ui-chip${className ? ` ${className}` : ""}`, { data: { tone } });
+function fieldWrap(p, tag, title, build, desc = "") {
+  const w = el(p, tag, "orbit-ui-field");
+  el(w, "span", "orbit-ui-field-label", t(title));
+  const c = build(w);
+  if (desc) el(w, "span", "orbit-ui-field-help", t(desc));
+  return c;
 }
 
-function field(parent, title, description, tag = "input", attrs) {
-  const label = el(parent, "label", "orbit-ui-field");
-  el(label, "span", "orbit-ui-field-label", t(title));
-  const control = element(label, tag, undefined, tag === "select" ? "dropdown" : undefined, attrs);
-  if (description) el(label, "span", "orbit-ui-field-help", t(description));
-  return control;
+const field = (p, title, desc, tag = "input", attrs) => fieldWrap(p, "label", title, w => el(w, tag, tag === "select" ? "dropdown" : "", undefined, attrs), desc);
+const fieldBlock = (p, title, build, desc = "") => fieldWrap(p, "div", title, build, desc);
+
+function selectField(p, title, items, value, attrs) {
+  const sel = field(p, title, undefined, "select", attrs);
+  for (const [k, s] of items) option(sel, k, t(s));
+  if (value !== undefined) sel.value = value;
+  return sel;
 }
 
-function fieldBlock(parent, title, build, description = "") {
-  const wrap = el(parent, "div", "orbit-ui-field");
-  el(wrap, "span", "orbit-ui-field-label", t(title));
-  const control = build(wrap);
-  if (description) el(wrap, "span", "orbit-ui-field-help", t(description));
-  return control;
+function advancedSection(p, title = "More") {
+  const sec = el(p, "details", "orbit-ui-section orbit-decisions-advanced");
+  el(el(sec, "summary", "orbit-ui-section-header"), "span", "orbit-ui-section-title", t(title));
+  return sec;
 }
 
-function advancedSection(parent, title = "More") {
-  const section = el(parent, "details", "orbit-ui-section orbit-decisions-advanced");
-  el(el(section, "summary", "orbit-ui-section-header"), "span", "orbit-ui-section-title", t(title));
-  return section;
-}
-
-const option = (select, value, label) => element(select, "option", label, undefined, { value });
-const checkbox = (parent, text, checked = false, attrs) => {
-  const label = el(parent, "label", "od-chk");
-  const input = element(label, "input", undefined, undefined, { type: "checkbox", checked, ...attrs });
-  element(label, "span", t(text));
+function checkbox(p, text, checked = false, attrs) {
+  const label = el(p, "label", "od-chk");
+  const input = el(label, "input", "", undefined, { type: "checkbox", checked, ...attrs });
+  el(label, "span", "", t(text));
   return input;
-};
-const sectionHeader = (parent, title) => {
-  const head = el(parent, "div", "orbit-decisions-section-header od-flex");
-  el(head, "h3", "orbit-ui-modal-section-title", t(title));
+}
+
+const titleField = (p, opts) => el(p, "input", "od-tin", undefined, {
+  type: "text", placeholder: t("What needs to be decided?"), "aria-label": t("Question"), data: { field: "title" }, ...opts,
+});
+const otherCheckbox = (p, checked, onChange) => checkbox(p, "Allow Other with a written answer", checked, {
+  data: { field: "other" }, on: { change: onChange },
+});
+
+function sectionHeader(p, title) {
+  const head = el(p, "div", "orbit-decisions-section-header od-flex");
+  heading(head, title);
   return head;
-};
-
-function memoRender(host, prop, target, key, fn, { markdown = false } = {}) {
-  if (host[prop] === key) return false;
-  host[prop] = key;
-  if (markdown) clearMarkdown(host, target);
-  target.replaceChildren();
-  fn(target);
-  return true;
 }
 
-function liveField(app, owner, parent, options = {}) {
-  const editor = createLiveEditor(app, parent, { owner, component: owner, maxHeight: "320px", minHeight: "4.5em", ...options });
-  return {
-    editor, el: editor.el, focus: () => editor.focus(), contains: n => Boolean(n && editor.el.contains(n)),
-    get value() { return editor.getValue(); }, set value(v) { if (editor.getValue() !== String(v ?? "")) editor.setValue(String(v ?? "")); },
-    get disabled() { return editor.disabled; }, set disabled(v) { editor.disabled = v; },
-  };
+function memo(host, name, box, show, deps, fn, md = false) {
+  box.hidden = !show;
+  const key = show ? JSON.stringify([deps, language()]) : "", store = host._m ||= {};
+  if (store[name] === key) return;
+  store[name] = key;
+  if (md) clearMarkdown(host, box);
+  box.replaceChildren();
+  if (show) fn(box);
 }
 
-function lazyField(create) {
-  let inner = null;
-  let value = "";
-  let disabled = false;
-  const lazy = {
-    get created() { return inner !== null; },
-    get editor() { return inner?.editor || null; },
-    get el() { return inner?.el || null; },
-    get value() { return inner ? inner.value : value; },
-    set value(v) {
-      if (inner) inner.value = v;
-      else value = String(v ?? "");
-    },
-    get disabled() { return inner ? inner.disabled : disabled; },
-    set disabled(v) {
-      if (inner) inner.disabled = v;
-      else disabled = Boolean(v);
-    },
+function mountMarkdownEditor(app, owner, p, { field: name, placeholder, minHeight, sourcePath, onChange, onSubmit, onEscape } = {}) {
+  const slot = el(p, "div");
+  let ed = null, value = "", disabled = false;
+  const api = {
+    get created() { return ed !== null; },
+    get editor() { return ed; },
+    get el() { return ed?.el || null; },
+    get value() { return ed ? ed.getValue() : value; },
+    set value(v) { const s = String(v ?? ""); if (ed) { if (ed.getValue() !== s) ed.setValue(s); } else value = s; },
+    get disabled() { return ed ? ed.disabled : disabled; },
+    set disabled(v) { disabled = !!v; if (ed) ed.disabled = disabled; },
     materialize() {
-      if (!inner) {
-        inner = create(value);
-        inner.disabled = disabled;
+      if (!ed) {
+        ed = createLiveEditor(app, slot, {
+          owner, component: owner, maxHeight: "320px", minHeight: minHeight || "4.5em",
+          value, sourcePath, placeholder: t(placeholder), onChange, onSubmit, onEscape,
+        });
+        if (name) ed.el.dataset.field = name;
+        ed.disabled = disabled;
       }
-      return inner;
+      return api;
     },
-    focus() { lazy.materialize().focus(); },
-    contains: n => Boolean(inner?.contains(n)),
+    focus() { api.materialize(); ed.focus(); },
+    contains: n => !!n && !!ed?.el.contains(n),
   };
-  return lazy;
-}
-
-function mountMarkdownEditor(app, owner, parent, { field: fieldName, placeholder, minHeight, sourcePath, onChange, onSubmit, onEscape } = {}) {
-  const slot = element(parent, "div");
-  return lazyField(value => {
-    const f = liveField(app, owner, slot, { value, sourcePath, placeholder: t(placeholder), ...(minHeight ? { minHeight } : {}), onChange, onSubmit, onEscape });
-    if (fieldName) f.el.dataset.field = fieldName;
-    return f;
-  });
+  return api;
 }
 
 function mountDiscussion(host, { force = false, missingText = "", extra = {} } = {}) {
   if (!host.discussionEl) return;
-  const api = __orbitUse("orbit-decisions/src/providers.js").commentsApi(host.plugin.app);
+  const api = commentsApi(host.plugin.app);
   if (!force && api === host.discussionApi) return;
   host.discussionCleanup?.();
   host.discussionCleanup = null;
@@ -4369,14 +4901,14 @@ function mountDiscussion(host, { force = false, missingText = "", extra = {} } =
   if (host.discussionCleanup?.toggle && host.headerActions) host.headerActions.appendChild(host.discussionCleanup.toggle);
 }
 
-function renderOutcomeCard(owner, target, decision, { app, sourcePath = "", selected = "", explained = false, counts = [], breaker = "", api = null } = {}) {
+function renderOutcomeCard(owner, target, d, { app, sourcePath = "", selected = "", explained = false, counts = [], breaker = "", api = null } = {}) {
   const head = el(target, "div", "od-head od-flex");
-  if (typeof setIcon === "function") setIcon(el(head, "span", "od-ico"), "check-circle-2");
-  element(head, "strong", t("Outcome"));
+  ico(head, "check-circle-2");
+  el(head, "strong", "", t("Outcome"));
   if (breaker) el(head, "span", "od-sub", t("{name} broke the tie", { name: personName(api, breaker) }));
   if (selected) {
     renderMarkdown(owner, el(target, "div", "od-olbl"), selected, app, sourcePath);
-    if (explained) renderMarkdown(owner, el(target, "div", "od-orat"), decision.values.rationale, app, sourcePath);
+    if (explained) renderMarkdown(owner, el(target, "div", "od-orat"), d.values.rationale, app, sourcePath);
   } else if (counts.length) {
     el(head, "span", "od-sub", t("Multiple choices \u00b7 final counts"));
     const list = el(target, "ol", "od-rc od-col");
@@ -4390,31 +4922,26 @@ function renderOutcomeCard(owner, target, decision, { app, sourcePath = "", sele
 
 function busy(control, task, { onSlow = null } = {}) {
   const { runBusy } = __orbitUse("orbit-core/ui/loading.js"), { LOAD_TIMEOUT_CODE } = __orbitUse("orbit-core/ui/load-state.js");
-  let running = null;
-  return runBusy(control, () => (running = task())).catch(err => {
+  let run = null;
+  return runBusy(control, () => (run = task())).catch(err => {
     if (err?.code !== LOAD_TIMEOUT_CODE) throw err;
     if (!onSlow) throw new Error("Loading took too long.");
     onSlow();
-    return running;
+    return run;
   });
 }
 
-const uniqueId = prefix => `${prefix}-${++uid}`;
-
-function iconButton(parent, icon, label, action, className = "") {
-  const node = kit.iconButton(parent, { icon, label: t(label), size: "small", onClick: e => { e?.stopPropagation?.(); action(e); } });
-  if (className) node.classList.add(...className.split(/\s+/));
-  return node;
+function iconButton(p, icon, label, fn, cls = "") {
+  const n = kit.iconButton(p, { icon, label: t(label), size: "small", onClick: e => { e?.stopPropagation?.(); fn(e); } });
+  if (cls) n.classList.add(...cls.split(/\s+/));
+  return n;
 }
-
-const feedbackLine = parent => el(parent, "p", "orbit-decisions-feedback od-sub", "", { role: "status", hidden: true });
 
 function report(node, message, kind = "success") {
   if (!node) return;
   clearTimeout(node.orbitTimer);
   node.orbitTimer = null;
-  node.textContent = message || "";
-  node.hidden = !message;
+  Object.assign(node, { textContent: message || "", hidden: !message });
   node.dataset.kind = kind;
   if (!message || kind === "error" || node.isConnected === false) return;
   node.orbitTimer = setTimeout(() => { node.orbitTimer = null; node.textContent = ""; node.hidden = true; }, 6000);
@@ -4422,92 +4949,95 @@ function report(node, message, kind = "success") {
 }
 
 function clearReports(root) {
-  for (const n of root?.querySelectorAll?.(".orbit-decisions-feedback") || []) {
-    clearTimeout(n.orbitTimer);
-    n.orbitTimer = null;
-  }
+  for (const n of root?.querySelectorAll?.(".orbit-decisions-feedback") || []) { clearTimeout(n.orbitTimer); n.orbitTimer = null; }
 }
-const personName = (api, login) => { if (!login) return t("Unknown"); try { return api?.getMembers?.().find(m => m.id === login)?.label || login; } catch { return login; } };
-const membersKey = api => { try { return (api?.getMembers?.() || []).map(m => `${m.id}:${m.label || ""}`).join("|"); } catch { return ""; } };
-function person(parent, api, login) {
-  const n = el(parent, "span", "od-psn");
-  api?.renderPerson?.(n, login);
-  el(n, "span", "od-trim", personName(api, login));
-  return n;
-}
-const namesOf = (api, logins, limit = 3) => { const names = logins.slice(0, limit).map(l => personName(api, l)).join(t(", ")); return logins.length > limit ? t("{names} and {count} more", { names, count: logins.length - limit }) : names; };
 
-function sentence(parent, template, key, node, values = {}) {
+const membersKey = api => { try { return (api?.getMembers?.() || []).map(m => `${m.id}:${m.label || ""}`).join("|"); } catch { return ""; } };
+function person(p, api, login) { const n = el(p, "span", "od-psn"); api?.renderPerson?.(n, login); el(n, "span", "od-trim", personName(api, login)); return n; }
+const namesOf = (api, logins, limit = 3) => {
+  const names = logins.slice(0, limit).map(l => personName(api, l)).join(t(", "));
+  return logins.length > limit ? t("{names} and {count} more", { names, count: logins.length - limit }) : names;
+};
+
+function sentence(p, template, key, node, values = {}) {
   const [before, after = ""] = t(template, { ...values, [key]: "\u0000" }).split("\u0000");
-  if (before) element(parent, "span", before);
-  parent.appendChild(node);
-  if (after) element(parent, "span", after);
+  if (before) el(p, "span", "", before);
+  p.appendChild(node);
+  if (after) el(p, "span", "", after);
 }
+
+const showToast = (opts, target) => __orbitUse("orbit-core/ui/overlay.js").toast(target || globalThis.activeDocument || globalThis.document, opts);
 
 function undoToast(target, { text, onUndo, undoName = "", owner = null } = {}) {
-  const entry = __orbitUse("orbit-core/ui/overlay.js").toast(target, { text, owner, timeoutMs: LONG_TOAST_MS, action: { label: t("Undo"), onClick: onUndo } });
+  const entry = showToast({ text, owner, timeoutMs: LONG_TOAST_MS, action: { label: t("Undo"), onClick: onUndo } }, target);
   const undo = entry.el.querySelector("[data-action=\"toast-action\"]");
   if (undo) { undo.classList.add("orbit-decisions-undo"); if (undoName) undo.setAttribute("aria-label", undoName); }
   return entry;
 }
 
-function clearMarkdown(owner, parent) {
+function clearMarkdown(owner, p) {
   if (!owner?.markdownViews) return;
   for (const [target, entry] of owner.markdownViews) {
-    if (target === parent || parent.contains(target)) { if (entry.component) owner.removeChild(entry.component); owner.markdownViews.delete(target); }
+    if (target === p || p.contains(target)) { if (entry.component) owner.removeChild(entry.component); owner.markdownViews.delete(target); }
   }
 }
 
-function plainParagraphs(source) {
-  if (!source.trim()) return [];
-  if (PLAIN_SYNTAX.test(source)) return null;
-  const parts = source.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "").split(/\n(?:[ \t]*\n)+/);
-  return parts.some(p => p.includes("\n") || PLAIN_BLOCK.test(p)) ? null : parts.map(p => p.trim());
-}
-
-function renderMarkdown(owner, parent, text, app, sourcePath = "") {
+function renderMarkdown(owner, p, text, app, sourcePath = "") {
   const source = String(text || "");
   owner.markdownViews ||= new Map();
-  const prev = owner.markdownViews.get(parent);
+  const prev = owner.markdownViews.get(p);
   if (prev?.source === source && prev.sourcePath === sourcePath) return;
-  clearMarkdown(owner, parent);
-  parent.replaceChildren();
-  const paragraphs = plainParagraphs(source);
-  if (paragraphs) {
-    const plain = el(parent, "div", "orbit-ui-markdown od-md");
-    for (const p of paragraphs) element(plain, "p", p);
-    owner.markdownViews.set(parent, { component: null, source, sourcePath });
+  clearMarkdown(owner, p);
+  p.replaceChildren();
+  const paras = !source.trim() ? [] : splitPlainTextParagraphs(source);
+  if (paras) {
+    const plain = el(p, "div", "orbit-ui-markdown od-md");
+    for (const s of paras) el(plain, "p", "", s);
+    owner.markdownViews.set(p, { component: null, source, sourcePath });
     return;
   }
   const component = new Component(), entry = { component, source, sourcePath };
   owner.addChild(component);
-  owner.markdownViews.set(parent, entry);
-  const target = el(parent, "div", "orbit-ui-markdown od-md"), scratch = parent.ownerDocument.createElement("div");
-  const current = () => owner.markdownViews.get(parent) === entry;
+  owner.markdownViews.set(p, entry);
+  const target = el(p, "div", "orbit-ui-markdown od-md"), scratch = p.ownerDocument.createElement("div");
+  const cur = () => owner.markdownViews.get(p) === entry;
   renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict" }).then(() => {
-    if (!current()) return;
+    if (!cur()) return;
     while (scratch.firstChild) target.appendChild(scratch.firstChild);
     if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
-  }).catch(() => { if (current()) target.textContent = source; });
+  }).catch(() => { if (cur()) target.textContent = source; });
 }
 
-function buildOptionEditor(parent, { sortable = false, presets = null, onPreset = null, onInput = null, onSync = null } = {}) {
-  const section = el(parent, "div", "orbit-ui-field orbit-decisions-option-editor od-col");
-  const head = el(section, "div", "orbit-decisions-section-header od-flex");
+function taskChooser(app, box, { taskId = "", locked = false, choose, open = null }) {
+  box.replaceChildren();
+  const api = provider(app), linked = taskId ? api?.get("task", taskId) : null;
+  if (taskId) {
+    chipList(box, {
+      items: [{ id: taskId, label: linked ? taskItem(linked).title : t("Linked task unavailable"), icon: "list-checks", onOpen: linked && open ? () => open(taskId) : null }],
+      disabled: locked, onRemove: () => choose(""),
+    });
+  }
+  if (locked) { if (!taskId) el(box, "span", "od-fact", t("None")); return; }
+  const btn = kb(box, taskId ? "Change" : "Link task", () => pickTasks(app, {
+    tasks: (api?.list("task") || []).filter(item => !Object.keys(item?.conflicts || {}).length),
+    selected: taskId ? [taskId] : [], title: t("Linked task"), onApply: choose,
+  }), "qs", taskId ? "" : "list-checks");
+  if (!api) { btn.disabled = true; btn.title = t(NO_IDENTITY); }
+}
+
+function buildOptionEditor(p, { sortable = false, presets = null, onPreset = null, onInput = null, onSync = null } = {}) {
+  const sec = el(p, "div", "orbit-ui-field orbit-decisions-option-editor od-col");
+  const head = el(sec, "div", "orbit-decisions-section-header od-flex");
   el(head, "span", "orbit-ui-field-label", t("Options"));
   if (sortable) el(head, "span", "od-sub od-auto", t("Drag to reorder, or press Alt+\u2191/\u2193"));
-  else if (presets) {
-    el(head, "span", "orbit-ui-spacer");
-    const box = el(head, "div", "od-flex");
-    for (const [name, label] of presets) kitButton(box, label, () => onPreset?.(name), { mods: ["quiet", "small"] });
-  }
-  const list = el(section, "div", `od-orows od-col${sortable ? " is-sortable" : ""}`, undefined, { data: { field: "options" } });
+  else if (presets) { spacer(head); const box = el(head, "div", "od-flex"); for (const [k, l] of presets) kb(box, l, () => onPreset?.(k), "qs"); }
+  const list = el(sec, "div", `od-orows od-col${sortable ? " is-sortable" : ""}`, undefined, { data: { field: "options" } });
   const rows = [];
   let dragging = null, addButton = null;
-  const sync = (multiple = false) => {
+  const sync = (multiple = list.classList.contains("is-multiple")) => {
     const shown = [...list.children];
     if (shown.length !== rows.length || rows.some((e, i) => shown[i] !== e.row)) for (const e of rows) list.appendChild(e.row);
-    list.classList.toggle("is-multiple", Boolean(multiple));
+    list.classList.toggle("is-multiple", !!multiple);
     rows.forEach((e, i) => {
       e.input.placeholder = t("Option {number}", { number: i + 1 });
       e.input.setAttribute("aria-label", e.input.placeholder);
@@ -4516,108 +5046,112 @@ function buildOptionEditor(parent, { sortable = false, presets = null, onPreset 
     if (addButton) addButton.disabled = rows.length >= 20;
     onSync?.();
   };
+  const reorder = (entry, to) => {
+    const i = rows.indexOf(entry);
+    if (i < 0 || to < 0 || to >= rows.length) return;
+    rows.splice(i, 1);
+    rows.splice(to, 0, entry);
+    sync();
+    entry.input.focus();
+  };
   const removeRow = entry => {
     if (rows.length <= 2) return;
     onInput?.();
-    const idx = rows.indexOf(entry);
-    rows.splice(idx, 1);
+    const i = rows.indexOf(entry);
+    rows.splice(i, 1);
     entry.row.remove();
-    sync(list.classList.contains("is-multiple"));
-    rows[Math.max(0, idx - 1)]?.input.focus();
-  };
-  const moveRow = (entry, step) => {
-    const idx = rows.indexOf(entry), next = idx + step;
-    if (idx < 0 || next < 0 || next >= rows.length) return;
-    rows.splice(idx, 1);
-    rows.splice(next, 0, entry);
-    sync(list.classList.contains("is-multiple"));
-    entry.input.focus();
+    sync();
+    rows[Math.max(0, i - 1)]?.input.focus();
   };
   const addRow = (label = "", id = "", after = null) => {
     if (rows.length >= 20) return null;
     const row = el(list, "div", "orbit-decisions-option-row");
     if (sortable) {
-      const grip = el(row, "span", "od-drag", undefined, { "aria-hidden": "true", title: t("Drag to reorder"), on: {
-        pointerdown: () => {
-          row.draggable = true;
-          const win = row.ownerDocument?.defaultView || globalThis;
-          const reset = () => { row.draggable = false; win.removeEventListener?.("pointerup", reset); win.removeEventListener?.("pointercancel", reset); };
-          win.addEventListener?.("pointerup", reset, { once: true });
-          win.addEventListener?.("pointercancel", reset, { once: true });
-        },
-      } });
-      if (typeof setIcon === "function") setIcon(grip, "grip-vertical");
+      ico(row, "grip-vertical", "od-drag", { "aria-hidden": "true", title: t("Drag to reorder"), on: { pointerdown: () => {
+        row.draggable = true;
+        const win = row.ownerDocument?.defaultView || globalThis;
+        const off = () => { row.draggable = false; for (const ev of ["pointerup", "pointercancel"]) win.removeEventListener?.(ev, off); };
+        for (const ev of ["pointerup", "pointercancel"]) win.addEventListener?.(ev, off, { once: true });
+      } } });
     }
     el(row, "span", "od-mark");
-    const input = element(row, "input", undefined, undefined, { type: "text", value: label, on: {
+    const input = el(row, "input", "", undefined, { type: "text", value: label, on: {
       input: () => onInput?.(),
       keydown: e => {
         if (e.isComposing) return;
-        if (sortable && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); moveRow(entry, e.key === "ArrowUp" ? -1 : 1); }
-        else if (e.key === "Enter" && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); addRow("", "", entry)?.input.focus(); }
+        if (sortable && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          reorder(entry, rows.indexOf(entry) + (e.key === "ArrowUp" ? -1 : 1));
+        } else if (e.key === "Enter" && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); addRow("", "", entry)?.input.focus(); }
         else if (e.key === "Backspace" && !input.value && rows.length > 2) { e.preventDefault(); removeRow(entry); }
       },
     } });
     const entry = { id, row, input, remove: iconButton(row, "x", "Remove option", () => removeRow(entry)) };
     entry.remove.tabIndex = -1;
     if (sortable) {
-      row.addEventListener("dragstart", e => {
-        dragging = entry;
-        row.classList.add("is-dragging");
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", input.value);
-        }
-      });
-      row.addEventListener("dragend", () => {
-        row.draggable = false;
-        row.classList.remove("is-dragging");
-        dragging = null;
-        for (const r of rows) delete r.row.dataset.drop;
-      });
-      row.addEventListener("dragover", e => {
-        if (!dragging || dragging === entry) return;
-        e.preventDefault();
-        const b = row.getBoundingClientRect?.();
-        row.dataset.drop = b && e.clientY > b.top + b.height / 2 ? "after" : "before";
-      });
-      row.addEventListener("dragleave", () => { delete row.dataset.drop; });
-      row.addEventListener("drop", e => {
-        e.preventDefault();
-        const moving = dragging;
-        const place = row.dataset.drop;
-        delete row.dataset.drop;
-        if (!moving || moving === entry) return;
-        rows.splice(rows.indexOf(moving), 1);
-        rows.splice(rows.indexOf(entry) + (place === "after" ? 1 : 0), 0, moving);
-        sync(list.classList.contains("is-multiple"));
-        moving.input.focus();
-      });
+      const on = {
+        dragstart: e => {
+          dragging = entry;
+          row.classList.add("is-dragging");
+          if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", input.value); }
+        },
+        dragend: () => { row.draggable = false; row.classList.remove("is-dragging"); dragging = null; rows.forEach(r => delete r.row.dataset.drop); },
+        dragover: e => {
+          if (!dragging || dragging === entry) return;
+          e.preventDefault();
+          const b = row.getBoundingClientRect?.();
+          row.dataset.drop = b && e.clientY > b.top + b.height / 2 ? "after" : "before";
+        },
+        dragleave: () => { delete row.dataset.drop; },
+        drop: e => {
+          e.preventDefault();
+          const m = dragging, pos = row.dataset.drop;
+          delete row.dataset.drop;
+          if (!m || m === entry) return;
+          rows.splice(rows.indexOf(m), 1);
+          rows.splice(rows.indexOf(entry) + (pos === "after" ? 1 : 0), 0, m);
+          sync();
+          m.input.focus();
+        },
+      };
+      for (const [ev, fn] of Object.entries(on)) row.addEventListener(ev, fn);
     }
     rows.splice(after ? rows.indexOf(after) + 1 : rows.length, 0, entry);
-    sync(list.classList.contains("is-multiple"));
+    sync();
     return entry;
   };
-  addButton = kitButton(section, "Add option", () => { onInput?.(); addRow("", "")?.input.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
-  const setRows = items => { list.replaceChildren(); rows.length = 0; for (const item of items.length ? items : ["", ""]) addRow(typeof item === "string" ? item : item.label, typeof item === "string" ? "" : item.id || ""); };
-  return { section, list, rows, addButton, addRow, setRows, sync };
+  addButton = kb(sec, "Add option", () => { onInput?.(); addRow("", "")?.input.focus(); }, "qsf", "plus");
+  const setRows = items => {
+    list.replaceChildren();
+    rows.length = 0;
+    for (const x of items.length ? items : ["", ""]) addRow(typeof x === "string" ? x : x.label, typeof x === "string" ? "" : x.id || "");
+  };
+  return { section: sec, list, rows, addButton, addRow, setRows, sync };
 }
 
 function buildRuleFields(grid, { app, mode = "single", closesAt = "", deadlineHelp = "", quorum = 1, eligible = [], onChange = null, onMode = null } = {}) {
-  const { localDate, localTime } = __orbitUse("orbit-decisions/src/vote-view.js"), { provider, canPickMembers } = __orbitUse("orbit-decisions/src/providers.js");
-  const modeInput = field(grid, "Voting mode", undefined, "select", { data: { field: "mode" }, on: { change: () => { onMode?.(); onChange?.(); } } });
-  option(modeInput, "single", t("Single choice"));
-  option(modeInput, "multiple", t("Multiple choices"));
-  modeInput.value = mode === "multiple" ? "multiple" : "single";
+  const { localDate, localTime } = __orbitUse("orbit-decisions/src/vote-view.js");
+  const modeInput = selectField(grid, "Voting mode", [["single", "Single choice"], ["multiple", "Multiple choices"]], mode === "multiple" ? "multiple" : "single", {
+    data: { field: "mode" }, on: { change: () => { onMode?.(); onChange?.(); } },
+  });
   let timeInput, deadlineInput;
   fieldBlock(grid, "Deadline", w => {
     const when = el(w, "div", "orbit-decisions-deadline-row");
-    deadlineInput = dateField(when, { value: localDate(closesAt), placeholder: t("No deadline"), label: t("Deadline"), onChange: () => { timeInput.disabled = !deadlineInput.value; onChange?.(); } });
+    deadlineInput = dateField(when, {
+      value: localDate(closesAt), placeholder: t("No deadline"), label: t("Deadline"),
+      onChange: () => { timeInput.disabled = !deadlineInput.value; onChange?.(); },
+    });
     deadlineInput.dataset.field = "deadline";
-    timeInput = el(when, "input", "od-time", undefined, { type: "time", value: localTime(closesAt) || "23:59", disabled: !deadlineInput.value, "aria-label": t("Time"), data: { field: "time" }, on: { change: () => onChange?.() } });
+    timeInput = el(when, "input", "od-time", undefined, {
+      type: "time", value: localTime(closesAt) || "23:59", disabled: !deadlineInput.value,
+      "aria-label": t("Time"), data: { field: "time" }, on: { change: () => onChange?.() },
+    });
     return when;
   }, deadlineHelp);
-  const quorumInput = field(grid, "Quorum", "Minimum counted voters before the vote can end. Zero means no minimum.", "input", { type: "number", min: "0", step: "1", value: String(Number.isSafeInteger(quorum) ? quorum : 1), data: { field: "quorum" }, on: { input: () => onChange?.() } });
+  const quorumInput = field(grid, "Quorum", "Minimum counted voters before the vote can end. Zero means no minimum.", "input", {
+    type: "number", min: "0", step: "1", value: String(Number.isSafeInteger(quorum) ? quorum : 1),
+    data: { field: "quorum" }, on: { input: () => onChange?.() },
+  });
   const state = { eligible: [...eligible] }, voters = el(grid, "div", "orbit-ui-field is-wide");
   el(voters, "span", "orbit-ui-field-label", t("Eligible voters"));
   const people = el(voters, "div", "orbit-decisions-voter-picker od-flex", undefined, { data: { field: "voters" } });
@@ -4626,129 +5160,21 @@ function buildRuleFields(grid, { app, mode = "single", closesAt = "", deadlineHe
     const api = provider(app);
     for (const login of state.eligible) person(people, api, login);
     if (!state.eligible.length) el(people, "span", "od-note", t("All identified members can vote"));
-    const btn = kitButton(people, state.eligible.length ? "Change" : "Choose voters", () => api?.pickMembers?.(state.eligible, sel => { state.eligible = [...new Set(sel)]; renderVoters(); onChange?.(); }), { icon: "users", mods: ["small"] });
-    if (!canPickMembers(api)) { btn.disabled = true; btn.title = t("Enable Orbit Identity with API v1, then refresh this decision."); }
+    const btn = kb(people, state.eligible.length ? "Change" : "Choose voters", () => {
+      api?.pickMembers?.(state.eligible, sel => { state.eligible = [...new Set(sel)]; renderVoters(); onChange?.(); });
+    }, "s", "users");
+    if (!canPickMembers(api)) { btn.disabled = true; btn.title = t(NO_IDENTITY); }
   };
   renderVoters();
   return { modeInput, deadlineInput, timeInput, quorumInput, people, state };
 }
 
 module.exports = {
-  LONG_TOAST_MS, el, element, button, kitButton, setLabel, setButtonIcon, chip, field, fieldBlock, advancedSection, option, checkbox,
-  sectionHeader, memoRender, liveField, lazyField, mountMarkdownEditor, mountDiscussion, renderOutcomeCard, busy, uniqueId, iconButton,
-  feedbackLine, report, clearReports, personName, person, membersKey, namesOf, sentence, undoToast, clearMarkdown, renderMarkdown,
-  buildOptionEditor, buildRuleFields,
-};
-
-},
-"orbit-decisions/src/providers.js": (module, exports) => {
-"use strict";
-
-const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-
-const SHARED_KEY = Symbol.for("orbit.shared.v1");
-const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
-const retiredComments = new WeakSet();
-const IDENTITY_METHODS = ["getActor", "refresh", "list", "get", "mutate", "errors"];
-
-const queued = (plugin, action) => (typeof plugin?.enqueue === "function" ? plugin.enqueue(action) : action());
-
-function provider(app) {
-  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
-  return api?.version === 1 && api.workspace?.version === 1 && IDENTITY_METHODS.every(m => typeof api[m] === "function") ? api : null;
-}
-
-function adminAccess(api, actor) {
-  let admin = false;
-  try { admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch {}
-  return { admin, ready: admin, waiting: [] };
-}
-
-const manages = (api, decision, actor) => Boolean(actor && decision && (decision.values?.owner === actor || adminAccess(api, actor).admin));
-const isAdmin = (app, login) => adminAccess(provider(app), login).admin;
-const validateNotePath = (app, path) => { provider(app)?.validateNotePath?.(path); };
-
-function followPage(api, path) {
-  let next = null;
-  try { next = api?.moves?.resolve?.(path) ?? null; } catch {}
-  return typeof next === "string" && next && safeNotePath(next) ? next : path;
-}
-
-function followedLinks(api, values) {
-  if (!Array.isArray(values?.links) || !values.links.some(l => l?.kind === "page")) return values;
-  const seen = new Set(), links = [];
-  for (const link of values.links) {
-    const next = link?.kind === "page" ? { ...link, target: followPage(api, link.target) } : link;
-    const key = `${next?.kind}\0${next?.target}`;
-    if (!seen.has(key)) { seen.add(key); links.push(next); }
-  }
-  return { ...values, links };
-}
-
-function withMovedLinks(api, values, patch) {
-  if (patch.links || __orbitUse("orbit-decisions/src/vote-view.js").teamOf(api).decisionFormat < 2) return patch;
-  const followed = followedLinks(api, values);
-  return followed === values || JSON.stringify(followed.links) === JSON.stringify(values.links) ? patch : { ...patch, links: followed.links };
-}
-
-function boardProvider(app) {
-  const api = app?.plugins?.plugins?.["orbit-board"]?.api;
-  return api?.version === 1 && typeof api.openTask === "function" ? api : null;
-}
-
-const routerOf = app => app?.[SHARED_KEY]?.router || null;
-
-function canOpenTask(app, api, taskId) {
-  if (!taskId) return false;
-  if (routerOf(app)?.has?.("board.openTask") || boardProvider(app)) return true;
-  if (typeof api?.workspace?.openSource !== "function") return false;
-  const path = api?.get?.("task", taskId)?.source?.path;
-  return Boolean(path && app?.vault?.getAbstractFileByPath?.(path));
-}
-
-async function openLinkedTask(app, api, taskId) {
-  if (!taskId) throw new Error("This decision has no available task link. Refresh its journal first.");
-  const router = routerOf(app);
-  if (typeof router?.open === "function" && await router.open("board.openTask", { id: taskId })) return true;
-  const board = boardProvider(app);
-  if (board) return board.openTask(taskId);
-  if (canOpenTask(app, api, taskId)) return api.workspace.openSource(taskId);
-  throw new Error("Enable Orbit Board with API v1 to open the linked task.");
-}
-
-const canPickMembers = api => typeof api?.pickMembers === "function";
-
-function commentsApi(app) {
-  const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
-  return api?.version === 1 && typeof api.renderDiscussion === "function" && !retiredComments.has(api) ? api : null;
-}
-
-function retireComments(app) {
-  const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
-  if (api && typeof api === "object") retiredComments.add(api);
-}
-
-function requireIdentity(app, expectedActor) {
-  const api = provider(app);
-  if (!api) throw new Error("Enable Orbit Identity with API v1, then refresh this decision.");
-  const actor = api.getActor();
-  if (!actor) throw new Error("Refresh your Git identity in Orbit Identity before writing.");
-  if (expectedActor && actor !== expectedActor) throw new Error("Your identity changed. Review the form under the current identity before saving.");
-  if (api.errors().length) throw new Error("The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.");
-  return api;
-}
-
-async function refreshedIdentity(app, actor) {
-  const api = requireIdentity(app, actor);
-  await api.refresh();
-  if (requireIdentity(app, actor) !== api) throw new Error("Orbit Identity reloaded during this action. Review and try again.");
-  return api;
-}
-
-module.exports = {
-  queued, provider, adminAccess, manages, isAdmin, validateNotePath, followPage, followedLinks, withMovedLinks,
-  boardProvider, canOpenTask, openLinkedTask, canPickMembers, COMMENTS_MISSING, commentsApi, retireComments,
-  requireIdentity, refreshedIdentity,
+  LONG_TOAST_MS, el, button, kb, ico, spacer, heading, help, setLabel, setButtonIcon, chip, setChip, banner,
+  field, fieldBlock, selectField, advancedSection, option, checkbox, titleField, otherCheckbox, sectionHeader,
+  memo, mountMarkdownEditor, mountDiscussion, renderOutcomeCard, busy, uniqueId, iconButton, feedbackLine,
+  report, clearReports, person, membersKey, namesOf, sentence, showToast, undoToast, clearMarkdown,
+  renderMarkdown, taskChooser, buildOptionEditor, buildRuleFields,
 };
 
 },
@@ -4756,23 +5182,37 @@ module.exports = {
 "use strict";
 
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { VOTE_GRACE_MS, PRIORITIES, EDITING_OFF } = __orbitUse("orbit-core/collab/core-constants.js");
-const { decisionState, heldBallotsOf } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const {
+  VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has,
+  RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
+} = __orbitUse("orbit-core/collab/core-constants.js");
+const { decisionState, heldBallotsOf, latestWith, tallyDecision } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = __orbitUse("orbit-core/collab/trajectory.js");
 const { boundDecision, documentArchived, reviewPagePath } = __orbitUse("orbit-core/collab/notification-links.js");
 const { documentStates } = __orbitUse("orbit-core/collab/document-state.js");
-const { tieBreakerOf, reviewShape } = __orbitUse("orbit-decisions/src/results.js");
-const { element, personName } = __orbitUse("orbit-decisions/src/ui.js");
-const { coded } = __orbitUse("orbit-decisions/src/errors.js");
-const { provider } = __orbitUse("orbit-decisions/src/providers.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { PRIORITY_TONES } = __orbitUse("orbit-core/collab/ui-kit.js");
+const { el } = __orbitUse("orbit-decisions/src/ui.js");
+const { checkVote } = __orbitUse("orbit-decisions/src/blocks.js");
+const { provider, personName, need, must, MAX_LINKS_MSG } = __orbitUse("orbit-decisions/src/providers.js");
 
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
-const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
-const STATUS_LABELS = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
+const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
-const VOID_REASONS = { "option-removed": "the option was removed", "other-disabled": "Other is no longer allowed", mode: "the vote is now single choice", eligibility: "not an eligible voter anymore", deadline: "cast after the deadline" };
+const REPAIR_LABELS = { status: "Status", outcome: "Outcome", closesAt: "Deadline" };
+const REPAIRABLE = Object.keys(REPAIR_LABELS);
+const MAX_TIMER_MS = 2147483647;
+const linksCache = new WeakMap();
+
+const VOID_REASONS = {
+  "option-removed": "the option was removed",
+  "other-disabled": "Other is no longer allowed",
+  mode: "the vote is now single choice",
+  eligibility: "not an eligible voter anymore",
+  deadline: "cast after the deadline",
+};
+
 const VOID_EFFECTS = {
   "option-removed": "{names} voted for an option you removed: their votes become void, and they are asked to vote again.",
   "other-disabled": "{names} chose Other: without Other their votes become void.",
@@ -4780,31 +5220,59 @@ const VOID_EFFECTS = {
   eligibility: "{names} can no longer vote: their votes become void.",
   deadline: "{names} voted after the new deadline: their votes become void.",
 };
-const LINK_LABELS = { task: "Task", page: "Page", supersedes: "Supersedes", follows: "Follows", related: "Related" };
-const REVERSE_LABELS = { supersedes: "Superseded by", follows: "Follow-up", related: "Related" };
-const LINK_TONES = { task: "blue", page: "gray", supersedes: "orange", follows: "purple", related: "cyan" };
-const PICK_TITLES = { supersedes: "Choose the decision this one supersedes", follows: "Choose the decision this one follows", related: "Choose a related decision" };
-const REPAIR_LABELS = { status: "Status", outcome: "Outcome", closesAt: "Deadline" };
-const CONFLICT_LABELS = { title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters", quorum: "Quorum", closesAt: "Deadline", status: "Status", outcome: "Outcome", rationale: "Outcome rationale", owner: "Owner", decisionId: "Decision reference", taskId: "Task reference", choices: "Choices", otherText: "Other response", withdrawn: "Withdrawn", priority: "Priority", permission: "Permission", editors: "Editors" };
 
-const priorityOf = values => (PRIORITIES.includes(values?.priority) ? values.priority : "none");
-const hasConflicts = record => Object.keys(record?.conflicts || {}).length > 0;
-const revision = record => (record ? JSON.stringify([record.heads, record.values, record.conflicts]) : "missing");
-const safeList = (api, kind) => { try { return api?.list(kind) || []; } catch { return []; } };
+const LINK_META = {
+  task: ["Task", "Task", "blue", ""],
+  page: ["Page", "Page", "gray", ""],
+  supersedes: ["Supersedes", "Superseded by", "orange", "Choose the decision this one supersedes"],
+  follows: ["Follows", "Follow-up", "purple", "Choose the decision this one follows"],
+  related: ["Related", "Related", "cyan", "Choose a related decision"],
+};
+
+const CONFLICT_LABELS = {
+  title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other",
+  eligible: "Eligible voters", quorum: "Quorum", closesAt: "Deadline", status: "Status",
+  outcome: "Outcome", rationale: "Outcome rationale", owner: "Owner", decisionId: "Decision reference",
+  taskId: "Task reference", choices: "Choices", otherText: "Other response", withdrawn: "Withdrawn",
+  priority: "Priority", permission: "Permission", editors: "Editors",
+};
+
+const priorityOf = v => (PRIORITIES.includes(v?.priority) ? v.priority : "none");
+const hasConflicts = r => Object.keys(r?.conflicts || {}).length > 0;
+const revision = r => (r ? JSON.stringify([r.heads, r.values, r.conflicts]) : "missing");
+const safeList = (api, k) => { try { return api?.list(k) || []; } catch { return []; } };
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const pad = n => String(n).padStart(2, "0");
+const dateOf = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? d : null; };
+const optionIds = v => [...(v?.options || []).map(o => o.id), ...(v?.allowOther ? ["other"] : [])];
+const voteResult = (v, tally) => tally?.result || { kind: v?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
+const cleanLogin = l => String(l).trim().replace(/^@/, "").toLowerCase();
+
+const newDecisionValues = o => ({
+  title: "", options: [], mode: "single", allowOther: true, eligible: [], quorum: 1,
+  closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team",
+  ...o,
+});
 
 function teamOf(api) {
   try {
     const team = api?.team?.() || null;
-    return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: Boolean(team) };
+    return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: !!team };
   } catch { return { tieBreaker: "", decisionFormat: 1, known: false }; }
+}
+
+const tieBreakerOf = api => teamOf(api).tieBreaker;
+
+function checkTask(api, id) {
+  if (!id) return;
+  const x = api.get("task", id);
+  must(x && !hasConflicts(x), "Choose an existing, conflict-free task, or remove the task link.");
 }
 
 function checkQuorum(api, quorum, eligible) {
   let count = Array.isArray(eligible) && eligible.length ? new Set(eligible).size : 0;
   if (!count) { try { count = (api?.getMembers?.() || []).length; } catch {} }
-  if (count && Number(quorum) > count) throw coded("invalid", "The quorum ({quorum}) is more than the {count} people who can vote.", { quorum, count });
+  need(!count || Number(quorum) <= count, "invalid", "The quorum ({quorum}) is more than the {count} people who can vote.", { quorum, count });
 }
 
 function deadlineIso(date, time = "") {
@@ -4813,18 +5281,23 @@ function deadlineIso(date, time = "") {
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?$/.exec(v);
   const c = /^(\d\d):(\d\d)$/.exec(String(time || "")) || [null, m?.[4] || "23", m?.[5] || "59"];
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +c[1], +c[2]) : new Date(NaN);
-  if (!Number.isFinite(d.getTime())) throw new Error("Choose a valid deadline.");
+  must(Number.isFinite(d.getTime()), "Choose a valid deadline.");
   return d.toISOString();
 }
 
-const localTime = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : ""; };
-const localDate = iso => { const d = new Date(iso || ""); return Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : ""; };
+const localTime = iso => { const d = dateOf(iso); return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : ""; };
+const localDate = iso => { const d = dateOf(iso); return d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : ""; };
 
 function dateLabel(value, withTime = true) {
-  const d = new Date(value);
-  if (!Number.isFinite(d.getTime())) return String(value || "");
-  const opts = { month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}), ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) };
-  try { return d.toLocaleString(language() === "en" ? "en-US" : "zh-CN", opts); } catch { return d.toLocaleString(); }
+  const d = dateOf(value);
+  if (!d) return String(value || "");
+  const opts = {
+    month: "short", day: "numeric",
+    ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  };
+  try { return d.toLocaleString(language() === "en" ? "en-US" : "zh-CN", opts); }
+  catch { return d.toLocaleString(); }
 }
 
 function heldBallotsFor(api) {
@@ -4833,51 +5306,54 @@ function heldBallotsFor(api) {
   return id => heldBallotsOf(held, id);
 }
 
-function voteState(api, record, now = Date.now()) {
-  if (!record) return null;
-  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }); } catch { return null; }
+function voteState(api, r, now = Date.now()) {
+  if (!r) return null;
+  try { return decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }); }
+  catch { return null; }
 }
 
-function stateLabel(state, { stale = false } = {}) {
-  if (stale || !state) return { state: "unavailable", label: "Unavailable", tone: "gray" };
-  if (state.conflicted) return { state: "unavailable", label: "Conflict", tone: "red" };
-  if (state.phase === "draft") return { state: "draft", label: "Draft", tone: "gray" };
-  if (state.phase === "voting") return state.counting ? { state: "counting", label: "Counting", tone: "orange" } : { state: "open", label: "Voting", tone: "accent" };
+function stateLabel(s, { stale = false } = {}) {
+  if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
+  if (s.conflicted) return { state: "unavailable", label: "Conflict", tone: "red" };
+  if (s.phase === "draft") return { state: "draft", label: "Draft", tone: "gray" };
+  if (s.phase === "voting") return s.counting ? { state: "counting", label: "Counting", tone: "orange" } : { state: "open", label: "Voting", tone: "accent" };
   return { state: "closed", label: "Closed", tone: "green" };
 }
 
-function stateNote(state, api, decision) {
-  if (!state || state.conflicted) return null;
-  if (state.phase === "voting" && state.counting) return { text: t("Result at {time}", { time: localTime(new Date(Date.parse(state.deadline) + VOTE_GRACE_MS).toISOString()) }), tone: "orange" };
-  if (state.phase === "ended" && state.waiting === "owner" && state.result?.other) return { text: t("Other leads, waiting for the owner"), tone: "orange" };
-  if (state.phase === "ended" && state.waiting === "tiebreak") return { text: t("Tied, waiting for {name}", { name: personName(api, tieBreakerOf(api) || decision?.values?.owner) }), tone: "orange" };
-  if (state.phase === "ended" && state.waiting === "owner") return { text: t(state.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" };
-  if (state.phase === "voting" && state.extensions > 0) {
-    return { text: t(state.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: dateLabel(state.deadline) }), tone: "orange" };
+function stateNote(s, api, d) {
+  if (!s || s.conflicted) return null;
+  let text = "";
+  if (s.phase === "voting" && s.counting) text = t("Result at {time}", { time: localTime(new Date(Date.parse(s.deadline) + GRACE_MS).toISOString()) });
+  else if (s.phase === "ended" && s.waiting === "owner" && s.result?.other) text = t("Other leads, waiting for the owner");
+  else if (s.phase === "ended" && s.waiting === "tiebreak") text = t("Tied, waiting for {name}", { name: personName(api, tieBreakerOf(api) || d?.values?.owner) });
+  else if (s.phase === "ended" && s.waiting === "owner") text = t(s.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline");
+  else if (s.phase === "voting" && s.extensions > 0) {
+    text = t(s.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: dateLabel(s.deadline) });
   }
-  return null;
+  return text ? { text, tone: "orange" } : null;
 }
 
-const shownValues = (values, state) => (!state || state.conflicted || state.phase === "draft" || state.phase === "voting" ? values : { ...values, status: "closed", outcome: state.outcome || "" });
-const purgedDecision = (app, id) => { try { return Boolean(provider(app)?.hidden?.("decision", id)); } catch { return false; } };
+const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
+const purgedDecision = (app, id) => { try { return !!provider(app)?.hidden?.("decision", id); } catch { return false; } };
 const coldDecision = (api, id) => { try { return api?.isCold?.("decision", id) === true; } catch { return false; } };
 const olderDecisions = api => { try { return typeof api?.thaw === "function" ? Number(api?.coldTopics?.({ kind: "decision" })?.count) || 0 : 0; } catch { return 0; } };
-const optionLabel = (values, id) => (id === "other" ? t("Other") : values?.options?.find(o => o.id === id)?.label || t("Unavailable option"));
+const optionLabel = (v, id, miss = "Unavailable option") => (id === "other" ? t("Other") : v?.options?.find(o => o.id === id)?.label || t(miss));
+const outcomeLabel = (v, id) => (id ? optionLabel(v, id, "Unavailable outcome") : "");
+const voteCountText = (v, tally) => (v.eligible?.length ? t("{count} of {total} voted", { count: tally.voters, total: v.eligible.length }) : t("{count} voted", { count: tally.voters }));
 
 function plainLabel(text, limit = 40) {
-  const v = String(text || "").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim();
+  const v = String(text || "").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim();
   return v.length > limit ? `${v.slice(0, limit)}\u2026` : v;
 }
 
-function resultCounts(values, tally) {
-  return [...(values?.options || []).map(o => o.id), ...(values?.allowOther ? ["other"] : [])]
-    .map((id, index) => ({ id, index, label: optionLabel(values, id), count: tally?.counts?.[id] || 0 }))
+function resultCounts(v, tally) {
+  return optionIds(v).map((id, index) => ({ id, index, label: optionLabel(v, id), count: tally?.counts?.[id] || 0 }))
     .sort((a, b) => b.count - a.count || a.index - b.index);
 }
 
-function countsLine(values, tally, limit = 3) {
-  const list = resultCounts(values, tally);
+function countsLine(v, tally, limit = 3) {
+  const list = resultCounts(v, tally);
   return list.slice(0, limit).map(x => `${plainLabel(x.label, 24)} ${x.count}`).join(" \u00b7 ") + (list.length > limit ? " \u2026" : "");
 }
 
@@ -4894,73 +5370,54 @@ function cascadeCounts(api, id) {
 }
 
 function armedText({ ballots, comments }) {
-  const parts = [ballots ? t(ballots === 1 ? "1 ballot" : "{count} ballots", { count: ballots }) : "", comments ? t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) : ""].filter(Boolean);
-  return parts.length ? t("Click again to remove this decision with its {items} from every view. You can restore it.", { items: parts.join(t(" and ")) })
+  const parts = [
+    ballots ? t(ballots === 1 ? "1 ballot" : "{count} ballots", { count: ballots }) : "",
+    comments ? t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) : "",
+  ].filter(Boolean);
+  return parts.length
+    ? t("Click again to remove this decision with its {items} from every view. You can restore it.", { items: parts.join(t(" and ")) })
     : t("Click again to remove this decision from every view. You can restore it.");
 }
 
-function archivedText(api, archived) {
-  const time = relativeTime(Date.parse(archived?.at || ""));
-  if (archived?.derived === "document-deleted") {
-    return archived.actor ? t("Document deleted \u00b7 {name} {time}", { name: personName(api, archived.actor), time }) : t("Document deleted \u00b7 {time}", { time });
+function archivedText(api, a) {
+  const time = relativeTime(Date.parse(a?.at || ""));
+  if (a?.derived === "document-deleted") {
+    return a.actor ? t("Document deleted \u00b7 {name} {time}", { name: personName(api, a.actor), time }) : t("Document deleted \u00b7 {time}", { time });
   }
-  return t("Archived \u00b7 {name} {time}", { name: personName(api, archived?.actor), time });
+  return t("Archived \u00b7 {name} {time}", { name: personName(api, a?.actor), time });
 }
 
-const effective = (app, record) => (!record || record.archived ? record : documentArchived(record, boundDecision(app, record)));
-const pageDeleted = (app, record) => Boolean(record && !record.archived && boundDecision(app, record));
-const isReviewDecision = (app, record) => Boolean(record && (reviewShape(record.values) || (() => { try { return reviewsByDecision(app).has(record.id); } catch { return false; } })()));
-const deletedPage = (app, record) => { const b = record && !record.archived ? boundDecision(app, record) : null; return b ? { documentDeleted: { path: b.path, at: b.at ? new Date(b.at).toISOString() : "", by: b.by } } : {}; };
+const boundOf = (app, r) => (r && !r.archived ? boundDecision(app, r) : null);
+const effective = (app, r) => (!r || r.archived ? r : documentArchived(r, boundDecision(app, r)));
+const pageDeleted = (app, r) => !!boundOf(app, r);
+const deletedPage = (app, r) => { const b = boundOf(app, r); return b ? { documentDeleted: { path: b.path, at: b.at ? new Date(b.at).toISOString() : "", by: b.by } } : {}; };
+const isReviewDecision = (app, r) => !!r && (reviewShape(r.values) || (() => { try { return reviewsByDecision(app).has(r.id); } catch { return false; } })());
 
 function decisionDocuments(plugin, options) {
   const states = documentStates(plugin?.app, options);
-  const pathsOf = (record, review) => {
-    if (typeof record?.id !== "string") return [];
-    const page = (typeof review?.path === "string" && review.path) || reviewPagePath(record.values);
+  const pathsOf = (r, review) => {
+    if (typeof r?.id !== "string") return [];
+    const page = (typeof review?.path === "string" && review.path) || reviewPagePath(r.values);
     if (page) return [page];
-    try { return plugin?.homes?.ids?.().get(record.id.toLowerCase()) || []; } catch { return []; }
+    try { return plugin?.homes?.ids?.().get(r.id.toLowerCase()) || []; } catch { return []; }
   };
-  return { of: (record, review = null) => states.of(pathsOf(record, review)), stateOf: states.stateOf };
+  return { of: (r, review = null) => states.of(pathsOf(r, review)), stateOf: states.stateOf };
 }
 
-function showConflicts(container, record, api = null) {
-  container.replaceChildren();
-  if (!hasConflicts(record)) return;
-  const details = element(container, "details", undefined, "od-cfl od-box");
-  element(details, "summary", t("Conflicting values \u00b7 excluded from the tally"));
-  for (const [name, variants] of Object.entries(record.conflicts)) {
-    element(details, "h5", t(CONFLICT_LABELS[name] || name));
-    for (const v of variants) {
-      const row = element(details, "div");
-      element(row, "span", `@${personName(api, v.actor)} \u00b7 ${v.at}`, "orbit-ui-field-help");
-      element(row, "pre", name === "decisionId" || name === "taskId" ? t("Reference differs; review the original record.") : typeof v.value === "string" ? v.value : JSON.stringify(v.value));
+function showConflicts(box, r, api = null) {
+  box.replaceChildren();
+  if (!hasConflicts(r)) return;
+  const det = el(box, "details", "od-cfl od-box");
+  el(det, "summary", "", t("Conflicting values \u00b7 excluded from the tally"));
+  for (const [k, list] of Object.entries(r.conflicts)) {
+    el(det, "h5", "", t(CONFLICT_LABELS[k] || k));
+    for (const v of list) {
+      const row = el(det, "div");
+      el(row, "span", "orbit-ui-field-help", `@${personName(api, v.actor)} \u00b7 ${v.at}`);
+      el(row, "pre", "", k === "decisionId" || k === "taskId" ? t("Reference differs; review the original record.") : typeof v.value === "string" ? v.value : JSON.stringify(v.value));
     }
   }
 }
-
-module.exports = {
-  heldBallotsFor, PRIORITIES, PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS,
-  priorityOf, hasConflicts, revision, teamOf, EDITING_OFF, checkQuorum, VOID_REASONS, VOID_EFFECTS, LINK_LABELS, REVERSE_LABELS,
-  LINK_TONES, PICK_TITLES, REPAIR_LABELS, safeList, deadlineIso, localTime, localDate, dateLabel, voteState, stateLabel, stateNote,
-  shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, resultCounts, countsLine, plainLabel, cascadeCounts,
-  armedText, archivedText, effective, pageDeleted, isReviewDecision, deletedPage, decisionDocuments, showConflicts, sameHeads,
-};
-
-},
-"orbit-decisions/src/results.js": (module, exports) => {
-"use strict";
-
-const { VOTE_GRACE_MS: GRACE_MS, isReviewDecision: reviewShape, RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable } = __orbitUse("orbit-core/collab/core-constants.js");
-const { latestWith, tallyDecision } = __orbitUse("orbit-core/collab/decisions-tally.js");
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { coded } = __orbitUse("orbit-decisions/src/errors.js");
-
-const REPAIRABLE = ["status", "outcome", "closesAt"];
-const MAX_TIMER_MS = 2147483647;
-const incomingLinksCache = new WeakMap();
-
-const voteResult = (values, tally) => tally?.result || { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
-const tieBreakerOf = api => { try { const tb = api?.team?.()?.tieBreaker; return typeof tb === "string" ? tb : ""; } catch { return ""; } };
 
 function distinctOtherAnswers(tally) {
   const out = new Set();
@@ -4985,61 +5442,60 @@ function nextDeadlineDelay(vote, now = Date.now()) {
   return Number.isFinite(target) ? Math.min(target - now + 25, MAX_TIMER_MS) : NaN;
 }
 
-function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
-  const values = decision?.values || {}, refuse = (code, extra = {}) => ({ ok: false, code, ...extra });
-  if (!decision || !state || state.conflicted || Object.keys(decision.conflicts || {}).length) return refuse("conflict");
-  if (decision.archived) return refuse("archived");
-  if (review || reviewShape(values)) return refuse("review");
-  if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
-  const result = state.result, tied = result?.tied || [], decider = tieBreaker || values.owner;
+function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
+  const v = d?.values || {}, no = (code, extra = {}) => ({ ok: false, code, ...extra });
+  if (!d || !state || state.conflicted || hasConflicts(d)) return no("conflict");
+  if (d.archived) return no("archived");
+  if (review || reviewShape(v)) return no("review");
+  if (!actor || (v.owner !== actor && admin !== true)) return no("not-owner");
+  const result = state.result, tied = result?.tied || [], decider = tieBreaker || v.owner;
   const otherAnswers = distinctOtherAnswers(state.tally), otherConflict = tied.includes("other") && otherAnswers.length > 1;
   const tieExtra = { result, tied, decider, ...(otherConflict ? { otherConflict: true, otherAnswers } : {}) };
   const readyAt = () => new Date(Date.parse(state.deadline) + GRACE_MS).toISOString();
-  const pickFrom = (allowed, extra) => (!choice ? refuse("choose", extra) : !allowed.includes(choice) ? refuse("choice", extra)
-    : { ok: true, patch: { status: "closed", outcome: choice }, result, choice });
+  const pick = (allowed, extra) => (!choice ? no("choose", extra) : !allowed.includes(choice) ? no("choice", extra) : { ok: true, patch: { status: "closed", outcome: choice }, result, choice });
   const otherPick = () => {
-    const options = [...(values.options || []).map(o => o.id), ...(values.allowOther ? ["other"] : [])];
-    return pickFrom(options, { result, tied: options, decider: values.owner, other: true, ...(otherAnswers.length > 1 ? { otherAnswers } : {}) });
+    const opts = optionIds(v);
+    return pick(opts, { result, tied: opts, decider: v.owner, other: true, ...(otherAnswers.length > 1 ? { otherAnswers } : {}) });
   };
   if (state.phase === "ended") {
     if (state.waiting === "owner" && result?.other) return otherPick();
-    if (state.waiting !== "tiebreak" || decider !== actor) return refuse("ended", { result, decider });
-    if (!tiebreakReady(state, now)) return refuse("running", { ...tieExtra, readyAt: readyAt() });
-    return pickFrom(tied, tieExtra);
+    if (state.waiting !== "tiebreak" || decider !== actor) return no("ended", { result, decider });
+    return tiebreakReady(state, now) ? pick(tied, tieExtra) : no("running", { ...tieExtra, readyAt: readyAt() });
   }
-  if (state.phase !== "voting") return refuse("not-open");
-  if (state.counting) return refuse("counting", { result, readyAt: readyAt() });
-  if (result.empty) return refuse("empty", { result });
-  if (result.belowQuorum) return refuse("below-quorum", { result });
+  if (state.phase !== "voting") return no("not-open");
+  if (state.counting) return no("counting", { result, readyAt: readyAt() });
+  if (result.empty) return no("empty", { result });
+  if (result.belowQuorum) return no("below-quorum", { result });
   if (result.other || (result.winner === "other" && otherAnswers.length > 1)) return otherPick();
   if (result.kind === "multiple") return { ok: true, patch: { status: "closed", outcome: "" }, result };
   if (result.winner) return { ok: true, patch: { status: "closed", outcome: result.winner }, result };
-  if (!tied.length) return refuse("empty", { result });
-  if (decider !== actor) return stopTie && !choice ? { ok: true, stop: true, patch: { closesAt: new Date(now).toISOString() }, ...tieExtra } : refuse("tie", tieExtra);
-  return pickFrom(tied, tieExtra);
+  if (!tied.length) return no("empty", { result });
+  if (decider !== actor) return stopTie && !choice ? { ok: true, stop: true, patch: { closesAt: new Date(now).toISOString() }, ...tieExtra } : no("tie", tieExtra);
+  return pick(tied, tieExtra);
 }
 
 const repairable = d => { const f = Object.keys(d?.conflicts || {}); return f.length > 0 && f.every(k => REPAIRABLE.includes(k)) && !d.archived && !reviewShape(d.values); };
 
-function repairDeadline(decision) {
-  const list = decision?.conflicts?.closesAt ? decision.conflicts.closesAt.map(e => e.value) : [decision?.values?.closesAt || ""];
+function repairDeadline(d) {
+  const list = d?.conflicts?.closesAt ? d.conflicts.closesAt.map(e => e.value) : [d?.values?.closesAt || ""];
   return list.some(v => typeof v !== "string" || !v) ? "" : list.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
 }
 
-const repairView = decision => ({ ...decision, conflicts: {}, values: { ...decision.values, status: "open", outcome: "", closesAt: repairDeadline(decision) } });
+const repairView = d => ({ ...d, conflicts: {}, values: { ...d.values, status: "open", outcome: "", closesAt: repairDeadline(d) } });
 
-function repairPlan(decision, state) {
-  if (!repairable(decision)) return null;
-  const values = decision.values, conflicts = decision.conflicts;
-  const target = { status: values.status, outcome: values.outcome, closesAt: repairDeadline(decision) };
+function repairPlan(d, state) {
+  if (!repairable(d)) return null;
+  const v = d.values, conflicts = d.conflicts, target = { status: v.status, outcome: v.outcome, closesAt: repairDeadline(d) };
   let code = "deadline";
-  if (Object.hasOwn(conflicts, "status") || Object.hasOwn(conflicts, "outcome")) {
-    const latest = latestWith(decision.history, "status");
+  if (has(conflicts, "status") || has(conflicts, "outcome")) {
+    const latest = latestWith(d.history, "status");
     Object.assign(target, { status: "open", outcome: "" });
     code = latest?.parents?.length && latest.patch.status === "open" ? "reopened" : "open";
     if (latest?.patch.status === "closed" && state) {
       const r = state.result || {};
-      const decided = state.phase === "ended" ? (state.decidedBy === "votes" || state.decidedBy === "tiebreak") : !r.empty && !r.belowQuorum && (r.kind === "multiple" || Boolean(r.winner));
+      const decided = state.phase === "ended"
+        ? (state.decidedBy === "votes" || state.decidedBy === "tiebreak")
+        : !r.empty && !r.belowQuorum && (r.kind === "multiple" || !!r.winner);
       if (decided) {
         Object.assign(target, { status: "closed", outcome: state.phase === "ended" ? state.outcome || "" : r.kind === "multiple" ? "" : r.winner });
         code = "closed";
@@ -5047,26 +5503,26 @@ function repairPlan(decision, state) {
     }
   }
   const patch = {};
-  for (const f of REPAIRABLE) if (Object.hasOwn(conflicts, f) || (Object.hasOwn(values, f) && values[f] !== target[f])) patch[f] = target[f];
+  for (const f of REPAIRABLE) if (has(conflicts, f) || (has(v, f) && v[f] !== target[f])) patch[f] = target[f];
   return { target, patch, code };
 }
 
-function outcomeRationale(decision) {
-  const v = decision?.values || {};
+function outcomeRationale(d) {
+  const v = d?.values || {};
   if (!v.rationale || !v.outcome || v.status !== "closed") return false;
-  const latest = latestWith(decision.history, "rationale");
-  return Boolean(latest?.parents?.length) && (Object.hasOwn(latest.patch, "outcome") || latest.patch.status === "closed");
+  const latest = latestWith(d.history, "rationale");
+  return !!latest?.parents?.length && (has(latest.patch, "outcome") || latest.patch.status === "closed");
 }
 
-function assignOptionIds(decision, rows) {
-  const current = new Set((decision?.values?.options || []).map(o => o.id)), used = new Set(current);
-  for (const e of decision?.history || []) for (const o of Array.isArray(e?.patch?.options) ? e.patch.options : []) if (o?.id) used.add(o.id);
-  for (const v of decision?.conflicts?.options || []) for (const o of Array.isArray(v?.value) ? v.value : []) if (o?.id) used.add(o.id);
+function assignOptionIds(d, rows) {
+  const current = new Set((d?.values?.options || []).map(o => o.id)), used = new Set(current);
+  for (const e of d?.history || []) for (const o of Array.isArray(e?.patch?.options) ? e.patch.options : []) if (o?.id) used.add(o.id);
+  for (const v of d?.conflicts?.options || []) for (const o of Array.isArray(v?.value) ? v.value : []) if (o?.id) used.add(o.id);
   const taken = new Set([...used, ...rows.map(r => r.id).filter(Boolean)]);
   let n = 1;
   return rows.map(row => {
     if (row.id) {
-      if (!current.has(row.id) && used.has(row.id)) throw new Error("A new option needs a new ID: the IDs of removed options cannot be used again.");
+      must(current.has(row.id) || !used.has(row.id), "A new option needs a new ID: the IDs of removed options cannot be used again.");
       return { id: row.id, label: row.label };
     }
     while (taken.has(`option-${n}`)) n++;
@@ -5076,27 +5532,31 @@ function assignOptionIds(decision, rows) {
   });
 }
 
-function definitionChanges(values, draft) {
+function definitionChanges(v, draft) {
   const patch = {};
-  for (const f of DEFINITION) if (Object.hasOwn(draft || {}, f) && stable(draft[f]) !== stable(values?.[f])) patch[f] = draft[f];
+  for (const f of DEFINITION) if (has(draft || {}, f) && stable(draft[f]) !== stable(v?.[f])) patch[f] = draft[f];
   return patch;
 }
 
-function editEffects(decision, ballots, patch, now = Date.now(), { format = 1, held = 0 } = {}) {
-  const recheck = RECHECK.some(f => Object.hasOwn(patch || {}, f));
+function editEffects(d, ballots, patch, now = Date.now(), { format = 1, held = 0 } = {}) {
+  const recheck = RECHECK.some(f => has(patch || {}, f));
   try {
-    const before = tallyDecision(decision, ballots, now, { format, held });
-    const after = tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format, held });
-    const wasVoid = new Set((before.void || []).map(e => e.actor)), isVoid = new Set((after.void || []).map(e => e.actor));
-    return { recheck, counted: after.ballots || [], voided: (after.void || []).filter(e => !wasVoid.has(e.actor)), restored: (before.void || []).filter(e => !isVoid.has(e.actor)) };
+    const before = tallyDecision(d, ballots, now, { format, held });
+    const after = tallyDecision({ ...d, values: { ...d.values, ...patch } }, ballots, now, { format, held });
+    const was = new Set((before.void || []).map(e => e.actor)), is = new Set((after.void || []).map(e => e.actor));
+    return {
+      recheck, counted: after.ballots || [],
+      voided: (after.void || []).filter(e => !was.has(e.actor)),
+      restored: (before.void || []).filter(e => !is.has(e.actor)),
+    };
   } catch { return { recheck, counted: [], voided: [], restored: [] }; }
 }
 
-function historicLabel(decision, id) {
-  const cur = (decision?.values?.options || []).find(o => o.id === id);
+function historicLabel(d, id) {
+  const cur = (d?.values?.options || []).find(o => o.id === id);
   if (cur) return cur.label;
   let found = "", at = "";
-  for (const e of decision?.history || []) {
+  for (const e of d?.history || []) {
     const o = Array.isArray(e?.patch?.options) ? e.patch.options.find(x => x?.id === id) : null;
     if (o && String(e.at) >= at) { found = o.label; at = String(e.at); }
   }
@@ -5104,1351 +5564,189 @@ function historicLabel(decision, id) {
 }
 
 function normalizeLogins(list, { clean = false, message = "Use valid GitHub logins for eligibility, not names or email addresses." } = {}) {
-  if (!Array.isArray(list)) throw coded("invalid", message);
-  const logins = [...new Set(clean ? list.map(l => String(l).trim().replace(/^@/, "").toLowerCase()) : list)];
-  if (logins.some(l => !validLogin(l))) throw coded("invalid", message);
+  need(Array.isArray(list), "invalid", message);
+  const logins = [...new Set(clean ? list.map(cleanLogin) : list)];
+  need(!logins.some(l => !validLogin(l)), "invalid", message);
   return logins;
 }
 
-function parseClosesAt(raw, { deadlineIso, now = null, futureMessage = "closesAt must be in the future." } = {}) {
+function parseClosesAt(raw, { now = null, futureMessage = "closesAt must be in the future." } = {}) {
   if (raw === undefined || raw === "") return "";
   const v = typeof raw === "string" ? raw.trim() : null;
   let iso = "";
   if (v) { try { iso = /^\d{4}-\d\d-\d\d$/.test(v) ? deadlineIso(v) : new Date(v).toISOString(); } catch {} }
-  if (v === null || (v && !iso)) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
-  if (now !== null && iso && Date.parse(iso) <= now) throw coded("invalid", futureMessage);
+  need(v !== null && (!v || iso), "invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
+  need(now === null || !iso || Date.parse(iso) > now, "invalid", futureMessage);
   return iso;
 }
 
-function validateDecisionInput({ title, labels, mode = "single", allowOther = true, eligible = [], quorum = 1, closesAt = "", api = null, now = null, cleanLogins = false, strictQuorum = false, maxQuorum = 10000 } = {}) {
-  const question = String(title || "").trim(), problem = __orbitUse("orbit-decisions/src/lists.js").checkVote(question, labels);
-  if (problem) throw coded("invalid", problem);
-  if (mode !== "single" && mode !== "multiple") throw coded("invalid", "mode must be single or multiple.");
-  if (typeof allowOther !== "boolean") throw coded("invalid", "allowOther must be true or false.");
+function validateDecisionInput({
+  title, labels, mode = "single", allowOther = true, eligible = [], quorum = 1, closesAt = "",
+  api = null, now = null, cleanLogins = false, strictQuorum = false, maxQuorum = 10000,
+} = {}) {
+  const q = String(title || "").trim(), err = checkVote(q, labels);
+  need(!err, "invalid", err);
+  need(mode === "single" || mode === "multiple", "invalid", "mode must be single or multiple.");
+  need(typeof allowOther === "boolean", "invalid", "allowOther must be true or false.");
   const voters = normalizeLogins(eligible, { clean: cleanLogins, message: cleanLogins ? "eligible must list GitHub logins; [] lets every member vote." : undefined });
-  const minimum = strictQuorum ? quorum : Number(quorum);
-  if ((!strictQuorum && !String(quorum).trim()) || !Number.isSafeInteger(minimum) || minimum < 0 || minimum > maxQuorum) {
-    throw coded("invalid", strictQuorum ? "quorum must be a whole number from 0 to 10000." : "Quorum must be a nonnegative whole number.");
-  }
-  __orbitUse("orbit-decisions/src/vote-view.js").checkQuorum(api, minimum, voters);
-  if (now !== null && closesAt && Date.parse(closesAt) <= now) throw coded("invalid", "Choose a deadline in the future.");
-  return { title: question, mode, allowOther, eligible: voters, quorum: minimum, closesAt };
+  const min = strictQuorum ? quorum : Number(quorum);
+  need(
+    (strictQuorum || String(quorum).trim()) && Number.isSafeInteger(min) && min >= 0 && min <= maxQuorum,
+    "invalid",
+    strictQuorum ? "quorum must be a whole number from 0 to 10000." : "Quorum must be a nonnegative whole number.",
+  );
+  checkQuorum(api, min, voters);
+  need(now === null || !closesAt || Date.parse(closesAt) > now, "invalid", "Choose a deadline in the future.");
+  return { title: q, mode, allowOther, eligible: voters, quorum: min, closesAt };
 }
 
-function outgoingLinks(values) {
-  const links = Array.isArray(values?.links) ? values.links : [], taskId = values?.taskId || "";
-  return [...(taskId ? [{ kind: "task", target: taskId, relation: "link", main: true }] : []),
-    ...links.filter(l => l.kind === "task" && l.target !== taskId), ...links.filter(l => l.kind === "page"), ...links.filter(l => l.kind === "decision")];
+function outgoingLinks(v) {
+  const links = Array.isArray(v?.links) ? v.links : [], taskId = v?.taskId || "";
+  return [
+    ...(taskId ? [{ kind: "task", target: taskId, relation: "link", main: true }] : []),
+    ...links.filter(l => l.kind === "task" && l.target !== taskId),
+    ...links.filter(l => l.kind === "page"),
+    ...links.filter(l => l.kind === "decision"),
+  ];
 }
 
-function applyLinkChanges(values, { add = [], remove = [] } = {}, { taskExists = () => true } = {}) {
-  const cur = Array.isArray(values?.links) ? values.links : [];
-  let taskId = values?.taskId || "", promote = false;
+function computeLinks(api, v, { add = [], remove = [] } = {}) {
+  const cur = Array.isArray(v?.links) ? v.links : [];
+  let taskId = v?.taskId || "", promote = false;
   let tasks = cur.filter(l => l.kind === "task" && l.target !== taskId).map(l => l.target);
   let others = cur.filter(l => l.kind !== "task").map(({ kind, target, relation }) => ({ kind, target, relation }));
-  for (const link of remove) {
-    if (link.kind === "task") {
-      if (link.target === taskId) {
-        taskId = "";
-        promote = true;
-      }
-      tasks = tasks.filter(x => x !== link.target);
-    } else {
-      others = others.filter(o => !(o.kind === link.kind && o.target === link.target));
-    }
+  for (const l of remove) {
+    if (l.kind === "task") { if (l.target === taskId) { taskId = ""; promote = true; } tasks = tasks.filter(x => x !== l.target); }
+    else others = others.filter(o => !(o.kind === l.kind && o.target === l.target));
   }
-  for (const link of add) {
-    if (link.kind === "task") {
-      if (link.target !== taskId && !tasks.includes(link.target)) {
-        tasks.push(link.target);
-        if (!taskId) promote = true;
-      }
-      continue;
-    }
-    const next = { kind: link.kind, target: link.target, relation: link.relation || RELATIONS[link.kind]?.[0] || "link" };
-    const i = others.findIndex(o => o.kind === link.kind && o.target === link.target);
-    if (i >= 0) others[i] = next;
-    else others.push(next);
+  for (const l of add) {
+    if (l.kind === "task") { if (l.target !== taskId && !tasks.includes(l.target)) { tasks.push(l.target); if (!taskId) promote = true; } continue; }
+    const next = { kind: l.kind, target: l.target, relation: l.relation || RELATIONS[l.kind]?.[0] || "link" };
+    const i = others.findIndex(o => o.kind === l.kind && o.target === l.target);
+    if (i >= 0) others[i] = next; else others.push(next);
   }
   if (!taskId && promote) {
-    const i = tasks.findIndex(taskExists);
-    if (i >= 0) {
-      taskId = tasks[i];
-      tasks.splice(i, 1);
-    }
+    const i = tasks.findIndex(k => { const x = api.get("task", k); return !!x && !hasConflicts(x); });
+    if (i >= 0) { taskId = tasks[i]; tasks.splice(i, 1); }
   }
-  return { taskId, links: [...tasks.map(target => ({ kind: "task", target, relation: "link" })), ...others.filter(l => l.kind === "page"), ...others.filter(l => l.kind === "decision")] };
+  const links = [...tasks.map(target => ({ kind: "task", target, relation: "link" })), ...others.filter(l => l.kind === "page"), ...others.filter(l => l.kind === "decision")];
+  need(links.length <= MAX_LINKS, "invalid", MAX_LINKS_MSG);
+  return { taskId, links };
 }
 
-function linkPatch(values, next) {
+function linkPatch(v, next) {
   const patch = {};
-  if ((values?.taskId || "") !== next.taskId) patch.taskId = next.taskId;
-  if (stable(Array.isArray(values?.links) ? values.links : []) !== stable(next.links)) patch.links = next.links;
+  if ((v?.taskId || "") !== next.taskId) patch.taskId = next.taskId;
+  if (stable(Array.isArray(v?.links) ? v.links : []) !== stable(next.links)) patch.links = next.links;
   return patch;
 }
 
 function linksTo(decisions, id) {
   if (!Array.isArray(decisions) || !decisions.length) return [];
-  let cached = incomingLinksCache.get(decisions);
-  const valid = Boolean(cached) && cached.len === decisions.length && decisions.every((d, i) => cached.refs[i] === d && cached.heads[i] === d?.heads?.[0] && cached.linksRefs[i] === d?.values?.links);
-  if (!valid) {
+  let cached = linksCache.get(decisions);
+  if (!cached || cached.len !== decisions.length || decisions.some((d, i) => cached.refs[i] !== d || cached.heads[i] !== d?.heads?.[0] || cached.linksRefs[i] !== d?.values?.links)) {
     const byTarget = new Map(), latest = new Map();
-    for (const record of decisions) {
+    for (const r of decisions) {
       const seen = new Set();
-      for (const item of Array.isArray(record?.values?.links) ? record.values.links : []) {
-        if (item.kind !== "decision" || !item.target || item.target === record.id || seen.has(item.target)) continue;
+      for (const item of Array.isArray(r?.values?.links) ? r.values.links : []) {
+        if (item.kind !== "decision" || !item.target || item.target === r.id || seen.has(item.target)) continue;
         seen.add(item.target);
-        (byTarget.get(item.target) || byTarget.set(item.target, []).get(item.target)).push({ record, relation: item.relation });
+        (byTarget.get(item.target) || byTarget.set(item.target, []).get(item.target)).push({ record: r, relation: item.relation });
       }
     }
-    const atOf = rec => (latest.has(rec) ? latest.get(rec) : latest.set(rec, (rec?.history || []).reduce((m, e) => (String(e.at) > m ? String(e.at) : m), "")).get(rec));
+    const atOf = r => (latest.has(r) ? latest.get(r) : latest.set(r, (r?.history || []).reduce((m, e) => (String(e.at) > m ? String(e.at) : m), "")).get(r));
     for (const list of byTarget.values()) if (list.length > 1) list.sort((a, b) => atOf(b.record).localeCompare(atOf(a.record)) || a.record.id.localeCompare(b.record.id));
     cached = { len: decisions.length, refs: decisions.slice(), heads: decisions.map(d => d?.heads?.[0]), linksRefs: decisions.map(d => d?.values?.links), byTarget };
-    incomingLinksCache.set(decisions, cached);
+    linksCache.set(decisions, cached);
   }
   const found = cached.byTarget.get(id);
   return found ? [...found] : [];
 }
 
 module.exports = {
-  voteResult, endPlan, tieBreakerOf, tiebreakReady, distinctOtherAnswers, nextDeadlineDelay, outcomeRationale, reviewShape,
-  REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS, DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID,
-  stable, assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
-  validateDecisionInput, outgoingLinks, applyLinkChanges, linkPatch, linksTo,
+  GRACE_MS, PRIORITIES, PRIORITY_ORDER, PRIORITY_RANK, PRIORITY_LABELS, PRIORITY_TONES,
+  PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, REPAIRABLE, REPAIR_LABELS,
+  DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
+  revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
+  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, stateLabel,
+  stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
+  voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
+  pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
+  tiebreakReady, nextDeadlineDelay, endPlan, repairable, repairView, repairPlan, outcomeRationale,
+  assignOptionIds, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
+  validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };
 
 },
-"orbit-decisions/src/lists.js": (module, exports) => {
+"orbit-core/collab/ui-kit.js": (module, exports) => {
 "use strict";
 
-const { MAX_SCAN_LINE, normalizeQuotePrefix, unquote } = __orbitUse("orbit-decisions/src/fences.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 
-const VOTE_OPTIONS_MAX = 20, OPTION_LABEL_MAX_CHARS = 200, QUESTION_MAX_CHARS = 300;
-const indentOf = s => [...String(s || "").match(/^[ \t]*/)[0]].reduce((d, c) => d + (c === "\t" ? 4 : 1), 0);
+const { el, button, popover, popSection, popRow } = kit;
 
-function listItem(line) {
-  const raw = String(line ?? "");
-  if (raw.length > MAX_SCAN_LINE) return null;
-  const { depth: quoteDepth, quote: rawQuote, rest } = unquote(raw);
-  const m = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/.exec(rest);
-  if (!m) return null;
-  const [, indent, marker, space = "", tail = ""] = m;
-  const markerWidth = !tail || space.length > 4 ? marker.length + 1 : marker.length + space.length;
-  const content = tail.replace(/^\[.\](?:[ \t]+|$)/, "");
-  return { depth: indentOf(indent), indent, markerWidth, quoteDepth, quote: normalizeQuotePrefix(rawQuote), text: content.replace(/\s+/g, " ").trim() };
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
 }
 
-function cleanQuestion(line) {
-  const raw = String(line || "");
-  if (raw.length > MAX_SCAN_LINE) return "";
-  return unquote(raw).rest.trim().replace(/^#{1,6}(?:[ \t]+|$)/, "").trim().replace(/[:\uff1a]+$/, "").trim();
-}
-
-function parseListSelection(lines, before = "") {
-  const rows = (lines || []).map(String);
-  let first = 0, last = rows.length - 1;
-  while (first <= last && !unquote(rows[first]).rest.trim()) first++;
-  while (last >= first && !unquote(rows[last]).rest.trim()) last--;
-  const start = rows.findIndex((r, i) => i >= first && i <= last && Boolean(listItem(r)));
-  if (start < 0) return { ok: false, code: "no-list" };
-  const firstItem = listItem(rows[start]), lead = rows.slice(first, start).filter(l => unquote(l).rest.trim());
-  if (lead.length > 1 || lead.some(listItem)) return { ok: false, code: "outside" };
-  const questionSelected = lead.length === 1;
-  const question = cleanQuestion(questionSelected ? lead[0] : start === first && unquote(before).rest.trim() && !listItem(before) ? before : "");
-  const top = firstItem.depth, qd = firstItem.quoteDepth, items = [];
-  let nested = false;
-  for (let i = start; i <= last; i++) {
-    const s = unquote(rows[i]);
-    if (!s.rest.trim()) continue;
-    if (s.depth !== qd) return { ok: false, code: "outside" };
-    const item = listItem(rows[i]), d = indentOf(s.rest);
-    if (item && d === top) items.push([item.text]);
-    else if (item && d < top) return { ok: false, code: "nesting" };
-    else if (d > top) { nested = true; items.at(-1).push(item ? item.text : s.rest.trim()); }
-    else return { ok: false, code: "outside" };
-  }
-  const options = items.map(p => p.filter(Boolean).join(" \u00b7 ")).filter(Boolean);
-  if (options.length < 2) return { ok: false, code: nested ? "nesting" : "few" };
-  let prefix = `${firstItem.quote}${firstItem.indent}`;
-  if (questionSelected) {
-    const ls = unquote(lead[0]), li = /^[ \t]*/.exec(ls.rest)[0];
-    if (ls.depth === qd && indentOf(li) <= top) prefix = `${firstItem.quote}${li}`;
-    else if (ls.depth < qd) prefix = `${normalizeQuotePrefix(ls.quote)}${li}`;
-  }
-  return { ok: true, options, question, questionSelected, from: first, to: last, prefix };
-}
-
-const optionLines = text => String(text || "").split(/\r?\n/).map(l => (listItem(l)?.text ?? l).replace(/\s+/g, " ").trim()).filter(Boolean);
-
-function checkVote(title, labels) {
-  const q = String(title || "").trim();
-  if (!q) return "Enter a decision title.";
-  if (q.length > QUESTION_MAX_CHARS) return "Keep the question under 300 characters.";
-  if (labels.length < 2) return "Add at least two options.";
-  if (labels.length > VOTE_OPTIONS_MAX) return "A decision needs 2\u201320 option labels.";
-  if (labels.some(l => l.length > OPTION_LABEL_MAX_CHARS)) return "Keep each option under 200 characters.";
-  return new Set(labels.map(l => l.toLocaleLowerCase())).size !== labels.length ? "Each option needs its own wording." : "";
-}
-
-module.exports = { parseListSelection, optionLines, checkVote, listItem, cleanQuestion, VOTE_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, QUESTION_MAX_CHARS };
-
-},
-"orbit-decisions/src/fences.js": (module, exports) => {
-"use strict";
-
-const MAX_SCAN_LINE = 4096;
-const DECISION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const coreFences = () => __orbitUse("orbit-core/markdown/fences.js");
-const coreTally = () => __orbitUse("orbit-core/collab/decisions-tally.js");
-
-const normalizeQuotePrefix = q => (!q ? "" : /[ \t]$/.test(q) ? q : `${q} `);
-const quoteBlankLine = p => { const s = String(p || ""), at = s.lastIndexOf(">"); return at >= 0 ? s.slice(0, at + 1) : ""; };
-
-function unquote(line) {
-  const raw = String(line ?? "");
-  let i = 0, depth = 0;
-  while (i < raw.length) {
-    let k = i, s = 0;
-    while (k < raw.length && s < 3 && (raw[k] === " " || raw[k] === "\t")) { k++; s++; }
-    if (raw[k] !== ">") break;
-    depth++;
-    i = k + 1 + (raw[k + 1] === " " || raw[k + 1] === "\t" ? 1 : 0);
-  }
-  return { depth, quote: raw.slice(0, i), rest: raw.slice(i) };
-}
-
-function splitLinePrefix(line) {
-  const { depth, quote, rest } = unquote(line);
-  const indent = /^[ \t]*/.exec(rest)[0];
-  return { depth, rawQuote: quote, quote: normalizeQuotePrefix(quote), indent, body: rest.slice(indent.length) };
-}
-
-const hasFence = raw => Boolean(raw) && raw.length <= MAX_SCAN_LINE && (raw.includes("```") || raw.includes("~~~"));
-const fenceOpener = line => { const raw = String(line ?? ""); return hasFence(raw) ? coreFences().fenceOpener(raw) : null; };
-const fenceCloses = (open, line) => { const raw = String(line ?? ""); return Boolean(open) && hasFence(raw) && coreFences().fenceCloses(open, raw); };
-const fenceLeft = (open, line) => unquote(line).depth < open.depth;
-const fencedBlocks = text => coreFences().fencedBlocks(text);
-const isDecisionFence = info => coreTally().isDecisionFence(info);
-const decisionBlocks = text => coreTally().decisionBlocks(text);
-
-module.exports = {
-  MAX_SCAN_LINE, DECISION_ID, normalizeQuotePrefix, quoteBlankLine, unquote, splitLinePrefix,
-  fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence,
-};
-
-},
-"orbit-core/collab/decisions-tally.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
-const {
-  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
-  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
-  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
-} = __orbitUse("orbit-core/collab/core-constants.js");
-
-function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
-  const values = decision.values;
-  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
-  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
-  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) {
-    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
-    return;
-  }
-  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
-  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
-  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
-  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
-}
-
-const historyChangeCache = new WeakMap();
-function fieldsKey(fields) {
-  if (fields === RECHECK_FIELDS) return "R";
-  if (fields === TALLY_FIELDS) return "T";
-  if (fields === DEFINITION) return "D";
-  return fields.join(",");
-}
-
-function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [];
-  if (events.length < 2) return "";
-  const lastEv = events[events.length - 1];
-  const fKey = fieldsKey(fields);
-  let hBucket = historyChangeCache.get(events);
-  if (hBucket && hBucket.len === events.length && hBucket.lastId === lastEv?.id && hBucket.lastAt === lastEv?.at) {
-    if (hBucket.map.has(fKey)) return hBucket.map.get(fKey);
-  } else {
-    hBucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
-    historyChangeCache.set(events, hBucket);
-  }
-  const states = new Map(), CONFLICT = {};
-  let latest = "";
-  for (const event of causalOrder(events)) {
-    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
-    let changed = false;
-    for (const field of fields) {
-      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
-      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
-      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
     }
-    states.set(event.id, state);
-    if (changed && event.at > latest) latest = event.at;
-  }
-  hBucket.map.set(fKey, latest);
-  return latest;
-}
-
-const ballotsIndexCache = new WeakMap();
-const validBallotValuesCache = new WeakMap();
-
-function getBallotsForDecision(ballots, decisionId) {
-  if (!Array.isArray(ballots) || !ballots.length) return [];
-  const len = ballots.length, frozen = Object.isFrozen(ballots);
-  let cached = ballotsIndexCache.get(ballots);
-  let valid = Boolean(cached) && cached.len === len;
-  if (valid && !frozen) {
-    for (let i = 0; i < len; i++) {
-      if (cached.refs[i] !== ballots[i]) { valid = false; break; }
-    }
-  }
-  if (!valid) {
-    const byDecision = new Map();
-    for (let i = 0; i < len; i++) {
-      const b = ballots[i];
-      if (!b) continue;
-      const dId = b.values?.decisionId || (typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "");
-      if (!dId) continue;
-      let list = byDecision.get(dId);
-      if (!list) { list = []; byDecision.set(dId, list); }
-      list.push(b);
-      if (typeof b.id === "string" && b.id.includes("--")) {
-        const prefixId = b.id.slice(0, b.id.indexOf("--"));
-        if (prefixId && prefixId !== dId) {
-          let alt = byDecision.get(prefixId);
-          if (!alt) { alt = []; byDecision.set(prefixId, alt); }
-          alt.push(b);
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title);
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
         }
-      }
+      }, { placement: "bottom-end" }));
     }
-    cached = {
-      len,
-      refs: frozen ? null : ballots.slice(),
-      byDecision,
-    };
-    ballotsIndexCache.set(ballots, cached);
-  }
-  return cached.byDecision.get(decisionId) || [];
-}
-
-function checkBallotFieldsCached(values) {
-  if (!values || typeof values !== "object") {
-    validateFields("ballot", values, true);
-    return;
-  }
-  const hit = validBallotValuesCache.get(values);
-  const choices = values.choices;
-  if (hit && hit.decisionId === values.decisionId && hit.owner === values.owner
-    && hit.withdrawn === values.withdrawn && hit.otherText === values.otherText
-    && hit.choicesRef === choices && Array.isArray(choices) && hit.choicesStr === choices.join("\0")
-    && hit.keyCount === Object.keys(values).length) {
-    return;
-  }
-  validateFields("ballot", values, true);
-  validBallotValuesCache.set(values, {
-    decisionId: values.decisionId,
-    owner: values.owner,
-    withdrawn: values.withdrawn,
-    otherText: values.otherText,
-    choicesRef: choices,
-    choicesStr: Array.isArray(choices) ? choices.join("\0") : "",
-    keyCount: Object.keys(values).length,
-  });
-}
-
-function latestBallotAt(history) {
-  if (!Array.isArray(history) || !history.length) return "";
-  let latest = "";
-  for (let i = 0; i < history.length; i++) {
-    const at = history[i].at;
-    if (at > latest) latest = at;
-  }
-  return latest;
-}
-
-function decisionSignatureKey(decision) {
-  const v = decision.values || {};
-  const conflictKeys = decision.conflicts ? Object.keys(decision.conflicts) : [];
-  const hist = decision.history || [];
-  const lastEv = hist.length ? hist[hist.length - 1] : null;
-  let optsSig = "";
-  if (Array.isArray(v.options)) {
-    for (let i = 0; i < v.options.length; i++) optsSig += `${v.options[i]?.id || ""}:${v.options[i]?.label || ""},`;
-  }
-  const eligSig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
-  const tb = decision.tiebreak ? `${decision.tiebreak.choice}:${decision.tiebreak.actor}:${decision.tiebreak.at}:${decision.tiebreak.flag}` : "";
-  const ext = decision.extension ? `${decision.extension.extensions}:${decision.extension.deadline}:${decision.extension.since}:${decision.extension.reason}` : "";
-  return `${decision.id}|${(decision.heads || []).join(",")}|${conflictKeys.join(",")}|${hist.length}:${lastEv?.id || ""}:${lastEv?.at || ""}|${v.status || ""}|${v.outcome || ""}|${v.mode || ""}|${v.allowOther ? 1 : 0}|${v.quorum ?? ""}|${v.closesAt || ""}|${v.owner || ""}|${optsSig}|${eligSig}|${tb}|${ext}`;
-}
-
-function ballotBucketSignature(bucket) {
-  if (!bucket.length) return "0";
-  let out = `${bucket.length}:`;
-  for (let i = 0; i < bucket.length; i++) {
-    const b = bucket[i];
-    const v = b.values || {};
-    const hist = b.history || [];
-    const cLen = b.conflicts ? Object.keys(b.conflicts).length : 0;
-    out += `${b.id}|${(b.heads || []).join(",")}|${cLen}|${v.owner || ""}|${v.decisionId || ""}|${v.withdrawn ? 1 : 0}|${Array.isArray(v.choices) ? v.choices.join(",") : ""}|${v.otherText || ""}|${hist.length}:${latestBallotAt(hist)};`;
-  }
-  return out;
-}
-
-function cloneTally(t) {
-  return {
-    counts: { ...t.counts },
-    voters: t.voters,
-    quorumMet: t.quorumMet,
-    ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })),
-    excluded: t.excluded,
-    closed: t.closed,
-    void: t.void.map(v => ({ ...v, choices: [...v.choices] })),
-    editedAt: t.editedAt,
-    result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
   };
-}
-
-function cloneDecisionState(s) {
-  const tally = s.tally ? cloneTally(s.tally) : null;
-  return {
-    ...s,
-    tally,
-    result: tally ? tally.result : null,
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
   };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
 }
-
-const tallyCache = new Map();
-const stateCache = new Map();
-const TALLY_CACHE_MAX = 256;
-const STATE_CACHE_MAX = 256;
-
-
-const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
-const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
-
-function heldBallotsOf(held, decisionId) {
-  const records = Array.isArray(held?.records) ? held.records : [];
-  return records.filter((entry) => (entry.kind === "ballot" && String(entry.id).startsWith(`${decisionId}--`)) || (entry.kind === "decision" && entry.id === decisionId)).length;
-}
-
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
-  const values = decision.values;
-  const ends = deadline === undefined ? values?.closesAt : deadline;
-  const endsMs = ends ? Date.parse(ends) : NaN;
-  const nowNum = now instanceof Date ? now.getTime() : Number(now);
-  const deadlinePassed = Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
-  const closedFlag = values?.status !== "open" || deadlinePassed;
-
-  const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
-  const canCache = (!ends || Number.isFinite(endsMs)) && !(held > 0);
-  const cacheKey = canCache
-    ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
-    : "";
-  if (cacheKey) {
-    const hit = tallyCache.get(cacheKey);
-    if (hit) {
-      tallyCache.delete(cacheKey);
-      tallyCache.set(cacheKey, hit);
-      return cloneTally(hit);
-    }
-  }
-
-  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
-    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
-  if (Object.keys(decision.conflicts).length) return tally;
-  const allowedSet = new Set();
-  for (const item of values.options) {
-    tally.counts[item.id] = 0;
-    allowedSet.add(item.id);
-  }
-  if (values.allowOther) tally.counts.other = 0;
-  tally.closed = closedFlag;
-  tally.editedAt = definitionChangedAt(decision);
-  const eligibleSet = values.eligible.length ? new Set(values.eligible) : null;
-  const seen = new Set();
-  for (let i = 0; i < bucket.length; i++) {
-    const ballot = bucket[i];
-    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    let actor, at;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      checkBallotFieldsCached(ballot.values);
-      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = latestBallotAt(ballot.history);
-    } catch { tally.excluded++; continue; }
-    seen.add(actor);
-    const { choices, otherText, withdrawn } = ballot.values;
-    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    let reason = "";
-    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
-    else if (ends && Date.parse(at) > endsMs) reason = "deadline";
-    else if (choices.some((choice) => choice !== "other" && !allowedSet.has(choice))) reason = "option-removed";
-    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
-    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
-    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
-    tally.voters++;
-    for (const choice of choices) tally.counts[choice]++;
-    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
-  }
-  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.quorumMet = tally.voters >= values.quorum;
-  const result = tally.result;
-  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
-  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
-    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
-    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
-      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
-      if (answers.size === 1) {
-        result.winner = "other";
-        result.otherText = [...answers][0];
-      } else {
-        result.other = true;
-      }
-    } else if (leaders.length === 1) result.winner = leaders[0];
-    else result.tied = leaders;
-  }
-  if (held > 0) {
-    tally.held = held;
-    tally.quorumMet = false;
-    delete result.winner; delete result.tied; delete result.other; delete result.otherText;
-    result.incomplete = true;
-  }
-  if (cacheKey) {
-    tallyCache.set(cacheKey, tally);
-    if (tallyCache.size > TALLY_CACHE_MAX) tallyCache.delete(tallyCache.keys().next().value);
-    return cloneTally(tally);
-  }
-  return tally;
-}
-
-function extensionSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
-  return opened > changed ? opened : changed;
-}
-
-function extensionOf(record, flags = []) {
-  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
-  const since = extensionSince(record);
-  let best = null;
-  for (const flag of flags) {
-    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
-    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
-      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
-    }
-  }
-  return best;
-}
-
-function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
-  const values = record.values, closesAt = values.closesAt;
-  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
-  const startAt = Date.parse(closesAt);
-  let at = startAt, extensions = 0, unanswered = "", counted = 0;
-  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
-  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
-    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
-    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
-    if (floorAt > at) {
-      at = floorAt;
-      extensions = capped;
-      const priorWindowEnd = startAt + (extensions - 1) * length;
-      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
-      unanswered = persisted.reason || (counted ? "quorum" : "empty");
-    }
-  }
-  while (at + VOTE_GRACE_MS <= now) {
-    while (counted < times.length && times[counted] <= at) counted++;
-    if (counted > 0 && counted >= values.quorum) break;
-    unanswered = counted ? "quorum" : "empty";
-    if (extensions >= MAX_EXTENSIONS) break;
-    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length; extensions += steps;
-  }
-  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
-}
-
-function f2PhaseBucket(record, format, tMs) {
-  const closesAt = record.values?.closesAt;
-  if (!closesAt) return "none";
-  const startAt = Date.parse(closesAt);
-  if (!Number.isFinite(startAt)) return null;
-  if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
-  const length = EXTENSION_DAYS * DAY;
-  let mask = 0, bit = 1;
-  for (let k = 0; k <= MAX_EXTENSIONS; k++) {
-    const base = startAt + k * length;
-    if (tMs >= base) mask |= bit;
-    bit <<= 1;
-    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
-    bit <<= 1;
-  }
-  const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
-  if (Number.isFinite(pAt)) {
-    for (let j = 0; j <= MAX_EXTENSIONS; j++) {
-      const base = pAt + j * length;
-      if (tMs >= base) mask |= bit;
-      bit <<= 1;
-      if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
-      bit <<= 1;
-    }
-  }
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS));
-  if (Number.isFinite(changed)) {
-    if (tMs >= changed) mask |= bit;
-    bit <<= 1;
-    if (tMs >= changed + VOTE_GRACE_MS) mask |= bit;
-  }
-  return `f2:${mask}`;
-}
-
-function stateTimeBucket(record, settings, time) {
-  if (!Number.isFinite(time)) return null;
-  const values = record.values || {};
-  if (Object.keys(record.conflicts || {}).length > 0 || values.status === "draft") {
-    if (!values.closesAt) return "cd:none";
-    const endsMs = Date.parse(values.closesAt);
-    return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
-  }
-  if (values.status === "closed") {
-    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
-    if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
-    const sub = f2PhaseBucket(record, settings.decisionFormat, time);
-    return sub === null ? null : `closed:${sub}`;
-  }
-  return f2PhaseBucket(record, settings.decisionFormat, time);
-}
-
-function latestWith(history, field) {
-  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
-  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
-  let latest = null;
-  for (const event of history || []) {
-    if (!has(event.patch || {}, field)) continue;
-    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
-  }
-  return latest;
-}
-
-function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
-  const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
-  const held = heldOf(settings, record.id);
-  const bucket = getBallotsForDecision(ballots, record.id);
-  const tBucket = stateTimeBucket(record, settings, time);
-  const decSig = decisionSignatureKey(record);
-  const balSig = ballotBucketSignature(bucket);
-  const cacheKey = tBucket !== null && !(held > 0) ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
-  if (cacheKey) {
-    const hit = stateCache.get(cacheKey);
-    if (hit) {
-      stateCache.delete(cacheKey);
-      stateCache.set(cacheKey, hit);
-      return cloneDecisionState(hit);
-    }
-  }
-
-  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
-  if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
-    if (values.status === "draft") state.phase = "draft";
-    else if (values.status === "closed") state.phase = "closed";
-    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
-    if (state.conflicted) state.waiting = "owner";
-    if (cacheKey) {
-      stateCache.set(cacheKey, state);
-      if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
-      return cloneDecisionState(state);
-    }
-    return state;
-  }
-  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
-  const result = state.result = state.tally.result;
-  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
-  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
-  else if (state.deadline && time >= Date.parse(state.deadline)) {
-    state.phase = "ended";
-    if (result.empty || result.belowQuorum) state.waiting = "owner";
-    else if (result.kind === "multiple") state.decidedBy = "votes";
-    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
-    else if (result.other) state.waiting = "owner";
-    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
-    else state.waiting = "tiebreak";
-  }
-  if (cacheKey) {
-    stateCache.set(cacheKey, state);
-    if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
-    return cloneDecisionState(state);
-  }
-  return state;
-}
-
-function tiedAt(record, ballots, team, time) {
-  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
-  if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
-}
-
-function openedAt(record) {
-  let latest = "";
-  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
-  return latest;
-}
-
-function tiebreakSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
-  return opened > changed ? opened : changed;
-}
-
-function tiebreakOf(record, flags, team, notes, ballots = []) {
-  if (record.kind !== "decision") return null;
-  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
-  let found = null;
-  for (const flag of flags) {
-    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
-    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
-  }
-  return found;
-}
-
-function parseDecisionBlock(source) {
-  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
-  const value = JSON.parse(source);
-  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
-  return value;
-}
-
-const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
-const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function decisionBlocks(text) {
-  const found = [];
-  for (const block of fencedBlocks(text)) {
-    if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
-  }
-  return found;
-}
-
-module.exports = { HELD_VOTE_TEXT, heldBallotsOf,
-  validateBallot,
-  definitionChangedAt,
-  tallyDecision,
-  voteDeadline,
-  extensionSince,
-  extensionOf,
-  latestWith,
-  decisionState,
-  tiedAt,
-  openedAt,
-  tiebreakSince,
-  tiebreakOf,
-  parseDecisionBlock,
-  isDecisionFence,
-  decisionBlocks,
-};
-
-},
-"orbit-core/collab/core-constants.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
-const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
-
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-const RECORD_TITLE_MAX_CHARS = 300;
-const DECISION_OPTIONS_MAX = 20;
-const OPTION_LABEL_MAX_CHARS = 200;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
-const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
-}
-
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
-}
-
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
-    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
-    else if (key === "origin") commentRecords().validateOrigin(value);
-    else if (key === "range") commentRecords().validateRange(value);
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment") {
-    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
-    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
-    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
-  }
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
-    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
-  }
-}
-
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
-      }
-    }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
-    }
-  }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-  return false;
-}
-
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
-  }
-  return seen;
-}
-
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(current.id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
-    }
-  }
-  return order;
-}
-
-const retireOrder = (events) => causalOrder(events).reverse();
 
 module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  ...kit,
+  avatarStack,
+  avatarFilter,
 };
-
-},
-"orbit-core/collab/comment-records.js": (module, exports) => {
-"use strict";
-
-const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
-const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
-const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
-const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
-const MODES = Object.freeze(["text", "structure"]);
-const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
-const ORIGIN_KEYS = "block,endLine,from,headings,length,line,quote,state,to,version";
-const RANGE_KEYS = "anchor,end,length,mode,start,structure";
-const END_KEYS = "block,context,inner,line,offset,quote";
-const END_BLOCK_KEYS = "headings,index,kind,ordinal";
-const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
-const BLOCKS = new Set([...KINDS, "document"]);
-const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const keysOf = value => Object.keys(value).sort().join(",");
-const offset = value => Number.isInteger(value) && value >= 0 && value <= MAX_OFFSET;
-const shortText = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
-const headingList = value => Array.isArray(value) && value.length <= MAX_HEADINGS && value.every(item => shortText(item, MAX_TITLE));
-
-function validateOrigin(value) {
-  const fail = () => { throw new Error("Invalid comment origin."); };
-  if (!plain(value) || keysOf(value) !== ORIGIN_KEYS || !plain(value.version) || keysOf(value.version) !== "blob,hash") fail();
-  if (!HASH.test(value.version.hash) || !BLOB.test(value.version.blob) || !ORIGIN_STATES.includes(value.state)) fail();
-  if (!shortText(value.quote, QUOTE_MAX + 2) || ![value.length, value.from, value.to, value.line, value.endLine].every(offset) || value.to < value.from || value.endLine < value.line) fail();
-  if (!headingList(value.headings) || !BLOCKS.has(value.block)) fail();
-  if (value.state === "range" ? !value.quote || value.length < 1 : value.quote || value.length || value.from || value.to) fail();
-  return value;
-}
-
-function validEnd(value) {
-  return plain(value) && keysOf(value) === END_KEYS && offset(value.offset) && offset(value.line) && offset(value.inner) && shortText(value.quote, END_TEXT) && shortText(value.context, END_TEXT)
-    && plain(value.block) && keysOf(value.block) === END_BLOCK_KEYS && BLOCKS.has(value.block.kind) && headingList(value.block.headings) && offset(value.block.index) && offset(value.block.ordinal);
-}
-
-function validStructure(value) {
-  return plain(value) && keysOf(value) === STRUCTURE_KEYS && KINDS.includes(value.kind) && headingList(value.headings) && [value.index, value.count, value.ordinal, value.level, value.size, value.lines].every(offset)
-    && shortText(value.info, 40) && shortText(value.head, 64) && shortText(value.tail, 64) && Array.isArray(value.signature) && (value.signature.length === 0 || value.signature.length === SIGNATURE_SIZE)
-    && value.signature.every(item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
-}
-
-function validateRange(value) {
-  if (!plain(value) || keysOf(value) !== RANGE_KEYS || !HASH.test(value.anchor) || !MODES.includes(value.mode) || !offset(value.length) || value.length < 1
-    || !validEnd(value.start) || !validEnd(value.end) || value.end.offset - value.start.offset !== value.length
-    || (value.mode === "structure" ? !validStructure(value.structure) : value.structure !== null)) throw new Error("Invalid comment range.");
-  return value;
-}
-
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
-
-},
-"orbit-core/collab/agent-identity.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent";
-const AGENT_TEXT_MAX = 40;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const AUTHORS_MAX = 32;
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim();
-  const length = [...text].length;
-  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
-  return agent;
-}
-
-function agentLabel(agent) {
-  const known = normalizeAgent(agent);
-  return known ? `${known.harness}/${known.model}` : "";
-}
-
-function sameAgent(a, b) {
-  const left = normalizeAgent(a), right = normalizeAgent(b);
-  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
-}
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-function agentLine(agent, operators = "") {
-  return agentTags(agent, operators).map(tag => tag.text).join(" ");
-}
-
-module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
 
 },
 "orbit-core/runtime/login.js": (module, exports) => {
@@ -6474,1199 +5772,235 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/review-state.js": (module, exports) => {
+"orbit-core/collab/document-state.js": (module, exports) => {
 "use strict";
-const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
-const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
-const { span } = __orbitUse("orbit-core/collab/properties.js");
 
-const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent \u64b0\u5199";
-const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
-const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
-const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
-const BANNERS = Object.freeze({
-  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
-  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const archivedNote = (path, app) => __orbitUse("orbit-core/collab/comment-anchor.js").archivedNote(path, app);
+const { documentLifecycle, deletedDocument, documentEvents } = __orbitUse("orbit-core/collab/notification-links.js");
+
+const RESTORED_SHOWN_MS = 7 * 86400000;
+const CLOCK_SKEW_MS = 60000;
+const MOVE_HOPS = 4;
+const STATE_CLASS = "orbit-document-state";
+const DOCUMENT_STATE_LOOKS = Object.freeze({
+  archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive", label: "Page archived" }),
+  deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2", label: "Page deleted" }),
+  restored: Object.freeze({ text: "Restored", tone: "green", icon: "archive-restore", label: "Page restored" }),
 });
-const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
-const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
-const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"] });
-const VERDICTS = ["approved", "changes-requested", "pending"];
-const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+const RANK = Object.freeze({ live: 0, restored: 1, archived: 2, deleted: 3 });
+const UNKNOWN = Object.freeze({ state: "unknown", path: "" });
 
-function legacyReview(frontmatter) {
-  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
+function referencesOf(app) {
+  try {
+    const api = app?.plugins?.plugins?.["orbit-identity"]?.api?.references;
+    return api?.version === 1 ? api : null;
+  } catch { return null; }
 }
-function reviewersOf(frontmatter) {
-  if (!frontmatter) return [];
-  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
-  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
-}
-function bodyStart(raw) {
-  const front = span(raw);
-  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
-  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
-  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
-}
-function readCallout(raw) {
-  if (typeof raw !== "string") return null;
-  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  const match = CALLOUT.exec(first);
-  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
-}
-function replay(decision, ballots = []) {
-  const steps = [];
-  for (const event of decision?.history || []) {
-    const patch = event.patch || {};
-    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
-    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
-    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
-  }
-  for (const ballot of ballots) {
-    for (const event of ballot.history || []) {
-      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
-      const choice = (event.patch.choices || [])[0] || "";
-      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
+
+function restoreIndex(references) {
+  const index = new Map();
+  let list = [];
+  try { list = references?.operations?.() || []; } catch { list = []; }
+  for (const op of Array.isArray(list) ? list : []) {
+    if (op?.action !== "restore" || !["applied", "partial"].includes(op.state)) continue;
+    const at = Date.parse(op.at);
+    if (!Number.isFinite(at)) continue;
+    for (const doc of Array.isArray(op.documents) ? op.documents : []) {
+      const key = nfc(doc?.path);
+      if (key && !(index.get(key)?.at >= at)) index.set(key, { at, by: typeof op.actor === "string" ? op.actor : "" });
     }
   }
-  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending", since = "";
-  for (const step of steps) {
-    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
-    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
-    else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
-      start = state;
-    }
-  }
-  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start, since };
-}
-function roundAt(decision, ballots = [], at = Infinity) {
-  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
-  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
-    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
-}
-function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
-  if (!frontmatter) return null;
-  const reviewers = reviewersOf(frontmatter);
-  if (!reviewers.length) return null;
-  if (legacyReview(frontmatter)) {
-    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-    const open = frontmatter.status === "review";
-    if (!open && !declared) return null;
-    let state = "approved";
-    if (open) state = declared && declared !== "approved" ? declared : "pending";
-    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
-  }
-  if (decision) {
-    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
-  }
-  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
-  return null;
-}
-function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
-  const owner = decision.values.owner;
-  if (typeof owner !== "string" || !owner) return "";
-  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if (tagged && tagged === owner) return owner;
-  if (!info.reviewers.includes(owner)) return owner;
-  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
-}
-function waitsFor(info, actor, requester = "") {
-  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
-}
-function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
-  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor)
-      || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor)
-      || Boolean(canEditPage);
-  }
-  if (to === "revised" && info.state === "changes-requested") {
-    return info.authors.includes(actor)
-      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
-  }
-  return info.reviewers.includes(actor);
-}
-function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
-  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
-}
-function legacyPatch(state, round, decisionId) {
-  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
-    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
-}
-function recolor(raw, state, decisionId) {
-  const callout = readCallout(raw);
-  if (!callout || !CALLOUT_TYPES[state]) return raw;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
-}
-function withBanner(raw, line) {
-  const { front, eol, afterClose, start } = bodyStart(raw);
-  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
-  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
+  return index;
 }
 
-module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
-
-},
-"orbit-core/collab/review-waits.js": (module, exports) => {
-"use strict";
-
-function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+function combine(list) {
+  const known = list.filter(info => Object.hasOwn(RANK, info.state));
+  if (!known.length) return list[0] || UNKNOWN;
+  return known.reduce((best, info) => (RANK[info.state] < RANK[best.state] ? info : best));
 }
 
-module.exports = { waitsFor };
-
-},
-"orbit-core/collab/properties.js": (module, exports) => {
-"use strict";
-
-const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
-const AGENT_ID = "agent";
-const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
-  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
-});
-const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
-  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
-});
-const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
-const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
-const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
-  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
-const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
-const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
-const ORDER_SET = new Set(ORDER);
-const SET_KEY_SET = new Set(SET_KEYS);
-const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
-const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-const PARSE_LRU_MAX = 512;
-const PARSE_LRU_MAX_CHARS = 1024 * 1024;
-const PARSE_LRU = new Map();
-let parseLruChars = 0;
-const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
-const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
-const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
-const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
-const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const MAX_LINES = 2000;
-const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
-const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
-  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
-const MODEL_NAMES = Object.freeze([
-  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
-  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
-  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
-  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
-  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
-  [/^orchestrator$/i, () => ""],
-]);
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
-}
-function person(value) {
-  const id = login(value);
-  return id && id !== AGENT_ID ? id : null;
-}
-function boardKindOf(path, frontmatter = null) {
-  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
-  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
-  if (!match) return null;
-  return match[2] ? "personal-board" : "personal-tasks";
-}
-function agentLabel(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/\s+/g, " ");
-  if (!text) return null;
-  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
-  const colon = text.indexOf(":");
-  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
-  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
-  if (!modelText) return harness;
-  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
-  const model = named ? named[1](named[0].exec(modelText)) : modelText;
-  return model ? `${harness} \u00b7 ${model}` : harness;
-}
-function pageType(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/^#/, "").toLowerCase();
-  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
-}
-const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
-}
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
-  return true;
-}
-function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
-  if (boardKindOf(path, frontmatter)) return "member-board";
-  if (section === "agent") return "agent-file";
-  return "human";
-}
-function dropPeopleTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-}
-function migrateTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), types = [], rest = [];
-  for (const tag of tags) {
-    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
-    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
-    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
-    else if (!/^people\//.test(text)) rest.push(tag);
-  }
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-  if (types.length) {
-    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
-    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
-    fm.Types = merged; changes.push("Types");
-  }
-}
-function migrateReview(fm, kind, changes, final) {
-  if (!final) return;
-  if (kind === "agent-file") {
-    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
-    return;
-  }
-  if (has(fm, "orbit_reviewers")) {
-    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
-    const merged = [...new Set([...existing, ...reviewers])];
-    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
-  }
-  if (fm.origin === "agent") {
-    const authors = listOf(fm.Author);
-    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
-  }
-  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrateOwner(fm, changes, kept) {
-  if (!has(fm, "orbit_owner")) return;
-  const owner = person(fm.orbit_owner);
-  if (!owner) { kept.push("orbit_owner"); return; }
-  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
-  delete fm.orbit_owner; changes.push("orbit_owner");
-}
-function pageProperties(owner, { authors = [owner] } = {}) {
-  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
-}
-function completePage(fm, changes) {
-  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
-  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
-  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
-  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
-  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
-}
-function migrateBoard(fm, changes) {
-  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
-  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid, canonical) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
-    const merged = [...new Set([...base, ...values.map(canonical)])];
-    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
+function documentStates(app, { now = Date.now() } = {}) {
+  const references = referencesOf(app), lifecycle = documentLifecycle(app), cache = new Map();
+  let restores = null;
+  const restoredAt = path => {
+    restores ||= restoreIndex(references);
+    let newest = restores.get(nfc(path)) || null;
+    for (const entry of documentEvents(app, path, lifecycle)) if (leftArchive(app, entry) && !(newest && newest.at >= entry.at)) newest = { at: entry.at, by: entry.by };
+    return newest && newest.at > 0 && now - newest.at <= RESTORED_SHOWN_MS && newest.at <= now + CLOCK_SKEW_MS ? newest : null;
   };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
-    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
-  migrateReview(fm, kind, changes, final);
-  if (final && kind !== "agent-file") completePage(fm, changes);
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  if (kind === "member-board") drop("origin");
-  if (fm.status === "approved" && kind !== "agent-file") drop("status");
-  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  if (final) migrateTags(fm, changes);
-  else dropPeopleTags(fm, changes);
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
-  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
-}
-
-function validDate(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!match) return false;
-  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
-  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
-}
-function dateValue(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value !== "string") return undefined;
-  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
-  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
-  return validDate(date) ? date : undefined;
-}
-function loginListValue(value, key) {
-  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
-  const one = item => {
-    if (everyone(item)) return "all";
-    return key === "Author" ? login(item) : person(item);
+  const resolve = (path, hops) => {
+    if (exists(app, path)) {
+      if (archivedNote(path, app)) return { state: "archived", path };
+      const back = restoredAt(path);
+      return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
+    }
+    let linked = "live", status = null;
+    try { linked = references?.linkState?.(path, "") || "live"; } catch { linked = "live"; }
+    try { status = lifecycle?.status?.(path) || null; } catch { status = null; }
+    if (status?.state === "moved" && typeof status.path === "string" && status.path && status.path !== path && hops < MOVE_HOPS) return resolve(status.path, hops + 1);
+    if (linked === "archived" || status?.state === "archived") return { state: "archived", path: status?.state === "archived" && status.path ? status.path : path };
+    const gone = deletedDocument(app, path, lifecycle);
+    if (linked === "deleted" || gone) return { state: "deleted", path: gone?.path || path, at: gone?.at || 0, by: gone?.by || "" };
+    return { state: "unknown", path };
   };
-  const ids = items.map(one);
-  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
-}
-function textListValue(value, key) {
-  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
-  if (key === "Types") {
-    const types = items.map(pageType);
-    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
-  }
-  if (key === "Agent") {
-    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
-    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
-  }
-  if (key !== "tags") return items;
-  const tags = items.map(item => item.trim().replace(/^#/, ""));
-  return tags.every(Boolean) ? tags : undefined;
-}
-function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
-  if (DATE_KEYS.has(key)) return dateValue(value);
-  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEY_SET.has(key)) return textListValue(value, key);
-  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
-  if (NUMBER_KEYS.has(key)) {
-    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-    return Number.isSafeInteger(number) ? number : undefined;
-  }
-  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
-  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
-}
-function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
-  for (const key of Object.keys(fm)) {
-    if (!ORDER_SET.has(key)) continue;
-    const next = canonicalValue(key, fm[key]);
-    if (next === undefined) { kept.push(key); continue; }
-    const empty = next === null || (Array.isArray(next) && !next.length);
-    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
-    if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
-  }
-  return { frontmatter: fm, changes, kept };
-}
-
-function frontMatterScan(text) {
-  if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
-  const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
-    let end = text.indexOf("\n", at);
-    const last = end < 0;
-    if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
-    if (last) return { block: null, overLimit: false };
-    lines.push(line);
-    at = end + 1;
-  }
-  return { block: null, overLimit: true };
-}
-function span(text) {
-  return frontMatterScan(text).block;
-}
-const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
-const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
-const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-function plainValue(text) {
-  if (text === "" || NULL.test(text)) return null;
-  if (BOOL.test(text)) return /^t/i.test(text);
-  if (INT.test(text) || FLOAT.test(text)) return Number(text);
-  if (OCT.test(text)) return parseInt(text.slice(2), 8);
-  if (HEX.test(text)) return parseInt(text.slice(2), 16);
-  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
-  return text;
-}
-function scalarOf(text, flow = false) {
-  if (text.startsWith('"')) {
-    let end = 1;
-    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-    if (end >= text.length) return null;
-    const raw = text.slice(0, end + 1);
-    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
-    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
-  }
-  if (text.startsWith("'")) {
-    let decoded = "";
-    let end = -1;
-    for (let i = 1; i < text.length; i++) {
-      if (text[i] === "'") {
-        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
-        end = i;
-        break;
-      }
-      decoded += text[i];
+  const stateOf = path => {
+    if (typeof path !== "string" || !path) return UNKNOWN;
+    if (!cache.has(path)) {
+      let info;
+      try { info = resolve(path, 0); } catch { info = { state: "unknown", path }; }
+      cache.set(path, Object.freeze(info));
     }
-    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
-  }
-  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
-  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  if (/:(?:[ \t]|$)/.test(plain)) return null;
-  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
-}
-const commentOnly = rest => /^[ \t]*#/.test(rest);
-function valueOf(inline, more) {
-  const text = inline.trim();
-  if (!text) {
-    if (!more.length) return { value: null };
-    const items = [];
-    for (const line of more) {
-      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!match) return {};
-      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
-      if (!item) return {};
-      if (commentOnly(item.rest)) return { comment: true };
-      if (item.rest.trim()) return {};
-      items.push(item.value);
-    }
-    return { value: items };
-  }
-  if (more.length) return {};
-  if (text.startsWith("[")) {
-    const items = [];
-    let rest = text.slice(1).trimStart();
-    if (rest.startsWith("]")) rest = rest.slice(1);
-    else for (;;) {
-      const item = scalarOf(rest, true);
-      if (!item) return {};
-      items.push(item.value);
-      rest = item.rest.trimStart();
-      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
-      if (!rest.startsWith("]")) return {};
-      rest = rest.slice(1);
-      break;
-    }
-    if (commentOnly(rest)) return { comment: true };
-    return rest.trim() ? {} : { value: items };
-  }
-  const item = scalarOf(text);
-  if (!item) return {};
-  if (commentOnly(item.rest)) return { comment: true };
-  return item.rest.trim() ? {} : { value: item.value };
-}
-function cloneParsedResult(cached) {
-  const fm = {};
-  for (const key of Object.keys(cached.frontmatter)) {
-    const val = cached.frontmatter[key];
-    fm[key] = Array.isArray(val) ? val.slice() : val;
-  }
-  return {
-    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
-    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
-    frontmatter: fm,
-    refused: cached.refused,
+    return cache.get(path);
   };
+  return Object.freeze({ stateOf, of: paths => combine((Array.isArray(paths) ? paths : []).map(stateOf)) });
 }
 
-function parse(text) {
-  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
-  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
-  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
-    return { span: null, entries: [], frontmatter: {}, refused: "" };
-  }
-  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
-  if (!block) return result;
-  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
-  if (fmSlice) {
-    const cached = PARSE_LRU.get(fmSlice);
-    if (cached) {
-      PARSE_LRU.delete(fmSlice);
-      PARSE_LRU.set(fmSlice, cached);
-      return cloneParsedResult(cached);
-    }
-  }
-  const cacheAndReturn = () => {
-    if (fmSlice) {
-      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
-      parseLruChars += fmSlice.length;
-      for (const oldest of PARSE_LRU.keys()) {
-        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
-        PARSE_LRU.delete(oldest);
-        parseLruChars -= oldest.length;
-      }
-    }
-    return result;
-  };
-  let blank = [];
-  for (const line of block.lines) {
-    if (!line.trim()) { blank.push(line); continue; }
-    const entry = result.entries.at(-1);
-    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
-      entry.lines.push(...blank, line); blank = [];
-      continue;
-    }
-    blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
-    const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
-    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
-    const afterColon = line.slice(colon + 1);
-    let inline = "";
-    if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
-      let pos = 1;
-      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
-      inline = afterColon.slice(pos);
-    }
-    result.entries.push({ key, inline, lines: [line], known: false });
-  }
-  const seen = new Set();
-  for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
-    seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
-    delete entry.inline;
-    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
-    entry.known = has(read, "value");
-    if (entry.known) result.frontmatter[entry.key] = read.value;
-  }
-  return cacheAndReturn();
-}
-function scalarText(value) {
-  if (value === null) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  const text = String(value);
-  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
-    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
-  if (plain) return text;
-  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
-}
-function entryLines(key, value) {
-  if (value instanceof Date) value = dateValue(value);
-  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
-  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
-  const text = scalarText(value);
-  return [text ? `${key}: ${text}` : `${key}:`];
-}
-function serialize(frontmatter = {}) {
-  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
-  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
-}
-const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
-  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
-  long: "properties too long to read" });
-const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
-function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
-  const source = typeof text === "string" ? text : "";
-  const read = parse(source), block = read.span;
-  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
-  if (read.refused) return result;
-  const keys = read.entries.map(entry => entry.key);
-  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
-  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
-  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
-  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
-  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
-  for (const key of Object.keys(patch || {})) {
-    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
-    const before = JSON.stringify(fm[key]);
-    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
-    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
-  }
-  const kind = kindOf(fm, { section, path });
-  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
-  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
-  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
-  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
-  const lines = [];
-  for (const key of names) {
-    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
-    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
-    const written = own ? entry.lines : entryLines(key, next[key]);
-    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
-    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
-    lines.push(...written);
-  }
-  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
-  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
-  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
-  if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
-  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
-  result.text = result.insert + source.slice(result.to);
-  result.changed = result.text !== source;
-  result.changes = result.changed ? changes : [];
-  return result;
+function documentStateLabel(info) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look) return "";
+  return info.path ? t("{state}: {path}", { state: t(look.label), path: info.path }) : t(look.label);
 }
 
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
+function documentStateChip(parent, info, { size = "s" } = {}) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look || !parent?.ownerDocument) return null;
+  const label = documentStateLabel(info);
+  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size, title: label });
+  element.classList.add(STATE_CLASS);
+  element.dataset.documentState = info.state;
+  element.setAttribute("role", "img");
+  element.setAttribute("aria-label", label);
+  return element;
+}
+
+const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
+
+module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
 
 },
-"orbit-core/collab/property-order.js": (module, exports) => {
+"orbit-core/collab/notification-links.js": (module, exports) => {
 "use strict";
 
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "Author", "Owner", "Agent", "Reviewer", "Types",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-  "orbit_related", "orbit_published",
-]);
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 
-module.exports = { ORDER };
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
 
-},
-"orbit-core/collab/document-metadata.js": (module, exports) => {
-"use strict";
-
-const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
-const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function authorValues(fm) {
-  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
-  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
-}
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
-}
-function canonicalAuthors(fm = {}) {
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
-}
-function documentOwner(fm = {}) {
-  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
-  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
-}
-function loginValues(value) {
-  if (Array.isArray(value)) return value;
-  return typeof value === "string" ? value.split(/[\s,]+/) : [];
-}
-function documentLogins(value) {
-  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
-}
-function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
 }
 
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };
-
-},
-"orbit-core/collab/permissions.js": (module, exports) => {
-"use strict";
-
-const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-let adminResolver = null;
-function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
-function isAdmin(login) {
-  if (!adminResolver || typeof login !== "string" || !login) return false;
-  try { return adminResolver(login) === true; } catch { return false; }
-}
-function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-function canEdit(record, actor, { admin = true } = {}) {
-  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
-  const value = record.values || record;
-  if (value.owner === actor || (admin && isAdmin(actor))) return true;
-  const mode = value.permission || "team";
-  if (mode === "team") return true;
-  if (mode !== "participants") return false;
-  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
-}
-function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
-function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
-  const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
-  }
-}
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
-
-},
-"orbit-core/collab/mentions.js": (module, exports) => {
-"use strict";
-
-const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
-const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]);
-
-const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
-const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
-const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
-const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
-const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
-const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
-const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
-const INLINE_LITERAL = new RegExp([
-  `(?<!\`)(\`+)(?!\`)${PARAGRAPH_CHAR}*?(?<!\`)\\1(?!\`)`,
-  "<!--[\\s\\S]*?(?:-->|$)",
-  "%%[\\s\\S]*?(?:%%|$)",
-  "https?:\\/\\/\\S+",
-  "\\[\\[[^\\[\\]\\n]*\\]\\]",
-  "!?\\[[^\\]]*\\]\\([^)\\n]*\\)",
-  "\\\\\\([^\\n]*?\\\\\\)",
-  `\\\\\\[${PARAGRAPH_CHAR}*?\\\\\\]`,
-  `(?<![\\\\$])\\$\\$(?!\\$)${PARAGRAPH_CHAR}*?\\$\\$`,
-  "(?<![\\\\$])\\$(?![\\s$])(?:\\\\.|[^$\\\\\\n])*?(?<![\\s\\\\])\\$(?!\\d)",
-  "\\\\@",
-].join("|"), "g");
-const ROSTER_MENTION = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
-const LOGIN_MENTION = /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
-const BROADCAST_MENTION = /(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
-const INLINE_SPACE = /[ \t]/;
-
-function nameKey(name) {
-  return name.trim().normalize("NFKC").toLowerCase();
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
 }
 
-function isBroadcastToken(token) {
-  if (typeof token !== "string") return false;
-  return BROADCAST_TOKENS.includes(
-    token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase()
-  );
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
+};
+
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
+  try {
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
 }
 
-function memberLogin(member) {
-  return String(member?.id || member?.login || "").toLowerCase();
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
 }
 
-function memberIds(members) {
-  return [...new Set(members.map(memberLogin).filter(login => LOGIN.test(login)))];
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
-function loginList(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
 }
 
-function ownerLogin(value) {
-  const owners = Array.isArray(value) ? value : [value];
-  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
-  const login = owners[0].replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
 
-function withoutCarriageReturn(line) {
-  return line.endsWith("\r") ? line.slice(0, -1) : line;
-}
-
-function fenceOpener(rest) {
-  const mark = FENCE_MARK.exec(rest);
-  if (!mark || (mark[1][0] === "`" && mark[2].includes("`"))) return null;
-  return mark[1];
-}
-
-function fenceCloses(rest, fence) {
-  const mark = FENCE_MARK.exec(rest);
-  return Boolean(mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim());
-}
-
-function displayMathClose(text, from, end) {
-  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) {
-    if (text[at - 1] !== "\\") return at;
-  }
-  return -1;
-}
-
-function leftOpen(literal) {
-  if (literal.startsWith("<!--")) return !(literal.length >= 7 && literal.endsWith("-->"));
-  if (literal.startsWith("%%")) return !(literal.length >= 4 && literal.endsWith("%%"));
+function movedToExisting(app, path, lifecycle) {
+  try {
+    let current = path;
+    for (let hop = 0; hop < 4; hop++) {
+      const status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
+      current = status.path;
+      if (exists(app, current)) return true;
+    }
+  } catch { return false; }
   return false;
 }
 
-function literalLayout(text) {
-  const masks = [];
-  const state = { fence: null, math: false, comment: false };
-  let inline = null;
-  const inlineAt = from => {
-    if (!inline || inline.from > from || inline.index < from) {
-      INLINE_LITERAL.lastIndex = from;
-      const match = INLINE_LITERAL.exec(text);
-      inline = match ? { from, index: match.index, end: match.index + match[0].length, literal: match[0] } : { from, index: Infinity, end: Infinity, literal: "" };
-    }
-    return inline;
-  };
-  for (let start = 0; start <= text.length; ) {
-    let newline = text.indexOf("\n", start);
-    let end = newline < 0 ? text.length : newline;
-    let at = start;
-    if (state.fence) {
-      const line = withoutCarriageReturn(text.slice(start, end));
-      masks.push([start, end]);
-      if (fenceCloses(line.slice(CONTAINER_LEAD.exec(line)[0].length), state.fence)) state.fence = null;
-      at = end;
-    } else if (state.math) {
-      const close = displayMathClose(text, start, end);
-      masks.push([start, close < 0 ? end : close + 2]);
-      if (close >= 0) state.math = false;
-      at = close < 0 ? end : close + 2;
-    } else {
-      const line = withoutCarriageReturn(text.slice(start, end));
-      const lead = CONTAINER_LEAD.exec(line)[0].length;
-      const rest = line.slice(lead);
-      const fence = fenceOpener(rest);
-      if (fence) {
-        state.fence = fence;
-        masks.push([start, end]);
-        at = end;
-      } else if (DISPLAY_MATH_OPEN.test(rest)) {
-        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-        masks.push([start, close < 0 ? end : close + 2]);
-        if (close < 0) state.math = true;
-        at = close < 0 ? end : close + 2;
-      }
-    }
-    while (at < end) {
-      const found = inlineAt(at);
-      if (found.index >= end) break;
-      masks.push([found.index, found.end]);
-      if (found.end >= text.length && leftOpen(found.literal)) state.comment = true;
-      at = found.end;
-      if (at > end) {
-        newline = text.indexOf("\n", at);
-        end = newline < 0 ? text.length : newline;
-      }
-    }
-    if (newline < 0) break;
-    start = newline + 1;
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
   }
-  return { masks, state };
-}
-
-function blankOut(text) {
-  return text.replace(/[^\r\n]/g, " ");
-}
-
-function maskLiterals(text) {
-  const source = String(text ?? "");
-  const { masks } = literalLayout(source);
-  if (!masks.length) return source;
-  const parts = [];
-  let last = 0;
-  for (const [from, to] of masks) {
-    parts.push(source.slice(last, from), blankOut(source.slice(from, to)));
-    last = to;
-  }
-  parts.push(source.slice(last));
-  return parts.join("");
-}
-
-function literalContextAtEnd(text) {
-  const { state } = literalLayout(String(text ?? ""));
-  return { fence: state.fence || (state.math ? "$$" : null), comment: state.comment };
-}
-
-function buildRoster(members) {
-  const names = new Map();
-  const add = (name, login) => {
-    if (typeof name !== "string" || !name.trim()) return;
-    const key = nameKey(name);
-    if (!names.has(key)) names.set(key, new Set());
-    names.get(key).add(login);
-  };
-  for (const member of members) {
-    const login = memberLogin(member);
-    if (!LOGIN.test(login)) continue;
-    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
-  }
-  return Object.freeze({ size: members.length, names, everyone: Object.freeze(memberIds(members)) });
-}
-
-const rostersByList = new WeakMap();
-
-function rosterFields(members) {
-  const fields = [];
-  for (const member of members) {
-    fields.push(member);
-    if (member === null || typeof member !== "object") continue;
-    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
-    fields.push(member.id, member.login, member.label, member.alias, aliases);
-    if (aliases) fields.push(aliases.length, ...aliases);
-  }
-  return fields;
-}
-
-function rosterFieldsMatch(members, fields) {
-  let at = 0;
-  for (const member of members) {
-    if (fields[at++] !== member) return false;
-    if (member === null || typeof member !== "object") continue;
-    if (fields[at++] !== member.id || fields[at++] !== member.login || fields[at++] !== member.label || fields[at++] !== member.alias) return false;
-    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
-    if (fields[at++] !== aliases) return false;
-    if (!aliases) continue;
-    if (fields[at++] !== aliases.length) return false;
-    for (const alias of aliases) if (fields[at++] !== alias) return false;
-  }
-  return at === fields.length;
-}
-
-function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [];
-  const cached = rostersByList.get(list);
-  if (cached && rosterFieldsMatch(list, cached.fields)) return cached.roster;
-  const roster = buildRoster(list);
-  rostersByList.set(list, { fields: rosterFields(list), roster });
-  return roster;
-}
-
-function mentionLogin(key, choices) {
-  if (!choices) return LOGIN.test(key) ? key : null;
-  if (choices.size !== 1) return null;
-  for (const login of choices) return login;
-  return null;
-}
-
-function spansOfMasked(masked, roster) {
-  const result = [];
-  const withRoster = roster.size > 0;
-  for (const match of masked.matchAll(withRoster ? ROSTER_MENTION : LOGIN_MENTION)) {
-    const token = withRoster ? match[2] || match[3] : match[2];
-    const from = match.index + match[1].length;
-    const to = match.index + match[0].length;
-    if (isBroadcastToken(token)) {
-      if (withRoster) result.push({ login: "", all: true, from, to });
-      continue;
-    }
-    const key = nameKey(token);
-    const login = mentionLogin(key, withRoster ? roster.names.get(key) : null);
-    if (login) result.push({ login, from, to });
-  }
-  if (withRoster) return result;
-  for (const match of masked.matchAll(BROADCAST_MENTION)) {
-    if (!isBroadcastToken(match[2] ?? match[3])) continue;
-    const from = match.index + match[1].length;
-    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
-  }
-  return result.sort((a, b) => a.from - b.from);
-}
-
-function mentionTokens(text) {
-  const tokens = [];
-  if (typeof text !== "string" || !text.includes("@")) return tokens;
-  for (const match of maskLiterals(text).matchAll(ROSTER_MENTION)) {
-    const token = match[2] ?? match[3];
-    if (token) tokens.push({ token, key: nameKey(token), all: isBroadcastToken(token) });
-  }
-  return tokens;
-}
-
-function mentionSpans(text, members = []) {
-  return spansOfMasked(maskLiterals(text), rosterIndex(members));
-}
-
-function loginsOfSpans(spans, roster) {
-  return [...new Set(spans.flatMap(item => (item.all ? roster.everyone : [item.login])))];
-}
-
-function ownPeopleOfSpans(spans) {
-  const logins = [];
-  let all = false;
-  for (const span of spans) {
-    if (span.all) all = true;
-    else if (!logins.includes(span.login)) logins.push(span.login);
-  }
-  return { logins, all };
-}
-
-function mentions(text, members = []) {
-  return loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
-}
-
-function ownPeople(text, members = []) {
-  return ownPeopleOfSpans(mentionSpans(text, members));
-}
-
-function assignmentLogin(token) {
-  const login = token.normalize("NFKC").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-
-function resolveAssignments(value, members = []) {
-  if (!members.length) return loginList(value);
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const roster = rosterIndex(members);
-  return [...new Set(entries.flatMap(item => {
-    if (typeof item !== "string") return [];
-    if (item.startsWith("@")) return mentions(item, members);
-    if (isBroadcastToken(item)) return roster.everyone;
-    const choices = roster.names.get(nameKey(item));
-    if (choices) return choices.size === 1 ? [...choices] : [];
-    return item.split(/\s+/).flatMap(token => {
-      if (isBroadcastToken(token)) return roster.everyone;
-      const login = assignmentLogin(token);
-      return login ? [login] : [];
-    });
-  }))];
-}
-
-function ownAssignments(value, members = []) {
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const roster = rosterIndex(members);
-  const logins = [];
-  let all = false;
-  for (const item of entries) {
-    if (typeof item !== "string") continue;
-    if (item.startsWith("@")) {
-      const own = ownPeople(item, members);
-      all ||= own.all;
-      logins.push(...own.logins);
-      continue;
-    }
-    if (isBroadcastToken(item)) { all = true; continue; }
-    const tokens = item.trim().split(/\s+/);
-    const alias = roster.names.has(nameKey(item));
-    if (!alias && tokens.some(isBroadcastToken)) {
-      all = true;
-      logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members));
-    } else {
-      logins.push(...resolveAssignments([item], members));
-    }
-  }
-  return { logins: [...new Set(logins)], all };
-}
-
-function removedSpan(text, from, to) {
-  let runStart = from;
-  while (runStart > 0 && INLINE_SPACE.test(text[runStart - 1])) runStart--;
-  const runAtLineStart = runStart === 0 || text[runStart - 1] === "\n";
-  if (!runAtLineStart) return [runStart < from ? runStart : from, to];
-  let runEnd = to;
-  while (runEnd < text.length && INLINE_SPACE.test(text[runEnd])) runEnd++;
-  return [from, runEnd];
-}
-
-function replaceMentions(text, members, roster = []) {
-  let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) {
-    const [from, to] = removedSpan(result, span.from, span.to);
-    result = result.slice(0, from) + result.slice(to);
-  }
-  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
-  const suffix = anchor?.[0] || "";
-  if (suffix) result = result.slice(0, -suffix.length);
-  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
 module.exports = {
-  voteFenceLine,
-  ownVoteLine,
-  BROADCAST_TOKENS,
-  isBroadcastToken,
-  loginList,
-  ownerLogin,
-  maskLiterals,
-  literalContextAtEnd,
-  rosterIndex,
-  spansOfMasked,
-  loginsOfSpans,
-  ownPeopleOfSpans,
-  mentions,
-  mentionSpans,
-  mentionTokens,
-  mentionNameKey: nameKey,
-  ownPeople,
-  ownAssignments,
-  resolveAssignments,
-  replaceMentions,
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
 };
 
 },
@@ -8315,268 +6649,6 @@ function hiddenIn(path, adapter = current) {
 }
 
 module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
-
-},
-"orbit-core/storage/vault-paths.js": (module, exports) => {
-"use strict";
-
-const PHYSICAL_TTL = 2000;
-const PHYSICAL_BACKSTOP = 600000;
-const PHYSICAL_MAX = 20000;
-const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
-const BASE_REALPATHS_MAX = 256;
-const DIR_REALPATHS_MAX = 4096;
-
-function isPathCheckRegistry(value) {
-  return Boolean(value) && typeof value === "object"
-    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
-    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
-}
-
-function pathCheckRegistry() {
-  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
-  if (isPathCheckRegistry(existing)) return existing;
-  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
-  try {
-    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
-  } catch {
-    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
-  }
-  return registry;
-}
-
-function normalizePath(value) {
-  return String(value ?? "").replace(/\\/g, "/");
-}
-
-function within(target, folder) {
-  if (typeof target !== "string" || typeof folder !== "string") return false;
-  if (folder === "") return true;
-  return target === folder || target.startsWith(`${folder}/`);
-}
-
-const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
-const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
-
-function archivedPath(path, app = null) {
-  if (typeof path !== "string" || !path) return false;
-  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
-  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
-}
-
-function excludedFolderPath(path) {
-  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
-}
-
-function hiddenPath(path) {
-  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
-}
-
-function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
-  if (typeof path !== "string" || hiddenPath(path)) return true;
-  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
-  return extraProtectedPrefixes.some(prefix => within(path, prefix));
-}
-
-function safePath(path, extension = "md", { excluded } = {}) {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
-    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
-    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
-    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
-    && !(typeof excluded === "function" && excluded(path));
-}
-
-function vaultRelative(path) {
-  return normalizePath(path).replace(/^\/+|\/+$/g, "");
-}
-
-function namedRelatives(paths) {
-  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
-  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
-  return relatives.length && relatives.every(Boolean) ? relatives : null;
-}
-
-function forgetPhysicalPaths(paths) {
-  const registry = pathCheckRegistry();
-  const relatives = namedRelatives(paths);
-  if (relatives) {
-    for (const relative of relatives) registry.forgotten.add(relative);
-    return;
-  }
-  registry.forgotten.clear();
-  registry.checks.clear();
-  registry.bases.clear();
-  registry.dirs.clear();
-}
-
-function coveredByForgotten(forgotten, relative) {
-  if (forgotten.has(relative)) return true;
-  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
-    if (forgotten.has(relative.slice(0, slash))) return true;
-  }
-  return false;
-}
-
-function applyForgotten(registry) {
-  const { forgotten } = registry;
-  if (!forgotten.size) return;
-  for (const [key, entry] of registry.checks) {
-    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
-  }
-  for (const [key, entry] of registry.dirs) {
-    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
-  }
-  forgotten.clear();
-}
-
-function resolveBaseRealpath(fs, base, now) {
-  const { bases } = pathCheckRegistry();
-  const cached = bases.get(base);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
-  if (!fs.existsSync(base)) return null;
-  const root = fs.realpathSync(base);
-  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
-  bases.set(base, { at: now, root });
-  return root;
-}
-
-function resolveDirEntry(fs, paths, base, root, relDir, now) {
-  const { dirs } = pathCheckRegistry();
-  const key = `${base}\0${relDir}`;
-  const cached = dirs.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
-  const dirTarget = fs.realpathSync(paths.join(base, relDir));
-  const resolved = paths.relative(root, dirTarget);
-  const visible = resolved.split(paths.sep).join("/");
-  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || Boolean(resolved && !safePath(`${visible}/probe.md`));
-  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
-  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
-  dirs.set(key, entry);
-  return entry;
-}
-
-function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
-  let fs;
-  let paths;
-  try {
-    fs = require("node:fs");
-    paths = require("node:path");
-  } catch {
-    return;
-  }
-  if (!base) return;
-  const now = Date.now();
-  const root = resolveBaseRealpath(fs, base, now);
-  if (!root) return;
-  let candidate = paths.join(base, relative);
-  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
-    try {
-      const stat = fs.lstatSync(candidate);
-      if (!stat.isSymbolicLink()) {
-        const slash = relative.lastIndexOf("/");
-        if (slash < 0) {
-          if (!safePath(`${relative}/probe.md`)) {
-            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-          }
-          return;
-        }
-        const relDir = relative.slice(0, slash);
-        const leaf = relative.slice(slash + 1);
-        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
-        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
-        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
-          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-        }
-        return;
-      }
-    } catch (error) {
-      if (error?.physical === true) throw error;
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
-  while (true) {
-    try {
-      fs.lstatSync(candidate);
-      break;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      const parent = paths.dirname(candidate);
-      if (parent === candidate) break;
-      candidate = parent;
-    }
-  }
-  const target = fs.realpathSync(candidate);
-  const resolved = paths.relative(root, target);
-  let visible = resolved.split(paths.sep).join("/");
-  for (const prefix of allowHiddenRoots) {
-    if (within(visible, prefix)) {
-      visible = `Hidden${visible.slice(prefix.length)}`;
-      break;
-    }
-  }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) {
-    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-  }
-}
-
-function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
-  const registry = pathCheckRegistry();
-  applyForgotten(registry);
-  const { checks } = registry;
-  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
-  const now = Date.now();
-  const cached = checks.get(key);
-  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
-    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
-    return;
-  }
-  let outside = false;
-  try {
-    checkPhysicalPath(base, relative, allowHiddenRoots);
-  } catch (error) {
-    if (error?.physical !== true) throw error;
-    outside = true;
-  }
-  if (checks.size >= PHYSICAL_MAX) checks.clear();
-  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
-  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
-}
-
-function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
-  return safePath(path, "md") && path.length > 3
-    && path.split("/").every(part => !excludedPattern.test(part));
-}
-
-function parentFolders(path) {
-  const parts = String(path || "").split("/").slice(0, -1);
-  const out = [];
-  for (let i = 0; i < parts.length; i++) {
-    out.push(parts.slice(0, i + 1).join("/"));
-  }
-  return out;
-}
-
-module.exports = {
-  ARCHIVE_FOLDER_SEGMENT,
-  EXCLUDED_FOLDER_SEGMENT,
-  PATH_CHECKS_REGISTRY_KEY,
-  BASE_REALPATHS_MAX,
-  DIR_REALPATHS_MAX,
-  normalizePath,
-  within,
-  archivedPath,
-  excludedFolderPath,
-  hiddenPath,
-  protectedPath,
-  safePath,
-  safeNotePath,
-  forgetPhysicalPaths,
-  assertPhysicalPath,
-  parentFolders,
-};
 
 },
 "orbit-core/markdown/markdown.js": (module, exports) => {
@@ -9734,641 +7806,6 @@ module.exports = {
   fenceCloses,
   fenceLeft,
   fencedBlocks,
-};
-
-},
-"orbit-core/collab/store-layout.js": (module, exports) => {
-"use strict";
-
-const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-
-const LEGACY_ROOT = "Agent/collaboration";
-const CANONICAL_ROOT = "collaboration";
-const ROOT = "Collaboration";
-const LAYOUTS = Object.freeze([1, 2]);
-const lowerRoot = CANONICAL_ROOT;
-
-let rootName = ROOT;
-
-function resolveStoreRoot(names) {
-  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
-  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
-  if (exact) return exact;
-  for (const name of list) {
-    if (name.toLowerCase() === lowerRoot) return name;
-  }
-  return ROOT;
-}
-
-function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
-    throw new Error(`Invalid Orbit store root ${name}.`);
-  }
-  const changed = name !== rootName;
-  rootName = name;
-  return changed;
-}
-
-const storeRootName = () => rootName;
-
-const childNames = (app) => {
-  try {
-    const children = app?.vault?.getRoot?.()?.children;
-    if (!Array.isArray(children)) return [];
-    return children
-      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
-      .map(child => child.name)
-      .filter(name => typeof name === "string");
-  } catch {
-    return [];
-  }
-};
-
-function followRoot(app) {
-  const names = childNames(app);
-  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
-}
-
-const markerPath = () => `${rootName}/store.json`;
-
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  publications: ["publications", "records/publications"],
-  notices: ["notices", "records/notices"],
-  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  documents: ["documents", "log/documents"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-  diagnostics: ["diagnostics", "log/diagnostics"],
-  catalog: ["catalog.json", "catalog.json"],
-  explorer: ["explorer-history", "log/explorer"],
-  boards: ["boards", "state/boards"],
-  lifecycle: ["lifecycle", "log/lifecycle"],
-  staging: ["staging", "log/staging"],
-});
-
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string") return false;
-  if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/");
-  const top = cut < 0 ? folder : folder.slice(0, cut);
-  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length);
-  const wanted = folder.slice(top.length);
-  return rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function canonicalPath(path) {
-  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
-    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
-    return path;
-  }
-  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
-}
-
-function spelledLike(path, built) {
-  if (typeof path !== "string" || typeof built !== "string") return built;
-  const top = path.split("/")[0];
-  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
-    ? `${top}${built.slice(lowerRoot.length)}`
-    : built;
-}
-
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
-}
-
-function storePath(layout, key) {
-  const entry = PLACES[key];
-  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${entry[layout - 1]}`;
-}
-
-function monthOf(at) {
-  return typeof at === "string" ? baseMonthOf(at) : "";
-}
-
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
-}
-
-function layoutOf(app) {
-  try {
-    followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch {
-    return 1;
-  }
-}
-
-async function layoutAt(adapter, names = null) {
-  try {
-    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
-    if (typeof adapter?.list === "function") {
-      try {
-        const listing = await adapter.list("");
-        for (const entry of listing?.folders || []) {
-          const seg = String(entry).split("/").filter(Boolean).at(-1);
-          if (seg) folders.add(seg);
-        }
-      } catch {}
-    }
-    const candidates = [];
-    for (const candidate of folders) {
-      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
-    }
-    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const candidate of candidates) {
-      if (await adapter.exists(`${candidate}/store.json`)) {
-        setStoreRoot(candidate);
-        return 2;
-      }
-    }
-    for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
-        setStoreRoot(fallback);
-        return 2;
-      }
-    }
-    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch {
-    return 1;
-  }
-}
-
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, entry] of Object.entries(PLACES)) {
-      const folder = entry[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
-    }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
-  }
-  return null;
-}
-
-function migratedPath(legacyPath, at = "") {
-  const entry = placeOf(legacyPath);
-  if (!entry || entry.layout !== 1) return "";
-  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
-  const base = storePath(2, entry.key);
-  if (!entry.rest) return base;
-  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${entry.rest}`;
-  }
-  return `${base}/${entry.rest}`;
-}
-
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) {
-  rootOf(layout);
-  const changed = layout !== active;
-  active = layout;
-  return changed;
-}
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1);
-  const parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault;
-    const base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) {
-      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    }
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
-    }
-  } catch {}
-  return null;
-}
-
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    const before = rootName;
-    const names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try {
-      await onSwitch?.(active);
-    } catch (error) {
-      console.error("Orbit: switching the store layout", error);
-    }
-  }));
-  plugin.layoutCheck = check;
-  const relevant = path => typeof path === "string"
-    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
-    for (const name of ["create", "delete", "rename"]) {
-      plugin.registerEvent(app.vault.on(name, (file, old) => {
-        if (relevant(file?.path) || relevant(old)) void check();
-      }));
-    }
-  }
-  return check;
-}
-
-async function initLayout(app) {
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
-}
-
-function followLayout(plugin, onSwitch = null) {
-  const check = watchLayout(plugin, onSwitch);
-  setLayout(layoutOf(plugin.app));
-  void check();
-  return Promise.resolve(active);
-}
-
-module.exports = {
-  LEGACY_ROOT,
-  ROOT,
-  LAYOUTS,
-  resolveStoreRoot,
-  setStoreRoot,
-  storeRootName,
-  followRoot,
-  markerPath,
-  canonicalPath,
-  spelledLike,
-  within,
-  PLACES,
-  GROUPS,
-  MONTHLY,
-  rootOf,
-  storePath,
-  monthOf,
-  recordPath,
-  monthFolder,
-  layoutOf,
-  layoutAt,
-  inStore,
-  inLayout,
-  placeOf,
-  migratedPath,
-  currentLayout,
-  setLayout,
-  storeRoot,
-  place,
-  recordAt,
-  recordName,
-  recordFile,
-  watchLayout,
-  initLayout,
-  followLayout,
-};
-Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
-
-},
-"orbit-core/storage/store-layout.js": (module, exports) => {
-"use strict";
-
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const EXTENSION = /^[a-z]+$/;
-const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
-
-function withinFolder(path, folder) {
-  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
-}
-
-function monthOf(at) {
-  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
-  if (!Number.isFinite(time)) return "";
-  try {
-    const month = new Date(time).toISOString().slice(0, 7);
-    return MONTH.test(month) ? month : "";
-  } catch {
-    return "";
-  }
-}
-
-function monthFolder(name) {
-  return MONTH.test(String(name || ""));
-}
-
-function validStateName(name) {
-  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
-}
-
-function validDeviceId(device) {
-  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
-}
-
-function stateFileIn(folder, name, device, extension = "json") {
-  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
-  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
-  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
-  return `${folder}/${name}--${device}.${extension}`;
-}
-
-function parseStateFile(fileName) {
-  const match = STATE_FILE.exec(String(fileName || ""));
-  if (!match || match[1].length > 32 || match[2].length > 64) return null;
-  return { name: match[1], device: match[2], extension: match[3] };
-}
-
-module.exports = {
-  MONTH,
-  withinFolder,
-  monthOf,
-  monthFolder,
-  validStateName,
-  validDeviceId,
-  stateFileIn,
-  parseStateFile,
-};
-
-},
-"orbit-core/collab/document-state.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { chip } = __orbitUse("orbit-core/ui/controls.js");
-const archivedNote = (path, app) => __orbitUse("orbit-core/collab/comment-anchor.js").archivedNote(path, app);
-const { documentLifecycle, deletedDocument, documentEvents } = __orbitUse("orbit-core/collab/notification-links.js");
-
-const RESTORED_SHOWN_MS = 7 * 86400000;
-const CLOCK_SKEW_MS = 60000;
-const MOVE_HOPS = 4;
-const STATE_CLASS = "orbit-document-state";
-const DOCUMENT_STATE_LOOKS = Object.freeze({
-  archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive", label: "Page archived" }),
-  deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2", label: "Page deleted" }),
-  restored: Object.freeze({ text: "Restored", tone: "green", icon: "archive-restore", label: "Page restored" }),
-});
-const RANK = Object.freeze({ live: 0, restored: 1, archived: 2, deleted: 3 });
-const UNKNOWN = Object.freeze({ state: "unknown", path: "" });
-
-function referencesOf(app) {
-  try {
-    const api = app?.plugins?.plugins?.["orbit-identity"]?.api?.references;
-    return api?.version === 1 ? api : null;
-  } catch { return null; }
-}
-
-const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
-const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
-const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
-
-function restoreIndex(references) {
-  const index = new Map();
-  let list = [];
-  try { list = references?.operations?.() || []; } catch { list = []; }
-  for (const op of Array.isArray(list) ? list : []) {
-    if (op?.action !== "restore" || !["applied", "partial"].includes(op.state)) continue;
-    const at = Date.parse(op.at);
-    if (!Number.isFinite(at)) continue;
-    for (const doc of Array.isArray(op.documents) ? op.documents : []) {
-      const key = nfc(doc?.path);
-      if (key && !(index.get(key)?.at >= at)) index.set(key, { at, by: typeof op.actor === "string" ? op.actor : "" });
-    }
-  }
-  return index;
-}
-
-function combine(list) {
-  const known = list.filter(info => Object.hasOwn(RANK, info.state));
-  if (!known.length) return list[0] || UNKNOWN;
-  return known.reduce((best, info) => (RANK[info.state] < RANK[best.state] ? info : best));
-}
-
-function documentStates(app, { now = Date.now() } = {}) {
-  const references = referencesOf(app), lifecycle = documentLifecycle(app), cache = new Map();
-  let restores = null;
-  const restoredAt = path => {
-    restores ||= restoreIndex(references);
-    let newest = restores.get(nfc(path)) || null;
-    for (const entry of documentEvents(app, path, lifecycle)) if (leftArchive(app, entry) && !(newest && newest.at >= entry.at)) newest = { at: entry.at, by: entry.by };
-    return newest && newest.at > 0 && now - newest.at <= RESTORED_SHOWN_MS && newest.at <= now + CLOCK_SKEW_MS ? newest : null;
-  };
-  const resolve = (path, hops) => {
-    if (exists(app, path)) {
-      if (archivedNote(path, app)) return { state: "archived", path };
-      const back = restoredAt(path);
-      return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
-    }
-    let linked = "live", status = null;
-    try { linked = references?.linkState?.(path, "") || "live"; } catch { linked = "live"; }
-    try { status = lifecycle?.status?.(path) || null; } catch { status = null; }
-    if (status?.state === "moved" && typeof status.path === "string" && status.path && status.path !== path && hops < MOVE_HOPS) return resolve(status.path, hops + 1);
-    if (linked === "archived" || status?.state === "archived") return { state: "archived", path: status?.state === "archived" && status.path ? status.path : path };
-    const gone = deletedDocument(app, path, lifecycle);
-    if (linked === "deleted" || gone) return { state: "deleted", path: gone?.path || path, at: gone?.at || 0, by: gone?.by || "" };
-    return { state: "unknown", path };
-  };
-  const stateOf = path => {
-    if (typeof path !== "string" || !path) return UNKNOWN;
-    if (!cache.has(path)) {
-      let info;
-      try { info = resolve(path, 0); } catch { info = { state: "unknown", path }; }
-      cache.set(path, Object.freeze(info));
-    }
-    return cache.get(path);
-  };
-  return Object.freeze({ stateOf, of: paths => combine((Array.isArray(paths) ? paths : []).map(stateOf)) });
-}
-
-function documentStateLabel(info) {
-  const look = DOCUMENT_STATE_LOOKS[info?.state];
-  if (!look) return "";
-  return info.path ? t("{state}: {path}", { state: t(look.label), path: info.path }) : t(look.label);
-}
-
-function documentStateChip(parent, info, { size = "s" } = {}) {
-  const look = DOCUMENT_STATE_LOOKS[info?.state];
-  if (!look || !parent?.ownerDocument) return null;
-  const label = documentStateLabel(info);
-  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size, title: label });
-  element.classList.add(STATE_CLASS);
-  element.dataset.documentState = info.state;
-  element.setAttribute("role", "img");
-  element.setAttribute("aria-label", label);
-  return element;
-}
-
-const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
-
-module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
-
-},
-"orbit-core/collab/notification-links.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-
-function identityApi(app) {
-  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
-}
-
-function documentLifecycle(app) {
-  let api = null;
-  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
-  return api && api.version === 1 && typeof api.status === "function" ? api : null;
-}
-
-const exists = (app, path) => {
-  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
-};
-
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof path !== "string" || !path) return null;
-  try {
-    let current = path, status = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (exists(app, current)) return null;
-      status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
-      current = status.path;
-    }
-    if (status?.state !== "deleted" || exists(app, current)) return null;
-    const at = Number(status.at);
-    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
-  } catch { return null; }
-}
-
-function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
-  try {
-    const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : [])
-      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({
-        event: entry.event,
-        path: typeof entry.path === "string" ? entry.path : path,
-        to: typeof entry.to === "string" ? entry.to : "",
-        at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "",
-        commit: typeof entry.commit === "string" ? entry.commit : "",
-      }))
-      .sort((a, b) => a.at - b.at);
-  } catch { return []; }
-}
-
-const REVIEW_SHAPE = ["approve", "revise"].join(",");
-function reviewPagePath(values) {
-  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
-  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
-  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
-  const target = match ? match[1].trim() : "";
-  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
-}
-
-function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
-  const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
-  let found = null;
-  try {
-    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
-    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
-  } catch { found = null; }
-  if (!found || typeof found.path !== "string" || !found.path) return null;
-  const at = Number(found.at);
-  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
-}
-
-function documentArchived(record, bound) {
-  if (!record || !bound || record.archived) return record;
-  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
-}
-
-function movedToExisting(app, path, lifecycle) {
-  try {
-    let current = path;
-    for (let hop = 0; hop < 4; hop++) {
-      const status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
-      current = status.path;
-      if (exists(app, current)) return true;
-    }
-  } catch { return false; }
-  return false;
-}
-
-function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof id !== "string" || !id) return null;
-  let location = null;
-  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
-  if (location?.status === "deleted") {
-    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
-    const known = path ? deletedDocument(app, path, lifecycle) : null;
-    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
-  }
-  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
-}
-
-module.exports = {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
 };
 
 },
@@ -13383,74 +10820,2716 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/ui-kit.js": (module, exports) => {
+"orbit-core/collab/decisions-tally.js": (module, exports) => {
 "use strict";
 
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
+  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
+  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
+} = __orbitUse("orbit-core/collab/core-constants.js");
 
-const { el, button, popover, popSection, popRow } = kit;
-
-function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
-  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
-  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
-  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
-  return stack;
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+  const values = decision.values;
+  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
+  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
+  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
+  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
+  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
+  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
+  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
 
-function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
-  const root = el(parent, "div", "orbit-ui-avatar-filter");
-  root.setAttribute("role", "group");
-  if (title) root.setAttribute("aria-label", title);
-  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
-  const sync = () => {
-    root.classList.toggle("is-filtered", chosen.size > 0);
-    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
-    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
-    if (clear) clear.hidden = chosen.size === 0;
-  };
-  const changed = () => { sync(); onChange?.([...chosen]); };
-  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
-  const render = () => {
-    root.replaceChildren(); avatars = new Map();
-    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
-    rest = list.slice(shown.length);
-    for (const login of shown) {
-      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
-      if (!node) continue;
-      node.removeAttribute("title"); node.dataset.login = login;
-      if (label) node.setAttribute("aria-label", label(login));
-      avatars.set(login, node);
+const historyChangeCache = new WeakMap();
+function fieldsKey(fields) {
+  if (fields === RECHECK_FIELDS) return "R";
+  if (fields === TALLY_FIELDS) return "T";
+  if (fields === DEFINITION) return "D";
+  return fields.join(",");
+}
+
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [];
+  if (events.length < 2) return "";
+  const lastEv = events[events.length - 1];
+  const fKey = fieldsKey(fields);
+  let hBucket = historyChangeCache.get(events);
+  if (hBucket && hBucket.len === events.length && hBucket.lastId === lastEv?.id && hBucket.lastAt === lastEv?.at) {
+    if (hBucket.map.has(fKey)) return hBucket.map.get(fKey);
+  } else {
+    hBucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
+    historyChangeCache.set(events, hBucket);
+  }
+  const states = new Map(), CONFLICT = {};
+  let latest = "";
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
     }
-    more = null;
-    if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
-      more.classList.add("orbit-ui-avatar-filter-more");
-      const anchor = more;
-      anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title);
-        for (const login of rest) {
-          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
-          item.dataset.login = login;
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  hBucket.map.set(fKey, latest);
+  return latest;
+}
+
+const ballotsIndexCache = new WeakMap();
+const validBallotValuesCache = new WeakMap();
+
+function getBallotsForDecision(ballots, decisionId) {
+  if (!Array.isArray(ballots) || !ballots.length) return [];
+  const len = ballots.length, frozen = Object.isFrozen(ballots);
+  let cached = ballotsIndexCache.get(ballots);
+  let valid = Boolean(cached) && cached.len === len;
+  if (valid && !frozen) {
+    for (let i = 0; i < len; i++) {
+      if (cached.refs[i] !== ballots[i]) { valid = false; break; }
+    }
+  }
+  if (!valid) {
+    const byDecision = new Map();
+    for (let i = 0; i < len; i++) {
+      const b = ballots[i];
+      if (!b) continue;
+      const dId = b.values?.decisionId || (typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "");
+      if (!dId) continue;
+      let list = byDecision.get(dId);
+      if (!list) { list = []; byDecision.set(dId, list); }
+      list.push(b);
+      if (typeof b.id === "string" && b.id.includes("--")) {
+        const prefixId = b.id.slice(0, b.id.indexOf("--"));
+        if (prefixId && prefixId !== dId) {
+          let alt = byDecision.get(prefixId);
+          if (!alt) { alt = []; byDecision.set(prefixId, alt); }
+          alt.push(b);
         }
-      }, { placement: "bottom-end" }));
+      }
     }
-    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
-    sync();
+    cached = {
+      len,
+      refs: frozen ? null : ballots.slice(),
+      byDecision,
+    };
+    ballotsIndexCache.set(ballots, cached);
+  }
+  return cached.byDecision.get(decisionId) || [];
+}
+
+function checkBallotFieldsCached(values) {
+  if (!values || typeof values !== "object") {
+    validateFields("ballot", values, true);
+    return;
+  }
+  const hit = validBallotValuesCache.get(values);
+  const choices = values.choices;
+  if (hit && hit.decisionId === values.decisionId && hit.owner === values.owner
+    && hit.withdrawn === values.withdrawn && hit.otherText === values.otherText
+    && hit.choicesRef === choices && Array.isArray(choices) && hit.choicesStr === choices.join("\0")
+    && hit.keyCount === Object.keys(values).length) {
+    return;
+  }
+  validateFields("ballot", values, true);
+  validBallotValuesCache.set(values, {
+    decisionId: values.decisionId,
+    owner: values.owner,
+    withdrawn: values.withdrawn,
+    otherText: values.otherText,
+    choicesRef: choices,
+    choicesStr: Array.isArray(choices) ? choices.join("\0") : "",
+    keyCount: Object.keys(values).length,
+  });
+}
+
+function latestBallotAt(history) {
+  if (!Array.isArray(history) || !history.length) return "";
+  let latest = "";
+  for (let i = 0; i < history.length; i++) {
+    const at = history[i].at;
+    if (at > latest) latest = at;
+  }
+  return latest;
+}
+
+function decisionSignatureKey(decision) {
+  const v = decision.values || {};
+  const conflictKeys = decision.conflicts ? Object.keys(decision.conflicts) : [];
+  const hist = decision.history || [];
+  const lastEv = hist.length ? hist[hist.length - 1] : null;
+  let optsSig = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) optsSig += `${v.options[i]?.id || ""}:${v.options[i]?.label || ""},`;
+  }
+  const eligSig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = decision.tiebreak ? `${decision.tiebreak.choice}:${decision.tiebreak.actor}:${decision.tiebreak.at}:${decision.tiebreak.flag}` : "";
+  const ext = decision.extension ? `${decision.extension.extensions}:${decision.extension.deadline}:${decision.extension.since}:${decision.extension.reason}` : "";
+  return `${decision.id}|${(decision.heads || []).join(",")}|${conflictKeys.join(",")}|${hist.length}:${lastEv?.id || ""}:${lastEv?.at || ""}|${v.status || ""}|${v.outcome || ""}|${v.mode || ""}|${v.allowOther ? 1 : 0}|${v.quorum ?? ""}|${v.closesAt || ""}|${v.owner || ""}|${optsSig}|${eligSig}|${tb}|${ext}`;
+}
+
+function ballotBucketSignature(bucket) {
+  if (!bucket.length) return "0";
+  let out = `${bucket.length}:`;
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i];
+    const v = b.values || {};
+    const hist = b.history || [];
+    const cLen = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    out += `${b.id}|${(b.heads || []).join(",")}|${cLen}|${v.owner || ""}|${v.decisionId || ""}|${v.withdrawn ? 1 : 0}|${Array.isArray(v.choices) ? v.choices.join(",") : ""}|${v.otherText || ""}|${hist.length}:${latestBallotAt(hist)};`;
+  }
+  return out;
+}
+
+function cloneTally(t) {
+  return {
+    counts: { ...t.counts },
+    voters: t.voters,
+    quorumMet: t.quorumMet,
+    ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })),
+    excluded: t.excluded,
+    closed: t.closed,
+    void: t.void.map(v => ({ ...v, choices: [...v.choices] })),
+    editedAt: t.editedAt,
+    result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
   };
-  const update = next => {
-    list = [...new Set((next || []).filter(Boolean))];
-    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
-    render();
+}
+
+function cloneDecisionState(s) {
+  const tally = s.tally ? cloneTally(s.tally) : null;
+  return {
+    ...s,
+    tally,
+    result: tally ? tally.result : null,
   };
-  update(logins);
-  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+const tallyCache = new Map();
+const stateCache = new Map();
+const TALLY_CACHE_MAX = 256;
+const STATE_CACHE_MAX = 256;
+
+
+const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
+const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
+
+function heldBallotsOf(held, decisionId) {
+  const records = Array.isArray(held?.records) ? held.records : [];
+  return records.filter((entry) => (entry.kind === "ballot" && String(entry.id).startsWith(`${decisionId}--`)) || (entry.kind === "decision" && entry.id === decisionId)).length;
+}
+
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
+  const values = decision.values;
+  const ends = deadline === undefined ? values?.closesAt : deadline;
+  const endsMs = ends ? Date.parse(ends) : NaN;
+  const nowNum = now instanceof Date ? now.getTime() : Number(now);
+  const deadlinePassed = Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
+  const closedFlag = values?.status !== "open" || deadlinePassed;
+
+  const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
+  const canCache = (!ends || Number.isFinite(endsMs)) && !(held > 0);
+  const cacheKey = canCache
+    ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
+    : "";
+  if (cacheKey) {
+    const hit = tallyCache.get(cacheKey);
+    if (hit) {
+      tallyCache.delete(cacheKey);
+      tallyCache.set(cacheKey, hit);
+      return cloneTally(hit);
+    }
+  }
+
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const allowedSet = new Set();
+  for (const item of values.options) {
+    tally.counts[item.id] = 0;
+    allowedSet.add(item.id);
+  }
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = closedFlag;
+  tally.editedAt = definitionChangedAt(decision);
+  const eligibleSet = values.eligible.length ? new Set(values.eligible) : null;
+  const seen = new Set();
+  for (let i = 0; i < bucket.length; i++) {
+    const ballot = bucket[i];
+    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
+    try {
+      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+      actor = ballot.values.owner;
+      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
+      checkBallotFieldsCached(ballot.values);
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = latestBallotAt(ballot.history);
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    let reason = "";
+    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
+    else if (ends && Date.parse(at) > endsMs) reason = "deadline";
+    else if (choices.some((choice) => choice !== "other" && !allowedSet.has(choice))) reason = "option-removed";
+    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
+    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
+  }
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
+      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
+      if (answers.size === 1) {
+        result.winner = "other";
+        result.otherText = [...answers][0];
+      } else {
+        result.other = true;
+      }
+    } else if (leaders.length === 1) result.winner = leaders[0];
+    else result.tied = leaders;
+  }
+  if (held > 0) {
+    tally.held = held;
+    tally.quorumMet = false;
+    delete result.winner; delete result.tied; delete result.other; delete result.otherText;
+    result.incomplete = true;
+  }
+  if (cacheKey) {
+    tallyCache.set(cacheKey, tally);
+    if (tallyCache.size > TALLY_CACHE_MAX) tallyCache.delete(tallyCache.keys().next().value);
+    return cloneTally(tally);
+  }
+  return tally;
+}
+
+function extensionSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
+  return opened > changed ? opened : changed;
+}
+
+function extensionOf(record, flags = []) {
+  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
+  const since = extensionSince(record);
+  let best = null;
+  for (const flag of flags) {
+    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
+    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
+      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
+    }
+  }
+  return best;
+}
+
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const bucket = _bucket || getBallotsForDecision(ballots, record.id);
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  const startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
+  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
+    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
+    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
+    if (floorAt > at) {
+      at = floorAt;
+      extensions = capped;
+      const priorWindowEnd = startAt + (extensions - 1) * length;
+      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
+      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+    }
+  }
+  while (at + VOTE_GRACE_MS <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    if (extensions >= MAX_EXTENSIONS) break;
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+
+function f2PhaseBucket(record, format, tMs) {
+  const closesAt = record.values?.closesAt;
+  if (!closesAt) return "none";
+  const startAt = Date.parse(closesAt);
+  if (!Number.isFinite(startAt)) return null;
+  if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
+  const length = EXTENSION_DAYS * DAY;
+  let mask = 0, bit = 1;
+  for (let k = 0; k <= MAX_EXTENSIONS; k++) {
+    const base = startAt + k * length;
+    if (tMs >= base) mask |= bit;
+    bit <<= 1;
+    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+    bit <<= 1;
+  }
+  const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
+  if (Number.isFinite(pAt)) {
+    for (let j = 0; j <= MAX_EXTENSIONS; j++) {
+      const base = pAt + j * length;
+      if (tMs >= base) mask |= bit;
+      bit <<= 1;
+      if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+      bit <<= 1;
+    }
+  }
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS));
+  if (Number.isFinite(changed)) {
+    if (tMs >= changed) mask |= bit;
+    bit <<= 1;
+    if (tMs >= changed + VOTE_GRACE_MS) mask |= bit;
+  }
+  return `f2:${mask}`;
+}
+
+function stateTimeBucket(record, settings, time) {
+  if (!Number.isFinite(time)) return null;
+  const values = record.values || {};
+  if (Object.keys(record.conflicts || {}).length > 0 || values.status === "draft") {
+    if (!values.closesAt) return "cd:none";
+    const endsMs = Date.parse(values.closesAt);
+    return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
+  }
+  if (values.status === "closed") {
+    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
+    if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
+    const sub = f2PhaseBucket(record, settings.decisionFormat, time);
+    return sub === null ? null : `closed:${sub}`;
+  }
+  return f2PhaseBucket(record, settings.decisionFormat, time);
+}
+
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+
+function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
+  const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const held = heldOf(settings, record.id);
+  const bucket = getBallotsForDecision(ballots, record.id);
+  const tBucket = stateTimeBucket(record, settings, time);
+  const decSig = decisionSignatureKey(record);
+  const balSig = ballotBucketSignature(bucket);
+  const cacheKey = tBucket !== null && !(held > 0) ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
+  if (cacheKey) {
+    const hit = stateCache.get(cacheKey);
+    if (hit) {
+      stateCache.delete(cacheKey);
+      stateCache.set(cacheKey, hit);
+      return cloneDecisionState(hit);
+    }
+  }
+
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    if (cacheKey) {
+      stateCache.set(cacheKey, state);
+      if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+      return cloneDecisionState(state);
+    }
+    return state;
+  }
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  if (cacheKey) {
+    stateCache.set(cacheKey, state);
+    if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+    return cloneDecisionState(state);
+  }
+  return state;
+}
+
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
+}
+
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
+}
+
+function parseDecisionBlock(source) {
+  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
+  const value = JSON.parse(source);
+  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
+  return value;
+}
+
+const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
+const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function decisionBlocks(text) {
+  const found = [];
+  for (const block of fencedBlocks(text)) {
+    if (!isDecisionFence(block.info)) continue;
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
+  }
+  return found;
+}
+
+module.exports = { HELD_VOTE_TEXT, heldBallotsOf,
+  validateBallot,
+  definitionChangedAt,
+  tallyDecision,
+  voteDeadline,
+  extensionSince,
+  extensionOf,
+  latestWith,
+  decisionState,
+  tiedAt,
+  openedAt,
+  tiebreakSince,
+  tiebreakOf,
+  parseDecisionBlock,
+  isDecisionFence,
+  decisionBlocks,
+};
+
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACKS_OF = () => place("packs");
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+const VERSION = 1;
+const RECORD_TITLE_MAX_CHARS = 300;
+const DECISION_OPTIONS_MAX = 20;
+const OPTION_LABEL_MAX_CHARS = 200;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+const DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
+const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
+
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
+    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
+    else if (key === "origin") commentRecords().validateOrigin(value);
+    else if (key === "range") commentRecords().validateRange(value);
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment") {
+    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
+    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
+    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+  }
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
+    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
+  }
+}
+
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
+
+function envelope(event) {
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+
+const retireOrder = (events) => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
+"orbit-core/collab/comment-records.js": (module, exports) => {
+"use strict";
+
+const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
+const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
+const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
+const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
+const MODES = Object.freeze(["text", "structure"]);
+const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
+const ORIGIN_KEYS = "block,endLine,from,headings,length,line,quote,state,to,version";
+const RANGE_KEYS = "anchor,end,length,mode,start,structure";
+const END_KEYS = "block,context,inner,line,offset,quote";
+const END_BLOCK_KEYS = "headings,index,kind,ordinal";
+const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
+const BLOCKS = new Set([...KINDS, "document"]);
+const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const keysOf = value => Object.keys(value).sort().join(",");
+const offset = value => Number.isInteger(value) && value >= 0 && value <= MAX_OFFSET;
+const shortText = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
+const headingList = value => Array.isArray(value) && value.length <= MAX_HEADINGS && value.every(item => shortText(item, MAX_TITLE));
+
+function validateOrigin(value) {
+  const fail = () => { throw new Error("Invalid comment origin."); };
+  if (!plain(value) || keysOf(value) !== ORIGIN_KEYS || !plain(value.version) || keysOf(value.version) !== "blob,hash") fail();
+  if (!HASH.test(value.version.hash) || !BLOB.test(value.version.blob) || !ORIGIN_STATES.includes(value.state)) fail();
+  if (!shortText(value.quote, QUOTE_MAX + 2) || ![value.length, value.from, value.to, value.line, value.endLine].every(offset) || value.to < value.from || value.endLine < value.line) fail();
+  if (!headingList(value.headings) || !BLOCKS.has(value.block)) fail();
+  if (value.state === "range" ? !value.quote || value.length < 1 : value.quote || value.length || value.from || value.to) fail();
+  return value;
+}
+
+function validEnd(value) {
+  return plain(value) && keysOf(value) === END_KEYS && offset(value.offset) && offset(value.line) && offset(value.inner) && shortText(value.quote, END_TEXT) && shortText(value.context, END_TEXT)
+    && plain(value.block) && keysOf(value.block) === END_BLOCK_KEYS && BLOCKS.has(value.block.kind) && headingList(value.block.headings) && offset(value.block.index) && offset(value.block.ordinal);
+}
+
+function validStructure(value) {
+  return plain(value) && keysOf(value) === STRUCTURE_KEYS && KINDS.includes(value.kind) && headingList(value.headings) && [value.index, value.count, value.ordinal, value.level, value.size, value.lines].every(offset)
+    && shortText(value.info, 40) && shortText(value.head, 64) && shortText(value.tail, 64) && Array.isArray(value.signature) && (value.signature.length === 0 || value.signature.length === SIGNATURE_SIZE)
+    && value.signature.every(item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
+}
+
+function validateRange(value) {
+  if (!plain(value) || keysOf(value) !== RANGE_KEYS || !HASH.test(value.anchor) || !MODES.includes(value.mode) || !offset(value.length) || value.length < 1
+    || !validEnd(value.start) || !validEnd(value.end) || value.end.offset - value.start.offset !== value.length
+    || (value.mode === "structure" ? !validStructure(value.structure) : value.structure !== null)) throw new Error("Invalid comment range.");
+  return value;
+}
+
+module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
+
+},
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent";
+const AGENT_TEXT_MAX = 40;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const AUTHORS_MAX = 32;
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim();
+  const length = [...text].length;
+  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
+  return agent;
+}
+
+function agentLabel(agent) {
+  const known = normalizeAgent(agent);
+  return known ? `${known.harness}/${known.model}` : "";
+}
+
+function sameAgent(a, b) {
+  const left = normalizeAgent(a), right = normalizeAgent(b);
+  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
+}
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+function agentLine(agent, operators = "") {
+  return agentTags(agent, operators).map(tag => tag.text).join(" ");
+}
+
+module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
+
+},
+"orbit-core/collab/review-state.js": (module, exports) => {
+"use strict";
+const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
+const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { span } = __orbitUse("orbit-core/collab/properties.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent \u64b0\u5199";
+const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
+const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
+const BANNERS = Object.freeze({
+  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
+  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
+const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+
+function legacyReview(frontmatter) {
+  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
+}
+function reviewersOf(frontmatter) {
+  if (!frontmatter) return [];
+  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
+  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
+}
+function bodyStart(raw) {
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
+}
+function readCallout(raw) {
+  if (typeof raw !== "string") return null;
+  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  const match = CALLOUT.exec(first);
+  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
+}
+function replay(decision, ballots = []) {
+  const steps = [];
+  for (const event of decision?.history || []) {
+    const patch = event.patch || {};
+    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
+    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
+    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
+  }
+  for (const ballot of ballots) {
+    for (const event of ballot.history || []) {
+      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
+      const choice = (event.patch.choices || [])[0] || "";
+      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+    }
+  }
+  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  let state = "pending", round = 1, start = "pending", since = "";
+  for (const step of steps) {
+    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
+    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
+    else if (step.kind === "opened") {
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
+      start = state;
+    }
+  }
+  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
+  return { state, round, start, since };
+}
+function roundAt(decision, ballots = [], at = Infinity) {
+  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
+  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
+    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
+}
+function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
+  if (!frontmatter) return null;
+  const reviewers = reviewersOf(frontmatter);
+  if (!reviewers.length) return null;
+  if (legacyReview(frontmatter)) {
+    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+    const open = frontmatter.status === "review";
+    if (!open && !declared) return null;
+    let state = "approved";
+    if (open) state = declared && declared !== "approved" ? declared : "pending";
+    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  }
+  if (decision) {
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
+  }
+  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
+  return null;
+}
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if (tagged && tagged === owner) return owner;
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+function waitsFor(info, actor, requester = "") {
+  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
+}
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor)
+      || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor)
+      || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
+  return info.reviewers.includes(actor);
+}
+function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
+  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
+}
+function legacyPatch(state, round, decisionId) {
+  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
+    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
+}
+function recolor(raw, state, decisionId) {
+  const callout = readCallout(raw);
+  if (!callout || !CALLOUT_TYPES[state]) return raw;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
+}
+function withBanner(raw, line) {
+  const { front, eol, afterClose, start } = bodyStart(raw);
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
+  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
+
+},
+"orbit-core/collab/review-waits.js": (module, exports) => {
+"use strict";
+
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
+
+module.exports = { waitsFor };
+
+},
+"orbit-core/collab/properties.js": (module, exports) => {
+"use strict";
+
+const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
+const AGENT_ID = "agent";
+const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
+  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
+});
+const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
+  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
+  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
+});
+const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
+const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
+const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
+  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
+const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU_MAX_CHARS = 1024 * 1024;
+const PARSE_LRU = new Map();
+let parseLruChars = 0;
+const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
+const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
+const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
+const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
+const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const MAX_LINES = 2000;
+const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
+const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
+  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
+const MODEL_NAMES = Object.freeze([
+  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
+  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
+  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
+  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
+  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
+  [/^orchestrator$/i, () => ""],
+]);
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+function person(value) {
+  const id = login(value);
+  return id && id !== AGENT_ID ? id : null;
+}
+function boardKindOf(path, frontmatter = null) {
+  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
+  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
+  if (!match) return null;
+  return match[2] ? "personal-board" : "personal-tasks";
+}
+function agentLabel(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/\s+/g, " ");
+  if (!text) return null;
+  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
+  const colon = text.indexOf(":");
+  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
+  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
+  if (!modelText) return harness;
+  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
+  const model = named ? named[1](named[0].exec(modelText)) : modelText;
+  return model ? `${harness} \u00b7 ${model}` : harness;
+}
+function pageType(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/^#/, "").toLowerCase();
+  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
+}
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
+  if (boardKindOf(path, frontmatter)) return "member-board";
+  if (section === "agent") return "agent-file";
+  return "human";
+}
+function dropPeopleTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+}
+function migrateTags(fm, changes) {
+  if (!has(fm, "tags")) return;
+  const tags = listOf(fm.tags), types = [], rest = [];
+  for (const tag of tags) {
+    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
+    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
+    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
+    else if (!/^people\//.test(text)) rest.push(tag);
+  }
+  if (rest.length === tags.length) return;
+  if (rest.length) fm.tags = rest; else delete fm.tags;
+  changes.push("tags");
+  if (types.length) {
+    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
+    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
+    fm.Types = merged; changes.push("Types");
+  }
+}
+function migrateReview(fm, kind, changes, final) {
+  if (!final) return;
+  if (kind === "agent-file") {
+    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
+    return;
+  }
+  if (has(fm, "orbit_reviewers")) {
+    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
+    const merged = [...new Set([...existing, ...reviewers])];
+    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
+  }
+  if (fm.origin === "agent") {
+    const authors = listOf(fm.Author);
+    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
+  }
+  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrateOwner(fm, changes, kept) {
+  if (!has(fm, "orbit_owner")) return;
+  const owner = person(fm.orbit_owner);
+  if (!owner) { kept.push("orbit_owner"); return; }
+  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
+  delete fm.orbit_owner; changes.push("orbit_owner");
+}
+function pageProperties(owner, { authors = [owner] } = {}) {
+  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
+}
+function completePage(fm, changes) {
+  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
+  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
+  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
+  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
+  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
+}
+function migrateBoard(fm, changes) {
+  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
+  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
+}
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
+  const fm = { ...frontmatter }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid, canonical) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
+    const merged = [...new Set([...base, ...values.map(canonical)])];
+    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
+    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
+    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
+  migrateReview(fm, kind, changes, final);
+  if (final && kind !== "agent-file") completePage(fm, changes);
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  if (kind === "member-board") drop("origin");
+  if (fm.status === "approved" && kind !== "agent-file") drop("status");
+  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
+  if (final) migrateTags(fm, changes);
+  else dropPeopleTags(fm, changes);
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
+  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+}
+
+function validDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
+}
+function dateValue(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value !== "string") return undefined;
+  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
+  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
+  return validDate(date) ? date : undefined;
+}
+function loginListValue(value, key) {
+  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
+  const one = item => {
+    if (everyone(item)) return "all";
+    return key === "Author" ? login(item) : person(item);
+  };
+  const ids = items.map(one);
+  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
+}
+function textListValue(value, key) {
+  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
+  if (key === "Types") {
+    const types = items.map(pageType);
+    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
+  }
+  if (key === "Agent") {
+    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
+    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
+  }
+  if (key !== "tags") return items;
+  const tags = items.map(item => item.trim().replace(/^#/, ""));
+  return tags.every(Boolean) ? tags : undefined;
+}
+function canonicalValue(key, value) {
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
+  if (DATE_KEYS.has(key)) return dateValue(value);
+  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
+  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
+  if (NUMBER_KEYS.has(key)) {
+    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+    return Number.isSafeInteger(number) ? number : undefined;
+  }
+  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
+  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
+}
+function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  for (const key of Object.keys(fm)) {
+    if (!ORDER_SET.has(key)) continue;
+    const next = canonicalValue(key, fm[key]);
+    if (next === undefined) { kept.push(key); continue; }
+    const empty = next === null || (Array.isArray(next) && !next.length);
+    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
+    if (next === null) { kept.push(key); continue; }
+    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+  }
+  return { frontmatter: fm, changes, kept };
+}
+
+function frontMatterScan(text) {
+  if (typeof text !== "string") return { block: null, overLimit: false };
+  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  if (!open) return { block: null, overLimit: false };
+  const lines = [];
+  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+    let end = text.indexOf("\n", at);
+    const last = end < 0;
+    if (last) end = text.length;
+    const line = text.slice(at, end).replace(/\r$/, "");
+    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    if (last) return { block: null, overLimit: false };
+    lines.push(line);
+    at = end + 1;
+  }
+  return { block: null, overLimit: true };
+}
+function span(text) {
+  return frontMatterScan(text).block;
+}
+const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
+const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
+function plainValue(text) {
+  if (text === "" || NULL.test(text)) return null;
+  if (BOOL.test(text)) return /^t/i.test(text);
+  if (INT.test(text) || FLOAT.test(text)) return Number(text);
+  if (OCT.test(text)) return parseInt(text.slice(2), 8);
+  if (HEX.test(text)) return parseInt(text.slice(2), 16);
+  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
+  return text;
+}
+function scalarOf(text, flow = false) {
+  if (text.startsWith('"')) {
+    let end = 1;
+    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    if (end >= text.length) return null;
+    const raw = text.slice(0, end + 1);
+    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
+    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
+  }
+  if (text.startsWith("'")) {
+    let decoded = "";
+    let end = -1;
+    for (let i = 1; i < text.length; i++) {
+      if (text[i] === "'") {
+        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
+        end = i;
+        break;
+      }
+      decoded += text[i];
+    }
+    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
+  }
+  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
+  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
+  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  if (/:(?:[ \t]|$)/.test(plain)) return null;
+  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
+}
+const commentOnly = rest => /^[ \t]*#/.test(rest);
+function valueOf(inline, more) {
+  const text = inline.trim();
+  if (!text) {
+    if (!more.length) return { value: null };
+    const items = [];
+    for (const line of more) {
+      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
+      if (!match) return {};
+      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
+      if (!item) return {};
+      if (commentOnly(item.rest)) return { comment: true };
+      if (item.rest.trim()) return {};
+      items.push(item.value);
+    }
+    return { value: items };
+  }
+  if (more.length) return {};
+  if (text.startsWith("[")) {
+    const items = [];
+    let rest = text.slice(1).trimStart();
+    if (rest.startsWith("]")) rest = rest.slice(1);
+    else for (;;) {
+      const item = scalarOf(rest, true);
+      if (!item) return {};
+      items.push(item.value);
+      rest = item.rest.trimStart();
+      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
+      if (!rest.startsWith("]")) return {};
+      rest = rest.slice(1);
+      break;
+    }
+    if (commentOnly(rest)) return { comment: true };
+    return rest.trim() ? {} : { value: items };
+  }
+  const item = scalarOf(text);
+  if (!item) return {};
+  if (commentOnly(item.rest)) return { comment: true };
+  return item.rest.trim() ? {} : { value: item.value };
+}
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
+function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
+  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
+  if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+      parseLruChars += fmSlice.length;
+      for (const oldest of PARSE_LRU.keys()) {
+        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
+        PARSE_LRU.delete(oldest);
+        parseLruChars -= oldest.length;
+      }
+    }
+    return result;
+  };
+  let blank = [];
+  for (const line of block.lines) {
+    if (!line.trim()) { blank.push(line); continue; }
+    const entry = result.entries.at(-1);
+    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
+      entry.lines.push(...blank, line); blank = [];
+      continue;
+    }
+    blank = [];
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
+    const colon = line.indexOf(":");
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
+    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
+    const afterColon = line.slice(colon + 1);
+    let inline = "";
+    if (afterColon.length > 0) {
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
+      let pos = 1;
+      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
+      inline = afterColon.slice(pos);
+    }
+    result.entries.push({ key, inline, lines: [line], known: false });
+  }
+  const seen = new Set();
+  for (const entry of result.entries) {
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
+    seen.add(entry.key);
+    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
+    delete entry.inline;
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
+    entry.known = has(read, "value");
+    if (entry.known) result.frontmatter[entry.key] = read.value;
+  }
+  return cacheAndReturn();
+}
+function scalarText(value) {
+  if (value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = String(value);
+  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
+    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
+  if (plain) return text;
+  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
+}
+function entryLines(key, value) {
+  if (value instanceof Date) value = dateValue(value);
+  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
+  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
+  const text = scalarText(value);
+  return [text ? `${key}: ${text}` : `${key}:`];
+}
+function serialize(frontmatter = {}) {
+  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
+  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
+}
+const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
+  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
+  long: "properties too long to read" });
+const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
+const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
+function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
+  const source = typeof text === "string" ? text : "";
+  const read = parse(source), block = read.span;
+  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
+  if (read.refused) return result;
+  const keys = read.entries.map(entry => entry.key);
+  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
+  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
+  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
+  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
+  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
+  for (const key of Object.keys(patch || {})) {
+    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
+    const before = JSON.stringify(fm[key]);
+    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
+    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
+  }
+  const kind = kindOf(fm, { section, path });
+  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
+  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
+  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
+  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
+  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
+  const lines = [];
+  for (const key of names) {
+    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
+    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
+    const written = own ? entry.lines : entryLines(key, next[key]);
+    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
+    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
+    lines.push(...written);
+  }
+  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
+  if (block?.bom) changes.push({ key: null, what: "bom" });
+  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
+  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
+  if (!block && !lines.length) return result;
+  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
+  result.to = block ? block.to : 0;
+  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
+  result.text = result.insert + source.slice(result.to);
+  result.changed = result.text !== source;
+  result.changes = result.changed ? changes : [];
+  return result;
+}
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
+  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
+
+},
+"orbit-core/collab/property-order.js": (module, exports) => {
+"use strict";
+
+const ORDER = Object.freeze([
+  "added", "updated", "created",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+  "orbit_related", "orbit_published",
+]);
+
+module.exports = { ORDER };
+
+},
+"orbit-core/collab/document-metadata.js": (module, exports) => {
+"use strict";
+
+const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
+const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+function authorValues(fm) {
+  if (has(fm, "Author")) return Array.isArray(fm.Author) ? fm.Author : [fm.Author];
+  return typeof fm?.orbit_author === "string" ? [fm.orbit_author] : [];
+}
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+}
+function canonicalAuthors(fm = {}) {
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
+  }
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
+}
+function documentOwner(fm = {}) {
+  const key = ["Owner", "orbit_owner"].find(name => has(fm, name));
+  if (key) { const owner = normalizedLogin(fm[key]); return owner === "agent" ? null : owner; }
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
+}
+function loginValues(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? value.split(/[\s,]+/) : [];
+}
+function documentLogins(value) {
+  return [...new Set(loginValues(value).map(normalizedLogin).filter(Boolean))];
+}
+function agentAuthored(fm = {}) { return fm?.origin === "agent" || documentAuthors(fm || {}).includes("agent"); }
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy, agentAuthored };
+
+},
+"orbit-core/collab/permissions.js": (module, exports) => {
+"use strict";
+
+const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
+function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
+function canEdit(record, actor, { admin = true } = {}) {
+  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
+  const value = record.values || record;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
+  const mode = value.permission || "team";
+  if (mode === "team") return true;
+  if (mode !== "participants") return false;
+  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
+}
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
+function assertCanEdit(record, actor, patch = {}) {
+  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
+  const value = record.values || record;
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
+    throw new Error("Only the owner can change permissions.");
+  }
+}
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+
+},
+"orbit-core/collab/mentions.js": (module, exports) => {
+"use strict";
+
+const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
+const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]);
+
+const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
+const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
+const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
+const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
+const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
+const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
+const INLINE_LITERAL = new RegExp([
+  `(?<!\`)(\`+)(?!\`)${PARAGRAPH_CHAR}*?(?<!\`)\\1(?!\`)`,
+  "<!--[\\s\\S]*?(?:-->|$)",
+  "%%[\\s\\S]*?(?:%%|$)",
+  "https?:\\/\\/\\S+",
+  "\\[\\[[^\\[\\]\\n]*\\]\\]",
+  "!?\\[[^\\]]*\\]\\([^)\\n]*\\)",
+  "\\\\\\([^\\n]*?\\\\\\)",
+  `\\\\\\[${PARAGRAPH_CHAR}*?\\\\\\]`,
+  `(?<![\\\\$])\\$\\$(?!\\$)${PARAGRAPH_CHAR}*?\\$\\$`,
+  "(?<![\\\\$])\\$(?![\\s$])(?:\\\\.|[^$\\\\\\n])*?(?<![\\s\\\\])\\$(?!\\d)",
+  "\\\\@",
+].join("|"), "g");
+const ROSTER_MENTION = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
+const LOGIN_MENTION = /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
+const BROADCAST_MENTION = /(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
+const INLINE_SPACE = /[ \t]/;
+
+function nameKey(name) {
+  return name.trim().normalize("NFKC").toLowerCase();
+}
+
+function isBroadcastToken(token) {
+  if (typeof token !== "string") return false;
+  return BROADCAST_TOKENS.includes(
+    token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase()
+  );
+}
+
+function memberLogin(member) {
+  return String(member?.id || member?.login || "").toLowerCase();
+}
+
+function memberIds(members) {
+  return [...new Set(members.map(memberLogin).filter(login => LOGIN.test(login)))];
+}
+
+function loginList(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
+}
+
+function ownerLogin(value) {
+  const owners = Array.isArray(value) ? value : [value];
+  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
+  const login = owners[0].replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+
+function withoutCarriageReturn(line) {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
+function fenceOpener(rest) {
+  const mark = FENCE_MARK.exec(rest);
+  if (!mark || (mark[1][0] === "`" && mark[2].includes("`"))) return null;
+  return mark[1];
+}
+
+function fenceCloses(rest, fence) {
+  const mark = FENCE_MARK.exec(rest);
+  return Boolean(mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim());
+}
+
+function displayMathClose(text, from, end) {
+  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) {
+    if (text[at - 1] !== "\\") return at;
+  }
+  return -1;
+}
+
+function leftOpen(literal) {
+  if (literal.startsWith("<!--")) return !(literal.length >= 7 && literal.endsWith("-->"));
+  if (literal.startsWith("%%")) return !(literal.length >= 4 && literal.endsWith("%%"));
+  return false;
+}
+
+function literalLayout(text) {
+  const masks = [];
+  const state = { fence: null, math: false, comment: false };
+  let inline = null;
+  const inlineAt = from => {
+    if (!inline || inline.from > from || inline.index < from) {
+      INLINE_LITERAL.lastIndex = from;
+      const match = INLINE_LITERAL.exec(text);
+      inline = match ? { from, index: match.index, end: match.index + match[0].length, literal: match[0] } : { from, index: Infinity, end: Infinity, literal: "" };
+    }
+    return inline;
+  };
+  for (let start = 0; start <= text.length; ) {
+    let newline = text.indexOf("\n", start);
+    let end = newline < 0 ? text.length : newline;
+    let at = start;
+    if (state.fence) {
+      const line = withoutCarriageReturn(text.slice(start, end));
+      masks.push([start, end]);
+      if (fenceCloses(line.slice(CONTAINER_LEAD.exec(line)[0].length), state.fence)) state.fence = null;
+      at = end;
+    } else if (state.math) {
+      const close = displayMathClose(text, start, end);
+      masks.push([start, close < 0 ? end : close + 2]);
+      if (close >= 0) state.math = false;
+      at = close < 0 ? end : close + 2;
+    } else {
+      const line = withoutCarriageReturn(text.slice(start, end));
+      const lead = CONTAINER_LEAD.exec(line)[0].length;
+      const rest = line.slice(lead);
+      const fence = fenceOpener(rest);
+      if (fence) {
+        state.fence = fence;
+        masks.push([start, end]);
+        at = end;
+      } else if (DISPLAY_MATH_OPEN.test(rest)) {
+        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
+        masks.push([start, close < 0 ? end : close + 2]);
+        if (close < 0) state.math = true;
+        at = close < 0 ? end : close + 2;
+      }
+    }
+    while (at < end) {
+      const found = inlineAt(at);
+      if (found.index >= end) break;
+      masks.push([found.index, found.end]);
+      if (found.end >= text.length && leftOpen(found.literal)) state.comment = true;
+      at = found.end;
+      if (at > end) {
+        newline = text.indexOf("\n", at);
+        end = newline < 0 ? text.length : newline;
+      }
+    }
+    if (newline < 0) break;
+    start = newline + 1;
+  }
+  return { masks, state };
+}
+
+function blankOut(text) {
+  return text.replace(/[^\r\n]/g, " ");
+}
+
+function maskLiterals(text) {
+  const source = String(text ?? "");
+  const { masks } = literalLayout(source);
+  if (!masks.length) return source;
+  const parts = [];
+  let last = 0;
+  for (const [from, to] of masks) {
+    parts.push(source.slice(last, from), blankOut(source.slice(from, to)));
+    last = to;
+  }
+  parts.push(source.slice(last));
+  return parts.join("");
+}
+
+function literalContextAtEnd(text) {
+  const { state } = literalLayout(String(text ?? ""));
+  return { fence: state.fence || (state.math ? "$$" : null), comment: state.comment };
+}
+
+function buildRoster(members) {
+  const names = new Map();
+  const add = (name, login) => {
+    if (typeof name !== "string" || !name.trim()) return;
+    const key = nameKey(name);
+    if (!names.has(key)) names.set(key, new Set());
+    names.get(key).add(login);
+  };
+  for (const member of members) {
+    const login = memberLogin(member);
+    if (!LOGIN.test(login)) continue;
+    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
+  }
+  return Object.freeze({ size: members.length, names, everyone: Object.freeze(memberIds(members)) });
+}
+
+const rostersByList = new WeakMap();
+
+function rosterFields(members) {
+  const fields = [];
+  for (const member of members) {
+    fields.push(member);
+    if (member === null || typeof member !== "object") continue;
+    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
+    fields.push(member.id, member.login, member.label, member.alias, aliases);
+    if (aliases) fields.push(aliases.length, ...aliases);
+  }
+  return fields;
+}
+
+function rosterFieldsMatch(members, fields) {
+  let at = 0;
+  for (const member of members) {
+    if (fields[at++] !== member) return false;
+    if (member === null || typeof member !== "object") continue;
+    if (fields[at++] !== member.id || fields[at++] !== member.login || fields[at++] !== member.label || fields[at++] !== member.alias) return false;
+    const aliases = Array.isArray(member.aliases) ? member.aliases : null;
+    if (fields[at++] !== aliases) return false;
+    if (!aliases) continue;
+    if (fields[at++] !== aliases.length) return false;
+    for (const alias of aliases) if (fields[at++] !== alias) return false;
+  }
+  return at === fields.length;
+}
+
+function rosterIndex(members = []) {
+  const list = Array.isArray(members) ? members : [];
+  const cached = rostersByList.get(list);
+  if (cached && rosterFieldsMatch(list, cached.fields)) return cached.roster;
+  const roster = buildRoster(list);
+  rostersByList.set(list, { fields: rosterFields(list), roster });
+  return roster;
+}
+
+function mentionLogin(key, choices) {
+  if (!choices) return LOGIN.test(key) ? key : null;
+  if (choices.size !== 1) return null;
+  for (const login of choices) return login;
+  return null;
+}
+
+function spansOfMasked(masked, roster) {
+  const result = [];
+  const withRoster = roster.size > 0;
+  for (const match of masked.matchAll(withRoster ? ROSTER_MENTION : LOGIN_MENTION)) {
+    const token = withRoster ? match[2] || match[3] : match[2];
+    const from = match.index + match[1].length;
+    const to = match.index + match[0].length;
+    if (isBroadcastToken(token)) {
+      if (withRoster) result.push({ login: "", all: true, from, to });
+      continue;
+    }
+    const key = nameKey(token);
+    const login = mentionLogin(key, withRoster ? roster.names.get(key) : null);
+    if (login) result.push({ login, from, to });
+  }
+  if (withRoster) return result;
+  for (const match of masked.matchAll(BROADCAST_MENTION)) {
+    if (!isBroadcastToken(match[2] ?? match[3])) continue;
+    const from = match.index + match[1].length;
+    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
+  }
+  return result.sort((a, b) => a.from - b.from);
+}
+
+function mentionTokens(text) {
+  const tokens = [];
+  if (typeof text !== "string" || !text.includes("@")) return tokens;
+  for (const match of maskLiterals(text).matchAll(ROSTER_MENTION)) {
+    const token = match[2] ?? match[3];
+    if (token) tokens.push({ token, key: nameKey(token), all: isBroadcastToken(token) });
+  }
+  return tokens;
+}
+
+function mentionSpans(text, members = []) {
+  return spansOfMasked(maskLiterals(text), rosterIndex(members));
+}
+
+function loginsOfSpans(spans, roster) {
+  return [...new Set(spans.flatMap(item => (item.all ? roster.everyone : [item.login])))];
+}
+
+function ownPeopleOfSpans(spans) {
+  const logins = [];
+  let all = false;
+  for (const span of spans) {
+    if (span.all) all = true;
+    else if (!logins.includes(span.login)) logins.push(span.login);
+  }
+  return { logins, all };
+}
+
+function mentions(text, members = []) {
+  return loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
+}
+
+function ownPeople(text, members = []) {
+  return ownPeopleOfSpans(mentionSpans(text, members));
+}
+
+function assignmentLogin(token) {
+  const login = token.normalize("NFKC").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+
+function resolveAssignments(value, members = []) {
+  if (!members.length) return loginList(value);
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const roster = rosterIndex(members);
+  return [...new Set(entries.flatMap(item => {
+    if (typeof item !== "string") return [];
+    if (item.startsWith("@")) return mentions(item, members);
+    if (isBroadcastToken(item)) return roster.everyone;
+    const choices = roster.names.get(nameKey(item));
+    if (choices) return choices.size === 1 ? [...choices] : [];
+    return item.split(/\s+/).flatMap(token => {
+      if (isBroadcastToken(token)) return roster.everyone;
+      const login = assignmentLogin(token);
+      return login ? [login] : [];
+    });
+  }))];
+}
+
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const roster = rosterIndex(members);
+  const logins = [];
+  let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) {
+      const own = ownPeople(item, members);
+      all ||= own.all;
+      logins.push(...own.logins);
+      continue;
+    }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/);
+    const alias = roster.names.has(nameKey(item));
+    if (!alias && tokens.some(isBroadcastToken)) {
+      all = true;
+      logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members));
+    } else {
+      logins.push(...resolveAssignments([item], members));
+    }
+  }
+  return { logins: [...new Set(logins)], all };
+}
+
+function removedSpan(text, from, to) {
+  let runStart = from;
+  while (runStart > 0 && INLINE_SPACE.test(text[runStart - 1])) runStart--;
+  const runAtLineStart = runStart === 0 || text[runStart - 1] === "\n";
+  if (!runAtLineStart) return [runStart < from ? runStart : from, to];
+  let runEnd = to;
+  while (runEnd < text.length && INLINE_SPACE.test(text[runEnd])) runEnd++;
+  return [from, runEnd];
+}
+
+function replaceMentions(text, members, roster = []) {
+  let result = text;
+  for (const span of mentionSpans(text, roster).reverse()) {
+    const [from, to] = removedSpan(result, span.from, span.to);
+    result = result.slice(0, from) + result.slice(to);
+  }
+  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
+  const suffix = anchor?.[0] || "";
+  if (suffix) result = result.slice(0, -suffix.length);
+  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
 }
 
 module.exports = {
-  ...kit,
-  avatarStack,
-  avatarFilter,
+  voteFenceLine,
+  ownVoteLine,
+  BROADCAST_TOKENS,
+  isBroadcastToken,
+  loginList,
+  ownerLogin,
+  maskLiterals,
+  literalContextAtEnd,
+  rosterIndex,
+  spansOfMasked,
+  loginsOfSpans,
+  ownPeopleOfSpans,
+  mentions,
+  mentionSpans,
+  mentionTokens,
+  mentionNameKey: nameKey,
+  ownPeople,
+  ownAssignments,
+  resolveAssignments,
+  replaceMentions,
+};
+
+},
+"orbit-core/collab/store-layout.js": (module, exports) => {
+"use strict";
+
+const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
+
+const LEGACY_ROOT = "Agent/collaboration";
+const CANONICAL_ROOT = "collaboration";
+const ROOT = "Collaboration";
+const LAYOUTS = Object.freeze([1, 2]);
+const lowerRoot = CANONICAL_ROOT;
+
+let rootName = ROOT;
+
+function resolveStoreRoot(names) {
+  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
+  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
+  if (exact) return exact;
+  for (const name of list) {
+    if (name.toLowerCase() === lowerRoot) return name;
+  }
+  return ROOT;
+}
+
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
+    throw new Error(`Invalid Orbit store root ${name}.`);
+  }
+  const changed = name !== rootName;
+  rootName = name;
+  return changed;
+}
+
+const storeRootName = () => rootName;
+
+const childNames = (app) => {
+  try {
+    const children = app?.vault?.getRoot?.()?.children;
+    if (!Array.isArray(children)) return [];
+    return children
+      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
+      .map(child => child.name)
+      .filter(name => typeof name === "string");
+  } catch {
+    return [];
+  }
+};
+
+function followRoot(app) {
+  const names = childNames(app);
+  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+}
+
+const markerPath = () => `${rootName}/store.json`;
+
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  publications: ["publications", "records/publications"],
+  notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  catalog: ["catalog.json", "catalog.json"],
+  explorer: ["explorer-history", "log/explorer"],
+  boards: ["boards", "state/boards"],
+  lifecycle: ["lifecycle", "log/lifecycle"],
+  staging: ["staging", "log/staging"],
+});
+
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/");
+  const top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length);
+  const wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
+    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
+    return path;
+  }
+  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
+}
+
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
+    ? `${top}${built.slice(lowerRoot.length)}`
+    : built;
+}
+
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? rootName : LEGACY_ROOT;
+}
+
+function storePath(layout, key) {
+  const entry = PLACES[key];
+  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${entry[layout - 1]}`;
+}
+
+function monthOf(at) {
+  return typeof at === "string" ? baseMonthOf(at) : "";
+}
+
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+
+function layoutOf(app) {
+  try {
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
+    return file && file.extension === "json" ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+async function layoutAt(adapter, names = null) {
+  try {
+    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
+    if (typeof adapter?.list === "function") {
+      try {
+        const listing = await adapter.list("");
+        for (const entry of listing?.folders || []) {
+          const seg = String(entry).split("/").filter(Boolean).at(-1);
+          if (seg) folders.add(seg);
+        }
+      } catch {}
+    }
+    const candidates = [];
+    for (const candidate of folders) {
+      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
+    }
+    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+    for (const candidate of candidates) {
+      if (await adapter.exists(`${candidate}/store.json`)) {
+        setStoreRoot(candidate);
+        return 2;
+      }
+    }
+    for (const fallback of [ROOT, CANONICAL_ROOT]) {
+      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
+        setStoreRoot(fallback);
+        return 2;
+      }
+    }
+    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, entry] of Object.entries(PLACES)) {
+      const folder = entry[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+
+function migratedPath(legacyPath, at = "") {
+  const entry = placeOf(legacyPath);
+  if (!entry || entry.layout !== 1) return "";
+  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
+  const base = storePath(2, entry.key);
+  if (!entry.rest) return base;
+  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${entry.rest}`;
+  }
+  return `${base}/${entry.rest}`;
+}
+
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) {
+  rootOf(layout);
+  const changed = layout !== active;
+  active = layout;
+  return changed;
+}
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
+  const rest = path.slice(base.length + 1);
+  const parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault;
+    const base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) {
+      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    }
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch {}
+  return null;
+}
+
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    const before = rootName;
+    const names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
+    try {
+      await onSwitch?.(active);
+    } catch (error) {
+      console.error("Orbit: switching the store layout", error);
+    }
+  }));
+  plugin.layoutCheck = check;
+  const relevant = path => typeof path === "string"
+    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
+    for (const name of ["create", "delete", "rename"]) {
+      plugin.registerEvent(app.vault.on(name, (file, old) => {
+        if (relevant(file?.path) || relevant(old)) void check();
+      }));
+    }
+  }
+  return check;
+}
+
+async function initLayout(app) {
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+
+function followLayout(plugin, onSwitch = null) {
+  const check = watchLayout(plugin, onSwitch);
+  setLayout(layoutOf(plugin.app));
+  void check();
+  return Promise.resolve(active);
+}
+
+module.exports = {
+  LEGACY_ROOT,
+  ROOT,
+  LAYOUTS,
+  resolveStoreRoot,
+  setStoreRoot,
+  storeRootName,
+  followRoot,
+  markerPath,
+  canonicalPath,
+  spelledLike,
+  within,
+  PLACES,
+  GROUPS,
+  MONTHLY,
+  rootOf,
+  storePath,
+  monthOf,
+  recordPath,
+  monthFolder,
+  layoutOf,
+  layoutAt,
+  inStore,
+  inLayout,
+  placeOf,
+  migratedPath,
+  currentLayout,
+  setLayout,
+  storeRoot,
+  place,
+  recordAt,
+  recordName,
+  recordFile,
+  watchLayout,
+  initLayout,
+  followLayout,
+};
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+
+},
+"orbit-core/storage/store-layout.js": (module, exports) => {
+"use strict";
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const EXTENSION = /^[a-z]+$/;
+const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
+
+function withinFolder(path, folder) {
+  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+function monthOf(at) {
+  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(time)) return "";
+  try {
+    const month = new Date(time).toISOString().slice(0, 7);
+    return MONTH.test(month) ? month : "";
+  } catch {
+    return "";
+  }
+}
+
+function monthFolder(name) {
+  return MONTH.test(String(name || ""));
+}
+
+function validStateName(name) {
+  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
+}
+
+function validDeviceId(device) {
+  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
+}
+
+function stateFileIn(folder, name, device, extension = "json") {
+  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
+  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
+  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
+  return `${folder}/${name}--${device}.${extension}`;
+}
+
+function parseStateFile(fileName) {
+  const match = STATE_FILE.exec(String(fileName || ""));
+  if (!match || match[1].length > 32 || match[2].length > 64) return null;
+  return { name: match[1], device: match[2], extension: match[3] };
+}
+
+module.exports = {
+  MONTH,
+  withinFolder,
+  monthOf,
+  monthFolder,
+  validStateName,
+  validDeviceId,
+  stateFileIn,
+  parseStateFile,
 };
 
 },
@@ -13909,6 +13988,522 @@ module.exports = {
   safeUrl,
   splitPlainTextParagraphs,
   BLOCKED_TAGS,
+};
+
+},
+"orbit-core/collab/pickers.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const base = __orbitUse("orbit-core/ui/pickers.js");
+
+const { openListPicker, plainText, conflicted } = base;
+const DECISION_STATES = { draft: ["Draft", "gray"], open: ["Voting", "accent"], closed: ["Closed", "green"] };
+
+function decisionItem(record) {
+  const [text, tone] = conflicted(record) ? ["Conflict", "red"] : record.archived ? ["Archived", "gray"] : DECISION_STATES[record.values?.status] || DECISION_STATES.open;
+  return { id: record.id, title: plainText(record.values?.title) || t("Untitled decision"), chip: { text: t(text), tone }, icon: "vote" };
+}
+
+function pickDecision(app, { decisions = [], selected = "", onApply, title } = {}) {
+  return openListPicker(app, {
+    title: title || t("Choose a decision"),
+    selected: selected ? [selected] : [],
+    placeholder: t("Find a decision\u2026"),
+    empty: t("No decisions yet."),
+    items: decisions.map(decisionItem),
+    onApply,
+  });
+}
+
+module.exports = {
+  ...base,
+  pickDecision,
+};
+
+},
+"orbit-core/ui/pickers.js": (module, exports) => {
+"use strict";
+const obsidian = require("obsidian");
+const { Modal, Notice } = obsidian;
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+const { archivedPath, within, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+
+const { STATUS_TONES, PRIORITY_TONES } = kit;
+const SUGGESTION_OFFSET_PX = 4;
+const SUGGESTION_MIN_WIDTH_PX = 200;
+const SUGGESTION_MAX_WIDTH_PX = 360;
+const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
+const MAX_ROWS = 150;
+const ORBIT_KINDS = ["personal-tasks", "personal-board"];
+const BOARD_PAGE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:\u4efb\u52a1\u4e0e\u5f85\u529e|\u4e2a\u4eba\u770b\u677f|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])\.md$/i;
+
+function node(parent, tag, className = "", text) {
+  const el = parent.ownerDocument.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  parent.appendChild(el);
+  return el;
+}
+function icon(parent, name, className = "orbit-picker-glyph") {
+  const el = node(parent, "span", className);
+  el.setAttribute("aria-hidden", "true");
+  kit.fillIcon(el, name);
+  return el;
+}
+function chipEl(parent, text, tone = "gray") {
+  const el = node(parent, "span", "orbit-ui-chip", text);
+  el.dataset.tone = tone;
+  return el;
+}
+function plainText(text) {
+  return String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").replace(/\$([^$]+)\$/g, "$1")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
+}
+const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
+function foldedMatcher(query) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return folded => words.every(word => folded.includes(word));
+}
+function matcher(query) {
+  const test = foldedMatcher(query);
+  return text => test(fold(text));
+}
+function fire(el) {
+  const Change = el.ownerDocument.defaultView?.Event;
+  if (Change) el.dispatchEvent(new Change("change", { bubbles: true }));
+}
+function controlProps(el, get, set, onDisabled) {
+  let disabled = false;
+  Object.defineProperty(el, "value", { configurable: true, get, set });
+  Object.defineProperty(el, "disabled", { configurable: true, get: () => disabled, set: next => { disabled = Boolean(next); el.classList.toggle("is-disabled", disabled); el.setAttribute("aria-disabled", String(disabled)); onDisabled?.(disabled); } });
+}
+
+class ListPicker extends Modal {
+  constructor(app, options) {
+    super(app);
+    this.options = options;
+    this.multiple = Boolean(options.multiple);
+    this.max = Number.isInteger(options.max) && options.max > 0 ? options.max : Infinity;
+    this.selected = new Set(options.selected || []);
+    this.initial = new Set(this.selected);
+    this.busy = false;
+  }
+  onOpen() {
+    ensureKitStyles(this.contentEl, "pickers");
+    this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-picker");
+    this.titleEl?.setText?.(this.options.title || t("Choose"));
+    const contentEl = this.contentEl;
+    this.search = node(contentEl, "input", "orbit-picker-search");
+    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
+    this.search.placeholder = this.options.placeholder || t("Search\u2026");
+    this.search.setAttribute("aria-label", this.options.placeholder || t("Search\u2026"));
+    if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
+    this.list = node(contentEl, "div", "orbit-picker-list");
+    this.list.setAttribute("role", this.multiple ? "group" : "listbox");
+    this.error = node(contentEl, "div", "orbit-ui-banner orbit-picker-error");
+    this.error.dataset.tone = "error"; this.error.setAttribute("role", "alert"); this.error.hidden = true;
+    if (this.multiple) {
+      const footer = node(contentEl, "div", "orbit-ui-modal-footer orbit-picker-footer");
+      this.count = node(footer, "span", "orbit-picker-count");
+      this.count.setAttribute("aria-live", "polite");
+      node(footer, "span", "orbit-ui-spacer");
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
+    }
+    this.entries = (this.options.items || []).map(item => ({ item, folded: fold([item.title, item.meta, item.search].filter(Boolean).join(" ")) }));
+    this.renderSoon = frameBatched(() => this.render(), () => contentEl.ownerDocument?.defaultView || globalThis);
+    this.search.addEventListener("input", () => this.renderSoon());
+    this.search.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      this.renderSoon.flush();
+      if (event.key === "ArrowDown") { event.preventDefault(); this.rows()[0]?.focus(); }
+      else if (event.key === "Enter") {
+        event.preventDefault();
+        if (this.multiple) this.apply(); else this.rows()[0]?.click();
+      }
+    });
+    this.list.addEventListener("keydown", event => this.listKey(event));
+    this.render();
+    this.search.focus();
+  }
+  rows() { return [...this.list.querySelectorAll(".orbit-picker-row:not([aria-disabled='true'])")]; }
+  listKey(event) {
+    const rows = this.rows(), index = rows.indexOf(event.target);
+    if (index < 0 || event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = index + (event.key === "ArrowDown" ? 1 : -1);
+      if (next < 0) this.search.focus(); else rows[Math.min(next, rows.length - 1)].focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault(); rows[event.key === "Home" ? 0 : rows.length - 1].focus();
+    } else if (event.key === " " && this.multiple) {
+      event.preventDefault(); event.target.click();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (this.multiple) this.apply(); else event.target.click();
+    } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault(); this.search.value += event.key; this.search.focus(); this.renderSoon();
+    }
+  }
+  render() {
+    this.renderSoon?.cancel();
+    const focused = this.list.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement?.dataset?.id : null;
+    this.list.replaceChildren();
+    const test = foldedMatcher(this.search.value);
+    const items = this.entries.filter(entry => test(entry.folded)).map(entry => entry.item);
+    if (!this.search.value.trim() && this.multiple) items.sort((a, b) => Number(this.initial.has(b.id)) - Number(this.initial.has(a.id)));
+    for (const item of items.slice(0, MAX_ROWS)) this.row(item);
+    if (items.length > MAX_ROWS) node(this.list, "p", "orbit-picker-more", t("Showing {count} of {total}. Type to narrow the list.", { count: MAX_ROWS, total: items.length }));
+    if (!items.length) node(this.list, "p", "orbit-picker-empty", this.search.value.trim() ? t("Nothing matches \u201c{query}\u201d.", { query: this.search.value.trim() }) : this.options.empty || t("Nothing to choose yet."));
+    this.rows()[0]?.setAttribute("data-active", "true");
+    if (focused) this.rows().find(row => row.dataset.id === focused)?.focus();
+    this.counted();
+  }
+  row(item) {
+    const checked = this.selected.has(item.id);
+    const row = node(this.list, "div", `orbit-picker-row${checked ? " is-checked" : ""}`);
+    row.tabIndex = 0; row.dataset.id = item.id;
+    row.setAttribute("role", this.multiple ? "checkbox" : "option");
+    row.setAttribute(this.multiple ? "aria-checked" : "aria-selected", String(checked));
+    const blocked = item.disabled || (this.multiple && !checked && this.selected.size >= this.max);
+    if (blocked) { row.setAttribute("aria-disabled", "true"); row.tabIndex = -1; }
+    if (this.multiple) { const box = node(row, "span", "orbit-picker-check"); box.setAttribute("aria-hidden", "true"); if (checked) icon(box, "check"); }
+    else if (checked) icon(row, "check", "orbit-picker-glyph orbit-picker-current");
+    if (item.icon) icon(row, item.icon);
+    const text = node(row, "span", "orbit-picker-text");
+    node(text, "span", "orbit-picker-title", item.title || t("Untitled"));
+    if (item.meta) node(text, "span", "orbit-picker-meta", item.meta);
+    if (item.chip?.text) chipEl(row, item.chip.text, item.chip.tone || "gray");
+    if (item.disabled && item.hint) row.title = item.hint;
+    row.addEventListener("click", () => {
+      if (blocked || this.busy) return;
+      if (!this.multiple) { void this.run(item.id); return; }
+      if (this.selected.has(item.id)) this.selected.delete(item.id);
+      else { if (this.max === 1) this.selected.clear(); this.selected.add(item.id); }
+      this.render();
+    });
+  }
+  counted() {
+    if (!this.count) return;
+    this.count.textContent = t("{count} chosen", { count: this.selected.size });
+    const same = this.selected.size === this.initial.size && [...this.selected].every(id => this.initial.has(id));
+    this.applyButton.disabled = this.busy || (same && !this.options.allowUnchanged);
+  }
+  apply() { if (this.multiple && !this.applyButton.disabled) void this.run([...this.selected]); }
+  async run(value) {
+    if (this.busy) return;
+    this.busy = true; this.error.hidden = true; this.list.setAttribute("aria-busy", "true"); this.counted();
+    try { await this.options.onApply?.(value); this.close(); }
+    catch (error) {
+      const message = t(error?.message || String(error));
+      if (this.dismissed) new Notice(message);
+      else { this.error.textContent = message; this.error.hidden = false; }
+    }
+    finally { this.busy = false; this.list.removeAttribute("aria-busy"); if (this.count) this.counted(); }
+  }
+  onClose() { this.dismissed = true; this.renderSoon?.cancel(); this.contentEl.replaceChildren(); }
+}
+function openListPicker(app, options) { const picker = new ListPicker(app, options); picker.open(); return picker; }
+
+const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
+function statusChip(record) {
+  if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
+  const status = taskStatus(record);
+  return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
+}
+function taskPlace(record) {
+  const path = record?.source?.path || record?.values?.note || "";
+  const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
+  const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
+  if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
+  if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
+  return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
+}
+function taskItem(record) {
+  return { id: record.id, title: plainText(record.values?.title) || t("Untitled task"), meta: taskPlace(record), chip: statusChip(record),
+    search: [record.values?.project, ...(record.values?.labels || [])].join(" ") };
+}
+function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = false, title, applyLabel, describe = taskItem, onApply, max, empty, note } = {}) {
+  const skip = new Set(exclude);
+  return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
+    placeholder: t("Find a task\u2026"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
+}
+function isStorePath(app, path) {
+  const store = getCapability(app, "store");
+  if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
+  return within(path, "Orbit") || within(path, ".orbit");
+}
+function linkableNotes(app) {
+  const orbitData = file => isStorePath(app, file.path) || BOARD_PAGE.test(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
+  return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
+}
+function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {
+  const skip = new Set(exclude);
+  const files = linkableNotes(app).filter(file => !skip.has(file.path)).sort((a, b) => (b.stat?.mtime || 0) - (a.stat?.mtime || 0));
+  return openListPicker(app, { title: title || t("Link documents"), multiple: true, max, note, selected, applyLabel: t("Link"),
+    placeholder: t("Find a note to link\u2026"), empty: t("No notes to link."),
+    items: files.map(file => ({ id: file.path, title: file.basename || file.path.split("/").at(-1).replace(/\.md$/i, ""), meta: file.parent?.path && file.parent.path !== "/" ? file.parent.path : "", icon: "file-text", search: file.path })),
+    onApply });
+}
+
+function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
+  const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
+  chip.classList.add("orbit-picker-chip");
+  const body = chip.querySelector(".orbit-ui-filter-chip-open"), remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+  if (title) body.title = title;
+  if (focusKey) { body.dataset.focusKey = `${focusKey}-open`; if (remove) remove.dataset.focusKey = `${focusKey}-remove`; }
+  return chip;
+}
+function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
+  ensureKitStyles(parent, "pickers");
+  const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
+  for (const item of items) {
+    const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
+      removable: !disabled && Boolean(onRemove), onRemove: () => onRemove(item.id) });
+    if (item.tone) chip.dataset.tone = item.tone;
+  }
+  if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
+  return list;
+}
+
+class Suggestions {
+  constructor(anchor, { onPick, label, owner, onDismiss }) {
+    this.anchor = anchor; this.onPick = onPick; this.onDismiss = onDismiss; this.owner = owner; this.doc = anchor.ownerDocument;
+    this.items = []; this.active = -1; this.id = `orbit-picker-suggest-${++uiState(this.doc).pickerSerial}`; this.label = label || "";
+    this.handle = null; this.root = null;
+  }
+  get open() { return Boolean(this.root?.isConnected); }
+  show(items) {
+    this.items = items; this.active = items.length ? 0 : -1;
+    if (!items.length || !this.anchor.isConnected) { this.hide(); return; }
+    if (!this.open) {
+      const { floating } = __orbitUse("orbit-core/ui/floating.js");
+      this.handle = floating(this.anchor, panel => {
+        this.root = panel;
+        panel.id = this.id;
+        panel.addEventListener("pointerdown", event => event.preventDefault());
+      }, {
+        kind: "listbox",
+        label: this.label,
+        trapFocus: false,
+        className: "orbit-picker-suggest",
+        offset: SUGGESTION_OFFSET_PX,
+        anchorWidth: { min: SUGGESTION_MIN_WIDTH_PX, max: SUGGESTION_MAX_WIDTH_PX },
+        owner: this.owner,
+        onClose: reason => this.closed(reason),
+      });
+      if (!this.open) return;
+    }
+    this.render();
+    this.handle.update();
+  }
+  render() {
+    this.root.replaceChildren();
+    this.items.forEach((item, index) => {
+      const row = node(this.root, "div", `orbit-picker-suggest-row${index === this.active ? " is-active" : ""}`);
+      row.id = `${this.id}-${index}`; row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(index === this.active));
+      if (item.icon) icon(row, item.icon);
+      node(row, "span", "orbit-picker-suggest-text", item.label);
+      if (item.hint) node(row, "span", "orbit-picker-meta", item.hint);
+      row.addEventListener("click", () => this.onPick(item));
+    });
+    this.anchor.setAttribute?.("aria-activedescendant", this.active >= 0 ? `${this.id}-${this.active}` : "");
+  }
+  move(step) {
+    if (!this.open || !this.items.length) return false;
+    this.active = (this.active + step + this.items.length) % this.items.length;
+    this.render(); return true;
+  }
+  current() { return this.open && this.active >= 0 ? this.items[this.active] : null; }
+  hide() {
+    this.handle?.close("quiet");
+  }
+  closed(reason) {
+    this.handle = null; this.root = null; this.active = -1;
+    this.anchor.removeAttribute?.("aria-activedescendant");
+    if (reason === "escape") this.onDismiss?.();
+  }
+}
+
+function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100, owner } = {}) {
+  ensureKitStyles(parent, "pickers");
+  const el = node(parent, "div", "orbit-picker-tokens");
+  let values = [...new Set((value || []).map(String))];
+  const chips = node(el, "span", "orbit-picker-token-list");
+  const input = node(el, "input", "orbit-picker-token-input");
+  input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
+  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
+  if (label) input.setAttribute("aria-label", label);
+  const list = new Suggestions(input, { label, owner, onPick: item => add(item.value), onDismiss: () => input.setAttribute("aria-expanded", "false") });
+  input.setAttribute("aria-controls", list.id);
+  const commit = () => { onChange?.([...values]); fire(el); };
+  const render = () => {
+    chips.replaceChildren();
+    for (const item of values) {
+      const chip = valueChip(chips, { label: item, removable: !el.disabled, onRemove: () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); } });
+      chip.classList.add("is-token");
+      const remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+      if (remove) remove.tabIndex = -1;
+    }
+    input.placeholder = values.length ? "" : placeholder;
+  };
+  function add(text) {
+    const next = String(text ?? "").replace(/[,\uff0c]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+    input.value = ""; list.hide(); input.setAttribute("aria-expanded", "false");
+    if (!next || values.includes(next) || values.length >= max) { suggest(); return; }
+    values.push(next); render(); commit();
+  }
+  function suggest() {
+    if (el.disabled || el.ownerDocument.activeElement !== input) { list.hide(); return; }
+    const typed = input.value.trim(), test = matcher(typed), known = [...new Set((suggestions() || []).map(String))];
+    const items = known.filter(item => !values.includes(item) && test(item)).slice(0, 8).map(item => ({ label: item, value: item, icon: "tag" }));
+    const exact = known.find(item => fold(item) === fold(typed));
+    if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create \u201c{name}\u201d", { name: typed }), value: typed, icon: "plus" });
+    else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
+    list.show(items); input.setAttribute("aria-expanded", String(list.open));
+  }
+  input.addEventListener("focus", suggest);
+  input.addEventListener("input", () => { if (/[,\uff0c]/.test(input.value)) { add(input.value); return; } suggest(); });
+  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); if (input.value.trim()) add(input.value); });
+  input.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") { if (list.move(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault(); else if (event.key === "ArrowDown") { suggest(); event.preventDefault(); } }
+    else if (event.key === "Enter") {
+      const current = list.current(), typed = input.value.trim();
+      if (current || typed) { event.preventDefault(); event.stopPropagation(); add(current ? current.value : typed); }
+    } else if (event.key === "Backspace" && !input.value && values.length) { values = values.slice(0, -1); render(); commit(); }
+    else if (event.key === "Escape" && list.open) { event.preventDefault(); event.stopPropagation(); list.hide(); }
+  });
+  el.addEventListener("click", event => { if (event.target === el || event.target === chips) input.focus(); });
+  controlProps(el, () => [...values], next => { values = [...new Set((next || []).map(String))]; render(); }, off => { input.disabled = off; render(); });
+  el.disabled = disabled;
+  el.focus = options => input.focus(options);
+  render();
+  return el;
+}
+
+function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New \u201c{name}\u201d", onChange, disabled = false, maxLength = 120, format = text => text, owner } = {}) {
+  ensureKitStyles(parent, "pickers");
+  const el = node(parent, "div", "orbit-picker-combo");
+  let current = String(value || "");
+  const input = node(el, "input", "orbit-picker-combo-input");
+  input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
+  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
+  if (label) input.setAttribute("aria-label", label);
+  const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
+  clear.classList.add("orbit-picker-combo-clear");
+  const list = new Suggestions(input, { label, owner, onPick: item => choose(item.value), onDismiss: () => { input.setAttribute("aria-expanded", "false"); show(); } });
+  input.setAttribute("aria-controls", list.id);
+  const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
+  function choose(next) {
+    next = String(next ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+    list.hide(); input.setAttribute("aria-expanded", "false");
+    const changed = next !== current; current = next; show();
+    if (changed) { onChange?.(current); fire(el); }
+  }
+  function suggest(all = false) {
+    if (el.disabled) return;
+    const typed = all ? "" : input.value.trim(), test = matcher(typed), known = [...new Set((options() || []).map(String).filter(Boolean))];
+    const items = known.filter(item => test(item) || test(format(item))).slice(0, 12).map(item => ({ label: format(item), value: item, icon: item === current ? "check" : "folder" }));
+    const exact = known.find(item => fold(item) === fold(typed));
+    if (typed && !exact) items.unshift({ label: t(createLabel, { name: typed }), value: typed, icon: "plus" });
+    else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
+    list.show(items); input.setAttribute("aria-expanded", String(list.open));
+  }
+  input.addEventListener("focus", () => { input.select?.(); suggest(true); });
+  input.addEventListener("input", () => suggest());
+  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
+  input.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); if (!list.move(event.key === "ArrowDown" ? 1 : -1)) suggest(true); }
+    else if (event.key === "Enter") {
+      event.preventDefault(); event.stopPropagation();
+      const item = list.current();
+      if (item) choose(item.value); else if (!input.value.trim()) choose("");
+    } else if (event.key === "Escape" && list.open) { event.preventDefault(); event.stopPropagation(); list.hide(); show(); }
+  });
+  clear.addEventListener("click", () => { choose(""); input.focus(); });
+  controlProps(el, () => current, next => { current = String(next ?? ""); show(); }, off => { input.disabled = off; show(); });
+  el.disabled = disabled;
+  el.focus = focusOptions => input.focus(focusOptions);
+  show();
+  return el;
+}
+
+const UNITS = ["days", "weeks", "months"];
+const PRESETS = [["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["biweekly", "Every two weeks"], ["monthly", "Every month"]];
+function parseFrequency(text) {
+  const value = String(text ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (PRESETS.some(([id]) => id === value)) return { kind: value };
+  const match = /^every (\d{1,3}) (day|week|month)s?$/.exec(value);
+  if (!match || Number(match[1]) < 1) return null;
+  return { kind: "every", n: Number(match[1]), unit: `${match[2]}s` };
+}
+function frequencyValue({ kind, n, unit }) {
+  if (kind !== "every") return kind || "";
+  const count = Math.max(1, Math.min(365, Math.round(Number(n) || 1))), base = UNITS.includes(unit) ? unit : "weeks";
+  return `every ${count} ${count === 1 ? base.slice(0, -1) : base}`;
+}
+function formatFrequency(text) {
+  const parsed = parseFrequency(text);
+  if (!parsed) return String(text ?? "").trim();
+  if (parsed.kind !== "every") return t(PRESETS.find(([id]) => id === parsed.kind)[1]);
+  return t({ days: "Every {count} days", weeks: "Every {count} weeks", months: "Every {count} months" }[parsed.unit], { count: parsed.n });
+}
+function frequencyField(parent, { value = "", onChange, disabled = false, label = "" } = {}) {
+  ensureKitStyles(parent, "pickers");
+  const el = node(parent, "div", "orbit-picker-frequency");
+  let current = String(value ?? "");
+  const kind = node(el, "select", "dropdown orbit-picker-frequency-kind");
+  if (label) kind.setAttribute("aria-label", label);
+  const count = node(el, "input", "orbit-picker-frequency-count");
+  count.type = "number"; count.min = "1"; count.max = "365"; count.step = "1"; count.setAttribute("aria-label", t("Interval"));
+  const unit = node(el, "select", "dropdown orbit-picker-frequency-unit");
+  unit.setAttribute("aria-label", t("Unit"));
+  for (const [id, text] of [["days", "days"], ["weeks", "weeks"], ["months", "months"]]) { const option = node(unit, "option", "", t(text)); option.value = id; }
+  const options = () => {
+    kind.replaceChildren();
+    const parsed = parseFrequency(current), legacy = current.trim() && !parsed;
+    for (const [id, text] of [["", t("Does not repeat")], ...PRESETS.map(([id, text]) => [id, t(text)]), ["every", t("Custom interval\u2026")], ...(legacy ? [["legacy", `\u201c${current.trim()}\u201d`]] : [])]) {
+      const option = node(kind, "option", "", text); option.value = id;
+    }
+    kind.value = legacy ? "legacy" : parsed?.kind || "";
+    const custom = parsed?.kind === "every";
+    count.hidden = unit.hidden = !custom;
+    if (custom) { count.value = String(parsed.n); unit.value = parsed.unit; }
+  };
+  const commit = next => { if (next === current) return; current = next; options(); onChange?.(current); fire(el); };
+  kind.addEventListener("change", event => {
+    event.stopPropagation();
+    if (kind.value === "legacy") return;
+    if (kind.value === "every") { const parsed = parseFrequency(current); commit(frequencyValue({ kind: "every", n: parsed?.kind === "every" ? parsed.n : 2, unit: parsed?.unit || "weeks" })); count.focus(); return; }
+    commit(kind.value);
+  });
+  const custom = event => { event?.stopPropagation?.(); if (kind.value === "every" && count.value) commit(frequencyValue({ kind: "every", n: count.value, unit: unit.value })); };
+  count.addEventListener("change", custom);
+  count.addEventListener("input", event => event.stopPropagation());
+  unit.addEventListener("change", custom);
+  controlProps(el, () => current, next => { current = String(next ?? ""); options(); }, off => { kind.disabled = count.disabled = unit.disabled = off; });
+  el.disabled = disabled;
+  el.focus = focusOptions => kind.focus(focusOptions);
+  options();
+  return el;
+}
+
+module.exports = {
+  openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, statusChip, plainText, conflicted,
+  chipList, tokenField, comboField, frequencyField, formatFrequency,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS,
 };
 
 },
@@ -14790,574 +15385,6 @@ module.exports = {
 };
 
 },
-"orbit-decisions/src/tasks.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { pickTasks, chipList, taskItem } = __orbitUse("orbit-core/collab/pickers.js");
-const { element, kitButton } = __orbitUse("orbit-decisions/src/ui.js");
-const { hasConflicts } = __orbitUse("orbit-decisions/src/vote-view.js");
-const { provider } = __orbitUse("orbit-decisions/src/providers.js");
-
-function taskChooser(app, box, { taskId = "", locked = false, choose, open = null }) {
-  box.replaceChildren();
-  const api = provider(app), linked = taskId ? api?.get("task", taskId) : null;
-  if (taskId) {
-    chipList(box, {
-      items: [{ id: taskId, label: linked ? taskItem(linked).title : t("Linked task unavailable"), icon: "list-checks", onOpen: linked && open ? () => open(taskId) : null }],
-      disabled: locked, onRemove: () => choose(""),
-    });
-  }
-  if (locked) { if (!taskId) element(box, "span", t("None"), "od-fact"); return; }
-  const btn = kitButton(box, taskId ? "Change" : "Link task", () => pickTasks(app, {
-    tasks: (api?.list("task") || []).filter(item => !hasConflicts(item)), selected: taskId ? [taskId] : [], title: t("Linked task"), onApply: choose,
-  }), { icon: taskId ? "" : "list-checks", mods: ["quiet", "small"] });
-  if (!api) { btn.disabled = true; btn.title = t("Enable Orbit Identity with API v1, then refresh this decision."); }
-}
-
-function tasksFor(api) {
-  const list = (api?.list("task") || []).filter(x => !hasConflicts(x)).map(x => ({
-    id: x.id, title: x.values.title || t("Untitled task"),
-    ctx: x.source && !x.source.managed ? `${x.source.path}:${x.source.line + 1}` : [x.values.project, x.values.cycle, x.values.assignee ? `@${x.values.assignee}` : ""].filter(Boolean).join(" / "),
-  })).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-  const counts = new Map(), totals = new Map(), seen = new Map();
-  for (const x of list) counts.set(x.title, (counts.get(x.title) || 0) + 1);
-  const labels = list.map(x => (counts.get(x.title) > 1 && x.ctx ? `${x.title} \u2014 ${x.ctx}` : x.title));
-  for (const l of labels) totals.set(l, (totals.get(l) || 0) + 1);
-  return list.map((x, i) => {
-    const l = labels[i];
-    let n = (seen.get(l) || 0) + 1;
-    while (totals.has(`${l} (${n})`)) n++;
-    seen.set(l, n);
-    return { id: x.id, title: totals.get(l) > 1 ? `${l} (${n})` : l };
-  });
-}
-
-function checkTask(api, id) {
-  if (!id) return;
-  const task = api.get("task", id);
-  if (!task || hasConflicts(task)) throw new Error("Choose an existing, conflict-free task, or remove the task link.");
-}
-
-module.exports = { taskChooser, tasksFor, checkTask };
-
-},
-"orbit-core/collab/pickers.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const base = __orbitUse("orbit-core/ui/pickers.js");
-
-const { openListPicker, plainText, conflicted } = base;
-const DECISION_STATES = { draft: ["Draft", "gray"], open: ["Voting", "accent"], closed: ["Closed", "green"] };
-
-function decisionItem(record) {
-  const [text, tone] = conflicted(record) ? ["Conflict", "red"] : record.archived ? ["Archived", "gray"] : DECISION_STATES[record.values?.status] || DECISION_STATES.open;
-  return { id: record.id, title: plainText(record.values?.title) || t("Untitled decision"), chip: { text: t(text), tone }, icon: "vote" };
-}
-
-function pickDecision(app, { decisions = [], selected = "", onApply, title } = {}) {
-  return openListPicker(app, {
-    title: title || t("Choose a decision"),
-    selected: selected ? [selected] : [],
-    placeholder: t("Find a decision\u2026"),
-    empty: t("No decisions yet."),
-    items: decisions.map(decisionItem),
-    onApply,
-  });
-}
-
-module.exports = {
-  ...base,
-  pickDecision,
-};
-
-},
-"orbit-core/ui/pickers.js": (module, exports) => {
-"use strict";
-const obsidian = require("obsidian");
-const { Modal, Notice } = obsidian;
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
-const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-const { uiState } = __orbitUse("orbit-core/ui/state.js");
-const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
-const { archivedPath, within, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-
-const { STATUS_TONES, PRIORITY_TONES } = kit;
-const SUGGESTION_OFFSET_PX = 4;
-const SUGGESTION_MIN_WIDTH_PX = 200;
-const SUGGESTION_MAX_WIDTH_PX = 360;
-const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
-const MAX_ROWS = 150;
-const ORBIT_KINDS = ["personal-tasks", "personal-board"];
-const BOARD_PAGE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:\u4efb\u52a1\u4e0e\u5f85\u529e|\u4e2a\u4eba\u770b\u677f|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])\.md$/i;
-
-function node(parent, tag, className = "", text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  parent.appendChild(el);
-  return el;
-}
-function icon(parent, name, className = "orbit-picker-glyph") {
-  const el = node(parent, "span", className);
-  el.setAttribute("aria-hidden", "true");
-  kit.fillIcon(el, name);
-  return el;
-}
-function chipEl(parent, text, tone = "gray") {
-  const el = node(parent, "span", "orbit-ui-chip", text);
-  el.dataset.tone = tone;
-  return el;
-}
-function plainText(text) {
-  return String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
-    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").replace(/\$([^$]+)\$/g, "$1")
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
-}
-const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
-function foldedMatcher(query) {
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  return folded => words.every(word => folded.includes(word));
-}
-function matcher(query) {
-  const test = foldedMatcher(query);
-  return text => test(fold(text));
-}
-function fire(el) {
-  const Change = el.ownerDocument.defaultView?.Event;
-  if (Change) el.dispatchEvent(new Change("change", { bubbles: true }));
-}
-function controlProps(el, get, set, onDisabled) {
-  let disabled = false;
-  Object.defineProperty(el, "value", { configurable: true, get, set });
-  Object.defineProperty(el, "disabled", { configurable: true, get: () => disabled, set: next => { disabled = Boolean(next); el.classList.toggle("is-disabled", disabled); el.setAttribute("aria-disabled", String(disabled)); onDisabled?.(disabled); } });
-}
-
-class ListPicker extends Modal {
-  constructor(app, options) {
-    super(app);
-    this.options = options;
-    this.multiple = Boolean(options.multiple);
-    this.max = Number.isInteger(options.max) && options.max > 0 ? options.max : Infinity;
-    this.selected = new Set(options.selected || []);
-    this.initial = new Set(this.selected);
-    this.busy = false;
-  }
-  onOpen() {
-    ensureKitStyles(this.contentEl, "pickers");
-    this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-picker");
-    this.titleEl?.setText?.(this.options.title || t("Choose"));
-    const contentEl = this.contentEl;
-    this.search = node(contentEl, "input", "orbit-picker-search");
-    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
-    this.search.placeholder = this.options.placeholder || t("Search\u2026");
-    this.search.setAttribute("aria-label", this.options.placeholder || t("Search\u2026"));
-    if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
-    this.list = node(contentEl, "div", "orbit-picker-list");
-    this.list.setAttribute("role", this.multiple ? "group" : "listbox");
-    this.error = node(contentEl, "div", "orbit-ui-banner orbit-picker-error");
-    this.error.dataset.tone = "error"; this.error.setAttribute("role", "alert"); this.error.hidden = true;
-    if (this.multiple) {
-      const footer = node(contentEl, "div", "orbit-ui-modal-footer orbit-picker-footer");
-      this.count = node(footer, "span", "orbit-picker-count");
-      this.count.setAttribute("aria-live", "polite");
-      node(footer, "span", "orbit-ui-spacer");
-      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
-      this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
-    }
-    this.entries = (this.options.items || []).map(item => ({ item, folded: fold([item.title, item.meta, item.search].filter(Boolean).join(" ")) }));
-    this.renderSoon = frameBatched(() => this.render(), () => contentEl.ownerDocument?.defaultView || globalThis);
-    this.search.addEventListener("input", () => this.renderSoon());
-    this.search.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229) return;
-      this.renderSoon.flush();
-      if (event.key === "ArrowDown") { event.preventDefault(); this.rows()[0]?.focus(); }
-      else if (event.key === "Enter") {
-        event.preventDefault();
-        if (this.multiple) this.apply(); else this.rows()[0]?.click();
-      }
-    });
-    this.list.addEventListener("keydown", event => this.listKey(event));
-    this.render();
-    this.search.focus();
-  }
-  rows() { return [...this.list.querySelectorAll(".orbit-picker-row:not([aria-disabled='true'])")]; }
-  listKey(event) {
-    const rows = this.rows(), index = rows.indexOf(event.target);
-    if (index < 0 || event.isComposing) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next = index + (event.key === "ArrowDown" ? 1 : -1);
-      if (next < 0) this.search.focus(); else rows[Math.min(next, rows.length - 1)].focus();
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault(); rows[event.key === "Home" ? 0 : rows.length - 1].focus();
-    } else if (event.key === " " && this.multiple) {
-      event.preventDefault(); event.target.click();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (this.multiple) this.apply(); else event.target.click();
-    } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      event.preventDefault(); this.search.value += event.key; this.search.focus(); this.renderSoon();
-    }
-  }
-  render() {
-    this.renderSoon?.cancel();
-    const focused = this.list.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement?.dataset?.id : null;
-    this.list.replaceChildren();
-    const test = foldedMatcher(this.search.value);
-    const items = this.entries.filter(entry => test(entry.folded)).map(entry => entry.item);
-    if (!this.search.value.trim() && this.multiple) items.sort((a, b) => Number(this.initial.has(b.id)) - Number(this.initial.has(a.id)));
-    for (const item of items.slice(0, MAX_ROWS)) this.row(item);
-    if (items.length > MAX_ROWS) node(this.list, "p", "orbit-picker-more", t("Showing {count} of {total}. Type to narrow the list.", { count: MAX_ROWS, total: items.length }));
-    if (!items.length) node(this.list, "p", "orbit-picker-empty", this.search.value.trim() ? t("Nothing matches \u201c{query}\u201d.", { query: this.search.value.trim() }) : this.options.empty || t("Nothing to choose yet."));
-    this.rows()[0]?.setAttribute("data-active", "true");
-    if (focused) this.rows().find(row => row.dataset.id === focused)?.focus();
-    this.counted();
-  }
-  row(item) {
-    const checked = this.selected.has(item.id);
-    const row = node(this.list, "div", `orbit-picker-row${checked ? " is-checked" : ""}`);
-    row.tabIndex = 0; row.dataset.id = item.id;
-    row.setAttribute("role", this.multiple ? "checkbox" : "option");
-    row.setAttribute(this.multiple ? "aria-checked" : "aria-selected", String(checked));
-    const blocked = item.disabled || (this.multiple && !checked && this.selected.size >= this.max);
-    if (blocked) { row.setAttribute("aria-disabled", "true"); row.tabIndex = -1; }
-    if (this.multiple) { const box = node(row, "span", "orbit-picker-check"); box.setAttribute("aria-hidden", "true"); if (checked) icon(box, "check"); }
-    else if (checked) icon(row, "check", "orbit-picker-glyph orbit-picker-current");
-    if (item.icon) icon(row, item.icon);
-    const text = node(row, "span", "orbit-picker-text");
-    node(text, "span", "orbit-picker-title", item.title || t("Untitled"));
-    if (item.meta) node(text, "span", "orbit-picker-meta", item.meta);
-    if (item.chip?.text) chipEl(row, item.chip.text, item.chip.tone || "gray");
-    if (item.disabled && item.hint) row.title = item.hint;
-    row.addEventListener("click", () => {
-      if (blocked || this.busy) return;
-      if (!this.multiple) { void this.run(item.id); return; }
-      if (this.selected.has(item.id)) this.selected.delete(item.id);
-      else { if (this.max === 1) this.selected.clear(); this.selected.add(item.id); }
-      this.render();
-    });
-  }
-  counted() {
-    if (!this.count) return;
-    this.count.textContent = t("{count} chosen", { count: this.selected.size });
-    const same = this.selected.size === this.initial.size && [...this.selected].every(id => this.initial.has(id));
-    this.applyButton.disabled = this.busy || (same && !this.options.allowUnchanged);
-  }
-  apply() { if (this.multiple && !this.applyButton.disabled) void this.run([...this.selected]); }
-  async run(value) {
-    if (this.busy) return;
-    this.busy = true; this.error.hidden = true; this.list.setAttribute("aria-busy", "true"); this.counted();
-    try { await this.options.onApply?.(value); this.close(); }
-    catch (error) {
-      const message = t(error?.message || String(error));
-      if (this.dismissed) new Notice(message);
-      else { this.error.textContent = message; this.error.hidden = false; }
-    }
-    finally { this.busy = false; this.list.removeAttribute("aria-busy"); if (this.count) this.counted(); }
-  }
-  onClose() { this.dismissed = true; this.renderSoon?.cancel(); this.contentEl.replaceChildren(); }
-}
-function openListPicker(app, options) { const picker = new ListPicker(app, options); picker.open(); return picker; }
-
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
-function statusChip(record) {
-  if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
-  const status = taskStatus(record);
-  return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
-}
-function taskPlace(record) {
-  const path = record?.source?.path || record?.values?.note || "";
-  const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
-  const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
-  if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
-  if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
-  return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
-}
-function taskItem(record) {
-  return { id: record.id, title: plainText(record.values?.title) || t("Untitled task"), meta: taskPlace(record), chip: statusChip(record),
-    search: [record.values?.project, ...(record.values?.labels || [])].join(" ") };
-}
-function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = false, title, applyLabel, describe = taskItem, onApply, max, empty, note } = {}) {
-  const skip = new Set(exclude);
-  return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
-    placeholder: t("Find a task\u2026"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
-}
-function isStorePath(app, path) {
-  const store = getCapability(app, "store");
-  if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
-  return within(path, "Orbit") || within(path, ".orbit");
-}
-function linkableNotes(app) {
-  const orbitData = file => isStorePath(app, file.path) || BOARD_PAGE.test(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
-  return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
-}
-function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {
-  const skip = new Set(exclude);
-  const files = linkableNotes(app).filter(file => !skip.has(file.path)).sort((a, b) => (b.stat?.mtime || 0) - (a.stat?.mtime || 0));
-  return openListPicker(app, { title: title || t("Link documents"), multiple: true, max, note, selected, applyLabel: t("Link"),
-    placeholder: t("Find a note to link\u2026"), empty: t("No notes to link."),
-    items: files.map(file => ({ id: file.path, title: file.basename || file.path.split("/").at(-1).replace(/\.md$/i, ""), meta: file.parent?.path && file.parent.path !== "/" ? file.parent.path : "", icon: "file-text", search: file.path })),
-    onApply });
-}
-
-function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
-  const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
-  chip.classList.add("orbit-picker-chip");
-  const body = chip.querySelector(".orbit-ui-filter-chip-open"), remove = chip.querySelector(".orbit-ui-filter-chip-remove");
-  if (title) body.title = title;
-  if (focusKey) { body.dataset.focusKey = `${focusKey}-open`; if (remove) remove.dataset.focusKey = `${focusKey}-remove`; }
-  return chip;
-}
-function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
-  ensureKitStyles(parent, "pickers");
-  const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
-  for (const item of items) {
-    const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
-      removable: !disabled && Boolean(onRemove), onRemove: () => onRemove(item.id) });
-    if (item.tone) chip.dataset.tone = item.tone;
-  }
-  if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
-  return list;
-}
-
-class Suggestions {
-  constructor(anchor, { onPick, label, owner, onDismiss }) {
-    this.anchor = anchor; this.onPick = onPick; this.onDismiss = onDismiss; this.owner = owner; this.doc = anchor.ownerDocument;
-    this.items = []; this.active = -1; this.id = `orbit-picker-suggest-${++uiState(this.doc).pickerSerial}`; this.label = label || "";
-    this.handle = null; this.root = null;
-  }
-  get open() { return Boolean(this.root?.isConnected); }
-  show(items) {
-    this.items = items; this.active = items.length ? 0 : -1;
-    if (!items.length || !this.anchor.isConnected) { this.hide(); return; }
-    if (!this.open) {
-      const { floating } = __orbitUse("orbit-core/ui/floating.js");
-      this.handle = floating(this.anchor, panel => {
-        this.root = panel;
-        panel.id = this.id;
-        panel.addEventListener("pointerdown", event => event.preventDefault());
-      }, {
-        kind: "listbox",
-        label: this.label,
-        trapFocus: false,
-        className: "orbit-picker-suggest",
-        offset: SUGGESTION_OFFSET_PX,
-        anchorWidth: { min: SUGGESTION_MIN_WIDTH_PX, max: SUGGESTION_MAX_WIDTH_PX },
-        owner: this.owner,
-        onClose: reason => this.closed(reason),
-      });
-      if (!this.open) return;
-    }
-    this.render();
-    this.handle.update();
-  }
-  render() {
-    this.root.replaceChildren();
-    this.items.forEach((item, index) => {
-      const row = node(this.root, "div", `orbit-picker-suggest-row${index === this.active ? " is-active" : ""}`);
-      row.id = `${this.id}-${index}`; row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(index === this.active));
-      if (item.icon) icon(row, item.icon);
-      node(row, "span", "orbit-picker-suggest-text", item.label);
-      if (item.hint) node(row, "span", "orbit-picker-meta", item.hint);
-      row.addEventListener("click", () => this.onPick(item));
-    });
-    this.anchor.setAttribute?.("aria-activedescendant", this.active >= 0 ? `${this.id}-${this.active}` : "");
-  }
-  move(step) {
-    if (!this.open || !this.items.length) return false;
-    this.active = (this.active + step + this.items.length) % this.items.length;
-    this.render(); return true;
-  }
-  current() { return this.open && this.active >= 0 ? this.items[this.active] : null; }
-  hide() {
-    this.handle?.close("quiet");
-  }
-  closed(reason) {
-    this.handle = null; this.root = null; this.active = -1;
-    this.anchor.removeAttribute?.("aria-activedescendant");
-    if (reason === "escape") this.onDismiss?.();
-  }
-}
-
-function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100, owner } = {}) {
-  ensureKitStyles(parent, "pickers");
-  const el = node(parent, "div", "orbit-picker-tokens");
-  let values = [...new Set((value || []).map(String))];
-  const chips = node(el, "span", "orbit-picker-token-list");
-  const input = node(el, "input", "orbit-picker-token-input");
-  input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
-  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
-  if (label) input.setAttribute("aria-label", label);
-  const list = new Suggestions(input, { label, owner, onPick: item => add(item.value), onDismiss: () => input.setAttribute("aria-expanded", "false") });
-  input.setAttribute("aria-controls", list.id);
-  const commit = () => { onChange?.([...values]); fire(el); };
-  const render = () => {
-    chips.replaceChildren();
-    for (const item of values) {
-      const chip = valueChip(chips, { label: item, removable: !el.disabled, onRemove: () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); } });
-      chip.classList.add("is-token");
-      const remove = chip.querySelector(".orbit-ui-filter-chip-remove");
-      if (remove) remove.tabIndex = -1;
-    }
-    input.placeholder = values.length ? "" : placeholder;
-  };
-  function add(text) {
-    const next = String(text ?? "").replace(/[,\uff0c]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
-    input.value = ""; list.hide(); input.setAttribute("aria-expanded", "false");
-    if (!next || values.includes(next) || values.length >= max) { suggest(); return; }
-    values.push(next); render(); commit();
-  }
-  function suggest() {
-    if (el.disabled || el.ownerDocument.activeElement !== input) { list.hide(); return; }
-    const typed = input.value.trim(), test = matcher(typed), known = [...new Set((suggestions() || []).map(String))];
-    const items = known.filter(item => !values.includes(item) && test(item)).slice(0, 8).map(item => ({ label: item, value: item, icon: "tag" }));
-    const exact = known.find(item => fold(item) === fold(typed));
-    if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create \u201c{name}\u201d", { name: typed }), value: typed, icon: "plus" });
-    else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
-    list.show(items); input.setAttribute("aria-expanded", String(list.open));
-  }
-  input.addEventListener("focus", suggest);
-  input.addEventListener("input", () => { if (/[,\uff0c]/.test(input.value)) { add(input.value); return; } suggest(); });
-  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); if (input.value.trim()) add(input.value); });
-  input.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") { if (list.move(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault(); else if (event.key === "ArrowDown") { suggest(); event.preventDefault(); } }
-    else if (event.key === "Enter") {
-      const current = list.current(), typed = input.value.trim();
-      if (current || typed) { event.preventDefault(); event.stopPropagation(); add(current ? current.value : typed); }
-    } else if (event.key === "Backspace" && !input.value && values.length) { values = values.slice(0, -1); render(); commit(); }
-    else if (event.key === "Escape" && list.open) { event.preventDefault(); event.stopPropagation(); list.hide(); }
-  });
-  el.addEventListener("click", event => { if (event.target === el || event.target === chips) input.focus(); });
-  controlProps(el, () => [...values], next => { values = [...new Set((next || []).map(String))]; render(); }, off => { input.disabled = off; render(); });
-  el.disabled = disabled;
-  el.focus = options => input.focus(options);
-  render();
-  return el;
-}
-
-function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New \u201c{name}\u201d", onChange, disabled = false, maxLength = 120, format = text => text, owner } = {}) {
-  ensureKitStyles(parent, "pickers");
-  const el = node(parent, "div", "orbit-picker-combo");
-  let current = String(value || "");
-  const input = node(el, "input", "orbit-picker-combo-input");
-  input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
-  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
-  if (label) input.setAttribute("aria-label", label);
-  const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
-  clear.classList.add("orbit-picker-combo-clear");
-  const list = new Suggestions(input, { label, owner, onPick: item => choose(item.value), onDismiss: () => { input.setAttribute("aria-expanded", "false"); show(); } });
-  input.setAttribute("aria-controls", list.id);
-  const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
-  function choose(next) {
-    next = String(next ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
-    list.hide(); input.setAttribute("aria-expanded", "false");
-    const changed = next !== current; current = next; show();
-    if (changed) { onChange?.(current); fire(el); }
-  }
-  function suggest(all = false) {
-    if (el.disabled) return;
-    const typed = all ? "" : input.value.trim(), test = matcher(typed), known = [...new Set((options() || []).map(String).filter(Boolean))];
-    const items = known.filter(item => test(item) || test(format(item))).slice(0, 12).map(item => ({ label: format(item), value: item, icon: item === current ? "check" : "folder" }));
-    const exact = known.find(item => fold(item) === fold(typed));
-    if (typed && !exact) items.unshift({ label: t(createLabel, { name: typed }), value: typed, icon: "plus" });
-    else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
-    list.show(items); input.setAttribute("aria-expanded", String(list.open));
-  }
-  input.addEventListener("focus", () => { input.select?.(); suggest(true); });
-  input.addEventListener("input", () => suggest());
-  input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
-  input.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); if (!list.move(event.key === "ArrowDown" ? 1 : -1)) suggest(true); }
-    else if (event.key === "Enter") {
-      event.preventDefault(); event.stopPropagation();
-      const item = list.current();
-      if (item) choose(item.value); else if (!input.value.trim()) choose("");
-    } else if (event.key === "Escape" && list.open) { event.preventDefault(); event.stopPropagation(); list.hide(); show(); }
-  });
-  clear.addEventListener("click", () => { choose(""); input.focus(); });
-  controlProps(el, () => current, next => { current = String(next ?? ""); show(); }, off => { input.disabled = off; show(); });
-  el.disabled = disabled;
-  el.focus = focusOptions => input.focus(focusOptions);
-  show();
-  return el;
-}
-
-const UNITS = ["days", "weeks", "months"];
-const PRESETS = [["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["biweekly", "Every two weeks"], ["monthly", "Every month"]];
-function parseFrequency(text) {
-  const value = String(text ?? "").trim().toLowerCase();
-  if (!value) return null;
-  if (PRESETS.some(([id]) => id === value)) return { kind: value };
-  const match = /^every (\d{1,3}) (day|week|month)s?$/.exec(value);
-  if (!match || Number(match[1]) < 1) return null;
-  return { kind: "every", n: Number(match[1]), unit: `${match[2]}s` };
-}
-function frequencyValue({ kind, n, unit }) {
-  if (kind !== "every") return kind || "";
-  const count = Math.max(1, Math.min(365, Math.round(Number(n) || 1))), base = UNITS.includes(unit) ? unit : "weeks";
-  return `every ${count} ${count === 1 ? base.slice(0, -1) : base}`;
-}
-function formatFrequency(text) {
-  const parsed = parseFrequency(text);
-  if (!parsed) return String(text ?? "").trim();
-  if (parsed.kind !== "every") return t(PRESETS.find(([id]) => id === parsed.kind)[1]);
-  return t({ days: "Every {count} days", weeks: "Every {count} weeks", months: "Every {count} months" }[parsed.unit], { count: parsed.n });
-}
-function frequencyField(parent, { value = "", onChange, disabled = false, label = "" } = {}) {
-  ensureKitStyles(parent, "pickers");
-  const el = node(parent, "div", "orbit-picker-frequency");
-  let current = String(value ?? "");
-  const kind = node(el, "select", "dropdown orbit-picker-frequency-kind");
-  if (label) kind.setAttribute("aria-label", label);
-  const count = node(el, "input", "orbit-picker-frequency-count");
-  count.type = "number"; count.min = "1"; count.max = "365"; count.step = "1"; count.setAttribute("aria-label", t("Interval"));
-  const unit = node(el, "select", "dropdown orbit-picker-frequency-unit");
-  unit.setAttribute("aria-label", t("Unit"));
-  for (const [id, text] of [["days", "days"], ["weeks", "weeks"], ["months", "months"]]) { const option = node(unit, "option", "", t(text)); option.value = id; }
-  const options = () => {
-    kind.replaceChildren();
-    const parsed = parseFrequency(current), legacy = current.trim() && !parsed;
-    for (const [id, text] of [["", t("Does not repeat")], ...PRESETS.map(([id, text]) => [id, t(text)]), ["every", t("Custom interval\u2026")], ...(legacy ? [["legacy", `\u201c${current.trim()}\u201d`]] : [])]) {
-      const option = node(kind, "option", "", text); option.value = id;
-    }
-    kind.value = legacy ? "legacy" : parsed?.kind || "";
-    const custom = parsed?.kind === "every";
-    count.hidden = unit.hidden = !custom;
-    if (custom) { count.value = String(parsed.n); unit.value = parsed.unit; }
-  };
-  const commit = next => { if (next === current) return; current = next; options(); onChange?.(current); fire(el); };
-  kind.addEventListener("change", event => {
-    event.stopPropagation();
-    if (kind.value === "legacy") return;
-    if (kind.value === "every") { const parsed = parseFrequency(current); commit(frequencyValue({ kind: "every", n: parsed?.kind === "every" ? parsed.n : 2, unit: parsed?.unit || "weeks" })); count.focus(); return; }
-    commit(kind.value);
-  });
-  const custom = event => { event?.stopPropagation?.(); if (kind.value === "every" && count.value) commit(frequencyValue({ kind: "every", n: count.value, unit: unit.value })); };
-  count.addEventListener("change", custom);
-  count.addEventListener("input", event => event.stopPropagation());
-  unit.addEventListener("change", custom);
-  controlProps(el, () => current, next => { current = String(next ?? ""); options(); }, off => { kind.disabled = count.disabled = unit.disabled = off; });
-  el.disabled = disabled;
-  el.focus = focusOptions => kind.focus(focusOptions);
-  options();
-  return el;
-}
-
-module.exports = {
-  openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, statusChip, plainText, conflicted,
-  chipList, tokenField, comboField, frequencyField, formatFrequency,
-  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS,
-};
-
-},
 "orbit-decisions/src/card.js": (module, exports) => {
 "use strict";
 
@@ -15369,13 +15396,14 @@ const { loadSurface } = __orbitUse("orbit-core/ui/loading.js");
 const { journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { boundDecision } = __orbitUse("orbit-core/collab/notification-links.js");
 const { HELD_VOTE_TEXT } = __orbitUse("orbit-core/collab/decisions-tally.js");
-const { voteResult, nextDeadlineDelay, linksTo } = __orbitUse("orbit-decisions/src/results.js");
-const { el, element, kitButton, setLabel, chip, uniqueId, mountDiscussion, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
-const { PRIORITY_LABELS, PRIORITY_TONES, priorityOf, hasConflicts, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, coldDecision, countsLine, plainLabel, archivedText, effective } = __orbitUse("orbit-decisions/src/vote-view.js");
+const U = __orbitUse("orbit-decisions/src/ui.js");
+const V = __orbitUse("orbit-decisions/src/vote-view.js");
 const { provider } = __orbitUse("orbit-decisions/src/providers.js");
 
+const { el, kb, chip, setChip, clearMarkdown, renderMarkdown } = U;
+
 function decisionChip(record, api) {
-  const s = record?.archived ? { label: "Archived", tone: "gray" } : stateLabel(voteState(api, record));
+  const s = record?.archived ? { label: "Archived", tone: "gray" } : V.stateLabel(V.voteState(api, record));
   return { text: t(s.label), tone: s.tone };
 }
 
@@ -15384,6 +15412,8 @@ class DecisionCardChild extends MarkdownRenderChild {
     super(containerEl);
     Object.assign(this, { plugin, id, sourcePath, discussionDrafts: new Map(), alive: false, linkedFrom: new Set(), cold: null });
   }
+
+  get app() { return this.plugin.app; }
 
   onload() {
     this.alive = true;
@@ -15409,57 +15439,66 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (typeof key !== "string") return true;
     if (key === `decision/${this.id}` || key.startsWith(`ballot/${this.id}--`)) return true;
     if (!key.startsWith("decision/")) return false;
-    const other = key.slice(9), api = provider(this.plugin.app);
+    const other = key.slice(9), api = provider(this.app);
     if (this.linkedFrom.has(other)) return true;
-    if (!api || coldDecision(api, other)) return false;
-    try { return Boolean(api.get("decision", other)?.values?.links?.some(l => l?.kind === "decision" && l.target === this.id)); } catch { return true; }
+    if (!api || V.coldDecision(api, other)) return false;
+    try { return !!api.get("decision", other)?.values?.links?.some(l => l?.kind === "decision" && l.target === this.id); }
+    catch { return true; }
   }
 
   incoming(api) {
-    const entries = linksTo(journalListing(api, "decision"), this.id);
+    const entries = V.linksTo(journalListing(api, "decision"), this.id);
     this.linkedFrom = new Set(entries.map(e => e.record.id));
     return entries;
   }
 
+  coldPhase() { return this.cold ? this.cold.state.snapshot.phase : ""; }
+
   cardKey() {
-    const app = this.plugin.app, api = provider(app);
+    const api = provider(this.app);
     if (!api) return null;
     try {
-      const raw = api.get("decision", this.id), rec = effective(app, raw) || raw, team = teamOf(api), vote = rec ? voteState(api, rec) : null;
+      const raw = api.get("decision", this.id), rec = V.effective(this.app, raw) || raw, team = V.teamOf(api), vote = rec ? V.voteState(api, rec) : null;
       const sup = this.incoming(api).filter(e => e.relation === "supersedes").map(e => [e.record.id, e.record.values?.title]);
-      const names = rec?.archived ? archivedText(api, rec.archived) : rec ? stateNote(vote, api, rec)?.text || "" : "";
-      return JSON.stringify([language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker, raw?.heads || null, rec?.archived || null, names,
-        Object.keys(rec?.conflicts || {}), rec?.tiebreak || null, raw ? boundDecision(app, raw) : null,
-        vote ? [vote.phase, Boolean(vote.counting), vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
-        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, coldDecision(api, this.id), this.coldPhase()]);
+      const names = rec?.archived ? V.archivedText(api, rec.archived) : rec ? V.stateNote(vote, api, rec)?.text || "" : "";
+      return JSON.stringify([
+        language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker,
+        raw?.heads || null, rec?.archived || null, names, Object.keys(rec?.conflicts || {}),
+        rec?.tiebreak || null, raw ? boundDecision(this.app, raw) : null,
+        vote ? [vote.phase, !!vote.counting, vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
+        decisionRecords(api, "ballot", this.id).map(b => [b.id, b.heads]), sup, V.coldDecision(api, this.id), this.coldPhase(),
+      ]);
     } catch { return null; }
   }
 
-  update() { if (this.alive) { const key = this.cardKey(); if (key === null || key !== this.cardKeyShown) this.refresh(key); } }
+  update() {
+    if (!this.alive) return;
+    const key = this.cardKey();
+    if (key === null || key !== this.cardKeyShown) this.refresh(key);
+  }
 
   buildShell() {
     this.shellLanguage = language();
-    this.titleId ||= uniqueId("orbit-decision-title");
+    this.titleId ||= U.uniqueId("orbit-decision-title");
     this.root = el(this.containerEl, "section", "orbit-ui-card orbit-decisions-card", undefined, { "aria-labelledby": this.titleId });
     const header = el(this.root, "div", "orbit-ui-card-header");
     this.statusEl = chip(header, "", "gray");
-    const heading = el(header, "div", "orbit-ui-card-heading");
-    this.titleEl = el(heading, "div", "orbit-ui-card-title od-title", t("Loading decision"), { id: this.titleId, role: "heading", "aria-level": "3" });
-    this.metaEl = el(heading, "div", "orbit-ui-meta");
+    const head = el(header, "div", "orbit-ui-card-heading");
+    this.titleEl = el(head, "div", "orbit-ui-card-title od-title", t("Loading decision"), { id: this.titleId, role: "heading", "aria-level": "3" });
+    this.metaEl = el(head, "div", "orbit-ui-meta");
     this.headerActions = el(header, "div", "orbit-ui-card-actions");
     const footer = el(this.root, "div", "orbit-decisions-card-footer od-flex");
-    this.voteButton = kitButton(footer, "Vote", () => this.open({ ballot: true }), { icon: "vote", mods: ["primary", "small"], actionName: "vote" });
-    this.detailsButton = kitButton(footer, "Open details", () => this.open(), { icon: "panel-right-open", mods: ["quiet", "small"], actionName: "details" });
+    this.voteButton = kb(footer, "Vote", () => this.open({ ballot: true }), "ps", "vote", "vote");
+    this.detailsButton = kb(footer, "Open details", () => this.open(), "qs", "panel-right-open", "details");
     this.missingEl = el(this.containerEl, "p", "orbit-decisions-missing", "", { hidden: true });
     this.coldEl = el(this.containerEl, "div", "", undefined, { hidden: true });
     this.discussionEl = el(this.containerEl, "section", "orbit-decisions-discussion");
     this.mountDiscussion(true);
   }
 
-  open(options = {}) { return this.plugin.guard(() => this.plugin.openDecision(this.id, options)); }
-  mountDiscussion(force = false) { mountDiscussion(this, { force }); }
+  open(opts = {}) { return this.plugin.guard(() => this.plugin.openDecision(this.id, opts)); }
+  mountDiscussion(force = false) { U.mountDiscussion(this, { force }); }
   closeDiscussion() { this.discussionCleanup?.(); this.discussionCleanup = null; }
-  coldPhase() { return this.cold ? this.cold.state.snapshot.phase : ""; }
 
   loadCold({ retry = false } = {}) {
     this.cold?.state.request(async () => {
@@ -15479,7 +15518,7 @@ class DecisionCardChild extends MarkdownRenderChild {
   }
 
   showMissing(api) {
-    if (api && !api.errors().length && coldDecision(api, this.id)) {
+    if (api && !api.errors().length && V.coldDecision(api, this.id)) {
       this.missingEl.hidden = true;
       this.coldEl.hidden = false;
       if (!this.cold) {
@@ -15493,9 +15532,12 @@ class DecisionCardChild extends MarkdownRenderChild {
     this.endColdLoad();
     this.missingEl.hidden = false;
     const held = api?.held?.("decision", this.id) || null;
-    this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable"
-      : held ? (held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it." : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.")
-        : "This decision was deleted.");
+    this.missingEl.textContent = t(
+      !api ? "Enable Orbit Identity to show this decision."
+        : api.errors().length ? "Decision unavailable"
+        : held ? (held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it." : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.")
+        : "This decision was deleted.",
+    );
   }
 
   refresh(key = this.cardKey()) {
@@ -15508,52 +15550,49 @@ class DecisionCardChild extends MarkdownRenderChild {
       for (const n of [this.root, this.missingEl, this.coldEl, this.discussionEl]) n.remove();
       this.buildShell();
     }
-    const app = this.plugin.app, api = provider(app);
-    let decision = null;
-    try { decision = effective(app, api?.get("decision", this.id)) || null; } catch {}
-    this.root.hidden = this.discussionEl.hidden = !decision;
-    if (!decision) { this.showMissing(api); return; }
+    const api = provider(this.app);
+    let d = null;
+    try { d = V.effective(this.app, api?.get("decision", this.id)) || null; } catch {}
+    this.root.hidden = this.discussionEl.hidden = !d;
+    if (!d) { this.showMissing(api); return; }
     this.endColdLoad();
     this.missingEl.hidden = true;
-    const values = decision.values, archived = Boolean(decision.archived), vote = voteState(api, decision);
-    const shown = shownValues(values, vote), tally = !hasConflicts(decision) ? vote?.tally || null : null;
-    const state = archived ? { state: "archived", label: "Archived", tone: "gray" } : stateLabel(vote);
-    renderMarkdown(this, this.titleEl, values.title || t("Decision"), app, this.sourcePath);
-    this.statusEl.textContent = t(state.label);
-    this.statusEl.dataset.tone = state.tone;
-    this.statusEl.dataset.state = this.root.dataset.state = state.state;
+    const v = d.values, archived = !!d.archived, vote = V.voteState(api, d);
+    const shown = V.shownValues(v, vote), tally = !V.hasConflicts(d) ? vote?.tally || null : null;
+    const st = archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
+    renderMarkdown(this, this.titleEl, v.title || t("Decision"), this.app, this.sourcePath);
+    setChip(this.statusEl, t(st.label), st.tone);
+    this.statusEl.dataset.state = this.root.dataset.state = st.state;
     this.root.dataset.archived = this.discussionEl.dataset.archived = String(archived);
     this.root.classList.toggle("is-muted", shown.status === "closed" || archived);
     this.metaEl.replaceChildren();
-    if (archived) element(this.metaEl, "span", archivedText(api, decision.archived));
-    const note = archived ? null : stateNote(vote, api, decision);
+    if (archived) el(this.metaEl, "span", "", V.archivedText(api, d.archived));
+    const note = archived ? null : V.stateNote(vote, api, d);
     if (note) chip(this.metaEl, note.text, note.tone);
     else if (vote?.deadline && ["draft", "voting", "ended"].includes(vote.phase)) {
-      element(this.metaEl, "span", t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dateLabel(vote.deadline) }));
+      el(this.metaEl, "span", "", t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: V.dateLabel(vote.deadline) }));
     }
     if (tally && shown.status !== "draft") {
-      const total = values.eligible?.length || 0;
-      element(this.metaEl, "span", total ? t("{count} of {total} voted", { count: tally.voters, total }) : t("{count} voted", { count: tally.voters }));
-      if (tally.held > 0) element(this.metaEl, "span", t(HELD_VOTE_TEXT));
+      el(this.metaEl, "span", "", V.voteCountText(v, tally));
+      if (tally.held > 0) el(this.metaEl, "span", "", t(HELD_VOTE_TEXT));
     }
-    if (shown.status === "closed" && shown.outcome) {
-      chip(this.metaEl, t("Outcome: {label}", { label: values.options?.find(o => o.id === shown.outcome)?.label || t(shown.outcome === "other" ? "Other" : "Unavailable outcome") }), "green");
-    } else if (shown.status === "closed" && values.mode === "multiple" && tally) chip(this.metaEl, t("Result: {counts}", { counts: countsLine(values, tally) }), "green");
-    else if (vote?.phase === "voting" && tally && voteResult(values, tally).tied?.length) chip(this.metaEl, t("Tied"), "orange");
+    if (shown.status === "closed" && shown.outcome) chip(this.metaEl, t("Outcome: {label}", { label: V.outcomeLabel(v, shown.outcome) }), "green");
+    else if (shown.status === "closed" && v.mode === "multiple" && tally) chip(this.metaEl, t("Result: {counts}", { counts: V.countsLine(v, tally) }), "green");
+    else if (vote?.phase === "voting" && tally && V.voteResult(v, tally).tied?.length) chip(this.metaEl, t("Tied"), "orange");
     const sup = this.incoming(api).find(e => e.relation === "supersedes");
-    if (sup) element(this.metaEl, "span", t("Superseded by {title}", { title: plainLabel(sup.record.values?.title || t("Untitled decision"), 60) }));
-    const prio = priorityOf(values);
-    if (prio !== "none" && shown.status !== "closed") chip(this.metaEl, t(PRIORITY_LABELS[prio]), PRIORITY_TONES[prio]);
-    const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null, voted = Boolean(own) && !own.values.withdrawn;
-    this.voteButton.hidden = !(!archived && tally && vote?.phase === "voting" && !vote.counting && actor && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor)));
-    const recheck = Boolean(actor && tally && ((tally.void || []).some(e => e.actor === actor) || (tally.ballots || []).some(b => b.actor === actor && b.preEdit)));
-    setLabel(this.voteButton, t(recheck ? "Check your vote" : voted ? "Change vote" : "Vote"));
+    if (sup) el(this.metaEl, "span", "", t("Superseded by {title}", { title: V.plainLabel(sup.record.values?.title || t("Untitled decision"), 60) }));
+    const prio = V.priorityOf(v);
+    if (prio !== "none" && shown.status !== "closed") chip(this.metaEl, t(V.PRIORITY_LABELS[prio]), V.PRIORITY_TONES[prio]);
+    const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null, voted = !!own && !own.values.withdrawn;
+    this.voteButton.hidden = !(!archived && tally && vote?.phase === "voting" && !vote.counting && actor && !api.errors().length && (!v.eligible?.length || v.eligible.includes(actor)));
+    const recheck = !!(actor && tally && ((tally.void || []).some(e => e.actor === actor) || (tally.ballots || []).some(b => b.actor === actor && b.preEdit)));
+    U.setLabel(this.voteButton, t(recheck ? "Check your vote" : voted ? "Change vote" : "Vote"));
     this.voteButton.classList.toggle("mod-primary", !voted || recheck);
     this.mountDiscussion();
     if (this.threadArchived !== undefined && this.threadArchived !== archived) this.discussionCleanup?.refresh?.();
     this.threadArchived = archived;
     clearTimeout(this.deadlineTimer);
-    const delay = nextDeadlineDelay(vote);
+    const delay = V.nextDeadlineDelay(vote);
     if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 }
@@ -15561,34 +15600,1566 @@ class DecisionCardChild extends MarkdownRenderChild {
 module.exports = { decisionChip, DecisionCardChild };
 
 },
+"orbit-decisions/src/dialog/shell.js": (module, exports) => {
+"use strict";
+
+const { Modal, Component, MarkdownRenderChild, Scope, TFile, Menu } = require("obsidian");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
+const { place } = __orbitUse("orbit-core/collab/store-layout.js");
+const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
+const { deleteButton } = __orbitUse("orbit-collab-core/delete-button.js");
+const {
+  openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps,
+  stateChip, roundChip, VERDICT_STEPS, journalListing, decisionRecords,
+} = __orbitUse("orbit-core/collab/trajectory.js");
+const { documentStateChip, documentStateKey, documentStates, DOCUMENT_STATE_LOOKS } = __orbitUse("orbit-core/collab/document-state.js");
+const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
+const { decisionState, HELD_VOTE_TEXT } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = __orbitUse("orbit-core/collab/pickers.js");
+const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+const U = __orbitUse("orbit-decisions/src/ui.js");
+const V = __orbitUse("orbit-decisions/src/vote-view.js");
+const P = __orbitUse("orbit-decisions/src/providers.js");
+const { decisionBlock } = __orbitUse("orbit-decisions/src/blocks.js");
+const { decisionChip } = __orbitUse("orbit-decisions/src/card.js");
+
+const { el, kb, spacer, heading, help, setLabel, chip, setChip, feedbackLine, report, memo, renderMarkdown, clearMarkdown } = U;
+const { has, hasConflicts, voteState, dateLabel, optionLabel, plainLabel, outgoingLinks } = V;
+const { queued, provider, personName, withMovedLinks } = P;
+
+const SHELL_EVENTS = [
+  "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed",
+  "orbit-reviews:changed", "orbit-identity:lifecycle", "orbit-references:changed",
+];
+const FACT_ROWS = [
+  ["owner", "Owner"], ["mode", "Voting mode"], ["eligible", "Eligible voters"], ["quorum", "Quorum"],
+  ["deadline", "Deadline"], ["priority", "Priority"], ["taskId", "Linked task"], ["permission", "Permission"],
+];
+const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
+const BALLOT_PAUSE_MS = 1500;
+const STALE_EDIT = "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.";
+const TIE_OWNER_HELP = "These options have the most votes. You break the tie: the option you choose becomes the result.";
+const BALLOT_STALE = "Your saved ballot changed during this action. Review the refreshed ballot, then save again.";
+
+class DecisionRenderChild extends MarkdownRenderChild {
+  constructor(containerEl, plugin, id, sourcePath = "", { close = null, embedded = false } = {}) {
+    super(containerEl);
+    Object.assign(this, {
+      plugin, id, sourcePath, closeDialog: close, embedded: !!embedded,
+      drafts: new Map(), discussionDrafts: new Map(), busy: false, alive: false,
+      choosing: false, editingContext: false, editing: null,
+    });
+  }
+
+  get app() { return this.plugin.app; }
+  api() { return provider(this.app); }
+  g(fn, st = this.ownerStatus) { return this.plugin.guard(fn, st); }
+  say(key, vals, st = this.ownerStatus, kind) { report(st, t(key, vals), kind); }
+
+  act(control, action, st = this.ownerStatus) {
+    return this.g(() => U.busy(control, () => this.afterWrites(action), { onSlow: () => this.say("Still saving\u2026", null, st, "info") }), st);
+  }
+
+  mutate(api, d, patch, move = true) {
+    return queued(this.plugin, () => api.mutate("decision", this.id, move ? withMovedLinks(api, d.values, patch) : patch, { expectedHeads: d.heads }));
+  }
+
+  async withBusy(fn, fin) {
+    this.busy = true;
+    this.refresh();
+    try { return await fn(); }
+    finally { this.busy = false; if (fin) fin(); else if (this.alive) this.refresh(); }
+  }
+
+  onload() {
+    this.alive = true;
+    this.plugin.renderers.add(this);
+    this.register(() => {
+      if (this.ballotTimer || this.ballotQueued) { this.closing = true; this.flushBallot(); }
+      this.alive = false;
+      this.plugin.renderers.delete(this);
+      clearTimeout(this.deadlineTimer);
+      clearTimeout(this.flashTimer);
+      U.clearReports(this.root);
+      this.endColdDeadline();
+      this.releaseKeys();
+      this.closeDiscussion();
+      clearMarkdown(this, this.root);
+      this.root?.remove();
+    });
+    this.buildShell();
+    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
+    this.register(() => soon.cancel());
+    for (const ev of SHELL_EVENTS) this.registerEvent(this.app.workspace.on(ev, soon));
+    this.registerEvent(this.app.workspace.on("orbit-workspace:changed", d => {
+      const r = d?.records;
+      if (!r || typeof r !== "object" || d.archived || d.restored || r.changed?.length || r.removed?.length || r.headsOnly?.length) soon();
+    }));
+    const cache = this.app.metadataCache;
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { if (this.review && f?.path === this.review.path) soon(); }));
+    this.refresh();
+    void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
+      this.documentPath = found || null;
+      if (this.alive && this.documentButton) this.documentButton.hidden = !found;
+    }).catch(() => {});
+  }
+
+  buildShell() {
+    this.shellLanguage = language();
+    this.titleId ||= U.uniqueId("orbit-decision-title");
+    const root = this.root = el(this.containerEl, "section", `orbit-decisions-view${this.embedded ? " is-embedded" : ""}`, undefined, { "aria-labelledby": this.titleId });
+    const hero = el(root, "header", "orbit-ui-modal-hero od-hero");
+    this.titleEl = el(hero, "div", "od-title", t("Loading decision"), { id: this.titleId, role: "heading", "aria-level": "2" });
+    this.titleInput = U.titleField(hero, { hidden: true, on: { input: () => this.renderEditEffects() } });
+    const chips = this.chipsEl = el(hero, "div", "orbit-decisions-chips od-flex");
+    this.statusEl = chip(chips, "", "gray");
+    for (const [k, label, tone, cls] of [
+      ["archivedChip", t("Archived"), "gray", ""],
+      ["reviewChip", t("Page review"), "cyan", "orbit-decisions-review-chip"],
+      ["noteChip", "", "orange", ""],
+      ["deadlineEl", "", "gray", ""],
+      ["priorityEl", "", "gray", "orbit-decisions-priority"],
+    ]) { this[k] = chip(chips, label, tone, cls); this[k].hidden = true; }
+    const line = el(hero, "div", "orbit-decisions-hero-line od-flex");
+    this.metaEl = el(line, "div", "orbit-ui-meta od-meta");
+    this.historyButton = kb(line, "Change history", () => this.g(async () => {
+      this.plugin.track?.(await openDecisionHistory(this.app, this.id, { fromDialog: true }));
+    }), "qs", "git-graph", "history", { cls: "od-edhide" });
+    const ban = (k, opts) => { const b = U.banner(root, { cls: "od-ban", ...opts }); this[`${k}El`] = b.el; return b; };
+    this.archivedBanner = ban("archived", { cls: "od-ban od-arch", hidden: true, live: true });
+    this.banner = ban("banner", { tone: "warning", live: true });
+    this.superseded = ban("superseded", { tone: "info", icon: "replace", hidden: true });
+    const layout = el(root, "div", "od-layout");
+    this.content = el(layout, "div", "od-main od-col");
+    this.sideEl = el(layout, "aside", "od-side od-box od-edhide");
+    const sec = (cls, hide = true) => el(this.content, "section", cls, undefined, { hidden: hide || undefined });
+    this.repairEl = sec("od-own od-box od-col");
+    this.reviewEl = sec("od-box od-col");
+    this.reviewBody = el(this.reviewEl, "div", "od-col");
+    this.reviewStatus = feedbackLine(this.reviewEl);
+    this.editEl = sec("od-edit od-col od-lg");
+    this.outcomeEl = el(this.content, "div", "od-out od-box");
+    this.buildContext();
+    this.ballotEl = sec("od-sep", false);
+    this.ballotEl.addEventListener("focusout", e => { if (!this.ballotEl.contains(e.relatedTarget)) this.flushBallot(); });
+    this.tallyEl = el(this.content, "div", "od-tight od-col");
+    this.votesEl = sec("od-tight");
+    this.otherResults = sec("od-col", false);
+    for (const k of ["ownerEl", "tieBreakEl", "reopenEl"]) this[k] = sec("od-own od-box od-col");
+    this.ownerStatus = feedbackLine(this.content);
+    this.adminHint = el(this.sideEl, "p", "od-sub od-faint od-mt", "", { hidden: true });
+    this.linksEl = sec("od-sep");
+    this.linksBody = el(this.linksEl, "div");
+    this.linksStatus = feedbackLine(this.linksEl);
+    const thread = sec("orbit-decisions-thread", false);
+    this.headerActions = el(U.sectionHeader(thread, "Discussion"), "div", "od-flex od-auto");
+    this.discussionEl = el(thread, "div", "orbit-decisions-discussion");
+    this.advanced = U.advancedSection(this.content);
+    const tools = el(this.advanced, "div", "od-flex");
+    this.referenceButton = kb(tools, "Copy reference", () => this.g(async () => {
+      await this.plugin.copy(decisionBlock(this.id));
+      this.say("Copied decision reference.", null, this.toolStatus);
+    }, this.toolStatus), "s", "copy", "copy-reference", { title: "Copy the Markdown decision reference" });
+    this.refreshButton = kb(tools, "Refresh", () => this.g(() => U.busy(this.refreshButton, async () => {
+      const api = this.api();
+      P.must(api, "Enable Orbit Identity with API v1, then refresh again.");
+      try { await api.refresh(); } finally { this.refresh(); }
+    }), this.toolStatus), "s", "refresh-cw", "refresh");
+    this.taskButton = kb(tools, "Open linked task", () => this.g(() => this.openTask(this.api()?.get("decision", this.id)?.values.taskId), this.toolStatus), "s", "list-checks", "open-task");
+    this.toolStatus = feedbackLine(this.advanced);
+    this.definitionConflicts = el(this.advanced, "div");
+    this.ballotDetails = el(this.advanced, "div");
+    this.factsEl = el(this.sideEl, "dl", "orbit-ui-props");
+    this.editHint = el(this.sideEl, "p", "od-sub od-mt", "", { hidden: true });
+    this.buildFooter(root);
+    this.mountDiscussion(true);
+  }
+
+  buildContext() {
+    this.contextEl = el(this.content, "section", "orbit-decisions-context");
+    this.contextButton = kb(U.sectionHeader(this.contextEl, "Context"), "Edit context", () => this.editContext(true), "qs", "pencil", "edit-context");
+    this.contextBody = el(this.contextEl, "div", "orbit-ui-markdown");
+    this.contextEditor = el(this.contextEl, "div", "od-col", undefined, { hidden: true });
+    if (this.contextOwner) this.removeChild(this.contextOwner);
+    this.contextOwner = this.addChild(new Component());
+    this.rationaleInput = U.mountMarkdownEditor(this.app, this.contextOwner, this.contextEditor, {
+      field: "context", placeholder: "Why this decision, and what each option means", minHeight: "6em", sourcePath: () => this.sourcePath,
+      onChange: text => { if (this.ownerDraft) { this.ownerDraft.rationale = text; this.ownerDraft.dirty = true; this.updateOwnerDraftLabel(); } },
+      onSubmit: () => { if (!this.contextSave.disabled) this.contextSave.click(); },
+      onEscape: () => this.editContext(false),
+    });
+    const actions = el(this.contextEditor, "div", "od-flex");
+    this.ownerDraftLabel = el(actions, "span", "od-sub", "");
+    spacer(actions);
+    kb(actions, "Cancel", () => this.editContext(false), "qs", "", "cancel-context");
+    this.contextSave = kb(actions, "Save", () => this.act(this.contextSave, () => this.saveContext(), this.contextStatus), "ps", "", "save-context");
+    this.contextStatus = feedbackLine(this.contextEl);
+  }
+
+  editContext(open) {
+    if (open && !this.canManage) return;
+    this.editingContext = open;
+    if (!open) this.ownerDraft = null;
+    if (open) this.holdKeys(); else this.releaseKeys();
+    this.refresh();
+    if (open) { this.rationaleInput.focus?.(); this.contextEl?.scrollIntoView?.({ block: "nearest" }); }
+    else this.contextButton?.focus?.();
+  }
+
+  holdKeys() {
+    if (this.keyScope || typeof Scope !== "function" || !this.app?.keymap) return;
+    this.keyScope = new Scope(this.app.scope);
+    this.keyScope.register([], "Escape", () => { if (this.editing) this.cancelEdit(); else this.editContext(false); return false; });
+    this.keyScope.register(["Mod"], "Enter", () => { (this.editing ? this.editSaveButton : this.contextSave)?.click(); return false; });
+    this.app.keymap.pushScope(this.keyScope);
+  }
+
+  releaseKeys() {
+    if (!this.keyScope) return;
+    this.app?.keymap?.popScope?.(this.keyScope);
+    this.keyScope = null;
+  }
+
+  buildFooter(root) {
+    this.footerEl = el(root, "footer", "orbit-ui-modal-footer orbit-decisions-footer");
+    const start = el(this.footerEl, "div", "od-fgrp od-flex od-edhide");
+    spacer(this.footerEl);
+    const end = el(this.footerEl, "div", "od-fgrp od-flex od-edhide");
+    this.deleteSlot = el(start, "span", "orbit-decisions-delete");
+    this.renderDeleteButton(t("Click again to delete"));
+    this.editButton = kb(start, "Edit", () => this.startEdit(), "q", "pencil", "edit", { hidden: true });
+    this.archiveButton = kb(start, "Archive", () => this.act(this.archiveButton, () => this.setArchived(!this.lastDecision?.archived)), "q", "archive", "archive", { hidden: true });
+    this.documentButton = kb(start, "Open source", () => this.g(() => U.busy(this.documentButton, async () => {
+      P.must(await this.plugin.openDocument(this.id), "This decision is not in any note yet.");
+      this.closeDialog?.();
+    })), "q", "file-text", "open-source", { hidden: !this.documentPath });
+    this.endReason = el(end, "span", "od-sub", "", { role: "status", hidden: true });
+    this.applyButton = kb(end, "Apply to task", () => new (__orbitUse("orbit-decisions/src/modals.js").ApplyOutcomeModal)(this.plugin, this.id).open(), "", "list-checks", "apply");
+    this.closeButton = kb(end, "Start voting", () => {
+      const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && !!this.vote.result?.other;
+      if (phase === "voting" || otherWaits) void this.act(this.closeButton, () => this.endVoting());
+      else if (phase === "draft") void this.act(this.closeButton, () => this.saveOwner("open"));
+      else this.startReopen();
+    }, "p", "", "owner-step");
+    this.editActions = el(this.footerEl, "div", "od-fgrp od-flex", undefined, { hidden: true });
+    kb(this.editActions, "Cancel", () => this.cancelEdit(), "q", "", "cancel-edit");
+    this.editSaveButton = kb(this.editActions, "Save changes", () => this.act(this.editSaveButton, () => this.saveEdit(), this.editing?.status || this.ownerStatus), "p", "", "save-edit");
+  }
+
+  async openTask(taskId) { await P.openLinkedTask(this.app, this.api(), taskId); this.closeDialog?.(); }
+
+  afterWrites(action) {
+    const run = (this.writes || Promise.resolve()).then(action);
+    this.writes = run.then(() => undefined, () => undefined).then(() => this.flushQueuedBallot());
+    return run;
+  }
+
+  async runMutation({
+    guard = true, allowClosing = false, checkOwner = true, checkConflicts = true, checkRevision = true,
+    checkFormat2 = false, closedError = P.CLOSED_OWNER, ownerError = P.OWNER_ONLY, onFinally = null,
+  }, fn) {
+    if (!guard || this.busy) return;
+    const actor = this.actor, expected = this.decisionRevision;
+    return this.withBusy(async () => {
+      const api = P.requireIdentity(this.app, actor);
+      P.must((this.alive || allowClosing) && this.plugin.active, closedError);
+      const d = api.get("decision", this.id);
+      P.must(!checkOwner || (d && P.manages(api, d, actor) && (!checkConflicts || !hasConflicts(d))), ownerError);
+      P.must(!checkRevision || V.revision(d) === expected, "The decision changed during this action. Review the refreshed record and try again.");
+      P.must(!checkFormat2 || V.teamOf(api).decisionFormat >= 2, V.EDITING_OFF);
+      return await fn(api, d, actor);
+    }, onFinally);
+  }
+
+  renderDeleteButton(label) {
+    if (this.deleteButton && (this.deleteLabel === label || this.deleteButton.classList.contains("is-armed"))) return;
+    this.deleteLabel = label;
+    this.deleteSlot.replaceChildren();
+    this.deleteButton = deleteButton(this.deleteSlot, label, () => this.act(this.deleteButton, () => this.deleteDecision()));
+  }
+
+  runPrimary() {
+    const active = this.root?.ownerDocument?.activeElement;
+    if (active?.closest?.(".orbit-discussion")) return;
+    const click = b => { if (!b.disabled) b.click(); };
+    if (this.editing) return click(this.editSaveButton);
+    if (this.otherInput?.contains?.(active)) return click(this.saveButton);
+    if (this.editingContext) return click(this.contextSave);
+    if (!this.choosing) [this.applyButton, this.closeButton].find(n => n && !n.hidden && !n.disabled && n.classList.contains("mod-primary"))?.click();
+  }
+
+  focusComment(commentId) {
+    const h = this.discussionCleanup;
+    if (typeof h?.focus === "function" && h.focus.length >= 1) { h.focus(commentId); return; }
+    h?.open?.({ focus: false, scroll: true });
+    const section = this.discussionEl?.parentNode;
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => {
+      this.flashTimer = null;
+      if (this.alive && section) __orbitUse("orbit-core/collab/flash.js").flashElement(section, { block: "start" });
+    }, 60);
+  }
+
+  focusBallot() {
+    [...(this.optionElements?.values() || [])].map(v => v.control).find(c => !c.disabled)?.focus?.();
+    this.ballotEl?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  mountDiscussion(force = false) {
+    U.mountDiscussion(this, { force, missingText: P.COMMENTS_MISSING, extra: { initiallyOpen: true, collapsed: true, peek: 1, foldStyle: "summary" } });
+  }
+  closeDiscussion() { this.discussionCleanup?.(); this.discussionCleanup = null; }
+
+  refresh() {
+    if (!this.alive) return;
+    try {
+      for (const c of this.lockedControls || []) c.disabled = false;
+      this.lockedControls = null;
+      if (this.shellLanguage !== language()) {
+        const advOpen = this.advanced.open;
+        this.closeDiscussion();
+        U.clearReports(this.root);
+        clearMarkdown(this, this.root);
+        this.root.remove();
+        Object.assign(this, { _m: {}, definitionKey: null, definitionConflictRevision: null, factCells: null, deleteButton: null, deleteLabel: null, editing: null });
+        this.buildShell();
+        this.advanced.open = advOpen;
+      }
+      this.refreshState();
+    } catch (error) {
+      this.canEdit = this.canVote = this.canManage = false;
+      this.banner.set({ tone: "error", text: t("Read-only: {message} Use More > Refresh after repairing the journal.", { message: P.errorMessage(error) }) });
+      this.bannerEl.hidden = false;
+      setChip(this.statusEl, t("Unavailable"), "gray");
+      this.root.dataset.state = this.statusEl.dataset.state = "unavailable";
+      const keep = [this.refreshButton, this.referenceButton, this.taskButton, this.documentButton, this.historyButton, this.discussionCleanup?.toggle];
+      for (const ed of [this.rationaleInput, this.otherInput]) if (ed) ed.disabled = true;
+      this.lockedControls = [];
+      for (const c of this.root.querySelectorAll("button, input, textarea, select")) {
+        if (!keep.includes(c) && !c.disabled && !this.discussionEl?.contains(c)) { c.disabled = true; this.lockedControls.push(c); }
+      }
+    }
+  }
+
+  coldDeadline() {
+    if (this.coldExpired) return t("Loading took too long.");
+    if (this.coldTimer) return "";
+    const win = this.coldTimerWindow = this.root?.ownerDocument?.defaultView || globalThis;
+    this.coldTimer = win.setTimeout(() => { this.coldTimer = null; this.coldExpired = true; this.refresh(); }, __orbitUse("orbit-core/ui/load-state.js").LOAD_DEADLINE_MS);
+    return "";
+  }
+
+  endColdDeadline() {
+    if (this.coldTimer) this.coldTimerWindow.clearTimeout(this.coldTimer);
+    this.coldTimer = null;
+    this.coldExpired = false;
+  }
+
+  refreshState() {
+    const api = this.api(), live = V.effective(this.app, api?.get("decision", this.id)), d = live || this.lastDecision, stale = !api || !live;
+    const diagnostics = api?.errors() || [], deleted = !!(api && !live && V.purgedDecision(this.app, this.id));
+    const cold = !!(api && !live && !deleted && V.coldDecision(api, this.id));
+    const warmErr = cold ? this.plugin.warmErrors?.get?.(this.id) || this.coldDeadline() : "";
+    if (cold) this.plugin.warmDecision?.(this.id); else this.endColdDeadline();
+    this.actor = api ? api.getActor() || null : this.actor || null;
+    Object.assign(this, { canEdit: false, canVote: false, canManage: false, manages: false, asAdmin: false });
+    const taskId = d?.values.taskId || "", canTask = P.canOpenTask(this.app, api, taskId);
+    Object.assign(this.taskButton, {
+      hidden: !taskId, disabled: !canTask,
+      title: t(P.boardProvider(this.app) ? "Open in Orbit Board" : canTask ? "Open task source note" : "Requires Orbit Board with API v1"),
+    });
+    this.content.hidden = this.sideEl.hidden = !d;
+    renderMarkdown(this, this.titleEl, d?.values.title || t(deleted ? "This decision was deleted." : cold && !warmErr ? "Loading decision" : "Decision unavailable"), this.app, this.sourcePath);
+    this.mountDiscussion();
+    const liveArchived = !!live?.archived;
+    if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
+    this.threadArchived = liveArchived;
+    const team = V.teamOf(api), vote = !stale ? this.shownVote(api, d) : null;
+    Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
+    this.setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote);
+    if (!d) {
+      this.root.dataset.priority = "none";
+      this.root.dataset.state = this.statusEl.dataset.state = "unavailable";
+      this.priorityEl.hidden = this.deadlineEl.hidden = this.noteChip.hidden = this.footerEl.hidden = true;
+      if (this.adminHint) this.adminHint.hidden = true;
+      setChip(this.statusEl, t("Unavailable"), "gray");
+      this.renderDocumentState(null);
+      return;
+    }
+    this.footerEl.hidden = false;
+    this.lastDecision = d;
+    this.decisionRevision = V.revision(d);
+    const v = d.values, conflict = hasConflicts(d), unavailable = stale || conflict;
+    const tally = !unavailable && vote?.tally ? vote.tally : { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [] };
+    const shown = V.shownValues(v, vote), st = V.stateLabel(vote, { stale });
+    setChip(this.statusEl, t(st.label), st.tone);
+    this.statusEl.dataset.state = this.root.dataset.state = st.state;
+    const note = V.stateNote(vote, api, d);
+    setChip(this.noteChip, note?.text || "", note?.tone || "orange", !note);
+    const prio = V.priorityOf(v);
+    this.root.dataset.priority = prio;
+    setChip(this.priorityEl, prio === "none" ? "" : t(V.PRIORITY_LABELS[prio]), V.PRIORITY_TONES[prio] || "gray", prio === "none" || shown.status === "closed");
+    const dl = vote?.deadline || v.closesAt || "";
+    setChip(this.deadlineEl, dl ? t(vote?.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dateLabel(dl) }) : "", "gray", !dl || conflict || vote?.phase === "closed" || (!!note && vote?.phase === "voting"));
+    const allowed = !v.eligible?.length || v.eligible.includes(this.actor), writable = !unavailable && !diagnostics.length && !!this.actor, archived = !!d.archived;
+    Object.assign(this, {
+      archived, archivedDerived: archived && d.archived?.derived === "document-deleted",
+      canVote: writable && allowed && vote?.phase === "voting" && !vote.counting && !archived,
+      manages: !!this.actor && (v.owner === this.actor || P.isAdminApi(api, this.actor)),
+    });
+    this.canEdit = this.canVote;
+    this.asAdmin = this.manages && v.owner !== this.actor;
+    this.canManage = writable && this.manages && !archived;
+    this.canArchive = writable && this.manages && typeof api?.archive === "function" && !this.archivedDerived;
+    this.root.dataset.archived = String(archived);
+    this.archivedChip.hidden = this.archivedEl.hidden = !archived;
+    if (archived) this.archivedBanner.set({ tone: "info", text: V.archivedText(api, d.archived) });
+    this.review = !stale ? reviewsByDecision(this.app).get(this.id) || null : null;
+    this.reviewWritable = writable && !archived;
+    this.historyButton.hidden = !!this.review;
+    this.renderDocumentState(d);
+    this.renderReview(this.review);
+    this.renderMeta(v, api, d);
+    this.renderFacts(v, api, unavailable, vote);
+    if (this.definitionConflictRevision !== this.decisionRevision) { V.showConflicts(this.definitionConflicts, d, api); this.definitionConflictRevision = this.decisionRevision; }
+    this.renderOutcome(shown, d, tally, unavailable, vote);
+    this.renderTally(shown, tally, unavailable, api);
+    const own = this.actor && api ? api.get("ballot", `${this.id}--${this.actor}`) : null;
+    this.ownBallot = own;
+    this.ownRevision = V.revision(own);
+    this.updateDraft(own, v, (tally.void || []).some(e => e.actor === this.actor));
+    if (Array.isArray(v.options) && v.options.length >= 2) this.ensureBallot(v);
+    if (this.ballotHeading) this.updateBallot(shown, tally, own, { stale, conflict, allowed, diagnostics });
+    this.renderOther(tally);
+    this.updateOwner(v, api, unavailable, vote);
+    this.renderVotes(shown, d, tally, api);
+    this.renderTieBreak(v, vote, api, writable);
+    this.renderRepair(d, api, !stale && !diagnostics.length && !!this.actor && !archived);
+    this.renderReopen(vote);
+    const incoming = stale ? [] : V.linksTo(journalListing(api, "decision"), this.id);
+    this.renderSuperseded(incoming);
+    this.renderLinks(v, api, incoming, writable && !conflict);
+    this.renderEditMode(unavailable);
+    this.renderAdminHint(v, api, writable);
+    clearTimeout(this.deadlineTimer);
+    const delay = V.nextDeadlineDelay(vote);
+    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
+  }
+
+  setBanner(api, live, d, diagnostics, deleted, cold, warmErr, vote) {
+    let text = "", tone = "warning";
+    if (!api) text = t("Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.");
+    else if (!live) {
+      if (cold && !warmErr) tone = "info";
+      text = deleted ? t("This decision was deleted.")
+        : warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
+        : cold ? t("Loading this decision from older history\u2026")
+        : t("Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.", {
+          path: `${place("events")}/`,
+        });
+    } else if (diagnostics.length) {
+      text = t("Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.", {
+        count: diagnostics.length,
+      });
+    } else if (hasConflicts(d) && V.repairable(d)) {
+      text = this.actor && d.values.owner === this.actor
+        ? t("Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.")
+        : t("Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.", { name: personName(api, d.values.owner) });
+    } else if (hasConflicts(d)) text = t("Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.");
+    else if (vote?.phase === "ended" && vote.waiting === "owner") {
+      tone = "info";
+      text = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, d.values.owner) })
+        : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
+        : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
+    } else if (vote?.counting) {
+      tone = "info";
+      text = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: V.localTime(new Date(Date.parse(vote.deadline) + V.GRACE_MS).toISOString()) });
+    }
+    this.bannerEl.hidden = !text;
+    if (text) this.banner.set({ tone, text });
+  }
+
+  renderDocumentState(d) {
+    const info = d ? V.decisionDocuments(this.plugin).of(d, this.review) : null, key = `${documentStateKey(info)}|${language()}`;
+    if (this.documentStateKey === key) return;
+    this.documentStateKey = key;
+    this.documentChip?.remove();
+    this.documentChip = documentStateChip(this.chipsEl, info, { size: "m" });
+    if (this.documentChip) this.chipsEl.insertBefore(this.documentChip, this.reviewChip);
+  }
+
+  renderReview(review) {
+    this.reviewChip.hidden = !review;
+    memo(this, "review", this.reviewBody, !!review, [review, this.reviewWritable], box => {
+      heading(box, "Reviewed page");
+      const row = el(box, "div", "od-flex");
+      const page = kb(row, "", () => this.g(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus), "l", "file-text");
+      setLabel(page, review.title);
+      page.title = review.path;
+      stateChip(row, review.state);
+      roundChip(row, review.round);
+      spacer(row);
+      reviewSteps(row, review, {
+        app: this.app, steps: this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [],
+        report: (text, tone) => report(this.reviewStatus, text, tone === "error" ? "error" : "success"), onDone: () => this.refresh(),
+      });
+      kb(row, "Review trajectory", () => this.g(() => openTrajectory(this.app, review.path), this.reviewStatus), "qs", "git-graph");
+    });
+    this.reviewEl.hidden = !review;
+  }
+
+  renderMeta(v, api, d) {
+    const created = d.history?.[0]?.at;
+    memo(this, "meta", this.metaEl, true, [v.owner, created], box => {
+      if (v.owner) { api?.renderPerson?.(box, v.owner); el(box, "span", "orbit-ui-meta-plain", t("Proposed by {name}", { name: personName(api, v.owner) })); }
+      if (created) el(box, "span", "", dateLabel(created, false));
+    });
+  }
+
+  renderFacts(v, api, unavailable, vote = null) {
+    if (!this.factCells) {
+      this.factCells = {};
+      for (const [k, label] of FACT_ROWS) {
+        const term = el(this.factsEl, "dt", "", t(label)), cell = el(this.factsEl, "dd");
+        this.factCells[k] = { cell, term, text: el(cell, "span", "od-fact", "") };
+      }
+      const pick = (k, label, items) => {
+        const sel = el(this.factCells[k].cell, "select", "dropdown od-psel", undefined, {
+          "aria-label": t(label), data: { field: k }, on: { change: () => { const val = sel.value; void this.act(null, () => this.saveOwnerField(k, val)); } },
+        });
+        for (const [val, text] of items) U.option(sel, val, t(text));
+        return sel;
+      };
+      this.priorityInput = pick("priority", "Priority", V.PRIORITY_ORDER.map(p => [p, V.PRIORITY_LABELS[p]]));
+      this.taskInput = el(this.factCells.taskId.cell, "div", "orbit-decisions-task-picker od-flex", undefined, { data: { field: "taskId" } });
+      this.permissionInput = pick("permission", "Permission", Object.entries(V.PERMISSION_LABELS));
+      this.peopleKey = null;
+    }
+    const cells = this.factCells, owner = !!this.manages && !this.archived;
+    const peopleKey = JSON.stringify([v.owner || "", v.eligible || [], U.membersKey(api), language()]);
+    if (this.peopleKey !== peopleKey) {
+      this.peopleKey = peopleKey;
+      cells.owner.text.replaceChildren();
+      if (v.owner) U.person(cells.owner.text, api, v.owner); else cells.owner.text.textContent = t("Unknown");
+      cells.eligible.text.replaceChildren();
+      if (v.eligible?.length) for (const l of v.eligible) api?.renderPerson?.(cells.eligible.text, l);
+      else cells.eligible.text.textContent = t("All identified members");
+    }
+    const dl = vote?.deadline || v.closesAt;
+    for (const [k, text] of [
+      ["mode", t(v.mode === "multiple" ? "Multiple choices" : "Single choice") + (v.allowOther ? t(" \u00b7 Other allowed") : "")],
+      ["quorum", v.quorum ? t("{count} voters", { count: v.quorum }) : t("No minimum")],
+      ["deadline", dl ? dateLabel(dl) : t("No deadline")],
+      ["priority", t(V.PRIORITY_LABELS[V.priorityOf(v)])],
+      ["taskId", !this.format2 && v.taskId ? (api?.get?.("task", v.taskId)?.values?.title || t("Linked task unavailable")) : t("None")],
+      ["permission", t(V.PERMISSION_LABELS[v.permission || "team"] || "Unavailable")],
+    ]) cells[k].text.textContent = text;
+    const locked = !this.canManage || unavailable;
+    for (const [k, c] of [["priority", this.priorityInput], ["taskId", this.taskInput], ["permission", this.permissionInput]]) {
+      cells[k].text.hidden = owner;
+      c.hidden = !owner;
+      c.disabled = locked;
+    }
+    cells.taskId.term.hidden = cells.taskId.cell.hidden = !!this.format2;
+    if (!owner) return;
+    const canOpen = P.canOpenTask(this.app, api, v.taskId || "");
+    const key = JSON.stringify([v.taskId || "", locked, canOpen, api?.get?.("task", v.taskId)?.heads || null, language()]);
+    if (this.taskInput.dataset.key !== key) {
+      this.taskInput.dataset.key = key;
+      U.taskChooser(this.app, this.taskInput, {
+        taskId: v.taskId || "", locked,
+        open: canOpen ? id => this.g(() => this.openTask(id)) : null,
+        choose: id => this.act(null, () => this.saveOwnerField("taskId", id)),
+      });
+    }
+    const active = this.root.ownerDocument?.activeElement;
+    if (active !== this.priorityInput) this.priorityInput.value = V.priorityOf(v);
+    if (active !== this.permissionInput) this.permissionInput.value = v.permission || "team";
+  }
+
+  renderOutcome(v, d, tally, unavailable = false, vote = null) {
+    const explained = V.outcomeRationale(d), multiple = v.status === "closed" && !v.outcome && v.mode === "multiple" && !unavailable && !!tally;
+    const counts = multiple ? V.resultCounts(v, tally).map(x => [x.label, x.count]) : [];
+    const selected = V.outcomeLabel(v, v.outcome), breaker = vote?.decidedBy === "tiebreak" ? d.tiebreak?.actor || "" : "";
+    memo(this, "outcome", this.outcomeEl, !!(selected || multiple), [selected, explained ? v.rationale : "", counts, breaker], box => {
+      U.renderOutcomeCard(this, box, d, { app: this.app, sourcePath: this.sourcePath, selected, explained, counts, breaker, api: this.api() });
+    }, true);
+    const context = explained ? "" : v.rationale || "";
+    memo(this, "context", this.contextBody, !!context, context, box => renderMarkdown(this, box, context, this.app, this.sourcePath), true);
+    const editable = this.canManage && !explained && !this.review;
+    if (this.editingContext && !editable && !this.busy) { this.editingContext = false; this.releaseKeys(); }
+    this.contextBody.hidden = !context || this.editingContext;
+    this.contextEditor.hidden = !this.editingContext;
+    if (this.editingContext) this.rationaleInput.materialize();
+    this.contextButton.hidden = !editable || this.editingContext;
+    this.contextButton.disabled = !editable;
+    setLabel(this.contextButton, t(context ? "Edit context" : "Add context"));
+    this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
+  }
+
+  shownVote(api, d) {
+    const p = this.pendingBallot;
+    if (!p || p.decisionId !== d?.id) return voteState(api, d);
+    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], { team: V.teamOf(api), now: Date.now(), heldBallots: V.heldBallotsFor(api) }); }
+    catch { return voteState(api, d); }
+  }
+
+  renderTally(v, tally, unavailable, api) {
+    const withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(b => b.values.withdrawn && !hasConflicts(b)).length;
+    const deps = unavailable ? "unavailable" : [
+      v.status, v.eligible?.length || 0, v.quorum || 0, tally.voters, tally.quorumMet, tally.excluded,
+      withdrawn, tally.void?.length || 0, v.status === "open" && !!V.voteResult(v, tally).tied?.length, tally.held || 0,
+    ];
+    memo(this, "tally", this.tallyEl, v.status !== "draft", deps, box => {
+      if (unavailable) { el(box, "span", "orbit-decisions-tally-text od-sub", t("Tally unavailable")); return; }
+      const total = v.eligible?.length || 0, line = el(box, "div", "od-flex od-sub");
+      el(line, "span", "orbit-decisions-tally-text", V.voteCountText(v, tally));
+      if (v.quorum) {
+        el(line, "span", "orbit-decisions-tally-text", t("Quorum: {count}", { count: v.quorum }));
+        chip(line, t(tally.quorumMet ? "Met" : "Not met"), tally.quorumMet ? "green" : "gray");
+      }
+      const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
+      if (excluded) el(line, "span", "orbit-decisions-tally-text is-warning", t("{count} not counted; review More", { count: excluded }));
+      if (v.status === "open" && V.voteResult(v, tally).tied?.length) chip(line, t("Tied"), "orange");
+      if (tally.held > 0) el(line, "span", "orbit-decisions-tally-text is-warning", t(HELD_VOTE_TEXT));
+      const bar = el(box, "div", "od-prog", undefined, { "aria-hidden": "true" });
+      el(bar, "span", "od-fill").style.transform = `scaleX(${Math.min(1, tally.voters / Math.max(v.quorum || 0, total, 1)).toFixed(4)})`;
+    });
+  }
+
+  updateDraft(own, v = null, isVoid = false) {
+    if (!this.actor) { this.draft = null; return; }
+    let draft = this.drafts.get(this.actor);
+    if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
+      draft = {
+        choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "",
+        dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision,
+      };
+      this.drafts.set(this.actor, draft);
+    }
+    if (draft.seenRevision !== this.ownRevision) { draft.resolve = false; draft.seenRevision = this.ownRevision; }
+    if (!draft.dirty && v) {
+      const allowed = new Set(V.optionIds(v));
+      draft.choices = new Set(isVoid || own?.values.withdrawn ? [] : (own?.values.choices || []).filter(id => allowed.has(id)));
+    }
+    this.draft = draft;
+  }
+
+  ensureBallot(v) {
+    const key = JSON.stringify([v.options, v.allowOther, v.mode, language()]);
+    if (this.definitionKey === key) return;
+    this.definitionKey = key;
+    clearMarkdown(this, this.ballotEl);
+    this.ballotEl.replaceChildren();
+    this.ballotDetails.replaceChildren();
+    const head = U.sectionHeader(this.ballotEl, "Options");
+    this.ballotHeading = head.firstChild;
+    this.ballotHeading.id = U.uniqueId("orbit-decision-ballot");
+    this.ballotHelp = el(head, "span", "od-sub od-auto", "");
+    const single = v.mode !== "multiple", grid = el(this.ballotEl, "div", "od-opts od-col", undefined, {
+      role: single ? "radiogroup" : "group", "aria-labelledby": this.ballotHeading.id,
+      on: { keydown: e => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        const list = [...this.optionElements.values()].map(x => x.control), idx = list.indexOf(e.target);
+        if (idx >= 0) { e.preventDefault(); list[(idx + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length].focus(); }
+      } },
+    });
+    this.optionElements = new Map();
+    for (const item of [...v.options, ...(v.allowOther ? [{ id: "other", label: t("Other") }] : [])]) {
+      const control = U.button(grid, "", () => this.choose(item.id, v), "orbit-decisions-option");
+      control.dataset.option = item.id;
+      control.setAttribute("role", single ? "radio" : "checkbox");
+      el(control, "span", "od-mark");
+      const label = el(control, "div", "", undefined, { id: U.uniqueId("orbit-decision-option"), inert: "" });
+      control.setAttribute("aria-labelledby", label.id);
+      renderMarkdown(this, label, item.label, this.app, this.sourcePath);
+      const stats = el(control, "span", "od-ost");
+      const voters = el(stats, "span", "od-vtr", ""), count = el(stats, "span", "od-cnt", "0"), share = el(stats, "span", "od-shr", "");
+      const fill = el(el(control, "span", "od-bar"), "span", "od-fill");
+      this.optionElements.set(item.id, { control, count, share, fill, voters, label });
+    }
+    this.otherField = el(this.ballotEl, "div", "od-col od-mt");
+    if (this.otherOwner) this.removeChild(this.otherOwner);
+    this.otherOwner = this.addChild(new Component());
+    this.otherInput = U.fieldBlock(this.otherField, "Your answer", w => U.mountMarkdownEditor(this.app, this.otherOwner, w, {
+      field: "other", placeholder: "Shared with your ballot.", minHeight: "3.5em", sourcePath: () => this.sourcePath,
+      onChange: text => { if (this.draft) { this.draft.otherText = text; this.draft.dirty = true; this.updateDirtyLabel(); } },
+      onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); },
+      onEscape: () => this.closeDialog?.(),
+    }), "Shared with your ballot.");
+    this.ballotActions = el(this.otherField, "div", "od-flex");
+    this.saveButton = kb(this.ballotActions, "Save answer", () => this.act(this.saveButton, () => this.saveBallot(false), this.ballotStatus), "ps", "", "save-answer");
+    this.dirtyLabel = el(this.ballotActions, "span", "od-sub", "", { role: "status" });
+    const yours = el(this.ballotEl, "div", "od-flex od-note od-mt");
+    this.ballotSaved = el(yours, "span", "");
+    this.confirmButton = kb(yours, "Keep my choice", () => this.act(this.confirmButton, () => this.recastBallot(), this.ballotStatus), "ps", "check", "keep-choice", { hidden: true });
+    this.withdrawButton = kb(yours, "Withdraw", () => this.act(this.withdrawButton, () => this.saveBallot(true), this.ballotStatus), "qs", "", "withdraw");
+    this.ballotStatus = feedbackLine(this.ballotEl);
+    this.ownConflictEl = el(this.ballotDetails, "div");
+    this.ownConflictRevision = undefined;
+    this.resolveField = el(this.ballotDetails, "div");
+    this.resolveCheck = U.checkbox(this.resolveField, "I reviewed the conflicts. Explicitly replace every conflicting field with this complete ballot and keep the history.", false, {
+      on: { change: () => { if (this.draft) { this.draft.resolve = this.resolveCheck.checked; this.refresh(); } } },
+    });
+  }
+
+  choose(id, v) {
+    if (this.review) return this.act(null, () => this.reviewVerdict(id), this.ballotStatus);
+    if (isReviewDecision(v)) return this.g(() => { throw new Error("Answer a review on its page: approve it or request changes."); }, this.ballotStatus);
+    if (!this.canVote || !this.draft) return;
+    const allowed = new Set(V.optionIds(v)), choices = new Set([...this.draft.choices].filter(c => allowed.has(c)));
+    if (v.mode === "single") {
+      if (choices.size === 1 && choices.has(id) && !(id === "other" && !this.draft.otherText.trim())) return;
+      choices.clear();
+      choices.add(id);
+    } else if (!choices.delete(id)) choices.add(id);
+    Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
+    if (choices.has("other") && !this.draft.otherText.trim()) { this.refresh(); this.otherInput?.focus(); return; }
+    if (v.mode === "multiple") {
+      this.refresh();
+      clearTimeout(this.ballotTimer);
+      this.ballotTimer = setTimeout(() => { this.ballotTimer = null; void this.saveDraft(); }, BALLOT_PAUSE_MS);
+      return;
+    }
+    return this.saveDraft();
+  }
+
+  saveDraft() {
+    clearTimeout(this.ballotTimer);
+    this.ballotTimer = null;
+    if (this.busy) { this.ballotQueued = true; return; }
+    const draft = this.draft, own = this.ownBallot;
+    if (!draft?.dirty || (draft.choices.has("other") && !draft.otherText.trim())) return;
+    const saved = own && !hasConflicts(own) && !own.values.withdrawn ? own.values : null, choices = [...draft.choices];
+    const same = saved
+      ? choices.length === saved.choices.length && choices.every(c => saved.choices.includes(c)) && (saved.otherText || "") === (draft.choices.has("other") ? draft.otherText : "")
+      : !choices.length && (!own || (!hasConflicts(own) && own.values.withdrawn === true));
+    if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
+    return this.act(null, () => this.saveBallot(!choices.length), this.ballotStatus);
+  }
+
+  flushQueuedBallot() { if (this.ballotQueued && !this.busy) { this.ballotQueued = false; void this.saveDraft(); } }
+  flushBallot() { if (this.ballotTimer) { clearTimeout(this.ballotTimer); this.ballotTimer = null; void this.saveDraft(); } else this.flushQueuedBallot(); }
+
+  async reviewVerdict(optionId) {
+    const review = this.review, to = VERDICT_STEPS[optionId];
+    if (!review || !to || !this.reviewWritable || !review.next.includes(to)) return;
+    const reviews = this.api()?.reviews;
+    P.must(reviews?.version === 1, "Update and enable Orbit Identity first.");
+    await this.runMutation({ checkOwner: false, checkRevision: false }, async () => {
+      await reviews.transition(review.path, to, { expected: review.state });
+      this.say("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }, this.ballotStatus);
+    });
+  }
+
+  updateDirtyLabel() {
+    if (!this.dirtyLabel) return;
+    this.dirtyLabel.textContent = this.draft?.dirty
+      ? t(this.draft.revision !== this.ownRevision ? "Unsaved answer kept. Your saved ballot changed elsewhere; review it before replacing it." : "Not saved yet") : "";
+    this.dirtyLabel.hidden = !this.draft?.dirty || !this.draft?.choices.has("other");
+  }
+
+  updateBallot(v, tally, own, st) {
+    const review = this.review, api = this.api(), members = U.membersKey(api);
+    this.ballotHelp.textContent = t(
+      st.stale ? "Provider unavailable. Any local draft is kept in this view."
+        : st.conflict || st.diagnostics.length ? "Voting is read-only until the journal is repaired."
+        : this.archived ? "This decision is archived. Unarchive it to vote again."
+        : review ? (review.state === "approved" ? "The page passed review. Reopen the review to change it."
+          : !review.canReview ? "Only the page's reviewers give a verdict here."
+          : "Choose Approve or Request changes; the page's review state and banner update too.")
+        : v.status === "draft" ? (v.owner === this.actor ? "Voting has not started. Start it when the options are ready." : "Voting has not started yet.")
+        : v.status === "closed" ? "Voting has ended."
+        : !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot."
+        : !st.allowed ? "You are not in this decision's eligible logins. Results remain visible."
+        : hasConflicts(own) ? "Your ballot has conflicts. Review More before saving."
+        : v.mode === "multiple" ? "Multiple choice \u00b7 saves a moment after your last click" : "Single choice \u00b7 a click saves your vote",
+    );
+    const leading = Math.max(0, ...Object.values(tally.counts || {}));
+    for (const [id, view] of this.optionElements) {
+      const { control, count, share, fill, voters: vBox } = view;
+      const selected = !!this.draft?.choices.has(id), n = tally.counts[id] || 0, pct = tally.voters ? Math.round(n / tally.voters * 100) : 0;
+      control.disabled = review ? !this.reviewWritable || !review.next.includes(VERDICT_STEPS[id]) : !this.canVote;
+      control.setAttribute("aria-checked", String(selected));
+      for (const [cls, on] of [["is-selected", selected], ["is-leading", n > 0 && n === leading], ["is-outcome", v.status === "closed" && v.outcome === id]]) {
+        control.classList.toggle(cls, on);
+      }
+      count.textContent = st.stale || st.conflict ? "\u2014" : String(n);
+      share.textContent = st.stale || st.conflict || !tally.voters ? "" : `${pct}%`;
+      fill.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+      const voters = tally.ballots.filter(b => b.choices.includes(id));
+      vBox.hidden = !voters.length;
+      const vKey = JSON.stringify([voters.map(b => [b.actor, b.preEdit]), members, language()]);
+      if (view.votersKey === vKey) continue;
+      view.votersKey = vKey;
+      vBox.replaceChildren();
+      for (const b of voters) {
+        const av = api?.renderPerson?.(vBox, b.actor);
+        if (b.preEdit && av?.classList) {
+          av.classList.add("is-pre-edit");
+          av.title = t("{name} \u00b7 cast before the edit", { name: personName(api, b.actor) });
+          av.setAttribute?.("aria-label", av.title);
+        }
+      }
+    }
+    this.otherField.hidden = !v.allowOther || !this.draft?.choices.has("other") || !this.canVote;
+    if (!this.otherField.hidden) this.otherInput.materialize();
+    if (this.otherInput.value !== (this.draft?.otherText || "")) this.otherInput.value = this.draft?.otherText || "";
+    this.otherInput.disabled = !this.canEdit || this.busy;
+    if (this.ownConflictRevision !== `${this.actor}:${this.ownRevision}`) {
+      V.showConflicts(this.ownConflictEl, own, api);
+      this.ownConflictRevision = `${this.actor}:${this.ownRevision}`;
+    }
+    const conflict = hasConflicts(own), resolvable = Object.keys(own?.conflicts || {}).every(k => BALLOT_FIELDS.has(k));
+    const ready = !conflict || (resolvable && this.draft?.resolve);
+    this.resolveField.hidden = !conflict;
+    this.resolveCheck.checked = !!this.draft?.resolve;
+    this.resolveCheck.disabled = !this.canEdit || this.busy || !resolvable;
+    setLabel(this.saveButton, t(conflict ? "Resolve & save ballot" : "Save answer"));
+    setLabel(this.withdrawButton, t(conflict ? "Resolve & withdraw" : "Withdraw"));
+    this.saveButton.disabled = !this.canEdit || !ready;
+    this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !ready;
+    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || v.status === "closed" || !!review || this.archived;
+    const label = id => (id === "other" ? t("Other") : v.options?.find(o => o.id === id)?.label || V.historicLabel(this.lastDecision, id) || t("Unavailable option"));
+    const mine = !conflict && this.actor ? (tally.ballots || []).find(b => b.actor === this.actor) : null;
+    const myVoid = !conflict && this.actor ? (tally.void || []).find(e => e.actor === this.actor) : null;
+    const chosen = own ? (own.values.choices || []).map(label).join(t(", ")) || t("None") : "";
+    this.ballotSaved.textContent = conflict
+      ? t(resolvable ? "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More."
+        : "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.")
+      : own?.values.withdrawn ? t("Your ballot was withdrawn. History is preserved.")
+      : myVoid ? t(this.canEdit ? "Your vote is void: {reason}. Please vote again." : "Your vote is void: {reason}.", { reason: t(V.VOID_REASONS[myVoid.reason] || "it no longer fits the vote") })
+      : mine?.preEdit ? t("You voted before the edit: {choices}", { choices: chosen })
+      : own ? t("You voted: {choices}", { choices: chosen }) : this.canEdit ? t("You have not voted yet.") : "";
+    this.ballotSaved.classList.toggle("is-warning", !!myVoid);
+    this.confirmButton.hidden = !mine?.preEdit || !this.canEdit || !!review;
+    this.confirmButton.disabled = !this.canEdit;
+    this.ballotSaved.parentNode.hidden = !this.ballotSaved.textContent;
+    this.updateDirtyLabel();
+  }
+
+  renderOther(tally) {
+    const responses = tally.ballots.filter(b => b.choices.includes("other")), api = this.api();
+    memo(this, "other", this.otherResults, responses.length > 0, [responses.map(r => [r.actor, r.otherText]), U.membersKey(api)], box => {
+      heading(box, "Other answers");
+      for (const r of responses) { const card = el(box, "article", "od-box od-col"); U.person(card, api, r.actor); el(card, "p", "od-prose", r.otherText); }
+    });
+  }
+
+  async saveBallot(withdrawn, recast = false) {
+    if (!(this.canEdit || this.canVote) || !this.actor || (!recast && !this.draft) || this.busy) return;
+    clearTimeout(this.ballotTimer);
+    this.ballotTimer = null;
+    const draft = this.draft, version = draft?.version || 0, expected = this.ownRevision, resolve = !recast && draft.resolve;
+    const choices = recast || withdrawn ? [] : [...draft.choices];
+    const patch = recast ? null : { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
+    if (!recast) {
+      P.must(withdrawn || choices.length, "Choose at least one option before saving your ballot.");
+      P.must(withdrawn || !choices.includes("other") || patch.otherText.trim(), "Type your Other response before saving.");
+    }
+    let saved = false;
+    await this.runMutation({
+      allowClosing: !recast && !!this.closing, checkOwner: false, checkRevision: false, closedError: P.CLOSED_BALLOT,
+      onFinally: recast ? null : () => {
+        this.pendingBallot = null;
+        this.refresh();
+        const q = this.ballotQueued;
+        this.ballotQueued = false;
+        if (saved && q) void this.saveDraft();
+      },
+    }, async (api, d, actor) => {
+      P.must(d && !hasConflicts(d), P.MISSING_CONFLICT);
+      const key = `${this.id}--${actor}`, own = api.get("ballot", key), conflicted = hasConflicts(own);
+      P.must(V.revision(own) === expected && (!recast || (own && !conflicted && !own.values.withdrawn)), BALLOT_STALE);
+      P.must(
+        !conflicted || (resolve && !Object.keys(own.conflicts).some(k => !BALLOT_FIELDS.has(k))),
+        "Review and explicitly confirm resolution of every conflicting ballot field first.",
+      );
+      const body = recast ? { decisionId: this.id, choices: [...own.values.choices], otherText: own.values.otherText, withdrawn: false } : patch;
+      if (!recast) {
+        this.pendingBallot = {
+          decisionId: this.id,
+          record: {
+            kind: "ballot", id: key, heads: [], conflicts: {},
+            history: [...(own?.history || []), { at: new Date().toISOString(), actor }],
+            values: { ...own?.values, ...body, owner: actor },
+          },
+        };
+        this.refresh();
+      }
+      await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [] }));
+      if (!recast) {
+        const latest = api.get("ballot", key), rev = V.revision(latest);
+        this.ownBallot = latest;
+        this.ownRevision = rev;
+      }
+      if (recast || (draft.version || 0) === version) this.drafts.delete(actor);
+      else Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
+      saved = true;
+      this.say(!recast && withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved.", null, this.ballotStatus);
+    });
+  }
+
+  recastBallot() { return this.saveBallot(false, true); }
+
+  renderVotes(v, d, tally, api) {
+    const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [];
+    const show = v.status === "open" && !this.review && (pre.length > 0 || voided.length > 0);
+    memo(this, "votes", this.votesEl, show, [pre.map(b => [b.actor, b.choices]), voided.map(e => [e.actor, e.choices, e.reason]), v.options], box => {
+      el(U.sectionHeader(box, "Votes to check"), "span", "od-sub od-auto", t("The vote changed after these were cast."));
+      const list = el(box, "div", "od-col"), label = id => (id === "other" ? t("Other") : plainLabel(V.historicLabel(d, id) || t("Unavailable option"), 48));
+      const addRow = (entry, mark, tone, note = "") => {
+        const line = el(list, "div", "orbit-decisions-vote-row", undefined, { data: { state: tone === "red" ? "void" : "pre-edit" } });
+        U.person(line, api, entry.actor);
+        el(line, "span", "od-vch", entry.choices.map(label).join(t(", ")));
+        chip(line, t(mark), tone);
+        if (note) el(line, "span", "od-sub", note);
+      };
+      for (const e of pre) addRow(e, "Cast before the edit", "yellow");
+      for (const e of voided) addRow(e, "Void", "red", t(V.VOID_REASONS[e.reason] || "it no longer fits the vote"));
+    });
+  }
+
+  startEdit() {
+    if (!this.canEditDefinition || this.busy || this.editing || !this.lastDecision) return;
+    if (this.editingContext) this.editContext(false);
+    this.choosing = false;
+    const d = this.lastDecision, v = d.values, form = this.editEl;
+    this.editing = { heads: [...d.heads], revision: this.decisionRevision };
+    this.titleInput.value = v.title || "";
+    form.replaceChildren();
+    const onEff = () => this.renderEditEffects();
+    const editor = U.buildOptionEditor(form, { sortable: true, onInput: onEff, onSync: onEff });
+    const rules = U.buildRuleFields(el(form, "div", "orbit-ui-form-grid"), {
+      app: this.app, mode: v.mode, closesAt: v.closesAt, quorum: v.quorum ?? 1, eligible: v.eligible || [],
+      onChange: onEff, onMode: () => editor.sync(rules.modeInput.value === "multiple"),
+    });
+    const other = U.otherCheckbox(form, v.allowOther !== false, onEff);
+    const effects = el(form, "div", "od-box od-col", undefined, { role: "status" });
+    Object.assign(this.editing, {
+      editor, rows: editor.rows, mode: rules.modeInput, deadline: rules.deadlineInput, time: rules.timeInput,
+      quorum: rules.quorumInput, voterState: rules.state, other, effects, status: feedbackLine(form),
+    });
+    editor.setRows(v.options || []);
+    editor.sync(rules.modeInput.value === "multiple");
+    this.holdKeys();
+    this.refresh();
+    this.titleInput.focus?.();
+  }
+
+  editValues(d = this.lastDecision) {
+    const ed = this.editing, orig = d.values.closesAt || "";
+    const rows = ed.rows.map(e => ({ id: e.id || undefined, label: e.input.value.replace(/\s+/g, " ").trim() })).filter(r => r.label);
+    let closesAt = V.deadlineIso(ed.deadline.value, ed.time.value);
+    if (orig && closesAt && Math.floor(Date.parse(orig) / 60000) === Math.floor(Date.parse(closesAt) / 60000)) closesAt = orig;
+    const valid = V.validateDecisionInput({
+      title: this.titleInput.value, labels: rows.map(r => r.label), mode: ed.mode.value === "multiple" ? "multiple" : "single",
+      allowOther: ed.other.checked, eligible: ed.voterState.eligible, quorum: ed.quorum.value, closesAt,
+      api: this.api(), now: closesAt && closesAt !== orig ? Date.now() : null,
+    });
+    return { ...valid, options: V.assignOptionIds(d, rows) };
+  }
+
+  renderEditEffects() {
+    const ed = this.editing, d = this.lastDecision;
+    if (!ed?.effects || !d) return;
+    const api = this.api(), box = ed.effects;
+    let patch = null;
+    try { patch = V.definitionChanges(d.values, this.editValues(d)); } catch {}
+    const changed = !!patch && Object.keys(patch).length > 0, lines = [];
+    this.editSaveButton.disabled = !!patch && !changed;
+    if (changed) {
+      const eff = V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: V.teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) });
+      for (const reason of Object.keys(V.VOID_EFFECTS)) {
+        const actors = eff.voided.filter(e => e.reason === reason).map(e => e.actor);
+        if (actors.length) lines.push([t(V.VOID_EFFECTS[reason], { names: U.namesOf(api, actors) }), "warning"]);
+      }
+      if (eff.recheck && eff.counted.length) lines.push([t("The question, options, voting mode or Other change: everyone who voted ({count}) is asked to check their vote again.", { count: eff.counted.length }), ""]);
+      if (eff.restored.length) lines.push([t("{names}: their votes count again.", { names: U.namesOf(api, eff.restored.map(e => e.actor)) }), ""]);
+      if (!lines.length) lines.push([t("Votes already cast stay as they are."), ""]);
+    } else if (patch) lines.push([t("Nothing has changed yet."), "muted"]);
+    box.replaceChildren();
+    const stale = ed.revision !== this.decisionRevision;
+    box.hidden = !lines.length && !stale;
+    if (lines.length) {
+      el(box, "div", "orbit-ui-modal-section-title", t("When you save"));
+      const list = el(box, "ul", "od-efl");
+      for (const [text, tone] of lines) el(list, "li", undefined, text, tone ? { data: { tone } } : undefined);
+    }
+    if (stale) el(box, "p", "od-sub is-warning", t(STALE_EDIT));
+  }
+
+  renderEditMode(unavailable) {
+    if (this.editing && !this.busy && (!this.canEditDefinition || unavailable)) {
+      this.editing = null;
+      if (!this.editingContext) this.releaseKeys();
+      this.say("Editing stopped: this vote can no longer be edited.", null, this.ownerStatus, "error");
+    }
+    const editing = !!this.editing;
+    this.root.classList.toggle("is-editing", editing);
+    this.editEl.hidden = this.titleInput.hidden = this.editActions.hidden = !editing;
+    this.titleEl.hidden = editing;
+    if (!editing) { if (this.editEl.children.length) this.editEl.replaceChildren(); return; }
+    this.renderEditEffects();
+  }
+
+  cancelEdit() { if (this.editing && !this.busy) { this.endEdit(); this.editButton?.focus?.(); } }
+  endEdit() { this.editing = null; if (!this.editingContext) this.releaseKeys(); this.refresh(); }
+
+  async saveEdit() {
+    const ed = this.editing;
+    if (!ed || this.busy) return;
+    P.must(this.canManage, P.OWNER_ONLY);
+    this.editValues();
+    let saved = null;
+    await this.runMutation({ checkRevision: false, checkFormat2: true, onFinally: () => { if (saved && this.editing === ed) this.endEdit(); else this.refresh(); } }, async (api, d) => {
+      P.must(!d.archived && !V.pageDeleted(this.app, d), "This decision is archived. Restore it before changing it, voting or commenting.");
+      P.must(d.values.status === "draft" || d.values.status === "open", "Only a draft or an open vote can change. Reopen voting first.");
+      P.must(V.sameHeads(d.heads, ed.heads), STALE_EDIT);
+      const patch = V.definitionChanges(d.values, this.editValues(d));
+      if (Object.keys(patch).length) await this.mutate(api, d, patch);
+      saved = patch;
+    });
+    this.say(!Object.keys(saved).length ? "Nothing changed." : V.RECHECK.some(k => has(saved, k)) ? "Saved. Everyone who voted is asked to check their vote again." : "Saved.");
+    this.editButton?.focus?.();
+  }
+
+  renderSuperseded(incoming) {
+    const by = incoming.filter(e => e.relation === "supersedes"), first = by[0]?.record || null;
+    memo(this, "sup", this.superseded.body, !!first, first && [first.id, first.values?.title, by.length], box => {
+      const text = el(box, "div");
+      const link = kit.inlineLink(text, { label: plainLabel(first.values?.title || t("Untitled decision"), 80), onClick: () => this.g(() => this.openOtherDecision(first.id)) });
+      link.classList.add("orbit-decisions-inline-link");
+      U.sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
+    });
+    this.supersededEl.hidden = !first;
+  }
+
+  openOtherDecision(id) { this.closeDialog?.(); return this.plugin.openDecision(id); }
+
+  linkRow(link, api, incoming = false, record = null, states = null) {
+    const row = { kind: link.kind, target: link.target, relation: link.relation, incoming };
+    const meta = V.LINK_META[link.kind === "decision" ? link.relation : link.kind] || V.LINK_META.related;
+    row.label = incoming ? meta[1] : meta[0];
+    row.tone = meta[2];
+    if (link.kind === "task") {
+      const task = api?.get?.("task", link.target);
+      Object.assign(row, { title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
+      if (task && P.canOpenTask(this.app, api, link.target)) row.open = () => this.openTask(link.target);
+    } else if (link.kind === "page") {
+      const target = row.target = P.followPage(api, link.target), file = this.app.vault?.getAbstractFileByPath?.(target);
+      const slash = target.lastIndexOf("/"), known = states?.stateOf(target);
+      Object.assign(row, {
+        title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
+        missing: !(file instanceof TFile), document: DOCUMENT_STATE_LOOKS[known?.state] ? { state: known.state, path: known.path } : null,
+      });
+      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(target); this.closeDialog?.(); };
+    } else {
+      const other = record || api?.get?.("decision", link.target);
+      Object.assign(row, {
+        title: other ? plainLabel(other.values?.title || t("Untitled decision"), 120) : t("Unavailable decision"),
+        missing: !other, status: other ? decisionChip(other, api) : null,
+      });
+      if (other) row.open = () => this.openOtherDecision(link.target);
+    }
+    return row;
+  }
+
+  renderLinks(v, api, incoming, writable) {
+    const editable = writable && !!this.format2 && !!this.manages && !this.archived && !this.review, states = documentStates(this.app);
+    const rows = [...outgoingLinks(v).map(l => this.linkRow(l, api, false, null, states)), ...incoming.map(e => this.linkRow({ kind: "decision", target: e.record.id, relation: e.relation }, api, true, e.record))];
+    const show = rows.length > 0 || editable;
+    memo(this, "links", this.linksBody, show, [rows, editable], box => {
+      const head = U.sectionHeader(box, "Links");
+      if (rows.length) el(head, "span", "orbit-ui-count", String(rows.length));
+      if (editable) {
+        const add = kb(head, "Add link", e => this.openLinkMenu(e, add), "qs", "plus", "add-link", { cls: "od-auto" });
+        add.setAttribute("aria-haspopup", "menu");
+      }
+      const list = el(box, "div", "od-col");
+      if (!rows.length) el(list, "p", "od-note", t("No links yet. Link the tasks, pages and decisions this vote belongs with."));
+      for (const row of rows) {
+        const line = el(list, "div", "orbit-decisions-link-row", undefined, { data: { kind: row.kind } });
+        chip(line, t(row.label), row.tone);
+        const title = el(line, "span", `orbit-decisions-link-title od-trim${row.missing ? " is-missing" : ""}`, row.open ? undefined : row.title);
+        if (row.open) setLabel(kb(title, "", () => this.g(row.open, this.linksStatus), "l"), row.title);
+        if (row.meta) el(line, "span", "od-lmeta od-sub od-trim", row.meta);
+        if (row.document) documentStateChip(line, row.document, { size: "m" });
+        if (row.status) chip(line, row.status.text, row.status.tone);
+        if (editable && !row.incoming) {
+          const rm = U.iconButton(line, "x", t("Remove {name}", { name: row.title }),
+            () => this.act(rm, () => this.changeLinks({ remove: [{ kind: row.kind, target: row.target }] }), this.linksStatus)
+              .then(res => { if (res !== false && !rm.isConnected) this.linksBody.querySelector("[data-action=\"add-link\"]")?.focus?.(); }), "od-lrm");
+          rm.dataset.action = "remove-link";
+        }
+      }
+    });
+    this.linksEl.hidden = !show;
+  }
+
+  openLinkMenu(event, anchor) {
+    if (typeof Menu !== "function") return;
+    const menu = new Menu(), api = this.api(), vals = this.lastDecision?.values;
+    const add = (title, icon, fn) => menu.addItem(i => { i.setTitle(t(title)); i.setIcon?.(icon); i.onClick(() => { void this.g(fn, this.linksStatus); }); });
+    const apply = list => this.afterWrites(() => this.changeLinks({ add: list }));
+    add("Task\u2026", "list-checks", () => pickTasks(this.app, {
+      tasks: V.safeList(api, "task").filter(x => !hasConflicts(x)),
+      exclude: outgoingLinks(vals).filter(l => l.kind === "task").map(l => l.target),
+      multiple: true, title: t("Link tasks"), applyLabel: t("Link"),
+      onApply: ids => apply(ids.map(target => ({ kind: "task", target, relation: "link" }))),
+    }));
+    add("Page\u2026", "file-text", () => pickNotes(this.app, {
+      exclude: outgoingLinks(P.followedLinks(api, vals)).filter(l => l.kind === "page").map(l => l.target),
+      title: t("Link pages"), onApply: paths => apply(paths.map(target => ({ kind: "page", target, relation: "link" }))),
+    }));
+    menu.addSeparator();
+    for (const [title, icon, rel] of [["Supersedes a decision\u2026", "replace", "supersedes"], ["Follows a decision\u2026", "corner-down-right", "follows"], ["Related decision\u2026", "link-2", "related"]]) {
+      add(title, icon, () => {
+        const same = new Set(outgoingLinks(vals).filter(l => l.kind === "decision" && l.relation === rel).map(l => l.target));
+        pickDecision(this.app, {
+          title: t(V.LINK_META[rel][3]),
+          decisions: V.safeList(api, "decision").filter(r => r.id !== this.id && !same.has(r.id)),
+          onApply: id => apply([{ kind: "decision", target: id, relation: rel }]),
+        });
+      });
+    }
+    const box = anchor?.getBoundingClientRect?.();
+    if (event && event.detail !== 0 && (event.clientX || event.clientY)) menu.showAtMouseEvent(event);
+    else if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, anchor.ownerDocument);
+  }
+
+  async changeLinks(change) {
+    P.must(this.canManage && !this.busy, P.OWNER_ONLY);
+    await this.runMutation({ checkFormat2: true }, async (api, d) => {
+      const patch = V.linkPatch(d.values, V.computeLinks(api, P.followedLinks(api, d.values), change));
+      if (patch.taskId) V.checkTask(api, patch.taskId);
+      if (Object.keys(patch).length) await this.mutate(api, d, patch, false);
+      this.say(change.remove?.length ? "Link removed." : "Linked.", null, this.linksStatus);
+    });
+  }
+
+  async setArchived(archive) {
+    await this.runMutation({ guard: this.canArchive, checkConflicts: false }, async (api, d) => {
+      if (archive) await api.archive("decision", this.id, { expectedHeads: d.heads }); else await api.unarchive("decision", this.id);
+      this.say(archive ? "Archived. Votes, results and the discussion stay readable." : "Unarchived. Voting and comments are available again.");
+    });
+  }
+
+  updateOwner(v, api, unavailable, vote) {
+    const owner = !!this.manages;
+    if (!this.ownerDraft || (!this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision)) {
+      this.ownerDraft = { rationale: v.rationale || "", dirty: false, revision: this.decisionRevision };
+    }
+    if (!this.ownerDraft.dirty) this.ownerDraft.rationale = v.rationale || "";
+    if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
+    this.contextSave.disabled = !this.canManage || unavailable;
+    this.rationaleInput.disabled = this.contextSave.disabled || this.busy;
+    const status = v.status, phase = vote?.phase || "", frozen = this.archived || !!this.review;
+    const otherWaits = phase === "ended" && vote?.waiting === "owner" && !!vote.result?.other;
+    const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
+      ? V.endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: V.tieBreakerOf(api), review: !!this.review, stopTie: !!this.format2, admin: !!this.asAdmin }) : null;
+    if (this.choosing && plan?.code !== "choose") this.choosing = false;
+    if (this.reopening && phase !== "ended" && phase !== "closed") this.reopening = false;
+    const definable = owner && !!this.format2 && (status === "draft" || status === "open") && !frozen && !unavailable;
+    this.canEditDefinition = definable && this.canManage;
+    this.editButton.hidden = !definable || this.choosing || !!this.editing;
+    this.editButton.disabled = !this.canManage;
+    this.editHint.hidden = !(owner && !this.format2 && this.teamKnown && (status === "draft" || status === "open") && !frozen && !unavailable);
+    this.editHint.textContent = this.editHint.hidden ? "" : t("Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings \u2192 Team decisions).");
+    this.renderTieChoice(v, plan);
+    if (owner && api && !this.archived) {
+      const cKey = typeof api.journalRevision === "function" ? `${api.journalRevision()}:${language()}` : null;
+      if ((cKey === null || cKey !== this.cascadeKey) && !this.deleteButton?.classList.contains("is-armed")) {
+        this.cascadeKey = cKey;
+        this.renderDeleteButton(V.armedText(V.cascadeCounts(api, this.id)));
+      }
+    }
+    this.deleteButton.hidden = !owner || this.archived;
+    this.deleteButton.disabled = !this.canManage;
+    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || !!this.archivedDerived;
+    setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
+    U.setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
+    this.archiveButton.disabled = !this.canArchive || unavailable;
+    const reopenable = phase === "closed" || (phase === "ended" && !!this.format2), activePhase = phase === "draft" || phase === "voting";
+    this.closeButton.hidden = !owner || frozen || this.choosing || this.reopening || (!activePhase && !otherWaits && !reopenable);
+    setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
+    this.closeButton.classList.toggle("mod-primary", activePhase || otherWaits);
+    this.closeButton.classList.toggle("mod-quiet", !activePhase && !otherWaits);
+    const refused = !!plan && !plan.ok && plan.code !== "choose";
+    this.closeButton.disabled = !this.canManage || unavailable || refused;
+    const reason = refused ? P.END_REASONS[plan.code] || "" : plan?.stop ? P.END_REASONS.tie : "";
+    this.endReason.textContent = reason ? t(reason, { name: personName(api, plan?.decider) }) : "";
+    this.endReason.hidden = !reason || this.closeButton.hidden;
+    this.applyButton.hidden = !owner || (phase !== "ended" && phase !== "closed") || !vote?.outcome || !v.taskId || frozen;
+    this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
+    this.applyButton.disabled = !this.canManage || unavailable;
+    this.updateOwnerDraftLabel();
+  }
+
+  renderChoiceSection(box, { title, helpText, otherAnswers = [], ids, values, onPick, disabled = false, onCancel = null }) {
+    heading(box, title);
+    help(box, helpText);
+    if (otherAnswers.length >= 2) {
+      const list = el(box, "ul", "od-efl");
+      for (const ans of otherAnswers) el(list, "li", "", ans);
+    }
+    const row = el(box, "div", "orbit-decisions-tie-options od-flex");
+    const buttons = ids.map(id => {
+      const ctrl = kb(row, "", () => this.act(ctrl, () => onPick(id)), "s");
+      ctrl.dataset.option = id;
+      ctrl.labelEl.setAttribute("inert", "");
+      renderMarkdown(this, ctrl.labelEl, optionLabel(values, id), this.app, this.sourcePath);
+      ctrl.disabled = disabled;
+      return ctrl;
+    });
+    if (onCancel) { spacer(row); kb(row, "Cancel", onCancel, "qs"); }
+    return buttons;
+  }
+
+  renderTieChoice(v, plan) {
+    const show = this.choosing && plan?.code === "choose";
+    const otherAnswers = show ? (plan.otherAnswers || V.distinctOtherAnswers(this.vote?.tally)) : [];
+    memo(this, "tie", this.ownerEl, show, show && [plan.tied, !!plan.other, !!plan.otherConflict, otherAnswers, v.options, this.canManage], box => {
+      this.tieButtons = this.renderChoiceSection(box, {
+        title: plan.other ? "Other leads: choose the result" : "Tied: choose the result",
+        helpText: plan.other || plan.otherConflict ? "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result." : TIE_OWNER_HELP,
+        otherAnswers: plan.other || plan.otherConflict ? otherAnswers : [], ids: plan.tied, values: v, disabled: !this.canManage,
+        onPick: id => this.endVoting(id), onCancel: () => { this.choosing = false; this.refresh(); this.closeButton?.focus?.(); },
+      });
+    }, true);
+  }
+
+  updateOwnerDraftLabel() {
+    if (!this.ownerDraftLabel) return;
+    this.ownerDraftLabel.textContent = this.ownerDraft?.dirty && this.ownerDraft.revision !== this.decisionRevision
+      ? t("Unsaved changes kept. The decision changed elsewhere; review it before saving.") : "";
+    this.ownerDraftLabel.hidden = !this.ownerDraftLabel.textContent;
+  }
+
+  async saveOwner(mode) {
+    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+      const saved = await this.mutate(api, d, { status: "open", ...(mode === "reopen" && d.values.outcome ? { outcome: "" } : {}) });
+      const dl = voteState(api, saved || d)?.deadline || d.values.closesAt, past = !!dl && Date.parse(dl) <= Date.now();
+      this.say(mode !== "reopen" ? "Voting started."
+        : past ? "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result."
+        : "Voting reopened. The original deadline still applies.");
+    });
+  }
+
+  startReopen() {
+    const vote = this.vote, past = !!vote?.deadline && Date.parse(vote.deadline) <= Date.now();
+    if (past && this.format2) { this.reopening = true; this.refresh(); this.reopenDate?.focus?.(); this.reopenEl?.scrollIntoView?.({ block: "nearest" }); }
+    else if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"));
+  }
+
+  renderReopen(vote) {
+    const show = !!this.reopening && !!this.format2 && (vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
+    if (!show) this.reopenDate = null;
+    memo(this, "reopen", this.reopenEl, show, show && [vote.phase, vote.deadline], box => {
+      heading(box, "Reopen voting");
+      help(box, "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.");
+      const row = el(box, "div", "od-flex");
+      this.reopenDate = dateField(row, { value: V.localDate(new Date(Date.now() + 3 * 86400000).toISOString()), label: t("Deadline") });
+      this.reopenTime = el(row, "input", "", undefined, { type: "time", value: "23:59", "aria-label": t("Time") });
+      const actions = el(box, "div", "od-flex");
+      spacer(actions);
+      kb(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.closeButton?.focus?.(); }, "qs");
+      const btn = kb(actions, "Reopen voting", () => this.act(btn, () => this.saveReopen()), "ps", "", "reopen");
+    });
+  }
+
+  async saveReopen() {
+    if (!this.canManage || this.busy || !this.reopenDate) return;
+    const closesAt = V.deadlineIso(this.reopenDate.value, this.reopenTime?.value || "23:59");
+    P.must(closesAt && Date.parse(closesAt) > Date.now(), "Choose a deadline in the future.");
+    await this.runMutation({ checkFormat2: true }, async (api, d) => {
+      await this.mutate(api, d, { ...(d.values.status !== "open" ? { status: "open" } : {}), ...(d.values.outcome ? { outcome: "" } : {}), closesAt });
+      this.reopening = false;
+      this.say("Voting reopened until {date}.", { date: dateLabel(closesAt) });
+    });
+  }
+
+  async endVoting(choice = "") {
+    if (!this.canManage || this.busy || !this.lastDecision) return;
+    const actor = this.actor, d = this.lastDecision, api = this.api();
+    if (!choice) {
+      const plan = V.endPlan(d, voteState(api, d), { actor, tieBreaker: V.tieBreakerOf(api), review: !!this.review, stopTie: !!this.format2, admin: !!this.asAdmin });
+      if (plan.code === "choose") { this.chooseTie(); return; }
+      if (!plan.ok) throw P.endRefusal(plan, api);
+    }
+    await this.withBusy(async () => {
+      P.must(this.alive && this.plugin.active, P.CLOSED_OWNER);
+      try {
+        const ended = await this.plugin.endVote(this.id, { expectedHeads: d.heads, choice, actor }), v = ended?.values || {};
+        this.choosing = false;
+        this.say(
+          v.status === "open" ? "Voting stopped. {name} breaks the tie, and the vote ends with that choice."
+            : v.outcome ? "Voting ended. Result: {label}" : "Voting ended. The final counts are the result.",
+          { name: personName(api, V.tieBreakerOf(api) || v.owner), label: plainLabel(optionLabel(v, v.outcome)) },
+        );
+      } catch (error) {
+        if (error?.code === "choose") { this.busy = false; this.chooseTie(); return; }
+        throw error;
+      }
+    });
+  }
+
+  chooseTie() { this.choosing = true; this.refresh(); this.tieButtons?.find(c => !c.disabled)?.focus?.(); this.ownerEl?.scrollIntoView?.({ block: "nearest" }); }
+
+  async saveContext() {
+    const text = String(this.ownerDraft?.rationale ?? this.rationaleInput.value).trim();
+    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+      if (text !== (d.values.rationale || "")) await this.mutate(api, d, { rationale: text });
+      this.ownerDraft = null;
+      this.editingContext = false;
+      this.releaseKeys();
+      this.say(text ? "Context saved." : "Context removed.", null, this.contextStatus);
+    });
+  }
+
+  async saveOwnerField(name, value) {
+    await this.runMutation({ guard: this.canManage }, async (api, d) => {
+      if (name === "taskId" && value) V.checkTask(api, value);
+      if ((d.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
+      await this.mutate(api, d, { [name]: value });
+      this.say("Saved.");
+    });
+  }
+
+  async deleteDecision() {
+    await this.runMutation({
+      guard: this.canManage, checkConflicts: false,
+      closedError: "The decision view closed before deleting. Nothing was deleted.",
+      ownerError: "Only the owner can delete this decision.",
+    }, async (_api, d) => {
+      await this.plugin.deleteDecision(this.id, d.heads);
+      this.closeDialog?.();
+    });
+  }
+
+  renderTieBreak(v, vote, api, writable) {
+    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.review;
+    const tied = waits ? vote.result?.tied || [] : [], decider = V.tieBreakerOf(api) || v.owner, mine = !!this.actor && this.actor === decider;
+    const records = this.actor === v.owner || (!!this.format2 && typeof api?.tiebreak === "function");
+    const ready = waits && V.tiebreakReady(vote), otherAnswers = waits && tied.includes("other") ? V.distinctOtherAnswers(vote.tally) : [];
+    const deps = waits && [mine && records && writable && ready && tied.length > 0, mine, records, ready, tied, otherAnswers, decider, v.options];
+    memo(this, "tieBreak", this.tieBreakEl, waits, deps, box => {
+      this.tieBreakButtons = undefined;
+      if (!mine || !records || !ready) {
+        heading(box, mine ? "Tied: break the tie" : "Tied at the deadline");
+        el(box, "p", mine ? "orbit-ui-field-help" : "od-note", !mine
+          ? t("These options have the most votes. {name} breaks the tie, and the vote's result is their choice.", { name: personName(api, decider) })
+          : !records ? t("You break this tie once the team uses decision format 2 (Orbit Identity settings \u2192 Team decisions).")
+          : t("Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.", { time: V.localTime(new Date(Date.parse(vote.deadline) + V.GRACE_MS).toISOString()) }));
+        return;
+      }
+      this.tieBreakButtons = this.renderChoiceSection(box, {
+        title: "Tied: break the tie",
+        helpText: this.actor === v.owner ? TIE_OWNER_HELP : "These options have the most votes. As the team's tie-breaker you choose the result.",
+        otherAnswers, ids: tied, values: v, onPick: id => this.breakTie(id),
+      });
+    }, true);
+  }
+
+  async breakTie(choice) {
+    if (this.busy) return;
+    const v = this.lastDecision?.values || {};
+    if (this.actor && this.actor === v.owner) return this.endVoting(choice);
+    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async api => {
+      P.must(typeof api.tiebreak === "function", "Update Orbit Identity to break ties.");
+      await api.tiebreak(this.id, choice);
+      this.say("Recorded: {label}. It is the vote's result.", { label: plainLabel(optionLabel(v, choice)) });
+    });
+  }
+
+  renderRepair(d, api, writable) {
+    const v = d.values, show = !!(api && this.actor && v.owner === this.actor && V.repairable(d));
+    if (!show) { this.repairDraft = null; memo(this, "repair", this.repairEl, false, "", () => {}, true); return; }
+    const conflicts = d.conflicts, recorded = V.revision(d), multiple = v.mode === "multiple", plan = V.repairPlan(d, voteState(api, V.repairView(d)));
+    if (!plan) return;
+    if (!this.repairDraft || this.repairDraft.revision !== recorded) this.repairDraft = { revision: recorded, ...plan.target };
+    const draft = this.repairDraft;
+    memo(this, "repair", this.repairEl, true, [recorded, draft, plan.target, writable], box => {
+      heading(box, "Resolve conflicts");
+      el(box, "p", "orbit-ui-field-help", t("Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.", {
+        fields: Object.keys(conflicts).map(f => t(V.REPAIR_LABELS[f])).join(t(", ")),
+      }));
+      const order = [...(v.options || []).map(o => o.id), "other"], rank = x => { const i = order.indexOf(x); return i < 0 ? order.length : i; };
+      const versions = f => [...new Set([...(conflicts[f] || []).map(e => e.value), plan.target[f]].filter(x => typeof x === "string"))]
+        .sort((a, b) => (f === "outcome" ? rank(a) - rank(b) : f === "closesAt" ? (Date.parse(a) || 0) - (Date.parse(b) || 0) : 0));
+      const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t("No result"));
+      const choose = (f, x) => {
+        draft[f] = x;
+        if (f === "status") draft.outcome = x === "closed" ? draft.outcome || plan.target.outcome || versions("outcome").find(Boolean) || "" : "";
+        this.refresh();
+      };
+      const row = (f, choices, disabled = false) => {
+        const line = el(box, "div", "od-flex"), title = el(line, "span", "od-rlbl od-note", t(V.REPAIR_LABELS[f]), { id: U.uniqueId("orbit-decisions-repair") });
+        const group = el(line, "div", "od-flex orbit-decisions-repair-choices", undefined, { role: "group", "aria-labelledby": title.id });
+        for (const x of choices) kit.button(group, { label: label(f, x), size: "small", pressed: draft[f] === x, disabled: disabled || !writable, onClick: () => choose(f, x) });
+      };
+      if (has(conflicts, "status") || has(conflicts, "outcome")) { row("status", ["open", "closed"]); if (!multiple) row("outcome", versions("outcome").filter(Boolean), draft.status !== "closed"); }
+      if (has(conflicts, "closesAt")) row("closesAt", versions("closesAt"));
+      const st = plan.target, summary = st.status === "closed"
+        ? [t("Closed"), multiple ? t("final counts") : label("outcome", st.outcome)].join(" \u00b7 ")
+        : [t("Voting"), ...(st.closesAt ? [t("Closes {date}", { date: dateLabel(st.closesAt) })] : [])].join(" \u00b7 ");
+      el(box, "p", "od-note", t("From the votes: {state}", { state: summary }));
+      const actions = el(box, "div", "od-flex");
+      const recompute = kb(actions, "Recompute from the votes", () => { Object.assign(draft, plan.target); this.refresh(); }, "qs", "refresh-cw");
+      recompute.disabled = !writable || V.REPAIRABLE.every(f => draft[f] === plan.target[f]);
+      spacer(actions);
+      const resolve = kb(actions, "Resolve conflicts", () => this.act(resolve, () => this.resolveConflict()), "ps", "", "resolve-conflicts");
+      resolve.disabled = !writable || (draft.status === "closed" && !multiple && !draft.outcome);
+    }, true);
+  }
+
+  async resolveConflict() {
+    const d = this.lastDecision, draft = this.repairDraft;
+    if (!d || !draft || this.busy || !V.repairable(d)) return;
+    const v = d.values, target = { status: draft.status, outcome: draft.status === "closed" ? draft.outcome : "", closesAt: draft.closesAt };
+    P.must(target.status !== "closed" || v.mode === "multiple" || target.outcome, "Choose a result for a closed vote.");
+    const patch = {};
+    for (const f of V.REPAIRABLE) if (has(d.conflicts, f) || (has(v, f) && v[f] !== target[f])) patch[f] = target[f];
+    await this.withBusy(async () => {
+      await this.plugin.repairVote(this.id, { expectedHeads: d.heads, actor: this.actor, patch });
+      this.repairDraft = null;
+      this.say("Conflict resolved.");
+    });
+  }
+
+  renderAdminHint(v, api, writable) {
+    const show = !!this.asAdmin && writable && !this.review;
+    this.adminHint.hidden = !show;
+    if (!show) return;
+    const text = t(this.editing || this.editingContext ? "You are changing {name}'s decision as an admin." : "As an admin, you can change {name}'s decision.", { name: personName(api, v.owner) });
+    if (this.adminHint.textContent !== text) this.adminHint.textContent = text;
+  }
+}
+
+function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true } = {}) {
+  containerEl.classList.add("orbit-decisions-dialog");
+  if (embedded) containerEl.classList.add("orbit-decisions-modal", "is-embedded");
+  const child = new DecisionRenderChild(containerEl, plugin, id, sourcePath, { close, embedded });
+  child.load();
+  const cid = typeof commentId === "string" ? commentId : "";
+  if (cid) child.focusComment?.(cid);
+  else if (discussion) child.discussionCleanup?.open?.({ scroll: true });
+  if (ballot && !cid) child.focusBallot?.();
+  return {
+    child,
+    focusComment: target => child.focusComment?.(target),
+    focusBallot: () => child.focusBallot?.(),
+    runPrimary: () => child.runPrimary?.(),
+    refresh: () => child.refresh?.(),
+    destroy: () => { child.unload(); containerEl.replaceChildren(); },
+  };
+}
+
+class DecisionModal extends Modal {
+  constructor(plugin, id, { discussion = false, ballot = false, commentId = "" } = {}) {
+    super(plugin.app);
+    Object.assign(this, { plugin, id, discussion, ballot, commentId: typeof commentId === "string" ? commentId : "" });
+  }
+
+  onOpen() {
+    this.plugin.modals.add(this);
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-decisions-modal", "orbit-decisions-reader-modal");
+    if (this.titleEl) this.titleEl.hidden = true;
+    const handle = this.pane = mountDecisionDetail(this.contentEl, this.plugin, this.id, {
+      close: () => this.close(), discussion: this.discussion, ballot: this.ballot, commentId: this.commentId, embedded: false,
+    });
+    this.child = handle.child;
+    if (this.child.titleId) this.modalEl.setAttribute("aria-labelledby", this.child.titleId);
+    this.scope?.register?.(["Mod"], "Enter", () => { this.child?.runPrimary?.(); return false; });
+  }
+
+  onClose() { this.pane?.destroy?.(); this.plugin.modals.delete(this); }
+}
+
+module.exports = { DecisionRenderChild, DecisionModal, mountDecisionDetail };
+
+},
+"orbit-core/collab/flash.js": (module, exports) => {
+"use strict";
+
+const FLASH_MS = 1800;
+const CHANGE_MS = 6000;
+const FLASH = "orbit-reveal-flash";
+const CHANGE = "orbit-change-flash";
+const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms";
+const FLASH_TIMER_PROPERTY = "__orbitRevealTimer";
+const FLASH_LAYER = "flash";
+
+function ensureFlashStyle(doc) {
+  if (!doc || typeof doc.createElement !== "function") return null;
+  return __orbitUse("orbit-core/ui/kit-styles.js").ensureKitStyles(doc, FLASH_LAYER);
+}
+
+function scrollIntoViewIfAttached(element, block) {
+  try {
+    element.scrollIntoView?.({ block, behavior: "auto" });
+  } catch {}
+}
+
+function restartAnimation(element, className) {
+  element.classList.remove(className);
+  void element.offsetWidth;
+}
+
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
+  if (!element?.classList) return false;
+  ensureFlashStyle(element.ownerDocument);
+  if (scroll) scrollIntoViewIfAttached(element, block);
+  restartAnimation(element, className);
+  element.style?.setProperty?.(FLASH_DURATION_PROPERTY, `${flashMs}ms`);
+  element.classList.add(className);
+  clearTimeout(element[FLASH_TIMER_PROPERTY]);
+  element[FLASH_TIMER_PROPERTY] = setTimeout(() => {
+    element.classList.remove(className);
+    element.style?.removeProperty?.(FLASH_DURATION_PROPERTY);
+  }, flashMs);
+  return true;
+}
+
+module.exports = { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement };
+
+},
 "orbit-decisions/src/modals.js": (module, exports) => {
 "use strict";
 
-const { Modal, Component } = require("obsidian");
+const { Modal, Component, Platform, Scope } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
 const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
 const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = __orbitUse("orbit-core/collab/trajectory.js");
 const { documentStateChip, documentStateKey } = __orbitUse("orbit-core/collab/document-state.js");
+const { STATUS_LABELS } = __orbitUse("orbit-core/collab/pickers.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-const { outcomeRationale, nextDeadlineDelay, validateDecisionInput } = __orbitUse("orbit-decisions/src/results.js");
-const {
-  LONG_TOAST_MS, el, element, kitButton, setLabel, chip, field, fieldBlock, advancedSection, option, checkbox,
-  mountMarkdownEditor, renderOutcomeCard, iconButton, feedbackLine, report, clearReports, membersKey, busy,
-  clearMarkdown, renderMarkdown, buildOptionEditor, buildRuleFields,
-} = __orbitUse("orbit-decisions/src/ui.js");
-const { errorMessage } = __orbitUse("orbit-decisions/src/errors.js");
-const {
-  PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS,
-  priorityOf, hasConflicts, teamOf, deadlineIso, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective, decisionDocuments,
-} = __orbitUse("orbit-decisions/src/vote-view.js");
-const { queued, provider, requireIdentity } = __orbitUse("orbit-decisions/src/providers.js");
-const { taskChooser, checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
-const { referenceId, decisionBlock, insertBlock } = __orbitUse("orbit-decisions/src/blocks.js");
+const U = __orbitUse("orbit-decisions/src/ui.js");
+const V = __orbitUse("orbit-decisions/src/vote-view.js");
+const P = __orbitUse("orbit-decisions/src/providers.js");
+const B = __orbitUse("orbit-decisions/src/blocks.js");
 
-const PRESETS = { yesno: { labels: ["Yes", "No"], ids: ["yes", "no"] }, abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] }, custom: { labels: ["First option", "Second option"] } };
-const GROUPS = [{ key: "active", label: "Active decisions", empty: "No active decisions.", open: true }, { key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false }, { key: "archived", label: "Archived", empty: "", open: false }];
-const BROWSE_EVENTS = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle", "orbit-references:changed", "orbit-reviews:changed"];
+const { el, kb, spacer, heading, help, setLabel, chip, field, fieldBlock, selectField, advancedSection, feedbackLine, report, busy, clearMarkdown, renderMarkdown } = U;
+
+const PRESETS = {
+  yesno: { labels: ["Yes", "No"], ids: ["yes", "no"] },
+  abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] },
+  custom: { labels: ["First option", "Second option"] },
+};
+const GROUPS = [
+  { key: "active", label: "Active decisions", empty: "No active decisions.", open: true },
+  { key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false },
+  { key: "archived", label: "Archived", empty: "", open: false },
+];
+const BROWSE_EVENTS = [
+  "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed",
+  "orbit-identity:lifecycle", "orbit-references:changed", "orbit-reviews:changed",
+];
+const QUICK_WIDTH = 380;
+let currentQuick = null;
 
 function openHero(modal, classes, title) {
   modal.plugin.modals.add(modal);
@@ -15599,67 +17170,80 @@ function openHero(modal, classes, title) {
   return hero;
 }
 
-function decisionDefinition({ title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1", deadline = "", time = "", open = false,
-  priority = "none", permission = "team", rationale = "", taskId = "" } = {}, { api = null, now = Date.now() } = {}) {
-  const options = labels.map(l => String(l).trim()).filter(Boolean);
-  if (options.length < 2 || options.length > 20) throw new Error("A decision needs 2\u201320 option labels.");
-  const closesAt = deadlineIso(deadline, time), status = open ? "open" : "draft";
-  const valid = validateDecisionInput({ title, labels: options, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });
+function closeModal(modal) {
+  U.clearReports(modal.contentEl);
+  modal.markdownOwner?.unload();
+  modal.editorOwner?.unload();
+  modal.plugin.modals.delete(modal);
+  modal.contentEl.replaceChildren();
+}
+
+function decisionDefinition({
+  title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1",
+  deadline = "", time = "", open = false, priority = "none", permission = "team", rationale = "", taskId = "",
+} = {}, { api = null, now = Date.now() } = {}) {
+  const opts = labels.map(l => String(l).trim()).filter(Boolean);
+  P.must(opts.length >= 2 && opts.length <= 20, "A decision needs 2\u201320 option labels.");
+  const closesAt = V.deadlineIso(deadline, time), status = open ? "open" : "draft";
+  const valid = V.validateDecisionInput({ title, labels: opts, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });
   const shape = PRESETS[preset] || PRESETS.custom;
-  const presetIds = shape.ids && options.length === shape.ids.length && shape.labels.every((b, i) => options[i] === b || options[i] === t(b)) ? shape.ids : null;
-  return { ...valid, options: options.map((label, i) => ({ id: presetIds?.[i] || `option-${i + 1}`, label })), priority, permission, status, outcome: "", rationale, taskId };
+  const ids = shape.ids && opts.length === shape.ids.length && shape.labels.every((b, i) => opts[i] === b || opts[i] === t(b)) ? shape.ids : null;
+  return V.newDecisionValues({ ...valid, options: opts.map((label, i) => ({ id: ids?.[i] || `option-${i + 1}`, label })), priority, permission, status, rationale, taskId });
 }
 
 function sortedGroups(records, votes) {
-  const live = records.filter(r => !r.archived), ended = r => ["ended", "closed"].includes(votes.get(r.id)?.phase) && !hasConflicts(r);
+  const live = records.filter(r => !r.archived), ended = r => ["ended", "closed"].includes(votes.get(r.id)?.phase) && !V.hasConflicts(r);
   const ts = v => { const n = Date.parse(v || ""); return Number.isFinite(n) ? n : 0; };
   const changedAt = r => Math.max(0, ...(Array.isArray(r.history) ? r.history : []).map(e => ts(e?.at)));
   const endedAt = r => {
-    const closes = (Array.isArray(r.history) ? r.history : []).filter(e => e?.patch && Object.hasOwn(e.patch, "status")).map(e => ts(e.at));
+    const closes = (Array.isArray(r.history) ? r.history : []).filter(e => e?.patch && V.has(e.patch, "status")).map(e => ts(e.at));
     return r.values?.status === "closed" && closes.length ? Math.max(...closes) : ts(votes.get(r.id)?.deadline) || changedAt(r);
   };
   const byTitle = (a, b) => String(a.values?.title || "").localeCompare(String(b.values?.title || ""));
   return {
-    active: live.filter(r => !ended(r)).sort((a, b) => PRIORITY_RANK[priorityOf(a.values)] - PRIORITY_RANK[priorityOf(b.values)] || changedAt(b) - changedAt(a) || byTitle(a, b)),
+    active: live.filter(r => !ended(r)).sort((a, b) => V.PRIORITY_RANK[V.priorityOf(a.values)] - V.PRIORITY_RANK[V.priorityOf(b.values)] || changedAt(b) - changedAt(a) || byTitle(a, b)),
     closed: live.filter(ended).sort((a, b) => endedAt(b) - endedAt(a) || byTitle(a, b)),
     archived: records.filter(r => r.archived).sort((a, b) => (ts(b.archived?.at) || changedAt(b)) - (ts(a.archived?.at) || changedAt(a)) || byTitle(a, b)),
   };
 }
 
 class OpenDecisionModal extends Modal {
-  constructor(plugin, initial = "") { super(plugin.app); this.plugin = plugin; this.initial = initial; }
+  constructor(plugin, initial = "") { super(plugin.app); Object.assign(this, { plugin, initial }); }
 
   onOpen() {
     const hero = openHero(this, ["orbit-decisions-list-modal"], "Decisions");
     this.countEl = el(hero, "p", "orbit-ui-meta", "");
-    this.markdownOwner = new Component();
-    this.markdownOwner.load();
+    (this.markdownOwner = new Component()).load();
     this.feedback = feedbackLine(this.contentEl);
     this.listEl = el(this.contentEl, "div", "od-col od-lg");
     this.emptyEl = el(this.listEl, "p", "od-note", "", { hidden: true });
     this.votes = new Map();
     this.groups = GROUPS.map(g => this.buildGroup(g));
-    this.olderButton = kitButton(this.listEl, "", () => this.loadOlder(), { icon: "history", mods: ["quiet"], actionName: "load-older", hidden: true, cls: "orbit-decisions-older" });
+    this.olderButton = kb(this.listEl, "", () => this.loadOlder(), "q", "history", "load-older", { hidden: true, cls: "orbit-decisions-older" });
     this.nav = __orbitUse("orbit-core/ui/row-nav.js").rowNav(this.listEl, { rowSelector: ".orbit-decisions-row" });
     const adv = advancedSection(this.contentEl, "Open by reference");
-    adv.open = Boolean(this.initial);
-    const input = field(adv, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea", { rows: 3, value: this.initial, data: { field: "reference" } });
-    kitButton(adv, "Open decision", () => this.plugin.guard(() => { const id = referenceId(input.value); this.close(); this.plugin.openDecision(id); }, this.feedback), { mods: ["small"] });
+    adv.open = !!this.initial;
+    const input = field(adv, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea", {
+      rows: 3, value: this.initial, data: { field: "reference" },
+    });
+    kb(adv, "Open decision", () => this.plugin.guard(() => { const id = B.referenceId(input.value); this.close(); this.plugin.openDecision(id); }, this.feedback), "s");
     this.renderSoon = frameBatched(() => this.renderList(), () => this.contentEl?.ownerDocument?.defaultView);
-    this.refs = BROWSE_EVENTS.map(name => this.app.workspace?.on?.(name, this.renderSoon)).filter(Boolean);
+    this.refs = BROWSE_EVENTS.map(n => this.app.workspace?.on?.(n, this.renderSoon)).filter(Boolean);
     this.renderList();
     if (this.initial) input.focus();
   }
 
   buildGroup({ key, label, empty, open }) {
-    const state = this.plugin.listState ||= new Map(), details = el(this.listEl, "details", "orbit-ui-section", undefined, { open: state.has(key) ? state.get(key) : open, data: { group: key } });
-    const summary = el(details, "summary", "orbit-ui-section-header");
-    el(summary, "span", "orbit-ui-section-title", t(label));
-    const count = el(summary, "span", "orbit-ui-count", "0"), list = kit.rows(details);
+    const state = this.plugin.listState ||= new Map();
+    const details = el(this.listEl, "details", "orbit-ui-section", undefined, { open: state.has(key) ? state.get(key) : open, data: { group: key } });
+    const sum = el(details, "summary", "orbit-ui-section-header");
+    el(sum, "span", "orbit-ui-section-title", t(label));
+    const count = el(sum, "span", "orbit-ui-count", "0"), list = kit.rows(details);
     list.classList.add("orbit-decisions-rows");
     const emptyLine = el(details, "p", "od-note", empty ? t(empty) : "", { hidden: true });
     const rows = __orbitUse("orbit-core/ui/keyed-list.js").keyedList(list, {
-      key: r => r.id, sig: r => this.rowSig(r), create: r => this.createRow(list, r), update: (row, r) => this.fillRow(row, r), discard: row => clearMarkdown(this.markdownOwner, row),
+      key: r => r.id, sig: r => this.rowSig(r), create: r => this.createRow(list, r),
+      update: (row, r) => this.fillRow(row, r), discard: row => clearMarkdown(this.markdownOwner, row),
     });
     const group = { key, details, count, emptyLine, rows, records: [], drawn: false };
     details.addEventListener("toggle", () => { state.set(key, details.open); if (details.open) this.drawGroup(group); });
@@ -15668,22 +17252,22 @@ class OpenDecisionModal extends Modal {
 
   renderList() {
     if (!this.listEl) return;
-    const api = provider(this.app);
+    const api = P.provider(this.app);
     let records = [];
-    try { records = api ? journalListing(api, "decision").map(r => effective(this.app, r)) : []; } catch (e) { report(this.feedback, errorMessage(e), "error"); }
-    const older = olderDecisions(api), docs = decisionDocuments(this.plugin);
-    Object.assign(this, { api, reviews: reviewsByDecision(this.app), members: membersKey(api) });
+    try { records = api ? journalListing(api, "decision").map(r => V.effective(this.app, r)) : []; }
+    catch (e) { report(this.feedback, P.errorMessage(e), "error"); }
+    const older = V.olderDecisions(api), docs = V.decisionDocuments(this.plugin);
+    Object.assign(this, { api, reviews: reviewsByDecision(this.app), members: U.membersKey(api) });
     this.documents = new Map(records.map(r => [r.id, docs.of(r, this.reviews?.get(r.id))]));
-    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, voteState(api, r)]));
+    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
-    const empty = !api ? t("Enable Orbit Identity with API v1, then refresh this decision.") : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
-    this.emptyEl.textContent = empty;
-    this.emptyEl.hidden = !empty;
+    const empty = !api ? t(P.NO_IDENTITY) : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
+    Object.assign(this.emptyEl, { textContent: empty, hidden: !empty });
     const sorted = empty ? { active: [], closed: [], archived: [] } : sortedGroups(records, this.votes);
     for (const g of this.groups) {
       g.records = sorted[g.key];
       g.count.textContent = String(g.records.length);
-      g.details.hidden = Boolean(empty) || (g.key === "archived" && !g.records.length);
+      g.details.hidden = !!empty || (g.key === "archived" && !g.records.length);
       g.drawn = false;
       if (g.details.open && !g.details.hidden) this.drawGroup(g);
     }
@@ -15691,8 +17275,8 @@ class OpenDecisionModal extends Modal {
     if (older) setLabel(this.olderButton, t("Show {count} older decisions", { count: older }));
     clearTimeout(this.deadlineTimer);
     if (!empty) {
-      const now = Date.now(), soonest = Math.min(...[...this.votes.values()].map(v => nextDeadlineDelay(v, now)).filter(Number.isFinite));
-      if (Number.isFinite(soonest)) this.deadlineTimer = setTimeout(() => this.renderList(), soonest);
+      const soon = Math.min(...[...this.votes.values()].map(v => V.nextDeadlineDelay(v)).filter(Number.isFinite));
+      if (Number.isFinite(soon)) this.deadlineTimer = setTimeout(() => this.renderList(), soon);
     }
   }
 
@@ -15700,118 +17284,114 @@ class OpenDecisionModal extends Modal {
 
   rowSig(r) {
     const v = this.votes.get(r.id), rev = this.reviews?.get(r.id);
-    return JSON.stringify([r.heads, hasConflicts(r), r.archived ? [r.archived.at || "", r.archived.derived || ""] : null,
-      v ? [v.phase, v.deadline, Boolean(v.counting), v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", Boolean(v.result?.other), Boolean(v.result?.empty)] : null,
-      rev ? [rev.state, rev.round] : null, documentStateKey(this.documents?.get(r.id)), this.members, language()]);
+    return JSON.stringify([
+      r.heads, V.hasConflicts(r), r.archived ? [r.archived.at || "", r.archived.derived || ""] : null,
+      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.other, !!v.result?.empty] : null,
+      rev ? [rev.state, rev.round] : null, documentStateKey(this.documents?.get(r.id)), this.members, language(),
+    ]);
   }
 
-  createRow(list, record) {
-    const row = kit.row(list, { onOpen: () => this.openRecord(record.id) });
+  createRow(list, r) {
+    const row = kit.row(list, { onOpen: () => this.openRecord(r.id) });
     row.classList.add("orbit-decisions-row");
-    row.dataset.decision = record.id;
-    return this.fillRow(row, record);
+    row.dataset.decision = r.id;
+    return this.fillRow(row, r);
   }
 
-  fillRow(row, record) {
-    const api = this.api, values = record.values || {}, vote = this.votes.get(record.id) ?? voteState(api, record);
-    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : stateLabel(vote);
-    const note = record.archived ? null : stateNote(vote, api, record), review = this.reviews?.get(record.id) || null;
+  fillRow(row, r) {
+    const api = this.api, v = r.values || {}, vote = this.votes.get(r.id) ?? V.voteState(api, r);
+    const st = r.archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
+    const note = r.archived ? null : V.stateNote(vote, api, r), review = this.reviews?.get(r.id) || null;
     clearMarkdown(this.markdownOwner, row);
     row.replaceChildren();
-    row.dataset.state = state.state;
-    chip(kit.cell(row, "mod-chips"), t(state.label), state.tone);
+    row.dataset.state = st.state;
+    chip(kit.cell(row, "mod-chips"), t(st.label), st.tone);
     const title = kit.cell(row, "mod-title orbit-decisions-row-title");
     title.setAttribute("inert", "");
-    renderMarkdown(this.markdownOwner, title, values.title || t("Conflicted decision"), this.app);
+    renderMarkdown(this.markdownOwner, title, v.title || t("Conflicted decision"), this.app);
     const marks = kit.cell(row, "mod-chips");
     if (note) chip(marks, note.text, note.tone);
     if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
-    documentStateChip(marks, this.documents?.get(record.id), { size: "m" });
-    const prio = priorityOf(values);
-    if (prio !== "none" && state.state !== "closed") chip(marks, t(PRIORITY_LABELS[prio]), PRIORITY_TONES[prio], "orbit-decisions-priority");
-    const people = kit.cell(row, "mod-icon orbit-decisions-people"), logins = [...new Set([values.owner, ...(values.eligible || [])].filter(Boolean))];
-    for (const login of logins.slice(0, 3)) api?.renderPerson?.(people, login);
+    documentStateChip(marks, this.documents?.get(r.id), { size: "m" });
+    const prio = V.priorityOf(v);
+    if (prio !== "none" && st.state !== "closed") chip(marks, t(V.PRIORITY_LABELS[prio]), V.PRIORITY_TONES[prio], "orbit-decisions-priority");
+    const people = kit.cell(row, "mod-icon orbit-decisions-people"), logins = [...new Set([v.owner, ...(v.eligible || [])].filter(Boolean))];
+    for (const l of logins.slice(0, 3)) api?.renderPerson?.(people, l);
     if (logins.length > 3) el(people, "span", "od-sub", `+${logins.length - 3}`);
-    const actions = kit.cell(row, "mod-actions");
-    iconButton(actions, "git-graph", review ? "Review trajectory" : "Change history", () => this.plugin.guard(async () => {
-      this.close();
-      if (review) return openTrajectory(this.app, review.path);
-      this.plugin.track?.(await openDecisionHistory(this.app, record.id));
-    }, this.feedback));
-    iconButton(actions, "message-square", "Discussion", () => this.openRecord(record.id, { discussion: true }));
-    iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => { await this.plugin.copy(decisionBlock(record.id)); report(this.feedback, t("Copied decision reference.")); }, this.feedback));
+    const acts = kit.cell(row, "mod-actions"), g = fn => this.plugin.guard(fn, this.feedback);
+    for (const [icon, lbl, fn] of [
+      ["git-graph", review ? "Review trajectory" : "Change history", () => g(async () => {
+        this.close();
+        if (review) return openTrajectory(this.app, review.path);
+        this.plugin.track?.(await openDecisionHistory(this.app, r.id));
+      })],
+      ["message-square", "Discussion", () => this.openRecord(r.id, { discussion: true })],
+      ["copy", "Copy reference", () => g(async () => { await this.plugin.copy(B.decisionBlock(r.id)); report(this.feedback, t("Copied decision reference.")); })],
+    ]) U.iconButton(acts, icon, lbl, fn);
     return row;
   }
 
-  openRecord(id, options) { return this.plugin.guard(() => { this.close(); this.plugin.openDecision(id, options); }, this.feedback); }
+  openRecord(id, opts) { return this.plugin.guard(() => { this.close(); this.plugin.openDecision(id, opts); }, this.feedback); }
 
   loadOlder() {
-    const api = this.api;
     return this.plugin.guard(() => busy(this.olderButton, async () => {
-      if (typeof api?.thaw !== "function") throw new Error("Update Orbit Identity to load older decisions.");
-      try { await api.thaw({ kind: "decision" }); } finally { this.renderList(); }
+      P.must(typeof this.api?.thaw === "function", "Update Orbit Identity to load older decisions.");
+      try { await this.api.thaw({ kind: "decision" }); } finally { this.renderList(); }
     }), this.feedback);
   }
 
   onClose() {
     clearTimeout(this.deadlineTimer);
-    clearReports(this.contentEl);
     for (const ref of this.refs || []) this.app.workspace?.offref?.(ref);
     this.refs = [];
     this.renderSoon?.cancel();
     this.nav?.dispose();
     for (const g of this.groups || []) g.rows.dispose();
-    this.markdownOwner?.unload();
     this.listEl = null;
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
+    closeModal(this);
   }
 }
 
 class ApplyOutcomeModal extends Modal {
-  constructor(plugin, id) { super(plugin.app); this.plugin = plugin; this.id = id; }
+  constructor(plugin, id) { super(plugin.app); Object.assign(this, { plugin, id }); }
 
   onOpen() {
     openHero(this, ["mod-narrow"], "Apply the outcome to the task");
-    this.markdownOwner = new Component();
-    this.markdownOwner.load();
-    const api = provider(this.app), decision = api?.get("decision", this.id), task = api?.get("task", decision?.values.taskId);
-    if (!decision || !task) { el(this.contentEl, "p", "od-note", t("Linked task unavailable; refresh before applying anything.")); return; }
-    const result = voteState(api, decision)?.outcome || decision.values.outcome || "";
-    const selected = decision.values.options?.find(o => o.id === result)?.label || t(result === "other" ? "Other" : "Unavailable outcome");
-    renderOutcomeCard(this.markdownOwner, el(this.contentEl, "div", "od-out od-box"), decision, { app: this.app, selected, explained: outcomeRationale(decision), api });
-    const section = el(this.contentEl, "section", "od-col od-mt");
-    el(section, "h3", "orbit-ui-modal-section-title", t("Task"));
-    el(section, "p", "od-rl", task.values.title);
-    const status = field(section, "New status", undefined, "select", { data: { field: "status" } });
-    for (const [k, label] of Object.entries(STATUS_LABELS)) option(status, k, t(label));
-    status.value = task.values.status;
-    const change = el(section, "p", "od-chg od-box od-note", "");
-    el(section, "p", "orbit-ui-field-help", t("Voting and quorum never move work automatically. The change and its history are shared with the team."));
-    const feedback = feedbackLine(this.contentEl), footer = el(this.contentEl, "footer", "orbit-ui-modal-footer");
-    el(footer, "span", "orbit-ui-spacer");
-    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    const confirm = kitButton(footer, "Update the task", () => this.plugin.guard(() => busy(confirm, async () => {
-      if (status.value === task.values.status) throw new Error("Choose a different status, or cancel without changing the task.");
-      await this.plugin.request({ operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value }, expectedHeads: decision.heads, expectedTaskHeads: task.heads });
+    (this.markdownOwner = new Component()).load();
+    const api = P.provider(this.app), d = api?.get("decision", this.id), task = api?.get("task", d?.values.taskId);
+    if (!d || !task) { el(this.contentEl, "p", "od-note", t("Linked task unavailable; refresh before applying anything.")); return; }
+    const res = V.voteState(api, d)?.outcome || d.values.outcome || "";
+    U.renderOutcomeCard(this.markdownOwner, el(this.contentEl, "div", "od-out od-box"), d, {
+      app: this.app, selected: V.outcomeLabel(d.values, res) || t("Unavailable outcome"), explained: V.outcomeRationale(d), api,
+    });
+    const sec = el(this.contentEl, "section", "od-col od-mt");
+    heading(sec, "Task");
+    el(sec, "p", "od-rl", task.values.title);
+    const status = selectField(sec, "New status", Object.entries(STATUS_LABELS), task.values.status, { data: { field: "status" } });
+    const change = el(sec, "p", "od-chg od-box od-note", "");
+    help(sec, "Voting and quorum never move work automatically. The change and its history are shared with the team.");
+    const fb = feedbackLine(this.contentEl), foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
+    spacer(foot);
+    kb(foot, "Cancel", () => this.close(), "q");
+    const ok = kb(foot, "Update the task", () => this.plugin.guard(() => busy(ok, async () => {
+      P.must(status.value !== task.values.status, "Choose a different status, or cancel without changing the task.");
+      await this.plugin.request({
+        operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value },
+        expectedHeads: d.heads, expectedTaskHeads: task.heads,
+      });
       this.close();
-    }), feedback), { mods: ["primary"], actionName: "apply" });
-    const describe = () => {
+    }), fb), "p", "", "apply");
+    const sync = () => {
       const same = status.value === task.values.status;
       change.textContent = same ? t("Choose the task's new status.") : t("Status: {from} \u2192 {to}", { from: t(STATUS_LABELS[task.values.status] || task.values.status), to: t(STATUS_LABELS[status.value]) });
       change.classList.toggle("is-change", !same);
-      confirm.disabled = same;
+      ok.disabled = same;
     };
-    status.addEventListener("change", describe);
-    describe();
+    status.addEventListener("change", sync);
+    sync();
   }
 
-  onClose() {
-    clearReports(this.contentEl);
-    this.markdownOwner?.unload();
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
-  }
+  onClose() { closeModal(this); }
 }
 
 class CreateDecisionModal extends Modal {
@@ -15823,14 +17403,14 @@ class CreateDecisionModal extends Modal {
     const where = this.source?.path ? t(this.source.replace ? "Replaces the selected list in {path}" : "Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : d.taskId ? t("Linked to the task \u201c{title}\u201d", { title: d.title || t("Untitled task") }) : "";
     if (where) el(hero, "p", "orbit-ui-meta", where);
-    if (d.note) element(hero, "div", d.note, "orbit-ui-banner", { data: { tone: "warning" } });
+    if (d.note) U.banner(hero, { tone: "warning", text: d.note });
     const form = this.form = el(this.contentEl, "form", "orbit-decisions-form od-col od-lg", undefined, { on: { submit: e => { e.preventDefault(); this.submit(true); } } });
-    this.titleInput = el(form, "input", "od-tin", undefined, {
-      type: "text", placeholder: t("What needs to be decided?"), value: d.title || "", "aria-label": t("Question"), data: { field: "title" },
+    this.titleInput = U.titleField(form, {
+      value: d.title || "",
       on: { keydown: e => { if (e.key === "Enter" && !e.isComposing && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); this.rows[0]?.focus(); } } },
     });
     this.presetInput = { value: "yesno" };
-    const ed = this.optionEditor = buildOptionEditor(form, {
+    const ed = this.optionEditor = U.buildOptionEditor(form, {
       presets: [["yesno", "Yes / No"], ["abcd", "A / B / C / D"]],
       onPreset: name => { this.presetInput.value = name; ed.setRows(PRESETS[name].labels.map(s => t(s))); this.rows[0]?.focus(); },
       onInput: () => { this.presetInput.value = "custom"; }, onSync: () => { this.rows = ed.rows.map(e => e.input); },
@@ -15838,45 +17418,39 @@ class CreateDecisionModal extends Modal {
     this.optionsInput = { get value() { return ed.rows.map(e => e.input.value).join("\n"); }, set value(text) { ed.setRows(String(text).split(/\r?\n/)); } };
     if (d.options?.length) { this.presetInput.value = "custom"; ed.setRows(d.options.map(String)); } else ed.setRows(PRESETS.yesno.labels.map(s => t(s)));
     const adv = this.advanced = advancedSection(form, "More settings");
-    adv.open = Boolean(d.expand);
+    adv.open = !!d.expand;
     this.summaryEl = el(adv.querySelector(".orbit-ui-section-header") || adv, "span", "od-sum od-sub od-trim", "");
     const summarize = () => this.summarize(), grid = el(adv, "div", "orbit-ui-form-grid");
-    const rules = buildRuleFields(grid, {
+    const rules = U.buildRuleFields(grid, {
       app: this.app, mode: d.mode, closesAt: d.closesAt, deadlineHelp: "Optional. Reopening never extends it.",
       quorum: d.quorum, eligible: d.eligible || [], onChange: summarize, onMode: () => ed.sync(this.modeInput.value === "multiple"),
     });
     Object.assign(this, { modeInput: rules.modeInput, deadlineInput: rules.deadlineInput, deadlineTime: rules.timeInput, quorumInput: rules.quorumInput, voterState: rules.state });
-    const addSelect = (label, name, entries, val) => {
-      const sel = field(grid, label, undefined, "select", { data: { field: name }, on: { change: summarize } });
-      for (const [k, text] of entries) option(sel, k, t(text));
-      sel.value = val;
-      return sel;
-    };
-    this.priorityInput = addSelect("Priority", "priority", PRIORITY_ORDER.map(p => [p, PRIORITY_LABELS[p]]), d.priority || "none");
+    this.priorityInput = selectField(grid, "Priority", V.PRIORITY_ORDER.map(p => [p, V.PRIORITY_LABELS[p]]), d.priority || "none", { data: { field: "priority" }, on: { change: summarize } });
     this.taskInput = { value: d.taskId || "" };
     const taskBox = this.taskBox = fieldBlock(grid, "Linked task", w => el(w, "div", "orbit-decisions-task-picker od-flex", undefined, { data: { field: "task" } }), "Linking does not change the task.");
-    const renderTask = () => taskChooser(this.app, taskBox, { taskId: this.taskInput.value, choose: id => { this.taskInput.value = id; renderTask(); summarize(); } });
+    const renderTask = () => U.taskChooser(this.app, taskBox, { taskId: this.taskInput.value, choose: id => { this.taskInput.value = id; renderTask(); summarize(); } });
     renderTask();
-    this.permissionInput = addSelect("Permission", "permission", Object.entries(PERMISSION_LABELS), d.permission || "team");
-    this.otherInput = checkbox(adv, "Allow Other with a written answer", d.allowOther !== false, { data: { field: "other" }, on: { change: () => { ed.sync(this.modeInput.value === "multiple"); summarize(); } } });
-    this.editorOwner = new Component();
-    this.editorOwner.load();
-    this.rationaleInput = fieldBlock(adv, "Context", w => mountMarkdownEditor(this.app, this.editorOwner, w, {
+    this.permissionInput = selectField(grid, "Permission", Object.entries(V.PERMISSION_LABELS), d.permission || "team", { data: { field: "permission" }, on: { change: summarize } });
+    this.otherInput = U.otherCheckbox(adv, d.allowOther !== false, () => { ed.sync(this.modeInput.value === "multiple"); summarize(); });
+    (this.editorOwner = new Component()).load();
+    this.rationaleInput = fieldBlock(adv, "Context", w => U.mountMarkdownEditor(this.app, this.editorOwner, w, {
       field: "context", placeholder: "Why this decision, and what each option means",
       sourcePath: () => this.source?.path || "", onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close(),
     }), "Optional. Background that helps people vote; Markdown is supported.");
     this.rationaleInput.value = d.context || "";
-    const showContext = () => { if (adv.open) this.rationaleInput.materialize(); };
-    adv.addEventListener("toggle", showContext);
-    showContext();
-    el(adv, "p", "orbit-ui-field-help", t(teamOf(provider(this.app)).decisionFormat >= 2 ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
-      : "The question, options and voting rules cannot change after creation."));
+    const showCtx = () => { if (adv.open) this.rationaleInput.materialize(); };
+    adv.addEventListener("toggle", showCtx);
+    showCtx();
+    help(adv, V.teamOf(P.provider(this.app)).decisionFormat >= 2
+      ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
+      : "The question, options and voting rules cannot change after creation.");
     this.feedback = feedbackLine(form);
-    const footer = el(form, "footer", "orbit-ui-modal-footer");
-    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false), { actionName: "save-draft" });
-    el(footer, "span", "orbit-ui-spacer");
-    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    this.openButton = kitButton(footer, "Start voting", null, { mods: ["primary"], actionName: "start-voting" });
+    const foot = el(form, "footer", "orbit-ui-modal-footer");
+    this.createButton = kb(foot, "Save as draft", () => this.submit(false), "", "", "save-draft");
+    spacer(foot);
+    kb(foot, "Cancel", () => this.close(), "q");
+    this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
@@ -15889,36 +17463,37 @@ class CreateDecisionModal extends Modal {
   summarize() {
     if (!this.summaryEl) return;
     let dl = "";
-    try { if (this.deadlineInput?.value) dl = t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) }); } catch {}
+    try { if (this.deadlineInput?.value) dl = t("Closes {date}", { date: V.dateLabel(V.deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) }); } catch {}
     const p = this.priorityInput?.value, perm = this.permissionInput?.value, q = this.quorumInput?.value.trim();
     const parts = [
       this.modeInput?.value === "multiple" && t("Multiple choices"), dl,
       this.eligible?.length && t("{count} can vote", { count: this.eligible.length }),
-      p && p !== "none" && t(PRIORITY_LABELS[p]),
+      p && p !== "none" && t(V.PRIORITY_LABELS[p]),
       this.quorumInput && q !== "1" && t("Quorum: {count}", { count: q || "0" }),
       this.taskInput?.value && t("Linked task"),
-      perm && perm !== "team" && t(PERMISSION_LABELS[perm] || perm),
+      perm && perm !== "team" && t(V.PERMISSION_LABELS[perm] || perm),
       this.otherInput && !this.otherInput.checked && t("No Other"),
       this.rationaleInput?.value?.trim() && t("Context"),
     ].filter(Boolean);
-    this.summaryEl.textContent = parts.join(" \u00b7 ");
-    this.summaryEl.hidden = !parts.length;
+    Object.assign(this.summaryEl, { textContent: parts.join(" \u00b7 "), hidden: !parts.length });
   }
 
   definition() {
     return decisionDefinition({
       title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value,
       mode: this.modeInput.value, allowOther: this.otherInput.checked, eligible: this.eligible, quorum: this.quorumInput.value,
-      deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: Boolean(this.openNow),
+      deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: !!this.openNow,
       priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
       rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
-    }, { api: provider(this.plugin?.app || {}) });
+    }, { api: P.provider(this.plugin?.app || {}) });
   }
 
   submit(open) {
     if (this.busy || this.createdId) return;
     this.openNow = open;
-    void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), { onSlow: () => report(this.feedback, t("Still saving\u2026"), "info") }), this.feedback);
+    void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), {
+      onSlow: () => report(this.feedback, t("Still saving\u2026"), "info"),
+    }), this.feedback);
   }
 
   async create() {
@@ -15927,75 +17502,191 @@ class CreateDecisionModal extends Modal {
     this.source?.assertCurrent();
     this.busy = true;
     try {
-      const api = requireIdentity(this.app, this.actor);
+      const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
       this.source?.assertCurrent();
-      checkTask(api, def.taskId);
+      V.checkTask(api, def.taskId);
       const id = newId();
-      await queued(this.plugin, () => api.mutate("decision", id, def));
+      await P.queued(this.plugin, () => api.mutate("decision", id, def));
       this.createdId = id;
       if (!this.opened || !this.plugin.active) {
-        __orbitUse("orbit-core/ui/overlay.js").toast(this.contentEl, {
+        U.showToast({
           text: t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."),
-          tone: "warning", timeoutMs: LONG_TOAST_MS, owner: this.plugin,
-        });
+          tone: "warning", timeoutMs: U.LONG_TOAST_MS, owner: this.plugin,
+        }, this.contentEl);
         return;
       }
-      if (!this.source) {
-        try { await this.plugin.saveReference(id); this.close(); this.plugin.openDecision(id); } catch (err) { this.showCreatedReference(id, err); }
-        return;
-      }
-      try { const p = insertBlock(this.source, id); this.close(); if (this.source.replace) this.plugin.offerStartUndo?.(id, p); } catch (err) { this.showCreatedReference(id, err); }
+      try {
+        if (!this.source) { await this.plugin.saveReference(id); this.close(); this.plugin.openDecision(id); }
+        else { const p = B.insertBlock(this.source, id); this.close(); if (this.source.replace) this.plugin.offerStartUndo?.(id, p); }
+      } catch (err) { this.showCreatedReference(id, err); }
     } finally { this.busy = false; }
   }
 
   showCreatedReference(id, error) {
     this.contentEl.replaceChildren();
     openHero(this, ["orbit-decisions-create-modal"], "Decision created");
-    element(this.contentEl, "p", t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: errorMessage(error) }), "orbit-ui-banner", { data: { tone: "warning" } });
-    const feedback = feedbackLine(this.contentEl), adv = advancedSection(this.contentEl, "Reference");
-    field(adv, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea", { rows: 4, readOnly: true, value: decisionBlock(id), data: { field: "reference" } });
-    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer");
-    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
-    el(footer, "span", "orbit-ui-spacer");
-    kitButton(footer, "Close", () => this.close(), { mods: ["quiet"] });
-    kitButton(footer, "Copy block", () => this.plugin.guard(async () => {
-      try { await this.plugin.copy(decisionBlock(id)); } catch (err) { adv.open = true; throw err; }
-      report(feedback, t("Copied decision reference."));
-    }, feedback), { icon: "copy", mods: ["primary"] }).focus();
+    U.banner(this.contentEl, {
+      tone: "warning",
+      text: t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: P.errorMessage(error) }),
+    });
+    const fb = feedbackLine(this.contentEl), adv = advancedSection(this.contentEl, "Reference");
+    field(adv, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea", {
+      rows: 4, readOnly: true, value: B.decisionBlock(id), data: { field: "reference" },
+    });
+    const foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
+    kb(foot, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, fb));
+    spacer(foot);
+    kb(foot, "Close", () => this.close(), "q");
+    kb(foot, "Copy block", () => this.plugin.guard(async () => {
+      try { await this.plugin.copy(B.decisionBlock(id)); } catch (err) { adv.open = true; throw err; }
+      report(fb, t("Copied decision reference."));
+    }, fb), "p", "copy").focus();
   }
 
   onClose() {
     const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
     this.opened = false;
-    clearReports(this.contentEl);
-    this.editorOwner?.unload();
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
+    closeModal(this);
     try { restore?.focus?.(); } catch {}
   }
 }
 
 class CreatedModal extends Modal {
-  constructor(plugin, id, error) {
-    super(plugin.app);
-    Object.assign(this, { plugin, id, error });
+  constructor(plugin, id, error) { super(plugin.app); Object.assign(this, { plugin, id, error }); }
+  onOpen() { this.opened = true; CreateDecisionModal.prototype.showCreatedReference.call(this, this.id, this.error); }
+  onClose() { this.opened = false; closeModal(this); }
+}
+
+class QuickVote {
+  constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel, owner = null } = {}) {
+    Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel, owner, saving: false, isClosed: false });
   }
 
-  onOpen() {
-    this.opened = true;
-    CreateDecisionModal.prototype.showCreatedReference.call(this, this.id, this.error);
+  open() {
+    currentQuick?.close();
+    currentQuick = this;
+    const doc = globalThis.activeDocument || globalThis.document, win = doc.defaultView || globalThis;
+    Object.assign(this, { doc, win, marker: el(doc.body, "span", "orbit-decisions-quick-anchor", undefined, { "aria-hidden": "true" }) });
+    const keys = typeof Scope === "function" && this.app?.keymap && this.app.scope ? new Scope(this.app.scope) : null;
+    keys?.register(["Mod"], "Enter", () => { void this.submit(); return false; });
+    this.overlay = __orbitUse("orbit-core/ui/overlay.js").floating(this.marker, panel => this.build(panel), {
+      kind: "dialog", className: "orbit-decisions-quick", width: QUICK_WIDTH, offset: 6, dismiss: { outside: false },
+      reference: () => this.placeMarker(), initialFocus: () => this.firstFocus(), owner: this.owner,
+      app: keys ? Object.create(this.app, { scope: { value: keys } }) : this.app, onClose: r => this.closed(r),
+    });
+    if (!this.isClosed) { this.onPointer = e => this.pressOutside(e); win.addEventListener("pointerdown", this.onPointer, true); }
+    return this;
   }
 
-  onClose() {
-    this.opened = false;
-    clearReports(this.contentEl);
-    this.plugin.modals.delete(this);
-    this.contentEl.replaceChildren();
+  build(panel) {
+    const head = el(panel, "div", "od-flex od-sub");
+    U.ico(head, "vote");
+    const title = el(head, "span", "", t(this.replace ? "Turn the list into a vote" : "Start a vote"), { id: `${panel.id}-title` });
+    panel.setAttribute("aria-labelledby", title.id);
+    const plainEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !e.metaKey && !e.ctrlKey;
+    this.question = U.titleField(panel, {
+      value: this.initial.title, data: { field: "question" },
+      on: { input: () => this.say(""), keydown: e => { if (plainEnter(e)) { e.preventDefault(); if (B.optionLines(opts.value).length >= 2) void this.submit(); else opts.focus(); } } },
+    });
+    this.question.classList.add("orbit-decisions-quick-question");
+    const opts = this.options = el(panel, "textarea", "orbit-decisions-quick-options", undefined, {
+      placeholder: t("One option per line"), value: this.initial.options.join("\n"), "aria-label": t("Options"), data: { field: "options" },
+      on: {
+        input: () => { this.syncOptions(); this.say(""); },
+        keydown: e => {
+          if (!plainEnter(e) || e.shiftKey) return;
+          const s = opts.value;
+          if (opts.selectionStart === s.length && opts.selectionEnd === s.length && /\n[ \t]*$/.test(s) && B.optionLines(s).length >= 2) { e.preventDefault(); void this.submit(); }
+        },
+      },
+    });
+    this.count = el(panel, "div", "od-sub od-faint");
+    const foot = el(panel, "div", "orbit-decisions-quick-footer");
+    this.deadline = dateField(foot, { value: V.localDate(this.initial.closesAt), placeholder: t("No deadline"), label: t("Deadline"), className: "mod-quiet orbit-decisions-quick-deadline" });
+    this.deadline.dataset.field = "deadline";
+    this.moreButton = kb(foot, "More settings\u2026", () => this.more(), "qs", "", "more");
+    spacer(foot);
+    this.startButton = kit.button(foot, {
+      label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "\u2318\u21a9" : "Ctrl+\u21a9",
+      onClick: () => { void this.submit(); },
+    });
+    this.startButton.dataset.action = "start";
+    this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
+    this.feedback = feedbackLine(panel);
+    panel.addEventListener("click", e => { if (this.saving) { e.preventDefault(); e.stopPropagation(); } }, true);
+    this.syncOptions();
+  }
+
+  placeMarker() {
+    const box = this.anchor?.() || { left: this.win.innerWidth / 2 - QUICK_WIDTH / 2, top: 120, bottom: 120 };
+    Object.assign(this.marker.style, {
+      left: `${Math.round(box.left)}px`, top: `${Math.round(box.top)}px`,
+      height: `${Math.max(0, Math.round((box.bottom ?? box.top) - box.top))}px`,
+    });
+    return this.marker;
+  }
+
+  firstFocus() { const title = this.question.value.trim(); return title && B.optionLines(this.options.value).length >= 2 ? this.startButton : title ? this.options : this.question; }
+
+  values() {
+    const dl = this.deadline.value;
+    return { title: this.question.value.trim(), labels: B.optionLines(this.options.value), closesAt: /^\d{4}-\d\d-\d\d$/.test(dl) ? V.deadlineIso(dl, "23:59") : "" };
+  }
+
+  pristine() {
+    const v = this.values();
+    return v.title === this.initial.title.trim() && v.labels.join("\n") === this.initial.options.join("\n") && V.localDate(this.initial.closesAt) === this.deadline.value;
+  }
+
+  syncOptions() {
+    this.options.rows = Math.min(8, Math.max(3, this.options.value.split("\n").length));
+    const n = B.optionLines(this.options.value).length;
+    Object.assign(this.count, { textContent: n ? t(n === 1 ? "1 option" : "{count} options", { count: n }) : "", hidden: !n });
+  }
+
+  say(text, kind = "error") { Object.assign(this.feedback, { textContent: text || "", hidden: !text }); this.feedback.dataset.kind = text ? kind : ""; }
+
+  pressOutside(e) {
+    const p = this.overlay?.el;
+    if (p && !p.contains(e.target) && !p.querySelector("[aria-expanded=\"true\"]") && this.pristine()) this.close("escape");
+  }
+
+  async submit() {
+    if (this.saving || this.isClosed) return;
+    const v = this.values(), err = B.checkVote(v.title, v.labels);
+    if (err) { this.say(t(err)); (v.title ? this.options : this.question).focus(); return; }
+    this.saving = true;
+    this.question.readOnly = this.options.readOnly = true;
+    this.say("");
+    try {
+      await busy(this.startButton, () => this.onSubmit(v), { onSlow: () => { if (!this.isClosed) this.say(t("Still saving\u2026"), "info"); } });
+      this.close();
+    } catch (e) {
+      this.owner?.logger?.warn?.("decisions.action-failed", { code: typeof e?.code === "string" ? e.code : "", error: e?.message || String(e) });
+      const msg = P.errorMessage(e);
+      if (this.isClosed) U.showToast({ text: msg, tone: "error", owner: this.owner }, this.doc);
+      else this.say(msg);
+    } finally {
+      this.saving = false;
+      if (!this.isClosed) this.question.readOnly = this.options.readOnly = false;
+    }
+  }
+
+  more() { if (!this.saving && !this.isClosed) { const v = this.values(); this.close(); this.onMore?.(v); } }
+  close(r = "close") { if (!this.isClosed) { if (this.overlay) this.overlay.close(r); else this.closed(r); } }
+
+  closed(reason) {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    if (currentQuick === this) currentQuick = null;
+    if (this.onPointer) this.win?.removeEventListener("pointerdown", this.onPointer, true);
+    this.marker?.remove();
+    if (reason === "escape") this.onCancel?.();
   }
 }
 
-module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal, decisionDefinition };
+module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal, QuickVote, openQuickVote: () => currentQuick, decisionDefinition };
 
 },
 "orbit-core/ui/keyed-list.js": (module, exports) => {
@@ -17035,1565 +18726,6 @@ function rowNav(container, { rowSelector, onOpen = null, onToggle = null, onEsca
 module.exports = { ROW_NAV_CLASS, rowNav };
 
 },
-"orbit-decisions/src/dialog/shell.js": (module, exports) => {
-"use strict";
-
-const { Modal, Component, MarkdownRenderChild, Scope, TFile, Menu, setIcon } = require("obsidian");
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
-const { place } = __orbitUse("orbit-core/collab/store-layout.js");
-const { deleteButton } = __orbitUse("orbit-collab-core/delete-button.js");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps, stateChip, roundChip, VERDICT_STEPS, journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
-const { documentStateChip, documentStateKey, documentStates, DOCUMENT_STATE_LOOKS } = __orbitUse("orbit-core/collab/document-state.js");
-const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
-const { decisionState, HELD_VOTE_TEXT } = __orbitUse("orbit-core/collab/decisions-tally.js");
-const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = __orbitUse("orbit-core/collab/pickers.js");
-const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-const {
-  voteResult, outcomeRationale, repairable, nextDeadlineDelay, GRACE_MS, RECHECK, MAX_LINKS,
-  assignOptionIds, definitionChanges, editEffects, historicLabel, validateDecisionInput, outgoingLinks, applyLinkChanges, linkPatch, linksTo,
-} = __orbitUse("orbit-decisions/src/results.js");
-const {
-  el, element, button, kitButton, setLabel, chip, fieldBlock, advancedSection, option, checkbox, sectionHeader, memoRender,
-  mountMarkdownEditor, mountDiscussion, renderOutcomeCard, iconButton, uniqueId, feedbackLine, report, clearReports,
-  personName, person, membersKey, namesOf, sentence, busy, clearMarkdown, renderMarkdown, buildOptionEditor, buildRuleFields,
-} = __orbitUse("orbit-decisions/src/ui.js");
-const { errorMessage } = __orbitUse("orbit-decisions/src/errors.js");
-const {
-  PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, VOID_REASONS, VOID_EFFECTS,
-  LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, priorityOf, hasConflicts, revision, teamOf, EDITING_OFF,
-  safeList, deadlineIso, dateLabel, voteState, heldBallotsFor, stateLabel, stateNote, shownValues, purgedDecision,
-  coldDecision, resultCounts, plainLabel, archivedText, effective, pageDeleted, decisionDocuments, showConflicts, localTime, sameHeads,
-} = __orbitUse("orbit-decisions/src/vote-view.js");
-const { queued, provider, adminAccess, manages, boardProvider, canOpenTask, openLinkedTask, COMMENTS_MISSING, followPage, followedLinks, withMovedLinks, requireIdentity } = __orbitUse("orbit-decisions/src/providers.js");
-const { taskChooser, checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
-const { decisionBlock } = __orbitUse("orbit-decisions/src/blocks.js");
-const { decisionChip } = __orbitUse("orbit-decisions/src/card.js");
-
-const SHELL_EVENTS = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "orbit-references:changed"];
-const FACT_ROWS = [["owner", "Owner"], ["mode", "Voting mode"], ["eligible", "Eligible voters"], ["quorum", "Quorum"], ["deadline", "Deadline"], ["priority", "Priority"], ["taskId", "Linked task"], ["permission", "Permission"]];
-const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
-const BALLOT_PAUSE_MS = 1500;
-
-class DecisionRenderChild extends MarkdownRenderChild {
-  constructor(containerEl, plugin, id, sourcePath = "", { close = null, embedded = false } = {}) {
-    super(containerEl);
-    Object.assign(this, {
-      plugin, id, sourcePath, closeDialog: close, embedded: Boolean(embedded),
-      drafts: new Map(), discussionDrafts: new Map(), busy: false, alive: false, choosing: false, editingContext: false, editing: null,
-    });
-  }
-
-  onload() {
-    this.alive = true;
-    this.plugin.renderers.add(this);
-    this.register(() => {
-      if (this.ballotTimer || this.ballotQueued) {
-        this.closing = true;
-        this.flushBallot();
-      }
-      this.alive = false;
-      this.plugin.renderers.delete(this);
-      clearTimeout(this.deadlineTimer);
-      clearTimeout(this.flashTimer);
-      clearReports(this.root);
-      this.endColdDeadline();
-      this.releaseKeys();
-      this.closeDiscussion();
-      clearMarkdown(this, this.root);
-      this.root?.remove();
-    });
-    this.buildShell();
-    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
-    this.register(() => soon.cancel());
-    for (const ev of SHELL_EVENTS) this.registerEvent(this.plugin.app.workspace.on(ev, soon));
-    this.registerEvent(this.plugin.app.workspace.on("orbit-workspace:changed", d => {
-      const r = d?.records;
-      if (!r || typeof r !== "object" || d.archived || d.restored || r.changed?.length || r.removed?.length || r.headsOnly?.length) soon();
-    }));
-    const cache = this.plugin.app.metadataCache;
-    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { if (this.review && f?.path === this.review.path) soon(); }));
-    this.refresh();
-    void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
-      this.documentPath = found || null;
-      if (this.alive && this.documentButton) this.documentButton.hidden = !found;
-    }).catch(() => {});
-  }
-
-  buildShell() {
-    this.shellLanguage = language();
-    this.titleId ||= uniqueId("orbit-decision-title");
-    const root = this.root = el(this.containerEl, "section", `orbit-decisions-view${this.embedded ? " is-embedded" : ""}`, undefined, { "aria-labelledby": this.titleId });
-    const hero = el(root, "header", "orbit-ui-modal-hero od-hero");
-    this.titleEl = el(hero, "div", "od-title", t("Loading decision"), { id: this.titleId, role: "heading", "aria-level": "2" });
-    this.titleInput = el(hero, "input", "od-tin", undefined, { type: "text", placeholder: t("What needs to be decided?"), hidden: true, "aria-label": t("Question"), data: { field: "title" }, on: { input: () => this.renderEditEffects() } });
-    const chips = this.chipsEl = el(hero, "div", "orbit-decisions-chips od-flex");
-    this.statusEl = chip(chips, "", "gray");
-    this.archivedChip = chip(chips, t("Archived"), "gray");
-    this.reviewChip = chip(chips, t("Page review"), "cyan", "orbit-decisions-review-chip");
-    this.noteChip = chip(chips, "", "orange");
-    this.deadlineEl = chip(chips, "", "gray");
-    this.priorityEl = chip(chips, "", "gray", "orbit-decisions-priority");
-    for (const c of [this.noteChip, this.deadlineEl, this.priorityEl, this.archivedChip, this.reviewChip]) c.hidden = true;
-    const line = el(hero, "div", "orbit-decisions-hero-line od-flex");
-    this.metaEl = el(line, "div", "orbit-ui-meta od-meta");
-    this.historyButton = kitButton(line, "Change history", () => this.plugin.guard(async () => this.plugin.track?.(await openDecisionHistory(this.plugin.app, this.id, { fromDialog: true })), this.ownerStatus),
-      { icon: "git-graph", mods: ["quiet", "small"], actionName: "history", cls: "od-edhide" });
-    this.archivedEl = element(root, "div", "", "orbit-ui-banner od-ban od-arch", { role: "status", hidden: true });
-    this.bannerEl = element(root, "div", "", "orbit-ui-banner od-ban", { role: "status", data: { tone: "warning" } });
-    this.supersededEl = element(root, "div", undefined, "orbit-ui-banner od-ban", { hidden: true, data: { tone: "info" } });
-    const layout = el(root, "div", "od-layout");
-    this.content = el(layout, "div", "od-main od-col");
-    this.sideEl = el(layout, "aside", "od-side od-box od-edhide");
-    const sec = (cls, hide = true) => el(this.content, "section", cls, undefined, { hidden: hide || undefined });
-    this.repairEl = sec("od-own od-box od-col");
-    this.reviewEl = sec("od-box od-col");
-    this.reviewBody = el(this.reviewEl, "div", "od-col");
-    this.reviewStatus = feedbackLine(this.reviewEl);
-    this.editEl = sec("od-edit od-col od-lg");
-    this.outcomeEl = el(this.content, "div", "od-out od-box");
-    this.buildContext();
-    this.ballotEl = sec("od-sep", false);
-    this.ballotEl.addEventListener("focusout", e => { if (!this.ballotEl.contains(e.relatedTarget)) this.flushBallot(); });
-    this.tallyEl = el(this.content, "div", "od-tight od-col");
-    this.votesEl = sec("od-tight");
-    this.otherResults = sec("od-col", false);
-    this.ownerEl = sec("od-own od-box od-col");
-    this.tieBreakEl = sec("od-own od-box od-col");
-    this.reopenEl = sec("od-own od-box od-col");
-    this.ownerStatus = feedbackLine(this.content);
-    this.adminHint = el(this.sideEl, "p", "od-sub od-faint od-mt", "", { hidden: true });
-    this.linksEl = sec("od-sep");
-    this.linksBody = element(this.linksEl, "div");
-    this.linksStatus = feedbackLine(this.linksEl);
-    const thread = sec("orbit-decisions-thread", false), thead = sectionHeader(thread, "Discussion");
-    this.headerActions = el(thead, "div", "od-flex od-auto");
-    this.discussionEl = el(thread, "div", "orbit-decisions-discussion");
-    this.advanced = advancedSection(this.content);
-    const tools = el(this.advanced, "div", "od-flex");
-    this.referenceButton = kitButton(tools, "Copy reference", () => this.plugin.guard(async () => { await this.plugin.copy(decisionBlock(this.id)); report(this.toolStatus, t("Copied decision reference.")); }, this.toolStatus),
-      { icon: "copy", mods: ["small"], actionName: "copy-reference", title: "Copy the Markdown decision reference" });
-    this.refreshButton = kitButton(tools, "Refresh", () => this.plugin.guard(() => busy(this.refreshButton, async () => {
-      const api = provider(this.plugin.app);
-      if (!api) throw new Error("Enable Orbit Identity with API v1, then refresh again.");
-      try { await api.refresh(); } finally { this.refresh(); }
-    }), this.toolStatus), { icon: "refresh-cw", mods: ["small"], actionName: "refresh" });
-    this.taskButton = kitButton(tools, "Open linked task", () => this.plugin.guard(() => this.openTask(provider(this.plugin.app)?.get("decision", this.id)?.values.taskId), this.toolStatus),
-      { icon: "list-checks", mods: ["small"], actionName: "open-task" });
-    this.toolStatus = feedbackLine(this.advanced);
-    this.definitionConflicts = element(this.advanced, "div");
-    this.ballotDetails = element(this.advanced, "div");
-    this.factsEl = el(this.sideEl, "dl", "orbit-ui-props");
-    this.editHint = el(this.sideEl, "p", "od-sub od-mt", "", { hidden: true });
-    this.buildFooter(root);
-    this.mountDiscussion(true);
-  }
-
-  buildContext() {
-    this.contextEl = el(this.content, "section", "orbit-decisions-context");
-    this.contextButton = kitButton(sectionHeader(this.contextEl, "Context"), "Edit context", () => this.editContext(true), { icon: "pencil", mods: ["quiet", "small"], actionName: "edit-context" });
-    this.contextBody = el(this.contextEl, "div", "orbit-ui-markdown");
-    this.contextEditor = el(this.contextEl, "div", "od-col", undefined, { hidden: true });
-    if (this.contextOwner) this.removeChild(this.contextOwner);
-    this.contextOwner = this.addChild(new Component());
-    this.rationaleInput = mountMarkdownEditor(this.plugin.app, this.contextOwner, this.contextEditor, {
-      field: "context", placeholder: "Why this decision, and what each option means", minHeight: "6em", sourcePath: () => this.sourcePath,
-      onChange: text => { if (this.ownerDraft) { this.ownerDraft.rationale = text; this.ownerDraft.dirty = true; this.updateOwnerDraftLabel(); } },
-      onSubmit: () => { if (!this.contextSave.disabled) this.contextSave.click(); }, onEscape: () => this.editContext(false),
-    });
-    const actions = el(this.contextEditor, "div", "od-flex");
-    this.ownerDraftLabel = el(actions, "span", "od-sub", "");
-    el(actions, "span", "orbit-ui-spacer");
-    kitButton(actions, "Cancel", () => this.editContext(false), { mods: ["quiet", "small"], actionName: "cancel-context" });
-    this.contextSave = kitButton(actions, "Save", () => this.act(this.contextSave, () => this.saveContext(), this.contextStatus), { mods: ["primary", "small"], actionName: "save-context" });
-    this.contextStatus = feedbackLine(this.contextEl);
-  }
-
-  editContext(open) {
-    if (open && !this.canManage) return;
-    this.editingContext = open;
-    if (!open) this.ownerDraft = null;
-    if (open) this.holdKeys(); else this.releaseKeys();
-    this.refresh();
-    if (open) {
-      this.rationaleInput.focus?.();
-      this.contextEl?.scrollIntoView?.({ block: "nearest" });
-    } else {
-      this.contextButton?.focus?.();
-    }
-  }
-
-  holdKeys() {
-    const app = this.plugin.app;
-    if (this.keyScope || typeof Scope !== "function" || !app?.keymap) return;
-    this.keyScope = new Scope(app.scope);
-    this.keyScope.register([], "Escape", () => { if (this.editing) this.cancelEdit(); else this.editContext(false); return false; });
-    this.keyScope.register(["Mod"], "Enter", () => { (this.editing ? this.editSaveButton : this.contextSave)?.click(); return false; });
-    app.keymap.pushScope(this.keyScope);
-  }
-
-  releaseKeys() {
-    if (!this.keyScope) return;
-    this.plugin.app?.keymap?.popScope?.(this.keyScope);
-    this.keyScope = null;
-  }
-
-  buildFooter(root) {
-    this.footerEl = el(root, "footer", "orbit-ui-modal-footer orbit-decisions-footer");
-    const start = el(this.footerEl, "div", "od-fgrp od-flex od-edhide");
-    el(this.footerEl, "span", "orbit-ui-spacer");
-    const end = el(this.footerEl, "div", "od-fgrp od-flex od-edhide");
-    this.deleteSlot = el(start, "span", "orbit-decisions-delete");
-    this.renderDeleteButton(t("Click again to delete"));
-    this.editButton = kitButton(start, "Edit", () => this.startEdit(), { icon: "pencil", mods: ["quiet"], actionName: "edit", hidden: true });
-    this.archiveButton = kitButton(start, "Archive", () => this.act(this.archiveButton, () => this.setArchived(!this.lastDecision?.archived), this.ownerStatus), { icon: "archive", mods: ["quiet"], actionName: "archive", hidden: true });
-    this.documentButton = kitButton(start, "Open source", () => this.plugin.guard(() => busy(this.documentButton, async () => {
-      if (!await this.plugin.openDocument(this.id)) throw new Error("This decision is not in any note yet.");
-      this.closeDialog?.();
-    }), this.ownerStatus), { icon: "file-text", mods: ["quiet"], actionName: "open-source", hidden: !this.documentPath });
-    this.endReason = el(end, "span", "od-sub", "", { role: "status", hidden: true });
-    this.applyButton = kitButton(end, "Apply to task", () => new (__orbitUse("orbit-decisions/src/modals.js").ApplyOutcomeModal)(this.plugin, this.id).open(), { icon: "list-checks", actionName: "apply" });
-    this.closeButton = kitButton(end, "Start voting", () => {
-      const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && Boolean(this.vote.result?.other);
-      if (phase === "voting" || otherWaits) void this.act(this.closeButton, () => this.endVoting(), this.ownerStatus);
-      else if (phase === "draft") void this.act(this.closeButton, () => this.saveOwner("open"), this.ownerStatus);
-      else this.startReopen();
-    }, { mods: ["primary"], actionName: "owner-step" });
-    this.editActions = el(this.footerEl, "div", "od-fgrp od-flex", undefined, { hidden: true });
-    kitButton(this.editActions, "Cancel", () => this.cancelEdit(), { mods: ["quiet"], actionName: "cancel-edit" });
-    this.editSaveButton = kitButton(this.editActions, "Save changes", () => this.act(this.editSaveButton, () => this.saveEdit(), this.editing?.status || this.ownerStatus), { mods: ["primary"], actionName: "save-edit" });
-  }
-
-  async openTask(taskId) {
-    await openLinkedTask(this.plugin.app, provider(this.plugin.app), taskId);
-    this.closeDialog?.();
-  }
-
-  act(control, action, status) {
-    return this.plugin.guard(() => busy(control, () => this.afterWrites(action), { onSlow: () => report(status, t("Still saving\u2026"), "info") }), status);
-  }
-
-  afterWrites(action) {
-    const run = (this.writes || Promise.resolve()).then(action);
-    this.writes = run.then(() => undefined, () => undefined).then(() => this.flushQueuedBallot());
-    return run;
-  }
-
-  async runMutation({
-    guard = true, allowClosing = false, checkOwner = true, checkConflicts = true, checkRevision = true, checkFormat2 = false,
-    closedError = "The decision view closed before saving. No owner change was submitted.", ownerError = "Only the owner can update a conflict-free decision.", onFinally = null,
-  }, fn) {
-    if (!guard || this.busy) return;
-    const actor = this.actor;
-    const expected = this.decisionRevision;
-    this.busy = true;
-    this.refresh();
-    try {
-      const api = requireIdentity(this.plugin.app, actor);
-      if ((!this.alive && !allowClosing) || !this.plugin.active) throw new Error(closedError);
-      const decision = api.get("decision", this.id);
-      if (checkOwner && (!decision || !manages(api, decision, actor) || (checkConflicts && hasConflicts(decision)))) throw new Error(ownerError);
-      if (checkRevision && revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
-      if (checkFormat2 && teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      return await fn(api, decision, actor);
-    } finally {
-      this.busy = false;
-      if (onFinally) onFinally();
-      else if (this.alive) this.refresh();
-    }
-  }
-
-  renderDeleteButton(label) {
-    if (this.deleteButton && (this.deleteLabel === label || this.deleteButton.classList.contains("is-armed"))) return;
-    this.deleteLabel = label;
-    this.deleteSlot.replaceChildren();
-    this.deleteButton = deleteButton(this.deleteSlot, label, () => this.act(this.deleteButton, () => this.deleteDecision(), this.ownerStatus));
-  }
-
-  runPrimary() {
-    const active = this.root?.ownerDocument?.activeElement;
-    if (active?.closest?.(".orbit-discussion")) return;
-    if (this.editing) {
-      if (!this.editSaveButton.disabled) this.editSaveButton.click();
-      return;
-    }
-    if (this.otherInput?.contains?.(active)) {
-      if (!this.saveButton.disabled) this.saveButton.click();
-      return;
-    }
-    if (this.editingContext) {
-      if (!this.contextSave.disabled) this.contextSave.click();
-      return;
-    }
-    if (!this.choosing) {
-      [this.applyButton, this.closeButton].find(n => n && !n.hidden && !n.disabled && n.classList.contains("mod-primary"))?.click();
-    }
-  }
-
-  focusComment(commentId) {
-    const h = this.discussionCleanup;
-    if (typeof h?.focus === "function" && h.focus.length >= 1) {
-      h.focus(commentId);
-      return;
-    }
-    h?.open?.({ focus: false, scroll: true });
-    const section = this.discussionEl?.parentNode;
-    clearTimeout(this.flashTimer);
-    this.flashTimer = setTimeout(() => {
-      this.flashTimer = null;
-      if (this.alive && section) __orbitUse("orbit-core/collab/flash.js").flashElement(section, { block: "start" });
-    }, 60);
-  }
-
-  focusBallot() {
-    [...(this.optionElements?.values() || [])].map(v => v.control).find(c => !c.disabled)?.focus?.();
-    this.ballotEl?.scrollIntoView?.({ block: "nearest" });
-  }
-
-  mountDiscussion(force = false) {
-    mountDiscussion(this, { force, missingText: COMMENTS_MISSING, extra: { initiallyOpen: true, collapsed: true, peek: 1, foldStyle: "summary" } });
-  }
-
-  closeDiscussion() {
-    this.discussionCleanup?.();
-    this.discussionCleanup = null;
-  }
-
-  refresh() {
-    if (!this.alive) return;
-    try {
-      for (const c of this.lockedControls || []) c.disabled = false;
-      this.lockedControls = null;
-      if (this.shellLanguage !== language()) {
-        const advOpen = this.advanced.open;
-        this.closeDiscussion();
-        clearReports(this.root);
-        clearMarkdown(this, this.root);
-        this.root.remove();
-        Object.assign(this, {
-          definitionKey: null, definitionConflictRevision: null, factCells: null, outcomeKey: null, contextKey: null,
-          metaKey: null, deleteButton: null, deleteLabel: null, reviewKey: null, tieKey: null, editing: null,
-          votesKey: null, tieBreakKey: null, linksKey: null, supersededKey: null, repairKey: null, reopenKey: null,
-        });
-        this.buildShell();
-        this.advanced.open = advOpen;
-      }
-      this.refreshState();
-    } catch (error) {
-      this.canEdit = this.canVote = this.canManage = false;
-      Object.assign(this.bannerEl, { hidden: false, textContent: t("Read-only: {message} Use More > Refresh after repairing the journal.", { message: errorMessage(error) }) });
-      this.bannerEl.dataset.tone = "error";
-      this.statusEl.textContent = t("Unavailable");
-      this.root.dataset.state = this.statusEl.dataset.state = "unavailable";
-      this.statusEl.dataset.tone = "gray";
-      const keep = [this.refreshButton, this.referenceButton, this.taskButton, this.documentButton, this.historyButton, this.discussionCleanup?.toggle];
-      for (const ed of [this.rationaleInput, this.otherInput]) if (ed) ed.disabled = true;
-      this.lockedControls = [];
-      for (const c of this.root.querySelectorAll("button, input, textarea, select")) {
-        if (!keep.includes(c) && !c.disabled && !this.discussionEl?.contains(c)) {
-          c.disabled = true;
-          this.lockedControls.push(c);
-        }
-      }
-    }
-  }
-
-  coldDeadline() {
-    if (this.coldExpired) return t("Loading took too long.");
-    if (this.coldTimer) return "";
-    const win = this.coldTimerWindow = this.root?.ownerDocument?.defaultView || globalThis;
-    this.coldTimer = win.setTimeout(() => {
-      this.coldTimer = null;
-      this.coldExpired = true;
-      this.refresh();
-    }, __orbitUse("orbit-core/ui/load-state.js").LOAD_DEADLINE_MS);
-    return "";
-  }
-
-  endColdDeadline() {
-    if (this.coldTimer) this.coldTimerWindow.clearTimeout(this.coldTimer);
-    this.coldTimer = null;
-    this.coldExpired = false;
-  }
-
-  refreshState() {
-    const app = this.plugin.app, api = provider(app), live = effective(app, api?.get("decision", this.id)), decision = live || this.lastDecision, stale = !api || !live;
-    const diagnostics = api?.errors() || [], deleted = Boolean(api && !live && purgedDecision(app, this.id));
-    const cold = Boolean(api && !live && !deleted && coldDecision(api, this.id)), warmErr = cold ? this.plugin.warmErrors?.get?.(this.id) || this.coldDeadline() : "";
-    if (cold) this.plugin.warmDecision?.(this.id); else this.endColdDeadline();
-    this.actor = api ? api.getActor() || null : this.actor || null;
-    Object.assign(this, { canEdit: false, canVote: false, canManage: false, manages: false, asAdmin: false });
-    if (this.adminHint) this.adminHint.hidden = true;
-    const taskId = decision?.values.taskId || "", canTask = canOpenTask(app, api, taskId);
-    Object.assign(this.taskButton, { hidden: !taskId, disabled: !canTask, title: t(boardProvider(app) ? "Open in Orbit Board" : canTask ? "Open task source note" : "Requires Orbit Board with API v1") });
-    this.content.hidden = this.sideEl.hidden = !decision;
-    renderMarkdown(this, this.titleEl, decision?.values.title || t(deleted ? "This decision was deleted." : cold && !warmErr ? "Loading decision" : "Decision unavailable"), app, this.sourcePath);
-    this.mountDiscussion();
-    const liveArchived = Boolean(live?.archived);
-    if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
-    this.threadArchived = liveArchived;
-    this.root.dataset.priority = "none";
-    this.root.dataset.state = "unavailable";
-    this.priorityEl.hidden = this.deadlineEl.hidden = this.noteChip.hidden = true;
-    const team = teamOf(api);
-    const vote = !stale ? this.shownVote(api, decision) : null;
-    Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
-    this.setBanner(api, live, decision, diagnostics, deleted, cold, warmErr, vote);
-    if (!decision) {
-      this.statusEl.textContent = t("Unavailable");
-      this.statusEl.dataset.state = "unavailable";
-      this.footerEl.hidden = true;
-      this.renderDocumentState(null);
-      return;
-    }
-    this.footerEl.hidden = false;
-    this.lastDecision = decision;
-    this.decisionRevision = revision(decision);
-    const values = decision.values, conflict = hasConflicts(decision);
-    const tally = !stale && !conflict && vote?.tally ? vote.tally : { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [] };
-    const shown = shownValues(values, vote), state = stateLabel(vote, { stale });
-    this.statusEl.textContent = t(state.label);
-    this.statusEl.dataset.state = this.root.dataset.state = state.state;
-    this.statusEl.dataset.tone = state.tone;
-    const note = stateNote(vote, api, decision);
-    this.noteChip.hidden = !note;
-    if (note) { this.noteChip.textContent = note.text; this.noteChip.dataset.tone = note.tone; }
-    const prio = priorityOf(values);
-    this.root.dataset.priority = prio;
-    this.priorityEl.textContent = prio === "none" ? "" : t(PRIORITY_LABELS[prio]);
-    this.priorityEl.dataset.tone = PRIORITY_TONES[prio] || "gray";
-    this.priorityEl.hidden = prio === "none" || shown.status === "closed";
-    const deadline = vote?.deadline || values.closesAt || "";
-    if (deadline && !conflict) {
-      this.deadlineEl.textContent = t(vote?.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dateLabel(deadline) });
-      this.deadlineEl.dataset.tone = "gray";
-      this.deadlineEl.hidden = vote?.phase === "closed" || (Boolean(note) && vote?.phase === "voting");
-    }
-    const allowed = !values.eligible?.length || values.eligible.includes(this.actor);
-    const writable = !stale && !conflict && !diagnostics.length && Boolean(this.actor), archived = Boolean(decision.archived);
-    Object.assign(this, {
-      archived, archivedDerived: archived && decision.archived?.derived === "document-deleted",
-      canVote: writable && allowed && vote?.phase === "voting" && !vote.counting && !archived,
-      canEdit: writable && allowed && vote?.phase === "voting" && !vote.counting && !archived,
-      manages: Boolean(this.actor) && (values.owner === this.actor || adminAccess(api, this.actor).admin),
-    });
-    this.asAdmin = this.manages && values.owner !== this.actor;
-    this.canManage = writable && this.manages && !archived;
-    this.canArchive = writable && this.manages && typeof api?.archive === "function" && !this.archivedDerived;
-    this.root.dataset.archived = String(archived);
-    this.archivedChip.hidden = this.archivedEl.hidden = !archived;
-    if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
-    this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
-    this.reviewWritable = writable && !archived;
-    this.historyButton.hidden = Boolean(this.review);
-    this.renderDocumentState(decision);
-    this.renderReview(this.review);
-    this.renderMeta(values, api, decision);
-    this.renderFacts(values, api, stale || conflict, vote);
-    if (this.definitionConflictRevision !== this.decisionRevision) {
-      showConflicts(this.definitionConflicts, decision, api);
-      this.definitionConflictRevision = this.decisionRevision;
-    }
-    this.renderOutcome(shown, decision, tally, stale || conflict, vote);
-    this.renderTally(shown, tally, stale || conflict, api);
-    const own = this.actor && api ? api.get("ballot", `${this.id}--${this.actor}`) : null;
-    this.ownBallot = own;
-    this.ownRevision = revision(own);
-    this.updateDraft(own, values, (tally.void || []).some(e => e.actor === this.actor));
-    if (Array.isArray(values.options) && values.options.length >= 2) this.ensureBallot(values);
-    if (this.ballotHeading) this.updateBallot(shown, tally, own, { stale, conflict, allowed, diagnostics });
-    this.renderOther(tally);
-    this.updateOwner(values, api, stale || conflict, vote);
-    this.renderVotes(shown, decision, tally, api);
-    this.renderTieBreak(values, decision, vote, api, writable);
-    this.renderRepair(decision, api, !stale && !diagnostics.length && Boolean(this.actor) && !archived);
-    this.renderReopen(values, vote);
-    const incoming = stale ? [] : linksTo(journalListing(api, "decision"), this.id);
-    this.renderSuperseded(incoming);
-    this.renderLinks(values, decision, api, incoming, writable && !conflict);
-    this.renderEditMode(values, decision, stale || conflict);
-    this.renderAdminHint(values, api, writable);
-    clearTimeout(this.deadlineTimer);
-    const delay = nextDeadlineDelay(vote);
-    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
-  }
-
-  setBanner(api, live, decision, diagnostics, deleted, cold, warmErr, vote) {
-    let text = "", tone = "warning";
-    if (!api) text = t("Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.");
-    else if (!live) {
-      if (cold && !warmErr) tone = "info";
-      text = deleted ? t("This decision was deleted.") : warmErr ? t("This decision's older history could not be loaded: {message}", { message: warmErr })
-        : cold ? t("Loading this decision from older history\u2026") : t("Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.", { path: `${place("events")}/` });
-    } else if (diagnostics.length) text = t("Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.", { count: diagnostics.length });
-    else if (hasConflicts(decision) && repairable(decision)) {
-      text = this.actor && decision.values.owner === this.actor
-        ? t("Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.")
-        : t("Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.", { name: personName(api, decision.values.owner) });
-    } else if (hasConflicts(decision)) text = t("Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.");
-    else if (vote?.phase === "ended" && vote.waiting === "owner") {
-      tone = "info";
-      text = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, decision.values.owner) })
-        : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
-          : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
-    } else if (vote?.counting) {
-      tone = "info";
-      text = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: localTime(new Date(Date.parse(vote.deadline) + GRACE_MS).toISOString()) });
-    }
-    this.bannerEl.hidden = !text;
-    this.bannerEl.dataset.tone = tone;
-    this.bannerEl.textContent = text;
-  }
-
-  renderDocumentState(decision) {
-    const info = decision ? decisionDocuments(this.plugin).of(decision, this.review) : null;
-    const key = `${documentStateKey(info)}|${language()}`;
-    if (this.documentStateKey === key) return;
-    this.documentStateKey = key;
-    this.documentChip?.remove();
-    this.documentChip = documentStateChip(this.chipsEl, info, { size: "m" });
-    if (this.documentChip) this.chipsEl.insertBefore(this.documentChip, this.reviewChip);
-  }
-
-  renderReview(review) {
-    this.reviewChip.hidden = this.reviewEl.hidden = !review;
-    memoRender(this, "reviewKey", this.reviewBody, JSON.stringify([review, this.reviewWritable, language()]), body => {
-      if (!review) return;
-      const app = this.plugin.app;
-      el(body, "h3", "orbit-ui-modal-section-title", t("Reviewed page"));
-      const row = el(body, "div", "od-flex");
-      const page = kitButton(row, "", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus), { icon: "file-text", mods: ["link"] });
-      setLabel(page, review.title); page.title = review.path;
-      stateChip(row, review.state); roundChip(row, review.round); el(row, "span", "orbit-ui-spacer");
-      reviewSteps(row, review, { app, steps: this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [],
-        report: (text, tone) => report(this.reviewStatus, text, tone === "error" ? "error" : "success"), onDone: () => this.refresh() });
-      kitButton(row, "Review trajectory", () => this.plugin.guard(() => openTrajectory(app, review.path), this.reviewStatus), { icon: "git-graph", mods: ["quiet", "small"] });
-    });
-  }
-
-  renderMeta(values, api, decision) {
-    const created = decision.history?.[0]?.at;
-    memoRender(this, "metaKey", this.metaEl, JSON.stringify([values.owner, created, language()]), box => {
-      if (values.owner) { api?.renderPerson?.(box, values.owner); el(box, "span", "orbit-ui-meta-plain", t("Proposed by {name}", { name: personName(api, values.owner) })); }
-      if (created) element(box, "span", dateLabel(created, false));
-    });
-  }
-
-  renderFacts(values, api, unavailable, vote = null) {
-    if (!this.factCells) {
-      this.factCells = {};
-      for (const [k, label] of FACT_ROWS) {
-        const term = element(this.factsEl, "dt", t(label)), cell = element(this.factsEl, "dd");
-        this.factCells[k] = { cell, term, text: el(cell, "span", "od-fact", "") };
-      }
-      const pick = (k, label, items) => {
-        const sel = el(this.factCells[k].cell, "select", "dropdown od-psel", undefined, { "aria-label": t(label), data: { field: k }, on: { change: () => { const val = sel.value; void this.act(null, () => this.saveOwnerField(k, val), this.ownerStatus); } } });
-        for (const [v, text] of items) option(sel, v, t(text));
-        return sel;
-      };
-      this.priorityInput = pick("priority", "Priority", PRIORITY_ORDER.map(p => [p, PRIORITY_LABELS[p]]));
-      this.taskInput = el(this.factCells.taskId.cell, "div", "orbit-decisions-task-picker od-flex", undefined, { data: { field: "taskId" } });
-      this.permissionInput = pick("permission", "Permission", Object.entries(PERMISSION_LABELS));
-      this.peopleKey = null;
-    }
-    const cells = this.factCells, owner = Boolean(this.manages) && !this.archived;
-    const peopleKey = JSON.stringify([values.owner || "", values.eligible || [], membersKey(api), language()]);
-    if (this.peopleKey !== peopleKey) {
-      this.peopleKey = peopleKey;
-      cells.owner.text.replaceChildren();
-      if (values.owner) person(cells.owner.text, api, values.owner); else cells.owner.text.textContent = t("Unknown");
-      cells.eligible.text.replaceChildren();
-      if (values.eligible?.length) for (const l of values.eligible) api?.renderPerson?.(cells.eligible.text, l);
-      else cells.eligible.text.textContent = t("All identified members");
-    }
-    const dl = vote?.deadline || values.closesAt;
-    cells.mode.text.textContent = t(values.mode === "multiple" ? "Multiple choices" : "Single choice") + (values.allowOther ? t(" \u00b7 Other allowed") : "");
-    cells.quorum.text.textContent = values.quorum ? t("{count} voters", { count: values.quorum }) : t("No minimum");
-    cells.deadline.text.textContent = dl ? dateLabel(dl) : t("No deadline");
-    cells.priority.text.textContent = t(PRIORITY_LABELS[priorityOf(values)]);
-    cells.taskId.text.textContent = !this.format2 && values.taskId ? (api?.get?.("task", values.taskId)?.values?.title || t("Linked task unavailable")) : t("None");
-    cells.permission.text.textContent = t(PERMISSION_LABELS[values.permission || "team"] || "Unavailable");
-    for (const [k, c] of [["priority", this.priorityInput], ["taskId", this.taskInput], ["permission", this.permissionInput]]) {
-      cells[k].text.hidden = owner;
-      c.hidden = !owner;
-      c.disabled = !this.canManage || unavailable;
-    }
-    cells.taskId.term.hidden = cells.taskId.cell.hidden = Boolean(this.format2);
-    if (owner) {
-      const locked = !this.canManage || unavailable, canOpen = canOpenTask(this.plugin.app, api, values.taskId || "");
-      const key = JSON.stringify([values.taskId || "", locked, canOpen, api?.get?.("task", values.taskId)?.heads || null, language()]);
-      if (this.taskInput.dataset.key !== key) {
-        this.taskInput.dataset.key = key;
-        taskChooser(this.plugin.app, this.taskInput, { taskId: values.taskId || "", locked, open: canOpen ? id => this.plugin.guard(() => this.openTask(id), this.ownerStatus) : null, choose: id => this.act(null, () => this.saveOwnerField("taskId", id), this.ownerStatus) });
-      }
-      const active = this.root.ownerDocument?.activeElement;
-      if (active !== this.priorityInput) this.priorityInput.value = priorityOf(values);
-      if (active !== this.permissionInput) this.permissionInput.value = values.permission || "team";
-    }
-  }
-
-  renderOutcome(values, decision, tally, unavailable = false, vote = null) {
-    const explained = outcomeRationale(decision), multiple = values.status === "closed" && !values.outcome && values.mode === "multiple" && !unavailable && Boolean(tally);
-    const counts = multiple ? resultCounts(values, tally).map(x => [x.label, x.count]) : [];
-    const selected = values.outcome ? values.options?.find(o => o.id === values.outcome)?.label || t(values.outcome === "other" ? "Other" : "Unavailable outcome") : "";
-    const breaker = vote?.decidedBy === "tiebreak" ? decision.tiebreak?.actor || "" : "";
-    memoRender(this, "outcomeKey", this.outcomeEl, JSON.stringify([selected, explained ? values.rationale : "", counts, breaker, language()]), box => {
-      if (selected || multiple) renderOutcomeCard(this, box, decision, { app: this.plugin.app, sourcePath: this.sourcePath, selected, explained, counts, breaker, api: provider(this.plugin.app) });
-    }, { markdown: true });
-    this.outcomeEl.hidden = !selected && !multiple;
-    const context = explained ? "" : values.rationale || "";
-    memoRender(this, "contextKey", this.contextBody, JSON.stringify([context, language()]), box => { if (context) renderMarkdown(this, box, context, this.plugin.app, this.sourcePath); }, { markdown: true });
-    const editable = this.canManage && !explained && !this.review;
-    if (this.editingContext && !editable && !this.busy) { this.editingContext = false; this.releaseKeys(); }
-    this.contextBody.hidden = !context || this.editingContext;
-    this.contextEditor.hidden = !this.editingContext;
-    if (this.editingContext) this.rationaleInput.materialize();
-    this.contextButton.hidden = !editable || this.editingContext;
-    this.contextButton.disabled = !editable;
-    setLabel(this.contextButton, t(context ? "Edit context" : "Add context"));
-    this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
-  }
-
-  shownVote(api, decision) {
-    const p = this.pendingBallot;
-    if (!p || p.decisionId !== decision?.id) return voteState(api, decision);
-    try { return decisionState(decision, [...decisionRecords(api, "ballot", decision.id).filter(b => b.id !== p.record.id), p.record], { team: teamOf(api), now: Date.now(), heldBallots: heldBallotsFor(api) }); } catch { return voteState(api, decision); }
-  }
-
-  renderTally(values, tally, unavailable, api) {
-    this.tallyEl.hidden = values.status === "draft";
-    const withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(b => b.values.withdrawn && !hasConflicts(b)).length;
-    const key = JSON.stringify(unavailable ? ["unavailable", language()] : [values.status, values.eligible?.length || 0, values.quorum || 0, tally.voters, tally.quorumMet, tally.excluded, withdrawn, tally.void?.length || 0, values.status === "open" && Boolean(voteResult(values, tally).tied?.length), tally.held || 0, language()]);
-    memoRender(this, "tallyKey", this.tallyEl, key, box => {
-      if (unavailable) { el(box, "span", "orbit-decisions-tally-text od-sub", t("Tally unavailable")); return; }
-      const total = values.eligible?.length || 0, line = el(box, "div", "od-flex od-sub");
-      el(line, "span", "orbit-decisions-tally-text", total ? t("{count} of {total} voted", { count: tally.voters, total }) : t("{count} voted", { count: tally.voters }));
-      if (values.quorum) { el(line, "span", "orbit-decisions-tally-text", t("Quorum: {count}", { count: values.quorum })); chip(line, t(tally.quorumMet ? "Met" : "Not met"), tally.quorumMet ? "green" : "gray"); }
-      const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
-      if (excluded) el(line, "span", "orbit-decisions-tally-text is-warning", t("{count} not counted; review More", { count: excluded }));
-      if (values.status === "open" && voteResult(values, tally).tied?.length) chip(line, t("Tied"), "orange");
-      if (tally.held > 0) el(line, "span", "orbit-decisions-tally-text is-warning", t(HELD_VOTE_TEXT));
-      const bar = el(box, "div", "od-prog", undefined, { "aria-hidden": "true" });
-      el(bar, "span", "od-fill").style.transform = `scaleX(${Math.min(1, tally.voters / Math.max(values.quorum || 0, total, 1)).toFixed(4)})`;
-    });
-  }
-
-  updateDraft(own, values = null, isVoid = false) {
-    if (!this.actor) { this.draft = null; return; }
-    let draft = this.drafts.get(this.actor);
-    if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
-      draft = { choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "", dirty: false, resolve: false, revision: this.ownRevision, seenRevision: this.ownRevision };
-      this.drafts.set(this.actor, draft);
-    }
-    if (draft.seenRevision !== this.ownRevision) { draft.resolve = false; draft.seenRevision = this.ownRevision; }
-    if (!draft.dirty && values) {
-      const allowed = new Set([...(values.options || []).map(o => o.id), ...(values.allowOther ? ["other"] : [])]);
-      draft.choices = new Set(isVoid || own?.values.withdrawn ? [] : (own?.values.choices || []).filter(id => allowed.has(id)));
-    }
-    this.draft = draft;
-  }
-
-  ensureBallot(values) {
-    const key = JSON.stringify([values.options, values.allowOther, values.mode, language()]);
-    if (this.definitionKey === key) return;
-    this.definitionKey = key;
-    clearMarkdown(this, this.ballotEl);
-    this.ballotEl.replaceChildren();
-    this.ballotDetails.replaceChildren();
-    const head = sectionHeader(this.ballotEl, "Options");
-    this.ballotHeading = head.firstChild;
-    this.ballotHeading.id = uniqueId("orbit-decision-ballot");
-    this.ballotHelp = el(head, "span", "od-sub od-auto", "");
-    const single = values.mode !== "multiple", grid = el(this.ballotEl, "div", "od-opts od-col", undefined, { role: single ? "radiogroup" : "group", "aria-labelledby": this.ballotHeading.id, on: {
-      keydown: e => {
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-        const list = [...this.optionElements.values()].map(v => v.control), idx = list.indexOf(e.target);
-        if (idx >= 0) { e.preventDefault(); list[(idx + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length].focus(); }
-      },
-    } });
-    this.optionElements = new Map();
-    for (const item of [...values.options, ...(values.allowOther ? [{ id: "other", label: t("Other") }] : [])]) {
-      const control = button(grid, "", () => this.choose(item.id, values), "orbit-decisions-option");
-      control.dataset.option = item.id; control.setAttribute("role", single ? "radio" : "checkbox");
-      el(control, "span", "od-mark");
-      const label = el(control, "div", "", undefined, { id: uniqueId("orbit-decision-option"), inert: "" });
-      control.setAttribute("aria-labelledby", label.id);
-      renderMarkdown(this, label, item.label, this.plugin.app, this.sourcePath);
-      const stats = el(control, "span", "od-ost");
-      const voters = el(stats, "span", "od-vtr", ""), count = el(stats, "span", "od-cnt", "0"), share = el(stats, "span", "od-shr", "");
-      const fill = el(el(control, "span", "od-bar"), "span", "od-fill");
-      this.optionElements.set(item.id, { control, count, share, fill, voters, label });
-    }
-    this.otherField = el(this.ballotEl, "div", "od-col od-mt");
-    if (this.otherOwner) this.removeChild(this.otherOwner);
-    this.otherOwner = this.addChild(new Component());
-    this.otherInput = fieldBlock(this.otherField, "Your answer", w => mountMarkdownEditor(this.plugin.app, this.otherOwner, w, {
-      field: "other", placeholder: "Shared with your ballot.", minHeight: "3.5em", sourcePath: () => this.sourcePath,
-      onChange: text => { if (this.draft) { this.draft.otherText = text; this.draft.dirty = true; this.updateDirtyLabel(); } },
-      onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); }, onEscape: () => this.closeDialog?.(),
-    }), "Shared with your ballot.");
-    this.ballotActions = el(this.otherField, "div", "od-flex");
-    this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.act(this.saveButton, () => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"], actionName: "save-answer" });
-    this.dirtyLabel = el(this.ballotActions, "span", "od-sub", "", { role: "status" });
-    const yours = el(this.ballotEl, "div", "od-flex od-note od-mt");
-    this.ballotSaved = element(yours, "span", "");
-    this.confirmButton = kitButton(yours, "Keep my choice", () => this.act(this.confirmButton, () => this.recastBallot(), this.ballotStatus), { icon: "check", mods: ["primary", "small"], actionName: "keep-choice", hidden: true });
-    this.withdrawButton = kitButton(yours, "Withdraw", () => this.act(this.withdrawButton, () => this.saveBallot(true), this.ballotStatus), { mods: ["quiet", "small"], actionName: "withdraw" });
-    this.ballotStatus = feedbackLine(this.ballotEl);
-    this.ownConflictEl = element(this.ballotDetails, "div");
-    this.ownConflictRevision = undefined;
-    this.resolveField = element(this.ballotDetails, "div");
-    this.resolveCheck = checkbox(this.resolveField, "I reviewed the conflicts. Explicitly replace every conflicting field with this complete ballot and keep the history.", false, { on: { change: () => { if (this.draft) { this.draft.resolve = this.resolveCheck.checked; this.refresh(); } } } });
-  }
-
-  choose(id, values) {
-    if (this.review) return this.act(null, () => this.reviewVerdict(id), this.ballotStatus);
-    if (isReviewDecision(values)) return this.plugin.guard(() => { throw new Error("Answer a review on its page: approve it or request changes."); }, this.ballotStatus);
-    if (!this.canVote || !this.draft) return;
-    const allowed = new Set([...values.options.map(o => o.id), ...(values.allowOther ? ["other"] : [])]);
-    const choices = new Set([...this.draft.choices].filter(c => allowed.has(c)));
-    if (values.mode === "single") {
-      if (choices.size === 1 && choices.has(id) && !(id === "other" && !this.draft.otherText.trim())) return;
-      choices.clear();
-      choices.add(id);
-    } else if (!choices.delete(id)) {
-      choices.add(id);
-    }
-    Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
-    if (choices.has("other") && !this.draft.otherText.trim()) {
-      this.refresh();
-      this.otherInput?.focus();
-      return;
-    }
-    if (values.mode === "multiple") {
-      this.refresh();
-      clearTimeout(this.ballotTimer);
-      this.ballotTimer = setTimeout(() => {
-        this.ballotTimer = null;
-        void this.saveDraft();
-      }, BALLOT_PAUSE_MS);
-      return;
-    }
-    return this.saveDraft();
-  }
-
-  saveDraft() {
-    clearTimeout(this.ballotTimer);
-    this.ballotTimer = null;
-    if (this.busy) {
-      this.ballotQueued = true;
-      return;
-    }
-    const draft = this.draft;
-    const own = this.ownBallot;
-    if (!draft?.dirty || (draft.choices.has("other") && !draft.otherText.trim())) return;
-    const saved = own && !hasConflicts(own) && !own.values.withdrawn ? own.values : null;
-    const choices = [...draft.choices];
-    const same = saved
-      ? choices.length === saved.choices.length && choices.every(c => saved.choices.includes(c)) && (saved.otherText || "") === (draft.choices.has("other") ? draft.otherText : "")
-      : !choices.length && (!own || (!hasConflicts(own) && own.values.withdrawn === true));
-    if (same && !draft.resolve) {
-      draft.dirty = false;
-      this.refresh();
-      return;
-    }
-    return this.act(null, () => this.saveBallot(!choices.length), this.ballotStatus);
-  }
-
-  flushQueuedBallot() {
-    if (!this.ballotQueued || this.busy) return;
-    this.ballotQueued = false;
-    void this.saveDraft();
-  }
-
-  flushBallot() {
-    if (this.ballotTimer) {
-      clearTimeout(this.ballotTimer);
-      this.ballotTimer = null;
-      void this.saveDraft();
-    } else if (this.ballotQueued) {
-      this.flushQueuedBallot();
-    }
-  }
-
-  async reviewVerdict(optionId) {
-    const review = this.review, to = VERDICT_STEPS[optionId];
-    if (!review || !to || !this.reviewWritable || !review.next.includes(to)) return;
-    const reviews = provider(this.plugin.app)?.reviews;
-    if (reviews?.version !== 1) throw new Error("Update and enable Orbit Identity first.");
-    await this.runMutation({ checkOwner: false, checkRevision: false }, async () => {
-      await reviews.transition(review.path, to, { expected: review.state });
-      report(this.ballotStatus, t("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }));
-    });
-  }
-
-  updateDirtyLabel() {
-    if (!this.dirtyLabel) return;
-    this.dirtyLabel.textContent = this.draft?.dirty ? t(this.draft.revision !== this.ownRevision ? "Unsaved answer kept. Your saved ballot changed elsewhere; review it before replacing it." : "Not saved yet") : "";
-    this.dirtyLabel.hidden = !this.draft?.dirty || !this.draft?.choices.has("other");
-  }
-
-  updateBallot(values, tally, own, state) {
-    const review = this.review, api = provider(this.plugin.app), members = membersKey(api);
-    this.ballotHelp.textContent = t(
-      state.stale ? "Provider unavailable. Any local draft is kept in this view."
-        : state.conflict || state.diagnostics.length ? "Voting is read-only until the journal is repaired."
-        : this.archived ? "This decision is archived. Unarchive it to vote again."
-        : review ? (review.state === "approved" ? "The page passed review. Reopen the review to change it." : !review.canReview ? "Only the page's reviewers give a verdict here." : "Choose Approve or Request changes; the page's review state and banner update too.")
-        : values.status === "draft" ? (values.owner === this.actor ? "Voting has not started. Start it when the options are ready." : "Voting has not started yet.")
-        : values.status === "closed" ? "Voting has ended."
-        : !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot."
-        : !state.allowed ? "You are not in this decision's eligible logins. Results remain visible."
-        : hasConflicts(own) ? "Your ballot has conflicts. Review More before saving."
-        : values.mode === "multiple" ? "Multiple choice \u00b7 saves a moment after your last click" : "Single choice \u00b7 a click saves your vote"
-    );
-    const leading = Math.max(0, ...Object.values(tally.counts || {}));
-    for (const [id, view] of this.optionElements) {
-      const selected = Boolean(this.draft?.choices.has(id)), count = tally.counts[id] || 0, share = tally.voters ? Math.round(count / tally.voters * 100) : 0;
-      view.control.disabled = review ? !this.reviewWritable || !review.next.includes(VERDICT_STEPS[id]) : !this.canVote;
-      view.control.setAttribute("aria-checked", String(selected));
-      view.control.classList.toggle("is-selected", selected);
-      view.control.classList.toggle("is-leading", count > 0 && count === leading);
-      view.control.classList.toggle("is-outcome", values.status === "closed" && values.outcome === id);
-      view.count.textContent = state.stale || state.conflict ? "\u2014" : String(count);
-      view.share.textContent = state.stale || state.conflict || !tally.voters ? "" : `${share}%`;
-      view.fill.style.transform = `scaleX(${(share / 100).toFixed(4)})`;
-      const voters = tally.ballots.filter(b => b.choices.includes(id));
-      view.voters.hidden = !voters.length;
-      const vKey = JSON.stringify([voters.map(b => [b.actor, b.preEdit]), members, language()]);
-      if (view.votersKey === vKey) continue;
-      view.votersKey = vKey; view.voters.replaceChildren();
-      for (const b of voters) {
-        const av = api?.renderPerson?.(view.voters, b.actor);
-        if (b.preEdit && av?.classList) { av.classList.add("is-pre-edit"); av.title = t("{name} \u00b7 cast before the edit", { name: personName(api, b.actor) }); av.setAttribute?.("aria-label", av.title); }
-      }
-    }
-    this.otherField.hidden = !values.allowOther || !this.draft?.choices.has("other") || !this.canVote;
-    if (!this.otherField.hidden) this.otherInput.materialize();
-    if (this.otherInput.value !== (this.draft?.otherText || "")) this.otherInput.value = this.draft?.otherText || "";
-    this.otherInput.disabled = !this.canEdit || this.busy;
-    if (this.ownConflictRevision !== `${this.actor}:${this.ownRevision}`) { showConflicts(this.ownConflictEl, own, api); this.ownConflictRevision = `${this.actor}:${this.ownRevision}`; }
-    const conflict = hasConflicts(own), resolvable = Object.keys(own?.conflicts || {}).every(k => BALLOT_FIELDS.has(k));
-    this.resolveField.hidden = !conflict;
-    this.resolveCheck.checked = Boolean(this.draft?.resolve);
-    this.resolveCheck.disabled = !this.canEdit || this.busy || !resolvable;
-    setLabel(this.saveButton, t(conflict ? "Resolve & save ballot" : "Save answer"));
-    setLabel(this.withdrawButton, t(conflict ? "Resolve & withdraw" : "Withdraw"));
-    const ready = !conflict || (resolvable && this.draft?.resolve);
-    this.saveButton.disabled = !this.canEdit || !ready;
-    this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !ready;
-    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || values.status === "closed" || Boolean(review) || this.archived;
-    const label = id => (id === "other" ? t("Other") : values.options?.find(o => o.id === id)?.label || historicLabel(this.lastDecision, id) || t("Unavailable option"));
-    const mine = !conflict && this.actor ? (tally.ballots || []).find(b => b.actor === this.actor) : null;
-    const myVoid = !conflict && this.actor ? (tally.void || []).find(e => e.actor === this.actor) : null;
-    const chosen = own ? (own.values.choices || []).map(label).join(t(", ")) || t("None") : "";
-    this.ballotSaved.textContent = conflict
-      ? t(resolvable ? "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More." : "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.")
-      : own?.values.withdrawn ? t("Your ballot was withdrawn. History is preserved.")
-      : myVoid ? t(this.canEdit ? "Your vote is void: {reason}. Please vote again." : "Your vote is void: {reason}.", { reason: t(VOID_REASONS[myVoid.reason] || "it no longer fits the vote") })
-      : mine?.preEdit ? t("You voted before the edit: {choices}", { choices: chosen })
-      : own ? t("You voted: {choices}", { choices: chosen }) : this.canEdit ? t("You have not voted yet.") : "";
-    this.ballotSaved.classList.toggle("is-warning", Boolean(myVoid));
-    this.confirmButton.hidden = !mine?.preEdit || !this.canEdit || Boolean(review);
-    this.confirmButton.disabled = !this.canEdit;
-    this.ballotSaved.parentNode.hidden = !this.ballotSaved.textContent;
-    this.updateDirtyLabel();
-  }
-
-  renderOther(tally) {
-    const responses = tally.ballots.filter(b => b.choices.includes("other")), api = provider(this.plugin.app);
-    this.otherResults.hidden = !responses.length;
-    memoRender(this, "otherResultsKey", this.otherResults, JSON.stringify([responses.map(r => [r.actor, r.otherText]), membersKey(api), language()]), box => {
-      if (!responses.length) return;
-      el(box, "h3", "orbit-ui-modal-section-title", t("Other answers"));
-      for (const r of responses) { const card = el(box, "article", "od-box od-col"); person(card, api, r.actor); el(card, "p", "od-prose", r.otherText); }
-    });
-  }
-
-  async saveBallot(withdrawn) {
-    if (!(this.canEdit || this.canVote) || !this.actor || !this.draft || this.busy) return;
-    clearTimeout(this.ballotTimer);
-    this.ballotTimer = null;
-    const actor = this.actor;
-    const draft = this.draft;
-    const version = draft.version || 0;
-    const expected = this.ownRevision;
-    const resolve = draft.resolve;
-    const choices = withdrawn ? [] : [...draft.choices];
-    const patch = { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
-    if (!withdrawn && !choices.length) throw new Error("Choose at least one option before saving your ballot.");
-    if (!withdrawn && choices.includes("other") && !patch.otherText.trim()) throw new Error("Type your Other response before saving.");
-    this.busy = true;
-    this.refresh();
-    let saved = false;
-    try {
-      const api = requireIdentity(this.plugin.app, actor);
-      if ((!this.alive && !this.closing) || !this.plugin.active) throw new Error("The decision view closed before saving. No new ballot was submitted.");
-      const decision = api.get("decision", this.id);
-      if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
-      const key = `${this.id}--${actor}`;
-      const own = api.get("ballot", key);
-      const conflicted = hasConflicts(own);
-      if (revision(own) !== expected) throw new Error("Your saved ballot changed during this action. Review the refreshed ballot, then save again.");
-      if (conflicted && (!resolve || Object.keys(own.conflicts).some(k => !BALLOT_FIELDS.has(k)))) throw new Error("Review and explicitly confirm resolution of every conflicting ballot field first.");
-      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...own?.values, ...patch, owner: actor } } };
-      this.refresh();
-      await queued(this.plugin, () => api.mutate("ballot", key, patch, { resolve: conflicted && resolve, expectedHeads: own?.heads || [] }));
-      const latest = api.get("ballot", key);
-      const rev = revision(latest);
-      this.ownBallot = latest;
-      this.ownRevision = rev;
-      if ((draft.version || 0) === version) this.drafts.delete(actor);
-      else Object.assign(draft, { revision: rev, seenRevision: rev, resolve: false });
-      saved = true;
-      report(this.ballotStatus, t(withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved."));
-    } finally {
-      this.pendingBallot = null;
-      this.busy = false;
-      this.refresh();
-      const q = this.ballotQueued;
-      this.ballotQueued = false;
-      if (saved && q) void this.saveDraft();
-    }
-  }
-
-  async recastBallot() {
-    const expected = this.ownRevision;
-    await this.runMutation({ guard: this.canEdit && Boolean(this.actor), checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. No new ballot was submitted." }, async (api, decision, actor) => {
-      if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
-      const own = api.get("ballot", `${this.id}--${actor}`);
-      if (!own || hasConflicts(own) || own.values.withdrawn || revision(own) !== expected) throw new Error("Your saved ballot changed during this action. Review the refreshed ballot, then save again.");
-      await queued(this.plugin, () => api.mutate("ballot", own.id, { decisionId: this.id, choices: [...own.values.choices], otherText: own.values.otherText, withdrawn: false }, { expectedHeads: own.heads }));
-      this.drafts.delete(actor);
-      report(this.ballotStatus, t("Your vote was saved."));
-    });
-  }
-
-  renderVotes(values, decision, tally, api) {
-    const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [], show = values.status === "open" && !this.review && (pre.length > 0 || voided.length > 0);
-    this.votesEl.hidden = !show;
-    memoRender(this, "votesKey", this.votesEl, show ? JSON.stringify([pre.map(b => [b.actor, b.choices]), voided.map(e => [e.actor, e.choices, e.reason]), values.options, language()]) : "", box => {
-      if (!show) return;
-      el(sectionHeader(box, "Votes to check"), "span", "od-sub od-auto", t("The vote changed after these were cast."));
-      const list = el(box, "div", "od-col"), label = id => (id === "other" ? t("Other") : plainLabel(historicLabel(decision, id) || t("Unavailable option"), 48));
-      const addRow = (entry, mark, tone, note = "") => {
-        const line = el(list, "div", "orbit-decisions-vote-row", undefined, { data: { state: tone === "red" ? "void" : "pre-edit" } });
-        person(line, api, entry.actor);
-        el(line, "span", "od-vch", entry.choices.map(label).join(t(", ")));
-        chip(line, t(mark), tone);
-        if (note) el(line, "span", "od-sub", note);
-      };
-      for (const e of pre) addRow(e, "Cast before the edit", "yellow");
-      for (const e of voided) addRow(e, "Void", "red", t(VOID_REASONS[e.reason] || "it no longer fits the vote"));
-    });
-  }
-
-  startEdit() {
-    if (!this.canEditDefinition || this.busy || this.editing || !this.lastDecision) return;
-    if (this.editingContext) this.editContext(false);
-    this.choosing = false;
-    const decision = this.lastDecision, values = decision.values, form = this.editEl;
-    this.editing = { heads: [...decision.heads], revision: this.decisionRevision };
-    this.titleInput.value = values.title || "";
-    form.replaceChildren();
-    const editor = buildOptionEditor(form, { sortable: true, onInput: () => this.renderEditEffects(), onSync: () => this.renderEditEffects() });
-    const rules = buildRuleFields(el(form, "div", "orbit-ui-form-grid"), {
-      app: this.plugin.app, mode: values.mode, closesAt: values.closesAt, quorum: values.quorum ?? 1, eligible: values.eligible || [],
-      onChange: () => this.renderEditEffects(), onMode: () => editor.sync(rules.modeInput.value === "multiple"),
-    });
-    const other = checkbox(form, "Allow Other with a written answer", values.allowOther !== false, { data: { field: "other" }, on: { change: () => this.renderEditEffects() } });
-    const effects = el(form, "div", "od-box od-col", undefined, { role: "status" });
-    Object.assign(this.editing, { editor, rows: editor.rows, mode: rules.modeInput, deadline: rules.deadlineInput, time: rules.timeInput, quorum: rules.quorumInput, voterState: rules.state, other, effects, status: feedbackLine(form) });
-    editor.setRows(values.options || []);
-    editor.sync(rules.modeInput.value === "multiple");
-    this.holdKeys();
-    this.refresh();
-    this.titleInput.focus?.();
-  }
-
-  editValues(decision = this.lastDecision) {
-    const ed = this.editing, original = decision.values.closesAt || "";
-    const rows = ed.rows.map(e => ({ id: e.id || undefined, label: e.input.value.replace(/\s+/g, " ").trim() })).filter(r => r.label);
-    let closesAt = deadlineIso(ed.deadline.value, ed.time.value);
-    if (original && closesAt && Math.floor(Date.parse(original) / 60000) === Math.floor(Date.parse(closesAt) / 60000)) closesAt = original;
-    const valid = validateDecisionInput({ title: this.titleInput.value, labels: rows.map(r => r.label), mode: ed.mode.value === "multiple" ? "multiple" : "single", allowOther: ed.other.checked, eligible: ed.voterState.eligible, quorum: ed.quorum.value, closesAt, api: provider(this.plugin.app), now: closesAt && closesAt !== original ? Date.now() : null });
-    return { ...valid, options: assignOptionIds(decision, rows) };
-  }
-
-  renderEditEffects() {
-    const ed = this.editing, decision = this.lastDecision;
-    if (!ed?.effects || !decision) return;
-    const api = provider(this.plugin.app), box = ed.effects;
-    let patch = null;
-    try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch {}
-    const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
-    this.editSaveButton.disabled = Boolean(patch) && !changed;
-    if (changed) {
-      const eff = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: heldBallotsFor(api)(decision.id) });
-      for (const reason of Object.keys(VOID_EFFECTS)) { const actors = eff.voided.filter(e => e.reason === reason).map(e => e.actor); if (actors.length) lines.push([t(VOID_EFFECTS[reason], { names: namesOf(api, actors) }), "warning"]); }
-      if (eff.recheck && eff.counted.length) lines.push([t("The question, options, voting mode or Other change: everyone who voted ({count}) is asked to check their vote again.", { count: eff.counted.length }), ""]);
-      if (eff.restored.length) lines.push([t("{names}: their votes count again.", { names: namesOf(api, eff.restored.map(e => e.actor)) }), ""]);
-      if (!lines.length) lines.push([t("Votes already cast stay as they are."), ""]);
-    } else if (patch) lines.push([t("Nothing has changed yet."), "muted"]);
-    box.replaceChildren();
-    const stale = ed.revision !== this.decisionRevision;
-    box.hidden = !lines.length && !stale;
-    if (lines.length) {
-      el(box, "div", "orbit-ui-modal-section-title", t("When you save"));
-      const list = el(box, "ul", "od-efl");
-      for (const [text, tone] of lines) element(list, "li", text, undefined, tone ? { data: { tone } } : undefined);
-    }
-    if (stale) el(box, "p", "od-sub is-warning", t("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version."));
-  }
-
-  renderEditMode(values, decision, unavailable) {
-    if (this.editing && !this.busy && (!this.canEditDefinition || unavailable)) {
-      this.editing = null; if (!this.editingContext) this.releaseKeys();
-      report(this.ownerStatus, t("Editing stopped: this vote can no longer be edited."), "error");
-    }
-    const editing = Boolean(this.editing);
-    this.root.classList.toggle("is-editing", editing);
-    this.editEl.hidden = this.titleInput.hidden = this.editActions.hidden = !editing;
-    this.titleEl.hidden = editing;
-    if (!editing) { if (this.editEl.children.length) this.editEl.replaceChildren(); return; }
-    this.renderEditEffects();
-  }
-
-  cancelEdit() {
-    if (!this.editing || this.busy) return;
-    this.endEdit();
-    this.editButton?.focus?.();
-  }
-
-  endEdit() {
-    this.editing = null;
-    if (!this.editingContext) this.releaseKeys();
-    this.refresh();
-  }
-
-  async saveEdit() {
-    const ed = this.editing;
-    if (!ed || this.busy) return;
-    if (!this.canManage) throw new Error("Only the owner can update a conflict-free decision.");
-    this.editValues();
-    let saved = null;
-    await this.runMutation({ checkRevision: false, checkFormat2: true, onFinally: () => { if (saved && this.editing === ed) this.endEdit(); else this.refresh(); } }, async (api, decision) => {
-      if (decision.archived || pageDeleted(this.plugin.app, decision)) throw new Error("This decision is archived. Restore it before changing it, voting or commenting.");
-      if (decision.values.status !== "draft" && decision.values.status !== "open") throw new Error("Only a draft or an open vote can change. Reopen voting first.");
-      if (!sameHeads(decision.heads, ed.heads)) throw new Error("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.");
-      const patch = definitionChanges(decision.values, this.editValues(decision));
-      if (Object.keys(patch).length) await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, patch), { expectedHeads: decision.heads }));
-      saved = patch;
-    });
-    report(this.ownerStatus, t(!Object.keys(saved).length ? "Nothing changed." : RECHECK.some(k => Object.hasOwn(saved, k)) ? "Saved. Everyone who voted is asked to check their vote again." : "Saved."));
-    this.editButton?.focus?.();
-  }
-
-  renderSuperseded(incoming) {
-    const by = incoming.filter(e => e.relation === "supersedes"), first = by[0]?.record || null;
-    this.supersededEl.hidden = !first;
-    memoRender(this, "supersededKey", this.supersededEl, first ? JSON.stringify([first.id, first.values?.title, by.length, language()]) : "", box => {
-      if (!first) return;
-      if (typeof setIcon === "function") setIcon(el(box, "span", "od-ico"), "replace");
-      const text = element(box, "div");
-      const link = kit.inlineLink(text, { label: plainLabel(first.values?.title || t("Untitled decision"), 80), onClick: () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus) });
-      link.classList.add("orbit-decisions-inline-link");
-      sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
-    });
-  }
-
-  openOtherDecision(id) { this.closeDialog?.(); return this.plugin.openDecision(id); }
-
-  linkRow(link, api, incoming = false, record = null, states = null) {
-    const app = this.plugin.app, row = { kind: link.kind, target: link.target, relation: link.relation, incoming };
-    if (link.kind === "task") {
-      const task = api?.get?.("task", link.target);
-      Object.assign(row, { label: "Task", tone: LINK_TONES.task, title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
-      if (task && canOpenTask(app, api, link.target)) row.open = () => this.openTask(link.target);
-    } else if (link.kind === "page") {
-      const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/"), known = states?.stateOf(target);
-      Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "", missing: !(file instanceof TFile), document: DOCUMENT_STATE_LOOKS[known?.state] ? { state: known.state, path: known.path } : null });
-      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(target); this.closeDialog?.(); };
-    } else {
-      const other = record || api?.get?.("decision", link.target);
-      Object.assign(row, { label: (incoming ? REVERSE_LABELS : LINK_LABELS)[link.relation] || "Related", tone: LINK_TONES[link.relation] || "gray", title: other ? plainLabel(other.values?.title || t("Untitled decision"), 120) : t("Unavailable decision"), missing: !other, status: other ? decisionChip(other, api) : null });
-      if (other) row.open = () => this.openOtherDecision(link.target);
-    }
-    return row;
-  }
-
-  renderLinks(values, decision, api, incoming, writable) {
-    const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.archived && !this.review, states = documentStates(this.plugin.app);
-    const rows = [...outgoingLinks(values).map(l => this.linkRow(l, api, false, null, states)), ...incoming.map(e => this.linkRow({ kind: "decision", target: e.record.id, relation: e.relation }, api, true, e.record))];
-    const show = rows.length > 0 || editable;
-    this.linksEl.hidden = !show;
-    memoRender(this, "linksKey", this.linksBody, show ? JSON.stringify([rows, editable, language()]) : "", box => {
-      if (!show) return;
-      const head = sectionHeader(box, "Links");
-      if (rows.length) el(head, "span", "orbit-ui-count", String(rows.length));
-      if (editable) {
-        const add = kitButton(head, "Add link", e => this.openLinkMenu(e, add), { icon: "plus", mods: ["quiet", "small"], actionName: "add-link", cls: "od-auto" });
-        add.setAttribute("aria-haspopup", "menu");
-      }
-      const list = el(box, "div", "od-col");
-      if (!rows.length) el(list, "p", "od-note", t("No links yet. Link the tasks, pages and decisions this vote belongs with."));
-      for (const row of rows) {
-        const line = el(list, "div", "orbit-decisions-link-row", undefined, { data: { kind: row.kind } });
-        chip(line, t(row.label), row.tone);
-        const title = el(line, "span", `orbit-decisions-link-title od-trim${row.missing ? " is-missing" : ""}`, row.open ? undefined : row.title);
-        if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
-        if (row.meta) el(line, "span", "od-lmeta od-sub od-trim", row.meta);
-        if (row.document) documentStateChip(line, row.document, { size: "m" });
-        if (row.status) chip(line, row.status.text, row.status.tone);
-        if (editable && !row.incoming) {
-          const rm = iconButton(line, "x", t("Remove {name}", { name: row.title }),
-            () => this.act(rm, () => this.changeLinks({ remove: [{ kind: row.kind, target: row.target }] }), this.linksStatus).then(res => { if (res !== false && !rm.isConnected) this.linksBody.querySelector("[data-action=\"add-link\"]")?.focus?.(); }), "od-lrm");
-          rm.dataset.action = "remove-link";
-        }
-      }
-    });
-  }
-
-  openLinkMenu(event, anchor) {
-    if (typeof Menu !== "function") return;
-    const menu = new Menu(), api = provider(this.plugin.app), vals = this.lastDecision?.values;
-    const add = (title, icon, fn) => menu.addItem(i => { i.setTitle(t(title)); i.setIcon?.(icon); i.onClick(() => { void this.plugin.guard(fn, this.linksStatus); }); });
-    const apply = list => this.afterWrites(() => this.changeLinks({ add: list }));
-    add("Task\u2026", "list-checks", () => pickTasks(this.plugin.app, { tasks: safeList(api, "task").filter(x => !hasConflicts(x)), exclude: outgoingLinks(vals).filter(l => l.kind === "task").map(l => l.target), multiple: true, title: t("Link tasks"), applyLabel: t("Link"), onApply: ids => apply(ids.map(target => ({ kind: "task", target, relation: "link" }))) }));
-    add("Page\u2026", "file-text", () => pickNotes(this.plugin.app, { exclude: outgoingLinks(followedLinks(api, vals)).filter(l => l.kind === "page").map(l => l.target), title: t("Link pages"), onApply: paths => apply(paths.map(target => ({ kind: "page", target, relation: "link" }))) }));
-    menu.addSeparator();
-    for (const [title, icon, rel] of [["Supersedes a decision\u2026", "replace", "supersedes"], ["Follows a decision\u2026", "corner-down-right", "follows"], ["Related decision\u2026", "link-2", "related"]]) {
-      add(title, icon, () => {
-        const same = new Set(outgoingLinks(vals).filter(l => l.kind === "decision" && l.relation === rel).map(l => l.target));
-        pickDecision(this.plugin.app, { title: t(PICK_TITLES[rel]), decisions: safeList(api, "decision").filter(r => r.id !== this.id && !same.has(r.id)), onApply: id => apply([{ kind: "decision", target: id, relation: rel }]) });
-      });
-    }
-    const box = anchor?.getBoundingClientRect?.();
-    if (event && event.detail !== 0 && (event.clientX || event.clientY)) menu.showAtMouseEvent(event);
-    else if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, anchor.ownerDocument);
-  }
-
-  async changeLinks(change) {
-    if (!this.canManage || this.busy) throw new Error("Only the owner can update a conflict-free decision.");
-    await this.runMutation({ checkFormat2: true }, async (api, decision) => {
-      const next = applyLinkChanges(followedLinks(api, decision.values), change, { taskExists: id => { const x = api.get("task", id); return Boolean(x) && !hasConflicts(x); } });
-      if (next.links.length > MAX_LINKS) throw new Error("A decision links at most 50 tasks, pages and decisions.");
-      const patch = linkPatch(decision.values, next);
-      if (patch.taskId) checkTask(api, patch.taskId);
-      if (Object.keys(patch).length) await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
-      report(this.linksStatus, t(change.remove?.length ? "Link removed." : "Linked."));
-    });
-  }
-}
-
-function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true } = {}) {
-  containerEl.classList.add("orbit-decisions-dialog");
-  if (embedded) containerEl.classList.add("orbit-decisions-modal", "is-embedded");
-  const child = new DecisionRenderChild(containerEl, plugin, id, sourcePath, { close, embedded });
-  child.load();
-  const cid = typeof commentId === "string" ? commentId : "";
-  if (cid) child.focusComment?.(cid);
-  else if (discussion) child.discussionCleanup?.open?.({ scroll: true });
-  if (ballot && !cid) child.focusBallot?.();
-  return { child, focusComment: target => child.focusComment?.(target), focusBallot: () => child.focusBallot?.(), runPrimary: () => child.runPrimary?.(), refresh: () => child.refresh?.(), destroy: () => { child.unload(); containerEl.replaceChildren(); } };
-}
-
-class DecisionModal extends Modal {
-  constructor(plugin, id, { discussion = false, ballot = false, commentId = "" } = {}) { super(plugin.app); Object.assign(this, { plugin, id, discussion, ballot, commentId: typeof commentId === "string" ? commentId : "" }); }
-
-  onOpen() {
-    this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-decisions-modal", "orbit-decisions-reader-modal");
-    if (this.titleEl) this.titleEl.hidden = true;
-    const handle = this.pane = mountDecisionDetail(this.contentEl, this.plugin, this.id, { close: () => this.close(), discussion: this.discussion, ballot: this.ballot, commentId: this.commentId, embedded: false });
-    this.child = handle.child;
-    if (this.child.titleId) this.modalEl.setAttribute("aria-labelledby", this.child.titleId);
-    this.scope?.register?.(["Mod"], "Enter", () => { this.child?.runPrimary?.(); return false; });
-  }
-
-  onClose() { this.pane?.destroy?.(); this.plugin.modals.delete(this); }
-}
-
-const DecisionOwner = __orbitUse("orbit-decisions/src/dialog/owner.js");
-for (const [name, desc] of Object.entries(Object.getOwnPropertyDescriptors(DecisionOwner.prototype))) {
-  if (name !== "constructor") Object.defineProperty(DecisionRenderChild.prototype, name, desc);
-}
-
-module.exports = { DecisionRenderChild, DecisionModal, mountDecisionDetail };
-
-},
-"orbit-decisions/src/dialog/owner.js": (module, exports) => {
-"use strict";
-
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
-const { endPlan, tieBreakerOf, tiebreakReady, distinctOtherAnswers, REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS } = __orbitUse("orbit-decisions/src/results.js");
-const { el, element, button, kitButton, setLabel, setButtonIcon, memoRender, uniqueId, report, personName, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
-const { END_REASONS, endRefusal } = __orbitUse("orbit-decisions/src/errors.js");
-const { revision, REPAIR_LABELS, deadlineIso, localTime, localDate, dateLabel, voteState, optionLabel, plainLabel, cascadeCounts, armedText } = __orbitUse("orbit-decisions/src/vote-view.js");
-const { queued, provider, withMovedLinks } = __orbitUse("orbit-decisions/src/providers.js");
-const { checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
-
-class DecisionOwner {
-  async setArchived(archive) {
-    await this.runMutation({ guard: this.canArchive, checkConflicts: false }, async (api, decision) => {
-      if (archive) await api.archive("decision", this.id, { expectedHeads: decision.heads }); else await api.unarchive("decision", this.id);
-      report(this.ownerStatus, t(archive ? "Archived. Votes, results and the discussion stay readable." : "Unarchived. Voting and comments are available again."));
-    });
-  }
-
-  updateOwner(values, api, unavailable, vote) {
-    const owner = Boolean(this.manages);
-    if (!this.ownerDraft || (!this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision)) {
-      this.ownerDraft = { rationale: values.rationale || "", dirty: false, revision: this.decisionRevision };
-    }
-    if (!this.ownerDraft.dirty) this.ownerDraft.rationale = values.rationale || "";
-    if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
-    this.contextSave.disabled = !this.canManage || unavailable;
-    this.rationaleInput.disabled = this.contextSave.disabled || this.busy;
-    const status = values.status, phase = vote?.phase || "", frozen = this.archived || Boolean(this.review);
-    const otherWaits = phase === "ended" && vote?.waiting === "owner" && Boolean(vote.result?.other);
-    const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
-      ? endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) }) : null;
-    if (this.choosing && plan?.code !== "choose") this.choosing = false;
-    if (this.reopening && phase !== "ended" && phase !== "closed") this.reopening = false;
-    const definable = owner && Boolean(this.format2) && (status === "draft" || status === "open") && !frozen && !unavailable;
-    this.canEditDefinition = definable && this.canManage;
-    this.editButton.hidden = !definable || this.choosing || Boolean(this.editing);
-    this.editButton.disabled = !this.canManage;
-    this.editHint.hidden = !(owner && !this.format2 && this.teamKnown && (status === "draft" || status === "open") && !frozen && !unavailable);
-    this.editHint.textContent = this.editHint.hidden ? "" : t("Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings \u2192 Team decisions).");
-    this.renderTieChoice(values, plan);
-    if (owner && api && !this.archived) {
-      const cKey = typeof api.journalRevision === "function" ? `${api.journalRevision()}:${language()}` : null;
-      if ((cKey === null || cKey !== this.cascadeKey) && !this.deleteButton?.classList.contains("is-armed")) {
-        this.cascadeKey = cKey;
-        this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
-      }
-    }
-    this.deleteButton.hidden = !owner || this.archived;
-    this.deleteButton.disabled = !this.canManage;
-    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || Boolean(this.archivedDerived);
-    setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
-    setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
-    this.archiveButton.disabled = !this.canArchive || unavailable;
-    const reopenable = phase === "closed" || (phase === "ended" && Boolean(this.format2)), activePhase = phase === "draft" || phase === "voting";
-    this.closeButton.hidden = !owner || frozen || this.choosing || this.reopening || (!activePhase && !otherWaits && !reopenable);
-    setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
-    this.closeButton.classList.toggle("mod-primary", activePhase || otherWaits);
-    this.closeButton.classList.toggle("mod-quiet", !activePhase && !otherWaits);
-    const refused = Boolean(plan) && !plan.ok && plan.code !== "choose";
-    this.closeButton.disabled = !this.canManage || unavailable || refused;
-    const reason = refused ? END_REASONS[plan.code] || "" : plan?.stop ? END_REASONS.tie : "";
-    this.endReason.textContent = reason ? t(reason, { name: personName(api, plan?.decider) }) : "";
-    this.endReason.hidden = !reason || this.closeButton.hidden;
-    this.applyButton.hidden = !owner || (phase !== "ended" && phase !== "closed") || !vote?.outcome || !values.taskId || frozen;
-    this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
-    this.applyButton.disabled = !this.canManage || unavailable;
-    this.updateOwnerDraftLabel();
-  }
-
-  renderChoiceSection(box, { title, help, otherAnswers = [], ids, values, onPick, disabled = false, onCancel = null }) {
-    el(box, "h3", "orbit-ui-modal-section-title", title);
-    el(box, "p", "orbit-ui-field-help", help);
-    if (otherAnswers.length >= 2) {
-      const list = el(box, "ul", "od-efl");
-      for (const ans of otherAnswers) element(list, "li", ans);
-    }
-    const row = el(box, "div", "orbit-decisions-tie-options od-flex");
-    const buttons = ids.map(id => {
-      const ctrl = kitButton(row, "", () => this.act(ctrl, () => onPick(id), this.ownerStatus), { mods: ["small"] });
-      ctrl.dataset.option = id;
-      ctrl.labelEl.setAttribute("inert", "");
-      renderMarkdown(this, ctrl.labelEl, optionLabel(values, id), this.plugin.app, this.sourcePath);
-      ctrl.disabled = disabled;
-      return ctrl;
-    });
-    if (onCancel) { el(row, "span", "orbit-ui-spacer"); kitButton(row, "Cancel", onCancel, { mods: ["quiet", "small"] }); }
-    return buttons;
-  }
-
-  renderTieChoice(values, plan) {
-    const show = this.choosing && plan?.code === "choose", otherAnswers = show ? (plan.otherAnswers || distinctOtherAnswers(this.vote?.tally)) : [];
-    this.ownerEl.hidden = !show;
-    memoRender(this, "tieKey", this.ownerEl, show ? JSON.stringify([plan.tied, Boolean(plan.other), Boolean(plan.otherConflict), otherAnswers, values.options, this.canManage, language()]) : "", box => {
-      if (!show) return;
-      this.tieButtons = this.renderChoiceSection(box, {
-        title: t(plan.other ? "Other leads: choose the result" : "Tied: choose the result"),
-        help: t(plan.other || plan.otherConflict ? "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result." : "These options have the most votes. You break the tie: the option you choose becomes the result."),
-        otherAnswers: plan.other || plan.otherConflict ? otherAnswers : [], ids: plan.tied, values, disabled: !this.canManage,
-        onPick: id => this.endVoting(id), onCancel: () => { this.choosing = false; this.refresh(); this.closeButton?.focus?.(); },
-      });
-    }, { markdown: true });
-  }
-
-  updateOwnerDraftLabel() {
-    if (!this.ownerDraftLabel) return;
-    this.ownerDraftLabel.textContent = this.ownerDraft?.dirty && this.ownerDraft.revision !== this.decisionRevision ? t("Unsaved changes kept. The decision changed elsewhere; review it before saving.") : "";
-    this.ownerDraftLabel.hidden = !this.ownerDraftLabel.textContent;
-  }
-
-  async saveOwner(mode) {
-    await this.runMutation({ guard: this.canManage }, async (api, decision) => {
-      const patch = withMovedLinks(api, decision.values, { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) });
-      const saved = await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
-      const dl = voteState(api, saved || decision)?.deadline || decision.values.closesAt, past = Boolean(dl) && Date.parse(dl) <= Date.now();
-      report(this.ownerStatus, t(mode !== "reopen" ? "Voting started." : past ? "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result." : "Voting reopened. The original deadline still applies."));
-    });
-  }
-
-  startReopen() {
-    const vote = this.vote, past = Boolean(vote?.deadline) && Date.parse(vote.deadline) <= Date.now();
-    if (past && this.format2) {
-      this.reopening = true;
-      this.refresh();
-      this.reopenDate?.focus?.();
-      this.reopenEl?.scrollIntoView?.({ block: "nearest" });
-    } else if (vote?.phase === "closed") {
-      void this.act(this.closeButton, () => this.saveOwner("reopen"), this.ownerStatus);
-    }
-  }
-
-  renderReopen(values, vote) {
-    const show = Boolean(this.reopening) && Boolean(this.format2) && (vote?.phase === "ended" || vote?.phase === "closed") && this.canManage;
-    this.reopenEl.hidden = !show;
-    memoRender(this, "reopenKey", this.reopenEl, show ? JSON.stringify([vote.phase, vote.deadline, language()]) : "", box => {
-      if (!show) { this.reopenDate = null; return; }
-      el(box, "h3", "orbit-ui-modal-section-title", t("Reopen voting"));
-      el(box, "p", "orbit-ui-field-help", t("The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again."));
-      const row = el(box, "div", "od-flex");
-      this.reopenDate = dateField(row, { value: localDate(new Date(Date.now() + 3 * 86400000).toISOString()), label: t("Deadline") });
-      this.reopenTime = el(row, "input", "", undefined, { type: "time", value: "23:59", "aria-label": t("Time") });
-      const actions = el(box, "div", "od-flex");
-      el(actions, "span", "orbit-ui-spacer");
-      kitButton(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.closeButton?.focus?.(); }, { mods: ["quiet", "small"] });
-      const btn = kitButton(actions, "Reopen voting", () => this.act(btn, () => this.saveReopen(), this.ownerStatus), { mods: ["primary", "small"], actionName: "reopen" });
-    });
-  }
-
-  async saveReopen() {
-    if (!this.canManage || this.busy || !this.reopenDate) return;
-    const closesAt = deadlineIso(this.reopenDate.value, this.reopenTime?.value || "23:59");
-    if (!closesAt || Date.parse(closesAt) <= Date.now()) throw new Error("Choose a deadline in the future.");
-    await this.runMutation({ checkFormat2: true }, async (api, decision) => {
-      const patch = withMovedLinks(api, decision.values, { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt });
-      await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
-      this.reopening = false;
-      report(this.ownerStatus, t("Voting reopened until {date}.", { date: dateLabel(closesAt) }));
-    });
-  }
-
-  async endVoting(choice = "") {
-    if (!this.canManage || this.busy || !this.lastDecision) return;
-    const actor = this.actor, decision = this.lastDecision, api = provider(this.plugin.app);
-    if (!choice) {
-      const plan = endPlan(decision, voteState(api, decision), { actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) });
-      if (plan.code === "choose") { this.chooseTie(); return; }
-      if (!plan.ok) throw endRefusal(plan, api);
-    }
-    this.busy = true;
-    this.refresh();
-    try {
-      if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
-      const ended = await this.plugin.endVote(this.id, { expectedHeads: decision.heads, choice, actor });
-      this.choosing = false;
-      const v = ended?.values || {};
-      report(this.ownerStatus, v.status === "open" ? t("Voting stopped. {name} breaks the tie, and the vote ends with that choice.", { name: personName(api, tieBreakerOf(api) || v.owner) })
-        : v.outcome ? t("Voting ended. Result: {label}", { label: plainLabel(optionLabel(v, v.outcome)) }) : t("Voting ended. The final counts are the result."));
-    } catch (error) {
-      if (error?.code === "choose") { this.busy = false; this.chooseTie(); return; }
-      throw error;
-    } finally { this.busy = false; this.refresh(); }
-  }
-
-  chooseTie() {
-    this.choosing = true;
-    this.refresh();
-    this.tieButtons?.find(c => !c.disabled)?.focus?.();
-    this.ownerEl?.scrollIntoView?.({ block: "nearest" });
-  }
-
-  async saveContext() {
-    const text = String(this.ownerDraft?.rationale ?? this.rationaleInput.value).trim();
-    await this.runMutation({ guard: this.canManage }, async (api, decision) => {
-      if (text !== (decision.values.rationale || "")) {
-        await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { rationale: text }), { expectedHeads: decision.heads }));
-      }
-      this.ownerDraft = null;
-      this.editingContext = false;
-      this.releaseKeys();
-      report(this.contextStatus, t(text ? "Context saved." : "Context removed."));
-    });
-  }
-
-  async saveOwnerField(name, value) {
-    await this.runMutation({ guard: this.canManage }, async (api, decision) => {
-      if (name === "taskId" && value) checkTask(api, value);
-      if ((decision.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
-      await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { [name]: value }), { expectedHeads: decision.heads }));
-      report(this.ownerStatus, t("Saved."));
-    });
-  }
-
-  async deleteDecision() {
-    await this.runMutation({ guard: this.canManage, checkConflicts: false, closedError: "The decision view closed before deleting. Nothing was deleted.", ownerError: "Only the owner can delete this decision." }, async (_api, decision) => {
-      await this.plugin.deleteDecision(this.id, decision.heads);
-      this.closeDialog?.();
-    });
-  }
-
-  renderTieBreak(values, decision, vote, api, writable) {
-    const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.review;
-    const tied = waits ? vote.result?.tied || [] : [], decider = tieBreakerOf(api) || values.owner, mine = Boolean(this.actor) && this.actor === decider;
-    const records = this.actor === values.owner || (Boolean(this.format2) && typeof api?.tiebreak === "function");
-    const ready = waits && tiebreakReady(vote), otherAnswers = waits && tied.includes("other") ? distinctOtherAnswers(vote.tally) : [];
-    this.tieBreakEl.hidden = !waits;
-    memoRender(this, "tieBreakKey", this.tieBreakEl, waits ? JSON.stringify([waits && mine && records && writable && ready && tied.length > 0, mine, records, ready, tied, otherAnswers, decider, values.options, language()]) : "", box => {
-      this.tieBreakButtons = undefined;
-      if (!waits) return;
-      if (!mine || !records || !ready) {
-        el(box, "h3", "orbit-ui-modal-section-title", t(mine ? "Tied: break the tie" : "Tied at the deadline"));
-        el(box, "p", mine ? "orbit-ui-field-help" : "od-note", !mine ? t("These options have the most votes. {name} breaks the tie, and the vote's result is their choice.", { name: personName(api, decider) })
-          : !records ? t("You break this tie once the team uses decision format 2 (Orbit Identity settings \u2192 Team decisions).")
-          : t("Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.", { time: localTime(new Date(Date.parse(vote.deadline) + GRACE_MS).toISOString()) }));
-        return;
-      }
-      this.tieBreakButtons = this.renderChoiceSection(box, {
-        title: t("Tied: break the tie"),
-        help: t(this.actor === values.owner ? "These options have the most votes. You break the tie: the option you choose becomes the result." : "These options have the most votes. As the team's tie-breaker you choose the result."),
-        otherAnswers, ids: tied, values, onPick: id => this.breakTie(id),
-      });
-    }, { markdown: true });
-  }
-
-  async breakTie(choice) {
-    if (this.busy) return;
-    const values = this.lastDecision?.values || {};
-    if (this.actor && this.actor === values.owner) return this.endVoting(choice);
-    await this.runMutation({ checkOwner: false, checkRevision: false, closedError: "The decision view closed before saving. Nothing was recorded." }, async api => {
-      if (typeof api.tiebreak !== "function") throw new Error("Update Orbit Identity to break ties.");
-      await api.tiebreak(this.id, choice);
-      report(this.ownerStatus, t("Recorded: {label}. It is the vote's result.", { label: plainLabel(optionLabel(values, choice)) }));
-    });
-  }
-
-  renderRepair(decision, api, writable) {
-    const values = decision.values, show = Boolean(api && this.actor && values.owner === this.actor && repairable(decision));
-    this.repairEl.hidden = !show;
-    if (!show) {
-      if (this.repairKey) {
-        this.repairKey = "";
-        this.repairDraft = null;
-        clearMarkdown(this, this.repairEl);
-        this.repairEl.replaceChildren();
-      }
-      return;
-    }
-    const conflicts = decision.conflicts, recorded = revision(decision), multiple = values.mode === "multiple", plan = repairPlan(decision, voteState(api, repairView(decision)));
-    if (!plan) return;
-    if (!this.repairDraft || this.repairDraft.revision !== recorded) this.repairDraft = { revision: recorded, ...plan.target };
-    const draft = this.repairDraft;
-    memoRender(this, "repairKey", this.repairEl, JSON.stringify([recorded, draft, plan.target, writable, language()]), box => {
-      el(box, "h3", "orbit-ui-modal-section-title", t("Resolve conflicts"));
-      el(box, "p", "orbit-ui-field-help", t("Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.", { fields: Object.keys(conflicts).map(f => t(REPAIR_LABELS[f])).join(t(", ")) }));
-      const order = [...(values.options || []).map(o => o.id), "other"], rank = v => { const i = order.indexOf(v); return i < 0 ? order.length : i; };
-      const versions = f => [...new Set([...(conflicts[f] || []).map(e => e.value), plan.target[f]].filter(v => typeof v === "string"))].sort((a, b) => (f === "outcome" ? rank(a) - rank(b) : f === "closesAt" ? (Date.parse(a) || 0) - (Date.parse(b) || 0) : 0));
-      const label = (f, v) => (f === "status" ? t(v === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (v ? dateLabel(v) : t("No deadline")) : v ? plainLabel(optionLabel(values, v)) : t("No result"));
-      const choose = (f, v) => { draft[f] = v; if (f === "status") draft.outcome = v === "closed" ? draft.outcome || plan.target.outcome || versions("outcome").find(Boolean) || "" : ""; this.refresh(); };
-      const row = (f, choices, disabled = false) => {
-        const line = el(box, "div", "od-flex"), title = el(line, "span", "od-rlbl od-note", t(REPAIR_LABELS[f]), { id: uniqueId("orbit-decisions-repair") });
-        const group = element(line, "div", undefined, "orbit-ui-segmented orbit-decisions-repair-choices", { role: "group", "aria-labelledby": title.id });
-        for (const v of choices) { const ctrl = button(group, label(f, v), () => choose(f, v)); ctrl.setAttribute("aria-pressed", String(draft[f] === v)); ctrl.disabled = disabled || !writable; }
-      };
-      if (Object.hasOwn(conflicts, "status") || Object.hasOwn(conflicts, "outcome")) { row("status", ["open", "closed"]); if (!multiple) row("outcome", versions("outcome").filter(Boolean), draft.status !== "closed"); }
-      if (Object.hasOwn(conflicts, "closesAt")) row("closesAt", versions("closesAt"));
-      const st = plan.target, summary = st.status === "closed" ? [t("Closed"), multiple ? t("final counts") : label("outcome", st.outcome)].join(" \u00b7 ") : [t("Voting"), ...(st.closesAt ? [t("Closes {date}", { date: dateLabel(st.closesAt) })] : [])].join(" \u00b7 ");
-      el(box, "p", "od-note", t("From the votes: {state}", { state: summary }));
-      const actions = el(box, "div", "od-flex");
-      const recompute = kitButton(actions, "Recompute from the votes", () => { Object.assign(draft, plan.target); this.refresh(); }, { icon: "refresh-cw", mods: ["quiet", "small"] });
-      recompute.disabled = !writable || REPAIRABLE.every(f => draft[f] === plan.target[f]);
-      el(actions, "span", "orbit-ui-spacer");
-      const resolve = kitButton(actions, "Resolve conflicts", () => this.act(resolve, () => this.resolveConflict(), this.ownerStatus), { mods: ["primary", "small"], actionName: "resolve-conflicts" });
-      resolve.disabled = !writable || (draft.status === "closed" && !multiple && !draft.outcome);
-    }, { markdown: true });
-  }
-
-  async resolveConflict() {
-    const decision = this.lastDecision, draft = this.repairDraft;
-    if (!decision || !draft || this.busy || !repairable(decision)) return;
-    const values = decision.values, target = { status: draft.status, outcome: draft.status === "closed" ? draft.outcome : "", closesAt: draft.closesAt };
-    if (target.status === "closed" && values.mode !== "multiple" && !target.outcome) throw new Error("Choose a result for a closed vote.");
-    const patch = {};
-    for (const f of REPAIRABLE) if (Object.hasOwn(decision.conflicts, f) || (Object.hasOwn(values, f) && values[f] !== target[f])) patch[f] = target[f];
-    this.busy = true;
-    this.refresh();
-    try {
-      await this.plugin.repairVote(this.id, { expectedHeads: decision.heads, actor: this.actor, patch });
-      this.repairDraft = null;
-      report(this.ownerStatus, t("Conflict resolved."));
-    } finally {
-      this.busy = false;
-      this.refresh();
-    }
-  }
-
-  renderAdminHint(values, api, writable) {
-    const show = Boolean(this.asAdmin) && writable && !this.review;
-    this.adminHint.hidden = !show;
-    if (!show) return;
-    const text = t(this.editing || this.editingContext ? "You are changing {name}'s decision as an admin." : "As an admin, you can change {name}'s decision.", { name: personName(api, values.owner) });
-    if (this.adminHint.textContent !== text) this.adminHint.textContent = text;
-  }
-}
-
-module.exports = DecisionOwner;
-
-},
-"orbit-core/collab/flash.js": (module, exports) => {
-"use strict";
-
-const FLASH_MS = 1800;
-const CHANGE_MS = 6000;
-const FLASH = "orbit-reveal-flash";
-const CHANGE = "orbit-change-flash";
-const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms";
-const FLASH_TIMER_PROPERTY = "__orbitRevealTimer";
-const FLASH_LAYER = "flash";
-
-function ensureFlashStyle(doc) {
-  if (!doc || typeof doc.createElement !== "function") return null;
-  return __orbitUse("orbit-core/ui/kit-styles.js").ensureKitStyles(doc, FLASH_LAYER);
-}
-
-function scrollIntoViewIfAttached(element, block) {
-  try {
-    element.scrollIntoView?.({ block, behavior: "auto" });
-  } catch {}
-}
-
-function restartAnimation(element, className) {
-  element.classList.remove(className);
-  void element.offsetWidth;
-}
-
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
-  if (!element?.classList) return false;
-  ensureFlashStyle(element.ownerDocument);
-  if (scroll) scrollIntoViewIfAttached(element, block);
-  restartAnimation(element, className);
-  element.style?.setProperty?.(FLASH_DURATION_PROPERTY, `${flashMs}ms`);
-  element.classList.add(className);
-  clearTimeout(element[FLASH_TIMER_PROPERTY]);
-  element[FLASH_TIMER_PROPERTY] = setTimeout(() => {
-    element.classList.remove(className);
-    element.style?.removeProperty?.(FLASH_DURATION_PROPERTY);
-  }, flashMs);
-  return true;
-}
-
-module.exports = { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement };
-
-},
 "orbit-collab-core/delete-button.js": (module, exports) => {
 "use strict";
 
@@ -18637,165 +18769,6 @@ module.exports = { deleteButton, ARM_MS };
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
-
-},
-"orbit-decisions/src/quick.js": (module, exports) => {
-"use strict";
-
-const { Platform, Scope, setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
-const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-const { optionLines, checkVote } = __orbitUse("orbit-decisions/src/lists.js");
-const { el, element, feedbackLine, busy } = __orbitUse("orbit-decisions/src/ui.js");
-const { localDate, deadlineIso } = __orbitUse("orbit-decisions/src/vote-view.js");
-const { errorMessage } = __orbitUse("orbit-decisions/src/errors.js");
-
-const WIDTH = 380;
-let current = null;
-
-class QuickVote {
-  constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel, owner = null } = {}) {
-    Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel, owner, saving: false, isClosed: false });
-  }
-
-  open() {
-    current?.close();
-    current = this;
-    const doc = globalThis.activeDocument || globalThis.document, win = doc.defaultView || globalThis;
-    Object.assign(this, { doc, win, marker: el(doc.body, "span", "orbit-decisions-quick-anchor", undefined, { "aria-hidden": "true" }) });
-    const keys = typeof Scope === "function" && this.app?.keymap && this.app.scope ? new Scope(this.app.scope) : null;
-    keys?.register(["Mod"], "Enter", () => { void this.submit(); return false; });
-    this.overlay = __orbitUse("orbit-core/ui/overlay.js").floating(this.marker, panel => this.build(panel), {
-      kind: "dialog", className: "orbit-decisions-quick", width: WIDTH, offset: 6, dismiss: { outside: false },
-      reference: () => this.placeMarker(), initialFocus: () => this.firstFocus(), owner: this.owner,
-      app: keys ? Object.create(this.app, { scope: { value: keys } }) : this.app, onClose: r => this.closed(r),
-    });
-    if (!this.isClosed) { this.onPointer = e => this.pressOutside(e); win.addEventListener("pointerdown", this.onPointer, true); }
-    return this;
-  }
-
-  build(panel) {
-    const head = el(panel, "div", "od-flex od-sub");
-    if (typeof setIcon === "function") setIcon(el(head, "span", "od-ico"), "vote");
-    const heading = element(head, "span", t(this.replace ? "Turn the list into a vote" : "Start a vote"), undefined, { id: `${panel.id}-title` });
-    panel.setAttribute("aria-labelledby", heading.id);
-    const plainEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !e.metaKey && !e.ctrlKey;
-    const q = this.question = el(panel, "input", "orbit-decisions-quick-question od-tin", undefined, {
-      type: "text", placeholder: t("What needs to be decided?"), value: this.initial.title, "aria-label": t("Question"), data: { field: "question" },
-      on: { input: () => this.say(""), keydown: e => { if (plainEnter(e)) { e.preventDefault(); if (optionLines(opts.value).length >= 2) void this.submit(); else opts.focus(); } } },
-    });
-    const opts = this.options = el(panel, "textarea", "orbit-decisions-quick-options", undefined, {
-      placeholder: t("One option per line"), value: this.initial.options.join("\n"), "aria-label": t("Options"), data: { field: "options" },
-      on: {
-        input: () => { this.syncOptions(); this.say(""); },
-        keydown: e => {
-          if (!plainEnter(e) || e.shiftKey) return;
-          const text = opts.value;
-          if (opts.selectionStart === text.length && opts.selectionEnd === text.length && /\n[ \t]*$/.test(text) && optionLines(text).length >= 2) { e.preventDefault(); void this.submit(); }
-        },
-      },
-    });
-    this.count = el(panel, "div", "od-sub od-faint");
-    const footer = el(panel, "div", "orbit-decisions-quick-footer");
-    this.deadline = dateField(footer, { value: localDate(this.initial.closesAt), placeholder: t("No deadline"), label: t("Deadline"), className: "mod-quiet orbit-decisions-quick-deadline" });
-    this.deadline.dataset.field = "deadline";
-    this.moreButton = kit.button(footer, { label: t("More settings\u2026"), variant: "quiet", size: "small", onClick: () => this.more() });
-    this.moreButton.dataset.action = "more";
-    el(footer, "span", "orbit-ui-spacer");
-    this.startButton = kit.button(footer, { label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "\u2318\u21a9" : "Ctrl+\u21a9", onClick: () => { void this.submit(); } });
-    this.startButton.dataset.action = "start";
-    this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
-    this.feedback = feedbackLine(panel);
-    panel.addEventListener("click", e => { if (this.saving) { e.preventDefault(); e.stopPropagation(); } }, true);
-    this.syncOptions();
-  }
-
-  placeMarker() {
-    const box = this.anchor?.() || { left: this.win.innerWidth / 2 - WIDTH / 2, top: 120, bottom: 120 };
-    Object.assign(this.marker.style, { left: `${Math.round(box.left)}px`, top: `${Math.round(box.top)}px`, height: `${Math.max(0, Math.round((box.bottom ?? box.top) - box.top))}px` });
-    return this.marker;
-  }
-
-  firstFocus() { const title = this.question.value.trim(); return title && optionLines(this.options.value).length >= 2 ? this.startButton : title ? this.options : this.question; }
-
-  values() {
-    const dl = this.deadline.value;
-    return { title: this.question.value.trim(), labels: optionLines(this.options.value), closesAt: /^\d{4}-\d\d-\d\d$/.test(dl) ? deadlineIso(dl, "23:59") : "" };
-  }
-
-  pristine() {
-    const v = this.values();
-    return v.title === this.initial.title.trim() && v.labels.join("\n") === this.initial.options.join("\n") && localDate(this.initial.closesAt) === this.deadline.value;
-  }
-
-  syncOptions() {
-    this.options.rows = Math.min(8, Math.max(3, this.options.value.split("\n").length));
-    const n = optionLines(this.options.value).length;
-    this.count.textContent = n ? t(n === 1 ? "1 option" : "{count} options", { count: n }) : "";
-    this.count.hidden = !n;
-  }
-
-  say(text, kind = "error") {
-    this.feedback.textContent = text || "";
-    this.feedback.hidden = !text;
-    this.feedback.dataset.kind = text ? kind : "";
-  }
-
-  pressOutside(e) {
-    const panel = this.overlay?.el;
-    if (panel && !panel.contains(e.target) && !panel.querySelector("[aria-expanded=\"true\"]") && this.pristine()) this.close("escape");
-  }
-
-  async submit() {
-    if (this.saving || this.isClosed) return;
-    const values = this.values(), problem = checkVote(values.title, values.labels);
-    if (problem) {
-      this.say(t(problem));
-      (values.title ? this.options : this.question).focus();
-      return;
-    }
-    this.saving = true;
-    this.question.readOnly = this.options.readOnly = true;
-    this.say("");
-    try {
-      await busy(this.startButton, () => this.onSubmit(values), { onSlow: () => { if (!this.isClosed) this.say(t("Still saving\u2026"), "info"); } });
-      this.close();
-    } catch (error) {
-      this.owner?.logger?.warn?.("decisions.action-failed", { code: typeof error?.code === "string" ? error.code : "", error: error?.message || String(error) });
-      const msg = errorMessage(error);
-      if (this.isClosed) __orbitUse("orbit-core/ui/overlay.js").toast(this.doc, { text: msg, tone: "error", owner: this.owner });
-      else this.say(msg);
-    } finally {
-      this.saving = false;
-      if (!this.isClosed) this.question.readOnly = this.options.readOnly = false;
-    }
-  }
-
-  more() {
-    if (this.saving || this.isClosed) return;
-    const v = this.values();
-    this.close();
-    this.onMore?.(v);
-  }
-
-  close(reason = "close") {
-    if (this.isClosed) return;
-    if (this.overlay) this.overlay.close(reason);
-    else this.closed(reason);
-  }
-
-  closed(reason) {
-    if (this.isClosed) return;
-    this.isClosed = true;
-    if (current === this) current = null;
-    if (this.onPointer) this.win?.removeEventListener("pointerdown", this.onPointer, true);
-    this.marker?.remove();
-    if (reason === "escape") this.onCancel?.();
-  }
-}
-
-module.exports = { QuickVote, openQuickVote: () => current, localDate };
 
 },
 "orbit-core/locales/collab/ui-dialogs.js": (module, exports) => {
@@ -20663,22 +20636,24 @@ const { TFile } = require("obsidian");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { documentLifecycle, deletedDocument } = __orbitUse("orbit-core/collab/notification-links.js");
 const { place } = __orbitUse("orbit-core/collab/store-layout.js");
-const { decisionBlocks, DECISION_ID } = __orbitUse("orbit-decisions/src/fences.js");
+const { isUuid } = __orbitUse("orbit-core/runtime/ids.js");
 const { provider } = __orbitUse("orbit-decisions/src/providers.js");
 
 const STORAGE_KEY = "orbit-decisions-homes";
 const HOMES_GIT_BATCH = 40;
 const BLOCK_SECTIONS = new Set(["code", "list", "callout", "blockquote"]);
-const blockIds = text => { const s = String(text ?? ""); return s.includes("orbit-decision") ? [...new Set(decisionBlocks(s).map(b => b.id))] : []; };
-const stampOf = f => (Number.isFinite(f?.stat?.mtime) && Number.isFinite(f?.stat?.size) ? `${f.stat.mtime}:${f.stat.size}` : "");
-const mayHold = cache => Array.isArray(cache?.sections) && cache.sections.some(s => BLOCK_SECTIONS.has(s?.type));
+const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
 const msg = e => e?.message || "Error";
+const stampOf = f => (Number.isFinite(f?.stat?.mtime) && Number.isFinite(f?.stat?.size) ? `${f.stat.mtime}:${f.stat.size}` : "");
+const mayHold = c => Array.isArray(c?.sections) && c.sections.some(s => BLOCK_SECTIONS.has(s?.type));
+const blockIds = s => (String(s ?? "").includes("orbit-decision") ? [...new Set(__orbitUse("orbit-core/collab/decisions-tally.js").decisionBlocks(String(s)).map(b => b.id))] : []);
 
 class DecisionHomes {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, byPath: new Map(), stamps: new Map(), checked: new Set(),
-      byId: null, disposed: false, scanned: false, scanning: null, backfill: null, backfillAgain: false, gitMissing: false, saveTimer: null,
+      byId: null, disposed: false, scanned: false, scanning: null, backfill: null,
+      backfillAgain: false, gitMissing: false, saveTimer: null,
     });
     this.load();
   }
@@ -20686,21 +20661,17 @@ class DecisionHomes {
   load() {
     let saved = null;
     try { saved = this.app.loadLocalStorage?.(STORAGE_KEY) ?? null; } catch {}
-    if (!saved || typeof saved !== "object" || saved.schema !== 1) return;
-    for (const [p, ids] of Object.entries(saved.paths || {})) {
+    if (!isObj(saved) || saved.schema !== 1) return;
+    for (const [p, ids] of Object.entries(isObj(saved.paths) ? saved.paths : {})) {
       if (!safePath(p) || !Array.isArray(ids)) continue;
-      const kept = ids.filter(id => typeof id === "string" && DECISION_ID.test(id)).map(id => id.toLowerCase());
+      const kept = ids.filter(id => isUuid(id)).map(id => id.toLowerCase());
       if (kept.length) this.byPath.set(p, new Set(kept));
     }
     for (const p of Array.isArray(saved.checked) ? saved.checked : []) if (typeof p === "string") this.checked.add(p);
-    if (saved.stamps && typeof saved.stamps === "object" && !Array.isArray(saved.stamps)) {
-      for (const [p, s] of Object.entries(saved.stamps)) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
-    }
+    for (const [p, s] of Object.entries(isObj(saved.stamps) ? saved.stamps : {})) if (safePath(p) && typeof s === "string" && s) this.stamps.set(p, s);
   }
 
-  save() {
-    if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000);
-  }
+  save() { if (!this.disposed && this.saveTimer === null) this.saveTimer = setTimeout(() => { this.saveTimer = null; this.flush(); }, 1000); }
 
   flush() {
     if (typeof this.app.saveLocalStorage !== "function") return;
@@ -20715,12 +20686,9 @@ class DecisionHomes {
   }
 
   set(path, ids, stamp) {
-    const before = this.byPath.get(path), next = new Set(ids);
-    const changed = before ? before.size !== next.size || [...next].some(id => !before.has(id)) : next.size > 0;
-    if (changed) {
-      if (next.size) this.byPath.set(path, next); else this.byPath.delete(path);
-      this.byId = null;
-    }
+    const prev = this.byPath.get(path), next = new Set(ids);
+    const changed = prev ? prev.size !== next.size || [...next].some(id => !prev.has(id)) : next.size > 0;
+    if (changed) { if (next.size) this.byPath.set(path, next); else this.byPath.delete(path); this.byId = null; }
     let restamped = false;
     if (stamp !== undefined) {
       if (!stamp) restamped = this.stamps.delete(path);
@@ -20730,71 +20698,67 @@ class DecisionHomes {
     return changed;
   }
 
-  indexable(file) { return file instanceof TFile && file.extension === "md" && safePath(file.path); }
+  indexable(f) { return f instanceof TFile && f.extension === "md" && safePath(f.path); }
 
   async readNote(file, stamp) {
-    try {
-      const text = await this.app.vault.cachedRead(file);
-      return !this.disposed && this.set(file.path, blockIds(text), stamp);
-    } catch (e) { this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: msg(e) }); return false; }
+    try { return !this.disposed && this.set(file.path, blockIds(await this.app.vault.cachedRead(file)), stamp); }
+    catch (e) { this.plugin.logger?.warn?.("decisions.homes-read-failed", { error: msg(e) }); return false; }
   }
 
   async index(file) {
     if (this.disposed || !this.indexable(file)) return false;
-    const cache = this.app.metadataCache.getFileCache(file);
-    return !cache ? false : mayHold(cache) ? this.readNote(file, stampOf(file)) : this.set(file.path, [], "");
+    const c = this.app.metadataCache.getFileCache(file);
+    return !c ? false : mayHold(c) ? this.readNote(file, stampOf(file)) : this.set(file.path, [], "");
   }
 
   scan({ signal = null } = {}) {
-    return (this.scanning ||= this.runScan(signal).then(changed => {
-      if (!this.disposed && !signal?.aborted) this.scanned = true;
-      else this.scanning = null;
-      return changed;
+    return (this.scanning ||= this.runScan(signal).then(c => {
+      if (!this.disposed && !signal?.aborted) this.scanned = true; else this.scanning = null;
+      return c;
     }, e => { this.scanning = null; this.plugin.logger?.warn?.("decisions.homes-scan-failed", { error: msg(e) }); return false; }));
   }
 
   async runScan(signal) {
     const seen = new Set(), pending = [];
     let changed = false;
-    for (const file of this.app.vault.getMarkdownFiles()) {
+    for (const f of this.app.vault.getMarkdownFiles()) {
       if (this.disposed || signal?.aborted) return changed;
-      if (!this.indexable(file)) continue;
-      seen.add(file.path);
-      const stamp = stampOf(file);
-      if (stamp && this.stamps.get(file.path) === stamp) continue;
-      const cache = this.app.metadataCache.getFileCache(file);
-      if (!cache) continue;
-      if (!mayHold(cache)) { changed = this.set(file.path, [], "") || changed; continue; }
-      pending.push([file, stamp]);
+      if (!this.indexable(f)) continue;
+      seen.add(f.path);
+      const s = stampOf(f);
+      if (s && this.stamps.get(f.path) === s) continue;
+      const c = this.app.metadataCache.getFileCache(f);
+      if (!c) continue;
+      if (!mayHold(c)) changed = this.set(f.path, [], "") || changed; else pending.push([f, s]);
     }
     for (let i = 0; i < pending.length; i += 24) {
       if (this.disposed || signal?.aborted) return changed;
       changed = (await Promise.all(pending.slice(i, i + 24).map(([f, s]) => this.readNote(f, s)))).some(Boolean) || changed;
     }
-    let forgotten = false;
-    for (const p of [...this.stamps.keys()]) if (!seen.has(p)) forgotten = this.stamps.delete(p) || forgotten;
-    if (forgotten) this.save();
+    let gone = false;
+    for (const p of [...this.stamps.keys()]) if (!seen.has(p)) gone = this.stamps.delete(p) || gone;
+    if (gone) this.save();
     this.plugin.logger?.info?.("decisions.homes-scanned", { notes: seen.size, read: pending.length, placements: this.byPath.size });
     return changed;
   }
 
   remove(file) {
-    const path = typeof file === "string" ? file : file?.path;
-    if (!path) return false;
-    const had = this.byPath.delete(path), stamped = this.stamps.delete(path);
+    const p = typeof file === "string" ? file : file?.path;
+    if (!p) return false;
+    const had = this.byPath.delete(p), st = this.stamps.delete(p);
     if (had) this.byId = null;
-    if (had || stamped) this.save();
+    if (had || st) this.save();
     return had;
   }
 
-  rename(file, previous) {
-    const ids = this.byPath.get(previous), stamp = this.stamps.get(previous);
-    if (!ids && stamp === undefined) return;
-    this.byPath.delete(previous);
-    this.stamps.delete(previous);
+  rename(file, prev) {
+    const ids = this.byPath.get(prev), s = this.stamps.get(prev);
+    if (!ids && s === undefined) return;
+    this.byPath.delete(prev);
+    this.stamps.delete(prev);
     if (file?.path && safePath(file.path)) {
       if (ids) this.byPath.set(file.path, ids);
-      if (stamp !== undefined) this.stamps.set(file.path, stamp);
+      if (s !== undefined) this.stamps.set(file.path, s);
     }
     this.byId = null;
     this.save();
@@ -20805,30 +20769,41 @@ class DecisionHomes {
     if (!api) return null;
     const ids = new Set();
     try {
-      for (const r of [...(api.list("decision") || []), ...(api.coldTopics?.({ kind: "decision" })?.topics || [])]) if (typeof r?.id === "string") ids.add(r.id.toLowerCase());
+      for (const r of [...(api.list("decision") || []), ...(api.coldTopics?.({ kind: "decision" })?.topics || [])]) {
+        if (typeof r?.id === "string") ids.add(r.id.toLowerCase());
+      }
     } catch { return null; }
     const known = this.ids();
-    let folder = "";
-    try { folder = place("decisions"); } catch {}
-    return [...ids].filter(id => !known.has(id) && !(folder && this.app.vault.getAbstractFileByPath(`${folder}/${id}.md`)));
+    let dir = "";
+    try { dir = place("decisions"); } catch {}
+    return [...ids].filter(id => !known.has(id) && !(dir && this.app.vault.getAbstractFileByPath(`${dir}/${id}.md`)));
   }
 
   fromGit() {
     if (this.backfill) { this.backfillAgain = true; return this.backfill; }
     const run = async () => {
       let learned = false;
-      do { this.backfillAgain = false; learned = (await this.backfillOnce()) || learned; } while (this.backfillAgain && !this.disposed);
+      do { this.backfillAgain = false; learned = (await this.backfillOnce()) || learned; }
+      while (this.backfillAgain && !this.disposed);
       return learned;
     };
     return (this.backfill = run().finally(() => { this.backfill = null; }));
   }
 
+  async lastText(git, p) {
+    const specs = (await git.fileLog(p, 3)).filter(c => c.path).map(c => `${c.sha}:${c.path}`);
+    if (!specs.length) return "";
+    const blobs = await git.blobs(specs);
+    return specs.map(s => blobs.get(s)?.text).find(v => typeof v === "string") || "";
+  }
+
   async backfillOnce() {
-    if (this.disposed || this.gitMissing) return false;
-    const lifecycle = documentLifecycle(this.app), homeless = typeof lifecycle?.deletedPaths === "function" ? this.homelessDecisions() : [];
-    if (typeof lifecycle?.deletedPaths !== "function" || (Array.isArray(homeless) && !homeless.length)) return false;
+    const lc = !this.disposed && !this.gitMissing ? documentLifecycle(this.app) : null;
+    if (typeof lc?.deletedPaths !== "function") return false;
+    const homeless = this.homelessDecisions();
+    if (Array.isArray(homeless) && !homeless.length) return false;
     let deleted = [];
-    try { deleted = lifecycle.deletedPaths() || []; } catch {}
+    try { deleted = lc.deletedPaths() || []; } catch {}
     const wanted = deleted.filter(p => typeof p === "string" && /\.md$/i.test(p) && safePath(p) && !this.byPath.has(p) && !this.checked.has(p)).slice(0, HOMES_GIT_BATCH);
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!wanted.length || !root) return false;
@@ -20839,7 +20814,8 @@ class DecisionHomes {
       if (!await git.available()) { this.gitMissing = true; return false; }
       for (const p of wanted) {
         if (this.disposed) break;
-        const text = await this.lastText(git, p).catch(() => { failures += 1; return ""; });
+        let text = "";
+        try { text = await this.lastText(git, p); } catch { failures++; }
         this.checked.add(p);
         const ids = blockIds(text);
         if (ids.length && !this.byPath.has(p)) learned = this.set(p, ids) || learned;
@@ -20851,13 +20827,6 @@ class DecisionHomes {
     return learned;
   }
 
-  async lastText(git, path) {
-    const specs = (await git.fileLog(path, 3)).filter(c => c.path).map(c => `${c.sha}:${c.path}`);
-    if (!specs.length) return "";
-    const blobs = await git.blobs(specs);
-    return specs.map(s => blobs.get(s)?.text).find(v => typeof v === "string") || "";
-  }
-
   ids() {
     if (this.byId) return this.byId;
     const map = new Map();
@@ -20866,14 +20835,14 @@ class DecisionHomes {
   }
 
   bound(id) {
-    if (typeof id !== "string" || !DECISION_ID.test(id)) return null;
-    const lifecycle = documentLifecycle(this.app), paths = lifecycle && this.ids().get(id.toLowerCase());
+    if (!isUuid(id)) return null;
+    const lc = documentLifecycle(this.app), paths = lc && this.ids().get(id.toLowerCase());
     if (!paths?.length) return null;
     try { if (this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`)) return null; } catch { return null; }
     let newest = null;
     for (const p of paths) {
       if (this.app.vault.getAbstractFileByPath(p)) return null;
-      const gone = deletedDocument(this.app, p, lifecycle);
+      const gone = deletedDocument(this.app, p, lc);
       if (!gone) return null;
       if (!newest || gone.at > newest.at) newest = gone;
     }

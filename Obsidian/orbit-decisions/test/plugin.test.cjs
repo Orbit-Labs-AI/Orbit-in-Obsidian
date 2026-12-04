@@ -95,7 +95,7 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
   it("onload evaluates neither the decision dialog, the forms, the agent requests, the quick vote nor the card", () => {
     const world = createWorld();
     world.plugin.onload();
-    for (const lazy of ["dialog/shell.js", "modals.js", "agent.js", "quick.js", "card.js", "ui.js", "vote-view.js"]) {
+    for (const lazy of ["dialog/shell.js", "modals.js", "agent.js", "blocks.js", "card.js", "ui.js", "vote-view.js"]) {
       assert.equal(world.trace.has(`orbit-decisions/src/${lazy}`), false, `${lazy} waits for its first use`);
     }
   });
@@ -174,7 +174,7 @@ describe("background loads and messages of the plugin", () => {
 
   it("an error message without a translation shows the generic catalog text in Chinese, and the message itself in English", () => {
     const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
-    const errors = loadDecisionModule("errors.js", createMockObsidian());
+    const errors = loadDecisionModule("providers.js", createMockObsidian());
     try {
       i18n.configureI18n(() => "zh-CN");
       assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
@@ -189,7 +189,7 @@ describe("background loads and messages of the plugin", () => {
   it("every refusal that the record rules give a decision or ballot write reads in Chinese", () => {
     const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
     createWorld();
-    const errors = loadDecisionModule("errors.js", createMockObsidian());
+    const errors = loadDecisionModule("providers.js", createMockObsidian());
     const refusals = new Set();
     const refusalOf = run => { try { run(); } catch (error) { refusals.add(error.message); } };
     const OTHER_ID = "22222222-2222-4222-8222-222222222222";
@@ -371,8 +371,8 @@ describe("where a vote's block may go (blocks.js)", () => {
   });
 });
 
-describe("the vote's limits (lists.js)", () => {
-  const lists = loadDecisionModule("lists.js", createMockObsidian());
+describe("the vote's limits (blocks.js)", () => {
+  const lists = loadDecisionModule("blocks.js", createMockObsidian());
   const journalAccepts = values => { try { coreConstants.validateFields("decision", values); return true; } catch { return false; } };
   const options = (count, length = 1) => Array.from({ length: count }, (_, index) => ({ id: `o-${index}`, label: `${index}`.padEnd(length, "x") }));
 
@@ -392,8 +392,8 @@ describe("the vote's limits (lists.js)", () => {
   });
 });
 
-describe("conflict repair rules (results.js)", () => {
-  const results = loadDecisionModule("results.js", createMockObsidian());
+describe("conflict repair rules (vote-view.js)", () => {
+  const results = loadDecisionModule("vote-view.js", createMockObsidian());
   const decisionWith = history => ({
     id: ID, kind: "decision", heads: history.slice(1).map(event => event.id), archived: null,
     conflicts: { status: [{ value: "open" }, { value: "closed" }], outcome: [{ value: "" }, { value: "a" }] },

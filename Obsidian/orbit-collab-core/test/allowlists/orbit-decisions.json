@@ -18,21 +18,8 @@
     ]
   },
   "kit-control-class": {
-    "orbit-decisions/src/dialog/owner.js": [
-      "orbit-ui-segmented"
-    ],
-    "orbit-decisions/src/dialog/shell.js": [
-      "orbit-ui-banner",
-      "orbit-ui-banner",
-      "orbit-ui-banner"
-    ],
-    "orbit-decisions/src/modals.js": [
-      "orbit-ui-banner",
-      "orbit-ui-banner"
-    ],
     "orbit-decisions/src/ui.js": [
-      "orbit-ui-btn-label",
-      "orbit-ui-chip"
+      "orbit-ui-btn-label"
     ]
   },
   "kit-override-specificity": {

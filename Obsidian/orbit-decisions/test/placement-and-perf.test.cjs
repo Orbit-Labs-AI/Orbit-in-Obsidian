@@ -11,8 +11,8 @@ const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b";
 
 describe("PERF-04: linear scanning and line length guards", () => {
   const obsidian = createMockObsidian();
-  const fences = loadDecisionModule("fences.js", obsidian);
-  const lists = loadDecisionModule("lists.js", obsidian);
+  const fences = loadDecisionModule("blocks.js", obsidian);
+  const lists = fences;
   const placement = corePlacement;
 
   it("a line longer than MAX_SCAN_LINE is refused before any scan, and quote prefixes are read in one pass", () => {
@@ -92,7 +92,7 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
   const obsidian = createMockObsidian();
   const placement = corePlacement;
   const blocks = loadDecisionModule("blocks.js", obsidian);
-  const lists = loadDecisionModule("lists.js", obsidian);
+  const lists = blocks;
   const block = blocks.decisionBlock(ID);
 
   it("placeBlock preserves > quotes and [!callout] headers without col-0 blank separator lines", () => {
