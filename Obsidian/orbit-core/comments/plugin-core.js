@@ -177,7 +177,7 @@ class CommentsCorePlugin extends Plugin {
   changesSince(path) { return typeof this.adapter?.changesSince === "function" ? this.adapter.changesSince(path) : 0; }
   endVisits() {}
   stopHistory() {}
-  async openNoteChanges(path) { if (typeof this.adapter?.openHistory === "function") await this.adapter.openHistory(path); }
+  async openNoteChanges(path, options = {}) { if (typeof this.adapter?.openHistory === "function") await this.adapter.openHistory(path, options); }
   mainWindow() { return this.app.workspace?.containerEl?.ownerDocument?.defaultView || null; }
   subscribeChanges() {
     const workspace = this.app.workspace;

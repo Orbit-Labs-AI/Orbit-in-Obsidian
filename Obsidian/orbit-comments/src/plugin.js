@@ -266,8 +266,8 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
     for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
   }
-  async openNoteChanges(path) {
-    const since = this.changesSince(path), view = changes();
+  async openNoteChanges(path, { since: from } = {}) {
+    const since = Number.isFinite(from) ? from : this.changesSince(path), view = changes();
     view.registerChangesView(this);
     await view.openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }

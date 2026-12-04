@@ -135,6 +135,8 @@ class CommentPopover {
     this.quote(content, current, passage, path, whole, deleted ? "The commented text was deleted." : undefined);
     if (passage && passage.source !== "note") void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown && current.quoteView) void current.quoteView.update(markdown); }, () => {});
     if (!plugin.app.vault.getAbstractFileByPath?.(path)) node(content, "p", "orbit-comments-note-gone", "The note of this comment no longer exists.").setAttribute("role", "status");
+    const followed = require("./passage-changes").followStatus(location.follow);
+    if (followed) node(content, "p", "orbit-comments-follow-line", followed.detail).setAttribute("role", "status");
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");

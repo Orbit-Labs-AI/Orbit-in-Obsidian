@@ -361,3 +361,12 @@ body .orbit-comments-quote-toggle { align-self: flex-start; margin-block: -2px 0
 .orbit-comments-quote-toggle > svg { transition: transform var(--orbit-ui-fast, 100ms) ease; }
 .orbit-comments-quote-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .orbit-comments-quote-toggle > svg { transition: none; } }
+.orbit-comments-card-changes { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.orbit-comments-card-changes[hidden] { display: none; }
+.orbit-comments-passage-changes { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: var(--font-ui-small); line-height: 1.5; }
+.orbit-comments-passage-version { display: grid; grid-template-columns: max-content 1fr; gap: 8px; }
+.orbit-comments-passage-label { color: var(--text-muted); white-space: nowrap; }
+.orbit-comments-passage-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.orbit-comments-passage-text del { background: rgba(var(--color-red-rgb), .14); text-decoration: line-through; }
+.orbit-comments-passage-text ins { background: rgba(var(--color-green-rgb), .16); text-decoration: none; }
+.orbit-comments-follow-line { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }

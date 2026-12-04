@@ -14,6 +14,7 @@ const STATE_TONES = Object.freeze({ open: "accent", resolved: "green", detached:
 const STATE_LABELS = Object.freeze({ open: "Unresolved", resolved: "Resolved", detached: "Detached", moved: "Passage moved" });
 const { BLOCK_LABELS } = require("./block-labels");
 const discussion = () => require("./discussion");
+const passageChanges = () => require("./passage-changes");
 const quoteFold = () => require("./quote-fold");
 const quoteText = () => require("./quote-text");
 const agentTags = () => require("../collab/agent-tags");
@@ -246,8 +247,20 @@ class SidebarCard {
     this.resolveButton.dataset.action = "resolve";
     this.reveal = kit.button(actions, { label: t("Show in the note"), icon: "locate", variant: "quiet", size: "small", onClick: () => this.open() });
     this.reveal.dataset.action = "reveal";
+    this.changesButton = kit.button(actions, { label: t("Show changes"), icon: "git-compare", variant: "quiet", size: "small", onClick: () => this.toggleChanges() });
+    this.changesButton.dataset.action = "passage-changes"; this.changesButton.hidden = true;
+    this.changesBox = node(el, "div", "orbit-comments-card-changes"); this.changesBox.hidden = true;
     el.addEventListener("click", event => { if (!interactive(event.target) && !event.defaultPrevented) this.open(); });
     el.addEventListener("keydown", event => { if (event.target === el && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.open(); } });
+  }
+  toggleChanges() {
+    const follow = this.thread_?.anchor?.follow;
+    if (!this.changesBox.hidden || !follow) { this.changesBox.hidden = true; this.changesBox.replaceChildren(); return; }
+    const ended = follow.state === "ended", plugin = this.view.plugin, path = this.thread_.path;
+    passageChanges().renderPassageChanges(this.changesBox, { before: follow.original || this.thread_.anchor.original, after: ended ? follow.last?.text || "" : this.thread_.anchor.quote || follow.last?.text || "", ended });
+    const history = kit.button(this.changesBox, { label: t("Edit history since then"), icon: "history", variant: "quiet", size: "small", onClick: () => { void plugin.run(() => plugin.openNoteChanges(path, { since: Number.isFinite(follow.sinceAt) ? follow.sinceAt - 1 : undefined })); } });
+    history.dataset.action = "history-since";
+    this.changesBox.hidden = false;
   }
   open() { this.view.focusId = this.id; this.view.markFocus(); void this.view.plugin.run(() => this.view.plugin.reveal({ topicId: this.id })); }
   toggleResolved() {
@@ -264,6 +277,9 @@ class SidebarCard {
   update(thread, api) {
     const root = thread.comments[0], state = stateOf(thread), members = api?.getMembers?.() || [], actor = api?.getActor?.() || "";
     this.thread_ = thread;
+    const offers = Boolean(passageChanges().followStatus(thread.anchor.follow));
+    this.changesButton.hidden = !offers;
+    if (!offers && !this.changesBox.hidden) { this.changesBox.hidden = true; this.changesBox.replaceChildren(); }
     const canResolve = Boolean(root && actor) && (root.author === actor || api?.isAdmin?.(actor) === true);
     const resolved = thread.state === "resolved";
     this.resolveButton.hidden = !canResolve || root?.conflicted;
@@ -271,13 +287,15 @@ class SidebarCard {
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
     const quote = quoteText().threadQuote(thread.anchor, this.view.noteText());
-    const key = JSON.stringify([state, quote.markdown, quote.full.length, quote.source, thread.path, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
+    const key = JSON.stringify([state, quote.markdown, quote.full.length, quote.source, thread.path, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {}), thread.anchor.follow ? [thread.anchor.follow.state, thread.anchor.follow.rule, thread.anchor.follow.changed, thread.anchor.follow.endedAt] : null]);
     if (key !== this.key) {
       this.key = key;
       this.top.replaceChildren();
       const badge = chip(this.top, { text: t(STATE_LABELS[state]), tone: STATE_TONES[state], size: "s" });
       badge.dataset.state = state;
       if (thread.document) documentState().documentStateChip(this.top, thread.document);
+      const followed = passageChanges().followStatus(thread.anchor.follow);
+      if (followed) { const mark = chip(this.top, { text: t(followed.label), tone: followed.tone, size: "s", title: followed.detail }); mark.dataset.follow = thread.anchor.follow.state; }
       const meta = node(this.top, "span", "orbit-comments-card-meta");
       const parts = [thread.anchor.mode === "document" ? t("Whole document") : thread.anchor.headings.join(" › "), lines(thread.anchor), thread.anchor.mode === "structure" && BLOCK_LABELS[thread.anchor.block] ? t(BLOCK_LABELS[thread.anchor.block]) : ""].filter(Boolean);
       meta.textContent = parts.join(" · ");
