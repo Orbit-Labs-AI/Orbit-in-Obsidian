@@ -44,8 +44,10 @@ function placedIn(anchor, raw) {
 function createAnchorFollower(app) {
   const results = new Map(), histories = new Map();
   const historyOf = (source, path, basis) => {
-    const key = [path, basis.blob, basis.hash, basis.at, basis.quote].join("\n"), known = histories.get(key);
-    if (known && Date.now() - known.at < VERSIONS_MS && known.source === source) return known.promise;
+    let revision = "";
+    try { revision = String(source.revision?.() || ""); } catch { revision = ""; }
+    const key = [path, basis.blob, basis.hash, basis.at, basis.quote, revision].join("\n"), known = histories.get(key);
+    if (known && (revision || Date.now() - known.at < VERSIONS_MS) && known.source === source) return known.promise;
     const promise = Promise.resolve().then(() => source.versions(path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote })).catch(() => null);
     remember(histories, key, { at: Date.now(), source, promise });
     return promise;

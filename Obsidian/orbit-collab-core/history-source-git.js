@@ -30,18 +30,21 @@ function createGitHistorySource({ git }) {
     while (known.size > TEXTS_MAX) known.delete(known.keys().next().value);
     return blob => known.get(blob);
   };
-  const commitsOf = path => {
+  const commitsOf = async path => {
+    let head = "";
+    try { head = String(await git.head() || ""); } catch { head = ""; }
     const cached = logs.get(path);
-    if (cached && Date.now() - cached.at < LOG_MS) return cached.promise;
+    if (cached && cached.head === head && (head || Date.now() - cached.at < LOG_MS)) return cached.promise;
     const promise = git.run(["log", "--follow", "-M", `-n${MAX_COMMITS}`, "--no-merges", "--raw", "--no-abbrev", "--format=%x00C%H%x00%at", "HEAD", "--", path], { maxBuffer: 16 * 1024 * 1024 })
       .then(({ stdout }) => parseFileLog(Buffer.isBuffer(stdout) ? stdout.toString("utf8") : stdout).filter((item, index, list) => item.blob || (item.deleted && index === list.length - 1)));
-    logs.set(path, { at: Date.now(), promise });
+    logs.set(path, { at: Date.now(), head, promise });
     while (logs.size > 64) logs.delete(logs.keys().next().value);
     promise.catch(() => logs.delete(path));
     return promise;
   };
   return Object.freeze({
     kind: "git",
+    git,
     async versions(path, { blob = "", hash = "", at = null, quote = "" } = {}) {
       if (typeof path !== "string" || !path || (!blob && !hash)) return null;
       const commits = await commitsOf(path);
