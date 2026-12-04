@@ -1,5 +1,6 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("./common"), {
   "Statistics": "统计",
   "1 year": "1 年",
   "{count} days": "{count} 天",
@@ -43,8 +44,10 @@ module.exports = {
   "{count} overdue": "逾期 {count}",
   "No tasks yet.": "还没有任务。",
   "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
-  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.": "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
-  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.": "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
   "Dimension": "维度",
   "Weight": "权重",
   "What counts": "计入什么",
@@ -54,10 +57,6 @@ module.exports = {
   "{raw} ({counted} counted)": "{raw}（计入 {counted}）",
   "Per week": "折合每周",
   "Points": "得分",
-  "Folder": "文件夹",
-  "Name": "名称",
-  "Vault root": "仓库根目录",
-  "Link": "关联",
   "View": "视图",
   "Focused day": "所选日期",
   "Edit layout": "编辑布局",
@@ -91,4 +90,4 @@ module.exports = {
   "{count} page": "{count} 篇",
   "Tasks done": "完成任务",
   "Active folders": "活跃文件夹",
-};
+});

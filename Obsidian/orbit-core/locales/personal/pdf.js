@@ -1,5 +1,6 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("../shared/common"), {
   "Export to PDF": "导出为 PDF",
   "Export to PDF…": "导出为 PDF…",
   "Export to PDF with Orbit…": "用 Orbit 导出为 PDF…",
@@ -59,7 +60,6 @@ module.exports = {
   "Same lines as the note": "与笔记逐行一致",
   "Scale": "缩放比例",
   "The page is scaled so that each line ends where it ends in the note.": "页面会按比例缩放，使每一行的结束位置与笔记中相同。",
-  "Content": "内容",
   "File name as title": "将文件名作为标题",
   "Properties of the note": "笔记属性",
   "Bookmarks from headings": "由标题生成书签",
@@ -113,8 +113,9 @@ module.exports = {
   "One PDF": "合并为一个 PDF",
   "One PDF for each note": "每篇笔记一个 PDF",
   "Replace Obsidian's own export": "替换 Obsidian 自带的导出",
-  "Export to PDF in a note's menu, in the File menu and in the command list opens Orbit PDF. When off, those open Obsidian's export and Orbit PDF has a menu entry of its own.": "笔记菜单、“文件”菜单和命令列表中的“导出为 PDF”都会打开 Orbit PDF。关闭后，它们打开 Obsidian 自带的导出，Orbit PDF 则有自己的菜单项。",
+  "Export to PDF in a note's menu, in the File menu and in the command list opens Orbit PDF. When off, those open Obsidian's export and Orbit PDF has a menu entry of its own.":
+    "笔记菜单、“文件”菜单和命令列表中的“导出为 PDF”都会打开 Orbit PDF。关闭后，它们打开 Obsidian 自带的导出，Orbit PDF 则有自己的菜单项。",
   "Extra CSS for the PDF": "PDF 的附加 CSS",
   "Added after all other styles. It applies to exported files only, never to the app.": "添加在所有样式之后，只作用于导出的文件，不影响应用。",
   "Paper, content, header, footer and fonts are chosen in the export dialog. The dialog remembers what you used last.": "纸张、内容、页眉、页脚和字体在导出对话框中选择。对话框会记住你上次使用的选项。",
-};
+});

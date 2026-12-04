@@ -3,40 +3,24 @@ const { t, registerCatalogs } = require("../runtime/i18n");
 const { wordRanges } = require("./diff");
 const kit = require("./ui-kit");
 
-const PATCH_MAX_CHARS = 2097152;
-const DIFF_FIRST_PAINT_ROWS = 160;
-const PAGE_ROWS = 1000;
-const DIFF_SPLIT_MIN_PX = 900;
-const DIFF_LINE_MAX_CHARS = 5000;
-const PAIR_MAX_LINES = 40;
-const WORD_MAX_EDITS = 400;
-const STAT_BLOCKS = 5;
+const PATCH_MAX_CHARS = 2097152, DIFF_FIRST_PAINT_ROWS = 160, PAGE_ROWS = 1000, DIFF_SPLIT_MIN_PX = 900;
+const DIFF_LINE_MAX_CHARS = 5000, PAIR_MAX_LINES = 40, WORD_MAX_EDITS = 400, STAT_BLOCKS = 5;
 const REGISTRY_KEY = Symbol.for("orbit.diff-view.v1");
-
-const MINUS = "−";
-const NULL_PATH = "/dev/null";
-const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$/;
+const MINUS = "−", NULL_PATH = "/dev/null", HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: ?(.*))?$/;
 const STATUS = Object.freeze({ added: "added", deleted: "deleted", removed: "deleted", modified: "modified", changed: "modified", unchanged: "modified", renamed: "renamed", copied: "copied" });
 const ESC = Object.freeze({ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\"": 34, "\\": 92 });
-const MODES = new Set(["unified", "split", "auto"]);
-const NUM_COLS = new Set(["one", "both"]);
+const MODES = new Set(["unified", "split", "auto"]), NUM_COLS = new Set(["one", "both"]);
 const DATA_FIELDS = Object.freeze(["patch", "files", "hunks", "path", "oldPath", "status", "binary"]);
 const STATUS_MARKS = Object.freeze({
-  added: ["file-plus", "green", "File added"],
-  deleted: ["file-minus", "red", "File deleted"],
-  renamed: ["file-symlink", "gray", "File renamed"],
-  copied: ["copy", "gray", "File copied"],
-  modified: ["file-diff", "yellow", "File modified"],
+  added: ["file-plus", "green", "File added"], deleted: ["file-minus", "red", "File deleted"],
+  renamed: ["file-symlink", "gray", "File renamed"], copied: ["copy", "gray", "File copied"], modified: ["file-diff", "yellow", "File modified"],
 });
 
 const decodeUtf8 = bytes => new TextDecoder().decode(Uint8Array.from(bytes));
 const unprefix = (p, pre) => (pre && typeof p === "string" && p.startsWith(pre) ? p.slice(pre.length) : p);
 const safeCut = (s, max) => {
   let end = Math.min(max, s.length);
-  if (end > 0 && end < s.length) {
-    const c = s.charCodeAt(end - 1);
-    if (c >= 0xD800 && c <= 0xDBFF) end--;
-  }
+  if (end > 0 && end < s.length && s.charCodeAt(end - 1) >= 0xD800 && s.charCodeAt(end - 1) <= 0xDBFF) end--;
   return end;
 };
 
@@ -79,7 +63,6 @@ function gitHeaderPaths(rest) {
   const sp = rest.indexOf(" ");
   return sp > 0 ? [rest.slice(0, sp), rest.slice(sp + 1)] : [rest, rest];
 }
-
 function binaryHeaderPaths(names) {
   const mid = (names.length - 5) / 2;
   if (Number.isInteger(mid) && names.slice(mid, mid + 5) === " and ") {
@@ -92,24 +75,20 @@ function binaryHeaderPaths(names) {
   }
   return ["", ""];
 }
-
-const headerPath = rest => (rest.startsWith("\"") ? quotedToken(rest, 0).value : (rest.includes("\t") ? rest.slice(0, rest.indexOf("\t")) : rest));
+const headerPath = rest => (rest.startsWith("\"") ? quotedToken(rest, 0).value : rest.includes("\t") ? rest.slice(0, rest.indexOf("\t")) : rest);
 const namedPath = rest => (rest.startsWith("\"") ? quotedToken(rest, 0).value : rest);
 
-function draftFile(fields = {}) {
-  return {
-    gitOld: "", gitNew: "", headerOld: "", headerNew: "", renameFrom: "", renameTo: "", copyFrom: "", copyTo: "",
-    prefixes: false, git: false, combined: false, implicit: false, oldNull: false, newNull: false, sawOld: false,
-    added: false, deleted: false, modeChanged: false, oldMode: "", newMode: "", similarity: null, binary: false,
-    status: "", hunks: [], additions: 0, deletions: 0, truncated: false, ...fields,
-  };
-}
-
+const draftFile = (fields = {}) => ({
+  gitOld: "", gitNew: "", headerOld: "", headerNew: "", renameFrom: "", renameTo: "", copyFrom: "", copyTo: "",
+  prefixes: false, git: false, combined: false, implicit: false, oldNull: false, newNull: false, sawOld: false,
+  added: false, deleted: false, modeChanged: false, oldMode: "", newMode: "", similarity: null, binary: false,
+  status: "", hunks: [], additions: 0, deletions: 0, truncated: false, ...fields,
+});
 function finishFile(d) {
   const oldName = d.renameFrom || d.copyFrom || (d.headerOld && !d.oldNull ? d.headerOld : "") || d.gitOld;
   const newName = d.renameTo || d.copyTo || (d.headerNew && !d.newNull ? d.headerNew : "") || d.gitNew;
-  const status = STATUS[d.status]
-    || (d.deleted || d.newNull ? "deleted" : d.added || d.oldNull ? "added" : d.renameFrom || d.renameTo ? "renamed" : d.copyFrom || d.copyTo ? "copied" : "modified");
+  const status = STATUS[d.status] || (d.deleted || d.newNull ? "deleted" : d.added || d.oldNull ? "added"
+    : d.renameFrom || d.renameTo ? "renamed" : d.copyFrom || d.copyTo ? "copied" : "modified");
   const path = d.combined ? d.gitNew : status === "deleted" ? oldName || newName : newName || oldName;
   const oldPath = (status === "renamed" || status === "copied") && oldName && oldName !== path ? oldName : "";
   return {
@@ -133,7 +112,8 @@ function parsePatch(text, { path = "", oldPath = "", status = "", binary = false
   let file = null, hunk = null, last = null, oldL = 0, newL = 0, oldN = 0, newN = 0;
   const closeHunk = () => {
     if (hunk && (oldL > 0 || newL > 0)) { hunk.truncated = true; file.truncated = true; truncated = true; }
-    hunk = null; oldL = 0; newL = 0;
+    hunk = null;
+    oldL = newL = 0;
   };
   const openFile = f => { closeHunk(); file = draftFile(f); drafts.push(file); last = null; return file; };
   const implicit = () => openFile({ implicit: true, gitOld: oldPath || path, gitNew: path, status, binary: Boolean(binary), truncated });
@@ -141,18 +121,29 @@ function parsePatch(text, { path = "", oldPath = "", status = "", binary = false
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw, lead = line[0];
     if (lead === "\\" && last) { last.noNewline = true; continue; }
     if (hunk) {
-      if (oldL > 0 && newL > 0 && (lead === " " || line === "")) { last = { kind: "context", text: line.slice(1), oldNumber: oldN++, newNumber: newN++, noNewline: false }; hunk.lines.push(last); oldL--; newL--; continue; }
-      if (lead === "-" && oldL > 0) { last = { kind: "removed", text: line.slice(1), oldNumber: oldN++, newNumber: 0, noNewline: false }; hunk.lines.push(last); oldL--; file.deletions++; continue; }
-      if (lead === "+" && newL > 0) { last = { kind: "added", text: line.slice(1), oldNumber: 0, newNumber: newN++, noNewline: false }; hunk.lines.push(last); newL--; file.additions++; continue; }
+      const push = (kind, oldNumber, newNumber) => {
+        last = { kind, text: line.slice(1), oldNumber, newNumber, noNewline: false };
+        hunk.lines.push(last);
+      };
+      if (oldL > 0 && newL > 0 && (lead === " " || line === "")) {
+        push("context", oldN++, newN++);
+        oldL--; newL--;
+        continue;
+      }
+      if (lead === "-" && oldL > 0) { push("removed", oldN++, 0); oldL--; file.deletions++; continue; }
+      if (lead === "+" && newL > 0) { push("added", 0, newN++); newL--; file.additions++; continue; }
       closeHunk();
     }
     last = null;
     const m = HUNK_RE.exec(line);
     if (m) {
       if (!file) implicit();
-      hunk = { oldStart: Number(m[1]), oldLines: m[2] === undefined ? 1 : Number(m[2]), newStart: Number(m[3]), newLines: m[4] === undefined ? 1 : Number(m[4]), section: m[5] || "", lines: [], truncated: false };
+      hunk = { oldStart: +m[1], oldLines: m[2] === undefined ? 1 : +m[2], newStart: +m[3], newLines: m[4] === undefined ? 1 : +m[4], section: m[5] || "", lines: [], truncated: false };
       file.hunks.push(hunk);
-      oldL = hunk.oldLines; newL = hunk.newLines; oldN = hunk.oldStart; newN = hunk.newStart;
+      oldL = hunk.oldLines;
+      newL = hunk.newLines;
+      oldN = hunk.oldStart;
+      newN = hunk.newStart;
       continue;
     }
     if (line.startsWith("diff --git ")) {
@@ -201,29 +192,27 @@ function nextDiffId(doc) {
   if (!doc[REGISTRY_KEY]) Object.defineProperty(doc, REGISTRY_KEY, { value: { serial: 0 }, configurable: true, writable: true });
   return `orbit-ui-diff-${++doc[REGISTRY_KEY].serial}`;
 }
-
 function node(parent, tag, cls, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (cls) el.className = cls;
-  if (text !== undefined && text !== null && text !== "") el.textContent = String(text);
+  if (text != null && text !== "") el.textContent = String(text);
   parent.appendChild(el);
   return el;
 }
-
 function writeMarkedText(span, text, ranges, tag) {
-  const doc = span.ownerDocument;
-  const marked = (ranges || []).reduce((s, [a, b]) => s + b - a, 0);
+  const doc = span.ownerDocument, marked = (ranges || []).reduce((s, [a, b]) => s + b - a, 0);
   let at = 0;
   if (marked && marked < text.trim().length) {
     for (const [a, b] of ranges) {
       if (a > at) span.appendChild(doc.createTextNode(text.slice(at, a)));
-      const mark = doc.createElement(tag); mark.textContent = text.slice(a, b); span.appendChild(mark);
+      const mark = doc.createElement(tag);
+      mark.textContent = text.slice(a, b);
+      span.appendChild(mark);
       at = b;
     }
   }
   if (at < text.length) span.appendChild(doc.createTextNode(text.slice(at)));
 }
-
 function statBlocks(add, del) {
   const total = add + del;
   if (total <= STAT_BLOCKS) return { added: add, removed: del };
@@ -232,7 +221,6 @@ function statBlocks(add, del) {
   if (del && !removed) { removed = 1; added = STAT_BLOCKS - 1; }
   return { added, removed };
 }
-
 function walkBlocks(hunk, onBlock, onContext) {
   let rem = [], add = [];
   const flush = () => { if (rem.length || add.length) { onBlock(rem, add); rem = []; add = []; } };
@@ -243,7 +231,6 @@ function walkBlocks(hunk, onBlock, onContext) {
   }
   flush();
 }
-
 function pairPartners(file) {
   const map = new Map();
   for (const h of file.hunks) walkBlocks(h, (rem, add) => {
@@ -253,7 +240,6 @@ function pairPartners(file) {
   });
   return map;
 }
-
 function buildRows(file, split) {
   const rows = [];
   for (const hunk of file.hunks) {
@@ -266,21 +252,20 @@ function buildRows(file, split) {
   }
   return rows;
 }
-
 const unifiedCount = file => file.hunks.reduce((s, h) => s + 1 + h.lines.length, 0);
-
 function fileNotes(file, { partial = false } = {}) {
   const notes = [];
   if (file.combined) notes.push(t("A combined diff of a merge is not shown."));
   else if (file.binary) notes.push(t("Binary file not shown."));
   else if (!file.hunks.length && !(file.oldMode && file.newMode)) {
-    notes.push(t(file.status === "renamed" ? "File renamed without changes." : file.status === "copied" ? "File copied without changes." : file.status === "added" || file.status === "deleted" ? "This file is empty." : "No text changes."));
+    const msg = file.status === "renamed" ? "File renamed without changes." : file.status === "copied" ? "File copied without changes."
+      : file.status === "added" || file.status === "deleted" ? "This file is empty." : "No text changes.";
+    notes.push(t(msg));
   }
   if (file.oldMode && file.newMode) notes.push(t("File mode changed from {from} to {to}.", { from: file.oldMode, to: file.newMode }));
   if (file.truncated && !partial) notes.push(t("The rest of this diff was cut off."));
   return notes;
 }
-
 function inputFiles(input) {
   if (Array.isArray(input.files)) return { files: input.files.filter(Boolean), truncated: input.files.some(f => f?.truncated) };
   if (Array.isArray(input.hunks)) {
@@ -322,7 +307,7 @@ function diffView(parent, options = {}) {
   function wordMarks(sec, line, partner) {
     const rem = line.kind === "removed" ? line : partner, add = line.kind === "removed" ? partner : line;
     let r = sec.words.get(rem);
-    if (!r) { r = wordRanges(rem.text, add.text, WORD_MAX_EDITS); sec.words.set(rem, r); }
+    if (!r) sec.words.set(rem, r = wordRanges(rem.text, add.text, WORD_MAX_EDITS));
     return line.kind === "removed" ? r.removed : r.added;
   }
   function drawText(p, sec, line) {
@@ -330,16 +315,12 @@ function diffView(parent, options = {}) {
     if (text.length > DIFF_LINE_MAX_CHARS) {
       const cutAt = safeCut(text, DIFF_LINE_MAX_CHARS);
       span.appendChild(doc.createTextNode(text.slice(0, cutAt)));
-      const cut = node(span, "span", "orbit-ui-diff-cut", "…");
-      kit.setAttrs(cut, { role: "img", "aria-label": t("{count} more characters", { count: text.length - cutAt }) });
+      kit.setAttrs(node(span, "span", "orbit-ui-diff-cut", "…"), { role: "img", "aria-label": t("{count} more characters", { count: text.length - cutAt }) });
     } else {
       const partner = settings.wordMarks === false || line.kind === "context" ? null : sec.partners.get(line);
       writeMarkedText(span, text, partner ? wordMarks(sec, line, partner) : null, line.kind === "added" ? "ins" : "del");
     }
-    if (line.noNewline) {
-      const mark = kit.iconBox(span, "ban", "orbit-ui-diff-eof");
-      kit.setAttrs(mark, { "aria-hidden": null, role: "img", "aria-label": t("No newline at end of file") });
-    }
+    if (line.noNewline) kit.setAttrs(kit.iconBox(span, "ban", "orbit-ui-diff-eof"), { "aria-hidden": null, role: "img", "aria-label": t("No newline at end of file") });
     return span;
   }
   function drawHalf(pair, sec, line, side) {
@@ -379,12 +360,12 @@ function diffView(parent, options = {}) {
   }
   function updateMore(sec) {
     const left = sec.rows.length - sec.drawn;
-    sec.more?.remove(); sec.more = null;
+    sec.more?.remove();
+    sec.more = null;
     if (left <= 0 || sec.drawn < sec.limit) return;
     const row = doc.createElement("div");
     row.className = "orbit-ui-diff-more";
-    const ctrl = kit.button(row, { label: t("Show {count} more lines", { count: Math.min(left, rowCap()) }), icon: "chevrons-down", variant: "quiet", size: "small", onClick: () => { void showMore(sec); } });
-    ctrl.dataset.action = "more";
+    kit.button(row, { label: t("Show {count} more lines", { count: Math.min(left, rowCap()) }), icon: "chevrons-down", variant: "quiet", size: "small", onClick: () => { void showMore(sec); } }).dataset.action = "more";
     sec.tail.insertBefore(row, sec.tail.firstChild);
     sec.more = row;
   }
@@ -403,7 +384,9 @@ function diffView(parent, options = {}) {
   }
   function showMore(sec) {
     if (disposed || !sec.open) return queue;
-    sec.limit += rowCap(); sec.more?.remove(); sec.more = null;
+    sec.limit += rowCap();
+    sec.more?.remove();
+    sec.more = null;
     return enqueue(sec);
   }
   function buildBody(sec) {
@@ -411,9 +394,12 @@ function diffView(parent, options = {}) {
     sec.partners ||= pairPartners(file);
     sec.mode = effMode();
     sec.rows = buildRows(file, sec.mode === "split");
-    sec.drawn = 0; sec.limit = rowCap(); sec.more = null;
+    sec.drawn = 0;
+    sec.limit = rowCap();
+    sec.more = null;
     sec.body = node(sec.el, "div", "orbit-ui-diff-body");
-    sec.body.id = nextDiffId(doc); sec.body.dataset.mode = sec.mode;
+    sec.body.id = nextDiffId(doc);
+    sec.body.dataset.mode = sec.mode;
     sec.numbers = sec.mode === "split" ? "one" : numCols();
     sec.body.dataset.numbers = sec.numbers;
     const maxLine = file.hunks.reduce((m, h) => Math.max(m, h.oldStart + h.oldLines, h.newStart + h.newLines), 1);
@@ -426,27 +412,33 @@ function diffView(parent, options = {}) {
       node(box, "span", "orbit-ui-diff-note-text", text);
       const act = settings.noteAction;
       if (act && typeof act.onClick === "function") {
-        const ctrl = kit.button(box, { label: act.label || "", icon: act.icon, variant: "link", size: "small", onClick: () => act.onClick(file) });
-        ctrl.dataset.action = act.action || "note";
+        kit.button(box, { label: act.label || "", icon: act.icon, variant: "link", size: "small", onClick: () => act.onClick(file) }).dataset.action = act.action || "note";
       }
     }
   }
   const stopReveal = sec => { sec.reveal?.cancel(); sec.reveal = null; };
   function openSection(sec) {
-    sec.open = true; sec.el.classList.add("is-open"); sec.toggle?.setAttribute("aria-expanded", "true");
-    sec.controller.abort(); sec.controller = childCtrl();
+    sec.open = true;
+    sec.el.classList.add("is-open");
+    sec.toggle?.setAttribute("aria-expanded", "true");
+    sec.controller.abort();
+    sec.controller = childCtrl();
     if (!sec.body || sec.mode !== effMode()) { sec.body?.remove(); buildBody(sec); }
     sec.body.hidden = false;
   }
   function closeSection(sec) {
-    stopReveal(sec); sec.open = false; sec.el.classList.remove("is-open"); sec.toggle?.setAttribute("aria-expanded", "false");
+    stopReveal(sec);
+    sec.open = false;
+    sec.el.classList.remove("is-open");
+    sec.toggle?.setAttribute("aria-expanded", "false");
     sec.controller.abort();
     if (sec.body) sec.body.hidden = true;
   }
   function toggleSection(sec, open, byUser) {
     if (disposed || sec.open === open) return queue;
     if (open) {
-      openSection(sec); drawNow(sec, firstRows());
+      openSection(sec);
+      drawNow(sec, firstRows());
       if (byUser) { stopReveal(sec); sec.reveal = require("./loading").reveal([sec.body]); }
       enqueue(sec);
     } else closeSection(sec);
@@ -456,7 +448,9 @@ function diffView(parent, options = {}) {
   function drawHeader(sec) {
     const { file } = sec, head = node(sec.el, "div", "orbit-ui-diff-file-head");
     const toggle = sec.toggle = node(head, "button", "orbit-ui-diff-file-toggle");
-    toggle.type = "button"; toggle.dataset.action = "toggle-file"; toggle.setAttribute("aria-expanded", "false");
+    toggle.type = "button";
+    toggle.dataset.action = "toggle-file";
+    toggle.setAttribute("aria-expanded", "false");
     kit.iconBox(toggle, "chevron-right", "orbit-ui-diff-chevron");
     const [icon, tone, label] = STATUS_MARKS[file.status] || STATUS_MARKS.modified;
     require("./controls").kind(toggle, { icon, tone, label: t(label) });
@@ -469,8 +463,11 @@ function diffView(parent, options = {}) {
       const stat = node(toggle, "span", "orbit-ui-diff-stat"), counts = statBlocks(file.additions, file.deletions);
       node(stat, "span", "is-added", `+${file.additions}`);
       node(stat, "span", "is-removed", `${MINUS}${file.deletions}`);
-      const blocks = node(stat, "span", "orbit-ui-diff-blocks"); blocks.setAttribute("aria-hidden", "true");
-      for (let i = 0; i < STAT_BLOCKS; i++) node(blocks, "span", `orbit-ui-diff-block ${i < counts.added ? "is-added" : i < counts.added + counts.removed ? "is-removed" : "is-neutral"}`);
+      const blocks = node(stat, "span", "orbit-ui-diff-blocks");
+      blocks.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < STAT_BLOCKS; i++) {
+        node(blocks, "span", `orbit-ui-diff-block ${i < counts.added ? "is-added" : i < counts.added + counts.removed ? "is-removed" : "is-neutral"}`);
+      }
     }
     toggle.addEventListener("click", () => { void toggleSection(sec, !sec.open, true); });
     if (typeof settings.fileActions === "function") settings.fileActions(node(head, "span", "orbit-ui-diff-file-actions"), file);
@@ -482,7 +479,8 @@ function diffView(parent, options = {}) {
   }
   function addSection(file, opened) {
     const el = node(root, "section", "orbit-ui-diff-file");
-    el.dataset.status = file.status; el.dataset.path = file.path;
+    el.dataset.status = file.status;
+    el.dataset.path = file.path;
     const sec = { file, el, open: false, toggle: null, body: null, tail: null, more: null, reveal: null, rows: [], drawn: 0, limit: 0, mode: "", partners: null, words: new WeakMap(), controller: childCtrl() };
     sections.push(sec);
     if (settings.fileHeader !== false) drawHeader(sec);
@@ -490,13 +488,20 @@ function diffView(parent, options = {}) {
     return sec;
   }
   function render() {
-    run.abort(); run = new AbortController(); queue = Promise.resolve();
+    run.abort();
+    run = new AbortController();
+    queue = Promise.resolve();
     for (const s of sections) stopReveal(s);
-    sections = []; rendered = true; root.replaceChildren();
+    sections = [];
+    rendered = true;
+    root.replaceChildren();
     root.dataset.mode = effMode();
     root.classList.toggle("mod-bare", settings.fileHeader === false);
     root.setAttribute("aria-label", settings.label || t("Changes"));
-    if (!model.files.length) { node(root, "div", "orbit-ui-diff-empty", settings.emptyText || t(model.truncated ? "The rest of this diff was cut off." : "No text changes.")); return queue; }
+    if (!model.files.length) {
+      node(root, "div", "orbit-ui-diff-empty", settings.emptyText || t(model.truncated ? "The rest of this diff was cut off." : "No text changes."));
+      return queue;
+    }
     const counter = { opened: 0 };
     let budget = firstRows(), i = 0;
     while (i < model.files.length && (budget > 0 || i === 0)) {
@@ -507,10 +512,10 @@ function diffView(parent, options = {}) {
       budget -= drawNow(sec, budget);
     }
     if (i < model.files.length) {
-      const rest = model.files.slice(i), signal = run.signal;
+      const rest = model.files.slice(i), signal = run.signal, frame = require("../runtime/frame");
       queue = queue
-        .then(() => (disposed || signal.aborted ? undefined : require("../runtime/frame").frameScheduler(win).task(() =>
-          require("../runtime/frame").sliceWork(rest, f => { const s = addSection(f, counter.opened); if (s.open) { counter.opened += unifiedCount(f); enqueue(s); } }, sliceOpts(signal)), { signal })))
+        .then(() => (disposed || signal.aborted ? undefined : frame.frameScheduler(win).task(() =>
+          frame.sliceWork(rest, f => { const s = addSection(f, counter.opened); if (s.open) { counter.opened += unifiedCount(f); enqueue(s); } }, sliceOpts(signal)), { signal })))
         .catch(err => { if (!disposed && !signal.aborted) report(err); });
     }
     for (const s of sections) if (s.open) enqueue(s);
@@ -520,9 +525,13 @@ function diffView(parent, options = {}) {
     root.dataset.mode = effMode();
     let budget = firstRows();
     for (const s of sections) {
-      s.controller.abort(); s.body?.remove(); s.body = null;
+      s.controller.abort();
+      s.body?.remove();
+      s.body = null;
       if (!s.open) continue;
-      openSection(s); budget -= drawNow(s, budget); enqueue(s);
+      openSection(s);
+      budget -= drawNow(s, budget);
+      enqueue(s);
     }
     return queue;
   }
@@ -552,8 +561,11 @@ function diffView(parent, options = {}) {
     settings = { ...settings, ...Object.fromEntries(Object.entries(next).filter(([n]) => !DATA_FIELDS.includes(n))) };
     model = inputFiles({ maxChars: settings.maxChars, ...data });
     if (awaitingMeasure()) {
-      run.abort(); for (const s of sections) stopReveal(s);
-      sections = []; rendered = false; root.replaceChildren();
+      run.abort();
+      for (const s of sections) stopReveal(s);
+      sections = [];
+      rendered = false;
+      root.replaceChildren();
       return queue;
     }
     return render();
@@ -571,9 +583,13 @@ function diffView(parent, options = {}) {
   }
   function dispose() {
     if (disposed) return;
-    disposed = true; run.abort();
+    disposed = true;
+    run.abort();
     for (const s of sections) { s.controller.abort(); stopReveal(s); }
-    observer?.disconnect(); observer = null; sections = []; root.remove();
+    observer?.disconnect();
+    observer = null;
+    sections = [];
+    root.remove();
   }
   set(options);
   return { el: root, get files() { return model.files; }, get truncated() { return model.truncated; }, get mode() { return effMode(); }, get ready() { return queue; }, set, setMode, open: openFile, dispose };

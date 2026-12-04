@@ -1,6 +1,6 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/loading"), require("../shared/reviews"), {
-  "Revised": "已修改",
+
+module.exports = Object.assign({}, require("./common"), require("../shared/loading"), require("../shared/reviews"), {
   "Revised · awaiting re-review": "已修改·待复审",
   "Mark revised": "已修改",
   "Reopen review": "重新审阅",
@@ -16,9 +16,6 @@ module.exports = Object.assign({}, require("../shared/loading"), require("../sha
   "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
   "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
   "You cannot edit this page.": "你没有这个页面的编辑权限。",
-  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
-  "Decision unavailable.": "决策不可用。",
-  "This decision is not in any note yet.": "这项决策还不在任何笔记中。",
   "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
   "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
   "Commit": "提交",

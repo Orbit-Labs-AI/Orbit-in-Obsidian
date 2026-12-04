@@ -1,12 +1,14 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("../shared/common"), {
   "Store layout": "存储结构",
   "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
   "Layout 1": "结构 1",
   "Layout 2": "结构 2",
   "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。由 {name} 于 {date} 迁移。",
   "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。",
-  "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.": "共享记录位于 {path}。所有成员都升级到 Orbit Collab 0.0.6 或更高版本后，可以把它们按类别迁移到仓库根目录的 {target}。旧版本只读取 {path}。",
+  "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.":
+    "共享记录位于 {path}。所有成员都升级到 Orbit Collab 0.0.6 或更高版本后，可以把它们按类别迁移到仓库根目录的 {target}。旧版本只读取 {path}。",
   "{count} file(s) that older Orbit builds wrote are still in {path}.": "旧版 Orbit 写入的 {count} 个文件仍在 {path}。",
   "Orbit moves them into place on its own; a file that differs from its copy stays for review.": "Orbit 会自动把它们移到正确位置；与新位置副本不同的文件会保留原处，等待检查。",
   "Moving Orbit's shared records: {done} of {total} files…": "正在迁移 Orbit 的共享记录：{done} / {total} 个文件…",
@@ -25,10 +27,10 @@ module.exports = {
   "Choose the team's tie-breaker first: only the tie-breaker moves the store.": "请先选择团队的拍板成员：只有拍板成员可以迁移存储。",
   "Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.": "暂停 Orbit Sync，把所有文件作为一次提交迁移到 {target}，然后恢复同步。每位成员的 Orbit 会在下次同步后切换。",
   "Only the tie-breaker @{login} can move the store.": "只有拍板成员 @{login} 可以迁移存储。",
-  "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
+  "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.":
+    "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
   "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
   "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
-  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。",
   "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
   "The shared records are already in {path}.": "共享记录已经位于 {path}。",
   "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",
@@ -40,15 +42,13 @@ module.exports = {
   "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
   "Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。已迁移笔记中有 {count} 个链接找不到目标文件，请在 Identity 设置中查看。",
   "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
-  "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
   "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
   "Orbit could not tidy the old store folder: {error}": "Orbit 无法整理旧的存储文件夹：{error}",
   "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
   "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
   "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
-  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
   "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
-  "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
   "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
-  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
-};
+  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.":
+    "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
+});

@@ -77,7 +77,13 @@ function nativeEditor(app, parent, opts, Base, comp) {
   const { keymap, placeholder } = require("@codemirror/view"), { Prec } = require("@codemirror/state");
   const el = container(parent, opts, "is-native"), book = listenBook();
   let silent = false, finished = false, editor = null, dropScope = () => {}, savedEditor = null, escUsed = false;
-  const host = { app, orbitLiveEditor: true, file: null, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(opts.sourcePath); } };
+  const noop = () => {};
+  const host = {
+    app, orbitLiveEditor: true, file: null,
+    getMode: () => "source", getHoverSource: () => "editor",
+    onMarkdownScroll: noop, syncScroll: noop, onMarkdownFold: noop, applyScope: noop,
+    get path() { return pathOf(opts.sourcePath); },
+  };
   const claim = () => {
     try {
       if (finished || !app.workspace || app.workspace.activeEditor === host) return;

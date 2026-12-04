@@ -1,8 +1,8 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/board"), {
   "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
   "Folder/Note.md": "文件夹/笔记.md",
-  "Set due date": "设置截止日期",
   "Convert to task": "转为任务",
   "Source:": "来源：",
   "Source text": "原文",
@@ -12,7 +12,6 @@ module.exports = Object.assign({}, require("../shared/board"), {
   "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
   "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
   "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
-  "Archive": "归档",
   "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
   "Link decision": "关联决策",
   "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "行内任务保留原文 Markdown：这里可修改标题、完成状态和负责人，其余内容请在原文中修改。",

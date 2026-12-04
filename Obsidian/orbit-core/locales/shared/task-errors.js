@@ -1,5 +1,6 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("./common"), {
   "Watched scope exceeds 5000 notes. Narrow the folders before scanning.": "扫描范围超过 5000 篇笔记。请缩小文件夹范围后再扫描。",
   "Source exceeds 1 MiB; narrow or split it.": "原文超过 1 MiB，请精简或拆分。",
   "Source moved or was replaced during scanning; refresh the scope.": "扫描期间原文被移动或替换，请重新扫描。",
@@ -7,9 +8,7 @@ module.exports = {
   "History limit must be 1–500.": "历史记录条数须为 1–500。",
   "Unsupported native task field.": "不支持的任务字段。",
   "Enter a title of 1–300 characters on one line.": "请输入一行 1–300 个字符的标题。",
-  "Unknown status.": "未知的状态。",
   "Invalid parentId.": "父任务无效。",
-  "Invalid title.": "标题无效。",
   "Invalid description.": "说明无效。",
   "Invalid project.": "项目无效。",
   "Invalid cycle.": "周期无效。",
@@ -45,4 +44,4 @@ module.exports = {
   "Canvas task IDs must be unique.": "白板中的任务不能重复。",
   "Canvas contains an unsupported task status.": "白板中有不支持的任务状态。",
   "Watched scope changed during scanning. Refresh before continuing.": "扫描时扫描范围发生了变化。请刷新后再继续。",
-};
+});

@@ -193,9 +193,8 @@ function keyedList(container, options = {}) {
     leaving.set(entry.key, rec);
     if (motion && holdsFocus(node)) {
       const ok = n => isEl(n) && n.parentNode === container && !n.classList.contains(LEAVING);
-      let next = node.nextElementSibling;
-      while (next && !ok(next)) next = next.nextElementSibling;
-      if (!next) { next = node.previousElementSibling; while (next && !ok(next)) next = next.previousElementSibling; }
+      const scan = dir => { let n = node[dir]; while (n && !ok(n)) n = n[dir]; return n; };
+      let next = scan("nextElementSibling") || scan("previousElementSibling");
       if (next && next.tabIndex < 0 && !next.hasAttribute("tabindex")) next = null;
       try { (next || container).focus({ preventScroll: true }); } catch {}
     }
@@ -259,14 +258,20 @@ function keyedList(container, options = {}) {
     cur.resolve();
   }
 
+  function linkAbort(cur, signal) {
+    if (!signal || cur.ended) return;
+    if (signal.aborted) { closePass(cur, true); return; }
+    const onAbort = () => closePass(cur, true);
+    signal.addEventListener("abort", onAbort, { once: true });
+    cur.unlinks.push(() => signal.removeEventListener("abort", onAbort));
+  }
+
   function openPass() {
     const controller = new AbortController();
     let resolve;
     const promise = new Promise(done => { resolve = done; });
     const cur = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
-    const onAbort = () => closePass(cur, true);
-    controller.signal.addEventListener("abort", onAbort, { once: true });
-    cur.unlinks.push(() => controller.signal.removeEventListener("abort", onAbort));
+    linkAbort(cur, controller.signal);
     return (pass = cur);
   }
 
@@ -305,18 +310,19 @@ function keyedList(container, options = {}) {
 
   function startWork(queue, signal) {
     const cur = pass || openPass();
-    if (signal && !cur.ended) {
-      if (signal.aborted) closePass(cur, true);
-      else {
-        const onAbort = () => closePass(cur, true);
-        signal.addEventListener("abort", onAbort, { once: true });
-        cur.unlinks.push(() => signal.removeEventListener("abort", onAbort));
-      }
-    }
+    linkAbort(cur, signal);
     if (cur.ended) return Promise.resolve();
     cur.queue.push(...queue);
     schedulePass(cur);
     return cur.promise;
+  }
+
+  function makeEntry(key) {
+    const rec = leaving.get(key);
+    if (rec) finishLeaving(rec);
+    const e = { key, node: null, attached: false, drawn: undefined, slot: -1 };
+    entries.set(key, e);
+    return e;
   }
 
   function set(items, { signal = null, firstPaint: paintRows = firstPaintRows, context: callCtx } = {}) {
@@ -336,12 +342,7 @@ function keyedList(container, options = {}) {
       let e = entries.get(key);
       if (e?.generation === generation) continue;
       if (e) overlap = true;
-      else {
-        const rec = leaving.get(key);
-        if (rec) finishLeaving(rec);
-        e = { key, node: null, attached: false, drawn: undefined, slot: -1 };
-        entries.set(key, e);
-      }
+      else e = makeEntry(key);
       e.generation = generation; e.item = item; e.sig = sigItem(item);
       e.index = next.length; e.failed = e.deferred = e.stable = false; e.ref = END;
       next.push(e);
@@ -417,10 +418,8 @@ function keyedList(container, options = {}) {
     for (const item of chunk ?? []) {
       const key = keyItem(item);
       if (key === null || entries.has(key)) continue;
-      const rec = leaving.get(key);
-      if (rec) finishLeaving(rec);
-      const e = { key, node: null, attached: false, drawn: undefined, slot: -1, generation, item, sig: sigItem(item), index: order.length, failed: false, deferred: false, stable: false, ref: END };
-      entries.set(key, e); order.push(e); added.push(e);
+      const e = Object.assign(makeEntry(key), { generation, item, sig: sigItem(item), index: order.length, failed: false, deferred: false, stable: false, ref: END });
+      order.push(e); added.push(e);
     }
     const limit = drawLimit();
     const drawable = added.filter(e => e.index < limit);

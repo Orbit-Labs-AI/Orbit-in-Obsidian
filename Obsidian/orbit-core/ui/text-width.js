@@ -50,6 +50,13 @@ class TextWidth {
     this.createItem(); this.applyDevice(); this.render();
   }
 
+  trackSched(fn, winOf) {
+    const sched = frameBatched(fn, winOf);
+    this.cancels.push(() => sched.cancel());
+    this.plugin.register?.(() => sched.cancel());
+    return sched;
+  }
+
   start() {
     if (this.disposed || this.started) return;
     this.started = true;
@@ -57,9 +64,7 @@ class TextWidth {
     for (const ev of ["file-open", "active-leaf-change", "layout-change", "window-open"]) p.registerEvent(ws.on(ev, queue));
     p.registerEvent(ws.on("window-close", w => { if (w?.doc) this.docs.delete(w.doc); }));
     p.registerEvent(ws.on("orbit-language:changed", () => this.render()));
-    const sched = frameBatched(queue, () => globalThis);
-    this.cancels.push(() => sched.cancel());
-    p.register?.(() => sched.cancel());
+    const sched = this.trackSched(queue, () => globalThis);
     if (typeof this.app.metadataCache?.on === "function") {
       p.registerEvent(this.app.metadataCache.on("changed", file => {
         if (!file) { sched(); return; }
@@ -78,9 +83,7 @@ class TextWidth {
     const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
     input.type = "range";
     const badge = this.badge = item.createSpan({ cls: "orbit-text-width-value", attr: { role: "button", tabindex: "0", "data-tooltip-position": "top" } });
-    const sched = frameBatched(() => this.set(Number(input.value), false), () => input.ownerDocument?.defaultView || globalThis);
-    this.cancels.push(() => sched.cancel());
-    p.register?.(() => sched.cancel());
+    const sched = this.trackSched(() => this.set(Number(input.value), false), () => input.ownerDocument?.defaultView || globalThis);
     p.registerDomEvent(input, "input", () => sched());
     p.registerDomEvent(input, "change", () => this.set(Number(input.value)));
     p.registerDomEvent(input, "dblclick", () => this.reset());
@@ -92,13 +95,13 @@ class TextWidth {
     if (this.disposed || !Number.isFinite(v)) return;
     this.device = clamp(v);
     if (save) this.plugin.saveLocalValue(this.storageKey, this.device);
-    this.applyDevice(); this.render();
+    this.settingsChanged();
   }
   step(d) { this.set(this.value() + d); this.announce(); }
   reset() {
     if (this.disposed) return;
     this.device = null; this.plugin.saveLocalValue(this.storageKey, null);
-    this.applyDevice(); this.render();
+    this.settingsChanged();
   }
   announce() {
     if (this.item && !this.item.hidden) return;
@@ -162,7 +165,10 @@ class TextWidth {
     badge.setAttribute("aria-label", note !== null
       ? (typeof this.formatNoteTip === "function"
         ? this.formatNoteTip({ px: pixels(note), value: note, property: PROPERTY, fallback })
-        : t("This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).", { px: pixels(note), value: note, property: PROPERTY, fallback }))
+        : t(
+          "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).",
+          { px: pixels(note), value: note, property: PROPERTY, fallback },
+        ))
       : tip);
   }
 

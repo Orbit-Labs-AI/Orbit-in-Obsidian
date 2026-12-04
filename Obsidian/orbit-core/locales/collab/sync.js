@@ -1,5 +1,6 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("./common"), {
   "Sync starting": "正在启动同步",
   "Syncing…": "正在同步…",
   "Synced {time}": "已同步 {time}",
@@ -49,12 +50,12 @@ module.exports = {
   "Git program": "Git 程序",
   "Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.": "留空则使用系统路径中的 git。在 Windows 上会自动找到 Git for Windows。",
   "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
-  "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.": "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
+  "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
+    "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
   "Team settings are unavailable.": "团队设置不可用。",
   "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
   "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
   "(removed in this version)": "（这个版本中已删除）",
-  "Open the note": "打开笔记",
   "Keep current": "保留当前内容",
   "Keep both": "两者都保留",
   "This conflict was already resolved.": "这处冲突已经处理过了。",
@@ -82,7 +83,8 @@ module.exports = {
   "Set aside as copies": "另存为副本的文件",
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
-  "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
+  "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.":
+    "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
   "Sync conflict · “{note}”": "同步冲突 ·《{note}》",
   "Resolving took too long. Try again.": "解决用时过长，请重试。",
   "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
@@ -155,13 +157,16 @@ module.exports = {
   "symbolic link": "符号链接，不会同步",
   "signing is unavailable on this device, so this maintainer change stays here until Git can sign it": "这台设备暂时无法签名，这项维护者更改先留在本设备上，等 Git 能签名后再同步",
   "Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.": "Git 无法在这台设备上签名（{error}），所以对团队设置和插件的更改先留在本设备上，等能签名后再同步。",
-  "The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.": "团队要求维护者的提交必须签名，但这台设备上的 Git 没有配置 SSH 签名密钥，所以对团队设置和插件的更改先留在本设备上，等配置好密钥后再同步。",
+  "The team requires signed maintainer commits and Git on this device has no SSH signing key, so changes to the team settings and plugins stay here until one is configured.":
+    "团队要求维护者的提交必须签名，但这台设备上的 Git 没有配置 SSH 签名密钥，所以对团队设置和插件的更改先留在本设备上，等配置好密钥后再同步。",
   "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed": "仓库里的 .gitattributes 会改动这个二进制文件；在修好 .gitattributes 之前，它只留在这台设备上",
   "{path} ({count} files)": "{path}（{count} 个文件）",
   "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.": "远程的历史被改写了。Orbit 同步不会把旧的历史合并回去；请联系维护者，把这台设备切换到新的历史。",
-  "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.": "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",
+  "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.":
+    "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",
   "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.": "Git 的暂存区里有未合并的文件（例如执行过 git stash pop）。请先用 Git 处理，再同步。",
-  "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.": "拉取的更改里有两个只差大小写或写法的名字，Mac 和 Windows 会把它们当成同一个文件，所以这次什么都没有拉取。请维护者用 Git 删除其中一个名字；之后这台设备会自行恢复同步。",
+  "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. A maintainer removes one of the two names with Git; this device then syncs again by itself.":
+    "拉取的更改里有两个只差大小写或写法的名字，Mac 和 Windows 会把它们当成同一个文件，所以这次什么都没有拉取。请维护者用 Git 删除其中一个名字；之后这台设备会自行恢复同步。",
   "Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.": "同步已停止：{names} 只差大小写或写法。请维护者用 Git 删除其中一个名字；之后这台设备会自行恢复同步。",
   "Two names for one file": "同一个文件的两个名字",
   "A maintainer removes one of the two names with Git; this device then syncs again by itself.": "请维护者用 Git 删除其中一个名字；之后这台设备会自行恢复同步。",
@@ -221,7 +226,8 @@ module.exports = {
   "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
   "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
   "Waiting to merge": "等待合并",
-  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
+  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.":
+    "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
   "Merge now": "立即合并",
   "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
   "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
@@ -236,11 +242,7 @@ module.exports = {
   "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
   "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
   "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
-  "Ask to edit": "申请编辑",
-  "Changed": "修改",
   "Open full copy to compare": "打开完整副本进行对比",
-  "Sync conflict": "同步冲突",
-  "the maintainers": "维护者",
   "untrusted configuration rolled back locally": "不受信任的配置已在本地回退",
   "{path} could not be checked ({error}); the team layout is captured again at the next change.": "无法检查 {path}（{error}）；下次布局变化时会重新保存团队布局。",
   "Ask GitHub before each check": "检查前先询问 GitHub",
@@ -248,17 +250,23 @@ module.exports = {
   "Open those tabs": "打开那些标签页",
   "Your other device has no newer tabs.": "你的另一台设备上没有更新的标签页。",
   "Unsaved text is open outside a note; save or close it, then open the tabs.": "笔记之外还有未保存的文字；请保存或关闭后再打开标签页。",
-  "Team setting, off unless the maintainers turn it on. Orbit Projects asks GitHub whether the branch moved, and Orbit Sync fetches only when it did. Needs Orbit Projects connected to GitHub.": "团队设置，维护者开启之前保持关闭。Orbit Projects 先询问 GitHub 分支是否有新提交，有新提交时 Orbit 同步才拉取。需要 Orbit Projects 已连接 GitHub。",
-  "Several unrelated versions of the team's signers file are in the history and this device has pinned none, so it trusts no maintainer change until you confirm the key your maintainer announced in Orbit Sync's settings ({keys}).": "历史中有几个互不相关的团队签名者文件版本，而这台设备还没有固定其中任何一个，所以在你于 Orbit 同步设置中确认维护者公布的密钥之前，这台设备不信任任何维护者更改（{keys}）。",
-  "No version of the team's signers file lists the key pinned on this device ({keys}), so it trusts no maintainer change until you confirm one in Orbit Sync's settings.": "团队签名者文件的任何版本都没有列出这台设备固定的密钥（{keys}），所以在你于 Orbit 同步设置中确认一个版本之前，这台设备不信任任何维护者更改。",
-  "The version of the team's signers file that this device trusts is not in the history, so it trusts no maintainer change until you confirm the key again in Orbit Sync's settings.": "这台设备信任的团队签名者文件版本不在历史中，所以在你于 Orbit 同步设置中重新确认密钥之前，这台设备不信任任何维护者更改。",
+  "Team setting, off unless the maintainers turn it on. Orbit Projects asks GitHub whether the branch moved, and Orbit Sync fetches only when it did. Needs Orbit Projects connected to GitHub.":
+    "团队设置，维护者开启之前保持关闭。Orbit Projects 先询问 GitHub 分支是否有新提交，有新提交时 Orbit 同步才拉取。需要 Orbit Projects 已连接 GitHub。",
+  "Several unrelated versions of the team's signers file are in the history and this device has pinned none, so it trusts no maintainer change until you confirm the key your maintainer announced in Orbit Sync's settings ({keys}).":
+    "历史中有几个互不相关的团队签名者文件版本，而这台设备还没有固定其中任何一个，所以在你于 Orbit 同步设置中确认维护者公布的密钥之前，这台设备不信任任何维护者更改（{keys}）。",
+  "No version of the team's signers file lists the key pinned on this device ({keys}), so it trusts no maintainer change until you confirm one in Orbit Sync's settings.":
+    "团队签名者文件的任何版本都没有列出这台设备固定的密钥（{keys}），所以在你于 Orbit 同步设置中确认一个版本之前，这台设备不信任任何维护者更改。",
+  "The version of the team's signers file that this device trusts is not in the history, so it trusts no maintainer change until you confirm the key again in Orbit Sync's settings.":
+    "这台设备信任的团队签名者文件版本不在历史中，所以在你于 Orbit 同步设置中重新确认密钥之前，这台设备不信任任何维护者更改。",
   "Orbit Sync has no Git repository on this device.": "Orbit 同步在这台设备上没有 Git 仓库。",
   "Give the fingerprint your maintainer announced (SHA256:…) or the commit of a version of the signers file.": "请提供维护者公布的指纹（SHA256:…），或签名者文件某个版本的提交。",
   "{commit} is no commit name.": "{commit} 不是提交名称。",
   "{commit} is not in this vault's history.": "{commit} 不在这个库的历史中。",
   "{commit} is no version of the team's signers file.": "{commit} 不是团队签名者文件的版本。",
-  "Orbit Sync could not tell whether the team requires signed maintainer commits ({error}), and Git on this device cannot sign, so changes to the team settings and plugins stay here until it can tell or sign.": "Orbit 同步无法判断团队是否要求维护者提交签名（{error}），而这台设备上的 Git 无法签名，所以对团队设置和插件的更改先留在本设备上，等能判断或能签名后再同步。",
-  "The team's signers file is shared only in a signed commit and Git on this device has no SSH signing key, so it stays here until one is configured.": "团队签名者文件只通过签名的提交共享，而这台设备上的 Git 没有配置 SSH 签名密钥，所以它先留在本设备上，等配置好密钥后再同步。",
+  "Orbit Sync could not tell whether the team requires signed maintainer commits ({error}), and Git on this device cannot sign, so changes to the team settings and plugins stay here until it can tell or sign.":
+    "Orbit 同步无法判断团队是否要求维护者提交签名（{error}），而这台设备上的 Git 无法签名，所以对团队设置和插件的更改先留在本设备上，等能判断或能签名后再同步。",
+  "The team's signers file is shared only in a signed commit and Git on this device has no SSH signing key, so it stays here until one is configured.":
+    "团队签名者文件只通过签名的提交共享，而这台设备上的 Git 没有配置 SSH 签名密钥，所以它先留在本设备上，等配置好密钥后再同步。",
   "trusted on first use": "首次使用时信任",
   "pinned at the activation": "启用签名时固定",
   "pinned in advance": "预先固定",
@@ -277,4 +285,4 @@ module.exports = {
   "Pin a fingerprint in advance": "预先固定指纹",
   "Enter the fingerprint your maintainer announced (SHA256:…); this device then trusts only the versions of the signers file that it proves.": "输入维护者公布的指纹（SHA256:…）；之后这台设备只信任由它证明的签名者文件版本。",
   "Pin": "固定",
-};
+});

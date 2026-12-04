@@ -1,9 +1,7 @@
 "use strict";
-module.exports = Object.assign({}, require("../shared/notify"), {
-  "Comments written on this version": "在此版本上写下的评论",
-  "Comments written on this version ({count})": "在此版本上写下的评论（{count}）",
+
+module.exports = Object.assign({}, require("../shared/comments-ui"), require("../shared/notify"), {
   "Open the thread": "打开评论",
-  "{count} comments were written on this version": "在此版本上写下了 {count} 条评论",
   "Not committed": "未提交",
   "File recovery": "文件恢复",
   "Sources": "来源",

@@ -1,8 +1,8 @@
 "use strict";
-module.exports = {
+
+module.exports = Object.assign({}, require("./common"), {
   "Orbit Board": "Orbit 看板",
   "Board": "看板",
-  "Filter": "筛选",
   "Manual order": "手动排序",
   "Export visible items to Canvas": "将可见条目导出为白板",
   "Scan scope…": "扫描范围…",
@@ -52,10 +52,7 @@ module.exports = {
   "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
   "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
   "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
-  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
-  "Open task": "打开任务",
   "Display": "显示",
-  "Table": "表格",
   "No grouping": "不分组",
   "Created": "创建时间",
   "Updated": "更新时间",
@@ -76,7 +73,6 @@ module.exports = {
   "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
   "{count} related tasks": "{count} 项关联任务",
   "Rank": "顺序值",
-  "Note": "关联笔记",
   "Add subtask": "添加子任务",
   "New subtask": "新建子任务",
   "Subtasks": "子任务",
@@ -90,10 +86,8 @@ module.exports = {
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
   "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
   "Link document": "关联文档",
-  "Find a note to link…": "查找要关联的笔记…",
   "Drop here": "拖到这里",
   "No tasks: {groups}": "没有任务：{groups}",
-  "Copy link": "复制链接",
   "Link copied": "已复制链接",
   "Copying is unavailable here.": "此处无法复制。",
   "Unarchive": "取消归档",
@@ -148,14 +142,7 @@ module.exports = {
   "Make subtask of…": "设为子任务…",
   "Make top-level task": "设为顶层任务",
   "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
-  "Change order": "调整顺序",
-  "Move up": "上移",
-  "Move down": "下移",
-  "Remove": "移除",
   "Unlink document": "取消关联文档",
   "Remove from parent": "移出父任务",
   "Remove prerequisite": "移除前置任务",
-  "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
-  "List": "列表",
-  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
-};
+});

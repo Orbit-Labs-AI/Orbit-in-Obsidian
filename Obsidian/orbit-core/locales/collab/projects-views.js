@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/board"), {
   "Lists": "列表",
   "Scope": "范围",
@@ -22,13 +23,11 @@ module.exports = Object.assign({}, require("../shared/board"), {
   "Awaiting review": "待审阅",
   "Not planned": "未计划",
   "Skipped": "已跳过",
-  "Open the note": "打开笔记",
   "Conversation": "对话",
   "No comments yet.": "还没有评论。",
   "No description.": "没有描述。",
   "Checks": "检查",
   "Files": "文件",
-  "Notes": "笔记",
   "{passed} passed · {failed} failed · {running} running": "{passed} 通过 · {failed} 未通过 · {running} 进行中",
   "View on GitHub": "在 GitHub 上查看",
   "Reply on GitHub…": "在 GitHub 上回复…",

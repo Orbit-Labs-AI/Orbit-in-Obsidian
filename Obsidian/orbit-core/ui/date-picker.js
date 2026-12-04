@@ -10,27 +10,26 @@ const MIN = "2000-01-01", MAX = "2100-12-31", LAST_MONTH = "2100-12-01";
 const inRange = v => v >= MIN && v <= MAX;
 const daysFrom = (v, base = today()) => Math.round((fromIso(v) - base) / DAY_MS);
 
-const FORMATS = {
-  "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
-  "day-year-en": ["en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }],
-  "weekday-zh": ["zh-CN", { weekday: "short" }],
-  "weekday-name-en": ["en-US", { weekday: "short" }],
-  "weekday-name-zh": ["zh-CN", { weekday: "narrow" }],
-  "long-en": ["en-US", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
-  "long-zh": ["zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
-  "month-en": ["en-US", { year: "numeric", month: "long" }],
-  "month-zh": ["zh-CN", { year: "numeric", month: "long" }],
+const FMT_OPTS = {
+  day: { weekday: "short", month: "short", day: "numeric" },
+  "day-year": { weekday: "short", month: "short", day: "numeric", year: "numeric" },
+  weekday: { weekday: "short" },
+  long: { year: "numeric", month: "long", day: "numeric", weekday: "long" },
+  month: { year: "numeric", month: "long" },
 };
-const fmt = kind => cachedDtf(kind, FORMATS[kind][0], FORMATS[kind][1]);
-const localFmt = kind => fmt(`${kind}-${language() === "en" ? "en" : "zh"}`);
+const fmt = (kind, lang = language() === "en" ? "en" : "zh") => cachedDtf(
+  `${kind}-${lang}`,
+  lang === "en" ? "en-US" : "zh-CN",
+  kind === "weekday-name" ? { weekday: lang === "en" ? "short" : "narrow" } : FMT_OPTS[kind],
+);
 
 function formatDate(value, { relative = true, base = today() } = {}) {
   const date = fromIso(value);
   if (!date) return String(value || "");
   const offset = daysFrom(value, base), other = date.getFullYear() !== base.getFullYear();
   if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
-  if (language() === "en") return fmt(other ? "day-year-en" : "day-en").format(date);
-  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${fmt("weekday-zh").format(date)}`;
+  if (language() === "en") return fmt(other ? "day-year" : "day", "en").format(date);
+  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${fmt("weekday", "zh").format(date)}`;
 }
 
 const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -166,7 +165,7 @@ class DatePicker {
   renderMonth() {
     const view = this.view, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
     if (this.shownMonth !== iso(view)) {
-      this.title.textContent = localFmt("month").format(view);
+      this.title.textContent = fmt("month").format(view);
       this.grid.setAttribute("aria-label", this.title.textContent);
       this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= LAST_MONTH;
       this.grid.replaceChildren();
@@ -175,7 +174,7 @@ class DatePicker {
       head.setAttribute("role", "row");
       for (let i = 0; i < 7; i++) {
         const mon = new Date(2024, 0, 1 + i);
-        const name = language() === "en" ? fmt("weekday-name-en").format(mon).slice(0, 2) : fmt("weekday-name-zh").format(mon);
+        const name = language() === "en" ? fmt("weekday-name", "en").format(mon).slice(0, 2) : fmt("weekday-name", "zh").format(mon);
         kit.el(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
       }
       const start = addDays(view, -weekday(view));
@@ -186,7 +185,7 @@ class DatePicker {
           const d = addDays(start, w * 7 + i), val = iso(d);
           const btn = kit.el(row, "button", "orbit-ui-date-picker-day", String(d.getDate()));
           btn.type = "button"; btn.dataset.date = val; btn.disabled = !inRange(val);
-          kit.setAttrs(btn, { role: "gridcell", "aria-label": localFmt("long").format(d) });
+          kit.setAttrs(btn, { role: "gridcell", "aria-label": fmt("long").format(d) });
           btn.classList.toggle("is-outside", d.getMonth() !== view.getMonth());
           this.days.set(val, btn);
         }

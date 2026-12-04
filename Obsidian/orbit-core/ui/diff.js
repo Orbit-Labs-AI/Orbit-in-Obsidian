@@ -150,7 +150,14 @@ function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   }
 }
 
-const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]\p{M}*|[\p{L}\p{N}_\p{M}]+|\s+|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[^\s\p{L}\p{N}_\p{M}]\p{M}*/gu;
+const EMOJI_PART = "\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?";
+const WORD = new RegExp([
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]\\p{M}*",
+  "[\\p{L}\\p{N}_\\p{M}]+",
+  "\\s+",
+  `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*`,
+  "[^\\s\\p{L}\\p{N}_\\p{M}]\\p{M}*",
+].join("|"), "gu");
 const words = text => String(text ?? "").match(WORD) || [];
 
 function wordRanges(a, b, maxEdits = 400) {

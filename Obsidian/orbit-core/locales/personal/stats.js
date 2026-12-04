@@ -1,7 +1,6 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/stats"), {
-  "Activity": "动态",
-  "Range": "范围",
   "Vault statistics": "仓库统计",
   "Whole vault": "整个仓库",
   "Activity shows how much you put in, not the quality of the work.": "活跃度反映投入的多少，不代表工作的质量。",
@@ -15,7 +14,6 @@ module.exports = Object.assign({}, require("../shared/stats"), {
   "These statistics were written by a later version of Orbit in Obsidian Personal; this version leaves them as they are.": "这些统计由更新版本的 Orbit in Obsidian 个人效率版写入，当前版本不会改动它们。",
   "My words": "我写的字数",
   "Words I removed": "我删除的字数",
-  "Removed": "已删除",
   "Pages changed from outside": "外部改动的页面",
   "Words from outside": "外部写入的字数",
   "Outside words": "外部字数",
@@ -44,9 +42,13 @@ module.exports = Object.assign({}, require("../shared/stats"), {
   "Words from you and from outside, day by day": "每天你写的字数和外部写入的字数",
   "Version, pages, words and changes; tasks by status; pages waiting for review": "版本、页面、字数和改动次数；按状态统计的任务；等待审阅的页面",
   "How the source is told": "如何区分来源",
-  "Me: what you change in Obsidian on this device: notes you type in, files you add, rename or delete, and what Orbit saves after your click, such as a task ticked in Board or a review step.": "我：你在本设备的 Obsidian 里做的改动：你输入的笔记，你添加、重命名或删除的文件，以及你点击后 Orbit 保存的改动，比如在 Board 里勾选任务、审阅页面。",
-  "Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed.": "外部：其他所有改动：写入文件的 Agent 和其他程序、同步工具从你其他设备带来的改动，以及 Obsidian 关闭期间的改动。",
-  "The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count.": "来源是根据时间做出的推断。在打开着、或最近打开或改动过的笔记里，改动的行只计入其中改变的字；其他笔记按整行计入。移动的段落不计入，属性也不计入。",
-  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of your work.": "正文里有它的页面不到三页的词不计入，除非某个页面的名称里有它：这样的词是那几页自己的内容，不是你在做的事。",
+  "Me: what you change in Obsidian on this device: notes you type in, files you add, rename or delete, and what Orbit saves after your click, such as a task ticked in Board or a review step.":
+    "我：你在本设备的 Obsidian 里做的改动：你输入的笔记，你添加、重命名或删除的文件，以及你点击后 Orbit 保存的改动，比如在 Board 里勾选任务、审阅页面。",
+  "Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed.":
+    "外部：其他所有改动：写入文件的 Agent 和其他程序、同步工具从你其他设备带来的改动，以及 Obsidian 关闭期间的改动。",
+  "The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count.":
+    "来源是根据时间做出的推断。在打开着、或最近打开或改动过的笔记里，改动的行只计入其中改变的字；其他笔记按整行计入。移动的段落不计入，属性也不计入。",
+  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of your work.":
+    "正文里有它的页面不到三页的词不计入，除非某个页面的名称里有它：这样的词是那几页自己的内容，不是你在做的事。",
   "Words of any subject, such as 可以 or 问题, are left out.": "泛用词（比如“可以”“问题”）不计入。",
 });

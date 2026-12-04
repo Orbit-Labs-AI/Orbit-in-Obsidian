@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = {
   "Refresh": "刷新",
   "Updated {time}": "更新于 {time}",

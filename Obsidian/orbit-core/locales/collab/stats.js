@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/stats"), {
   "Team statistics": "团队统计",
   "Unrecognized": "未识别",
@@ -67,7 +68,8 @@ module.exports = Object.assign({}, require("../shared/stats"), {
   "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
   "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
   "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
-  "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.": "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+  "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
+    "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
   "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.": "含有的页面不到三页的词不计入：它是那几页自己的内容，不是团队在做的事。",
   "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
   "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",

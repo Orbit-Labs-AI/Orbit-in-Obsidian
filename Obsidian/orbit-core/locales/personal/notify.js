@@ -1,4 +1,5 @@
 "use strict";
+
 module.exports = Object.assign({}, require("../shared/notify"), {
   "Your to-dos are unavailable.": "待办暂时无法读取。",
   "Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready.": "Orbit in Obsidian 个人效率版仍在启动，就绪后会显示你的待办。",
@@ -16,10 +17,10 @@ module.exports = Object.assign({}, require("../shared/notify"), {
   "The system could not show the banner. Check the notification settings of Obsidian and of your system.": "系统无法显示横幅。请检查 Obsidian 和系统的通知设置。",
   "The system showed no banner. Your to-dos and notices stay in the panel; allow Obsidian to send notifications, then run Retry failed banners.": "系统没有显示横幅。待办和通知仍保留在面板中；请允许 Obsidian 发送通知，然后运行“重试发送失败的横幅”。",
   "{count} banners could not be sent. The to-dos and notices are still here.": "有 {count} 条横幅未能发送，待办和通知仍保留在这里。",
-  "Open notifications": "打开通知",
   "Open my activity": "打开个人动态",
   "Mark all notices as read": "将全部通知标为已读",
-  "On by default. Banners appear in the system notification center. When off, to-dos and notices still arrive in the panel; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，待办和通知仍会进入面板；重新开启时，期间的新内容会合并为一条横幅。",
+  "On by default. Banners appear in the system notification center. When off, to-dos and notices still arrive in the panel; new ones raise one banner when you turn this on again.":
+    "默认开启。横幅显示在系统通知中心。关闭后，待办和通知仍会进入面板；重新开启时，期间的新内容会合并为一条横幅。",
   "System notifications": "系统通知",
   "Allowed. If no banner appears, check the notification settings of your system.": "已允许。如果仍看不到横幅，请检查系统的通知设置。",
   "Blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
@@ -38,7 +39,6 @@ module.exports = Object.assign({}, require("../shared/notify"), {
   "My activity is unavailable.": "个人动态暂时无法读取。",
   "Source": "来源",
   "All sources": "全部来源",
-  "Me": "我",
   "Outside": "外部",
   "By source": "按来源",
   "And older changes: only the newest {count} batches of changes were read.": "还有更早的改动：只读取了最新的 {count} 批改动。",
@@ -60,5 +60,4 @@ module.exports = Object.assign({}, require("../shared/notify"), {
   "The change log starts once Obsidian has loaded the vault.": "Obsidian 载入仓库后，改动记录才会开始。",
   "The change log is closed.": "改动记录已关闭。",
   "My activity needs a vault folder on this computer.": "个人动态需要本机上的仓库文件夹。",
-  "Open task": "打开任务",
 });
