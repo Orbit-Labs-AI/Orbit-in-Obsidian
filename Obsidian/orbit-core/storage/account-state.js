@@ -7,10 +7,8 @@ const statMtimeMs = info => (_uStore ||= require("./unified-store")).statMtimeMs
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
 const FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([0-9a-f-]{36})\.json$/;
-
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768;
 const FUTURE = DAY, REMOTE_CEILING_BUFFER = 60000, DEBOUNCE = 1500, READ_BATCH = 16, STATE_READ_COALESCE_MS = 50;
 const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
@@ -23,7 +21,6 @@ function utf8Bytes(text) {
   if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
   return textEncoder ? textEncoder.encode(text).length : text.length * 3;
 }
-
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const validNamespace = ns => typeof ns === "string" && ns.length > 0 && ns.length <= 32 && NAMESPACE.test(ns);
 
@@ -41,13 +38,9 @@ function validateStateFile(value, name = "", { requireLogin = null } = {}) {
   if (!isObj(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObj(value.entries)) fail();
   const hasLogin = Object.prototype.hasOwnProperty.call(value, "login");
   if ((requireLogin === true && !hasLogin) || (requireLogin === false && hasLogin)) fail();
-  if (hasLogin) {
-    if (!LOGIN.test(value.login || "") || Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  } else if (Object.keys(value).sort().join(",") !== "device,entries,namespace,schema") fail();
-  if (name) {
-    const m = FILE.exec(name);
-    if (!m || m[1] !== value.namespace || m[2] !== value.device) fail();
-  }
+  const expectedKeys = hasLogin ? "device,entries,login,namespace,schema" : "device,entries,namespace,schema";
+  if ((hasLogin && !LOGIN.test(value.login || "")) || Object.keys(value).sort().join(",") !== expectedKeys) fail();
+  if (name) { const m = FILE.exec(name); if (!m || m[1] !== value.namespace || m[2] !== value.device) fail(); }
   const entries = Object.entries(value.entries);
   if (entries.length > MAX_ENTRIES) fail();
   for (const [k, e] of entries) {
@@ -58,16 +51,13 @@ function validateStateFile(value, name = "", { requireLogin = null } = {}) {
 
 const newer = (a, b) => !b || a.at > b.at || (a.at === b.at && a.device > b.device);
 const sameEntry = (a, b) => Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value)));
-
 function changedKeys(before, after) {
   const keys = new Set();
   for (const [k, e] of after || []) if (!sameEntry(e, before?.get(k))) keys.add(k);
   for (const k of before?.keys() || []) if (!after?.has(k)) keys.add(k);
   return keys;
 }
-
 const clampAt = (rawAt, nowMs) => Math.max(1, Math.min(Number.isFinite(rawAt) ? Math.trunc(rawAt) : Math.trunc(nowMs), Math.trunc(nowMs) + FUTURE));
-
 function sameStat(a, b) {
   if (!a || !b || a.size !== b.size) return false;
   const ma = statMtimeMs(a), mb = statMtimeMs(b);
@@ -86,32 +76,27 @@ class ReplicatedState {
     if (!validNamespace(namespace)) throw new Error("State needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("State needs this device's ID.");
     if (typeof folder !== "function" && typeof folderOf !== "function") throw new Error("State requires a folder or folderOf resolver.");
-
-    this.app = app; this.login = accountLogin; this.namespace = namespace; this.device = device;
-    this.folderResolver = typeof folderOf === "function" ? () => folderOf(accountLogin) : folder;
-    this.pathResolver = typeof statePathOf === "function" ? () => statePathOf(accountLogin, namespace, device) : () => `${this.folderResolver()}/${this.fileName}`;
-    this.onChange = onChange; this.onError = onError; this.clock = clock; this.debounce = debounce;
     const days = isObj(retentionDays) ? retentionDays : { default: retentionDays };
-    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
-    this.prefixes = Object.entries(isObj(days.prefixes) ? days.prefixes : {})
-      .filter(([p, v]) => p && Number(v) > 0).map(([p, v]) => [p, Math.max(1, Number(v)) * DAY]).sort((a, b) => b[0].length - a[0].length);
-    this.forever = Array.isArray(forever) ? forever.filter(p => typeof p === "string" && p) : [];
-    this.keep = [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...this.forever];
-    this.lastError = null; this.trimmed = false; this.readOnly = false; this.failures = 0; this.retrying = false;
-    this.foldedAt = 0; this.ownText = null; this.ownStat = null;
-    this.own = new Map(); this.others = new Map(); this.merged = new Map(); this.generations = new Map();
-    this.loading = null; this.timer = null; this.readTimer = null; this.queuedReads = new Set();
-    this.fileDevices = new Map(); this.readyFolder = ""; this.writing = Promise.resolve();
-    this.dirty = false; this.disposed = false; this.refs = [];
+    const foreverList = Array.isArray(forever) ? forever.filter(p => typeof p === "string" && p) : [];
+    Object.assign(this, {
+      app, login: accountLogin, namespace, device, onChange, onError, clock, debounce,
+      folderResolver: typeof folderOf === "function" ? () => folderOf(accountLogin) : folder,
+      pathResolver: typeof statePathOf === "function" ? () => statePathOf(accountLogin, namespace, device) : () => `${this.folderResolver()}/${this.fileName}`,
+      retention: Math.max(1, Number(days.default) || 180) * DAY,
+      prefixes: Object.entries(isObj(days.prefixes) ? days.prefixes : {}).filter(([p, v]) => p && Number(v) > 0)
+        .map(([p, v]) => [p, Math.max(1, Number(v)) * DAY]).sort((a, b) => b[0].length - a[0].length),
+      forever: foreverList, keep: [...(Array.isArray(keep) ? keep.filter(p => typeof p === "string" && p) : []), ...foreverList],
+      lastError: null, trimmed: false, readOnly: false, failures: 0, retrying: false, foldedAt: 0, ownText: null, ownStat: null,
+      own: new Map(), others: new Map(), merged: new Map(), generations: new Map(), loading: null, timer: null, readTimer: null,
+      queuedReads: new Set(), fileDevices: new Map(), readyFolder: "", writing: Promise.resolve(), dirty: false, disposed: false, refs: [],
+    });
     LIVE.add(this);
   }
-
   get folder() { return this.folderResolver(); }
   get fileName() { return `${this.namespace}--${this.device}.json`; }
   get path() { return this.pathResolver(); }
   get writable() { return !this.disposed && !this.readOnly; }
   inFolder(p) { return within(p, this.folder); }
-
   nameOf(p) {
     if (!this.inFolder(p)) return "";
     const file = p.slice(this.folder.length + 1);
@@ -119,7 +104,6 @@ class ReplicatedState {
     const m = FILE.exec(file);
     return m && m[1] === this.namespace ? file : "";
   }
-
   retentionFor(key) { for (const [p, d] of this.prefixes) if (key.startsWith(p)) return d; return this.retention; }
   isForeverKey(key) { return this.forever.some(p => key.startsWith(p)); }
   isImmortal(key, entry) { return Boolean(entry) && entry.value !== null && this.isForeverKey(key); }
@@ -130,7 +114,8 @@ class ReplicatedState {
     if (this.disposed) return;
     for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
     const before = new Map(this.merged);
-    this.others.clear(); this.loading = null;
+    this.others.clear();
+    this.loading = null;
     await this.load();
     if (this.disposed) return;
     const changed = new Set();
@@ -138,7 +123,6 @@ class ReplicatedState {
     for (const k of before.keys()) if (!this.merged.has(k)) changed.add(k);
     if (changed.size) this.onChange(changed);
   }
-
   async load() {
     if (this.disposed) return this;
     if (!this.loading) {
@@ -157,7 +141,6 @@ class ReplicatedState {
     }
     return this.loading;
   }
-
   watch() {
     if (this.refs.length || !this.app?.vault?.on) return;
     const v = this.app.vault, hit = p => { if (this.nameOf(p)) this.queueRead(p); };
@@ -168,7 +151,6 @@ class ReplicatedState {
       v.on("raw", p => hit(p)),
     );
   }
-
   queueRead(p) {
     if (this.disposed) return;
     this.queuedReads.add(p);
@@ -181,21 +163,18 @@ class ReplicatedState {
     }, STATE_READ_COALESCE_MS);
     this.readTimer?.unref?.();
   }
-
   async read(p, { report = true } = {}) {
     if (this.disposed) return;
     const name = this.nameOf(p), adapter = this.app?.vault?.adapter;
     if (!name || !adapter) return;
     const gen = (this.generations.get(name) || 0) + 1;
     this.generations.set(name, gen);
-    const stale = () => this.disposed || this.generations.get(name) !== gen;
-    const isOwn = name === this.fileName;
+    const stale = () => this.disposed || this.generations.get(name) !== gen, isOwn = name === this.fileName;
     try {
       assertPhysicalPath(adapter.getBasePath?.(), p);
       if (!(await adapter.exists(p))) { if (!stale()) { if (isOwn) this.readOnly = false; this.removed(p); } return; }
       const stat = typeof adapter.stat === "function" ? await adapter.stat(p) : null;
-      if (stale()) return;
-      if (isOwn && sameStat(stat, this.ownStat)) return;
+      if (stale() || (isOwn && sameStat(stat, this.ownStat))) return;
       if (stat && stat.size > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only."); return; }
       const text = await adapter.read(p);
       if (stale() || (isOwn && text === this.ownText)) return;
@@ -208,7 +187,9 @@ class ReplicatedState {
         if (this.keepEntry(k, item, nowMs)) entries.set(k, item);
       }
       if (isOwn) {
-        this.ownText = text; this.ownStat = stat || null; this.readOnly = false;
+        this.ownText = text;
+        this.ownStat = stat || null;
+        this.readOnly = false;
         const fromOwn = [];
         for (const [k, e] of entries) { const cur = this.own.get(k); if (!cur || e.at > cur.at) { this.own.set(k, e); fromOwn.push(k); } }
         if (fromOwn.length) { const ch = this.applyFold(fromOwn); if (report && ch.size) this.onChange(ch); }
@@ -220,26 +201,24 @@ class ReplicatedState {
       if (report && ch.size) this.onChange(ch);
     } catch (error) { if (isOwn && report) this.fail(error); }
   }
-
   removed(p) {
     const name = this.nameOf(p);
     if (!name) return;
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    if (name === this.fileName) { this.ownText = null; this.ownStat = null; this.readOnly = false; this.readyFolder = ""; return; }
+    if (name === this.fileName) { this.ownText = this.ownStat = null; this.readOnly = false; this.readyFolder = ""; return; }
     const prev = this.others.get(name);
     if (!prev) return;
     this.others.delete(name);
     const ch = this.applyFold(prev.keys());
     if (ch.size) this.onChange(ch);
   }
-
   fold(time = this.clock()) {
-    this.merged.clear(); this.foldedAt = time;
+    this.merged.clear();
+    this.foldedAt = time;
     const keys = new Set(this.own.keys());
     for (const m of this.others.values()) for (const k of m.keys()) keys.add(k);
     this.applyFold(keys, time);
   }
-
   applyFold(keys, time = this.clock()) {
     const changed = new Set();
     for (const k of keys) {
@@ -259,29 +238,25 @@ class ReplicatedState {
     }
     return changed;
   }
-
   trimMerged() {
     const time = this.clock();
     if (time - this.foldedAt < DAY) return;
     this.foldedAt = time;
     for (const [k, e] of this.merged) if (!this.keepEntry(k, e, time)) this.merged.delete(k);
   }
-
-  get(k) { this.trimMerged(); const e = this.merged.get(k); return e && this.keepEntry(k, e, this.clock()) && e.value !== null ? e.value : undefined; }
+  _live(k) { this.trimMerged(); const e = this.merged.get(k); return e && this.keepEntry(k, e, this.clock()) && e.value !== null ? e : null; }
+  get(k) { return this._live(k)?.value; }
   has(k) { return this.get(k) !== undefined; }
-  stamp(k) { this.trimMerged(); const e = this.merged.get(k); return e && this.keepEntry(k, e, this.clock()) && e.value !== null ? e.at : 0; }
-
+  stamp(k) { return this._live(k)?.at || 0; }
   entries(prefix = "") {
     this.trimMerged();
     const time = this.clock(), out = new Map();
     for (const [k, e] of this.merged) if ((!prefix || k.startsWith(prefix)) && this.keepEntry(k, e, time) && e.value !== null) out.set(k, e.value);
     return out;
   }
-
   set(k, v, at) { return this.setMany([[k, v]], at); }
   delete(k, at) { return this.set(k, null, at); }
   touch(k, at) { const v = this.get(k); return v === undefined ? this : this.set(k, v, at); }
-
   setMany(values, at) {
     if (this.disposed) return this;
     if (this.readOnly) { const err = new Error("State file is read-only because the persisted file exceeds 1 MiB."); this.fail(err); throw err; }
@@ -300,67 +275,68 @@ class ReplicatedState {
       keys.push(k);
     }
     if (!keys.length) return this;
-    this.applyFold(keys); this.dirty = true; this.failures = 0; this.retrying = false;
+    this.applyFold(keys);
+    this.dirty = true;
+    this.failures = 0;
+    this.retrying = false;
     this.schedule(this.debounce);
     return this;
   }
-
   enterReadOnly(message) {
     this.readOnly = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    this.dirty = false; this.retrying = false;
+    this.dirty = this.retrying = false;
     if (message) this.fail(new Error(message));
   }
-
   schedule(delay) {
     if (this.disposed || this.readOnly || this.timer) return;
     this.timer = setTimeout(() => { this.timer = null; void this.flush().catch(() => {}); }, delay);
     this.timer?.unref?.();
   }
-
   async flush() {
     if (this.disposed) return;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.readOnly) { this.dirty = false; this.retrying = false; await this.writing; return; }
+    if (this.readOnly) { this.dirty = this.retrying = false; await this.writing; return; }
     if (!this.dirty) return this.writing;
     this.dirty = false;
     let failed, hasError = false;
     const queued = this.writing.then(() => this.write()).catch(error => {
-      failed = error; hasError = true; this.fail(error);
-      if (this.readOnly) { this.dirty = false; this.retrying = false; }
-      else { this.dirty = true; this.retrying = true; this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]); }
+      failed = error;
+      hasError = true;
+      this.fail(error);
+      if (this.readOnly) { this.dirty = this.retrying = false; }
+      else { this.dirty = this.retrying = true; this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]); }
     });
     this.writing = queued;
     await queued;
     if (hasError) throw failed;
   }
-
   fail(error) { this.lastError = error instanceof Error ? error : new Error(String(error)); try { this.onError(this.lastError); } catch {} }
-
   pruneOwn(time = this.clock()) {
     this.trimmed = false;
     let entries = [...this.own].filter(([k, e]) => this.keepEntry(k, e, time));
     this.own = new Map(entries);
+    const split = list => [
+      list.filter(([k, e]) => this.isImmortal(k, e)),
+      list.filter(([k, e]) => !this.isImmortal(k, e)).sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at),
+    ];
     if (entries.length > MAX_ENTRIES) {
-      const kept = entries.filter(([k, e]) => this.isImmortal(k, e));
+      const [kept, cands] = split(entries);
       if (kept.length > MAX_ENTRIES) { this.readOnly = true; throw new Error("Immortal state entries alone exceed the maximum entry limit."); }
-      const cands = entries.filter(([k, e]) => !this.isImmortal(k, e)).sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
       entries = [...kept, ...cands.slice(Math.max(0, cands.length - (MAX_ENTRIES - kept.length)))];
-      this.own = new Map(entries); this.trimmed = true;
+      this.own = new Map(entries);
+      this.trimmed = true;
     }
     const encode = list => {
-      const payload = { schema: SCHEMA };
-      if (this.login) payload.login = this.login;
-      payload.namespace = this.namespace; payload.device = this.device; payload.entries = {};
+      const payload = { schema: SCHEMA, ...(this.login ? { login: this.login } : {}), namespace: this.namespace, device: this.device, entries: {} };
       for (const [k, e] of [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) payload.entries[k] = [e.value, e.at];
       return `${JSON.stringify(payload)}\n`;
     };
     let text = encode(entries);
     if (utf8Bytes(text) > FIT_BYTES) {
-      const kept = entries.filter(([k, e]) => this.isImmortal(k, e));
+      const [kept, cands] = split(entries);
       let used = utf8Bytes(encode(kept));
       if (used > MAX_BYTES) { this.readOnly = true; throw new Error("Immortal state entries alone exceed the 1 MiB file limit."); }
-      const cands = entries.filter(([k, e]) => !this.isImmortal(k, e)).sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
       const selected = [...kept], sizes = [];
       for (let i = cands.length - 1; i >= 0; i--) {
         const pair = cands[i], est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 3;
@@ -370,7 +346,9 @@ class ReplicatedState {
       text = encode(selected);
       let over = utf8Bytes(text) - FIT_BYTES;
       while (over > 0 && selected.length > kept.length) {
-        selected.pop(); over -= sizes.pop() || 16; this.trimmed = true;
+        selected.pop();
+        over -= sizes.pop() || 16;
+        this.trimmed = true;
         if (over <= 0) { text = encode(selected); over = utf8Bytes(text) - FIT_BYTES; }
       }
       if (over > 0) text = encode(selected);
@@ -380,7 +358,6 @@ class ReplicatedState {
     if (this.trimmed) this.fail(new Error("State file exceeded its size budget; old entries were trimmed."));
     return text;
   }
-
   async write() {
     if (this.readOnly) throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
     const adapter = this.app?.vault?.adapter, p = this.path;
@@ -390,12 +367,12 @@ class ReplicatedState {
     await this.ensureFolder(adapter, p);
     const text = this.pruneOwn();
     if (text === this.ownText && await this.ownFileUnchanged(adapter, p)) return;
-    this.ownText = text; this.ownStat = null;
+    this.ownText = text;
+    this.ownStat = null;
     let written = false;
     if (base) {
       try {
-        const fs = require("node:fs"), paths = require("node:path");
-        const target = paths.join(base, ...p.split("/"));
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...p.split("/"));
         const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
         await fs.promises.writeFile(tmp, text, "utf8");
         try { await fs.promises.rename(tmp, target); written = true; }
@@ -409,35 +386,33 @@ class ReplicatedState {
     this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
     try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(p) || null : null; } catch { this.ownStat = null; }
     if (!this.trimmed && !this.readOnly) this.lastError = null;
-    this.failures = 0; this.retrying = false;
+    this.failures = 0;
+    this.retrying = false;
   }
-
   async ensureFolder(adapter, p) {
     const folder = p.slice(0, Math.max(0, p.lastIndexOf("/")));
     if (!folder || this.readyFolder === folder) return;
     const parts = folder.split("/");
-    for (let i = 1; i <= parts.length; i++) {
-      const cur = parts.slice(0, i).join("/");
-      if (!(await adapter.exists(cur))) await adapter.mkdir(cur);
-    }
+    for (let i = 1; i <= parts.length; i++) { const cur = parts.slice(0, i).join("/"); if (!(await adapter.exists(cur))) await adapter.mkdir(cur); }
     this.readyFolder = folder;
   }
-
   async ownFileUnchanged(adapter, p) {
     if (!this.ownStat || typeof adapter.stat !== "function") return false;
     try { return sameStat(await adapter.stat(p), this.ownStat); } catch { return false; }
   }
-
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty && !this.readOnly) await this.flush(); else await this.writing; } catch {}
     this.disposed = true;
     LIVE.delete(this);
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.readTimer) { clearTimeout(this.readTimer); this.readTimer = null; }
+    clearTimeout(this.timer);
+    clearTimeout(this.readTimer);
+    this.timer = this.readTimer = null;
     this.queuedReads.clear();
-    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch {} }
-    this.refs = []; this.others.clear(); this.merged.clear();
+    for (const ref of this.refs) try { this.app.vault.offref(ref); } catch {}
+    this.refs = [];
+    this.others.clear();
+    this.merged.clear();
   }
 }
 

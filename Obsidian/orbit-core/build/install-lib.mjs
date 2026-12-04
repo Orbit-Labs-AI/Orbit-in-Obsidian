@@ -5,19 +5,8 @@ import path from "node:path";
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]*$/;
 const DIST_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
-
-const isSafeConfigName = name => typeof name === "string" && name.length > 0 && name !== "." && name !== ".."
-  && !/[\\/\0\r\n]/.test(name);
-
-const isContained = (parentReal, childReal) => {
-  const rel = path.relative(parentReal, childReal);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-};
-
-async function statOrNull(target) {
-  try { return await lstat(target); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
+const isContained = (p, c) => { const rel = path.relative(p, c); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
+const statOrNull = async t => { try { return await lstat(t); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 
 async function assertRealDir(target, missingMsg, parentReal, escapeMsg) {
   const st = await statOrNull(target);
@@ -27,21 +16,19 @@ async function assertRealDir(target, missingMsg, parentReal, escapeMsg) {
   return real;
 }
 
-export async function installPlugin({
-  sourceDir, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, rename: moveEntry = rename,
-}) {
+export async function installPlugin({ sourceDir, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, rename: moveEntry = rename }) {
   if (!sourceDir || typeof sourceDir !== "string") throw new Error("Source directory is required.");
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
-  if (!isSafeConfigName(configDirName)) throw new Error("The config directory must be a single directory name.");
+  if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
+    throw new Error("The config directory must be a single directory name.");
+  }
 
   const sourceReal = await assertRealDir(path.resolve(sourceDir), `Invalid plugin source directory: ${sourceDir}`);
   const manifestFile = path.join(sourceReal, "manifest.json");
   const mStat = await statOrNull(manifestFile);
   if (!mStat || !mStat.isFile() || mStat.isSymbolicLink()) throw new Error("Missing regular build file: manifest.json.");
   const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
-  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID.test(manifest.id)) {
-    throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
-  }
+  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID.test(manifest.id)) throw new Error(`Invalid plugin manifest id in ${manifestFile}`);
   for (const name of files) {
     const st = await statOrNull(path.join(sourceReal, name));
     if (!st || st.isSymbolicLink() || !st.isFile()) throw new Error(`Missing regular build file: ${name}. Build from source first.`);
@@ -57,9 +44,7 @@ export async function installPlugin({
   );
 
   const pluginsPath = path.join(configReal, "plugins");
-  if (await statOrNull(pluginsPath)) {
-    await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vaultReal, "Plugins directory escaped vault root.");
-  }
+  if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vaultReal, "Plugins directory escaped vault root.");
 
   const targetPath = path.join(pluginsPath, manifest.id);
   if (targetPath === sourceReal) throw new Error("The source is already the installation directory.");
@@ -82,8 +67,7 @@ export async function installPlugin({
   await mkdir(pluginsPath, { recursive: true });
   const stageDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-stage-`));
   let backupDir = "";
-  const backedUp = [];
-  const placed = [];
+  const backedUp = [], placed = [];
   try {
     for (const name of files) await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
     if (!targetStat) {
@@ -91,24 +75,17 @@ export async function installPlugin({
     } else {
       backupDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-backup-`));
       for (const name of files) {
-        const dest = path.join(targetPath, name), bak = path.join(backupDir, name), src = path.join(stageDir, name);
-        const existed = Boolean(await statOrNull(dest));
-        if (existed) {
-          await moveEntry(dest, bak);
-          backedUp.push({ name, dest, bak });
-        }
-        await moveEntry(src, dest);
-        placed.push({ name, dest, existed });
+        const dest = path.join(targetPath, name), bak = path.join(backupDir, name);
+        if (await statOrNull(dest)) { await moveEntry(dest, bak); backedUp.push({ dest, bak }); }
+        await moveEntry(path.join(stageDir, name), dest);
+        placed.push(dest);
       }
       await rm(backupDir, { recursive: true, force: true });
       await rm(stageDir, { recursive: true, force: true });
     }
   } catch (error) {
     if (targetStat) {
-      for (let i = placed.length - 1; i >= 0; i--) {
-        if (!placed[i].existed) await rm(placed[i].dest, { force: true }).catch(() => {});
-        else await rm(placed[i].dest, { force: true }).catch(() => {});
-      }
+      for (let i = placed.length - 1; i >= 0; i--) await rm(placed[i], { force: true }).catch(() => {});
       for (let i = backedUp.length - 1; i >= 0; i--) {
         if (await statOrNull(backedUp[i].bak)) await moveEntry(backedUp[i].bak, backedUp[i].dest).catch(() => {});
       }

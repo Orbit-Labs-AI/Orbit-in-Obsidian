@@ -83,8 +83,13 @@ class PickerModal extends Modal {
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
     this.titleEl.setText(this.heading);
     if (!this.titleEl.id) this.titleEl.id = `orbit-member-picker-title-${++pickerTitles}`;
-    this.modalEl.setAttribute("role", "dialog"); this.modalEl.setAttribute("aria-modal", "true"); this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
-    this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" } });
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
+    this.search = this.contentEl.createEl("input", {
+      type: "search", cls: "orbit-member-search",
+      attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" },
+    });
     this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
     this.search.addEventListener("input", () => this.render());
@@ -118,7 +123,10 @@ class PickerModal extends Modal {
     if (member.joined === false) row.createSpan({ cls: "orbit-ui-chip", text: t("Not joined"), attr: { "data-tone": "gray" } });
   }
   empty(count) {
-    this.list.createDiv({ cls: "orbit-member-empty", text: count ? t("No member matches “{query}”.", { query: this.search.value.trim() }) : t("No members yet. Teammates appear here after they join and sync.") });
+    const text = count
+      ? t("No member matches “{query}”.", { query: this.search.value.trim() })
+      : t("No members yet. Teammates appear here after they join and sync.");
+    this.list.createDiv({ cls: "orbit-member-empty", text });
   }
   async run(value, control = null) {
     if (this.busy) return;

@@ -248,7 +248,8 @@ async function revealSideView(app, view) {
 }
 
 module.exports = {
-  SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
-  readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, defaultTabPlan, withoutTabs, withDeviceTabs,
-  guardStartup, releaseGuard, settleStartup, closeReAdded, viewsRestored, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
+  SIDEBAR_TABS_KEY, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
+  readRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout,
+  seedDecision, defaultTabPlan, withoutTabs, withDeviceTabs, viewsRestored,
+  applyDefaults, useSidebarTabs, revealSideView,
 };

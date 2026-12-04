@@ -91,7 +91,12 @@ function compileRules(rules, revision) {
     if (revision !== undefined && cached.revision === revision) return cached;
     if (revision === undefined) {
       const keys = Object.keys(rules);
-      if (keys.length === cached.keys.length && keys.every((k, i) => { const r = rules[k], s = cached.snapshots[i]; return k === cached.keys[i] && r === s.ref && r?.duty === s.duty && sameArray(r?.owners, s.owners) && sameArray(r?.editors, s.editors); })) return cached;
+      const same = keys.length === cached.keys.length && keys.every((k, i) => {
+        const r = rules[k], s = cached.snapshots[i];
+        return k === cached.keys[i] && r === s.ref && r?.duty === s.duty
+          && sameArray(r?.owners, s.owners) && sameArray(r?.editors, s.editors);
+      });
+      if (same) return cached;
     }
   }
   const keys = Object.keys(rules), folderMap = new Map(), fileMap = new Map();
@@ -202,16 +207,18 @@ function can(context, actor, action, path, { doc = null, to = null } = {}) {
   if (action === "manage") return { ok: false, reason: "manage", owners: admins.slice(), enforced: true };
   if (!ACTION_SET.has(action)) throw new TypeError(`Unknown access action: ${action}`);
   const compiled = compileRules(context?.rules, context?.rulesRevision);
+  const deny = (reason, owners, enforced) => ({ ok: false, reason, owners, enforced });
+  const checkFolder = fp => {
+    if (protectedForCompiled(prot, actor, fp)) return deny("protected", admins.slice(), true);
+    const f = effectiveInternal(compiled, fp);
+    if (f.owners.includes(actor) || f.editors === null || f.editors.includes("*") || f.editors.includes(actor)) return yes;
+    return deny("folder", f.owners.length ? f.owners.slice() : admins.slice(), enforce);
+  };
   if (!doc && !to && typeof path === "string" && path) {
     const fp = fold(path), key = `${actor}\0${action}\0${enforce ? 1 : 0}\0${prot.id}\0${admins.join(",")}\0${fp}`;
     let v = compiled.canMemo.get(key);
     if (!v) {
-      if (protectedForCompiled(prot, actor, fp)) v = { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
-      else {
-        const f = effectiveInternal(compiled, fp);
-        v = f.owners.includes(actor) || f.editors === null || f.editors.includes("*") || f.editors.includes(actor)
-          ? yes : { ok: false, reason: "folder", owners: f.owners.length ? f.owners.slice() : admins.slice(), enforced: enforce };
-      }
+      v = checkFolder(fp);
       if (compiled.canMemo.size >= 4096) compiled.canMemo.clear();
       compiled.canMemo.set(key, v);
     }
@@ -220,16 +227,17 @@ function can(context, actor, action, path, { doc = null, to = null } = {}) {
   const one = (target, d) => {
     if (typeof target !== "string" || !target) return yes;
     const ft = fold(target);
-    if (protectedForCompiled(prot, actor, ft)) return { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
+    if (!d) return checkFolder(ft);
+    if (protectedForCompiled(prot, actor, ft)) return deny("protected", admins.slice(), true);
     const f = effectiveInternal(compiled, ft);
     if (f.owners.includes(actor)) return yes;
-    if (d && (d.permission === "owner" || d.permission === "participants")) {
+    if (d.permission === "owner" || d.permission === "participants") {
       const allowed = d.permission === "owner" ? [d.owner] : [d.owner, ...(d.editors || []), ...(d.assignees || [])];
-      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: d.owner ? [d.owner] : admins.slice(), enforced: enforce };
+      if (!allowed.includes(actor)) return deny("document", d.owner ? [d.owner] : admins.slice(), enforce);
     }
-    if (d && (d.owner === actor || (d.editors || []).includes(actor))) return yes;
+    if (d.owner === actor || (d.editors || []).includes(actor)) return yes;
     if (f.editors === null || f.editors.includes("*") || f.editors.includes(actor)) return yes;
-    return { ok: false, reason: "folder", owners: f.owners.length ? f.owners.slice() : admins.slice(), enforced: enforce };
+    return deny("folder", f.owners.length ? f.owners.slice() : admins.slice(), enforce);
   };
   const first = one(path, doc);
   return first.ok && to ? one(to, null) : first;

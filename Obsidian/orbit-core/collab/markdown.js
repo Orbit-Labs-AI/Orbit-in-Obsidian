@@ -11,7 +11,10 @@ const {
 const { archivedPath, hiddenPath, protectedPath, safePath, assertPhysicalPath, forgetPhysicalPaths, within } = require("../storage/vault-paths");
 const { parseFenceOpen, isMathFenceLine } = require("../markdown/fences");
 const { splitFrontmatter } = require("../markdown/frontmatter");
-const { digest, stableId, calloutHeaderOf, structuralBlocks, scanContainerProtection, checkState, emojiPriority, linkChildren, hasConflictMarkers } = require("../markdown/markdown");
+const {
+  digest, stableId, calloutHeaderOf, structuralBlocks, scanContainerProtection,
+  checkState, emojiPriority, linkChildren, hasConflictMarkers, validIsoDate,
+} = require("../markdown/markdown");
 let _docAst = null;
 const safeSlice = (text, start, end) => (_docAst ||= require("../markdown/doc-ast")).safeSlice(text, start, end);
 const { lineStarts, lineAt } = require("./excerpt");
@@ -21,12 +24,16 @@ const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
 const DEFAULT_SCOPE = Object.freeze({
   version: 1, rosterSource: "", watchedFolders: [""],
-  excludedFolders: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration", "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"],
+  excludedFolders: [
+    "Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration",
+    "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments",
+  ],
   maxFiles: 5000, maxFileBytes: 1048576,
 });
 const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
 const STANDALONE_ANCHOR = /^\s*\^([A-Za-z0-9-]+)\s*$/;
 const CONTAINER_COMMENT = /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/;
+const ORBIT_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const scopeWithin = (p, folder) => within(p, folder) || (agentFolderOf(folder) !== null && withinFolder(p, folder));
@@ -71,18 +78,6 @@ function lineContext(text) {
   return { fence, yaml: false, comment };
 }
 
-function validIsoDate(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const utc = value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
-    const y = utc ? value.getUTCFullYear() : value.getFullYear(), mo = (utc ? value.getUTCMonth() : value.getMonth()) + 1, d = utc ? value.getUTCDate() : value.getDate();
-    return `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  }
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof value === "string" ? value : "");
-  if (!m) return "";
-  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3] ? m[0] : "";
-}
-
 function isProtectedAnchorLine(line, flag) {
   if (flag?.protected) return true;
   const stripped = flag?.stripped ?? String(line || "").replace(/^(?=((?:\s{0,3}> ?)*))\1\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
@@ -103,7 +98,8 @@ function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) 
 
 const stripCommentProjection = text => String(text || "").replace(/\r\n/g, "\n").replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n").trimEnd();
 function taskBlockHead(fm, blockText) {
-  return digest(`${JSON.stringify({ orbit_editors: loginList(fm?.orbit_editors), orbit_kind: fm?.orbit_kind || "", orbit_owner: fm?.Owner ?? fm?.orbit_owner ?? null, orbit_permission: fm?.orbit_permission || "team" })}\0${stripCommentProjection(blockText)}`);
+  const meta = { orbit_editors: loginList(fm?.orbit_editors), orbit_kind: fm?.orbit_kind || "", orbit_owner: fm?.Owner ?? fm?.orbit_owner ?? null, orbit_permission: fm?.orbit_permission || "team" };
+  return digest(`${JSON.stringify(meta)}\0${stripCommentProjection(blockText)}`);
 }
 function documentHashes(raw, known) {
   const documentHash = SHA256_HEX.test(known?.documentHash ?? "") ? known.documentHash : digest(raw);
@@ -162,18 +158,29 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   const nodes = structuralBlocks(lines), roster = rosterIndex(members), maskedBody = maskLiterals(lines.join("\n"));
   let pos = 0;
-  const assignmentLines = lines.map(l => { const m = maskedBody.slice(pos, pos + l.length); pos += l.length + 1; return m; });
+  const assignmentLines = lines.map(l => {
+    const m = maskedBody.slice(pos, pos + l.length);
+    pos += l.length + 1;
+    return m;
+  });
   const assignedDocument = resolveAssignments(fm.orbit_assignees, members), firstLine = lines.findIndex(l => l.trim());
   const declaration = lines[firstLine] || "", declarationSpans = firstLine >= 0 ? spansOfMasked(assignmentLines[firstLine], roster) : [];
   const declared = loginsOfSpans(declarationSpans, roster);
   const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(l => !assignedDocument.includes(l)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
-  if (isDeclaration) { const ownFound = ownPeopleOfSpans(declarationSpans); documentOwn.all ||= ownFound.all; documentOwn.logins = [...new Set([...documentOwn.logins, ...ownFound.logins])]; }
+  if (isDeclaration) {
+    const ownFound = ownPeopleOfSpans(declarationSpans);
+    documentOwn.all ||= ownFound.all;
+    documentOwn.logins = [...new Set([...documentOwn.logins, ...ownFound.logins])];
+  }
 
   if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
     const doc = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
-    if (isDeclaration) { const idx = nodes.findIndex(n => n.start === firstLine && n.type === "paragraph" && n.end === firstLine); if (idx >= 0) nodes.splice(idx, 1); }
+    if (isDeclaration) {
+      const idx = nodes.findIndex(n => n.start === firstLine && n.type === "paragraph" && n.end === firstLine);
+      if (idx >= 0) nodes.splice(idx, 1);
+    }
     nodes.unshift(doc);
     for (const n of nodes.slice(1)) if (!n.parent) n.parent = doc;
   }
@@ -183,15 +190,18 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   const textOf = nums => nums.map(l => assignmentLines[l]).join("\n");
   const claimed = (n, l) => { for (let p = n.parent; p; p = p.parent) if (p.lines.includes(l)) return true; return false; };
   const headingTexts = new Map();
-  const headingText = n => { if (!headingTexts.has(n)) headingTexts.set(n, replaceMentions(n.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim()); return headingTexts.get(n); };
   const headingLink = n => n.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
+  const headingText = n => {
+    if (!headingTexts.has(n)) headingTexts.set(n, replaceMentions(headingLink(n), [], members).replace(/\s+/g, " ").trim());
+    return headingTexts.get(n);
+  };
 
   let primaryFound = false;
   const folded = new Set();
 
   for (const node of nodes) {
-    const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines), ownText = textOf(node.lines.filter(l => !claimed(node, l)));
-    const assignmentSpans = spansOfMasked(assignmentText, roster);
+    const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines);
+    const ownText = textOf(node.lines.filter(l => !claimed(node, l))), assignmentSpans = spansOfMasked(assignmentText, roster);
     let ownSpans = null;
     const ownSpansOf = () => (ownSpans ??= spansOfMasked(ownText, roster));
     const assigned = [...new Set([...inherited, ...loginsOfSpans(assignmentSpans, roster)])];
@@ -203,29 +213,58 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     if (node.type === "table") {
       const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
       const next2 = !next1 && lines[node.end + 1] !== undefined && !lines[node.end + 1].trim() ? STANDALONE_ANCHOR.exec(lines[node.end + 2] || "") : null;
-      if (next1) { tableAnchorMatch = next1; effectiveEnd = node.end + 1; } else if (next2) { tableAnchorMatch = next2; effectiveEnd = node.end + 2; }
+      if (next1) {
+        tableAnchorMatch = next1;
+        effectiveEnd = node.end + 1;
+      } else if (next2) {
+        tableAnchorMatch = next2;
+        effectiveEnd = node.end + 2;
+      }
     } else if (node.type === "list") {
-      const ownSet = new Set(node.lines), blockSlice = lines.slice(node.start, node.end + 1), sliceFlags = scanContainerProtection(blockSlice);
+      const ownSet = new Set(node.lines);
+      const blockSlice = lines.slice(node.start, node.end + 1);
+      const sliceFlags = scanContainerProtection(blockSlice);
       for (const lineIdx of [...ownSet].sort((a, b) => a - b)) {
         const rel = lineIdx - node.start;
         if (rel < 0 || rel >= blockSlice.length || sliceFlags[rel]?.protected) continue;
         const textLine = lines[lineIdx] || "";
         const hit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(textLine);
-        if (hit && !listAnchorMatch) { listAnchorMatch = hit; listAnchorLine = lineIdx; }
-        const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(textLine);
+        if (hit && !listAnchorMatch) {
+          listAnchorMatch = hit;
+          listAnchorLine = lineIdx;
+        }
+        const idHit = ORBIT_ID.exec(textLine);
         if (idHit && !listMarkerId) listMarkerId = idHit[1];
       }
-      if (!listAnchorMatch && !listMarkerId) { const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || ""); if (next1) { listAnchorMatch = next1; listAnchorLine = effectiveEnd = node.end + 1; } }
-      if (listAnchorLine < 0) { const safeRel = pickSafeAnchorIndex(blockSlice, 0, new Set([...ownSet].map(l => l - node.start))); listAnchorLine = safeRel >= 0 ? node.start + safeRel : node.end; }
+      if (!listAnchorMatch && !listMarkerId) {
+        const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
+        if (next1) {
+          listAnchorMatch = next1;
+          listAnchorLine = effectiveEnd = node.end + 1;
+        }
+      }
+      if (listAnchorLine < 0) {
+        const safeRel = pickSafeAnchorIndex(blockSlice, 0, new Set([...ownSet].map(l => l - node.start)));
+        listAnchorLine = safeRel >= 0 ? node.start + safeRel : node.end;
+      }
     }
     const block = lines.slice(node.start, effectiveEnd + 1).join("\n"), request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
     const ownsAnchor = !["document", "blockquote"].includes(node.type), anchorText = node.type === "paragraph" ? node.ownText : primary;
     const anchor = ownsAnchor ? (tableAnchorMatch?.[1] || listAnchorMatch?.[1] || /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "") : "";
-    const markerId = ownsAnchor ? (listMarkerId || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(node.type === "table" ? block : anchorText)?.[1] || null) : null;
-    const anchorLine = node.type === "table" ? offset + (tableAnchorMatch ? effectiveEnd : node.end) : node.type === "list" ? offset + listAnchorLine
+    const markerId = ownsAnchor ? (listMarkerId || ORBIT_ID.exec(node.type === "table" ? block : anchorText)?.[1] || null) : null;
+    const anchorLine = node.type === "table" ? offset + (tableAnchorMatch ? effectiveEnd : node.end)
+      : node.type === "list" ? offset + listAnchorLine
       : node.type === "paragraph" ? offset + (node.ownEnd ?? (node.start + Math.max(0, node.ownText.split("\n").length - 1))) : offset + node.start;
     let containerId = node.type === "document" ? fm.orbit_document_id : null;
-    if (node.type === "blockquote") for (let idx = node.start; idx <= node.end; idx++) { const hit = CONTAINER_COMMENT.exec(lines[idx] || ""); if (hit) { containerId = hit[1]; break; } }
+    if (node.type === "blockquote") {
+      for (let idx = node.start; idx <= node.end; idx++) {
+        const hit = CONTAINER_COMMENT.exec(lines[idx] || "");
+        if (hit) {
+          containerId = hit[1];
+          break;
+        }
+      }
+    }
     const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
 
     if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
@@ -238,13 +277,23 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
     let container = null;
     if (!managed && checkbox === null && !explicit && !ownRequest) {
-      let p = node.parent; while (p && !p.record) p = p.parent;
+      let p = node.parent;
+      while (p && !p.record) p = p.parent;
       if (p && ["mention", "request"].includes(p.record.nativeKind)) container = p;
     }
     if (container) {
-      for (const l of loginsOfSpans(ownSpansOf(), roster)) if (!container.record.assignees.includes(l)) { folded.add(container); (container.folded ||= new Set()).add(l); }
+      for (const l of loginsOfSpans(ownSpansOf(), roster)) {
+        if (!container.record.assignees.includes(l)) {
+          folded.add(container);
+          (container.folded ||= new Set()).add(l);
+        }
+      }
       const ownFound = ownPeopleOfSpans(ownSpansOf());
-      if (ownFound.logins.length || ownFound.all) { folded.add(container); container.foldedOwn = [...(container.foldedOwn || []), ...ownFound.logins]; container.foldedAll ||= ownFound.all; }
+      if (ownFound.logins.length || ownFound.all) {
+        folded.add(container);
+        container.foldedOwn = [...(container.foldedOwn || []), ...ownFound.logins];
+        container.foldedAll ||= ownFound.all;
+      }
       continue;
     }
     if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !loginsOfSpans(ownSpansOf(), roster).length) continue;
@@ -257,11 +306,13 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
     if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
     const title = safeSlice(String(managed ? fm.orbit_title || clean : lead.replace(/^[\s:：,，;；、]+/, "")).replace(/\s+/g, " ").trim(), 0, 300) || "Assignment";
-    const trail = []; for (let p = node.parent; p; p = p.parent) if (p.type === "heading") trail.unshift(p);
+    const trail = [];
+    for (let p = node.parent; p; p = p.parent) if (p.type === "heading") trail.unshift(p);
     const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
     const inlineDue = validIsoDate(/📅\s*(\d{4}-\d\d-\d\d)/.exec(assignmentText)?.[1] || "");
+    const nativeKind = wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention";
 
-    const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees, {
+    const record = makeRecord(id, nativeKind, assignees, {
       title, status, due: managed || wholeTask ? defaults.due : inlineDue,
       description: managed || wholeTask ? String(fm.orbit_description || "") : "", note: managed ? String(fm.orbit_related_note || "") : path,
       parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start,
@@ -271,8 +322,13 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
       checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
       headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "",
     });
-    if (!managed && !wholeTask) { const ownInfo = node.type === "document" ? documentOwn : ownPeopleOfSpans(assignmentSpans); record.ownMentions = [...ownInfo.logins]; if (ownInfo.all) record.broadcast = true; }
-    node.record = record; records.push(record);
+    if (!managed && !wholeTask) {
+      const ownInfo = node.type === "document" ? documentOwn : ownPeopleOfSpans(assignmentSpans);
+      record.ownMentions = [...ownInfo.logins];
+      if (ownInfo.all) record.broadcast = true;
+    }
+    node.record = record;
+    records.push(record);
     if (!managed && !explicit) provisional.push({ record, key, nth });
     if (managed) primaryFound = true;
   }
@@ -285,15 +341,27 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   }
   const persistent = records.filter(r => r.source.stable).map(r => r.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  for (const e of provisional) { let { nth } = e; while (used.has(e.record.id)) e.record.id = stableId(`${e.key}\0${++nth}`); used.add(e.record.id); }
-  for (const n of nodes) if (n.record && !managed && !n.record.source.documentTask) {
-    let p = n.parent; while (p && !p.record) p = p.parent;
-    n.record.parentId = n.record.values.parentId = p?.record.id || ""; n.record.depth = p ? p.record.depth + 1 : 0;
+  for (const e of provisional) {
+    let { nth } = e;
+    while (used.has(e.record.id)) e.record.id = stableId(`${e.key}\0${++nth}`);
+    used.add(e.record.id);
+  }
+  for (const n of nodes) {
+    if (!n.record || managed || n.record.source.documentTask) continue;
+    let p = n.parent;
+    while (p && !p.record) p = p.parent;
+    n.record.parentId = n.record.values.parentId = p?.record.id || "";
+    n.record.depth = p ? p.record.depth + 1 : 0;
   }
   const byId = new Map(records.map(r => [r.id, r]));
-  for (const r of records) if (r.source.personal || r.source.documentTask) {
+  for (const r of records) {
+    if (!r.source.personal && !r.source.documentTask) continue;
     const seen = new Set([r.id]);
-    for (let p = byId.get(r.parentId); p; p = byId.get(p.parentId)) { if (seen.has(p.id)) throw new Error("Task parents form a cycle."); seen.add(p.id); r.depth++; }
+    for (let p = byId.get(r.parentId); p; p = byId.get(p.parentId)) {
+      if (seen.has(p.id)) throw new Error("Task parents form a cycle.");
+      seen.add(p.id);
+      r.depth++;
+    }
   }
   return linkChildren(records);
 }
@@ -326,8 +394,12 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   if (source.structure === "table") {
     if (Object.keys(patch).length) throw new Error("Edit table content in its note; pin the table without rewriting rows.");
     const lastIdx = blockLines.length - 1, standalone = STANDALONE_ANCHOR.exec(blockLines[lastIdx] || "");
-    if (!standalone) { blockLines.push("", `^orbit-${record.id}`); if (source.endLine + 1 < lines.length && lines[source.endLine + 1].trim() !== "") blockLines.push(""); }
-    else if (standalone[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) blockLines[lastIdx] = `<!-- orbit-id:${record.id} --> ${blockLines[lastIdx].trim()}`;
+    if (!standalone) {
+      blockLines.push("", `^orbit-${record.id}`);
+      if (source.endLine + 1 < lines.length && lines[source.endLine + 1].trim() !== "") blockLines.push("");
+    } else if (standalone[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) {
+      blockLines[lastIdx] = `<!-- orbit-id:${record.id} --> ${blockLines[lastIdx].trim()}`;
+    }
     lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
     return bom + lines.join(eol);
   }
@@ -335,7 +407,8 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   if (patch.title !== undefined) {
     const assigned = [...new Set(mentionSpans(block, members).map(s => (s.all ? "all" : s.login)))];
     if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) throw new Error("Task titles must be one nonempty line.");
-    const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || /^(\s*#{1,6}\s+|(?:\s*>)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*>)+ ?|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1] || "";
+    const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
+      || /^(\s*#{1,6}\s+|(?:\s*>)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*>)+ ?|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1] || "";
     const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
     const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(m => m[0]).join("");
     block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
@@ -346,7 +419,10 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
     if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
     if (!/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
     block = block.replace(/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
-    if (!["todo", "done"].includes(patch.status)) { const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || ""; block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`; }
+    if (!["todo", "done"].includes(patch.status)) {
+      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+      block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+    }
   }
 
   blockLines[primaryIndex] = block;

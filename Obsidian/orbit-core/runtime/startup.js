@@ -86,13 +86,18 @@ function createStartupScheduler(app) {
     reportStartup(app, "warn", "startup.milestones-missed", label ? { milestones: fresh, label } : { milestones: fresh });
   }
 
+  function removeWaiter(waiter) {
+    const set = milestoneWaiters.get(waiter.name);
+    if (!set?.delete(waiter)) return false;
+    if (!set.size) milestoneWaiters.delete(waiter.name);
+    return true;
+  }
+
   function armWaiter(waiter) {
     if (waiter.cancelWait || disposed) return;
     waiter.cancelWait = timing.later(() => {
       waiter.cancelWait = null;
-      const set = milestoneWaiters.get(waiter.name);
-      if (!set?.delete(waiter)) return;
-      if (!set.size) milestoneWaiters.delete(waiter.name);
+      if (!removeWaiter(waiter)) return;
       waiter.detachAbort();
       reportMissed([waiter.name], "");
       waiter.resolve(false);
@@ -260,9 +265,7 @@ function createStartupScheduler(app) {
       const set = milestoneWaiters.get(name) || new Set();
       set.add(waiter); milestoneWaiters.set(name, set);
       waiter.detachAbort = watchAbort(abortSignal, () => {
-        const cur = milestoneWaiters.get(name);
-        if (!cur?.delete(waiter)) return;
-        if (!cur.size) milestoneWaiters.delete(name);
+        if (!removeWaiter(waiter)) return;
         stopWait(waiter); waiter.detachAbort(); resolve(false);
       });
       if (layoutReached) armWaiter(waiter);
@@ -305,7 +308,8 @@ function createStartupScheduler(app) {
     schedule, signal, reset, when, reached: name => reachedMilestones.has(name),
     slice: (items, step, { budgetMs = STARTUP_SLICE_BUDGET_MS, signal: abortSignal = null } = {}) => {
       if (typeof step !== "function") throw new TypeError("slice needs a step function.");
-      return sliceWork(Array.isArray(items) ? items : Array.from(items || []), step, { win: timing.win, signal: abortSignal, budgetMs: Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS });
+      const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS;
+      return sliceWork(Array.isArray(items) ? items : Array.from(items || []), step, { win: timing.win, signal: abortSignal, budgetMs: budget });
     },
     gitSlot, mark, dispose,
   };
@@ -315,15 +319,18 @@ function startupScheduler(app) {
   if (!app || typeof app !== "object") throw new TypeError("startupScheduler needs the Obsidian app.");
   const existing = app[STARTUP_REGISTRY_KEY];
   if (existing && typeof existing.schedule === "function") return existing;
-  const s = createStartupScheduler(app);
-  const shared = Object.freeze({ revision: STARTUP_REVISION, milestones: STARTUP_MILESTONES, schedule: s.schedule, signal: s.signal, reset: s.reset, when: s.when, reached: s.reached, slice: s.slice, gitSlot: s.gitSlot, mark: s.mark });
+  const { schedule, signal, reset, when, reached, slice, gitSlot, mark } = createStartupScheduler(app);
+  const shared = Object.freeze({
+    revision: STARTUP_REVISION, milestones: STARTUP_MILESTONES,
+    schedule, signal, reset, when, reached, slice, gitSlot, mark,
+  });
   try { Object.defineProperty(app, STARTUP_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
   catch { app[STARTUP_REGISTRY_KEY] = shared; }
   return shared;
 }
 
 module.exports = {
-  STARTUP_REGISTRY_KEY, STARTUP_REVISION, STARTUP_MILESTONES, STARTUP_PRIORITIES, STARTUP_GIT_SLOTS,
+  STARTUP_REGISTRY_KEY, STARTUP_MILESTONES, STARTUP_PRIORITIES, STARTUP_GIT_SLOTS,
   STARTUP_MILESTONE_WAIT_MS, STARTUP_IDLE_DEADLINE_MS, STARTUP_IDLE_WAIT_MS, STARTUP_SLICE_BUDGET_MS,
-  STARTUP_MARK_PREFIX, STARTUP_TASK_EVENT_PREFIX, STARTUP_MILESTONE_EVENT_PREFIX, startupScheduler, createStartupScheduler,
+  startupScheduler, createStartupScheduler,
 };

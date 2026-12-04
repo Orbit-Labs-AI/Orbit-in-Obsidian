@@ -40,16 +40,15 @@ const REMOVED = Symbol("removed comment");
 const EXPR_KW = new Set(["return", "throw", "case", "default", "typeof", "void", "delete", "await", "yield", "in", "instanceof", "new", "of", "do", "else", "export", "extends"]);
 const CTRL_KW = new Set(["if", "while", "for", "with"]);
 const BLOCK_KW = new Set(["else", "do", "try", "finally", "static"]);
-const PUNCTS = [">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "**"];
+const PUNCTS = ">>>= ... === !== **= <<= >>= >>> &&= ||= ??= => == != <= >= && || ?? ?. ++ -- += -= *= /= %= &= |= ^= << >> **".split(" ");
 const PUNCT_BY = PUNCTS.reduce((m, p) => (m.set(p[0], [...(m.get(p[0]) || []), p]), m), new Map());
-const JS_MERGE = new Set(["++", "--", "//", "/*", "*/", "**", "==", "=>", "&&", "||", "??", "<<", ">>", "<=", ">=", "!=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "?.", "..", "<!"]);
+const JS_MERGE = new Set("++ -- // /* */ ** == => && || ?? << >> <= >= != += -= *= /= %= &= |= ^= ?. .. <!".split(" "));
 const JS_WS = new Set([" ", "\t", "\v", "\f", "\u00a0", "\ufeff", "\u1680", "\u202f", "\u205f", "\u3000", ...Array.from({ length: 11 }, (_, i) => String.fromCharCode(0x2000 + i))]);
 
 const isLT = c => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
-const isJsWs = c => JS_WS.has(c);
 const isAlpha = c => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
 const isDigit = c => c >= "0" && c <= "9";
-const isIdStart = c => isAlpha(c) || c === "_" || c === "$" || c === "\\" || (c > "\u007f" && !isJsWs(c) && !isLT(c));
+const isIdStart = c => isAlpha(c) || c === "_" || c === "$" || c === "\\" || (c > "\u007f" && !JS_WS.has(c) && !isLT(c));
 const isIdPart = c => isIdStart(c) || isDigit(c);
 const isCssNl = c => c === "\n" || c === "\r" || c === "\f";
 const isCssWs = c => c === " " || c === "\t" || isCssNl(c);
@@ -58,8 +57,16 @@ const jsWord = c => /[\w$\u0080-\uffff\\#]/.test(c);
 const cssWord = c => /[\w\-\\\u0080-\uffff]/.test(c);
 
 const STRIP_STYLES = Object.freeze({
-  javascript: Object.freeze({ wouldMerge: (a, b) => (jsWord(a) && jsWord(b)) || JS_MERGE.has(a + b) || (a === "." && isDigit(b)) || (isDigit(a) && b === "."), joinsEmptyPairs: true, keepsLineBreaks: true }),
-  css: Object.freeze({ wouldMerge: (a, b) => (cssWord(a) && cssWord(b)) || (a === "/" && b === "*") || (a === "<" && b === "!"), joinsEmptyPairs: false, keepsLineBreaks: false }),
+  javascript: Object.freeze({
+    wouldMerge: (a, b) => (jsWord(a) && jsWord(b)) || JS_MERGE.has(a + b) || (a === "." && isDigit(b)) || (isDigit(a) && b === "."),
+    joinsEmptyPairs: true,
+    keepsLineBreaks: true,
+  }),
+  css: Object.freeze({
+    wouldMerge: (a, b) => (cssWord(a) && cssWord(b)) || (a === "/" && b === "*") || (a === "<" && b === "!"),
+    joinsEmptyPairs: false,
+    keepsLineBreaks: false,
+  }),
   shell: Object.freeze({ wouldMerge: () => false, joinsEmptyPairs: false, keepsLineBreaks: false }),
 });
 
@@ -88,9 +95,7 @@ export function scanJavaScript(source) {
     if (prev.type === "name") return !isMember() && EXPR_KW.has(prev.value);
     if (prev.type === "template") return prev.value.endsWith("${");
     if (prev.type !== "punct") return false;
-    if (prev.value === ")") return prevCtrl;
-    if (prev.value === "}") return prevBlock;
-    return prev.value !== "]" && prev.value !== "++" && prev.value !== "--";
+    return prev.value === ")" ? prevCtrl : prev.value === "}" ? prevBlock : !["]", "++", "--"].includes(prev.value);
   };
   const opensBlock = () => !prev || (prev.type === "punct" ? [")", "=>", ";", "{", "}"].includes(prev.value) : prev.type === "name" && (BLOCK_KW.has(prev.value) || !EXPR_KW.has(prev.value)));
   const opensCtrl = () => prev?.type === "name" && !isMember() && (CTRL_KW.has(prev.value) || (prev.value === "await" && prev2?.type === "name" && prev2.value === "for"));
@@ -122,7 +127,7 @@ export function scanJavaScript(source) {
   }
   while (i < len) {
     const c = text[i], next = text[i + 1] ?? "";
-    if (isJsWs(c) || isLT(c)) { i++; continue; }
+    if (JS_WS.has(c) || isLT(c)) { i++; continue; }
     if (c === "/" && next === "/") { const s = i; i += 2; while (i < len && !isLT(text[i])) i++; comments.push({ kind: "line", start: s, end: i }); continue; }
     if (c === "/" && next === "*") { const cl = text.indexOf("*/", i + 2); if (cl < 0) fail("Unterminated block comment", i); comments.push({ kind: "block", start: i, end: cl + 2 }); i = cl + 2; continue; }
     if (c === "'" || c === "\"") {
@@ -239,37 +244,28 @@ export function scanShell(source) {
       }
     }
   };
-  const scanEscUntil = (cl, s, desc) => {
-    while (i < len && text[i] !== cl) i += text[i] === "\\" ? 2 : 1;
-    if (i >= len) fail(`Unterminated ${desc}`, s);
-    i++;
-  };
+  const scanEscUntil = (cl, s, desc) => { while (i < len && text[i] !== cl) i += text[i] === "\\" ? 2 : 1; if (i >= len) fail(`Unterminated ${desc}`, s); i++; };
   const scanArith = () => {
     const s = i;
-    for (let depth = 0; i < len;) {
-      const c = text[i++];
-      if (c === "(") depth++; else if (c === ")" && --depth === 0) return;
-    }
+    for (let d = 0; i < len;) { const c = text[i++]; if (c === "(") d++; else if (c === ")" && --d === 0) return; }
     fail("Unterminated arithmetic expansion", s);
   };
   const scanParam = () => {
-    const s = i;
-    i += 2;
-    for (let depth = 1; i < len;) {
+    const s = i; i += 2;
+    for (let d = 1; i < len;) {
       const c = text[i];
       if (c === "\\") i += 2;
       else if (c === "\"") scanDbl();
       else if (c === "$" && text[i + 1] === "(") scanDollarParen();
-      else if (c === "$" && text[i + 1] === "{") { i += 2; depth++; }
-      else { i++; if (c === "}" && --depth === 0) return; }
+      else if (c === "$" && text[i + 1] === "{") { i += 2; d++; }
+      else { i++; if (c === "}" && --d === 0) return; }
     }
     fail("Unterminated parameter expansion", s);
   };
   const scanDollarParen = () => {
     const s = i;
     if (text[i + 2] === "(") { i++; scanArith(); return; }
-    i += 2;
-    scanCmd(true);
+    i += 2; scanCmd(true);
     if (text[i] !== ")") fail("Unterminated command substitution", s);
     i++;
   };
@@ -307,9 +303,7 @@ export function scanShell(source) {
         i += m[0].length;
       } else {
         if (c === "(") openP++; else if (c === ")") openP = Math.max(0, openP - 1);
-        atStart = SHELL_BREAKS.has(c);
-        i++;
-        continue;
+        atStart = SHELL_BREAKS.has(c); i++; continue;
       }
       atStart = false;
     }
@@ -325,11 +319,10 @@ export function languageOf(relPath) {
   return /\.(?:js|mjs|cjs)$/.test(name) ? "javascript" : name.endsWith(".css") ? "css" : (name.endsWith(".sh") || name === "pre-commit") ? "shell" : null;
 }
 
+const SCANNERS = { javascript: scanJavaScript, css: scanCss, shell: scanShell };
 const scanComments = (text, lang) => {
-  if (lang === "javascript") return scanJavaScript(text).comments;
-  if (lang === "css") return scanCss(text).comments;
-  if (lang === "shell") return scanShell(text).comments;
-  throw new TypeError(`Unknown comment language ${JSON.stringify(lang)}; use one of ${COMMENT_LANGUAGES.join(", ")}`);
+  if (!SCANNERS[lang]) throw new TypeError(`Unknown comment language ${JSON.stringify(lang)}; use one of ${COMMENT_LANGUAGES.join(", ")}`);
+  return SCANNERS[lang](text).comments;
 };
 const isLicense = (t, c) => c.kind === "block" && LICENSE_RE.test(t.slice(c.start, c.end));
 const isAllowed = (t, c, lang) => (lang === "shell" ? c.kind === "shebang" : c.kind === "hashbang" || isLicense(t, c));
@@ -444,10 +437,7 @@ export function bundleCommentViolations(bundle, { license = "" } = {}) {
   return out;
 }
 
-function lstatOrNull(file) {
-  try { return lstatSync(file); }
-  catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; throw e; }
-}
+const lstatOrNull = file => { try { return lstatSync(file); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; throw e; } };
 const toPosix = r => r.split(path.sep).join("/");
 
 function walkFiles(dir, found = []) {
@@ -505,7 +495,9 @@ export function proveJavaScript(before, after, { sourceType = "commonjs", acorn 
   const problems = [], checks = ["tokens", "v8"], b = String(before), a = String(after);
   try {
     const l = sigTokens(b), r = sigTokens(a), at = firstDiff(l, r);
-    if (at < l.length || at < r.length) problems.push(`the significant tokens differ at token ${at}: ${JSON.stringify(l.slice(at, at + 3))} became ${JSON.stringify(r.slice(at, at + 3))}`);
+    if (at < l.length || at < r.length) {
+      problems.push(`the significant tokens differ at token ${at}: ${JSON.stringify(l.slice(at, at + 3))} became ${JSON.stringify(r.slice(at, at + 3))}`);
+    }
   } catch (e) { problems.push(`the tokens cannot be compared: ${e.message}`); }
   const rej = v8Reject(a, sourceType, filename);
   if (rej !== null) {
@@ -539,13 +531,16 @@ export function proveCss(before, after) {
   try { l = cssWordsGaps(String(before)); r = cssWordsGaps(String(after)); }
   catch (e) { return { ok: false, problems: [`the CSS cannot be scanned: ${e.message}`], checks }; }
   const lbl = w => `${w.type}:${w.value}`, ll = l.words.map(lbl), rl = r.words.map(lbl), at = firstDiff(ll, rl);
-  if (at < ll.length || at < rl.length) problems.push(`the CSS tokens differ at token ${at}: ${JSON.stringify(ll.slice(at, at + 3))} became ${JSON.stringify(rl.slice(at, at + 3))}`);
-  else l.gaps.forEach((g, idx) => {
-    let merged = true;
-    try { merged = cssWordsGaps(l.words[idx].value + l.words[idx + 1].value).words.length < 2; } catch {}
-    const exp = g === "comment" ? (merged ? "whitespace" : "none") : g;
-    if (r.gaps[idx] !== exp) problems.push(`the gap between ${ll[idx]} and ${ll[idx + 1]} became ${r.gaps[idx]} instead of ${exp}`);
-  });
+  if (at < ll.length || at < rl.length) {
+    problems.push(`the CSS tokens differ at token ${at}: ${JSON.stringify(ll.slice(at, at + 3))} became ${JSON.stringify(rl.slice(at, at + 3))}`);
+  } else {
+    l.gaps.forEach((g, idx) => {
+      let merged = true;
+      try { merged = cssWordsGaps(l.words[idx].value + l.words[idx + 1].value).words.length < 2; } catch {}
+      const exp = g === "comment" ? (merged ? "whitespace" : "none") : g;
+      if (r.gaps[idx] !== exp) problems.push(`the gap between ${ll[idx]} and ${ll[idx + 1]} became ${r.gaps[idx]} instead of ${exp}`);
+    });
+  }
   return { ok: !problems.length, problems, checks };
 }
 
@@ -648,7 +643,8 @@ export function runCommentTool(args, { cwd = process.cwd() } = {}) {
         for (const v of r.violations) out.push(`${shown}:${v.line}:${v.column} ${v.excerpt}`);
       }
       failed ||= comments > 0 || bad > 0;
-      summaries.push(`${t.label}: ${fmtCount(comments, "comment")} in ${fmtCount(withC, "file")} of ${fmtCount(res.filter(r => !r.skipped).length, "file")} scanned${bad ? `, ${fmtCount(bad, "file")} cannot be scanned` : ""}`);
+      const scanned = fmtCount(res.filter(r => !r.skipped).length, "file");
+      summaries.push(`${t.label}: ${fmtCount(comments, "comment")} in ${fmtCount(withC, "file")} of ${scanned} scanned${bad ? `, ${fmtCount(bad, "file")} cannot be scanned` : ""}`);
     }
     out.push(...summaries);
     const tool = shArg(path.relative(cwd, fileURLToPath(import.meta.url)) || COMMENT_TOOL_PATH);
@@ -665,7 +661,8 @@ export function runCommentTool(args, { cwd = process.cwd() } = {}) {
       else if (r.status === "clean") clean++;
     }
   }
-  out.push(`${fmtCount(fixed, "file")} fixed (${fmtCount(removed, "comment")} removed), ${fmtCount(refused, "file")} refused, ${fmtCount(clean, "file")} already clean; proofs: tokens, V8${acorn ? `, acorn ${acorn.version}` : " (acorn unavailable)"}, bash for shell`);
+  const proofDesc = `proofs: tokens, V8${acorn ? `, acorn ${acorn.version}` : " (acorn unavailable)"}, bash for shell`;
+  out.push(`${fmtCount(fixed, "file")} fixed (${fmtCount(removed, "comment")} removed), ${fmtCount(refused, "file")} refused, ${fmtCount(clean, "file")} already clean; ${proofDesc}`);
   return { status: refused ? 1 : 0, lines: out };
 }
 

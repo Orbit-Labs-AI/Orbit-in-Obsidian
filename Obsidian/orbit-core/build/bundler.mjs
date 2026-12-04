@@ -27,36 +27,17 @@ let acornParser;
 const acornOnce = () => (acornParser === undefined ? (acornParser = loadAcorn()) : acornParser);
 
 function decodeStringLiteral(raw) {
-  const quote = raw[0];
-  if (raw[raw.length - 1] !== quote) return null;
-  let out = "";
-  for (let i = 1; i < raw.length - 1; i++) {
-    if (raw[i] !== "\\") { out += raw[i]; continue; }
-    if (++i >= raw.length - 1) return null;
-    const esc = raw[i];
-    if (esc === "\r" && raw[i + 1] === "\n") { i++; continue; }
-    if (esc === "\n" || esc === "\r") continue;
-    if (ESC_MAP[esc] !== undefined) { out += ESC_MAP[esc]; continue; }
-    if (esc === "x") {
-      const hex = raw.slice(i + 1, i + 3);
-      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
-      out += String.fromCharCode(parseInt(hex, 16));
-      i += 2;
-    } else if (esc === "u") {
-      if (raw[i + 1] === "{") {
-        const close = raw.indexOf("}", i + 2), hex = close < 0 ? "" : raw.slice(i + 2, close);
-        if (!/^[0-9a-fA-F]+$/.test(hex)) return null;
-        out += String.fromCodePoint(parseInt(hex, 16));
-        i = close;
-      } else {
-        const hex = raw.slice(i + 1, i + 5);
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
-        out += String.fromCharCode(parseInt(hex, 16));
-        i += 4;
-      }
-    } else out += esc;
-  }
-  return out;
+  if (raw.length < 2 || raw[0] !== raw.at(-1)) return null;
+  let bad = false;
+  const out = raw.slice(1, -1).replace(/\\(?:\r\n|[\r\n]|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|([\s\S])|$)/g, (m, x, ub, u4, ch) => {
+    if (m === "\\\r\n" || m === "\\\n" || m === "\\\r") return "";
+    if (x) return String.fromCharCode(parseInt(x, 16));
+    if (ub) return String.fromCodePoint(parseInt(ub, 16));
+    if (u4) return String.fromCharCode(parseInt(u4, 16));
+    if (ch === undefined || ch === "x" || ch === "u") { bad = true; return ""; }
+    return ESC_MAP[ch] ?? ch;
+  });
+  return bad ? null : out;
 }
 
 const isWholeTemplate = t => t?.type === "template" && t.value.length >= 2 && t.value[0] === "`" && t.value.at(-1) === "`";
@@ -93,11 +74,7 @@ const insideRoot = (rootDir, target) => {
   const rel = path.relative(rootDir, target);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 };
-
-async function isFile(candidate) {
-  try { return (await stat(candidate)).isFile(); }
-  catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return false; throw error; }
-}
+const isFile = async c => { try { return (await stat(c)).isFile(); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return false; throw e; } };
 
 export async function resolveModulePath(importerFile, specifier, { rootDirs, fallbackResolve } = {}) {
   const raw = path.resolve(path.dirname(importerFile), specifier);
@@ -141,7 +118,7 @@ export function cssRuleTexts(css) {
   const { tokens } = scanCss(String(css)), rules = [], root = { context: "", prelude: "", declarations: [] }, blocks = [root];
   let pending = [];
   for (const t of tokens) {
-    const b = blocks[blocks.length - 1];
+    const b = blocks.at(-1);
     if (t.type === "delim" && t.value === "{") {
       blocks.push({ context: b === root ? "" : `${b.context}${b.prelude} > `, prelude: cssTokText(pending), declarations: [] });
       pending = [];
@@ -178,13 +155,17 @@ export function kitRulesInStylesheet(css, kitRules) {
 function assertOwnRulesOnly(relPath, css, kitRules) {
   const found = kitRulesInStylesheet(css, kitRules);
   if (!found.length) return;
-  const shown = found.slice(0, KIT_RULES_SHOWN_COUNT).map(({ layer, rule }) => (layer ? `${layer}: ${rule.slice(0, KIT_RULE_EXCERPT_CHARS)}` : `the core block marker ${rule}`));
-  throw new Error(`Plugin stylesheet carries kit rules: ${relPath} holds ${found.length} rule(s) of ${KIT_STYLES_PATH} (${shown.join(" | ")}). A plugin stylesheet holds its own rules only; orbit-core/ui/kit-styles.js injects the kit.`);
+  const shown = found.slice(0, KIT_RULES_SHOWN_COUNT)
+    .map(({ layer, rule }) => (layer ? `${layer}: ${rule.slice(0, KIT_RULE_EXCERPT_CHARS)}` : `the core block marker ${rule}`));
+  throw new Error(
+    `Plugin stylesheet carries kit rules: ${relPath} holds ${found.length} rule(s) of ${KIT_STYLES_PATH} (${shown.join(" | ")}). `
+      + "A plugin stylesheet holds its own rules only; orbit-core/ui/kit-styles.js injects the kit.",
+  );
 }
 
-function assertNotBanned(text, key, pat) {
+const assertNotBanned = (text, key, pat) => {
   if (pat && pat.test(text)) throw new Error(`Bundle failed banned-content check: matched ${JSON.stringify(text.match(pat)?.[0] || "")} in ${key}`);
-}
+};
 
 function asciiLiteral(value, key, indent = 0) {
   const lit = asciiJson(JSON.stringify(value, null, indent));
@@ -198,7 +179,9 @@ function shippedModule(raw, key, bannedPattern) {
     const stripped = stripComments(raw, { language: "javascript" }), code = asciiJavaScript(stripped);
     if (code !== raw) {
       const proof = proveShippedJavaScript(raw, code, { acorn: acornOnce() });
-      if (!proof.ok) throw new Error(`Bundled module ${key} would change meaning when its comments are stripped and its text is escaped to ASCII (${proof.checks.join(", ")}): ${proof.problems.join("; ")}`);
+      if (!proof.ok) {
+        throw new Error(`Bundled module ${key} would change meaning when its comments are stripped and its text is escaped to ASCII (${proof.checks.join(", ")}): ${proof.problems.join("; ")}`);
+      }
     }
     shipped = { stripped, code, requires: lexicalScanRequires(code) };
     shippedModules.set(raw, shipped);
@@ -269,7 +252,17 @@ export async function bundleCommonJs({
   const defs = [...modules].map(([id, code]) => `${modId(id)}: (module, exports) => {\n${code}\n}`).join(",\n");
   const lic = license.trim() ? `/*\n${license.trim()}\n*/\n` : "";
   const buildConst = suiteBuild ? `const __ORBIT_SUITE_BUILD__ = ${asciiJson(JSON.stringify(suiteBuild))};\n` : "";
-  const bundle = `${banner}\n${lic}"use strict";\n${buildConst}${BUNDLE_OPEN}${defs}${BUNDLE_CLOSE}  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;\n  const instance = { exports: {} };\n  __orbitCache.set(id, instance);\n  try { __orbitModules[id](instance, instance.exports); }\n  catch (error) { __orbitCache.delete(id); throw error; }\n  return instance.exports;\n}\nmodule.exports = __orbitUse(${modId(entryKey)});\n`;
+  const footer = [
+    "  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;",
+    "  const instance = { exports: {} };",
+    "  __orbitCache.set(id, instance);",
+    "  try { __orbitModules[id](instance, instance.exports); }",
+    "  catch (error) { __orbitCache.delete(id); throw error; }",
+    "  return instance.exports;",
+    "}",
+    `module.exports = __orbitUse(${modId(entryKey)});\n`,
+  ].join("\n");
+  const bundle = `${banner}\n${lic}"use strict";\n${buildConst}${BUNDLE_OPEN}${defs}${BUNDLE_CLOSE}${footer}`;
 
   if (bannedPattern && bannedPattern.test(bundle)) throw new Error(`Bundle failed banned-content check: matched ${JSON.stringify(bundle.match(bannedPattern)?.[0] || "")}`);
   if (forbidChildProcess && bundle.includes("child_process")) throw new Error("Bundle must not reference child_process");
@@ -365,15 +358,6 @@ export async function runSuiteBuild({
   return built;
 }
 
-function makeNoopProxy() {
-  const fn = function () { return proxy; };
-  const proxy = new Proxy(fn, {
-    get(_t, p) { return p === Symbol.toPrimitive ? () => "" : p === "prototype" ? {} : proxy; },
-    construct() { return proxy; },
-  });
-  return proxy;
-}
-
 function makeObsidianStub(noop) {
   const self = () => new Proxy({}, { get: (_t, p) => (p === "then" ? undefined : () => self()) });
   class Component {
@@ -406,8 +390,12 @@ function makeObsidianStub(noop) {
 }
 
 export async function evaluateBundleTranslators(bundle, { instantiate = true } = {}) {
-  const nodeRequire = createRequire(import.meta.url), noop = makeNoopProxy(), obsidianStub = makeObsidianStub(noop);
-  const timers = new Set(), intervals = new Set();
+  const nodeRequire = createRequire(import.meta.url);
+  const noop = new Proxy(function () { return noop; }, {
+    get(_t, p) { return p === Symbol.toPrimitive ? () => "" : p === "prototype" ? {} : noop; },
+    construct() { return noop; },
+  });
+  const obsidianStub = makeObsidianStub(noop), timers = new Set(), intervals = new Set();
   const mockApp = {
     vault: {
       adapter: { exists: async () => false, read: async () => "", write: async () => {}, mkdir: async () => {}, list: async () => ({ files: [], folders: [] }) },
@@ -429,8 +417,10 @@ export async function evaluateBundleTranslators(bundle, { instantiate = true } =
   sandbox.globalThis = sandbox;
   const req = s => (s === "obsidian" ? obsidianStub : BUILTINS.has(s) ? nodeRequire(s) : noop);
   const mod = { exports: {} };
-  const runner = vm.runInNewContext(`(function(require, module, exports){ ${bundle}\nreturn { exports: module.exports, cache: typeof __orbitCache !== "undefined" ? __orbitCache : null }; })`, sandbox, { filename: "bundle-coverage-check.js" });
-
+  const runner = vm.runInNewContext(
+    `(function(require, module, exports){ ${bundle}\nreturn { exports: module.exports, cache: typeof __orbitCache !== "undefined" ? __orbitCache : null }; })`,
+    sandbox, { filename: "bundle-coverage-check.js" },
+  );
   let plugin = null;
   try {
     const res = runner(req, mod, mod.exports);

@@ -12,7 +12,7 @@ const UNICODE_FLAGS = /[uv]/;
 const POS_KEYS = new Set(["start", "end", "loc", "range"]);
 const TAG_PUNCTS = new Set([")", "]", "}", "?."]);
 const EXPR_WORDS = new Set(["return", "throw", "case", "default", "typeof", "void", "delete", "in", "instanceof", "new", "do", "else", "extends", "export"]);
-const WRAP_PRE = "(function (require, module, exports) {\n\"use strict\";\n((module, exports) => {\n";
+const WRAP_PRE = '(function (require, module, exports) {\n"use strict";\n((module, exports) => {\n';
 const WRAP_SUF = "\n});\n})";
 
 const STR_READ = Object.freeze({ codeUnits: true, braceEscapes: true, lineContinuations: true, pairsEscapes: false });
@@ -20,17 +20,12 @@ const RE_READ = Object.freeze({ codeUnits: true, braceEscapes: false, lineContin
 const URE_READ = Object.freeze({ codeUnits: false, braceEscapes: true, lineContinuations: false, pairsEscapes: true });
 
 export const isAscii = text => !NON_ASCII.test(text);
-const isLineCode = c => c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029;
 const cpLen = cp => (cp > BMP_MAX_CODE_POINT ? 2 : 1);
 const unitEsc = u => `\\u${u.toString(16).padStart(4, "0")}`;
 const surrogatesOf = cp => { const o = cp - 0x10000; return [0xd800 + (o >> 10), 0xdc00 + (o & 0x3ff)]; };
 const codeUnitEsc = cp => (cp > BMP_MAX_CODE_POINT ? surrogatesOf(cp).map(unitEsc).join("") : unitEsc(cp));
 const codePointEsc = cp => (cp > BMP_MAX_CODE_POINT ? `\\u{${cp.toString(16)}}` : unitEsc(cp));
-
-export function asciiJson(json) {
-  const text = String(json);
-  return isAscii(text) ? text : text.replace(NON_ASCII_G, ch => unitEsc(ch.charCodeAt(0)));
-}
+export const asciiJson = json => { const t = String(json); return isAscii(t) ? t : t.replace(NON_ASCII_G, ch => unitEsc(ch.charCodeAt(0))); };
 
 function escapeBody(body, escFn, dropLineSeps) {
   let out = "", i = 0;
@@ -45,27 +40,18 @@ function escapeBody(body, escFn, dropLineSeps) {
       const cp = body.codePointAt(i);
       out += escFn(cp);
       i += cpLen(cp);
-    } else {
-      out += body[i++];
-    }
+    } else out += body[i++];
   }
   return out;
 }
 
 const escapeName = name => [...name].map(ch => { const cp = ch.codePointAt(0); return cp > ASCII_MAX_CODE_POINT ? codePointEsc(cp) : ch; }).join("");
 const asciiGap = gap => (isAscii(gap) ? gap : [...gap].map(ch => { const cp = ch.codePointAt(0); return cp <= ASCII_MAX_CODE_POINT ? ch : cp === 0x2028 || cp === 0x2029 ? "\n" : " "; }).join(""));
-
-function mayBeTagged(prev) {
-  if (!prev) return false;
-  if (prev.type === "punct") return TAG_PUNCTS.has(prev.value);
-  if (prev.type === "template") return !prev.value.endsWith("${");
-  if (prev.type === "name") return !EXPR_WORDS.has(prev.value);
-  return true;
-}
+const mayBeTagged = prev => Boolean(prev) && (prev.type === "punct" ? TAG_PUNCTS.has(prev.value) : prev.type === "template" ? !prev.value.endsWith("${") : prev.type !== "name" || !EXPR_WORDS.has(prev.value));
 
 function templateParts(tok, prev, open) {
   const opens = tok.value.startsWith("`"), cont = tok.value.endsWith("${");
-  const untagged = opens ? !mayBeTagged(prev) : open[open.length - 1];
+  const untagged = opens ? !mayBeTagged(prev) : open.at(-1);
   if (opens && cont) open.push(untagged);
   if (!opens && !cont) open.pop();
   const cLen = cont ? 2 : 1;
@@ -77,26 +63,10 @@ function regExpParts(val) {
   return { body: val.slice(1, close), flags, unicodeSets: UNICODE_FLAGS.test(flags) };
 }
 
-function asciiToken(tok, prev, open) {
-  if (tok.type === "template") {
-    const p = templateParts(tok, prev, open);
-    if (!p.untagged || isAscii(tok.value)) return { text: tok.value, kept: !p.untagged };
-    return { text: `${p.open}${escapeBody(p.body, codePointEsc, true)}${p.close}`, kept: false };
-  }
-  if (isAscii(tok.value)) return { text: tok.value, kept: false };
-  if (tok.type === "string") return { text: `${tok.value[0]}${escapeBody(tok.value.slice(1, -1), codePointEsc, true)}${tok.value.at(-1)}`, kept: false };
-  if (tok.type === "regex") {
-    const { body, flags, unicodeSets } = regExpParts(tok.value);
-    return { text: `/${escapeBody(body, unicodeSets ? codePointEsc : codeUnitEsc, false)}/${flags}`, kept: false };
-  }
-  return { text: tok.type === "name" ? escapeName(tok.value) : tok.value, kept: false };
-}
-
 export function asciiJavaScript(source) {
   const text = String(source);
   if (isAscii(text)) return text;
-  const { comments, tokens } = scanJavaScript(text);
-  const out = [], open = [];
+  const { comments, tokens } = scanJavaScript(text), out = [], open = [];
   let cursor = 0, ci = 0;
   const push = (piece, origin) => {
     if (!isAscii(piece)) throw new Error(`The ASCII escape left a non-ASCII character in ${origin} at offset ${cursor}`);
@@ -114,7 +84,18 @@ export function asciiJavaScript(source) {
   };
   tokens.forEach((tok, idx) => {
     gapTo(tok.start);
-    const { text: esc, kept } = asciiToken(tok, tokens[idx - 1], open);
+    let esc = tok.value, kept = false;
+    if (tok.type === "template") {
+      const p = templateParts(tok, tokens[idx - 1], open);
+      if (!p.untagged) kept = true;
+      else if (!isAscii(tok.value)) esc = `${p.open}${escapeBody(p.body, codePointEsc, true)}${p.close}`;
+    } else if (!isAscii(tok.value)) {
+      if (tok.type === "string") esc = `${tok.value[0]}${escapeBody(tok.value.slice(1, -1), codePointEsc, true)}${tok.value.at(-1)}`;
+      else if (tok.type === "regex") {
+        const { body, flags, unicodeSets } = regExpParts(tok.value);
+        esc = `/${escapeBody(body, unicodeSets ? codePointEsc : codeUnitEsc, false)}/${flags}`;
+      } else if (tok.type === "name") esc = escapeName(tok.value);
+    }
     if (kept) out.push(esc); else push(esc, `a ${tok.type} token`);
     cursor = tok.end;
   });
@@ -132,8 +113,7 @@ function readEscape(body, i, reading) {
   if (d.length !== 4 || !HEX.test(d)) return null;
   const v = parseInt(d, 16), end = i + 6;
   if (reading.pairsEscapes && v >= 0xd800 && v <= 0xdbff && body[end] === "\\" && body[end + 1] === "u") {
-    const td = body.slice(end + 2, end + 6);
-    const t = td.length === 4 && HEX.test(td) ? parseInt(td, 16) : -1;
+    const td = body.slice(end + 2, end + 6), t = td.length === 4 && HEX.test(td) ? parseInt(td, 16) : -1;
     if (t >= 0xdc00 && t <= 0xdfff) return { value: 0x10000 + ((v - 0xd800) << 10) + (t - 0xdc00), end: end + 6 };
   }
   return { value: v, end };
@@ -151,20 +131,16 @@ export function literalMeaning(body, reading = STR_READ) {
     const u = body.charCodeAt(i);
     if (u === 0x5c && i + 1 < body.length) {
       const next = body.codePointAt(i + 1);
-      if (reading.lineContinuations && isLineCode(next)) { i += body[i + 1] === "\r" && body[i + 2] === "\n" ? 3 : 2; continue; }
+      if (reading.lineContinuations && (next === 0x0a || next === 0x0d || next === 0x2028 || next === 0x2029)) { i += body[i + 1] === "\r" && body[i + 2] === "\n" ? 3 : 2; continue; }
       const esc = readEscape(body, i, reading);
-      if (esc) {
-        if (esc.value > ASCII_MAX_CODE_POINT) pushVal(esc.value); else raw += body.slice(i, esc.end);
-        i = esc.end;
-      } else if (next > ASCII_MAX_CODE_POINT) { pushVal(next); i += 1 + cpLen(next); }
+      if (esc) { if (esc.value > ASCII_MAX_CODE_POINT) pushVal(esc.value); else raw += body.slice(i, esc.end); i = esc.end; }
+      else if (next > ASCII_MAX_CODE_POINT) { pushVal(next); i += 1 + cpLen(next); }
       else { raw += body.slice(i, i + 2); i += 2; }
     } else if (u > ASCII_MAX_CODE_POINT) {
       const cp = body.codePointAt(i);
       pushVal(cp);
       i += cpLen(cp);
-    } else {
-      raw += body[i++];
-    }
+    } else raw += body[i++];
   }
   if (raw) items.push(raw);
   return JSON.stringify(items);
@@ -197,7 +173,10 @@ function treeDiff(a, b, inTag = false, trail = "Program") {
   if (a.type !== b.type) return `${trail}.type`;
   if (a.type === "Literal") {
     if (Boolean(a.regex) !== Boolean(b.regex)) return trail;
-    if (a.regex) return a.regex.flags !== b.regex.flags ? `${trail}.regex.flags` : regExpMeaning(a.regex.pattern, a.regex.flags) === regExpMeaning(b.regex.pattern, b.regex.flags) ? null : `${trail}.regex.pattern`;
+    if (a.regex) {
+      return a.regex.flags !== b.regex.flags ? `${trail}.regex.flags`
+        : regExpMeaning(a.regex.pattern, a.regex.flags) === regExpMeaning(b.regex.pattern, b.regex.flags) ? null : `${trail}.regex.pattern`;
+    }
     if (typeof a.value === "string" || typeof b.value === "string") return a.value === b.value ? null : `${trail}.value`;
     if (a.raw !== b.raw || a.bigint !== b.bigint) return `${trail}.raw`;
     return Object.is(a.value, b.value) || typeof a.value === "bigint" ? null : `${trail}.value`;
@@ -235,7 +214,9 @@ export function proveShippedJavaScript(before, after, { acorn = null } = {}) {
     const l = tokenMeanings(bStr), r = tokenMeanings(aStr);
     let at = 0;
     while (at < l.length && at < r.length && l[at] === r[at]) at++;
-    if (at < l.length || at < r.length) problems.push(`the tokens differ in meaning at token ${at}: ${JSON.stringify(l.slice(at, at + 2))} became ${JSON.stringify(r.slice(at, at + 2))}`);
+    if (at < l.length || at < r.length) {
+      problems.push(`the tokens differ in meaning at token ${at}: ${JSON.stringify(l.slice(at, at + 2))} became ${JSON.stringify(r.slice(at, at + 2))}`);
+    }
   } catch (e) { problems.push(`the tokens cannot be compared: ${e.message}`); }
   checks.push("v8");
   const err = v8Err(aStr);

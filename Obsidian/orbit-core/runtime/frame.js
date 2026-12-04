@@ -1,6 +1,6 @@
 "use strict";
 
-const { frameBatched, hiddenWindow, yieldTurn, yieldTurnOn } = require("./schedule");
+const { frameBatched, hiddenWindow, yieldTurn } = require("./schedule");
 
 const FRAME_SLICE_MS = 8;
 const BACKGROUND_TIMEOUT_MS = 500;
@@ -349,8 +349,7 @@ function createRenderRun() {
 }
 
 module.exports = {
-  FRAME_SLICE_MS, BACKGROUND_TIMEOUT_MS, FRAME_FALLBACK_MS, FRAME_IDLE_FALLBACK_MS, FRAME_REGISTRY_KEY,
-  FRAME_TASK_KEY_PATTERN, FRAME_UNCAUGHT_EVENT, FRAME_CALLBACK_FAILED_EVENT,
+  FRAME_SLICE_MS, BACKGROUND_TIMEOUT_MS, FRAME_FALLBACK_MS, FRAME_IDLE_FALLBACK_MS, FRAME_CALLBACK_FAILED_EVENT,
   frameScheduler, sliceWork, createRenderRun, reportUncaught, nextFrame, nextTurn, whenIdle, windowTiming,
   frameBatched, hiddenWindow, yieldTurn,
 };

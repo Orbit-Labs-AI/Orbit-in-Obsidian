@@ -38,9 +38,7 @@ function oddBackslashes(text, pos) {
   return n % 2 === 1;
 }
 function displayMathClose(text, from, end) {
-  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) {
-    if (!oddBackslashes(text, at)) return at;
-  }
+  for (let at = text.indexOf("$$", from); at >= 0 && at < end; at = text.indexOf("$$", at + 1)) if (!oddBackslashes(text, at)) return at;
   return -1;
 }
 
@@ -51,7 +49,8 @@ function createInlineScanner(text) {
     PARA_BREAK.lastIndex = from;
     const hit = PARA_BREAK.exec(text);
     pEnd = hit ? hit.index : text.length;
-    failTicks = new Set(); noDMath = false; noBMath = false;
+    failTicks = new Set();
+    noDMath = noBMath = false;
     return pEnd;
   };
   return function nextInline(from, lineEnd) {
@@ -63,8 +62,7 @@ function createInlineScanner(text) {
         while (i + k < len && text[i + k] === "`") k++;
         const limit = paraLimit(i + k);
         if (!failTicks.has(k)) {
-          let j = i + k;
-          while (j < limit) {
+          for (let j = i + k; j < limit;) {
             const at = text.indexOf("`", j);
             if (at < 0 || at >= limit) break;
             let run = 1;
@@ -90,8 +88,7 @@ function createInlineScanner(text) {
         while (j < lineEnd && text[j] !== "[" && text[j] !== "]") j++;
         if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2, openComment: false };
       } else if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
-        const lb = ch === "!" ? i + 1 : i;
-        const rb = text.indexOf("]", lb + 1);
+        const rb = text.indexOf("]", (ch === "!" ? i + 1 : i) + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
           if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
@@ -122,16 +119,14 @@ function createInlineScanner(text) {
           }
           while (i + 1 < lineEnd && text[i + 1] === "$") i++;
         } else if (i + 1 < lineEnd && !/\s/.test(text[i + 1])) {
-          let j = i + 1;
-          while (j < lineEnd) {
-            if (text[j] === "\\") { j += 2; continue; }
+          for (let j = i + 1; j < lineEnd; j++) {
+            if (text[j] === "\\") { j++; continue; }
             if (text[j] === "$") {
               if (!/\s/.test(text[j - 1]) && !oddBackslashes(text, j) && !(j + 1 < len && text[j + 1] >= "0" && text[j + 1] <= "9")) {
                 return { index: i, end: j + 1, openComment: false };
               }
               break;
             }
-            j++;
           }
         }
       }
@@ -224,24 +219,11 @@ function rosterFields(members) {
   }
   return f;
 }
-function rosterFieldsMatch(members, f) {
-  let at = 0;
-  for (const m of members) {
-    if (f[at++] !== m) return false;
-    if (!m || typeof m !== "object") continue;
-    if (f[at++] !== m.id || f[at++] !== m.login || f[at++] !== m.label || f[at++] !== m.alias) return false;
-    const a = Array.isArray(m.aliases) ? m.aliases : null;
-    if (f[at++] !== a) return false;
-    if (a) { if (f[at++] !== a.length) return false; for (const x of a) if (f[at++] !== x) return false; }
-  }
-  return at === f.length;
-}
 function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [];
-  const cached = rostersByList.get(list);
-  if (cached && rosterFieldsMatch(list, cached.fields)) return cached.roster;
+  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list), fields = rosterFields(list);
+  if (cached && cached.fields.length === fields.length && cached.fields.every((v, i) => v === fields[i])) return cached.roster;
   const roster = buildRoster(list);
-  rostersByList.set(list, { fields: rosterFields(list), roster });
+  rostersByList.set(list, { fields, roster });
   return roster;
 }
 
@@ -267,8 +249,8 @@ function resolveUnbracedPrefix(token, roster) {
 }
 
 function spansOfMasked(masked, roster) {
-  const result = [], withRoster = roster.size > 0;
-  if (withRoster) {
+  const result = [];
+  if (roster.size > 0) {
     ROSTER_MENTION.lastIndex = 0;
     for (let m; (m = ROSTER_MENTION.exec(masked));) {
       const braced = m[1] !== undefined, token = braced ? m[1] : m[2], from = m.index, to = from + m[0].length;
@@ -289,7 +271,7 @@ function spansOfMasked(masked, roster) {
   for (const m of masked.matchAll(LOGIN_MENTION)) {
     const token = m[1], from = m.index, to = from + m[0].length;
     if (isBroadcastToken(token)) continue;
-    const key = nameKey(token), id = mentionLogin(key, null);
+    const id = mentionLogin(nameKey(token), null);
     if (id) result.push({ login: id, from, to });
   }
   for (const m of masked.matchAll(BROADCAST_MENTION)) {
@@ -332,12 +314,12 @@ function ownPeopleOfSpans(spans) {
 const mentions = (text, members = []) => loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
 const ownPeople = (text, members = []) => ownPeopleOfSpans(mentionSpans(text, members));
 const assignmentLogin = token => { const id = token.normalize("NFKC").toLowerCase(); return LOGIN.test(id) ? id : null; };
+const entriesOf = v => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/,\s*/) : []);
 
 function resolveAssignments(value, members = []) {
   if (!members.length) return loginList(value);
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
   const roster = rosterIndex(members);
-  return [...new Set(entries.flatMap(item => {
+  return [...new Set(entriesOf(value).flatMap(item => {
     if (typeof item !== "string") return [];
     if (item.startsWith("@")) return mentions(item, members);
     if (isBroadcastToken(item)) return roster.everyone;
@@ -348,10 +330,9 @@ function resolveAssignments(value, members = []) {
 }
 
 function ownAssignments(value, members = []) {
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
   const roster = rosterIndex(members), logins = [];
   let all = false;
-  for (const item of entries) {
+  for (const item of entriesOf(value)) {
     if (typeof item !== "string") continue;
     if (item.startsWith("@")) { const own = ownPeople(item, members); all ||= own.all; logins.push(...own.logins); continue; }
     if (isBroadcastToken(item)) { all = true; continue; }
@@ -387,5 +368,5 @@ function replaceMentions(text, members, roster = []) {
 module.exports = {
   voteFenceLine, ownVoteLine, BROADCAST_TOKENS, isBroadcastToken, loginList, ownerLogin, maskLiterals, literalContextAtEnd,
   rosterIndex, spansOfMasked, loginsOfSpans, ownPeopleOfSpans, mentions, mentionSpans, mentionTokens,
-  mentionNameKey: nameKey, ownPeople, ownAssignments, resolveAssignments, replaceMentions,
+  mentionNameKey: nameKey, ownAssignments, resolveAssignments, replaceMentions,
 };

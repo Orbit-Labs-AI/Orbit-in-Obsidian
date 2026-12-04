@@ -1,7 +1,10 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS, UUID, iso, validId, isReviewDecision } = require("./core-constants");
+const {
+  validateFields, adminReceiptEnvelope, envelope, LEGACY_ROOT, RECHECK_FIELDS,
+  ADMIN_KINDS, MAX_BYTES, has, plain, stable, isReviewDecision,
+} = require("./core-constants");
 const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { voteFenceLine } = require("./mentions");
@@ -23,10 +26,15 @@ const eventPatterns = new Map();
 function eventPattern(prefix, monthly) {
   const key = `${monthly ? "m" : "f"}\0${prefix}`;
   let pat = eventPatterns.get(key);
-  if (!pat) eventPatterns.set(key, (pat = new RegExp(monthly ? `^${prefix}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$` : `^${prefix}/[0-9a-f-]{36}\\.json$`)));
+  if (!pat) {
+    const body = monthly ? `^${prefix}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$` : `^${prefix}/[0-9a-f-]{36}\\.json$`;
+    eventPatterns.set(key, (pat = new RegExp(body)));
+  }
   return pat;
 }
-const EVENT = { test: p => typeof p === "string" && (eventPattern(storePath(1, "events"), false).test(p) || eventPattern(LAYOUT2_EVENTS(), true).test(canonicalPath(p))) };
+const EVENT = {
+  test: p => typeof p === "string" && (eventPattern(storePath(1, "events"), false).test(p) || eventPattern(LAYOUT2_EVENTS(), true).test(canonicalPath(p))),
+};
 const layout2Event = p => canonicalPath(p).startsWith(`${LAYOUT2_EVENTS()}/`);
 const eventHome = (p, e) => (layout2Event(p) ? spelledLike(p, recordPath(2, "events", e.id, e.at)) : `${storePath(1, "events")}/${e.id}.json`);
 const filedAsEvent = (p, e) => (layout2Event(p) ? p.slice(p.lastIndexOf("/") + 1) === `${e.id}.json` : p === eventHome(p, e));
@@ -36,14 +44,11 @@ const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n(?:([\s\S]*?)\r?\n)?(?:---|\.\.\.)(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
-const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
+const CHUNK = 100, SIMILAR = 0.8;
 const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
 const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
 
-const has = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
-const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const byTime = (a, b) => compareIsoTime(a.at, b.at) || String(a.id).localeCompare(String(b.id));
-const stable = v => (Array.isArray(v) ? `[${v.map(stable).join(",")}]` : plain(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : JSON.stringify(v));
 const limit = (v, fb) => (Number.isSafeInteger(v) && v >= 0 ? v : fb);
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
 const fatal = err => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(err?.code);
@@ -52,20 +57,24 @@ const squash = keys => keys.join("").replace(/\s+/g, "");
 const linkless = key => key.replace(LINKS, (m, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
 const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
 const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
-const roundLine = prefix => { const i = String(prefix || "").split("\n").findIndex(t => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(t)); return i < 0 ? 0 : i + 1; };
+const roundLine = prefix => {
+  const i = String(prefix || "").split("\n").findIndex(t => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(t));
+  return i < 0 ? 0 : i + 1;
+};
+const pushMap = (map, k, v) => {
+  if (!map.has(k)) map.set(k, []);
+  map.get(k).push(v);
+};
 
 function parseEvent(path, blob) {
   try {
-    if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
+    if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_BYTES) return null;
     const e = JSON.parse(blob.text), marked = plain(e) && has(e, "admin");
-    if (!plain(e) || Object.keys(e).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
-      || (marked && (e.admin !== true || !["comment", "decision", "task"].includes(e.entity))) || e.schema !== 1 || !UUID.test(e.id)
-      || !filedAsEvent(path, e) || !validLogin(e.actor) || !iso(e.at) || !validId(e.entity, e.entityId) || !plain(e.patch)
-      || !Array.isArray(e.parents) || e.parents.length > 1000 || new Set(e.parents).size !== e.parents.length
-      || e.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === e.id)) return null;
+    envelope(e);
+    if ((marked && !ADMIN_KINDS.includes(e.entity)) || !filedAsEvent(path, e)) return null;
     const creation = !e.parents.length;
-    if (!Object.keys(e.patch).length || (creation ? marked || e.patch.owner !== e.actor : has(e.patch, "owner"))) return null;
-    validateFields(e.entity, e.patch, creation);
+    if (creation ? marked || e.patch.owner !== e.actor : has(e.patch, "owner")) return null;
+    if (creation) validateFields(e.entity, e.patch, true);
     return e;
   } catch { return null; }
 }
@@ -75,8 +84,17 @@ function dice(a, b) {
   if (a.length < 2 || b.length < 2) return 0;
   const grams = new Map();
   let hits = 0;
-  for (let i = 0; i < a.length - 1; i++) { const g = a.slice(i, i + 2); grams.set(g, (grams.get(g) || 0) + 1); }
-  for (let i = 0; i < b.length - 1; i++) { const g = b.slice(i, i + 2), left = grams.get(g); if (left) { hits++; grams.set(g, left - 1); } }
+  for (let i = 0; i < a.length - 1; i++) {
+    const g = a.slice(i, i + 2);
+    grams.set(g, (grams.get(g) || 0) + 1);
+  }
+  for (let i = 0; i < b.length - 1; i++) {
+    const g = b.slice(i, i + 2), left = grams.get(g);
+    if (left) {
+      hits++;
+      grams.set(g, left - 1);
+    }
+  }
   return (2 * hits) / (a.length + b.length - 2);
 }
 
@@ -91,43 +109,70 @@ async function planBatch({ git, cursor }) {
   return base ? { action: "analyze", base, head } : { action: "rewritten", head, cursor };
 }
 
-async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [] }) {
+async function analyzeBatch({
+  git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null,
+  limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [],
+}) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
-  const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
+  const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20);
+  const budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
-  const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
+  const only = scope && typeof scope.key === "string" && scope.key ? scope : null;
+  const wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
   const eventRoots = () => [...new Set([storePath(1, "events"), LAYOUT2_EVENTS(), spelledLike("Collaboration/x", LAYOUT2_EVENTS())])];
   const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true });
   const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
   const authorKey = a => (a?.login ? a.login : `email:${String(a?.email || "").toLowerCase()}`);
   const fromChange = a => !only || !only.sender || authorKey(a) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map();
-  for (const c of commits) for (const entry of c.paths || []) for (const p of new Set([entry.path, entry.oldPath].filter(Boolean))) {
-    if (!touched.has(p)) touched.set(p, []);
-    touched.get(p).push({ login: c.login || null, email: String(c.email || "").toLowerCase(), at: c.at || 0, deleted: entry.status === "D", assisted: ASSISTED.test(String(c.message || "")) });
+  for (const c of commits) {
+    for (const entry of c.paths || []) {
+      for (const p of new Set([entry.path, entry.oldPath].filter(Boolean))) {
+        pushMap(touched, p, {
+          login: c.login || null, email: String(c.email || "").toLowerCase(), at: c.at || 0,
+          deleted: entry.status === "D", assisted: ASSISTED.test(String(c.message || "")),
+        });
+      }
+    }
   }
-  const assistedBy = (who, a) => { const l = a?.login || null, e = String(a?.email || "").toLowerCase(); return (who || []).some(x => x.assisted && (l ? x.login === l : Boolean(e) && x.email === e)); };
+  const assistedBy = (who, a) => {
+    const l = a?.login || null, e = String(a?.email || "").toLowerCase();
+    return (who || []).some(x => x.assisted && (l ? x.login === l : Boolean(e) && x.email === e));
+  };
+  const soleAuthor = who => {
+    const set = new Set(who.map(e => e.login || `email:${e.email}`));
+    return set.size === 1 && !who.some(e => e.login === actor) ? { login: who[0].login, email: who[0].email } : null;
+  };
   const headAt = commits.reduce((m, c) => Math.max(m, c.at || 0), 0) || Date.now();
   const touchers = ch => [...new Set([ch.path, ch.oldPath].filter(Boolean))].flatMap(p => touched.get(p) || []).sort((a, b) => a.at - b.at);
   const latestAt = (who, a = null) => {
     const e = String(a?.email || "").toLowerCase(), own = a ? who.filter(x => (a.login ? x.login === a.login : x.email === e)) : who;
     return (own.length ? own : who).reduce((m, x) => Math.max(m, x.at), 0) || headAt;
   };
-  const notice = (reason, p, key) => { const id = rowId(actor, "notice", reason, p || "", key || ""); if (!notices.has(id)) notices.set(id, { id, kind: "notice", reason, ...(p ? { path: p } : {}), at: latestAt(touched.get(p) || []) }); };
-  const add = row => { if (row.sender !== actor && !rows.has(row.id)) rows.set(row.id, row); };
+  const notice = (reason, p, key) => {
+    const id = rowId(actor, "notice", reason, p || "", key || "");
+    if (!notices.has(id)) notices.set(id, { id, kind: "notice", reason, ...(p ? { path: p } : {}), at: latestAt(touched.get(p) || []) });
+  };
+  const add = fields => {
+    const sender = fields.sender ?? "";
+    if (sender === actor || rows.has(fields.id)) return;
+    rows.set(fields.id, {
+      path: "", line: 0, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
+      agent: false, request: false, count: 1, head, senders: sender ? [sender] : [], ...fields, sender,
+    });
+  };
   const permitted = p => { try { return allowed(p) === true; } catch { return false; } };
   const visible = p => typeof p === "string" && safePath(p) && !protectedPath(p) && !inStore(p) && permitted(p);
   const managed = p => isPersonalTaskPath(p) || BOARD.test(p);
 
   const leaf = p => p.split("/").at(-1), blobOf = ch => (ch.status === "D" ? ch.oldBlob : ch.newBlob) || "";
   const unseen = { A: { names: new Map(), blobs: new Set() }, D: { names: new Map(), blobs: new Set() } };
-  for (const ch of changes) if (unseen[ch.status] && !visible(ch.path)) {
+  for (const ch of changes) {
+    if (!unseen[ch.status] || visible(ch.path)) continue;
     const u = unseen[ch.status], b = blobOf(ch);
     if (b) u.blobs.add(b);
-    const n = leaf(ch.path);
-    if (!u.names.has(n)) u.names.set(n, []);
-    u.names.get(n).push({ path: ch.path, blob: b });
+    pushMap(u.names, leaf(ch.path), { path: ch.path, blob: b });
   }
   const movedUnseen = ch => {
     if (!(ch.status in unseen)) return false;
@@ -141,9 +186,15 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   for (const ch of changes) {
     const who = touchers(ch);
     if (who.every(e => e.login === actor)) continue;
-    if (ch.status === "A" && EVENT.test(ch.path) && REGULAR.test(ch.newMode || "100644")) { if (wantEvents) eventFiles.push({ change: ch, who }); continue; }
+    if (ch.status === "A" && EVENT.test(ch.path) && REGULAR.test(ch.newMode || "100644")) {
+      if (wantEvents) eventFiles.push({ change: ch, who });
+      continue;
+    }
     if (!wantPages) continue;
-    if ([ch.path, ch.oldPath].some(p => p && isPersonalTaskPath(p))) { if (visible(ch.path) && !movedUnseen(ch) && (ch.status !== "R" || visible(ch.oldPath))) taskFiles.push({ change: ch, who }); continue; }
+    if ([ch.path, ch.oldPath].some(p => p && isPersonalTaskPath(p))) {
+      if (visible(ch.path) && !movedUnseen(ch) && (ch.status !== "R" || visible(ch.oldPath))) taskFiles.push({ change: ch, who });
+      continue;
+    }
     if (!visible(ch.path) || managed(ch.path) || movedUnseen(ch)) continue;
     if (ch.status === "R" && (!visible(ch.oldPath) || managed(ch.oldPath))) continue;
     pages.push({ change: ch, who });
@@ -154,10 +205,21 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     return chain.length > 1 ? { rows: [], notices: [], tooLarge: { commits: [...chain] } } : null;
   };
   const overBudget = () => Date.now() - started > budget;
-  if (eventFiles.length + pages.length + taskFiles.length > maxPaths) { const parts = await split(); if (parts) return parts; }
+  if (eventFiles.length + pages.length + taskFiles.length > maxPaths) {
+    const parts = await split();
+    if (parts) return parts;
+  }
 
   const batch = new Map(), authors = new Map(), eventWho = new Map(), records = new Map(), histories = new Map();
-  const recordOf = (kind, id) => { const k = `${kind}/${id}`; if (!records.has(k)) { let f = null; try { f = journal?.get?.(kind, id) || null; } catch {} records.set(k, f); } return records.get(k); };
+  const recordOf = (kind, id) => {
+    const k = `${kind}/${id}`;
+    if (!records.has(k)) {
+      let f = null;
+      try { f = journal?.get?.(kind, id) || null; } catch {}
+      records.set(k, f);
+    }
+    return records.get(k);
+  };
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
   const historyOf = (kind, id) => {
     const k = `${kind}/${id}`;
@@ -175,12 +237,25 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const root = historyOf(kind, id).find(e => !e.parents?.length);
     return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
   };
-  const senderOf = ev => { const by = authors.get(ev.id); return by && valuesOf(ev.entity, ev.entityId)?.owner === ev.actor ? by : ev.actor; };
+  const senderOf = ev => {
+    const by = authors.get(ev.id);
+    return by && valuesOf(ev.entity, ev.entityId)?.owner === ev.actor ? by : ev.actor;
+  };
   const agentOf = ev => assistedBy(eventWho.get(ev.id), { login: senderOf(ev) });
-  const latest = (kind, id, field) => { let val; for (const ev of historyOf(kind, id)) if (has(ev.patch, field)) val = ev.patch[field]; return val; };
+  const latest = (kind, id, field) => {
+    let val;
+    for (const ev of historyOf(kind, id)) if (has(ev.patch, field)) val = ev.patch[field];
+    return val;
+  };
   const ancestors = (ev, kind, id) => {
     const known = new Map(historyOf(kind, id).map(i => [i.id, i])), seen = new Set(), stack = [...ev.parents], found = [];
-    while (stack.length) { const p = known.get(stack.pop()); if (!p || seen.has(p.id)) continue; seen.add(p.id); found.push(p); stack.push(...(p.parents || [])); }
+    while (stack.length) {
+      const p = known.get(stack.pop());
+      if (!p || seen.has(p.id)) continue;
+      seen.add(p.id);
+      found.push(p);
+      stack.push(...(p.parents || []));
+    }
     return found.sort(byTime);
   };
   const priorOf = (ev, kind, id) => {
@@ -188,21 +263,35 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     for (const item of found) {
       const ps = (item.parents || []).filter(p => inside.has(p));
       waiting.set(item.id, ps.length);
-      for (const p of ps) { if (!children.has(p)) children.set(p, []); children.get(p).push(item); }
+      for (const p of ps) pushMap(children, p, item);
     }
     const ready = found.filter(i => !waiting.get(i.id));
     while (ready.length) {
       ready.sort(byTime);
       const item = ready.shift();
       Object.assign(prior, item.patch);
-      for (const child of children.get(item.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+      for (const child of children.get(item.id) || []) {
+        waiting.set(child.id, waiting.get(child.id) - 1);
+        if (!waiting.get(child.id)) ready.push(child);
+      }
     }
     return prior;
   };
-  const hit = text => { let all = false; for (const s of mentionSpans(typeof text === "string" ? text : "", roster)) { if (s.login === actor) return "direct"; if (s.all === true) all = true; } return all ? "all" : null; };
+  const hit = text => {
+    let all = false;
+    for (const s of mentionSpans(typeof text === "string" ? text : "", roster)) {
+      if (s.login === actor) return "direct";
+      if (s.all === true) all = true;
+    }
+    return all ? "all" : null;
+  };
   const headTexts = new Map();
   const headText = async p => {
-    if (!headTexts.has(p)) { const blob = (await git.blobs([`${head}:${p}`])).get(`${head}:${p}`); if (blob?.tooLarge) notice("file-too-large", p, String(blob.size)); headTexts.set(p, typeof blob?.text === "string" ? blob.text : null); }
+    if (!headTexts.has(p)) {
+      const blob = (await git.blobs([`${head}:${p}`])).get(`${head}:${p}`);
+      if (blob?.tooLarge) notice("file-too-large", p, String(blob.size));
+      headTexts.set(p, typeof blob?.text === "string" ? blob.text : null);
+    }
     return headTexts.get(p);
   };
   const frontmatter = raw => { try { const v = splitFrontmatter(raw, parseYaml).properties; return plain(v) ? v : {}; } catch { return {}; } };
@@ -215,24 +304,32 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
     const fresh = eventFiles.filter(({ change }) => specs(change).every(s => { const f = mirrors.get(s); return !f || f.missing; }));
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
-    const token = {}, packedOf = async (ev, key) => { try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); } catch { return false; } };
+    const token = {};
+    const packedOf = async (ev, key) => { try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); } catch { return false; } };
     const paths = new Map();
     for (const { change } of fresh) {
       const ev = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
       if (!ev) { notice("event-unreadable", change.path); continue; }
       const key = `${ev.entity}/${ev.entityId}`;
-      if (!batch.has(key)) batch.set(key, []);
-      batch.get(key).push(ev);
-      if (!await packedOf(ev, key)) { loaded.push(ev); paths.set(ev.id, change.path); eventWho.set(ev.id, touched.get(change.path) || []); }
+      pushMap(batch, key, ev);
+      if (!await packedOf(ev, key)) {
+        loaded.push(ev);
+        paths.set(ev.id, change.path);
+        eventWho.set(ev.id, touched.get(change.path) || []);
+      }
     }
-    const candidates = loaded.filter(e => e.parents.length && e.admin !== true && ["comment", "decision", "task"].includes(e.entity));
+    const candidates = loaded.filter(e => e.parents.length && e.admin !== true && ADMIN_KINDS.includes(e.entity));
     if (candidates.length) {
       let receipts = new Map();
       try { receipts = await git.blobs(candidates.map(e => `${head}:${receiptHome(paths.get(e.id), e)}`)); } catch (err) { if (fatal(err)) throw err; }
       for (const e of candidates) {
         const blob = receipts.get(`${head}:${receiptHome(paths.get(e.id), e)}`);
         if (typeof blob?.text !== "string") continue;
-        try { const r = JSON.parse(blob.text); adminReceiptEnvelope(r); if (r.event === e.id && r.entity === e.entity && r.entityId === e.entityId && r.at === e.at && r.owner === e.actor) authors.set(e.id, r.admin); } catch {}
+        try {
+          const r = JSON.parse(blob.text);
+          adminReceiptEnvelope(r);
+          if (r.event === e.id && r.entity === e.entity && r.entityId === e.entityId && r.at === e.at && r.owner === e.actor) authors.set(e.id, r.admin);
+        } catch {}
       }
     }
     if (loaded.length && typeof journal?.thaw === "function") {
@@ -248,7 +345,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const list = [...keys];
       for (let at = 0; at < list.length; at += 1000) try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch {}
     }
-    records.clear(); histories.clear();
+    records.clear();
+    histories.clear();
   }
 
   const topicContext = async (topic, values, id) => {
@@ -267,24 +365,32 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const raw = await headText(ctx.path);
     if (raw === null) return 0;
     const text = normalized(raw), loc = ctx.location;
-    let found = loc?.status === "attached" && loc.path === ctx.path && Number.isInteger(loc.from) && Number.isInteger(loc.to) && text.slice(loc.from, loc.to) === anchor.quote ? { from: loc.from, to: loc.to } : null;
+    let found = loc?.status === "attached" && loc.path === ctx.path && Number.isInteger(loc.from) && Number.isInteger(loc.to) && text.slice(loc.from, loc.to) === anchor.quote
+      ? { from: loc.from, to: loc.to } : null;
     if (!found) try { const res = resolveAnchor(anchor, raw); if (res.status === "attached") found = res; } catch {}
     if (!found) return 0;
-    const lines = text.split("\n"), first = text.slice(0, found.from).split("\n").length, spanLen = text.slice(found.from, found.to).replace(/\n$/, "").split("\n").length;
+    const lines = text.split("\n"), first = text.slice(0, found.from).split("\n").length;
+    const spanLen = text.slice(found.from, found.to).replace(/\n$/, "").split("\n").length;
     const wanted = range(first, first + Math.min(spanLen, 500)).filter(l => lines[l - 1]?.trim());
     return [...(await git.blame(head, ctx.path, wanted)).values()].some(a => a.login === actor) ? first : 0;
   };
   const threadOwner = (topic, values, id) => {
     if (topic.kind === "document") return topic.id === id ? values.owner : valuesOf("comment", topic.id)?.owner;
     let owner = values.owner, parent = values.parentId || "", guard = 0;
-    while (parent && guard++ < 1000) { const next = valuesOf("comment", parent); if (!next) break; owner = next.owner; parent = next.parentId || ""; }
+    while (parent && guard++ < 1000) {
+      const next = valuesOf("comment", parent);
+      if (!next) break;
+      owner = next.owner;
+      parent = next.parentId || "";
+    }
     return owner;
   };
   let joinedAt = null;
   const joined = topic => {
     if (!joinedAt) {
       joinedAt = new Map();
-      let list = []; try { list = journal?.list?.("comment") || []; } catch {}
+      let list = [];
+      try { list = journal?.list?.("comment") || []; } catch {}
       for (const r of list) {
         if (r?.values?.owner !== actor || r.values.deleted) continue;
         const own = commentTopic(r.values), k = `${own.kind}:${own.id}`, at = r.history?.[0]?.at || "";
@@ -305,18 +411,45 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         const ctx = await topicContext(topic, values, id);
         if (!ctx) continue;
         const sender = senderOf(ev), group = topic.kind === "document" ? `thread:document:${ctx.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
-        const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender], path: ctx.path, line, eventId: ev.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "", agent: agentOf(ev), request: false, at: Date.parse(ev.at), count: 1, head });
+        const row = (key, reason, line = 0) => add({
+          id: key, group, kind: "comment", reason, sender, path: ctx.path, line, eventId: ev.id, commentId: id,
+          topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "", agent: agentOf(ev), at: Date.parse(ev.at),
+        });
         const mention = hit(ev.patch.text);
-        if (mention && (creation || !ancestors(ev, "comment", id).some(i => hit(i.patch.text)))) { row(rowId(actor, "comment-mention", id), mention === "all" ? "comment-mention-all" : "comment-mention"); continue; }
+        if (mention && (creation || !ancestors(ev, "comment", id).some(i => hit(i.patch.text)))) {
+          row(rowId(actor, "comment-mention", id), mention === "all" ? "comment-mention-all" : "comment-mention");
+          continue;
+        }
         if (!creation) continue;
         const parentId = values.parentId || "", key = rowId(actor, "comment", ev.id);
-        if (parentId && valuesOf("comment", parentId)?.owner === actor) { row(key, "replied-to-you"); continue; }
-        if (topic.kind === "document" && !parentId && topic.id === id && ctx.readable) {
-          if (values.anchor?.kind === "range") { const line = await anchoredLine(ctx, values.anchor); if (line) { row(key, "commented-your-text", line); continue; } }
-          if (["range", "document"].includes(values.anchor?.kind)) { const raw = await headText(ctx.path); if (raw !== null && ownsPage(frontmatter(raw))) { row(key, "commented-your-document"); continue; } }
+        if (parentId && valuesOf("comment", parentId)?.owner === actor) {
+          row(key, "replied-to-you");
+          continue;
         }
-        if (topic.kind === "task" && ctx.info && (ctx.info.owner === actor || [...(ctx.info.assignees || []), ctx.info.assignee].includes(actor))) { row(key, "commented-your-task"); continue; }
-        if (topic.kind === "decision" && ctx.info?.owner === actor) { row(key, "commented-your-decision"); continue; }
+        if (topic.kind === "document" && !parentId && topic.id === id && ctx.readable) {
+          if (values.anchor?.kind === "range") {
+            const line = await anchoredLine(ctx, values.anchor);
+            if (line) {
+              row(key, "commented-your-text", line);
+              continue;
+            }
+          }
+          if (["range", "document"].includes(values.anchor?.kind)) {
+            const raw = await headText(ctx.path);
+            if (raw !== null && ownsPage(frontmatter(raw))) {
+              row(key, "commented-your-document");
+              continue;
+            }
+          }
+        }
+        if (topic.kind === "task" && ctx.info && (ctx.info.owner === actor || [...(ctx.info.assignees || []), ctx.info.assignee].includes(actor))) {
+          row(key, "commented-your-task");
+          continue;
+        }
+        if (topic.kind === "decision" && ctx.info?.owner === actor) {
+          row(key, "commented-your-decision");
+          continue;
+        }
         const first = joined(topic);
         if (threadOwner(topic, values, id) === actor || (first !== undefined && compareIsoTime(first, ev.at) < 0)) row(key, "replied-in-thread");
       } else if (ev.entity === "decision") {
@@ -325,7 +458,10 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         const values = valuesOf("decision", id) || {};
         if (!values.owner || (ev.actor !== values.owner && ev.admin !== true)) continue;
         const sender = senderOf(ev), prior = priorOf(ev, "decision", id), after = f => (has(patch, f) ? patch[f] : prior[f]);
-        const row = (reason, key) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0, eventId: ev.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(ev), request: false, at: Date.parse(ev.at), count: 1, head });
+        const row = (reason, key) => add({
+          id: key, group: `decision:${id}`, kind: "decision", reason, sender, eventId: ev.id,
+          topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(ev), at: Date.parse(ev.at),
+        });
         if (has(patch, "status") || has(patch, "outcome")) {
           const status = after("status"), outcome = after("outcome");
           if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
@@ -343,20 +479,37 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         if (!has(patch, "status") || patch.status !== "done" || !ev.parents.length || hiddenOf("task", id)) continue;
         const values = valuesOf("task", id) || {};
         if (values.owner !== actor || values.archived === true || priorOf(ev, "task", id).status === "done") continue;
-        const sender = senderOf(ev);
-        add({ id: rowId(actor, "task-completed", id, ev.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender, senders: [sender], path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: ev.id, commentId: "", topicKind: "task", topicId: id, decisionId: "", agent: agentOf(ev), request: false, at: Date.parse(ev.at), count: 1, head });
+        add({
+          id: rowId(actor, "task-completed", id, ev.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task",
+          sender: senderOf(ev), path: typeof values.sourcePath === "string" ? values.sourcePath : "", eventId: ev.id,
+          topicKind: "task", topicId: id, agent: agentOf(ev), at: Date.parse(ev.at),
+        });
       }
     } catch (err) { if (fatal(err)) throw err; notice("git-failed", recordAt("events", ev.id, ev.at), head); }
   }
 
   const self = roster.find(m => String(m?.id || m?.login || "").toLowerCase() === actor) || {};
-  const names = [actor, self.label, self.alias, ...(Array.isArray(self.aliases) ? self.aliases : [])].filter(n => typeof n === "string" && n.trim()).map(n => n.trim().normalize("NFKC").toLowerCase());
+  const names = [actor, self.label, self.alias, ...(Array.isArray(self.aliases) ? self.aliases : [])]
+    .filter(n => typeof n === "string" && n.trim()).map(n => n.trim().normalize("NFKC").toLowerCase());
   const parsePage = raw => {
     let properties = {}, body = raw, offset = 0, prefix = "";
-    try { ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml)); }
-    catch { properties = {}; const m = FRONTMATTER.exec(raw); if (m) { prefix = m[0]; body = raw.slice(prefix.length); offset = prefix.split("\n").length - 1; } }
+    try {
+      ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml));
+    } catch {
+      properties = {};
+      const m = FRONTMATTER.exec(raw);
+      if (m) {
+        prefix = m[0];
+        body = raw.slice(prefix.length);
+        offset = prefix.split("\n").length - 1;
+      }
+    }
     const lines = body.split("\n");
-    return { properties: plain(properties) ? properties : {}, body, offset, prefix, lines, keys: lines.map(mentionText), size: lines.length - (!body || body.endsWith("\n") ? 1 : 0) };
+    return {
+      properties: plain(properties) ? properties : {},
+      body, offset, prefix, lines, keys: lines.map(mentionText),
+      size: lines.length - (!body || body.endsWith("\n") ? 1 : 0),
+    };
   };
   const mentionLines = body => {
     const result = new Map(), starts = lineStarts(body);
@@ -364,13 +517,17 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const direct = s.login === actor;
       if (!direct && s.all !== true) continue;
       const l = lineAt(starts, s.from), e = result.get(l) || { direct: 0, all: 0 };
-      e[direct ? "direct" : "all"]++; result.set(l, e);
+      e[direct ? "direct" : "all"]++;
+      result.set(l, e);
     }
     for (const e of result.values()) e.count = e.direct + e.all;
     return result;
   };
   const total = lines => [...lines.values()].reduce((s, e) => s + e.count, 0);
-  const specsOf = ch => ({ old: ch.status !== "A" && REGULAR.test(ch.oldMode || "100644") ? `${base}:${ch.oldPath || ch.path}` : null, next: ch.status !== "D" && REGULAR.test(ch.newMode || "100644") ? `${head}:${ch.path}` : null });
+  const specsOf = ch => ({
+    old: ch.status !== "A" && REGULAR.test(ch.oldMode || "100644") ? `${base}:${ch.oldPath || ch.path}` : null,
+    next: ch.status !== "D" && REGULAR.test(ch.newMode || "100644") ? `${head}:${ch.path}` : null,
+  });
   const versions = (ch, blobs) => {
     const spec = specsOf(ch), o = spec.old ? blobs.get(spec.old) : null, n = spec.next ? blobs.get(spec.next) : null;
     if (o?.tooLarge || n?.tooLarge) { notice("file-too-large", ch.path, ch.newBlob || ch.oldBlob || head); return null; }
@@ -384,9 +541,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (!texts) return;
     const before = texts.old !== null ? parsePage(texts.old) : null, after = texts.next !== null ? parsePage(texts.next) : null;
     const board = [before, after].map(i => i && boardKindOf(p, i.properties));
-    if ((!before && !after) || board.some(Boolean)) { if (board.includes("personal-tasks")) taskTexts.push({ change, who, ...texts }); return; }
-    const readerTouched = who.some(e => e.login === actor), whoAuthors = new Set(who.map(e => e.login || `email:${e.email}`));
-    const sole = whoAuthors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
+    if ((!before && !after) || board.some(Boolean)) {
+      if (board.includes("personal-tasks")) taskTexts.push({ change, who, ...texts });
+      return;
+    }
+    const readerTouched = who.some(e => e.login === actor), sole = soleAuthor(who);
     const agent = agentAuthored((after || before).properties), fileLine = (i, idx) => i.offset + idx + 1;
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
     const oldPlain = (before?.keys || []).map(linkless), newPlain = (after?.keys || []).map(linkless);
@@ -397,8 +556,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       if (!fromChange(author)) return;
       const sender = author?.login || "", at = only?.at || latestAt(who, author);
       const chInfo = kind === "edit" && sender && since ? { change: { path: p, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
-      add({ id, group: `doc:${p}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path: p, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent: agent || assistedBy(who, author), request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}), ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...chInfo });
+      add({
+        id, group: `doc:${p}:${sender}`, kind, reason, sender, path: p, line, agent: agent || assistedBy(who, author),
+        request, at, ...(added ? { added } : {}), ...(removed ? { removed } : {}), ...(endLine > line ? { endLine } : {}),
+        ...keys, ...(since ? { base: since } : {}), ...chInfo,
+      });
     };
 
     let wanted = 0, candidates = [], counted = new Map(), resend = null;
@@ -412,10 +574,19 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
       if (newLines.size) {
         const addedSet = new Set(all.flatMap(h => range(h.b0, h.b1))), removedSet = new Set(all.flatMap(h => range(h.a0, h.a1))), moved = new Map();
-        for (const i of removedSet) { const k = before.keys[i]; if (k) moved.set(k, (moved.get(k) || 0) + 1); }
+        for (const i of removedSet) {
+          const k = before.keys[i];
+          if (k) moved.set(k, (moved.get(k) || 0) + 1);
+        }
         for (const [j, entry] of [...newLines].sort((a, b) => a[0] - b[0])) {
           const k = after.keys[j], isNew = addedSet.has(j) && !(moved.get(k) > 0);
-          if (!isNew) { if (addedSet.has(j)) moved.set(k, moved.get(k) - 1); if (!resend) { counted.set(k, (counted.get(k) || 0) + entry.count); continue; } }
+          if (!isNew) {
+            if (addedSet.has(j)) moved.set(k, moved.get(k) - 1);
+            if (!resend) {
+              counted.set(k, (counted.get(k) || 0) + entry.count);
+              continue;
+            }
+          }
           candidates.push({ j, key: k, entry, similar: false, isNew });
         }
         if (resend) wanted = total(newLines);
@@ -431,15 +602,26 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
     const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
     const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
-    const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor) && !(before && resolveAssignments(before.properties.orbit_assignees, roster).includes(actor));
+    const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
+      && !(before && resolveAssignments(before.properties.orbit_assignees, roster).includes(actor));
     let assignment = [];
     if (gained) {
       const old = new Map(), lines = after.prefix.split("\n");
       for (const t of (before?.prefix || "").split("\n")) old.set(t.trim(), (old.get(t.trim()) || 0) + 1);
-      const changed = lines.map((text, idx) => ({ text, line: idx + 1 })).filter(({ text }) => { const k = text.trim(); if (!k || k === "---" || k === "...") return false; if (old.get(k) > 0) { old.set(k, old.get(k) - 1); return false; } return true; });
+      const changed = lines.map((text, idx) => ({ text, line: idx + 1 })).filter(({ text }) => {
+        const k = text.trim();
+        if (!k || k === "---" || k === "...") return false;
+        if (old.get(k) > 0) { old.set(k, old.get(k) - 1); return false; }
+        return true;
+      });
       const start = lines.findIndex(t => /^orbit_assignees\s*:/.test(t));
-      let end = start; while (start >= 0 && end + 1 < lines.length && /^(?:\s|-)/.test(lines[end + 1])) end++;
-      assignment = [...changed.filter(({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end), ...changed.filter(({ text }) => names.some(n => text.toLowerCase().includes(n))), ...changed];
+      let end = start;
+      while (start >= 0 && end + 1 < lines.length && /^(?:\s|-)/.test(lines[end + 1])) end++;
+      assignment = [
+        ...changed.filter(({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end),
+        ...changed.filter(({ text }) => names.some(n => text.toLowerCase().includes(n))),
+        ...changed,
+      ];
     }
     const headLines = [...new Set([...candidates.filter(i => !resend || i.isNew).map(i => fileLine(after, i.j)), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(i => i.line)])];
     const headAuthors = sole || !headLines.length ? new Map() : await git.blame(head, p, headLines);
@@ -454,20 +636,41 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       if (voteFenceLine(after.lines[item.j + 1])) continue;
       const req = DECISION_TAG.test(stripCode(after.lines[item.j]));
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
-        const occ = counted.get(item.key) || 0; counted.set(item.key, occ + 1);
+        const occ = counted.get(item.key) || 0;
+        counted.set(item.key, occ + 1);
         if (item.author.login === actor) continue;
         const sender = item.author.login || "", found = mentioned.get(sender);
-        if (!found || item.j < found.item.j) mentioned.set(sender, { item, occurrence: occ, request: req || Boolean(found?.request), direct: item.entry.direct > 0 || Boolean(found?.direct) });
-        else { found.request ||= req; found.direct ||= item.entry.direct > 0; }
+        if (!found || item.j < found.item.j) {
+          mentioned.set(sender, {
+            item, occurrence: occ,
+            request: req || Boolean(found?.request),
+            direct: item.entry.direct > 0 || Boolean(found?.direct),
+          });
+        } else {
+          found.request ||= req;
+          found.direct ||= item.entry.direct > 0;
+        }
       }
     }
     for (const { item, occurrence, request, direct } of mentioned.values()) {
-      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", p, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
+      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, {
+        id: rowId(actor, "mention", p, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])),
+        line: item.line, request, keys: keysAt(item.line),
+      });
     }
     if (edits.length) {
       const marks = new Map(), sizes = new Map();
-      const mark = (author, field, line) => { const s = author?.login || "", e = marks.get(s) || { author, text: null, page: null }; if (e[field] === null || line < e[field]) e[field] = line; marks.set(s, e); };
-      const grow = (s, ls, rem) => { const e = sizes.get(s) || { lines: new Set(), removed: 0 }; for (const l of ls) e.lines.add(l); e.removed += rem; sizes.set(s, e); };
+      const mark = (author, field, line) => {
+        const s = author?.login || "", e = marks.get(s) || { author, text: null, page: null };
+        if (e[field] === null || line < e[field]) e[field] = line;
+        marks.set(s, e);
+      };
+      const grow = (s, ls, rem) => {
+        const e = sizes.get(s) || { lines: new Set(), removed: 0 };
+        for (const l of ls) e.lines.add(l);
+        e.removed += rem;
+        sizes.set(s, e);
+      };
       const replaced = [], deletions = [];
       for (const h of edits) {
         const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
@@ -485,12 +688,19 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const removal = deletions.find(({ gone }) => readerWrote(gone));
       if (removal) {
         const others = who.filter(e => e.login !== actor), remover = [...others].reverse().find(e => e.deleted) || others.at(-1);
-        if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
+        if (remover) {
+          mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0);
+          grow(remover.login || "", [], removal.gone.length);
+        }
       }
       for (const [sender, entry] of marks) {
         const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
-        let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", p, sender, only ? only.key : head), line, endLine, added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
+        let endLine = line;
+        while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, {
+          id: rowId(actor, "edit", p, sender, only ? only.key : head), line, endLine,
+          added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base,
+        });
       }
     }
     if (gained) {
@@ -499,20 +709,37 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     }
   };
 
-  for (let i = 0; i < pages.length; i += CHUNK) {
-    if (overBudget()) { const parts = await split(); if (parts) return parts; }
-    const chunk = pages.slice(i, i + CHUNK), blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
-    for (const item of chunk) try { await page(item, blobs); } catch (err) { if (fatal(err)) throw err; notice("git-failed", item.change.path, head); }
-  }
-  for (let i = 0; i < taskFiles.length; i += CHUNK) {
-    if (overBudget()) { const parts = await split(); if (parts) return parts; }
-    const chunk = taskFiles.slice(i, i + CHUNK), blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
-    for (const item of chunk) { const texts = versions(item.change, blobs); if (texts) taskTexts.push({ ...item, ...texts }); }
-  }
+  const runChunks = async (list, fn) => {
+    for (let i = 0; i < list.length; i += CHUNK) {
+      if (overBudget()) { const parts = await split(); if (parts) return parts; }
+      const chunk = list.slice(i, i + CHUNK), blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
+      for (const item of chunk) await fn(item, blobs);
+    }
+    return null;
+  };
+  const cutPages = await runChunks(pages, async (item, blobs) => {
+    try { await page(item, blobs); } catch (err) { if (fatal(err)) throw err; notice("git-failed", item.change.path, head); }
+  });
+  if (cutPages) return cutPages;
+  const cutTasks = await runChunks(taskFiles, (item, blobs) => {
+    const texts = versions(item.change, blobs);
+    if (texts) taskTexts.push({ ...item, ...texts });
+  });
+  if (cutTasks) return cutTasks;
 
-  const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
-  const tasked = taskTexts.map(i => ({ ...i, before: blocks(i.old), after: blocks(i.next) })), earlier = new Map(), earlierStatus = new Map();
-  for (const { before } of tasked) for (const t of before || []) { earlier.set(t.data.id, t.data.assignees); earlierStatus.set(t.data.id, t.data.status); }
+  const blocks = text => {
+    if (text === null) return [];
+    try { return parsePersonalTasks(text)?.tasks || []; }
+    catch { return null; }
+  };
+  const tasked = taskTexts.map(i => ({ ...i, before: blocks(i.old), after: blocks(i.next) }));
+  const earlier = new Map(), earlierStatus = new Map();
+  for (const { before } of tasked) {
+    for (const t of before || []) {
+      earlier.set(t.data.id, t.data.assignees);
+      earlierStatus.set(t.data.id, t.data.status);
+    }
+  }
   for (const { change, who, next, before, after } of tasked) {
     if (!before || !after) continue;
     const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
@@ -520,37 +747,45 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
     if (!fresh.length) continue;
     try {
-      const starts = lineStarts(next), lineOf = off => lineAt(starts, off) + 1;
-      const whoAuthors = new Set(who.map(e => e.login || `email:${e.email}`));
-      const sole = whoAuthors.size === 1 && !who.some(e => e.login === actor) ? { login: who[0].login, email: who[0].email } : null;
-      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const starts = lineStarts(next), lineOf = off => lineAt(starts, off) + 1, sole = soleAuthor(who);
+      const picks = fresh.map(({ task, done }) => {
+        const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text);
+        return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] };
+      });
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(p => p.lines));
       for (const { task, done, lines } of picks) {
         const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
         const author = sole || order.map(l => blamed.get(l) || { login: null, email: "" }).find(i => i.login !== actor);
         if (!author || !fromChange(author)) continue;
-        const sender = author.login || "";
         add({
           id: rowId(actor, done ? "task-completed" : "assigned-task", task.data.id, ...(done ? [only ? only.key : head] : [])),
-          group: `${done ? "task-done" : "task"}:${task.data.id}`, kind: done ? "task" : "assignment", reason: done ? "completed-your-task" : "assigned-task",
-          sender, senders: sender ? [sender] : [], path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "",
-          agent: assistedBy(who, author), request: false, at: only?.at || latestAt(who, author), count: 1, head,
+          group: `${done ? "task-done" : "task"}:${task.data.id}`, kind: done ? "task" : "assignment",
+          reason: done ? "completed-your-task" : "assigned-task", sender: author.login || "", path: change.path,
+          line: lines[0], topicKind: "task", topicId: task.data.id, agent: assistedBy(who, author), at: only?.at || latestAt(who, author),
         });
       }
     } catch (err) { if (fatal(err)) throw err; notice("git-failed", change.path, head); }
   }
 
   const changedBy = new Map();
-  for (const { change, who } of pages) for (const e of who) {
-    if (e.login === actor || !changedPages.has(change.path)) continue;
-    const k = e.login || ""; if (!changedBy.has(k)) changedBy.set(k, new Set()); changedBy.get(k).add(change.path);
+  for (const { change, who } of pages) {
+    for (const e of who) {
+      if (e.login === actor || !changedPages.has(change.path)) continue;
+      const k = e.login || "";
+      if (!changedBy.has(k)) changedBy.set(k, new Set());
+      changedBy.get(k).add(change.path);
+    }
   }
   for (const [sender, files] of changedBy) {
     if (only || files.size <= bulkFiles) continue;
     const own = [...rows.values()].filter(r => r.kind === "edit" && r.sender === sender);
     if (!own.length) continue;
     for (const r of own) rows.delete(r.id);
-    add({ id: rowId(actor, "summary", sender, head), group: `doc:*:${sender}`, kind: "summary", reason: "bulk-change", sender, senders: sender ? [sender] : [], path: own.map(r => r.path).sort()[0], line: 0, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "", agent: own.some(r => r.agent), request: own.some(r => r.request), at: Math.max(...own.map(r => r.at)), count: files.size, head });
+    add({
+      id: rowId(actor, "summary", sender, head), group: `doc:*:${sender}`, kind: "summary", reason: "bulk-change",
+      sender, path: own.map(r => r.path).sort()[0], agent: own.some(r => r.agent), request: own.some(r => r.request),
+      at: Math.max(...own.map(r => r.at)), count: files.size,
+    });
   }
   return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
 }
@@ -559,18 +794,34 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
   const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
   for (const s of Array.isArray(seeds) ? seeds : []) {
     if (!s || typeof s.key !== "string" || !Array.isArray(s.paths) || !s.paths.length) continue;
-    const unit = { type: "change", key: s.key, session: s.session || "", sender: s.sender, path: s.paths[0], paths: [...s.paths], first: "", last: "", base: s.base, at: s.at || 0, firstAt: s.firstAt || s.at || 0, index: -1, shas: [], seeded: true, pushed: false };
-    for (const p of unit.paths) { const k = `${unit.sender}\0${p}`; if (!seeded.has(k)) seeded.set(k, []); seeded.get(k).push(unit); }
+    const unit = {
+      type: "change", key: s.key, session: s.session || "", sender: s.sender, path: s.paths[0], paths: [...s.paths],
+      first: "", last: "", base: s.base, at: s.at || 0, firstAt: s.firstAt || s.at || 0, index: -1, shas: [], seeded: true, pushed: false,
+    };
+    for (const p of unit.paths) pushMap(seeded, `${unit.sender}\0${p}`, unit);
   }
   const seedFor = (sender, p, session, at) => (seeded.get(`${sender}\0${p}`) || []).find(u => (session ? u.session === session : !u.session && at >= u.firstAt && at - u.at < GROUP_GAP_MS));
   const senderOf = c => (c.login ? c.login : `email:${String(c.email || "").toLowerCase()}`);
-  const join = (sha, u) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(u); };
-  const close = (sender, p) => { const u = open.get(`${sender}\0${p}`); if (u) { u.closed = true; open.delete(`${sender}\0${p}`); } };
+  const appendTo = (u, c, p) => {
+    if (!u.paths.includes(p)) u.paths.push(p);
+    u.path = p;
+    u.last = c.sha;
+    u.at = Math.max(u.at, c.at || 0);
+    u.shas.push(c.sha);
+    pushMap(byCommit, c.sha, u);
+  };
+  const close = (sender, p) => {
+    const u = open.get(`${sender}\0${p}`);
+    if (!u) return;
+    u.closed = true;
+    open.delete(`${sender}\0${p}`);
+  };
   commits.forEach((c, index) => {
     const parent = (c.parents || [])[0] || "", sender = senderOf(c);
     if (bulk(c)) {
       const unit = { type: "bulk", key: `b:${c.sha}`, sender, commit: c, base: parent, at: c.at || 0, index, finished: true, shas: [c.sha] };
-      units.push(unit); join(c.sha, unit);
+      units.push(unit);
+      pushMap(byCommit, c.sha, unit);
       for (const e of c.paths || []) for (const p of [e.path, e.oldPath]) if (p) close(sender, p);
       return;
     }
@@ -582,23 +833,33 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
       const session = sessions.get(p) || (prev ? sessions.get(prev) : "") || "", key = `${sender}\0${prev || p}`;
       const seed = seedFor(sender, prev || p, session, c.at || 0);
       if (seed) {
-        if (!seed.pushed) { seed.pushed = true; seed.first = c.sha; seed.index = index; units.push(seed); }
-        if (!seed.paths.includes(p)) seed.paths.push(p);
-        seed.path = p; seed.last = c.sha; seed.at = Math.max(seed.at, c.at || 0); seed.shas.push(c.sha);
-        if (prev) seeded.set(`${sender}\0${p}`, [...(seeded.get(`${sender}\0${p}`) || []), seed]);
-        join(c.sha, seed); continue;
+        if (!seed.pushed) {
+          seed.pushed = true;
+          seed.first = c.sha;
+          seed.index = index;
+          units.push(seed);
+        }
+        appendTo(seed, c, p);
+        if (prev) pushMap(seeded, `${sender}\0${p}`, seed);
+        continue;
       }
       let unit = open.get(key);
-      const at = c.at || 0, continues = unit && (session ? unit.session === session : !unit.session && at - unit.at < GROUP_GAP_MS && unit.firstAt - at < GROUP_GAP_MS);
+      const at = c.at || 0;
+      const continues = unit && (session ? unit.session === session : !unit.session && at - unit.at < GROUP_GAP_MS && unit.firstAt - at < GROUP_GAP_MS);
       if (!continues) {
         if (unit) close(sender, prev || p);
-        unit = { type: "change", key: session ? `s:${session}` : `c:${c.sha}`, session, sender, path: p, paths: [p], first: c.sha, last: c.sha, base: parent, at, firstAt: at, index, shas: [] };
+        unit = {
+          type: "change", key: session ? `s:${session}` : `c:${c.sha}`, session, sender, path: p, paths: [p],
+          first: c.sha, last: c.sha, base: parent, at, firstAt: at, index, shas: [],
+        };
         units.push(unit);
       }
-      if (prev) { open.delete(key); if (!unit.paths.includes(prev)) unit.paths.push(prev); }
-      if (!unit.paths.includes(p)) unit.paths.push(p);
-      unit.path = p; unit.last = c.sha; unit.at = Math.max(unit.at, c.at || 0); unit.shas.push(c.sha);
-      open.set(`${sender}\0${p}`, unit); join(c.sha, unit);
+      if (prev) {
+        open.delete(key);
+        if (!unit.paths.includes(prev)) unit.paths.push(prev);
+      }
+      appendTo(unit, c, p);
+      open.set(`${sender}\0${p}`, unit);
     }
   });
   for (const u of units) {
@@ -606,7 +867,8 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
     const age = now - (Number(arrived(u.last)) || now), hold = u.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
     u.finished = Boolean(u.closed) || now - u.at >= STALE_MS || age >= hold;
     if (!u.firstAt) u.firstAt = commits[u.index]?.at || u.at;
-    delete u.closed; delete u.pushed;
+    delete u.closed;
+    delete u.pushed;
   }
   return { units, commits: byCommit };
 }

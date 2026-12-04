@@ -15,10 +15,16 @@ const FLASH_CLEAR_PROPERTY = Symbol.for("orbit.revealFlashClear.v1");
 
 const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
 const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
-const lineKey = line => { const s = keyText(line); return s ? hash(s) : ""; };
-const blockKey = lines => { const s = (Array.isArray(lines) ? lines : String(lines ?? "").split("\n")).map(keyText).filter(Boolean).join("\n"); return s ? hash(s) : ""; };
+const lineKey = line => {
+  const s = keyText(line);
+  return s ? hash(s) : "";
+};
+const blockKey = lines => {
+  const s = (Array.isArray(lines) ? lines : String(lines ?? "").split("\n")).map(keyText).filter(Boolean).join("\n");
+  return s ? hash(s) : "";
+};
 const integer = v => Number.isSafeInteger(v) && v >= 0;
-const nearest = (hits, line) => (hits.length ? hits.reduce((best, h) => (Math.abs(h - line) < Math.abs(best - line) ? h : best)) : null);
+const nearest = (hits, line, key = h => h) => (hits.length ? hits.reduce((best, h) => (Math.abs(key(h) - line) < Math.abs(key(best) - line) ? h : best)) : null);
 const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
 
 function contentKeys(text, start, end = start) {
@@ -35,15 +41,31 @@ function contentKeys(text, start, end = start) {
 
 function topLine(lines) {
   let start = 0;
-  if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
+  if (lines[0] === "---") {
+    let end = 1;
+    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
+    if (end < lines.length) start = end + 1;
+  }
   while (start < lines.length - 1 && !lines[start].trim()) start++;
   return start;
 }
 
 const modelKeys = new WeakMap();
-const keysOf = m => { let k = modelKeys.get(m); if (!k) modelKeys.set(m, (k = { lines: new Map(), spans: new Map() })); return k; };
-const lineKeyAt = (m, i) => { const { lines } = keysOf(m); if (!lines.has(i)) lines.set(i, lineKey(m.lines[i])); return lines.get(i); };
-const spanKeyOf = (m, s, e) => { const { spans } = keysOf(m), id = `${s}:${e}`; if (!spans.has(id)) spans.set(id, blockKey(m.lines.slice(s, e + 1))); return spans.get(id); };
+const keysOf = m => {
+  let k = modelKeys.get(m);
+  if (!k) modelKeys.set(m, (k = { lines: new Map(), spans: new Map() }));
+  return k;
+};
+const lineKeyAt = (m, i) => {
+  const { lines } = keysOf(m);
+  if (!lines.has(i)) lines.set(i, lineKey(m.lines[i]));
+  return lines.get(i);
+};
+const spanKeyOf = (m, s, e) => {
+  const { spans } = keysOf(m), id = `${s}:${e}`;
+  if (!spans.has(id)) spans.set(id, blockKey(m.lines.slice(s, e + 1)));
+  return spans.get(id);
+};
 
 function resolveTarget(text, target = {}) {
   const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model), last = lines.length - 1;
@@ -63,7 +85,10 @@ function resolveTarget(text, target = {}) {
   const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
   if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
     const anchor = `^${blockId}`;
-    const hits = lines.map((l, i) => { const s = l.trimEnd(); return s.endsWith(anchor) && (s.length === anchor.length || /\s/u.test(s[s.length - anchor.length - 1])) ? i : -1; }).filter(i => i >= 0);
+    const hits = lines.map((l, i) => {
+      const s = l.trimEnd();
+      return s.endsWith(anchor) && (s.length === anchor.length || /\s/u.test(s[s.length - anchor.length - 1])) ? i : -1;
+    }).filter(i => i >= 0);
     const hit = nearest(hits, hint);
     if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
   }
@@ -89,7 +114,7 @@ function resolveTarget(text, target = {}) {
       }
     }
     if (blockHits.length) {
-      const hit = blockHits.reduce((best, b) => (Math.abs(b.start - hint) < Math.abs(best.start - hint) ? b : best));
+      const hit = nearest(blockHits, hint, b => b.start);
       return span(hit.start, hit.end, "key", hit.start === target.line);
     }
   }
@@ -97,7 +122,7 @@ function resolveTarget(text, target = {}) {
     const hits = [];
     for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
     if (hits.length) {
-      const at = hits.reduce((best, h) => (Math.abs(lineAt(starts, h) - hint) < Math.abs(lineAt(starts, best) - hint) ? h : best));
+      const at = nearest(hits, hint, h => lineAt(starts, h));
       return ranged(at, at + quote.length, "quote", false);
     }
   }
@@ -125,72 +150,76 @@ function flashKit() {
   const set = StateEffect.define();
   const field = StateField.define({
     create: () => Decoration.none,
-    update(value, tr) { value = value.map(tr.changes); for (const e of tr.effects) if (e.is(set)) value = e.value; return value; },
+    update(value, tr) {
+      value = value.map(tr.changes);
+      for (const e of tr.effects) if (e.is(set)) value = e.value;
+      return value;
+    },
     provide: src => EditorView.decorations.from(src),
   });
-  const kit = { set, field, EditorView, Decoration, StateEffect, StateField, installed: new WeakSet() };
-  globalThis[SHARED_FLASH_KEY] = kit;
-  return kit;
+  return (globalThis[SHARED_FLASH_KEY] = { set, field, EditorView, Decoration, StateEffect, StateField, installed: new WeakSet() });
 }
 
-function ensureFlashInstalled(cm, kit) {
+function prepareFlash(cm, flashMs) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
   ensureFlashStyle(cm.dom?.ownerDocument);
   if (!kit.installed.has(cm)) {
     if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
     kit.installed.add(cm);
   }
+  return { kit, doc, shift, style: { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } } };
 }
 
-function clearFlashLater(cm, kit, flashMs) {
+function commitFlash(cm, kit, decorations, scrollPos, center, flashMs) {
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(scrollPos, { y: "center" }));
+  cm.dispatch({ effects });
   clearTimeout(cm[FLASH_TIMER_PROPERTY]);
-  if (cm[FLASH_CLEAR_PROPERTY] && cm[FLASH_CLEAR_PROPERTY].kit !== kit) {
-    try { cm[FLASH_CLEAR_PROPERTY].clear(); } catch {}
-  }
+  if (cm[FLASH_CLEAR_PROPERTY] && cm[FLASH_CLEAR_PROPERTY].kit !== kit) try { cm[FLASH_CLEAR_PROPERTY].clear(); } catch {}
   const clear = () => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} };
   cm[FLASH_CLEAR_PROPERTY] = { kit, clear };
-  cm[FLASH_TIMER_PROPERTY] = setTimeout(() => { clear(); if (cm[FLASH_CLEAR_PROPERTY]?.clear === clear) cm[FLASH_CLEAR_PROPERTY] = null; }, flashMs);
+  cm[FLASH_TIMER_PROPERTY] = setTimeout(() => {
+    clear();
+    if (cm[FLASH_CLEAR_PROPERTY]?.clear === clear) cm[FLASH_CLEAR_PROPERTY] = null;
+  }, flashMs);
 }
 
 function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
-  ensureFlashInstalled(cm, kit);
+  const { kit, doc, shift, style } = prepareFlash(cm, flashMs);
   const clamp = v => Math.max(0, Math.min(doc.length, v + shift));
   const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
-  const style = { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } };
   if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
   else for (let n = first; n <= lastLine; n++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(n).from));
-  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
-  if (center) effects.push(kit.EditorView.scrollIntoView(clamp(range ? from : doc.line(first).from), { y: "center" }));
-  cm.dispatch({ effects });
+  const startPos = clamp(range ? from : doc.line(first).from), endPos = clamp(range ? to : doc.line(lastLine).to);
+  commitFlash(cm, kit, decorations, startPos, center, flashMs);
   require("../runtime/frame").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, () => {
     for (const w of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
-      let pos = -1; try { pos = cm.posAtDOM(w); } catch { continue; }
-      if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(w, { flashMs, scroll: false });
+      let pos = -1;
+      try { pos = cm.posAtDOM(w); } catch { continue; }
+      if (pos >= startPos && pos <= endPos) flashElement(w, { flashMs, scroll: false });
     }
   });
-  clearFlashLater(cm, kit, flashMs);
 }
 
 function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
-  ensureFlashInstalled(cm, kit);
-  const style = { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } }, decorations = [], starts = [];
+  const { kit, doc, shift, style } = prepareFlash(cm, flashMs), decorations = [], starts = [];
   for (const line of new Set(lines)) {
     if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
     const from = doc.line(line + 1).from;
-    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from));
+    starts.push(from);
   }
   for (const mark of marks) {
     if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
     const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
     const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
-    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+    if (to > from) {
+      decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to));
+      starts.push(from);
+    }
   }
   if (!decorations.length) return 0;
-  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
-  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
-  cm.dispatch({ effects });
-  clearFlashLater(cm, kit, flashMs);
+  commitFlash(cm, kit, decorations, Math.min(...starts), center, flashMs);
   return decorations.length;
 }
 
@@ -199,7 +228,11 @@ function sectionTiming(view) {
   const win = view.containerEl?.ownerDocument?.defaultView || globalThis, timing = windowTiming(win);
   return { hidden: hiddenWindow(win), now: timing.monotonicNow, frame: () => new Promise(r => timing.nextFrame(r)) };
 }
-const sectionLines = s => { const a = Number.isInteger(s?.lineStart) ? s.lineStart : s?.start?.line, b = Number.isInteger(s?.lineEnd) ? s.lineEnd : s?.end?.line; return Number.isInteger(a) ? { start: a, end: Number.isInteger(b) ? b : a } : null; };
+const sectionLines = s => {
+  const a = Number.isInteger(s?.lineStart) ? s.lineStart : s?.start?.line, b = Number.isInteger(s?.lineEnd) ? s.lineEnd : s?.end?.line;
+  return Number.isInteger(a) ? { start: a, end: Number.isInteger(b) ? b : a } : null;
+};
+const previewSections = view => (view.previewMode?.renderer?.sections || []).map(s => ({ el: s?.el, span: sectionLines(s) })).filter(i => i.el && i.span);
 
 async function flashSections(view, lines, flashMs = CHANGE_MS) {
   const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
@@ -212,10 +245,11 @@ async function flashSections(view, lines, flashMs = CHANGE_MS) {
   let first = true;
   while (timing.now() - started < SECTION_WAIT_MS) {
     await timing.frame();
-    for (const s of view.previewMode?.renderer?.sections || []) {
-      const span = sectionLines(s), el = s?.el;
-      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(l => l >= span.start && l <= span.end)) continue;
-      done.add(el); flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    for (const { el, span } of previewSections(view)) {
+      if (done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(l => l >= span.start && l <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE });
+      first = false;
     }
     if (done.size && timing.now() - started > SECTION_SETTLE_MS) break;
   }
@@ -230,12 +264,15 @@ async function flashPreview(view, { line, endLine }, flashMs) {
   let sections = [];
   while (timing.now() - started < SECTION_WAIT_MS) {
     await timing.frame();
-    const all = (view.previewMode?.renderer?.sections || []).map(s => ({ el: s?.el, lines: sectionLines(s) })).filter(s => s.el && s.lines);
-    sections = all.filter(s => s.lines.end >= line && s.lines.start <= endLine && s.el.isConnected && s.el.offsetHeight > 0);
+    const visible = previewSections(view).filter(s => s.el.isConnected && s.el.offsetHeight > 0);
+    sections = visible.filter(s => s.span.end >= line && s.span.start <= endLine);
     if (sections.length) break;
-    if (timing.now() - started > SECTION_FALLBACK_MS && all.length) {
-      const best = all.filter(s => s.el.isConnected && s.el.offsetHeight > 0).reduce((p, s) => (!p || Math.abs(s.lines.start - line) < Math.abs(p.lines.start - line) ? s : p), null);
-      if (best) { sections = [best]; break; }
+    if (timing.now() - started > SECTION_FALLBACK_MS && visible.length) {
+      const best = nearest(visible, line, s => s.span.start);
+      if (best) {
+        sections = [best];
+        break;
+      }
     }
   }
   sections.forEach((s, i) => flashElement(s.el, { flashMs, scroll: i === 0, block: "center" }));
@@ -267,7 +304,7 @@ function clickMode(event, setting = "reuse") {
 const openPlace = (app, target, { mode = "reuse", event = null, ...opts } = {}) => revealInNote(app, target, { ...opts, newLeaf: clickMode(event, mode) });
 
 function expandCallouts(root, match) {
-  for (const c of root?.querySelectorAll?.(".callout.is-collapsed") || []) { if (match(c)) try { c.querySelector(".callout-title")?.click(); } catch {} }
+  for (const c of root?.querySelectorAll?.(".callout.is-collapsed") || []) if (match(c)) try { c.querySelector(".callout-title")?.click(); } catch {}
 }
 function unfoldEditor(cm, from, to) {
   try {
@@ -278,10 +315,10 @@ function unfoldEditor(cm, from, to) {
   expandCallouts(cm.contentDOM, el => { try { const pos = cm.posAtDOM(el); return pos >= from - 1 && pos <= to; } catch { return false; } });
 }
 function unfoldPreview(view, line) {
-  const sections = (view.previewMode?.renderer?.sections || []).map(s => ({ el: s?.el, span: sectionLines(s) })).filter(i => i.el && i.span);
-  const own = sections.find(i => i.span.start <= line && i.span.end >= line);
+  const sections = previewSections(view), own = sections.find(i => i.span.start <= line && i.span.end >= line);
   if (own && !own.el.offsetHeight) {
-    const folded = sections.filter(i => i.span.start < line && i.el.offsetHeight > 0 && i.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
+    const folded = sections.filter(i => i.span.start < line && i.el.offsetHeight > 0
+      && i.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
     try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch {}
   }
   if (own) expandCallouts(own.el, () => true);
@@ -289,12 +326,15 @@ function unfoldPreview(view, line) {
 
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
-  if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  if (!file || file.children !== undefined || typeof file.extension !== "string") {
+    throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  }
   const leaf = leafFor(app, file, newLeaf);
   try { await leaf.loadIfDeferred?.(); } catch {}
   const already = leaf.view?.file?.path === file.path;
   let text;
-  try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  try { text = await app.vault.cachedRead(file); }
+  catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
   const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
   let found = resolveTarget(text, target);
   if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
@@ -308,17 +348,22 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
     try { unfoldEditor(cm, ...span()); } catch {}
     const pos = () => Math.min(cm.state.doc.length, found.range ? found.from : span()[0]);
     const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(pos(), { y: "center" }) });
-    if (flash) flashEditor(cm, found, flashMs); else scroll();
+    if (flash) flashEditor(cm, found, flashMs);
+    else scroll();
     await new Promise(r => require("../runtime/frame").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, r));
     try { const at = cm.coordsAtPos(pos()), box = cm.scrollDOM.getBoundingClientRect(); if (at && (at.top < box.top || at.bottom > box.bottom)) scroll(); } catch {}
   } else if (mode === "preview") {
     if (already) try { view.setEphemeralState?.({ line: found.line }); } catch {}
     try { unfoldPreview(view, found.line); } catch {}
-    if (flash) await flashPreview(view, found, flashMs); else try { view.previewMode?.applyScroll?.(found.line); } catch {}
+    if (flash) await flashPreview(view, found, flashMs);
+    else try { view.previewMode?.applyScroll?.(found.line); } catch {}
   } else if (already) try { view?.setEphemeralState?.({ line: found.line }); } catch {}
   const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
   Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
   return result;
 }
 
-module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, CHANGE_MS, SECTION_WAIT_MS };
+module.exports = {
+  revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections,
+  resolveTarget, lineKey, blockKey, contentKeys, keyText, CHANGE_MS, SECTION_WAIT_MS,
+};

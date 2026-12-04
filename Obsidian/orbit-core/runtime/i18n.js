@@ -93,4 +93,4 @@ function languageResolver(app, { preferredBy = "" } = {}) {
   };
 }
 
-module.exports = { TEMPLATE_CACHE_LIMIT, t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
+module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
