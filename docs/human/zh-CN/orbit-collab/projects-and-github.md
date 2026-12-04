@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,9 +10,9 @@ status: review
 [English](../../en-US/orbit-collab/projects-and-github.md) | 简体中文 · [智能体桥接参考（英文）](../../../agent/orbit-collab/agent-bridge-reference.md) · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
-团队通常在 Obsidian 知识库内起草产品方案、架构提案与版本计划，而在 GitHub 议题（Issues）和拉取请求（Pull Requests）中推进研发落地。**Orbit Projects**（`0.1.0-dev.12`）在 Obsidian 内直接打通这两端——既不会把精简的知识库变成嘈杂的代码托管镜像，也不会在对外发布文档时泄露知识库内部属性。
+团队通常在 Obsidian 知识库内起草产品方案、架构提案与版本计划，而在 GitHub 议题（Issues）和拉取请求（Pull Requests）中推进研发落地。**Orbit Projects**（`0.1.0-dev.20`）在 Obsidian 内直接打通这两端——既不会把精简的知识库变成嘈杂的代码托管镜像，也不会在对外发布文档时泄露知识库内部属性。
 
 ## Orbit Projects 在团队协作中的定位
 

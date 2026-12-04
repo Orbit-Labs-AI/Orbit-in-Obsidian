@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/navigation-and-content.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
 
 A shared workspace where humans write strategy notes and AI agents maintain technical specifications quickly becomes noisy inside a flat file tree. **Orbit Split View**, **Diagrams**, and **Orbit Cards** keep day-to-day reading and navigation effortless—separating human and agent spaces in the sidebar while turning diagrams and external links into crisp visual blocks.
 

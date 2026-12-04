@@ -8,7 +8,7 @@ Domain: Orbit in Obsidian Team. Type: Reference.
 
 ## 1. Purpose
 
-This page records facts about Obsidian, Electron, Chromium, Git and GitHub that the suite's code depends on and that no offline test can hold, because the tests run on stub hosts. Each fact names where the code relies on it and how it was established. Agents MUST check the affected fact again when the named host changes (a new Obsidian, Electron or Git release, another GitHub host) and MUST update this page in the same round as the code. Rationale of the suite's own design is in [architecture-and-contracts.md](architecture-and-contracts.md#8-design-rationale-010-dev12); the field-level contract is [CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md).
+This page records facts about Obsidian, Electron, Chromium, Git and GitHub that the suite's code depends on and that no offline test can hold, because the tests run on stub hosts. Each fact names where the code relies on it and how it was established. Agents MUST check the affected fact again when the named host changes (a new Obsidian, Electron or Git release, another GitHub host) and MUST update this page in the same round as the code. Rationale of the suite's own design is in [architecture-and-contracts.md](architecture-and-contracts.md#8-design-rationale-010-dev20); the field-level contract is [CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md).
 
 ## 2. Obsidian
 

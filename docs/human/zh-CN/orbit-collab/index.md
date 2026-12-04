@@ -10,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/index.md) | 简体中文 · [智能体规范（英文）](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 Orbit in Obsidian 团队协作版 0.1.0-dev.18 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit in Obsidian 团队协作版 0.1.0-dev.20 源码整理更新，待人工审阅确认。
 
 **Orbit in Obsidian 团队协作版**（0.1.0 开发构建）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。它的源码、发布版和安装程序位于 `Orbit-Labs-AI/Orbit-in-Obsidian` 仓库；2026-12-04 之前它们属于 `Orbit-Labs-AI/Orbit-Tools`，那之前发布的版本仍保留在那里。
 
@@ -73,6 +73,7 @@ Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Ob
 
 你可以根据手头任务直接进入对应的专题指南：
 
+- **一站式查阅双版本全部功能、入口与设置**：阅读 [功能全景手册（团队协作版与个人版）](features.md)。
 - **了解套件分层结构、离线收敛机制与安全边界**：阅读 [分层架构与安全信任模型](architecture.md)。
 - **配置目录负责人、处理同步拦截或恢复历史快照**：阅读 [身份归属与自动同步指南](identity-and-sync.md)。
 - **高效使用三栏目录、绘制跨平台图表或插入链接卡片**：阅读 [三栏导航、图表与智能卡片](navigation-and-content.md)。

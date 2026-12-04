@@ -13,7 +13,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 | 版本 | 适用于 | 内容 |
 | --- | --- | --- |
 | **团队协作版**（Team） | 通过 Git 共享一个笔记库的团队 | 两个共享核心和十个插件：身份与权限、任务与看板、评论、决策、通知与团队动态、Git 同步、分栏文件浏览、图表、链接卡片和 GitHub 项目。内部名称和分支：`orbit-collab`。 |
-| **个人效率版**（Personal） | 一个人的笔记库 | 五个插件：任务与审阅、待办与动态、评论和每篇笔记的历史、分栏文件浏览、导出 PDF，以及支撑它们的记录服务。不涉及任何成员，也不需要 Git。内部名称和分支：`orbit-personal`。 |
+| **个人效率版**（Personal） | 一个人的笔记库 | 六个离线核心插件（个人记录与任务/审阅/批注/三源历史/选择记录/文档生命周期、看板、通知与统计、三栏文件浏览、图表、独立 Orbit PDF）外加两个可选联网插件（Orbit Projects、Orbit Cards），全部收口在单一 `Orbit/` 目录。不涉及成员与协作，不需要 Git。内部名称和分支：`orbit-personal`。 |
 
 一个笔记库只运行其中一个版本，不能同时使用两个。更新时每个插件都保留插件 ID、设置和记录。团队的各台设备通常可以先后更新；某个版本需要所有设备都先更新才能使用时，它的更新日志会首先说明，0.1.0-dev.18 就是如此。
 
@@ -30,7 +30,7 @@ Orbit in Obsidian 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 的产品�
 | Orbit Split View | 分为三栏的文件浏览器，日志和 Agent 文档有各自的视图 | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | Diagrams | 采用主题配色的 Mermaid 图表、热力图和文件夹图 | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
 | Orbit Cards | 把 X 帖子、GitHub 条目和网页显示为卡片 | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
-| Orbit Projects | 把项目文件夹绑定到 GitHub 仓库，处理议题、拉取请求和发布 | [English](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-projects/README.md) · [简体中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/Obsidian/orbit-projects/README.zh-CN.md) |
+| Orbit Projects | 把项目文件夹智能绑定到 GitHub 仓库，提供升级版议题与拉取请求详情审阅和定稿发布 | [English](Obsidian/orbit-projects/README.md) · [简体中文](Obsidian/orbit-projects/README.zh-CN.md) |
 
 它们共同建立在两个版本共享的基础层 [`Obsidian/orbit-core`](Obsidian/orbit-core/README.zh-CN.md)，以及协作协议、构建工具和 Agent 桥接所在的 [`Obsidian/orbit-collab-core`](Obsidian/orbit-collab-core/README.zh-CN.md) 之上。界面默认中文，可切换为英文。
 
@@ -62,21 +62,21 @@ Orbit in Obsidian 运行在 macOS、Windows 和 Linux 上的 Obsidian 桌面版�
 
 ## 文档
 
-- [文档库](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md)：面向人的中英文产品指南，以及面向 Agent 和开发者的规范。
+- [功能全景手册](docs/human/zh-CN/orbit-collab/features.md)（[English](docs/human/en-US/orbit-collab/features.md)）：面向日常用户的中英文完整功能说明，覆盖团队协作版与个人效率版全部能力。
+- [文档库](docs/README.md)：面向人的中英文产品指南，以及面向 Agent 和开发者的规范。
 - 团队协作版的[更新日志](Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md)（[English](Obsidian/orbit-collab-core/CHANGELOG.md)），个人效率版的更新日志在 `orbit-personal` 分支上。
 - [协议](Obsidian/orbit-collab-core/CONTRACT.md)（英文）：团队协作版的记录、格式和 Agent 操作。
 
 ## 开发
 
-```text
-Obsidian/
-├── orbit-core/          # 两个版本共享：运行时、UI 组件、样式、存储、统计、打包工具
-├── orbit-collab-core/   # 团队协作版：套件清单、协议、构建、安装、Agent 桥接和测试
-├── orbit-identity/ … orbit-projects/, split-explorer/, diagrams/, tweet-card/   # 团队协作版的十个插件
-└── orbit-personal/      # 个人效率版：自己的核心和五个插件
-scripts/                 # 发布规则，以及两条开发线之间共享核心的同步
-docs/                    # 文档库和发布流程
-```
+| 路径 | 职责 |
+| --- | --- |
+| `Obsidian/orbit-core/` | 两个版本共享：运行时、UI 组件、样式、存储、Markdown AST、统计、打包工具 |
+| `Obsidian/orbit-collab-core/` | 团队协作版：套件清单、协议、构建、安装、Agent 桥接和测试 |
+| `Obsidian/orbit-identity/` … `orbit-projects/`、`split-explorer/`、`diagrams/`、`tweet-card/` | 团队协作版的十个插件 |
+| `Obsidian/orbit-personal/` | 个人效率版（在 `orbit-personal` 分支开发）：个人核心与模块化插件 |
+| `scripts/` | 发布规则，以及两条开发线之间共享核心的同步 |
+| `docs/` | 文档库和发布流程 |
 
 需要 Node.js 22.19 或更高版本，无需安装 npm 依赖。检查团队协作版：
 

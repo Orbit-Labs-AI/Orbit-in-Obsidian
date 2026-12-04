@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,13 +10,13 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/architecture.md) · [Architecture & contracts reference](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
 
 **Orbit in Obsidian Team** is engineered around two principles that rarely coexist in collaboration software: **instant local plain-text ownership** and **structured, tamper-evident team coordination**. This guide explains how the three-layer architecture keeps ten plugins cohesive without brittle coupling, how Git merges concurrent activity cleanly, and how security boundaries protect shared vaults and external repositories.
 
 ## Three-Layer Architecture
 
-How does Orbit Tools share UI components, parsers, and build tooling across ten team plugins—and a separate personal edition—without turning into a monolith? The codebase separates responsibilities into three strict layers.
+How does Orbit in Obsidian share UI components, parsers, and build tooling across ten team plugins—and a separate personal edition—without turning into a monolith? The codebase separates responsibilities into three strict layers.
 
 ```mermaid
 flowchart TB

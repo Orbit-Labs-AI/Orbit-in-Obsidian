@@ -11,6 +11,7 @@ Product guides explain concepts, workflows, interface controls and everyday coll
 | Topic / 主题 | English (`en-US`) | 简体中文 (`zh-CN`) |
 | --- | --- | --- |
 | **Library Index / 文档总目录** | [English Product Docs](human/en-US/README.md) | [中文产品文档](human/zh-CN/README.md) |
+| **Complete Feature Catalog (Team & Personal) / 功能全景手册（双版本）** | [Complete Feature Catalog](human/en-US/orbit-collab/features.md) | [功能全景手册](human/zh-CN/orbit-collab/features.md) |
 | **Team Edition Overview & Quickstart / 团队协作版总览与快速上手** | [Overview](human/en-US/orbit-collab/index.md) | [总览](human/zh-CN/orbit-collab/index.md) |
 | **Architecture & Security / 架构设计与安全模型** | [Architecture & Trust Model](human/en-US/orbit-collab/architecture.md) | [分层架构与安全信任模型](human/zh-CN/orbit-collab/architecture.md) |
 | **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与自动同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
@@ -36,9 +37,6 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 - [Release Policy and Workflow](releases.md): branches, versions, the structure of the changelogs, release notes and the local release checks (GitHub Actions is disabled).
 - [Repository History](repository-history.md): where the history comes from and why its hashes and tags are unchanged.
-- [Orbit Notifications Design](orbit-notifications-design.md): notification deduplication, Git activity classification and system banners.
-- [Orbit Suite Roadmap](orbit-suite-roadmap.md): milestones and historical evolution notes.
-- [Orbit Upgrade Verification](orbit-upgrade-verification.md): host verification records across Obsidian desktop builds.
 
 ## Package Entry Points / 组件目录入口
 

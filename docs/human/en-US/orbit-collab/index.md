@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/index.md) · [Agent specifications](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for Orbit in Obsidian Team 0.1.0-dev.18, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
 
 **Orbit in Obsidian Team** (the 0.1.0 development builds) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in. Its source, releases and installers live in the `Orbit-Labs-AI/Orbit-in-Obsidian` repository; until 2026-12-04 they were part of `Orbit-Labs-AI/Orbit-Tools`, where the releases published before then stay.
 
@@ -73,6 +73,7 @@ All ten plugins share a unified design system and capability bus while remaining
 
 Depending on what you want to accomplish today, jump straight to the matching deep dive:
 
+- **Browse every capability across Team and Personal editions in plain language**: Read [Complete Feature Catalog](features.md).
 - **Understand how the pieces fit together and how your data stays safe**: Read [Architecture & Trust Model](architecture.md).
 - **Set up member permissions, troubleshoot sync holds, or recover a previous version**: Read [Identity & Sync Guide](identity-and-sync.md).
 - **Navigate Human vs. Agent folders, write portable diagrams, or embed rich link cards**: Read [Navigation & Rich Content](navigation-and-content.md).

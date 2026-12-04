@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for Orbit in Obsidian Team 0.1.0-dev.18, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
 
 **Orbit Identity** and **Orbit Sync** form the foundation of an Orbit in Obsidian Team vault. Together they answer two questions every team faces on day one: *who is making this change, and how do everyone's edits converge safely in Git without interrupting active writing?*
 

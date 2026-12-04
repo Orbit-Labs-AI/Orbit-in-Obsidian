@@ -4,7 +4,7 @@
 
 为 Orbit 旗下的桌面端 Obsidian 插件套件（**[Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)** 与 **Orbit in Obsidian 个人效率版**）提供零第三方依赖的共享运行时、UI 组件库、存储原语、Markdown 解析工具、统计计算引擎、模块化 CSS 样式层、CommonJS 单文件打包器以及命令行桥接传输层。
 
-`Obsidian/orbit-core` 是内部共享基础设施库，**不是**可直接安装的 Obsidian 插件。完整的产品说明与工程契约请参阅 **[Orbit Tools 文档库](../../docs/README.md)**、[分层架构与安全信任模型](../../docs/human/zh-CN/orbit-collab/architecture.md) 以及英文版 [架构与运行时契约](../../docs/agent/orbit-collab/architecture-and-contracts.md)。
+`Obsidian/orbit-core` 是内部共享基础设施库，**不是**可直接安装的 Obsidian 插件。完整的产品说明与工程契约请参阅 **[Orbit in Obsidian 文档库](../../docs/README.md)**、[功能全景手册](../../docs/human/zh-CN/orbit-collab/features.md)、[分层架构与安全信任模型](../../docs/human/zh-CN/orbit-collab/architecture.md) 以及英文版 [架构与运行时契约](../../docs/agent/orbit-collab/architecture-and-contracts.md)。
 
 ## 定位与依赖边界
 
@@ -18,8 +18,10 @@
 | --- | --- |
 | `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）：去掉所打包每个模块的注释，在证明语法树除原始文本外不变后把文本转义为 ASCII，并把被 require 的 `.css` 文件变成包内的字符串模块，因此每款插件的 `styles.css` 只含自己的规则；`outputs.mjs` 列出构建生成的文件，`comments.mjs` 是注释规则工具（`--check`、`--fix`），`ascii.mjs` 负责转义与证明，`install-lib.mjs` 负责安装。`readBuildLabel` 读取 Identity 的 `BUILD`，因此每个包以及组件库样式表的构建标记为 `<套件版本>+<BUILD>`；每次安装新构建都要提升 `BUILD`。 |
 | `runtime/` | 只读冻结的 `app.orbit` 能力注册总线（`capabilities.js`：支持 `collab`、`standalone`、`personal` 三种模式；注册是原子的，提供者会替换自己过期的注册，类实例以其自身注册）、每个应用一个休眠检测器的双层结构化诊断日志（`diagnostics.js`，`SINK_VERSION = 2`）、GitHub 登录名校验（`login.js`：`LOGIN_RE`、`validLogin`）、多语言国际化（`i18n.js`：词典可以是对象，也可以是在第一次查中文时才执行的函数；`languageResolver`、`normalizeLanguage`），以及调度运行时：`frame.js`（每个窗口一个帧、空闲和轮次调度器，`sliceWork`）、`schedule.js`（`frameBatched`：取最新参数，使用给定或当前活动窗口，100 毫秒兜底，隐藏窗口重新显示时立即执行）、`startup.js`（启动调度器及其里程碑）、`change-bus.js`（每个应用一个变更总线）、`visibility.js`（窗口或视图隐藏时等待的工作）和 `error-fields.js`。 |
-| `storage/` | 账户状态（`account-state.js`）、存储区位置（`store-layout.js`）、库路径检查（`vault-paths.js`，每次应用会话一份、所有插件共用的物理路径缓存）以及设备本地快照（`view-snapshot.js`：`viewSnapshot` 存于 Obsidian 本地存储，`fileSnapshot` 存于插件的 `snapshots/` 文件夹；从不进入 Git 或 `data.json`）。 |
-| `markdown/` | YAML 属性区解析（`splitFrontmatter`）、代码、公式和 `%%` 注释的受保护文本规则（`fences.js`），以及安全脱敏的 DOM/Markdown 辅助函数（`safe-markdown.js`）。 |
+| `storage/` | 统一中央存储引擎（`unified-store.js`）、跨设备账户状态（`account-state.js`）、存储区位置（`store-layout.js`）、库路径校验（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
+| `markdown/` | 单遍 OID 缓存文档 AST（`doc-ast.js`）、防原型污染 YAML 属性解析（`frontmatter.js`）、代码块/公式/`%%` 保护规则（`fences.js`）、任务扫描（`markdown.js`）以及加固的安全 DOM/Markdown 渲染器（`safe-markdown.js`）。 |
+| `projects/` | 双端通用的 GitHub 项目工作区引擎（`entities`、`store`、`engine`、`safe-gfm`、`smart-bind`、`widgets`、`projects.css`），供团队版与个人版复用。 |
+| `comments/` | 版本无关的页边评论轨道、多块结构选择、讨论串、草稿箱与评论侧栏核心。 |
 | `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：卡片、对话框、属性、分区面板、分栏视图）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和虚拟滚动的列表（`keyed-list.js`、`row-nav.js`、`virtual-rows.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
 | `stats/` | 纯函数活跃度评分曲线（`sqrt` 边际递减）、每日上限计算、热力分级、高频词排序，以及跨模式复用的统计仪表盘视图与磁贴（`stats-view.js`、`stats-widgets.js`）。 |
 | `tasks/` | 参数化有向无环任务依赖图引擎（`task-graph.js`），带精确签名缓存和 `prepare()`。 |
