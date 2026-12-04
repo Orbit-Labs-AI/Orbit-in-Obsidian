@@ -1,545 +1,437 @@
 "use strict";
-const fs = require("node:fs");
+
+const fsp = require("node:fs/promises");
 const paths = require("node:path");
-const { createHash } = require("node:crypto");
-const { inStore, within, storeRoot } = require("../../../core/store-layout");
+const { digest, safePath } = require("../../../../orbit-core/markdown/markdown");
+const { countWords, visibleText, termCounts, dayTerms, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
+const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
+const { inStore, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { reviewState } = require("../../../core/review-state");
-const { t } = require("../../../../orbit-core/runtime/i18n");
-const { localDevice, pluginFolder } = require("./common");
+const { t } = require("./todos");
 
 const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTSIDE]);
-const START = createHash("sha1").update("orbit-personal change log").digest("hex");
-const DAY = 86400000, KEEP_DAYS = 120;
-const QUIET_MS = 60000, MAX_WAIT_MS = 10 * 60000;
-const TYPED_MS = 30000, INPUT_MS = 3000, OPENED_MS = 5000, CLICK_MS = 1500, FOLLOW_MS = 2000;
-const TASK_MS = 60000, STEP_MS = 2000;
-const RESOLVE_WAIT_MS = 15000;
-const REWATCH_MS = 2000;
-const LEGACY_STORE = "collaboration", LEGACY_MARKER = "store.json", LEGACY_BY = "me", MARKER_BYTES = 262144;
-const LEGACY_OWN = Object.freeze([
-  /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:任务与待办|已完成任务 \d{4} Q[1-4])\.md$/i,
-  /(?:^|\/)[^/]+ \(@[a-z0-9-]+\)\/(?:(?:[^/]+\/)?orbit-member-folder\.json|个人看板\.md)$/i,
-]);
-const legacyOwn = path => LEGACY_OWN.some(pattern => pattern.test(path));
-const LEGACY_BINDING = "orbit-member-folder.json", LEGACY_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
-const excludedIn001 = path => path.split("/")[0].toLowerCase() === LEGACY_STORE || within(path, "Agent/collaboration") || legacyOwn(path);
-const legacyPlace = path => {
-  if (typeof path !== "string") return false;
-  const parts = path.split("/");
-  return parts[0].toLowerCase() === LEGACY_STORE && (parts.length === 1 || (parts.length === 2 && parts[1] === LEGACY_MARKER));
-};
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
-const STEP = Object.freeze({ pending: "requested", revised: "requested", approved: "approved", "changes-requested": "changes" });
-const TASK_STEPS = Object.freeze(["created", "completed"]), REVIEW_STEPS = Object.freeze(["requested", "approved", "changes"]);
-const isMarkdown = path => /\.md$/i.test(path);
-const path$ = value => typeof value === "string" && value.length > 0;
-
-function validChange(change) {
-  if (!Array.isArray(change) || !path$(change[1])) return false;
-  switch (change[0]) {
-    case "A": case "M": case "D": return change.length === 2;
-    case "R": return change.length === 3 && path$(change[2]);
-    case "T": return change.length === 3 && TASK_STEPS.includes(change[2]);
-    case "V": return change.length === 3 && REVIEW_STEPS.includes(change[2]);
-    default: return false;
-  }
-}
-function entryOf(value) {
-  if (!value || typeof value !== "object" || !/^[0-9a-f]{40}$/.test(value.id) || !Number.isSafeInteger(value.at) || value.at <= 0) return null;
-  const source = SOURCES.includes(value.source) ? value.source : value.by === "me" ? LOCAL : value.by === OUTSIDE ? OUTSIDE : "";
-  if (!source || !Array.isArray(value.changes) || !value.changes.length || !value.changes.every(validChange)) return null;
-  return { id: value.id, at: value.at, source, changes: value.changes };
-}
-const stampKey = stamp => `${stamp[0]}:${stamp[1]}`;
-function paired(changes) {
-  const stamped = change => Array.isArray(change.stamp) && change.stamp[1] > 0;
-  const goneByStamp = new Map(), used = new Set(), out = [];
-  for (const change of changes) {
-    if (change.status !== "D" || !stamped(change)) continue;
-    const key = stampKey(change.stamp), bucket = goneByStamp.get(key);
-    if (bucket) bucket.items.push(change); else goneByStamp.set(key, { items: [change], first: 0 });
-  }
-  const takeGone = change => {
-    const bucket = goneByStamp.get(stampKey(change.stamp));
-    if (!bucket) return null;
-    while (bucket.first < bucket.items.length && used.has(bucket.items[bucket.first])) bucket.first++;
-    for (let index = bucket.first; index < bucket.items.length; index++) {
-      const item = bucket.items[index];
-      if (!used.has(item) && item.path !== change.path) return item;
+const STEP = { pending: "requested", revised: "requested", approved: "approved", "changes-requested": "changes" };
+const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const isMd = p => /\.md$/i.test(String(p || "")), skey = s => `${s[0]}:${s[1]}`;
+const clk = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+const inc = (o, k) => { o[k] = (o[k] || 0) + 1; };
+const isPlain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const emptyDay = day => ({ day, local: {}, outside: {}, pages: {}, terms: [], hours: new Array(24).fill(0), files: 0, tasks: {}, reviews: {} });
+function normalizeDay(day, raw) {
+  const base = emptyDay(day);
+  if (!isPlain(raw)) return base;
+  const pages = {};
+  if (isPlain(raw.pages)) {
+    for (const [p, a] of Object.entries(raw.pages)) {
+      if (Array.isArray(a) && a.length === 5) {
+        pages[p] = a.map(n => (Number.isFinite(n) ? n : 0));
+      }
     }
-    return null;
-  };
-  for (const change of changes) {
-    const from = change.status === "A" && stamped(change) ? takeGone(change) : null;
-    if (from) { used.add(from); out.push({ status: "R", path: change.path, oldPath: from.path, at: Math.max(change.at, from.at) }); }
-    else out.push(change);
   }
-  return out.filter(change => !used.has(change));
+  const hours = Array.isArray(raw.hours) && raw.hours.length === 24
+    ? raw.hours.map(n => (Number.isFinite(n) ? n : 0))
+    : base.hours;
+  return {
+    ...base,
+    ...(raw.estimated === true ? { estimated: true } : {}),
+    local: isPlain(raw.local) ? { ...raw.local } : {},
+    outside: isPlain(raw.outside) ? { ...raw.outside } : {},
+    pages,
+    terms: Array.isArray(raw.terms) ? raw.terms : [],
+    hours,
+    files: Number.isFinite(raw.files) && raw.files >= 0 ? raw.files : 0,
+    tasks: isPlain(raw.tasks) ? { ...raw.tasks } : {},
+    reviews: isPlain(raw.reviews) ? { ...raw.reviews } : {},
+  };
 }
-const sameMap = (a, b) => a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
+const touch = (d, p, fl) => { const r = (d.pages[p] ||= [0, 0, 0, 0, 0]); r[4] |= fl; return r; };
+const noteWords = s => countWords(visibleText(String(s).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")));
+const readJson = f => fsp.readFile(f, "utf8").then(JSON.parse).catch(() => null);
+
+async function atomicWrite(file, text) {
+  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+  await fsp.mkdir(paths.dirname(file), { recursive: true });
+  await fsp.writeFile(tmp, text, "utf8");
+  try { await fsp.rename(tmp, file); } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
+}
 
 class ChangeLog {
-  constructor({ app, folder, root = "", records = () => null, clock = Date.now, logger = null }) {
-    Object.assign(this, { app, folder, root, records, clock, logger });
-    this.entries = [];
-    this.files = new Map(); this.tasks = null; this.reviews = null; this.snapshotAt = 0; this.hadSnapshot = false; this.dirty = false;
-    this.before = null; this.legacy = []; this.tasksAt = 0; this.rewatchTimer = null;
-    this.words = new Map(); this.wordsChanged = false; this.filesVersion = 0; this.listeners = new Set(); this.loaded = 0;
-    this.pending = { [LOCAL]: new Map(), [OUTSIDE]: new Map() }; this.events = { [LOCAL]: [], [OUTSIDE]: [] };
-    this.typed = new Map(); this.fresh = new Map(); this.lastInput = 0; this.lastPointer = 0; this.lastOwn = 0; this.taskWrite = null;
-    this.tasksSeen = false; this.reviewsSeen = false;
-    this.quiet = null; this.deadline = null; this.started = false; this.disposed = false; this.ready = null; this.failure = null;
-    this.closing = false;
+  constructor({ app, folder, records = () => null, clock = Date.now }) {
+    Object.assign(this, {
+      app, folder, records, clock, entries: [], files: new Map(), words: new Map(), ls: new Set(),
+      pend: [], buf: [], loaded: 0, wt: Promise.resolve(),
+    });
   }
-  get logFile() { return paths.join(this.folder, "log.jsonl"); }
-  get snapshotFile() { return paths.join(this.folder, "snapshot.json"); }
+
+  fp(n) { return paths.join(this.folder, n); }
+  shown(p) { return typeof p === "string" && safePath(p, "",
+    { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p) && !inStore(p) && !isPersonalTaskPath(p, this.app);
+  }
+  tracks(f) { return Boolean(f?.stat && typeof f.path === "string" && !inStore(f.path) && !isPersonalTaskPath(f.path, this.app)); }
+  stampOf(f) { return [Number(f.stat?.mtime) || 0, Number(f.stat?.size) || 0]; }
+  srcFor(p) { return this.app.workspace.getActiveFile?.()?.path === p ? LOCAL : OUTSIDE; }
+  listen(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
 
   start(plugin) {
-    return (this.ready ||= new Promise(resolve => this.app.workspace.onLayoutReady(() => {
-      try { if (!this.disposed) this.begin(plugin); }
-      catch (error) { this.failure = error; this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); }
-      resolve();
+    return (this.ready ||= new Promise(r => this.app.workspace.onLayoutReady(() => {
+      void this.begin(plugin).catch(e => { this.failure = e; }).finally(r);
     })));
   }
-  begin(plugin) {
+
+  async begin(plugin) {
+    if (this.disposed || !plugin?.active) return;
+    await fsp.mkdir(this.folder, { recursive: true });
+    if (this.disposed || !plugin?.active) return;
+    await this.load();
+    if (this.disposed || !plugin?.active) return;
     this.started = true;
-    fs.mkdirSync(this.folder, { recursive: true });
-    this.legacy = this.legacyStores();
-    this.load();
     this.reconcile();
-    const { vault, workspace, metadataCache } = this.app;
-    plugin.registerEvent(vault.on("create", file => this.guard(() => this.onCreate(file))));
-    plugin.registerEvent(vault.on("modify", file => this.guard(() => this.onModify(file))));
-    plugin.registerEvent(vault.on("delete", file => this.guard(() => this.onDelete(file))));
-    plugin.registerEvent(vault.on("rename", (file, oldPath) => this.guard(() => this.onRename(file, oldPath))));
-    plugin.registerEvent(workspace.on("editor-change", (editor, info) => { const path = info?.file?.path; if (path) this.typed.set(path, this.clock()); }));
-    plugin.registerEvent(workspace.on("file-open", file => this.guard(() => this.onOpen(file))));
-    plugin.registerEvent(metadataCache.on("changed", (file, _data, cache) => this.guard(() => this.onProperties(file, cache))));
-    for (const name of ["orbit-workspace:changed", "orbit-personal:changed"]) plugin.registerEvent(workspace.on(name, () => this.guard(() => this.onTasks())));
-    const reviews = () => this.guard(() => { if (!this.reviewsSeen && !this.disposed) { this.reviewsSeen = true; this.reconcileReviews(); } });
-    if (metadataCache.resolved === true) reviews();
-    else {
-      plugin.registerEvent(metadataCache.on("resolved", reviews));
-      const timer = setTimeout(reviews, RESOLVE_WAIT_MS);
-      plugin.register(() => clearTimeout(timer));
+    if (this.disposed || !plugin?.active) return;
+    const { vault, workspace: ws, metadataCache: mc } = this.app;
+    const on = (src, ev, fn) => plugin.registerEvent(
+      src.on(ev, (...a) => {
+        if (!this.disposed && plugin?.active) {
+          try { fn(...a); } catch {}
+        }
+      }),
+    );
+    for (const ev of ["create", "modify", "delete", "rename"]) {
+      on(vault, ev, (f, old) => this.onVault(ev, f, old));
     }
-    const listen = doc => {
-      if (!doc) return;
-      for (const name of ["keydown", "pointerdown", "drop", "paste"]) {
-        plugin.registerDomEvent(doc, name, () => { this.lastInput = this.clock(); if (name === "pointerdown" || name === "drop") this.lastPointer = this.lastInput; }, { capture: true, passive: true });
+    on(mc, "changed", (f, _d, c) => this.onProps(f, c));
+    for (const n of ["orbit-workspace:changed", "orbit-personal:changed"]) {
+      on(ws, n, () => this.onTasks());
+    }
+    on(ws, "quit", () => { void this.flush(); });
+    this.reviews = new Map();
+    for (const f of vault.getMarkdownFiles()) {
+      if (this.tracks(f)) {
+        const st = reviewState(mc.getFileCache(f)?.frontmatter)?.state;
+        if (st) this.reviews.set(f.path, st);
       }
-    };
-    listen(document);
-    plugin.registerEvent(workspace.on("window-open", (opened, popout) => this.guard(() => listen(popout?.document || opened?.doc))));
-    plugin.registerEvent(workspace.on("quit", () => this.guard(() => this.flush())));
-    plugin.registerDomEvent(window, "pagehide", () => this.guard(() => { this.closing = true; this.flush(); }));
-    plugin.register(() => this.dispose());
+    }
     this.onTasks();
   }
+
   async opened() {
     await this.ready;
     if (this.failure) throw this.failure;
     if (!this.started || this.disposed) throw new Error(t("The change log is closed."));
   }
-  guard(work) { try { if (!this.disposed) work(); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); } }
 
-  load() {
-    let text = "";
-    try { text = fs.readFileSync(this.logFile, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    const oldest = this.clock() - KEEP_DAYS * DAY, latest = this.clock() + DAY, ids = new Set();
-    let rewrite = false;
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      let value = null;
-      try { value = JSON.parse(line); } catch { value = null; }
-      const entry = entryOf(value);
-      if (!entry || entry.at < oldest || entry.at > latest || ids.has(entry.id)) { rewrite = true; continue; }
-      if (value.source !== entry.source) rewrite = true;
-      ids.add(entry.id); this.entries.push(entry);
-    }
-    if (rewrite) this.writeWhole(this.logFile, this.entries.map(entry => JSON.stringify(entry)).join("\n") + (this.entries.length ? "\n" : ""));
+  async load() {
+    const raw = await fsp.readFile(this.fp("log.jsonl"), "utf8").catch(e => (e.code === "ENOENT" ? "" : Promise.reject(e)));
+    for (const line of raw.split("\n")) if (line.trim()) try {
+      const v = JSON.parse(line), src = SOURCES.includes(v.source) ? v.source : v.by === "me" ? LOCAL : OUTSIDE;
+      if (v?.id && v.at > 0 && v.changes?.length) this.entries.push({ id: v.id, at: v.at, source: src, changes: v.changes });
+    } catch {}
     this.loaded = this.entries.length;
-    try {
-      const data = JSON.parse(fs.readFileSync(this.snapshotFile, "utf8"));
-      if (data && typeof data.files === "object" && data.files && !Array.isArray(data.files)) {
-        for (const [path, stamp] of Object.entries(data.files)) {
-          if (!Array.isArray(stamp) || !Number.isFinite(stamp[0]) || !Number.isFinite(stamp[1])) continue;
-          this.files.set(path, [stamp[0], stamp[1]]);
-          if (Number.isSafeInteger(stamp[2]) && stamp[2] >= 0) this.words.set(path, [stamp[0], stamp[1], stamp[2]]);
-        }
-        this.filesVersion++;
-        this.hadSnapshot = true; this.snapshotAt = Number.isSafeInteger(data.at) ? data.at : 0;
-        this.before = Array.isArray(data.excluded) ? data.excluded.filter(folder => typeof folder === "string" && folder.length > 0) : null;
-        if (data.tasks && typeof data.tasks === "object" && !Array.isArray(data.tasks)) {
-          this.tasks = new Map(Object.entries(data.tasks).filter(([, done]) => done === 0 || done === 1)); this.tasksAt = this.snapshotAt;
-        }
-        if (data.reviews && typeof data.reviews === "object" && !Array.isArray(data.reviews)) this.reviews = new Map(Object.entries(data.reviews).filter(([, state]) => Object.hasOwn(STEP, state)));
-      }
-    } catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
-  }
-  writeWhole(file, text) {
-    const temporary = `${file}.tmp`;
-    fs.writeFileSync(temporary, text);
-    fs.renameSync(temporary, file);
-  }
-  excludedFolders() { return [storeRoot(), ...this.legacy]; }
-  saveSnapshot() {
-    const files = {};
-    for (const [path, stamp] of this.files) {
-      const words = this.words.get(path);
-      files[path] = words && words[0] === stamp[0] && words[1] === stamp[1] ? [stamp[0], stamp[1], words[2]] : stamp;
+    const fs = (await readJson(this.fp("snapshot.json")))?.files;
+    if (!fs || typeof fs !== "object") return;
+    for (const [p, s] of Object.entries(fs)) if (Array.isArray(s) && Number.isFinite(s[0]) && Number.isFinite(s[1])) {
+      this.files.set(p, [s[0], s[1]]);
+      if (Number.isSafeInteger(s[2]) && s[2] >= 0) this.words.set(p, s[2]);
     }
-    const data = { at: this.clock(), excluded: this.excludedFolders(), files };
-    if (this.tasks) data.tasks = Object.fromEntries(this.tasks);
-    if (this.reviews) data.reviews = Object.fromEntries(this.reviews);
-    this.writeWhole(this.snapshotFile, JSON.stringify(data));
-    this.dirty = false; this.wordsChanged = false;
-  }
-  listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  wordsOf(path) { return this.words.get(path)?.[2]; }
-  setWords(path, stamp, words) {
-    if (Array.isArray(stamp) && Number.isSafeInteger(words) && words >= 0) this.words.set(path, [stamp[0], stamp[1], words]);
-    else if (!this.words.delete(path)) return;
-    this.filesVersion++; this.wordsChanged = true; this.dirty = true;
-  }
-  moveWords(from, to) {
-    const words = this.words.get(from);
-    if (!words || from === to) return;
-    this.words.delete(from);
-    if (to) this.words.set(to, words);
-    this.filesVersion++; this.wordsChanged = true; this.dirty = true;
-  }
-  pendingPath(path) { return SOURCES.some(source => this.pending[source].has(path)); }
-  saveWords() {
-    if (!this.wordsChanged || !this.started || this.disposed) return;
-    if (SOURCES.some(source => this.pending[source].size || this.events[source].length)) return;
-    try { this.saveSnapshot(); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); }
+    this.hadSnap = true;
   }
 
-  legacyStores() {
-    const found = [];
-    for (const child of this.app.vault.getRoot?.()?.children || []) {
-      if (!Array.isArray(child?.children) || typeof child.name !== "string" || child.name.toLowerCase() !== LEGACY_STORE || !this.root) continue;
-      try {
-        const file = paths.join(this.root, child.path, LEGACY_MARKER);
-        if (fs.statSync(file).size > MARKER_BYTES) continue;
-        const marker = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (marker && typeof marker === "object" && marker.movedBy === LEGACY_BY) found.push(child.path);
-      } catch {}
-    }
-    return found.sort();
+  writeDisk(snap = false) {
+    const lines = this.buf.splice(0);
+    if (snap) this.dirty = false;
+    if (!lines.length && !snap) return this.wt;
+    const body = snap ? JSON.stringify({ at: this.clock(), excluded: [storeRoot()], files: Object.fromEntries([...this.files].map(([p, s]) => [p,
+      this.words.has(p) ? [...s, this.words.get(p)] : s])) }) : "";
+    return (this.wt = this.wt.then(async () => {
+      await fsp.mkdir(this.folder, { recursive: true });
+      if (lines.length) await fsp.appendFile(this.fp("log.jsonl"), lines.join(""), "utf8");
+      if (body) await atomicWrite(this.fp("snapshot.json"), body);
+    }).catch(() => {}));
   }
-  taskDocument(path) { return isPersonalTaskPath(path, this.app); }
-  legacyNote(path) {
-    if (!isMarkdown(path)) return false;
-    try {
-      const file = this.app.vault.getAbstractFileByPath(path), front = file ? this.app.metadataCache.getFileCache(file)?.frontmatter : null;
-      return Boolean(front) && LEGACY_KINDS.includes(front.orbit_kind) && (front.orbit_member === LEGACY_BY || front.orbit_owner === LEGACY_BY);
-    } catch { return false; }
+
+  moveWords(fr, to) {
+    if (this.words.has(fr) && fr !== to) {
+      const w = this.words.get(fr);
+      this.words.delete(fr);
+      if (to) this.words.set(to, w);
+      this.dirty = true;
+    } }
+  push(src, ch, at = this.clock()) {
+    if (this.disposed) return;
+    this.pend.push([src, ch, at]);
+    clearTimeout(this.qt);
+    this.qt = setTimeout(() => { if (!this.disposed) void this.flush(); }, 60000);
   }
-  ownFile(path) { return legacyOwn(path) || path.split("/").at(-1) === LEGACY_BINDING || this.legacyNote(path) || this.taskDocument(path); }
-  excluded(path) { return inStore(path) || this.legacy.some(folder => within(path, folder)) || this.ownFile(path); }
-  excludedBefore(path) {
-    if (!this.before) return excludedIn001(path);
-    return this.before.some(folder => within(path, folder)) || this.ownFile(path);
-  }
-  tracks(file) { return Boolean(file && file.stat && typeof file.path === "string" && !this.excluded(file.path)); }
-  stampOf(file) { return [Number(file.stat?.mtime) || 0, Number(file.stat?.size) || 0]; }
-  reviewOf(file) { try { return reviewState(this.app.metadataCache.getFileCache(file)?.frontmatter)?.state || ""; } catch { return ""; } }
 
   reconcile() {
-    const now = new Map(), present = new Set();
-    for (const file of this.app.vault.getFiles()) { present.add(file.path); if (this.tracks(file)) now.set(file.path, this.stampOf(file)); }
-    if (!this.hadSnapshot) { this.files = now; this.filesVersion++; this.saveSnapshot(); return; }
-    const added = [], removed = [], found = [];
-    let quiet = !sameList(this.before, this.excludedFolders());
-    for (const [path, stamp] of now) {
-      const before = this.files.get(path);
-      if (!before) { if (this.excludedBefore(path)) quiet = true; else added.push([path, stamp]); }
-      else if (before[0] !== stamp[0] || before[1] !== stamp[1]) found.push({ at: stamp[0], change: ["M", path] });
+    const now = new Map(), pres = new Set();
+    for (const f of this.app.vault.getFiles()) { pres.add(f.path); if (this.tracks(f)) now.set(f.path, this.stampOf(f)); }
+    if (!this.hadSnap) { this.files = now; void this.writeDisk(true); return; }
+    const add = [], out = [], bk = new Map();
+    for (const [p, s] of now) {
+      const prev = this.files.get(p);
+      if (!prev) add.push([p, s]);
+      else if (prev[0] !== s[0] || prev[1] !== s[1]) out.push(["M", p]);
+      }
+    for (const [p, s] of this.files) if (!now.has(p) && !pres.has(p)) s[1] > 0 ? (bk.get(skey(s)) || bk.set(skey(s), []).get(skey(s))).push(p) : out.push(["D", p]);
+    for (const [p, s] of add) {
+      const fr = s[1] > 0 ? bk.get(skey(s))?.pop() : "";
+      if (fr) { out.push(["R", p, fr]); this.moveWords(fr, p); } else out.push(["A", p]);
     }
-    for (const [path, stamp] of this.files) {
-      if (now.has(path)) continue;
-      if (present.has(path)) quiet = true; else removed.push([path, stamp]);
-    }
-    const clock = this.clock(), removedByStamp = new Map();
-    removed.forEach(([, old], index) => {
-      if (!old) return;
-      const key = stampKey(old), bucket = removedByStamp.get(key);
-      if (bucket) bucket.indexes.push(index); else removedByStamp.set(key, { indexes: [index], first: 0 });
-    });
-    const nextRemoved = stamp => {
-      const bucket = removedByStamp.get(stampKey(stamp));
-      if (!bucket) return -1;
-      while (bucket.first < bucket.indexes.length && !removed[bucket.indexes[bucket.first]][1]) bucket.first++;
-      return bucket.first < bucket.indexes.length ? bucket.indexes[bucket.first++] : -1;
-    };
-    for (const [path, stamp] of added) {
-      const from = stamp[1] > 0 ? nextRemoved(stamp) : -1;
-      if (from >= 0) { found.push({ at: clock, change: ["R", path, removed[from][0]] }); this.moveReview(removed[from][0], path); this.moveWords(removed[from][0], path); removed[from][1] = null; }
-      else found.push({ at: stamp[0], change: ["A", path] });
-    }
-    for (const [path, stamp] of removed) if (stamp) { found.push({ at: clock, change: ["D", path] }); this.moveReview(path, ""); }
-    this.files = now; this.filesVersion++;
-    if (found.length) this.appendGrouped(OUTSIDE, found);
-    if (found.length || quiet) this.saveSnapshot();
-  }
-  legacyEvent(path, now = false) {
-    if (!legacyPlace(path)) return;
-    if (now) this.rewatch();
-    this.queueRewatch();
-  }
-  queueRewatch() {
-    clearTimeout(this.rewatchTimer);
-    this.rewatchTimer = setTimeout(() => this.guard(() => this.rewatch()), REWATCH_MS);
-  }
-  rewatch() {
-    clearTimeout(this.rewatchTimer); this.rewatchTimer = null;
-    const legacy = this.legacyStores();
-    if (sameList(legacy, this.legacy)) return;
-    this.legacy = legacy;
-    const now = new Map(), joined = [];
-    for (const file of this.app.vault.getFiles()) {
-      if (!this.tracks(file)) continue;
-      const known = this.files.get(file.path);
-      now.set(file.path, known || this.stampOf(file));
-      if (!known && isMarkdown(file.path)) joined.push(file);
-    }
-    if (this.reviews && this.reviewsSeen) {
-      for (const path of [...this.reviews.keys()]) if (!now.has(path)) this.reviews.delete(path);
-      for (const file of joined) { const state = this.reviewOf(file); if (state) this.reviews.set(file.path, state); }
-    }
-    this.files = now; this.filesVersion++; this.dirty = true; this.schedule();
-  }
-  appendGrouped(source, found) {
-    if (!found.length) return;
-    const clock = this.clock(), earliest = Math.min(this.snapshotAt || 0, clock), days = new Map();
-    for (const item of found) {
-      const at = Math.min(Math.max(Number.isFinite(item.at) && item.at > 0 ? item.at : clock, earliest), clock), day = new Date(at).toDateString();
-      if (!days.has(day)) days.set(day, { at: 0, changes: [] });
-      const group = days.get(day); group.at = Math.max(group.at, at); group.changes.push(item.change);
-    }
-    for (const group of [...days.values()].sort((a, b) => a.at - b.at)) this.append(source, group.at, group.changes);
+    for (const ls of bk.values()) for (const p of ls) out.push(["D", p]);
+    this.files = now;
+    if (out.length) { this.append(OUTSIDE, this.clock(), out); void this.writeDisk(true); }
   }
 
-  focused() { try { return (typeof activeDocument !== "undefined" ? activeDocument : document).hasFocus(); } catch { return true; } }
-  recentInput(now) { return now - this.lastInput < INPUT_MS && this.focused(); }
-  recentClick(now) { return now - this.lastPointer < CLICK_MS && this.focused(); }
-  writeSource(path, now) {
-    const typed = now - (this.typed.get(path) || 0) < TYPED_MS;
-    const active = !typed && this.app.workspace.getActiveFile?.()?.path === path && this.recentInput(now);
-    const follows = !typed && !active && (this.recentClick(now) || now - this.lastOwn < FOLLOW_MS);
-    return typed || active || follows || this.pending[LOCAL].has(path) ? LOCAL : OUTSIDE;
-  }
-  taskSource(path, now) {
-    return now - (this.typed.get(path) || 0) < TYPED_MS || this.recentInput(now) || this.recentClick(now) || now - this.lastOwn < FOLLOW_MS ? LOCAL : OUTSIDE;
-  }
-  onCreate(file) {
-    this.legacyEvent(file?.path, true);
-    if (!file?.stat || typeof file.path !== "string") return;
-    const now = this.clock();
-    if (this.taskDocument(file.path)) { this.taskWrite = { source: this.taskSource(file.path, now), at: now }; return; }
-    if (!this.tracks(file)) return;
-    const stamp = this.stampOf(file), mine = !isMarkdown(file.path) && this.recentInput(now);
-    this.files.set(file.path, stamp); this.filesVersion++;
-    if (isMarkdown(file.path)) this.fresh.set(file.path, now);
-    if (mine) this.lastOwn = now;
-    this.note(mine ? LOCAL : OUTSIDE, "A", file.path, "", now, stamp);
-  }
-  onOpen(file) {
-    const path = file?.path, at = path ? this.fresh.get(path) : 0;
-    if (!at) return;
-    this.fresh.delete(path);
-    const change = this.pending[OUTSIDE].get(path);
-    if (this.clock() - at > OPENED_MS || change?.status !== "A") return;
-    this.pending[OUTSIDE].delete(path); this.pending[LOCAL].set(path, change);
-  }
-  onModify(file) {
-    this.legacyEvent(file?.path, true);
-    if (!file?.stat || typeof file.path !== "string") return;
-    const now = this.clock();
-    if (this.taskDocument(file.path)) { this.taskWrite = { source: this.taskSource(file.path, now), at: now }; return; }
-    if (!this.tracks(file)) return;
-    const stamp = this.stampOf(file), before = this.files.get(file.path);
-    if (before && before[0] === stamp[0] && before[1] === stamp[1]) return;
-    this.files.set(file.path, stamp); this.filesVersion++;
-    this.note(this.writeSource(file.path, now), "M", file.path, "", now);
-  }
-  onDelete(file) {
-    if (!file || typeof file.path !== "string") return;
-    this.legacyEvent(file.path);
-    this.moveReview(file.path, "");
-    if (!this.files.has(file.path)) return;
-    const now = this.clock(), stamp = this.files.get(file.path), mine = this.recentInput(now);
-    this.files.delete(file.path); this.filesVersion++; this.fresh.delete(file.path); this.typed.delete(file.path);
-    if (mine) this.lastOwn = now;
-    this.note(mine ? LOCAL : OUTSIDE, "D", file.path, "", now, stamp);
-  }
-  onRename(file, oldPath) {
-    this.legacyEvent(oldPath); this.legacyEvent(file?.path, true);
-    if (!file || !file.stat || typeof oldPath !== "string") return;
-    const now = this.clock(), known = this.files.delete(oldPath), tracked = this.tracks(file);
-    if (this.typed.has(oldPath)) { this.typed.set(file.path, this.typed.get(oldPath)); this.typed.delete(oldPath); }
-    this.moveReview(oldPath, tracked ? file.path : ""); this.moveWords(oldPath, tracked ? file.path : "");
-    if (tracked) this.files.set(file.path, this.stampOf(file));
-    if (known || tracked) this.filesVersion++;
-    if (tracked && !known && this.reviews && isMarkdown(file.path)) { const state = this.reviewOf(file); if (state) { this.reviews.set(file.path, state); this.dirty = true; } }
-    if (!known && !tracked) return;
-    const source = this.recentInput(now) ? LOCAL : OUTSIDE;
-    if (source === LOCAL) this.lastOwn = now;
-    this.note(source, "R", file.path, oldPath, now);
+  onVault(ev, f, old) {
+    const p = f?.path; if (!p) return;
+    const now = this.clock(), src = this.srcFor(p);
+    if (ev === "delete") { this.reviews?.delete(p); if (this.files.delete(p)) this.push(src, ["D", p], now); return; }
+    if (!f.stat) return;
+    if (ev === "rename" && typeof old === "string") {
+      const kn = this.files.delete(old), tr = this.tracks(f);
+      this.moveWords(old, tr ? p : ""); if (tr) this.files.set(p, this.stampOf(f));
+      if (kn || tr) this.push(src, ["R", p, old], now);
+      return;
+    }
+    if (!this.tracks(f)) return;
+    const s = this.stampOf(f), prev = this.files.get(p);
+    if (ev === "modify" && prev && prev[0] === s[0] && prev[1] === s[1]) return;
+    this.files.set(p, s); this.push(src, [ev === "create" ? "A" : "M", p], now);
   }
 
   onTasks() {
-    const api = this.records();
-    if (!api || typeof api.ready !== "function" || !api.ready()) return;
-    const workspace = api.workspace, revision = workspace?.recordsRevision;
-    if (this.tasksSeen && Number.isSafeInteger(revision) && workspace === this.tasksSource && revision === this.tasksRevision) return;
-    this.tasksSource = workspace; this.tasksRevision = revision;
-    let list;
-    try { list = api.list("task"); } catch { return; }
-    const now = new Map(), values = new Map();
-    for (const record of Array.isArray(list) ? list : []) {
-      if (record?.nativeKind !== "task" || typeof record.id !== "string" || !record.id) continue;
-      now.set(record.id, record.values?.status === "done" ? 1 : 0); values.set(record.id, record.values || {});
-    }
-    const before = this.tasks, first = !this.tasksSeen;
-    this.tasksSeen = true;
-    if (before && sameMap(before, now)) return;
-    this.tasks = now; this.dirty = true;
-    if (!before) { this.tasksAt = this.clock(); this.schedule(); return; }
-    const found = [];
-    for (const [id, done] of now) {
-      const was = before.get(id);
-      if (was === undefined) {
-        const created = Date.parse(values.get(id).createdAt || "");
-        if (!Number.isFinite(created) || created >= this.tasksAt) found.push({ at: created, change: ["T", id, "created"] });
-      } else if (!was && done) found.push({ at: Date.parse(values.get(id).updatedAt || ""), change: ["T", id, "completed"] });
-    }
-    if (!found.length) { this.schedule(); return; }
-    if (first) { this.appendGrouped(OUTSIDE, found); this.saveSnapshot(); return; }
-    const clock = this.clock(), source = this.taskWrite && clock - this.taskWrite.at < TASK_MS ? this.taskWrite.source : OUTSIDE;
-    for (const item of found) this.event(source, item.change, clock);
-    this.schedule();
-  }
-  stepOf(before, state) {
-    const step = state === before ? "" : STEP[state] || "";
-    return step === "requested" && STEP[before] === "requested" ? "" : step;
-  }
-  onProperties(file, cache) {
-    if (typeof file?.path === "string" && this.files.has(file.path) && !this.tracks(file)) { this.files.delete(file.path); this.moveReview(file.path, ""); this.dirty = true; return; }
-    if (!this.reviews || !this.tracks(file) || !isMarkdown(file.path)) return;
-    const state = reviewState(cache?.frontmatter)?.state || "", before = this.reviews.get(file.path) || "";
-    if (state === before) return;
-    if (state) this.reviews.set(file.path, state); else this.reviews.delete(file.path);
-    this.dirty = true;
-    const step = this.stepOf(before, state);
-    if (!step) { this.schedule(); return; }
-    const now = this.clock(), source = this.stepSource(file.path, now);
-    if (step !== "requested") this.dropStepWrite(file.path, now);
-    this.event(source, ["V", file.path, step], now);
-  }
-  reconcileReviews() {
-    const now = new Map(), times = new Map();
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!this.tracks(file)) continue;
-      const state = this.reviewOf(file);
-      if (state) { now.set(file.path, state); times.set(file.path, Number(file.stat?.mtime) || 0); }
-    }
-    const before = this.reviews;
-    if (before && sameMap(before, now)) return;
-    this.reviews = now; this.dirty = true;
-    if (before) this.appendGrouped(OUTSIDE, [...now].filter(([path]) => before.has(path) || !this.excludedBefore(path))
-      .map(([path, state]) => ({ path, step: this.stepOf(before.get(path) || "", state) }))
-      .filter(item => item.step).map(item => ({ at: times.get(item.path), change: ["V", item.path, item.step] })));
-    this.saveSnapshot();
-  }
-  moveReview(from, to) {
-    if (!this.reviews?.has(from)) return;
-    if (to) this.reviews.set(to, this.reviews.get(from));
-    this.reviews.delete(from); this.dirty = true;
-  }
-  stepSource(path, now) {
-    for (const source of SOURCES) { const change = this.pending[source].get(path); if (change && now - change.at < STEP_MS) return source; }
-    return this.writeSource(path, now);
-  }
-  dropStepWrite(path, now) {
-    for (const source of SOURCES) {
-      const change = this.pending[source].get(path);
-      if (change?.status !== "M" || now - change.at >= STEP_MS) continue;
-      if (change.edits > 1) change.edits--; else this.pending[source].delete(path);
-    }
+    const api = this.records(); if (!api?.ready?.()) return;
+    let ls; try { ls = api.list("task"); } catch { return; }
+    const now = new Map(), bef = this.tasks;
+    for (const r of ls || []) if (r?.nativeKind === "task" && r.id) now.set(r.id, r.values?.status === "done" ? 1 : 0);
+    this.tasks = now;
+    if (bef) for (const [id, dn] of now) {
+      const w = bef.get(id);
+      if (w === undefined) this.push(LOCAL, ["T", id, "created"]);
+      else if (!w && dn) this.push(LOCAL, ["T", id, "completed"]);
+      }
   }
 
-  note(source, status, path, oldPath, at, stamp = null) {
-    const batch = this.pending[source], other = this.pending[source === LOCAL ? OUTSIDE : LOCAL];
-    const carried = other.get(status === "R" ? oldPath : path);
-    if (carried) { other.delete(carried.path); batch.set(carried.path, carried); }
-    const from = status === "R" ? oldPath : path, existing = batch.get(from);
-    if (status === "A") batch.set(path, existing?.status === "D" ? { status: "M", path, oldPath: "", at, edits: 1 } : { status: "A", path, oldPath: "", at, stamp });
-    else if (status === "M") batch.set(path, existing ? { ...existing, at, edits: (existing.edits || 0) + 1 } : { status: "M", path, oldPath: "", at, edits: 1 });
-    else if (status === "D") {
-      batch.delete(path);
-      if (existing?.status === "R") batch.set(existing.oldPath, { status: "D", path: existing.oldPath, oldPath: "", at });
-      else if (existing?.status !== "A") batch.set(path, { status: "D", path, oldPath: "", at, stamp });
-    } else {
-      batch.delete(from);
-      const origin = existing?.status === "R" ? existing.oldPath : oldPath;
-      if (existing?.status === "A") batch.set(path, { status: "A", path, oldPath: "", at, stamp: existing.stamp });
-      else if (origin === path) batch.set(path, { status: "M", path, oldPath: "", at, edits: 1 });
-      else batch.set(path, { status: "R", path, oldPath: origin, at });
-    }
-    this.schedule();
+  onProps(f, c) {
+    if (!this.reviews || !this.tracks(f) || !isMd(f.path)) return;
+    const st = reviewState(c?.frontmatter)?.state || "", b = this.reviews.get(f.path) || "", step = STEP[st];
+    if (st === b) return;
+    st ? this.reviews.set(f.path, st) : this.reviews.delete(f.path);
+    if (step && !(step === "requested" && STEP[b] === "requested")) this.push(this.srcFor(f.path), ["V", f.path, step]);
   }
-  event(source, change, at) { this.events[source].push({ change, at }); this.schedule(); }
-  schedule() {
-    if (this.closing) { this.flush(); return; }
-    clearTimeout(this.quiet);
-    this.quiet = setTimeout(() => this.guard(() => this.flush()), QUIET_MS);
-    this.deadline ||= setTimeout(() => this.guard(() => this.flush()), MAX_WAIT_MS);
-  }
+
   flush() {
-    clearTimeout(this.quiet); clearTimeout(this.deadline); this.quiet = null; this.deadline = null;
-    let wrote = false;
-    for (const source of SOURCES) {
-      const files = paired([...this.pending[source].values()]), events = this.events[source];
-      this.pending[source].clear(); this.events[source] = [];
-      if (!files.length && !events.length) continue;
-      const changes = [...files.map(change => (change.status === "R" ? ["R", change.path, change.oldPath] : [change.status, change.path])), ...events.map(event => event.change)];
-      try { this.append(source, Math.max(...files.map(change => change.at), ...events.map(event => event.at)), changes); wrote = true; }
-      catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); }
+    clearTimeout(this.qt);
+    this.qt = null;
+    const all = this.pend.splice(0);
+    for (const src of SOURCES) {
+      const ls = all.filter(x => x[0] === src);
+      if (!ls.length) continue;
+      let maxAt = ls[0][2];
+      const changes = new Array(ls.length);
+      for (let i = 0; i < ls.length; i++) {
+        if (ls[i][2] > maxAt) maxAt = ls[i][2];
+        changes[i] = ls[i][1];
+      }
+      this.append(src, maxAt, changes);
     }
-    for (const [path, at] of this.fresh) if (this.clock() - at > OPENED_MS) this.fresh.delete(path);
-    if (wrote || this.dirty) { try { this.saveSnapshot(); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); } }
+    return this.writeDisk(all.length > 0 || this.dirty);
   }
+
   append(source, at, changes) {
-    const previous = this.entries.at(-1), time = Math.max(Math.floor(at), Math.min((previous?.at || 0) + 1, this.clock()));
-    const body = { at: time, source, changes };
-    const entry = { id: createHash("sha1").update(`${previous?.id || START}\n${JSON.stringify(body)}`).digest("hex"), ...body };
-    fs.appendFileSync(this.logFile, `${JSON.stringify(entry)}\n`);
+    const prev = this.entries.at(-1);
+    const now = Math.floor(this.clock());
+    const raw = Number.isFinite(at) ? Math.floor(at) : now;
+    const floor = prev ? Math.max((prev.at || 0) + 1, now) : 1;
+    const body = { at: Math.max(raw, floor), source, changes };
+    const entry = {
+      id: digest(`${prev?.id || ""}\n${JSON.stringify(body)}`).slice(0, 40),
+      ...body,
+    };
     this.entries.push(entry);
-    for (const listener of this.listeners) { try { listener(entry); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); } }
+    this.buf.push(`${JSON.stringify(entry)}\n`);
+    for (const fn of this.ls) try { fn(entry); } catch {}
   }
+
   dispose() {
-    if (this.disposed) return;
-    try { if (this.started) this.flush(); } finally { this.disposed = true; this.listeners.clear(); clearTimeout(this.quiet); clearTimeout(this.deadline); clearTimeout(this.rewatchTimer); }
+    if (this.disposed) return this.wt;
+    const p = this.started ? this.flush() : this.writeDisk();
+    this.disposed = true; this.ls.clear(); clearTimeout(this.qt); return p;
   }
 
   async read({ since = 0, limit = 2000 } = {}) {
-    await this.opened();
-    this.flush();
-    const list = this.entries.filter(entry => entry.at >= since), count = Number.isSafeInteger(limit) && limit > 0 ? limit : 2000;
-    return { entries: list.slice(-count).map(entry => ({ ...entry, changes: entry.changes.map(change => [...change]) })), more: list.length > count };
+    await this.opened(); await this.flush();
+    const ls = this.entries.filter(e => e.at >= since), n = Number.isSafeInteger(limit) && limit > 0 ? limit : 2000;
+    return { entries: ls.slice(-n), more: ls.length > n };
   }
 }
 
+class ChangeStats {
+  constructor(log) {
+    Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0,
+      revision: 0, wt: Promise.resolve() });
+  }
+  counted(p) { return isMd(p) && !/\.excalidraw\.md$/i.test(p || "") && this.log.shown(p); }
+  day(k) { return this.days.get(k) || this.days.set(k, emptyDay(k)).get(k); }
+
+  start() {
+    return (this.starting ||= (async () => {
+      await this.log.ready;
+      if (this.disposed || !this.log.started || this.log.failure) return;
+      const parsed = await readJson(this.file);
+      if (this.disposed || !this.log.started || this.log.failure) return;
+      if (parsed?.version === 2 && isPlain(parsed.days)) {
+        for (const [k, v] of Object.entries(parsed.days)) {
+          if (DAY_KEY.test(k) && isPlain(v)) {
+            this.days.set(k, normalizeDay(k, v));
+          }
+        }
+      }
+      for (let i = 0; i < this.log.loaded; i++) {
+        const e = this.log.entries[i];
+        this.days.has(dayKey(e.at)) || this.count(e, true);
+      }
+      this.cur = this.log.loaded;
+      this.off = this.log.listen(() => !this.disposed && this.catchUp());
+      this.idle = [...this.log.files.keys()].filter(p => this.counted(p));
+      this.catchUp();
+    })());
+  }
+
+  catchUp() {
+    if (this.cur < 0 || this.disposed) return;
+    while (this.cur < this.log.entries.length) this.count(this.log.entries[this.cur++]);
+    if (!this.running) this.running = this.drain().catch(() => {}).finally(() => { this.running = null; this.bump(); });
+  }
+
+  count(entry, hist = false) {
+    const loc = entry.source === LOCAL, key = dayKey(entry.at), hr = new Date(entry.at).getHours(), bit = loc ? 4 : 8;
+    let d = null;
+    const rec = () => (d ||= this.day(key)), side = () => rec()[loc ? "local" : "outside"];
+    for (const [c, p, ex] of entry.changes || []) {
+      if ((c === "T" && (ex === "created" || ex === "completed")) || (c === "V" && ["requested", "approved", "changes"].includes(ex))) {
+        inc(rec()[c === "T" ? "tasks" : "reviews"], ex); inc(side(), "steps");
+      } else if (c === "R") {
+        const cur = this.days.get(key);
+        if (cur?.pages[ex] && p && ex !== p) { cur.pages[p] = cur.pages[ex]; delete cur.pages[ex]; d = cur; }
+        if (!hist && (isMd(p) || isMd(ex))) this.q.push([c, p, key, entry.source]);
+      } else if (!isMd(p)) { if (c === "A" && this.log.shown(p)) rec().files++; }
+      else if (!this.counted(p)) { if (c === "D" && !hist) this.q.push([c, p, key, entry.source]); }
+      else {
+        inc(side(), "changes"); rec().hours[hr]++;
+        if (c === "A") { inc(side(), "created"); touch(rec(), p, bit | 1); }
+        else if (c === "D") { inc(side(), "deleted"); touch(rec(), p, bit | 2); }
+        else if (hist) touch(rec(), p, bit);
+        if (!hist) this.q.push([c, p, key, entry.source]);
+      }
+    }
+    if (d) this.mark();
+  }
+
+  async drain() {
+    await yieldTurn();
+    for (let t0 = clk(); !this.disposed;) {
+      if (this.q.length) await this.step(...this.q.shift());
+      else if (this.ii < this.idle.length) await this.step("I", this.idle[this.ii++]);
+      else { if (!this.done) { this.done = true; if (this.log.dirty) void this.log.writeDisk(true); this.bump(true); } return; }
+      if (clk() - t0 > 8) { await yieldTurn(); t0 = clk(); }
+    }
+  }
+
+  async step(code, path, day, source) {
+    const loc = source === LOCAL, bit = loc ? 4 : 8, col = loc ? 0 : 2, ws = this.log.words;
+    if (code === "D") {
+      const w = ws.get(path) || 0;
+      if (w && this.counted(path)) { touch(this.day(day), path, bit | 2)[col + 1] += w; this.mark(); }
+      if (ws.delete(path)) this.log.dirty = true;
+      return;
+    }
+    if (!this.counted(path) || (code === "I" && ws.has(path))) return;
+    const f = this.log.app.vault.getAbstractFileByPath(path), text = f?.stat?.size <= 1048576 ? await this.log.app.vault.cachedRead(f).catch(() => null) : null;
+    if (text === null || this.disposed) return;
+    const bef = code === "A" ? 0 : ws.get(path), total = noteWords(text);
+    ws.set(path, total); this.log.dirty = true;
+    if (code === "I") return;
+    const net = bef === undefined ? 0 : total - bef;
+    if (!net && code !== "M") return;
+    const d = this.day(day), row = touch(d, path, bit);
+    net > 0 ? (row[col] += net) : net < 0 && (row[col + 1] -= net);
+    if (net > 0 || code === "A") {
+      const m = new Map((d.terms || []).map(x => [x[0], x]));
+      for (const x of dayTerms([[path, termCounts(text.slice(0, 16384))]], { max: 40 })) m.set(x[0], x);
+      d.terms = [...m.values()].slice(0, 120);
+    }
+    this.mark();
+  }
+
+  mark() { this.revision++; this.dirty = true; this.bump(true); }
+  bump(emit = false) {
+    if (emit) this.emit = true;
+    if (this.tm || this.disposed || (!this.dirty && !this.log.dirty && !(this.emit && this.ls.size))) return;
+    this.tm = setTimeout(() => {
+      this.tm = null;
+      if (this.emit) { this.emit = false; for (const fn of this.ls) try { fn(); } catch {} }
+      void this.writeDays();
+      if (this.log.dirty) void this.log.writeDisk(true);
+    }, 2000);
+  }
+  writeDays() {
+    if (!this.dirty) return this.wt;
+    this.dirty = false;
+    const cut = addDays(dayKey(Date.now()), -400), days = Object.fromEntries([...this.days].filter(([k]) => k >= cut).sort());
+    return (this.wt = this.wt.then(() => atomicWrite(this.file, JSON.stringify({ version: 2, days }))).catch(() => {}));
+  }
+  readView({ from, to } = {}) {
+    const last = DAY_KEY.test(to || "") ? to : dayKey(Date.now()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400);
+    return [...this.days.keys()].filter(k => k >= first && k <= last).sort().map(k => this.days.get(k));
+    }
+  totals() { let notes = 0, words = 0;
+  for (const p of this.log.files.keys()) if (this.counted(p)) {
+    notes++;
+    words += this.log.words.get(p) || 0;
+  } return {
+    notes, words };
+    }
+  coverage() {
+    const a = this.log.entries.length ? dayKey(this.log.entries[0].at) : dayKey(Date.now()), b = [...this.days.keys()].sort()[0] || a, from = b < a ? b : a;
+    return {
+      from, wordsFrom: from, ready: Boolean(this.done), note: "" };
+      }
+  onChange(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
+  async settle() {
+    await this.start();
+    if (this.disposed || this.cur < 0) return;
+    if (this.log.started && !this.log.disposed) await this.log.flush();
+    this.catchUp();
+    await this.running;
+    await this.writeDays();
+    }
+  finish(end = false) {
+    if (this.disposed) return this.wt;
+    if (this.cur >= 0) { if (this.log.started && !this.log.disposed) void this.log.flush(); this.catchUp(); }
+    if (end) { this.disposed = true; clearTimeout(this.tm); this.off?.(); this.ls.clear(); this.q = []; }
+    return this.writeDays();
+  }
+  dispose() { return this.finish(true); }
+}
+
 function open(plugin) {
-  const root = plugin.app.vault.adapter?.getBasePath?.(), folder = pluginFolder(plugin);
-  if (!root || !folder) throw new Error(t("My activity needs a vault folder on this computer."));
-  const log = new ChangeLog({ app: plugin.app, folder: paths.join(folder, "activity", localDevice(plugin.app)), root, records: () => plugin.provider(), logger: plugin.logger });
+  const root = plugin.app.vault.adapter?.getBasePath?.();
+  if (!root) throw new Error(t("My activity needs a vault folder on this computer."));
+  const dev = String(plugin.app.loadLocalStorage?.("orbit-personal-device") || "device").replace(/[^a-zA-Z0-9_-]/g, "") || "device";
+  const log = new ChangeLog({ app: plugin.app, folder: paths.join(root, plugin.app.vault.configDir, "plugins", plugin.manifest?.id || "orbit-notify",
+    "activity", dev), records: () => plugin.provider() });
+  plugin.register(() => { void log.dispose(); });
   void log.start(plugin);
   return log;
 }
 
-module.exports = { ChangeLog, open, paired, legacyOwn, excludedIn001, LOCAL, OUTSIDE, SOURCES };
+function openStats(plugin, log) {
+  const s = new ChangeStats(log);
+  plugin.registerEvent(plugin.app.workspace.on("quit", () => void s.finish()));
+  plugin.register(() => void s.dispose());
+  return (void s.start(), s);
+}
+
+module.exports = { ChangeLog, ChangeStats, open, openStats, safePath, LOCAL, OUTSIDE, SOURCES };

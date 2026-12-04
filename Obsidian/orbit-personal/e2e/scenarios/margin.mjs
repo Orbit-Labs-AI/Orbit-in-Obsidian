@@ -113,14 +113,15 @@ export async function run(env, built, run, results) {
 
     await focusMain(host);
     await host.eval(() => window.app.commands.executeCommandById('orbit-board:new-task'));
-    await host.waitFor(() => Boolean(document.querySelector('.orbit-board-new-child input')), [], { timeout: 15000, label: "New task's subtask row" });
-    const emptyAdd = await host.eval(() => document.querySelector('.orbit-board-new-child button')?.disabled ?? null);
-    await host.eval(() => { const field = document.querySelector('.orbit-board-new-child input'); field.focus(); return true; });
+    await host.waitFor(() => Boolean(document.querySelector('.ob-det-in .ob-t-in')), [], { timeout: 15000, label: "New task's detail pane" });
+    const emptyAdd = await host.eval(() => document.querySelector('.ob-det-in .ob-acts button')?.disabled ?? null);
+    await host.eval(() => { const field = document.querySelector('.ob-det-in .ob-t-in'); field.focus(); return true; });
     await host.cdp.send('Input.insertText', { text: 'Buy stamps' });
     await sleep(200);
-    const typedAdd = await host.eval(() => document.querySelector('.orbit-board-new-child button')?.disabled ?? null);
-    await host.eval(() => { document.querySelector('.modal-container .modal-close-button')?.click(); return true; });
-    run.check("New task's subtask Add is no Tab stop until a title is typed", emptyAdd === true && typedAdd === false, { emptyAdd, typedAdd });
+    const typedAdd = await host.eval(() => document.querySelector('.ob-det-in .ob-acts button')?.disabled ?? null);
+    await host.key('Escape', 'Escape', 27);
+    await sleep(200);
+    run.check("New task's Create button is no Tab stop until a title is typed", emptyAdd === true && typedAdd === false, { emptyAdd, typedAdd });
     const errors = hosts.flatMap(item => item.consoleErrors.map(text => `${item.name}: ${text}`)).filter(text => /orbit|comment/i.test(text));
     run.check('No console error of Orbit during the scenario', errors.length === 0, errors.slice(0, 5));
   } finally {

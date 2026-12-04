@@ -1,298 +1,325 @@
 "use strict";
 const { Modal, Notice, debounce } = require("obsidian");
-const fs = require("fs");
-const os = require("os");
-const nodePath = require("path");
-const kit = require("../../../../orbit-core/ui/ui-kit");
+const fs = require("fs"), os = require("os"), path = require("path");
+const { el, button: btn, segmented: seg, switchControl: sw, spinner } = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, parsePageRange, settingsKey } = require("./model");
-const { PrintDocument } = require("./print-document");
+const P = require("./print-document");
 const { PdfPreview } = require("./preview");
-const { buildOptions } = require("./options");
 
-let dialogSerial = 0;
+const CUSTOM = "\u0000c", SIDES = ["Left", "Center", "Right"], on = (n, k, f) => n.addEventListener(k, f);
+const pairs = s => s.split(",").map(x => { const [v, l] = x.split("|"); return [v, l || v]; });
+const SLOT_OPTS = pairs("|Nothing,{{title}}|Note title,{{date}}|Date,{{page}}|Page number,{{page}} / {{pages}}|Page / total");
+const SPEC = [
+  ["Paper", 1, [
+    ["sel", "Size", "pageSize", "A4,A3,A5,B5,Letter,Legal,Tabloid,Custom|Custom size,Single|One long page"],
+    ["dim"], ["w1"], ["ori"],
+    ["sel", "Margins", "margin", "normal|Normal,narrow|Narrow,wide|Wide,none|No margins,custom|Custom margins"],
+    ["m4"], ["seg", "Text size on paper", "zoomMode", "manual|Set a scale,match|Same lines as the note"], ["scale"],
+  ]],
+  ["Content", 1, [
+    ["tog", "File name as title", "includeTitle"], ["tog", "Properties of the note", "showProperties"],
+    ["tog", "Bookmarks from headings", "outline", "The PDF gets an outline that readers show in their sidebar."],
+    ["tog", "Open folded callouts", "expandCallouts"],
+    ["seg", "Colors", "theme", "light|Light,dark|Dark,app|As in the app"],
+    ["tog", "Page in the theme's background color", "pageBackground"],
+  ]],
+  ["Page breaks and fit", 0, [
+    ["sel", "Start a new page", "breakBefore", "none|Only when a page is full,h1|Before each heading 1,h2|Before each heading 1 and 2,hr|At each horizontal line"],
+    ["tog", "Keep images, tables and code blocks on one page", "avoidBreaks"],
+    ["tog", "Wrap long lines of code", "wrapCode"], ["tog", "Shrink wide tables and formulas to the page", "fitWide"],
+  ]],
+  ["Header and footer", 1, [["hf"], ["seg", "Size of this text", "hfFontSize", "8|Small,9|Medium,11|Large", 1]]],
+  ["Fonts", 0, [
+    ["fnt", "Text font", "fontFamily", "Same as the note", 0],
+    ["fnt", "Font for Chinese, Japanese and Korean", "cjkFont", "Chosen for you", 1, "Used where the text font has no such characters."],
+    ["sel", "Text size", "fontSize", `0|Same as the note,${[12, 13, 14, 15, 16, 17, 18, 20].map(n => `${n}|${n} px`).join(",")}`],
+  ]],
+  ["More", 0, [
+    ["seg", "Links to other notes", "internalLinks", "obsidian|Open the note in Obsidian,plain|Text only"],
+    ["tog", "Print styles of the theme", "usePrintStyles",
+      "Off: the PDF looks like the note on screen. On: styles that the theme and your snippets keep for printing apply as well."],
+    ["tog", "Open the PDF when it is saved", "openAfterExport"], ["mul"],
+  ]],
+];
+let serial = 0;
+
+function buildOptions(parent, s, { onChange, multiple }) {
+  const ups = [], ref = () => ups.forEach(f => f()), set = (k, v) => { s[k] = v; ref(); onChange?.(k); };
+  const vis = (nd, fn) => { const u = () => { nd.hidden = !fn(); }; ups.push(u); u(); return nd; };
+  const hlp = (p, tx, cls = "") => el(p, "span", `orbit-ui-field-help${cls}`, t(tx));
+  const fld = (b, l, fn, h = "", tag = "label") => {
+    const w = el(b, tag, "orbit-ui-field fld");
+    el(w, "span", "orbit-ui-field-label", t(l));
+    fn(w);
+    if (h) hlp(w, h);
+    return w;
+    };
+  const inp = (p, cls, props, fn) => { const i = Object.assign(el(p, "input", cls), props); on(i, "input", () => fn(i)); return i; };
+  const nIn = (w, k, lo, hi, l) => {
+    const i = inp(w, "num",
+      { type: "number", min: `${lo}`, max: `${hi}`, step: "any", value: `${s[k]}` }, x => { const v = parseFloat(x.value); if (Number.isFinite(v)) set(k, P.clamp(v, lo, hi)); }); if (l) i.setAttribute("aria-label", t(l)); };
+  const cSel = (host, k, opts, other, mkIn, clr, tr = 1) => {
+    const c = el(host, "select", "dropdown");
+    for (const [v, tx] of opts) el(c, "option", "", tr ? t(tx) : tx).value = v;
+    el(c, "option", "", t(other)).value = CUSTOM;
+    let cus = !opts.some(([v]) => v === s[k]); c.value = cus ? CUSTOM : `${s[k] || ""}`;
+    const [wrap, i] = mkIn(cus); on(i, "input", () => set(k, i.value));
+    on(c, "change", () => { cus = c.value === CUSTOM; wrap.hidden = !cus; if (cus) { i.value = clr ? "" : s[k]; i.focus(); clr ? set(k, "") : ref(); } else set(k, c.value); });
+    return c;
+  };
+  const B = {
+    sel: (b, l, k, sp) => fld(b, l, w => {
+      const c = el(w, "select", "dropdown"); for (const [v, tx] of pairs(sp)) el(c, "option", "", t(tx)).value = v;
+      c.value = `${s[k]}`; on(c, "change", () => set(k, c.value)); ups.push(() => { if (c.value !== `${s[k]}`) c.value = `${s[k]}`; });
+    }),
+    seg: (b, l, k, sp, asN) => fld(b, l, w => seg(w, { options: pairs(sp).map(([id, tx]) => ({ id: asN ? +id : id, label: t(tx) })), value: s[k],
+      label: t(l), onChange: v => set(k, v) }), "", "div"),
+    tog: (b, l, k, h = "") => {
+      const r = el(b, "div", "row"), tx = el(r, "div", "rt"); el(tx, "span", "rl", t(l)); if (h) hlp(tx, h);
+      const c = sw(r, { value: Boolean(s[k]), label: t(l), onChange: v => set(k, v) });
+      on(r, "click", ev => { if (!c.contains(ev.target)) c.click(); });
+    },
+    dim: b => vis(fld(b, "Width and height (mm)", w => { const p = el(w, "div", "inl"); nIn(p, "customWidth", 30, 3e3, "Width"); el(p, "span", "x",
+      "×"); nIn(p, "customHeight", 30, P.MAX_PAGE_MM, "Height"); }, "", "div"), () => s.pageSize === "Custom"),
+    w1: b => vis(fld(b, "Width (mm)", w => nIn(w, "customWidth", 30, 3e3)), () => s.pageSize === "Single"),
+    ori: b => vis(fld(b, "Orientation", w => seg(w, { options: [{ id: "portrait", label: t("Portrait"), icon: "rectangle-vertical" },
+      { id: "landscape", label: t("Landscape"), icon: "rectangle-horizontal" }], value: s.landscape ? "landscape" : "portrait", label: t("Orientation"),
+      onChange: v => set("landscape", v === "landscape") }), "", "div"), () => s.pageSize !== "Custom" && s.pageSize !== "Single"),
+    m4: b => { const mg = vis(el(b, "div", "g4"), () => s.margin === "custom");
+    for (const sd of ["Top", "Right", "Bottom", "Left"]) fld(mg, sd, w => nIn(w, `margin${sd}`, 0, 100)); },
+    scale: b => {
+      vis(fld(b, "Scale", w => { const ln = el(w, "div", "inl"); let val; const sl = inp(ln, "slider sl", { type: "range", min: "30", max: "200",
+        step: "5", value: `${P.clamp(P.num(s.scale, 100), 30,
+        200)}` }, x => { val.textContent = `${x.value}%`; set("scale", +x.value); }); val = el(ln, "span", "val", `${sl.value}%`); }), () => s.zoomMode !== "match");
+      vis(hlp(b, "The page is scaled so that each line ends where it ends in the note.", " nt"), () => s.zoomMode === "match");
+    },
+    hf: b => {
+      const hd = el(b, "div", "pl plh"); for (const sd of SIDES) el(hd, "span", "", t(sd));
+      const cf = b.ownerDocument.createElement("div"); cf.className = "cf";
+      for (const [nm, px] of [["Header", "header"], ["Footer", "footer"]]) {
+        const pl = el(fld(b, nm, () => {}, "", "div"), "div", "pl");
+        for (const sd of SIDES) {
+          const k = px + sd;
+          cSel(pl, k, SLOT_OPTS, "Your own text…", cus => {
+            let i;
+            const w = fld(cf, "{place}: your own text", x => { i = Object.assign(el(x, "input"), { type: "text", value: cus ? s[k] : "",
+              placeholder: "{{title}} · {{page}} / {{pages}}" }); });
+            w.querySelector(".orbit-ui-field-label").textContent = t("{place}: your own text", { place: `${t(nm)}${t(", ")}${t(sd).toLowerCase()}` });
+            w.hidden = !cus; return [w, i];
+          }).setAttribute("aria-label", `${t(nm)}: ${t(sd)}`);
+        }
+      }
+      b.appendChild(cf);
+      vis(hlp(b, "In your own text, {{title}} is the note's name, {{date}} is today, {{page}} is the page number and {{pages}} is the number of pages.",
+        " nt"), () => Boolean(cf.querySelector(".orbit-ui-field:not([hidden])")));
+    },
+    fnt: (b, l, k, auto, cjk, h) => fld(b, l, nd => cSel(nd, k, [["", t(auto)], ...P.fontChoices(cjk)], "Another font…",
+      cus => { const i = Object.assign(el(nd, "input", "fn"), { type: "text", placeholder: t("Name of an installed font"), value: cus ? s[k] : "",
+      hidden: !cus }); return [i, i]; }, 1, 0), h),
+    mul: b => { if (multiple) B.seg(b, "Several notes", "multiMode", "merge|One PDF,separate|One PDF for each note"); },
+  };
+  for (const [title, open, rows] of SPEC) {
+    const d = Object.assign(el(parent, "details", "orbit-ui-section sec"), { open: Boolean(open) });
+    el(el(d, "summary", "orbit-ui-section-header"), "span", "orbit-ui-section-title", t(title));
+    const body = el(d, "div", "sb"); for (const [kind, ...args] of rows) B[kind](body, ...args);
+  }
+  ups.push(() => { for (const k of ["fontSize", "hfFontSize"]) if (typeof s[k] === "string") s[k] = P.num(s[k], 0); });
+  ref();
+}
 
 class ExportDialog extends Modal {
   constructor(plugin, files, title) {
     super(plugin.app);
-    this.plugin = plugin;
-    this.files = files;
-    this.title = title;
-    this.s = Object.assign({}, plugin.settings);
-    this.job = null;
-    this.preview = null;
-    this.tmpDir = null;
-    this.busy = false;
-    this.again = false;
-    this.closed = false;
-    this.last = null;
-    this.counter = 0;
-    this.pageRange = "";
-    this.pageCount = 0;
-    this.info = null;
+    Object.assign(this, { plugin, files, title, s: { ...plugin.settings }, job: null, pv: null, tmpDir: null, last: null, info: null, busy: false,
+      again: false, closed: false, cnt: 0, pageCount: 0, pageRange: "" });
     this.schedule = debounce(() => this.refresh(), 350, true);
   }
 
   onOpen() {
-    this.plugin.dialogs.add(this);
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-pdf-dialog");
-    this.contentEl.classList.add("orbit-pdf-modal");
+    const d = this, ce = d.contentEl;
+    d.plugin.dialogs.add(d); d.modalEl.classList.add("orbit-ui-modal", "orbit-pdf-dialog"); ce.classList.add("md");
+    const hr = el(ce, "header", "orbit-ui-modal-hero hr"), h = el(hr, "h2", "modal-title tt", t("Export to PDF"));
+    h.id = `op-d-${++serial}`; el(hr, "div", "sub", d.title);
+    d.modalEl.removeAttribute("aria-label"); d.modalEl.setAttribute("aria-labelledby", h.id);
+    d.st = Object.assign(el(ce, "div", "orbit-ui-banner st"), { hidden: true });
+    d.st.setAttribute("role", "status");
+    d.st.dataset.tone = "error";
 
-    const hero = kit.el(this.contentEl, "header", "orbit-ui-modal-hero orbit-pdf-hero");
-    const heading = kit.el(hero, "h2", "orbit-pdf-title", t("Export to PDF"));
-    heading.id = `orbit-pdf-dialog-title-${++dialogSerial}`;
-    kit.el(hero, "div", "orbit-pdf-subtitle", this.title);
-    this.modalEl.removeAttribute("aria-label");
-    this.modalEl.setAttribute("aria-labelledby", heading.id);
+    const bd = el(ce, "div", "bd"), pn = el(bd, "div", "pn"), bar = el(pn, "div", "bar");
+    d.mt = el(bar, "span", "mt"); el(bar, "span", "orbit-ui-spacer"); d.rt = el(bar, "span", "mt rt2");
+    d.ab = btn(bar, { label: t("All pages"), variant: "quiet", size: "small", onClick: () => d.setRange("") }); d.ab.hidden = true;
+    const sc = el(pn, "div", "sc"); d.ld = el(sc, "div", "ld"); spinner(d.ld); d.lt = el(d.ld, "span", "", t("Rendering the note…"));
 
-    this.statusEl = kit.el(this.contentEl, "div", "orbit-ui-banner orbit-pdf-status");
-    this.statusEl.setAttribute("role", "status");
-    this.statusEl.dataset.tone = "error";
-    this.statusEl.hidden = true;
-
-    const body = kit.el(this.contentEl, "div", "orbit-pdf-body");
-    const pane = kit.el(body, "div", "orbit-pdf-preview-pane");
-    const bar = kit.el(pane, "div", "orbit-pdf-preview-bar");
-    this.metaEl = kit.el(bar, "span", "orbit-pdf-meta");
-    kit.el(bar, "span", "orbit-ui-spacer");
-    this.rangeEl = kit.el(bar, "span", "orbit-pdf-meta orbit-pdf-range-text");
-    this.allPagesButton = kit.button(bar, { label: t("All pages"), variant: "quiet", size: "small", onClick: () => this.setRange("") });
-    this.allPagesButton.hidden = true;
-    this.previewEl = kit.el(pane, "div", "orbit-pdf-preview-scroll");
-    this.loadingEl = kit.el(this.previewEl, "div", "orbit-pdf-loading");
-    kit.spinner(this.loadingEl);
-    this.loadingText = kit.el(this.loadingEl, "span", "", t("Rendering the note…"));
-
-    this.sideEl = kit.el(body, "div", "orbit-pdf-side");
-    this.drawOptions();
-
-    const footer = kit.el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-pdf-footer");
-    kit.button(footer, { label: t("Reset the options"), variant: "quiet", onClick: () => this.reset() });
-    kit.el(footer, "span", "orbit-ui-spacer");
-    kit.button(footer, { label: t("Cancel"), onClick: () => this.close() });
-    this.exportButton = kit.button(footer, { label: t("Export"), icon: "file-down", variant: "primary", onClick: () => this.doExport() });
-    this.scope.register(['Mod'], 'Enter', () => { if (!this.exportButton.disabled) void this.doExport(); return false; });
-
-    this.preview = new PdfPreview(this.previewEl, {
-      onPageClick: (page, event) => this.pickPage(page, event.shiftKey),
-      label: page => t("Page {n}", { n: page }),
-    });
-    void this.start();
+    d.sd = el(bd, "div", "sd"); d.drawOptions();
+    const ft = el(ce, "footer", "orbit-ui-modal-footer ft");
+    btn(ft, { label: t("Reset the options"), variant: "quiet", onClick: () => d.reset() }); el(ft, "span", "orbit-ui-spacer");
+    btn(ft, { label: t("Cancel"), onClick: () => d.close() });
+    d.eb = btn(ft, { label: t("Export"), icon: "file-down", variant: "primary", onClick: () => d.doExport() });
+    d.scope.register(["Mod"], "Enter", () => { if (!d.eb.disabled) void d.doExport(); return false; });
+    d.pv = new PdfPreview(sc, { onPageClick: (p, ev) => d.pickPage(p, ev.shiftKey), label: p => t("Page {n}", { n: p }) });
+    void d.start();
   }
 
   drawOptions() {
-    this.sideEl.replaceChildren();
-    const pages = kit.el(this.sideEl, "div", "orbit-ui-field orbit-pdf-field orbit-pdf-range");
-    kit.el(pages, "span", "orbit-ui-field-label", t("Pages to export"));
-    const line = kit.el(pages, "div", "orbit-pdf-inline");
-    this.rangeMode = kit.segmented(line, {
-      options: [{ id: "all", label: t("All") }, { id: "range", label: t("Some pages") }], value: this.pageRange ? "range" : "all", label: t("Pages to export"),
-      onChange: value => {
-        this.rangeInput.hidden = value !== "range";
-        this.rangeHelp.hidden = value !== "range";
-        if (value === "all") this.setRange(""); else this.rangeInput.focus();
-      },
+    const d = this; d.sd.replaceChildren();
+    const pg = el(d.sd, "div", "orbit-ui-field fld rng"); el(pg, "span", "orbit-ui-field-label", t("Pages to export"));
+    const ln = el(pg, "div", "inl");
+    d.rm = seg(ln, {
+      options: [{ id: "all", label: t("All") }, { id: "range", label: t("Some pages") }], value: d.pageRange ? "range" : "all", label: t("Pages to export"),
+      onChange: v => { d.ri.hidden = d.rh.hidden = v !== "range"; if (v === "all") d.setRange(""); else d.ri.focus(); },
     });
-    this.rangeInput = kit.el(line, "input", "orbit-pdf-range-input");
-    this.rangeInput.type = "text"; this.rangeInput.placeholder = "2-5, 8"; this.rangeInput.value = this.pageRange; this.rangeInput.hidden = !this.pageRange;
-    this.rangeInput.setAttribute("aria-label", t("Pages to export"));
-    this.rangeInput.addEventListener("input", () => { this.pageRange = this.rangeInput.value; this.updateRange(); });
-    this.rangeHelp = kit.el(pages, "span", "orbit-ui-field-help", t("Type pages such as 2-5 or 1-3, 8. Or click a page in the preview to start there, and Shift-click a page to end there."));
-    this.rangeHelp.hidden = !this.pageRange;
-
-    const options = kit.el(this.sideEl, "div", "orbit-pdf-options");
-    buildOptions(options, this.s, {
-      multiple: this.files.length > 1,
-      onChange: key => { if (key === "theme") void this.rebuild(); else this.schedule(); },
-    });
+    d.ri = Object.assign(el(ln, "input", "rin"), { type: "text", placeholder: "2-5, 8", value: d.pageRange, hidden: !d.pageRange });
+    d.ri.setAttribute("aria-label", t("Pages to export"));
+    on(d.ri, "input", () => { d.pageRange = d.ri.value; d.updateRange(); });
+    d.rh = Object.assign(el(pg, "span", "orbit-ui-field-help",
+      t("Type pages such as 2-5 or 1-3, 8. Or click a page in the preview to start there, and Shift-click a page to end there.")), { hidden: !d.pageRange });
+    buildOptions(el(d.sd, "div", "opts"), d.s, { multiple: d.files.length > 1, onChange: k => (k === "theme" ? void d.rebuild() : d.schedule()) });
   }
 
   reset() {
-    const kept = {};
-    for (const key of PLUGIN_KEYS) kept[key] = this.s[key];
-    const themeChanged = this.s.theme !== DEFAULT_SETTINGS.theme;
-    this.s = Object.assign({}, DEFAULT_SETTINGS, kept);
-    this.pageRange = "";
-    this.drawOptions();
-    this.updateRange();
-    if (themeChanged) void this.rebuild(); else this.schedule();
+    const tc = this.s.theme !== P.DEFAULT_SETTINGS.theme;
+    this.s = { ...P.DEFAULT_SETTINGS, ...Object.fromEntries(P.PLUGIN_KEYS.map(k => [k, this.s[k]])) };
+    this.pageRange = ""; this.drawOptions(); this.updateRange();
+    if (tc) void this.rebuild(); else this.schedule();
   }
 
-  pickPage(page, toEnd) {
-    const total = this.pageCount;
-    if (!total) return;
-    const current = parsePageRange(this.pageRange, total);
-    let from = current.ok && current.ranges.length ? current.ranges[0][0] : 1;
-    let to = current.ok && current.ranges.length ? current.ranges[current.ranges.length - 1][1] : total;
-    if (toEnd) { to = page; if (from > to) from = 1; }
-    else { from = page; if (to < from) to = total; }
-    this.setRange(from === 1 && to === total ? "" : (from === to ? String(from) : `${from}-${to}`));
+  pickPage(p, toEnd) {
+    const n = this.pageCount; if (!n) return;
+    const c = P.parsePageRange(this.pageRange, n);
+    let a = c.ok && c.ranges.length ? c.ranges[0][0] : 1, b = c.ok && c.ranges.length ? c.ranges[c.ranges.length - 1][1] : n;
+    if (toEnd) { b = p; if (a > b) a = 1; } else { a = p; if (b < a) b = n; }
+    this.setRange(a === 1 && b === n ? "" : a === b ? `${a}` : `${a}-${b}`);
   }
 
-  setRange(text) {
-    this.pageRange = text;
-    this.rangeInput.value = text;
-    this.rangeInput.hidden = !text;
-    this.rangeHelp.hidden = !text;
-    this.rangeMode.set(text ? "range" : "all");
+  setRange(tx) {
+    this.pageRange = this.ri.value = tx;
+    this.ri.hidden = this.rh.hidden = !tx;
+    this.rm.set(tx ? "range" : "all");
     this.updateRange();
-  }
+    }
 
   updateRange() {
-    const range = parsePageRange(this.pageRange, this.pageCount);
-    this.rangeInput.classList.toggle("orbit-pdf-invalid", !range.ok);
-    if (this.preview) {
-      this.preview.setSelection(range.ok && range.ranges.length ? page => range.ranges.some(([from, to]) => page >= from && page <= to) : null);
+    const d = this, r = P.parsePageRange(d.pageRange, d.pageCount), i = d.info;
+    d.ri.classList.toggle("bad", !r.ok);
+    d.pv?.setSelection(r.ok && r.ranges.length ? p => r.ranges.some(([a, b]) => p >= a && p <= b) : null);
+    if (i) {
+      const kb = i.size / 1024, ir = P.parsePageRange(d.pageRange, i.pages);
+      d.mt.textContent = `${i.pages === 1 ? t("1 page") : t("{n} pages",
+        { n: i.pages })} · ${Math.round(i.widthMm)} × ${Math.round(i.heightMm)} mm · ${kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1,
+        Math.round(kb))} KB`}`;
+      d.rt.classList.toggle("is-error", !ir.ok);
+      d.rt.textContent = !ir.ok ? t("These pages are not in the document.") : ir.ranges.length ? t("Exports {range} ({n} of {total})",
+        { range: ir.text, n: ir.count, total: i.pages }) : "";
+      d.ab.hidden = ir.ok && !ir.ranges.length;
     }
-    this.showInfo();
-    return range;
+    return r;
   }
 
-  showInfo() {
-    const info = this.info;
-    if (!info) return;
-    const kb = info.size / 1024, weight = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`;
-    const pages = info.pages === 1 ? t("1 page") : t("{n} pages", { n: info.pages });
-    this.metaEl.textContent = `${pages} · ${Math.round(info.widthMm)} × ${Math.round(info.heightMm)} mm · ${weight}`;
-    const range = parsePageRange(this.pageRange, info.pages);
-    this.rangeEl.classList.toggle("is-error", !range.ok);
-    this.rangeEl.textContent = !range.ok ? t("These pages are not in the document.")
-      : range.ranges.length ? t("Exports {range} ({n} of {total})", { range: range.text, n: range.count, total: info.pages }) : "";
-    this.allPagesButton.hidden = range.ok && !range.ranges.length;
-  }
+  setLoading(tx) {
+    if (this.ld.isConnected) {
+      this.ld.hidden = !tx;
+      this.lt.textContent = tx || "";
+    } this.modalEl.classList.toggle("is-updating", Boolean(tx));
+    }
 
-  setLoading(text) {
-    if (this.loadingEl.isConnected) { this.loadingEl.hidden = !text; this.loadingText.textContent = text || ""; }
-    this.modalEl.classList.toggle("is-updating", Boolean(text));
-  }
-
-  fail(error) {
-    console.error("Orbit PDF", error);
-    const message = error?.message ? t(error.message, error.values || {}) : String(error);
-    this.statusEl.textContent = t("The PDF could not be made: {error}", { error: message });
-    this.statusEl.hidden = false;
-    this.setLoading("");
+  fail(err) {
+    if (this.closed) return;
+    console.error("Orbit PDF", err);
+    this.st.textContent = t("The PDF could not be made: {error}", { error: err?.message ? t(err.message, err.values || {}) : `${err}` });
+    this.st.hidden = false; this.setLoading("");
   }
 
   async start() {
-    this.setLoading(t("Rendering the note…"));
-    this.exportButton.disabled = true;
-    this.statusEl.hidden = true;
+    const d = this; d.setLoading(t("Rendering the note…")); d.eb.disabled = true; d.st.hidden = true;
     try {
-      if (!this.tmpDir) this.tmpDir = await fs.promises.mkdtemp(nodePath.join(os.tmpdir(), "orbit-pdf-"));
-      const job = this.job = new PrintDocument(this.plugin, this.files, this.title);
-      await job.build(this.s);
-      if (this.closed || this.job !== job) { job.destroy(); return; }
-      this.exportButton.disabled = false;
-      await this.refresh();
-    } catch (error) {
-      this.fail(error);
-    }
+      if (!d.tmpDir) {
+        const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "orbit-pdf-"));
+        if (d.closed) { fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); return; }
+        d.tmpDir = dir;
+      }
+      const job = d.job = new P.PrintDocument(d.plugin, d.files, d.title);
+      await job.build(d.s);
+      if (d.closed || d.job !== job || !job.ready) { job.destroy(); return; }
+      d.eb.disabled = false; await d.refresh();
+    } catch (e) { d.fail(e); }
   }
 
   async rebuild() {
+    this.schedule?.cancel?.();
     await this.waitIdle();
     if (this.closed) return;
-    if (this.job) this.job.destroy();
-    this.job = null;
-    this.last = null;
+    this.schedule?.cancel?.();
+    this.job?.destroy();
+    this.job = this.last = null;
     await this.start();
   }
 
   async refresh() {
-    if (this.closed || !this.job || !this.job.root) return;
-    if (this.busy) { this.again = true; return; }
-    this.busy = true;
+    const d = this;
+    if (d.closed || !d.job?.ready) return;
+    if (d.busy) { d.again = true; return; }
+    d.busy = true;
     try {
       do {
-        this.again = false;
-        this.modalEl.classList.add("is-updating");
-        const key = settingsKey(this.s), settings = Object.assign({}, this.s);
-        await this.job.apply(settings);
-        const file = nodePath.join(this.tmpDir, `preview-${++this.counter}.pdf`);
-        const size = await this.job.print(file, settings, false);
-        if (this.closed) return;
-        const previous = this.last;
-        this.last = { path: file, key, size };
-        if (previous) fs.promises.unlink(previous.path).catch(() => {});
-        const info = await this.preview.show(new Uint8Array(await fs.promises.readFile(file)));
-        if (info) {
-          this.loadingEl.remove();
-          this.statusEl.hidden = true;
-          this.info = Object.assign({ size }, info);
-          this.pageCount = info.pages;
-          this.updateRange();
-        }
-      } while (this.again && !this.closed);
-    } catch (error) {
-      if (!this.closed) this.fail(error);
-    } finally {
-      this.busy = false;
-      this.modalEl.classList.remove("is-updating");
-    }
+        d.again = false; d.modalEl.classList.add("is-updating");
+        const job = d.job, key = P.settingsKey(d.s), s = { ...d.s };
+        if (!job?.ready) return;
+        await job.apply(s);
+        if (d.closed || d.job !== job || !job.ready || !d.tmpDir) return;
+        const f = path.join(d.tmpDir, `p-${++d.cnt}.pdf`), size = await job.print(f, s, false);
+        if (d.closed || d.job !== job || !job.ready) return;
+        const prev = d.last; d.last = { path: f, key, size };
+        if (prev) fs.promises.unlink(prev.path).catch(() => {});
+        const info = await d.pv.show(new Uint8Array(await fs.promises.readFile(f)));
+        if (d.closed) return;
+        if (info) { d.ld.remove(); d.st.hidden = true; d.info = { size, ...info }; d.pageCount = info.pages; d.updateRange(); }
+      } while (d.again && !d.closed && d.job?.ready);
+    } catch (e) { d.fail(e); } finally { d.busy = false; d.modalEl.classList.remove("is-updating"); }
   }
 
-  async waitIdle() {
-    while (this.busy) await sleep(60);
-  }
+  async waitIdle() { while (this.busy && !this.closed) await P.sleep(60); }
 
   async doExport() {
-    const plugin = this.plugin;
-    if (!this.job || !this.job.root) return;
-    const settings = Object.assign({}, this.s);
-    const separate = this.files.length > 1 && settings.multiMode === "separate";
-    await this.waitIdle();
-    const range = parsePageRange(this.pageRange, this.pageCount);
-    if (!range.ok) { this.rangeInput.focus(); return; }
-    this.statusEl.hidden = true;
-    let target;
+    const d = this, p = d.plugin;
+    if (d.closed || !d.job?.ready) return;
+    const s = { ...d.s }, sep = d.files.length > 1 && s.multiMode === "separate";
+    await d.waitIdle();
+    if (d.closed || !d.job?.ready) return;
+    const r = P.parsePageRange(d.pageRange, d.pageCount); if (!r.ok) { d.ri.focus(); return; }
+    d.st.hidden = true;
+    let dst; try { dst = sep ? await p.pickFolder() : await p.pickSavePath(d.title); } catch (e) { d.fail(e); return; }
+    if (d.closed || !dst) return;
+    d.eb.disabled = true; d.eb.classList.add("is-loading");
     try {
-      target = separate ? await plugin.pickFolder() : await plugin.pickSavePath(this.title);
-    } catch (error) {
-      this.fail(error);
-      return;
-    }
-    if (!target) return;
-
-    this.exportButton.disabled = true;
-    this.exportButton.classList.add("is-loading");
-    try {
-      await plugin.rememberSettings(settings, separate ? target : nodePath.dirname(target));
-      if (separate) {
-        const count = await plugin.exportSeparately(this.files, settings, target, (i, n) => { this.metaEl.textContent = t("Exporting {i} of {n}…", { i, n }); });
-        new Notice(t("{n} PDF files saved in {path}", { n: count, path: target }));
+      await p.rememberSettings(s, sep ? dst : path.dirname(dst)); if (d.closed) return;
+      if (sep) {
+        const n = await p.exportSeparately(d.files, s, dst, (i, tot) => { if (!d.closed) d.mt.textContent = t("Exporting {i} of {n}…", { i, n: tot }); });
+        new Notice(t("{n} PDF files saved in {path}", { n, path: dst }));
       } else {
-        await this.waitIdle();
-        if (!range.text && this.last && this.last.key === settingsKey(settings) && fs.existsSync(this.last.path)) {
-          await fs.promises.copyFile(this.last.path, target);
-        } else {
-          this.busy = true;
+        await d.waitIdle();
+        if (d.closed || !d.job?.ready) return;
+        if (!r.text && d.last?.key === P.settingsKey(s) && fs.existsSync(d.last.path)) await fs.promises.copyFile(d.last.path, dst);
+        else {
+          const job = d.job;
+          d.busy = true;
           try {
-            await this.job.apply(settings);
-            await this.job.print(target, Object.assign({}, settings, { pageRange: range.text }), false);
-          } finally {
-            this.busy = false;
-          }
+            await job.apply(s);
+            if (d.closed || d.job !== job || !job.ready) return;
+            await job.print(dst, { ...s, pageRange: r.text, pageCount: d.pageCount }, false);
+          } finally { d.busy = false; }
         }
-        new Notice(t("PDF saved: {path}", { path: target }));
+        new Notice(t("PDF saved: {path}", { path: dst }));
       }
-      if (settings.openAfterExport) plugin.openPath(target);
-      this.close();
-    } catch (error) {
-      this.fail(error);
-      this.exportButton.disabled = false;
-      this.exportButton.classList.remove("is-loading");
-    }
+      if (s.openAfterExport) p.openPath(dst);
+      if (!d.closed) d.close();
+    } catch (e) { d.fail(e); if (!d.closed) { d.eb.disabled = false; d.eb.classList.remove("is-loading"); } }
   }
 
   onClose() {
-    this.closed = true;
-    this.plugin.dialogs.delete(this);
-    if (this.preview) this.preview.destroy();
-    if (this.job) this.job.destroy();
-    this.contentEl.replaceChildren();
-    const dir = this.tmpDir;
-    if (dir) fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    this.closed = true; this.schedule?.cancel?.(); this.plugin.dialogs.delete(this);
+    this.pv?.destroy(); this.job?.destroy(); this.contentEl.replaceChildren();
+    const d = this.tmpDir; this.tmpDir = null;
+    if (d) fs.promises.rm(d, { recursive: true, force: true }).catch(() => {});
   }
 }
 

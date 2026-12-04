@@ -11,13 +11,14 @@ try {
 }
 
 const tool = path.dirname(fileURLToPath(import.meta.url));
-const IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf'];
+const CORE_IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-pdf'];
+const NETWORK_IDS = ['orbit-projects', 'orbit-tweet-card'];
 const FILES = ['main.js', 'manifest.json', 'styles.css'];
 const OLD_ID = 'orbit-identity';
 const CARRIED = ['language', 'remindersEnabled', 'textWidthSlider', 'textWidthDefault', 'textWidthSliderLength'];
-const OTHER_SUITE = ['orbit-sync', 'orbit-decisions', 'orbit-comments', 'orbit-projects'];
+const OTHER_SUITE = ['orbit-sync', 'orbit-decisions', 'orbit-comments'];
 const STORE = 'Orbit', MARKER = { schema: 1, store: 'orbit-personal', layout: 1 };
-const usage = 'Usage: node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]... [--enable]';
+const usage = 'Usage: node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]... [--with-network] [--enable]';
 const fail = message => { console.error(`Orbit in Obsidian Personal: ${message}`); process.exit(1); };
 
 async function statOrNull(target) {
@@ -69,11 +70,12 @@ async function standaloneInstallPlugin({ sourceDir, vaultPath, configDirName = '
 
 const installPlugin = coreInstallPlugin || standaloneInstallPlugin;
 
-const args = process.argv.slice(2), options = { exclude: [] };
+const args = process.argv.slice(2), options = { exclude: [], withNetwork: false };
 let vaultArg = null;
 for (let index = 0; index < args.length; index++) {
   const name = args[index];
   if (name === '--enable') options.enable = true;
+  else if (name === '--with-network') options.withNetwork = true;
   else if (['--from', '--config', '--projects', '--exclude'].includes(name)) {
     const value = args[++index];
     if (!value) fail(usage);
@@ -82,6 +84,7 @@ for (let index = 0; index < args.length; index++) {
   else vaultArg = name;
 }
 if (!vaultArg) fail(usage);
+const IDS = options.withNetwork ? [...CORE_IDS, ...NETWORK_IDS] : CORE_IDS;
 
 const kind = async file => { try { const stat = await lstat(file); return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'other'; } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 const safeFolder = value => typeof value === 'string' && value !== '' && value.length <= 512 && value === value.trim() && !/[\\:*?"<>|\u0000-\u001f\u007f]/.test(value)
@@ -178,7 +181,7 @@ if (writeScope) {
   report.push(`Notes in ${allExcluded.join(', ')} are not read for checkboxes (${STORE}/data/scope.json).`);
 }
 if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board']), projectRoot: projects }, 'Set projectRoot');
-const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.';
+const manual = 'Turn the installed plugins on in Settings → Community plugins, Orbit in Obsidian Personal first; reload them there after an update.';
 if (enabled !== null) {
   const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');
   const next = options.enable ? [...kept.filter(id => !IDS.includes(id)), ...IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;

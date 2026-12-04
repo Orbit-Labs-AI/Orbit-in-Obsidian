@@ -1,12 +1,27 @@
 {
   "name": "Orbit in Obsidian Personal",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "date": "2026-12-04",
+  "corePlugins": [
+    "orbit-personal",
+    "orbit-board",
+    "orbit-notify",
+    "orbit-split-explorer",
+    "orbit-diagrams",
+    "orbit-pdf"
+  ],
+  "optionalPlugins": [
+    "orbit-projects",
+    "orbit-tweet-card"
+  ],
   "plugins": [
     "orbit-personal",
     "orbit-board",
     "orbit-notify",
     "orbit-split-explorer",
-    "orbit-pdf"
+    "orbit-diagrams",
+    "orbit-pdf",
+    "orbit-projects",
+    "orbit-tweet-card"
   ]
 }

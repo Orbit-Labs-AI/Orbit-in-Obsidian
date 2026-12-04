@@ -140,9 +140,12 @@ for (const version of ['0.0.2', '0.0.3', '0.1.0']) {
   });
 }
 test('every Personal manifest carries the version', t => {
-  const f = fixture(t); f.tool('orbit-personal', '0.0.1');
-  f.write('Obsidian/orbit-personal/plugins/orbit-pdf/manifest.json', JSON.stringify({ version: '0.0.0' })); f.commit();
-  assert.throws(() => f.check(), /must match/);
+  assert.equal(TOOLS['orbit-personal'].manifests.length, 10);
+  for (const manifest of ['plugins/orbit-pdf/manifest.json', 'plugins/orbit-diagrams/manifest.json', 'plugins/orbit-tweet-card/manifest.json', 'plugins/orbit-projects/manifest.json']) {
+    const f = fixture(t); f.tool('orbit-personal', '0.0.1');
+    f.write(`Obsidian/orbit-personal/${manifest}`, JSON.stringify({ version: '0.0.0' })); f.commit();
+    assert.throws(() => f.check(), /must match/, manifest);
+  }
 });
 test('a release needs dated notes in both changelogs', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1');

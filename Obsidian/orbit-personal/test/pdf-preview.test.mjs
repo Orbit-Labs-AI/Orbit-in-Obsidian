@@ -74,4 +74,35 @@ describe("the PDF preview", () => {
     assert.ok(canvases.every(canvas => canvas.width * canvas.height <= PREVIEW_CANVAS_MAX_PIXELS));
     preview.destroy();
   });
+
+  it("renders into a pop-out window using container.ownerDocument instead of global createEl/createDiv (MED-9)", async () => {
+    const { PdfPreview } = previewEnvironment();
+    const popObservers = [];
+    const createdByPopDoc = [];
+    const popWindow = {
+      devicePixelRatio: 1.5,
+      IntersectionObserver: class {
+        constructor(callback) { this.callback = callback; this.targets = []; popObservers.push(this); }
+        observe(target) { target.clientWidth = 600; this.targets.push(target); }
+        disconnect() { this.disconnected = true; }
+      },
+    };
+    const popDoc = {
+      defaultView: popWindow,
+      createElement(tag) { const node = new FakeElement(tag); node.ownerDocument = popDoc; createdByPopDoc.push(tag); return node; },
+    };
+    const container = new FakeElement("div");
+    container.ownerDocument = popDoc;
+    globalThis.createEl = () => { throw new Error("must not call main-window createEl"); };
+    globalThis.createDiv = () => { throw new Error("must not call main-window createDiv"); };
+
+    const preview = new PdfPreview(container, {});
+    const info = await preview.show(new Uint8Array(1));
+    assert.equal(info.pages, PAGES);
+    assert.ok(createdByPopDoc.length >= 2 && createdByPopDoc.every(tag => tag === "canvas"));
+    assert.equal(popObservers.length, 1);
+    assert.equal(container.querySelectorAll(".pnum").length, PAGES);
+    preview.destroy();
+    assert.equal(popObservers[0].disconnected, true);
+  });
 });

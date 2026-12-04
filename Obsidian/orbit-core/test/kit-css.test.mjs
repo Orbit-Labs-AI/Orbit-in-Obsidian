@@ -189,4 +189,23 @@ describe("kit layers: the rules of the kit stylesheet as checks", () => {
     assert.ok(defined.has("orbit-ui-chip") && defined.has("orbit-ui-banner") && defined.has("orbit-ui-dot"));
     assert.deepEqual(allowlistDrift(CHECK, "base-redefines", found), []);
   });
+
+  it("participant/recipient chip flex-shrink rule matches or beats body .orbit-ui-chip specificity", () => {
+    const controls = SHEETS.find(sheet => sheet.name === CONTROLS_FILE);
+    const baseChip = controls.rules.find(rule => rule.selectors.includes("body .orbit-ui-chip") && rule.declarations.some(d => d.property === "flex"));
+    const shrinkRule = controls.rules.find(
+      rule => rule.declarations.some(d => d.property === "flex-shrink" && d.value === "1")
+        && rule.selectors.some(s => s.includes(".orbit-ui-recipients") && s.includes(".orbit-ui-chip")),
+    );
+    assert.ok(baseChip && shrinkRule);
+    assert.ok(compareSpecificity(specificity(shrinkRule.selectors[0]), specificity("body .orbit-ui-chip")) >= 0);
+  });
+
+  it("meta separator rules match immediate next visible sibling instead of general ~ sibling", () => {
+    const panel = SHEETS.find(sheet => sheet.name === "panel.css");
+    const metaSelectors = panel.rules.flatMap(rule => rule.selectors).filter(s => s.includes(".orbit-ui-meta") && s.includes(":has("));
+    assert.ok(metaSelectors.length >= 2);
+    assert.equal(metaSelectors.some(s => s.includes(":has(~")), false);
+    assert.ok(metaSelectors.every(s => s.includes(":has(+ :not(") && s.includes(":has(+ [hidden] + :not(")));
+  });
 });

@@ -5,6 +5,7 @@ import { requireWithObsidian } from "./helpers/obsidian.mjs";
 const require = requireWithObsidian(import.meta.url);
 const { Lists, commentRows } = require("../plugins/orbit-notify/src/todos.js");
 const { TABS, commentSection } = require("../plugins/orbit-notify/src/notify-sections.js");
+const OrbitNotifyPlugin = require("../plugins/orbit-notify/src/plugin.js");
 
 const AGENT = { harness: "Claude Code", model: "Opus 5.5" };
 const id = n => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -42,5 +43,64 @@ describe("Notify's rows of comments by agents", () => {
     assert.equal(values.size, 0);
     assert.deepEqual(TABS.comments, { sections: ["unread"], last: "read" });
     assert.equal(commentSection({ read: true }), "read");
+  });
+
+  it("marks a comment read only after reveal resolves (BUG-290)", async () => {
+    const values = new Map();
+    const store = { get: key => values.get(key), setMany(patch) { for (const [key, value] of Object.entries(patch)) { if (value === null) values.delete(key); else values.set(key, value); } } };
+    let shouldFail = true;
+    const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      store: () => store,
+      changed() {},
+      commentsApi: () => ({
+        async reveal() {
+          if (shouldFail) throw new Error("Missing passage");
+          return true;
+        },
+      }),
+    });
+    const row = { id: id(7), threadId: id(1) };
+    await assert.rejects(() => plugin.openComment(row), /Missing passage/);
+    assert.equal(plugin.commentRead(row.id), false);
+    shouldFail = false;
+    await plugin.openComment(row);
+    assert.equal(plugin.commentRead(row.id), true);
+  });
+
+  it("renders accessible comment rows with semantic classes, action hooks, and Send disabled until text is typed", async () => {
+    const { renderEnv } = await import("../../orbit-core/test/helpers/render-dom.mjs");
+    const { NotifyView } = require("../plugins/orbit-notify/src/view.js");
+    const env = renderEnv();
+    const view = Object.assign(Object.create(NotifyView.prototype), {
+      app: { vault: { getAbstractFileByPath: () => null } },
+      contentEl: env.doc.createElement("div"),
+      plugin: {
+        markComments() {},
+        needComments: () => ({ reply: async () => {}, setState: async () => {} }),
+        openComment: async () => {},
+        changed() {},
+      },
+      run: () => {},
+    });
+    const row = commentRows([thread([comment(1)])], () => false)[0];
+    const card = view.renderCard(row, "comments");
+    assert.ok(card.className.includes("orbit-notify-row"));
+    assert.equal(card.dataset.kind, "comment");
+    assert.ok(card.attributeMap.get("aria-label"), "listitem carries accessible aria-label");
+    assert.ok(card.querySelector(".orbit-notify-comment-text")?.textContent.includes("Text 1"));
+    assert.ok(card.querySelector(".orbit-notify-comment-quote")?.textContent.includes("selected text"));
+    assert.ok(card.querySelector(".orbit-notify-comment-place")?.textContent.includes("Plan"));
+    const replyBtn = card.querySelector('[data-action="reply"]');
+    const resolveBtn = card.querySelector('[data-action="resolve"]');
+    assert.ok(replyBtn && resolveBtn);
+    replyBtn.dispatchEvent({ type: "click", stopPropagation() {} });
+    const replyBox = card.querySelector(".orbit-notify-reply");
+    const sendBtn = card.querySelector('.orbit-notify-reply [data-action="send"]');
+    const ta = card.querySelector(".orbit-notify-reply textarea");
+    assert.ok(replyBox && sendBtn && ta);
+    assert.equal(sendBtn.disabled, true);
+    ta.value = "Looks good";
+    ta.dispatchEvent({ type: "input" });
+    assert.equal(sendBtn.disabled, false);
   });
 });

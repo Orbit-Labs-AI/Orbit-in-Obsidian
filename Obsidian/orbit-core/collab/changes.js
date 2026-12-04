@@ -1,4 +1,5 @@
 "use strict";
+
 const { normalize } = require("./excerpt");
 const { lineDiff, diffKeys, trimTrailingSpace, MAX_EDITS } = require("../ui/diff");
 const { GitHistory, gitBinary } = require("../node/git-history");
@@ -11,46 +12,39 @@ const { LOGIN_RE: LOGIN } = require("../runtime/login");
 registerCatalogs([require("../locales/shared/loading")]);
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const VIEW_GAP = 30 * 60000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const VIEW_GAP = 1800000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify", "orbit-personal"]);
-const SEEN_REGISTRY_KEY = Symbol.for("orbit.changesSeen.v1");
-const SEEN_SAVE_DELAY_MS = 1000;
+const SEEN_REG = Symbol.for("orbit.changesSeen.v1"), GIT_POOL_KEY = Symbol.for("orbit.changesGitPool.v1");
+const SEEN_SAVE_DELAY_MS = 1000, MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000;
+const gitPool = (globalThis[GIT_POOL_KEY] ||= new Map()), givenStates = new WeakMap();
+const headMarksCache = new WeakMap(), diffModelCache = new WeakMap();
 
-function validChange(change) {
-  return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
-    && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
-}
-const MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000;
-const gitPool = new Map(), givenStates = new WeakMap();
-
-function startupSlots(app) {
-  if (!app || typeof app !== "object") return null;
-  const scheduler = app[require("../runtime/startup").STARTUP_REGISTRY_KEY];
-  return scheduler && typeof scheduler.gitSlot === "function" ? scheduler : null;
-}
+const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+const validChange = c => Boolean(c) && typeof c === "object" && typeof c.path === "string" && c.path.length > 0
+  && (c.base === "" || SHA.test(c.base || "")) && SHA.test(c.head || "");
+const blobText = (blobs, spec) => { const b = spec ? blobs.get(spec) : null; return typeof b?.text === "string" ? normalize(b.text) : null; };
+const titleOf = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
+const keyOf = c => `${c.base}:${c.head}:${c.path}`;
+const timeOf = v => Date.parse(v || "") || 0;
+const identityApi = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
+const actorOf = app => { try { const l = identityApi(app)?.getActor?.(); return typeof l === "string" && LOGIN.test(l) ? l : ""; } catch { return ""; } };
+const report = (app, level, event, fields = {}) => {
+  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch {}
+};
 
 async function startupTurn(app, work) {
-  const slots = startupSlots(app);
-  if (!slots) return work();
+  const slots = app && typeof app === "object" ? app[require("../runtime/startup").STARTUP_REGISTRY_KEY] : null;
+  if (!slots || typeof slots.gitSlot !== "function") return work();
   let release = null;
-  try { release = await slots.gitSlot(); } catch { release = null; }
+  try { release = await slots.gitSlot(); } catch {}
   try { return await work(); } finally { release?.(); }
 }
 
-function holdEntry(state) {
+function enqueueRun(state, app, task) {
   if (state.timer) { clearTimeout(state.timer); state.timer = null; }
   state.leases++;
   let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
-    state.leases--;
-    state.onIdle?.();
-  };
-}
-
-function enqueueRun(state, app, task) {
-  const release = holdEntry(state);
+  const release = () => { if (!held) return; held = false; state.leases--; state.onIdle?.(); };
   return new Promise((resolve, reject) => {
     const start = () => {
       state.active++;
@@ -71,20 +65,15 @@ function poolFor(root, gitPath) {
   let entry = gitPool.get(key);
   if (!entry || entry.git?.closed || entry.git?.disposed) {
     entry = {
-      key,
-      git: new GitHistory({ root, gitPath }),
-      active: 0,
-      leases: 0,
-      queue: [],
-      timer: null,
+      key, git: new GitHistory({ root, gitPath }), active: 0, leases: 0, queue: [], timer: null,
       onIdle() {
         if (this.active > 0 || this.queue.length > 0 || this.leases > 0) return;
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
           this.timer = null;
-          if (this.active === 0 && this.queue.length === 0 && this.leases === 0 && gitPool.get(key) === this) {
+          if (!this.active && !this.queue.length && !this.leases && gitPool.get(key) === this) {
             gitPool.delete(key);
-            try { this.git?.dispose(); } catch { return; }
+            try { this.git?.dispose(); } catch {}
           }
         }, GIT_IDLE_MS);
         this.timer.unref?.();
@@ -95,32 +84,24 @@ function poolFor(root, gitPath) {
   return entry;
 }
 
-function stateForGiven(git) {
-  let state = givenStates.get(git);
-  if (!state) {
-    state = { active: 0, leases: 0, queue: [], timer: null, onIdle: null };
-    givenStates.set(git, state);
-  }
-  return state;
-}
-
 async function resolveGitState(app, given) {
-  if (given) return { state: stateForGiven(given), git: given, pooled: null };
+  if (given) {
+    let state = givenStates.get(given);
+    if (!state) givenStates.set(given, (state = { active: 0, leases: 0, queue: [], timer: null, onIdle: null }));
+    return { state, git: given, pooled: null };
+  }
   const root = app?.vault?.adapter?.getBasePath?.();
   if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
   const entry = poolFor(root, await gitBinary(app));
   return { state: entry, git: entry.git, pooled: entry };
 }
 
-async function runPooled(app, state, git, pooled, work) {
+function runPooled(app, state, git, pooled, work) {
   return enqueueRun(state, app, async () => {
-    try {
-      return await work(git);
-    } catch (error) {
-      if (pooled && (error?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) {
-        gitPool.delete(pooled.key);
-      }
-      throw error;
+    try { return await work(git); }
+    catch (err) {
+      if (pooled && (err?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) gitPool.delete(pooled.key);
+      throw err;
     }
   });
 }
@@ -130,50 +111,55 @@ async function withGit(app, work, given = null) {
   const { state, git, pooled } = await resolveGitState(app, null);
   return runPooled(app, state, git, pooled, work);
 }
-const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
-const titleOf = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
-const keyOf = change => `${change.base}:${change.head}:${change.path}`;
-const timeOf = value => Date.parse(value || "") || 0;
 
-async function movedPaths(app, from) {
+function movedPaths(app, from) {
   return withGit(app, async git => {
     const head = await git.head();
     if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
     if (!(await git.exists(from))) return { head, paths: null };
     const paths = new Set();
-    for (const entry of await git.diff(from, head)) { paths.add(entry.path); if (entry.oldPath) paths.add(entry.oldPath); }
+    for (const e of await git.diff(from, head)) { paths.add(e.path); if (e.oldPath) paths.add(e.oldPath); }
     return { head, paths };
   });
 }
+
 function computeChanges(commits, path) {
   const changes = [];
   let open = null;
-  for (const commit of commits) {
-    const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
-    const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-    const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+  for (const c of commits) {
+    const entry = c.paths[0] || { status: "M", path, oldPath: path }, editor = c.login || "";
+    const session = parseTrailers(c.message).find(i => i.path === entry.path)?.session || "";
+    const joins = open && open.editor === editor && editor && c.parents[0] === open.head
+      && (c.at - open.last < VIEW_GAP || (session && session === open.session));
     if (!joins) {
-      open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
-        head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
+      open = {
+        path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path,
+        base: entry.status === "A" ? "" : c.parents[0] || "", head: c.sha, editor,
+        at: c.at, firstAt: c.at, last: c.at, session, commits: 0,
+      };
       changes.push(open);
     }
-    open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
+    open.path = entry.path;
+    open.head = c.sha;
+    open.last = open.at = c.at;
+    open.session ||= session;
+    open.commits++;
     if (entry.status === "D") open = null;
   }
-  return changes.reverse().map(({ last: _last, session: _session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  return changes.reverse().map(({ last: _l, session: _s, at, firstAt, ...ch }) => ({
+    ...ch, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString(),
+  }));
 }
+
 async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
   const { state, git, pooled } = await resolveGitState(app, given);
-  return runPooled(app, state, git, pooled, async reader => {
-    const commits = await reader.noteLog(path, count);
+  return runPooled(app, state, git, pooled, async r => {
+    const commits = await r.noteLog(path, count);
     return { changes: computeChanges(commits, path), full: commits.length >= count };
   });
 }
-
-async function listChanges(app, path, options = {}) {
-  return (await readHistory(app, path, options)).changes;
-}
+const listChanges = async (app, path, options = {}) => (await readHistory(app, path, options)).changes;
 
 async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
@@ -182,26 +168,40 @@ async function readChange(app, change, { git: given = null } = {}) {
     const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
     let blobs = await git.blobs(specs);
     if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
-      const moved = (await git.diff(change.base, change.head)).find(entry => entry.path === change.path && entry.status === "R");
-      oldPath = moved?.oldPath || "";
+      let resolved = "";
+      if (typeof git.noteLog === "function") {
+        try {
+          for (const c of await git.noteLog(change.path, 50)) {
+            const p = c.paths?.[0];
+            if (p?.status === "R" && p.oldPath) { resolved = p.oldPath; break; }
+            if (c.sha === change.base) break;
+          }
+        } catch {}
+      }
+      if (!resolved && typeof git.diff === "function") {
+        resolved = (await git.diff(change.base, change.head)).find(e => e.path === change.path && e.status === "R")?.oldPath || "";
+      }
+      oldPath = resolved;
       if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
     }
-    const before = change.base && oldPath ? blobText(blobs, `${change.base}:${oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-    if (before === null && blobs.get(`${change.base}:${oldPath}`)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
+    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
     return { before: before ?? "", after, oldPath };
   }, given);
 }
+
 async function readTexts(git, changes) {
-  const sides = change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`];
-  const blobs = await git.blobs(changes.flatMap(change => sides(change).filter(Boolean))), result = new Map();
-  for (const change of changes) {
-    const [a, b] = sides(change), before = a ? blobText(blobs, a) : "", after = blobText(blobs, b);
-    if (before !== null && after !== null) { result.set(change, { before, after }); continue; }
-    try { const read = await readChange(null, change, { git }); if (read.after !== null) result.set(change, { before: read.before, after: read.after }); }
-    catch {}
+  const sides = c => [c.base && c.oldPath ? `${c.base}:${c.oldPath}` : "", `${c.head}:${c.path}`];
+  const blobs = await git.blobs(changes.flatMap(c => sides(c).filter(Boolean))), result = new Map();
+  for (const c of changes) {
+    const [a, b] = sides(c), before = a ? blobText(blobs, a) : "", after = blobText(blobs, b);
+    if (before !== null && after !== null) { result.set(c, { before, after }); continue; }
+    try { const r = await readChange(null, c, { git }); if (r.after !== null) result.set(c, { before: r.before, after: r.after }); } catch {}
   }
   return result;
 }
+
 function sizes(diff) {
   let added = 0, removed = 0;
   for (const h of diff.hunks) {
@@ -215,103 +215,93 @@ function frontmatterEnd(lines) {
   for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
   return -1;
 }
-const headMarksCache = new WeakMap();
 function headMarks(diff) {
-  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null;
-  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length
-    && cached.wordsReady === (diff.hunks.length === 0 || diff.hunks[0].words !== null)) {
+  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
+  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {
     return cached.value;
   }
   const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
   for (const h of diff.hunks) {
     if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
-    const paired = new Map((h.words || []).map(pair => [pair.b, pair]));
+    const paired = new Map((h.words || []).map(p => [p.b, p]));
     for (let j = h.b0; j < h.b1; j++) {
       if (j <= skip || !diff.b[j].trim()) continue;
       const pair = paired.get(j);
-      if (pair && pair.added.length && pair.added.every(([from, to]) => to - from < diff.b[j].length)) for (const [from, to] of pair.added) marks.push({ line: j, from, to });
-      else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
+      if (pair && pair.added.length && pair.added.every(([f, to]) => to - f < diff.b[j].length)) {
+        for (const [f, to] of pair.added) marks.push({ line: j, from: f, to });
+      } else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
     }
   }
-  const value = { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
-  if (diff?.hunks) {
-    headMarksCache.set(diff.hunks, {
-      aLen: diff.a.length,
-      bLen: diff.b.length,
-      hunksLen: diff.hunks.length,
-      wordsReady: diff.hunks.length === 0 || diff.hunks[0].words !== null,
-      value,
-    });
-  }
+  const value = { lines: [...lines], marks, gaps: gaps.filter(l => l > skip) };
+  if (diff?.hunks) headMarksCache.set(diff.hunks, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, wordsReady: ready, value });
   return value;
 }
+
 function lineMap(head, current) {
   const map = new Map();
-  const hLen = head.length, cLen = current.length;
   let prefix = 0;
-  while (prefix < hLen && prefix < cLen && head[prefix] === current[prefix]) {
-    map.set(prefix, prefix);
-    prefix++;
-  }
-  if (prefix === hLen && prefix === cLen) return map;
-  const hunks = diffKeys(head, current, MAX_EDITS, trimTrailingSpace);
+  while (prefix < head.length && prefix < current.length && head[prefix] === current[prefix]) { map.set(prefix, prefix); prefix++; }
+  if (prefix === head.length && prefix === current.length) return map;
   let a = prefix, b = prefix;
-  for (let idx = 0; idx < hunks.length; idx++) {
-    const h = hunks[idx];
+  for (const h of diffKeys(head, current, MAX_EDITS, trimTrailingSpace)) {
     while (a < h.a0 && b < h.b0) map.set(a++, b++);
-    a = h.a1; b = h.b1;
+    a = h.a1;
+    b = h.b1;
   }
-  while (a < hLen && b < cLen) map.set(a++, b++);
+  while (a < head.length && b < current.length) map.set(a++, b++);
   return map;
 }
 
 function laneLayout(changes, gap = VIEW_GAP) {
   const lane = changes.map(() => 0), edges = [], spans = [], last = new Map();
-  for (let index = changes.length - 1; index >= 0; index--) {
-    const change = changes[index], editor = change.editor || "", start = timeOf(change.firstAt || change.at), end = Math.max(start, timeOf(change.at));
-    let span = last.get(editor);
-    if (!span || start - span.end >= gap) { span = { start, end, members: [] }; spans.push(span); last.set(editor, span); }
-    span.end = Math.max(span.end, end); span.members.push(index);
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const c = changes[i], ed = c.editor || "", start = timeOf(c.firstAt || c.at), end = Math.max(start, timeOf(c.at));
+    let sp = last.get(ed);
+    if (!sp || start - sp.end >= gap) { sp = { start, end, members: [] }; spans.push(sp); last.set(ed, sp); }
+    sp.end = Math.max(sp.end, end);
+    sp.members.push(i);
   }
   const ends = [];
-  for (const span of spans.sort((a, b) => a.start - b.start || b.members[0] - a.members[0])) {
-    let free = ends.findIndex(end => end < span.start);
+  for (const sp of spans.sort((a, b) => a.start - b.start || b.members[0] - a.members[0])) {
+    let free = ends.findIndex(e => e < sp.start);
     if (free < 0) free = ends.push(0) - 1;
-    ends[free] = span.end; span.lane = free;
-    for (const index of span.members) lane[index] = free;
+    ends[free] = sp.end;
+    sp.lane = free;
+    for (const i of sp.members) lane[i] = free;
   }
-  const trunk = changes.map((_, index) => index).filter(index => lane[index] === 0);
+  const trunk = changes.map((_, i) => i).filter(i => lane[i] === 0);
   for (let k = 0; k < trunk.length; k++) edges.push({ from: trunk[k], to: k ? trunk[k - 1] : -1, branch: -1 });
-  for (const span of spans.filter(item => item.lane > 0)) {
-    const members = span.members, oldest = members[0], newest = members.at(-1);
-    const before = trunk.find(index => index > oldest), after = trunk.findLast(index => index < newest);
+  for (const sp of spans.filter(s => s.lane > 0)) {
+    const m = sp.members, oldest = m[0], newest = m.at(-1);
+    const before = trunk.find(i => i > oldest), after = trunk.findLast(i => i < newest);
     if (before !== undefined) edges.push({ from: before, to: oldest, branch: oldest });
-    for (let k = 1; k < members.length; k++) edges.push({ from: members[k - 1], to: members[k], branch: oldest });
+    for (let k = 1; k < m.length; k++) edges.push({ from: m[k - 1], to: m[k], branch: oldest });
     edges.push({ from: newest, to: after ?? -1, branch: oldest });
   }
   return { lanes: Math.max(1, ends.length), lane, edges };
 }
+
 function rangeKeys(keys, anchor, target, extend = false) {
   const from = keys.indexOf(anchor), to = keys.indexOf(target);
-  if (to < 0) return [];
-  if (!extend || from < 0) return [keys[to]];
-  return keys.slice(Math.min(from, to), Math.max(from, to) + 1);
+  return to < 0 ? [] : !extend || from < 0 ? [keys[to]] : keys.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
 function netChange(changes) {
-  const sorted = [...changes].sort((a, b) => timeOf(a.at) - timeOf(b.at)), oldest = sorted[0], newest = sorted.at(-1);
-  return { path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base, head: newest.head, editor: newest.editor, at: newest.at, firstAt: oldest.firstAt || oldest.at };
+  const s = [...changes].sort((a, b) => timeOf(a.at) - timeOf(b.at)), o = s[0], n = s.at(-1);
+  return { path: n.path, oldPath: o.oldPath ?? o.path, base: o.base, head: n.head, editor: n.editor, at: n.at, firstAt: o.firstAt || o.at };
 }
-function plainLine(text) {
-  return String(text || "").replace(/^\s*(?:>\s*)*(?:[-*+]\s+(?:\[.\]\s+)?|\d{1,9}[.)]\s+|#{1,6}\s+)?/, "")
-    .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/!?\[\[([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/==|\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
-}
+const plainLine = text => String(text || "")
+  .replace(/^\s*(?:>\s*)*(?:[-*+]\s+(?:\[.\]\s+)?|\d{1,9}[.)]\s+|#{1,6}\s+)?/, "")
+  .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/!?\[\[([^\]]*)\]\]/g, "$1")
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/==|\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
 const clip = (text, limit = 40) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 const fragment = text => plainLine(text).replace(/^[\s\p{Ps}\p{Pd}\p{Po}]+|[\s\p{Pe}]+$/gu, "");
-function frontmatterKeys(lines, end, indices, into) {
-  for (const index of indices) {
-    if (index <= 0 || index >= end) continue;
-    for (let i = index; i > 0; i--) { const key = /^([^\s#:-][^:]*):/.exec(lines[i])?.[1]?.trim(); if (key) { into.add(key); break; } }
+
+function frontmatterKeys(lines, end, from, to, into) {
+  for (let idx = Math.max(from, 1), hi = Math.min(to, end); idx < hi; idx++) {
+    for (let i = idx; i > 0; i--) {
+      const k = /^([^\s#:-][^:]*):/.exec(lines[i])?.[1]?.trim();
+      if (k) { into.add(k); break; }
+    }
   }
 }
 function changeSummary(diff, change = {}) {
@@ -319,19 +309,17 @@ function changeSummary(diff, change = {}) {
   const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b), keys = new Set();
   let removed = "";
   for (const h of diff.hunks) {
-    const pairs = new Map((h.words || []).map(pair => [pair.b, pair])), gone = new Map((h.words || []).map(pair => [pair.a, pair]));
-    const body = [];
-    for (let j = h.b0; j < h.b1; j++) if (j > endB) body.push(j);
-    frontmatterKeys(diff.b, endB, Array.from({ length: h.b1 - h.b0 }, (_, k) => h.b0 + k).filter(j => j <= endB), keys);
-    frontmatterKeys(diff.a, endA, Array.from({ length: h.a1 - h.a0 }, (_, k) => h.a0 + k).filter(i => i <= endA), keys);
-    for (const j of body) {
+    const pairs = new Map((h.words || []).map(p => [p.b, p])), gone = new Map((h.words || []).map(p => [p.a, p]));
+    frontmatterKeys(diff.b, endB, h.b0, h.b1, keys);
+    frontmatterKeys(diff.a, endA, h.a0, h.a1, keys);
+    for (let j = Math.max(h.b0, endB + 1); j < h.b1; j++) {
       const pair = pairs.get(j), line = diff.b[j];
-      const text = pair ? fragment(pair.added.map(([from, to]) => line.slice(from, to)).join(" … ")) : plainLine(line);
+      const text = pair ? fragment(pair.added.map(([f, to]) => line.slice(f, to)).join(" … ")) : plainLine(line);
       if (text) return { kind: pair && pair.removed.length ? "changed" : "added", text: clip(text), keys: [] };
     }
     for (let i = Math.max(h.a0, endA + 1); i < h.a1 && !removed; i++) {
       const pair = gone.get(i), line = diff.a[i];
-      removed = pair ? fragment(pair.removed.map(([from, to]) => line.slice(from, to)).join(" … ")) : plainLine(line);
+      removed = pair ? fragment(pair.removed.map(([f, to]) => line.slice(f, to)).join(" … ")) : plainLine(line);
     }
   }
   if (removed) return { kind: "removed", text: clip(removed), keys: [] };
@@ -339,35 +327,42 @@ function changeSummary(diff, change = {}) {
   if (change.oldPath && change.oldPath !== change.path) return { kind: "renamed", text: titleOf(change.path), keys: [] };
   return { kind: "none", text: "", keys: [] };
 }
+
 function propertyChanges(before, after) {
   const a = before && typeof before === "object" ? before : {}, b = after && typeof after === "object" ? after : {}, list = [];
-  const text = value => clip(value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value), 28);
-  const items = value => (Array.isArray(value) ? value : value === null || value === undefined || value === "" ? [] : [value]).map(text);
+  const text = v => clip(v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v), 28);
+  const items = v => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).map(text);
   for (const key of [...new Set([...Object.keys(b), ...Object.keys(a)])]) {
     const had = Object.hasOwn(a, key), has = Object.hasOwn(b, key);
     if (had && has && JSON.stringify(a[key]) === JSON.stringify(b[key])) continue;
     if (Array.isArray(a[key]) || Array.isArray(b[key])) {
-      const from = items(a[key]), to = items(b[key]), added = to.filter(item => !from.includes(item)), removed = from.filter(item => !to.includes(item));
+      const from = items(a[key]), to = items(b[key]);
+      const added = to.filter(i => !from.includes(i)), removed = from.filter(i => !to.includes(i));
       list.push(added.length || removed.length ? { key, kind: "list", added, removed } : { key, kind: "changed", from: from.join(", "), to: to.join(", ") });
     } else if (!had) list.push({ key, kind: "added", to: text(b[key]) });
     else if (!has) list.push({ key, kind: "removed", from: text(a[key]) });
     else {
       let from = text(a[key]), to = text(b[key]);
-      const year = /^(\d{4})-\d{2}-\d{2}/;
-      if (year.exec(from)?.[1] && year.exec(from)?.[1] === year.exec(to)?.[1]) { from = from.slice(5); to = to.slice(5); }
+      const yr = /^(\d{4})-\d{2}-\d{2}/, yf = yr.exec(from)?.[1];
+      if (yf && yf === yr.exec(to)?.[1]) { from = from.slice(5); to = to.slice(5); }
       list.push({ key, kind: "changed", from, to });
     }
   }
   return list;
 }
+
 function headingsOf(lines, after = -1) {
   const list = [];
   let fence = null;
   for (let i = after + 1; i < lines.length; i++) {
-    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null; continue; }
-    const heading = fence ? null : /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(lines[i]);
-    if (heading) list.push({ line: i, level: heading[1].length, text: plainLine(heading[2]) });
+    const m = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
+    if (m) {
+      if (!fence) fence = m[1];
+      else if (m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const h = fence ? null : /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(lines[i]);
+    if (h) list.push({ line: i, level: h[1].length, text: plainLine(h[2]) });
   }
   return list;
 }
@@ -375,72 +370,57 @@ function trailAt(headings, line) {
   const trail = [];
   let level = 7;
   for (let i = headings.length - 1; i >= 0 && level > 1; i--) {
-    const heading = headings[i];
-    if (heading.line < line && heading.level < level) { trail.unshift(heading.text); level = heading.level; }
+    if (headings[i].line < line && headings[i].level < level) { trail.unshift(headings[i].text); level = headings[i].level; }
   }
   return trail;
 }
 function lineOwners(steps, { added = new Map(), removed = new Map() } = {}) {
-  for (const step of steps) {
-    const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
+  for (const s of steps) {
+    const a = String(s.before ?? "").split("\n"), b = String(s.after ?? "").split("\n");
     for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), s.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), s.editor || "");
     }
   }
   return { added, removed };
 }
 function hunkOwners(diff, h, owners) {
   const found = new Set();
-  for (let i = h.a0; i < h.a1; i++) {
-    if (!diff.a[i].trim()) continue;
-    const k = trimTrailingSpace(diff.a[i]);
-    if (owners.removed.has(k)) found.add(owners.removed.get(k));
-  }
-  for (let j = h.b0; j < h.b1; j++) {
-    if (!diff.b[j].trim()) continue;
-    const k = trimTrailingSpace(diff.b[j]);
-    if (owners.added.has(k)) found.add(owners.added.get(k));
-  }
+  const scan = (lines, from, to, map) => {
+    for (let i = from; i < to; i++) {
+      if (!lines[i].trim()) continue;
+      const k = trimTrailingSpace(lines[i]);
+      if (map.has(k)) found.add(map.get(k));
+    }
+  };
+  scan(diff.a, h.a0, h.a1, owners.removed);
+  scan(diff.b, h.b0, h.b1, owners.added);
   return [...found];
 }
 
-const diffModelWeakCache = new WeakMap();
-
 function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
-  const fullHunks = hunks === diff.hunks;
-  const optKey = `${props ? 1 : 0}:${context}:${minFold}`;
+  const fullHunks = hunks === diff.hunks, optKey = `${props ? 1 : 0}:${context}:${minFold}`;
   if (fullHunks && diff?.hunks) {
-    const bucket = diffModelWeakCache.get(diff.hunks);
-    const entry = bucket?.get(optKey);
-    if (entry && entry.aLen === diff.a.length && entry.bLen === diff.b.length && entry.hunksLen === diff.hunks.length
-      && entry.firstB === diff.b[0] && entry.lastB === diff.b[diff.b.length - 1]) {
-      return entry.result;
+    const e = diffModelCache.get(diff.hunks)?.get(optKey);
+    if (e && e.aLen === diff.a.length && e.bLen === diff.b.length && e.hunksLen === diff.hunks.length && e.firstB === diff.b[0] && e.lastB === diff.b.at(-1)) {
+      return e.result;
     }
   }
-
   const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
-  const endB = diff.b.length - (diff.b.length > 1 && diff.b[diff.b.length - 1] === "" ? 1 : 0), start = skipB + 1;
+  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
   const old = new Int32Array(diff.b.length).fill(-1);
   let a = 0, b = 0;
-  for (let i = 0; i < diff.hunks.length; i++) {
-    const h = diff.hunks[i];
-    while (a < h.a0 && b < h.b0) old[b++] = a++;
-    a = h.a1; b = h.b1;
-  }
+  for (const h of diff.hunks) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
   while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
-
-  const shown = [];
-  for (const h of hunks) {
-    const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start), a1 = Math.max(a0, h.a1), b1 = Math.max(b0, Math.min(h.b1, endB));
-    if (a1 > a0 || b1 > b0) shown.push({ h, a0, a1, b0, b1 });
-  }
-  const segments = [], headings = headingsOf(diff.b, skipB);
-  const result = { segments, headings, old };
+  const shown = hunks.map(h => {
+    const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start);
+    return { h, a0, b0, a1: Math.max(a0, h.a1), b1: Math.max(b0, Math.min(h.b1, endB)) };
+  }).filter(s => s.a1 > s.a0 || s.b1 > s.b0);
+  const segments = [], headings = headingsOf(diff.b, skipB), result = { segments, headings, old };
   if (shown.length) {
     let block = null;
-    const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
-    const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
+    const open = line => segments.push((block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }));
+    const same = (f, to) => { for (let j = f; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
     for (let k = 0; k <= shown.length; k++) {
       const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
       const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
@@ -450,83 +430,63 @@ function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT,
       if (!next) break;
       if (!block) open(next.b0);
       same(tail, g1);
-      block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
+      block.rows.push({ kind: "change", removed: range(next.a0, next.a1), added: range(next.b0, next.b1) });
       block.hunks.push(next.h);
     }
   }
-
   if (fullHunks && diff?.hunks) {
-    let bucket = diffModelWeakCache.get(diff.hunks);
-    if (!bucket) { bucket = new Map(); diffModelWeakCache.set(diff.hunks, bucket); }
-    bucket.set(optKey, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b[diff.b.length - 1], result });
+    let bucket = diffModelCache.get(diff.hunks);
+    if (!bucket) diffModelCache.set(diff.hunks, (bucket = new Map()));
+    bucket.set(optKey, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b.at(-1), result });
   }
   return result;
 }
 
-function seenEntries(value) {
-  const notes = new Map();
-  if (value && typeof value === "object" && value.notes && typeof value.notes === "object") {
-    for (const [key, at] of Object.entries(value.notes)) if (Number.isSafeInteger(at)) notes.set(key, at);
-  }
-  return notes;
-}
-
 function storedSeen(app) {
-  let value = null;
-  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch { value = null; }
-  return value && typeof value === "object" && Number.isSafeInteger(value.since) ? { since: value.since, notes: seenEntries(value) } : null;
+  let v = null;
+  try { v = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch {}
+  if (!v || typeof v !== "object" || !Number.isSafeInteger(v.since)) return null;
+  const notes = new Map();
+  if (v.notes && typeof v.notes === "object") {
+    for (const [k, at] of Object.entries(v.notes)) if (Number.isSafeInteger(at)) notes.set(k, at);
+  }
+  return { since: v.since, notes };
 }
-
 function seenRegistry(app) {
   if (!app || typeof app !== "object") return null;
-  const existing = app[SEEN_REGISTRY_KEY];
-  if (existing) return existing;
-  const registry = { since: null, marks: new Map(), timer: null };
-  try { Object.defineProperty(app, SEEN_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
-  catch { return registry; }
-  return registry;
+  if (app[SEEN_REG]) return app[SEEN_REG];
+  const reg = { since: null, marks: new Map(), timer: null };
+  try { Object.defineProperty(app, SEEN_REG, { value: reg, configurable: true, enumerable: false, writable: false }); } catch {}
+  return reg;
 }
-
-function flushSeen(app, registry = app?.[SEEN_REGISTRY_KEY]) {
-  if (!registry) return;
-  if (registry.timer) { clearTimeout(registry.timer); registry.timer = null; }
-  if (!registry.marks.size && registry.since === null) return;
+function scheduleSeenSave(app, reg) {
+  if (reg.timer) return;
+  reg.timer = setTimeout(() => { reg.timer = null; flushSeen(app, reg); }, SEEN_SAVE_DELAY_MS);
+  reg.timer.unref?.();
+}
+function flushSeen(app, reg = app?.[SEEN_REG]) {
+  if (!reg) return;
+  if (reg.timer) { clearTimeout(reg.timer); reg.timer = null; }
+  if (!reg.marks.size && reg.since === null) return;
   const stored = storedSeen(app), notes = stored?.notes || new Map();
-  for (const [key, at] of registry.marks) if (!(notes.get(key) >= at)) notes.set(key, at);
-  const since = stored?.since ?? registry.since ?? Date.now();
-  const kept = [...notes].sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
-  try {
-    app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept) });
-    registry.marks.clear(); registry.since = null;
-  } catch { scheduleSeenSave(app, registry); }
+  for (const [k, at] of reg.marks) if (!(notes.get(k) >= at)) notes.set(k, at);
+  const since = stored?.since ?? reg.since ?? Date.now(), kept = [...notes].sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
+  try { app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept) }); reg.marks.clear(); reg.since = null; }
+  catch { scheduleSeenSave(app, reg); }
 }
-
-function scheduleSeenSave(app, registry) {
-  if (registry.timer) return;
-  registry.timer = setTimeout(() => { registry.timer = null; flushSeen(app, registry); }, SEEN_SAVE_DELAY_MS);
-  registry.timer.unref?.();
-}
-
-function seenBaseline(app, registry) {
-  const stored = storedSeen(app);
-  if (stored) return stored;
-  if (registry && registry.since === null) { registry.since = Date.now(); scheduleSeenSave(app, registry); }
-  return { since: registry?.since ?? Date.now(), notes: new Map() };
-}
-
 function lastSeen(app, actor, path) {
-  const registry = seenRegistry(app), baseline = seenBaseline(app, registry);
-  const keys = [...new Set([`${actor || ""}\0${path}`, `\0${path}`])];
-  const marks = keys.flatMap(key => [baseline.notes.get(key), registry?.marks.get(key)]).filter(Number.isSafeInteger);
-  return marks.length ? Math.max(...marks) : baseline.since;
+  const reg = seenRegistry(app), stored = storedSeen(app);
+  if (!stored && reg && reg.since === null) { reg.since = Date.now(); scheduleSeenSave(app, reg); }
+  const base = stored || { since: reg?.since ?? Date.now(), notes: new Map() };
+  const marks = [...new Set([`${actor || ""}\0${path}`, `\0${path}`])].flatMap(k => [base.notes.get(k), reg?.marks.get(k)]).filter(Number.isSafeInteger);
+  return marks.length ? Math.max(...marks) : base.since;
 }
-
 function markSeen(app, actor, path, at = Date.now()) {
-  const registry = seenRegistry(app);
-  if (!registry || typeof path !== "string" || !path || !Number.isSafeInteger(at)) return;
-  const key = `${actor || ""}\0${path}`;
-  if (!(registry.marks.get(key) >= at)) registry.marks.set(key, at);
-  scheduleSeenSave(app, registry);
+  const reg = seenRegistry(app);
+  if (!reg || typeof path !== "string" || !path || !Number.isSafeInteger(at)) return;
+  const k = `${actor || ""}\0${path}`;
+  if (!(reg.marks.get(k) >= at)) reg.marks.set(k, at);
+  scheduleSeenSave(app, reg);
 }
 
 async function revealChange(app, change, options = {}) {
@@ -534,23 +494,22 @@ async function revealChange(app, change, options = {}) {
   const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
   const open = { focus: options?.focus !== false, ...(options?.newLeaf ? { newLeaf: options.newLeaf } : {}) };
   const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
-  const fallback = async () => {
-    try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); }
-    catch {}
-    return false;
-  };
-  const valid = typeof options?.valid === "function" ? options.valid : validChange;
-  if (!valid(change) || !file()) return fallback();
+  const fallback = async () => { try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); } catch {} return false; };
+  if (!(typeof options?.valid === "function" ? options.valid : validChange)(change) || !file()) return fallback();
   let texts;
-  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
+  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); }
+  catch { return fallback(); }
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
   const place = current => {
-    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
-    for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
-    const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
-    return { lines, marks, first: Math.min(...lines, ...marks.map(mark => mark.line)) };
+    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(i => map.get(i)).filter(Number.isInteger);
+    for (const g of found.gaps) {
+      const at = map.get(Math.min(g, diff.b.length - 1)) ?? map.get(g - 1);
+      if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at);
+    }
+    const marks = found.marks.map(m => ({ ...m, line: map.get(m.line) })).filter(m => Number.isInteger(m.line));
+    return { lines, marks, first: Math.min(...lines, ...marks.map(m => m.line)) };
   };
   let saved;
   try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
@@ -559,135 +518,99 @@ async function revealChange(app, change, options = {}) {
   let opened;
   try { opened = await revealInNote(app, { path, line: spot.first, flash: false }, open); } catch { return fallback(); }
   if (!opened?.ok) return fallback();
-  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === path)?.view, mode = view?.getMode?.();
-  if (mode === "source" && view.editor?.cm) { const live = normalize(view.editor.cm.state.doc.toString()); if (live !== saved) spot = place(live); }
+  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(i => i.view?.file?.path === path)?.view;
+  const mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const live = normalize(view.editor.cm.state.doc.toString());
+    if (live !== saved) spot = place(live);
+  }
   const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
   try {
     if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
-    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(mark => mark.line)], ms)) > 0;
+    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(m => m.line)], ms)) > 0;
   } catch {}
   return false;
 }
 
-function parseVersionParts(version) {
-  if (typeof version === "number" && Number.isFinite(version)) return [version];
-  const m = String(version || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
-  if (!m) return [0, 0, 0, ""];
-  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || "~"];
-}
 function compareStamps(a, b) {
-  const pa = parseVersionParts(a), pb = parseVersionParts(b);
+  const parts = v => {
+    if (typeof v === "number" && Number.isFinite(v)) return [v, 0, 0, ""];
+    const m = String(v || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+    return m ? [+m[1], +m[2], +m[3], m[4] || "~"] : [0, 0, 0, ""];
+  };
+  const pa = parts(a), pb = parts(b);
   for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  if (pa[3] === pb[3]) return 0;
-  return String(pa[3]).localeCompare(String(pb[3]), "en", { numeric: true });
+  return pa[3] === pb[3] ? 0 : String(pa[3]).localeCompare(String(pb[3]), "en", { numeric: true });
 }
-function hubOf(app) {
+const hubOf = app => (app[HUB] == null ? (app[HUB] = { version: 1, owners: [], active: null }) : app[HUB]?.version === 1 && Array.isArray(app[HUB].owners) ? app[HUB] : null);
+let ChangesView = null;
+const viewClass = () => (ChangesView ||= require("./changes-view").ChangesView);
+
+function activate(app, hub, owner) {
+  const saved = [];
+  for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch {}
+  if (hub.active && hub.active !== owner) try { app.viewRegistry.unregisterView?.(VIEW); } catch {}
+  hub.active = owner;
+  if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
+  for (const e of saved) if (e.state) try { if (!e.leaf.getViewState?.()?.state?.path && e.state?.state?.path) void e.leaf.setViewState?.(e.state); } catch {}
+}
+function release(app, owner) {
   const hub = app[HUB];
-  if (hub === undefined || hub === null) return (app[HUB] = { version: 1, owners: [], active: null });
-  if (hub?.version === 1 && Array.isArray(hub.owners)) return hub;
-  return null;
+  if (hub?.version !== 1 || !Array.isArray(hub.owners)) return;
+  hub.owners = hub.owners.filter(i => i !== owner);
+  if (hub.active !== owner) return;
+  hub.active = null;
+  try { app.viewRegistry.unregisterView(VIEW); } catch {}
+  const next = [...hub.owners].filter(i => i.plugin?._loaded !== false).sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
+  if (next) { activate(app, hub, next); return; }
+  if (owner.plugin?._userDisabled) try { app.workspace.detachLeavesOfType(VIEW); } catch {}
+  delete app[HUB];
 }
 function registerChangesView(plugin, options = {}) {
   const app = plugin?.app, hub = typeof app?.viewRegistry?.registerView === "function" && typeof plugin.register === "function" ? hubOf(app) : null;
   if (!hub) return false;
   const stamp = options.stamp || plugin?.manifest?.version || "0.0.0";
-  let owner = hub.owners.find(item => item.plugin === plugin);
+  let owner = hub.owners.find(i => i.plugin === plugin);
   if (!owner) {
     owner = { plugin, stamp, create: leaf => new (viewClass())(leaf) };
     plugin.register(() => flushSeen(app));
     hub.owners.push(owner);
     plugin.register(() => release(app, owner));
-  } else {
-    owner.stamp = stamp;
-  }
+  } else owner.stamp = stamp;
   if (!hub.active || compareStamps(owner.stamp, hub.active.stamp) > 0) activate(app, hub, owner);
   return true;
 }
-function activate(app, hub, owner) {
-  const saved = [];
-  for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) {
-    try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch {}
-  }
-  if (hub.active && hub.active !== owner) {
-    try { app.viewRegistry.unregisterView?.(VIEW); } catch {}
-  }
-  hub.active = owner;
-  if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
-  for (const entry of saved) {
-    if (!entry.state) continue;
-    try {
-      const current = entry.leaf.getViewState?.();
-      if (!current?.state?.path && entry.state?.state?.path) void entry.leaf.setViewState?.(entry.state);
-    } catch {}
-  }
-}
-function release(app, owner) {
-  const hub = app[HUB];
-  if (hub?.version !== 1 || !Array.isArray(hub.owners)) return;
-  hub.owners = hub.owners.filter(item => item !== owner);
-  if (hub.active !== owner) return;
-  hub.active = null;
-  try { app.viewRegistry.unregisterView(VIEW); } catch {}
-  const next = [...hub.owners]
-    .filter(item => item.plugin?._loaded !== false)
-    .sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
-  if (next) { activate(app, hub, next); return; }
-  if (owner.plugin?._userDisabled) { try { app.workspace.detachLeavesOfType(VIEW); } catch {} }
-  delete app[HUB];
-}
-function ensureView(app) {
-  if (app?.[HUB]?.active || app?.viewRegistry?.getViewCreatorByType?.(VIEW)) return;
-  const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(plugin => plugin && plugin._loaded !== false);
-  if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
-}
-function report(app, level, event, fields = {}) {
-  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch {}
-}
-function identityApi(app) { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
-function actorOf(app) { try { const login = identityApi(app)?.getActor?.(); return typeof login === "string" && LOGIN.test(login) ? login : ""; } catch { return ""; } }
 function followPath(app, path) {
   if (app?.vault?.getAbstractFileByPath?.(path)) return path;
   try {
-    const cap = getCapability(app, "moves");
-    if (typeof cap?.resolve === "function") {
-      const moved = cap.resolve(path);
-      if (typeof moved === "string" && moved) return moved;
-    }
+    const cap = getCapability(app, "moves")?.resolve?.(path);
+    if (typeof cap === "string" && cap) return cap;
     const next = identityApi(app)?.moves?.resolve?.(path);
     return typeof next === "string" && next ? next : path;
   } catch { return path; }
 }
-
-function leafPath(app, leaf) {
-  let stored = "";
-  try { stored = leaf?.getViewState?.()?.state?.path; } catch { return ""; }
-  return typeof stored === "string" && stored ? followPath(app, stored) : "";
-}
-
+const leafPath = (app, leaf) => { try { const s = leaf?.getViewState?.()?.state?.path; return typeof s === "string" && s ? followPath(app, s) : ""; } catch { return ""; } };
 async function openChanges(app, path, options = {}) {
   if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
-  const where = followPath(app, path), actor = actorOf(app);
+  const where = followPath(app, path), actor = actorOf(app), ws = app.workspace;
   const since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, where);
-  const workspace = app.workspace;
-  const find = () => workspace.getLeavesOfType(VIEW).find(leaf => leafPath(app, leaf) === where);
-  const existing = find();
-  ensureView(app);
-  const leaf = existing || find() || workspace.getLeaf("tab");
+  const find = () => ws.getLeavesOfType(VIEW).find(l => leafPath(app, l) === where), existing = find();
+  if (!app?.[HUB]?.active && !app?.viewRegistry?.getViewCreatorByType?.(VIEW)) {
+    const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(p => p && p._loaded !== false);
+    if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
+  }
+  const leaf = existing || find() || ws.getLeaf("tab");
   await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(validChange(options?.change) ? { change: options.change } : {}) } });
-  try { await workspace.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
+  try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
   markSeen(app, actor, where);
-  try { options?.onSeen?.(); } catch (error) { report(app, "warn", "changes.on-seen-failed", { data: { error: error?.name || "Error" } }); }
+  try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
   return leaf;
 }
 
-let ChangesView = null;
-function viewClass() {
-  return (ChangesView ||= require("./changes-view").ChangesView);
-}
-
 module.exports = {
-  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen, headMarks, lineMap, sizes, validChange,
-  laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf, trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW,
-  readHistory, readTexts, computeChanges, startupTurn, followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf,
-  NOTE_CHANGES_LIMIT: LIMIT, VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS, SEEN_REGISTRY_KEY,
+  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen,
+  headMarks, lineMap, sizes, validChange, laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf,
+  trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW, readHistory, readTexts, computeChanges, startupTurn,
+  followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf, NOTE_CHANGES_LIMIT: LIMIT,
+  VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS,
 };

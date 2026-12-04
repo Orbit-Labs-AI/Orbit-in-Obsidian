@@ -8,5 +8,5 @@ module.exports = {
   "Could not load.": "无法加载。",
   "Nothing to show.": "暂无内容。",
   "Saving…": "正在保存…",
-  "Not saved.": "未保存。"
+  "Not saved.": "未保存。",
 };

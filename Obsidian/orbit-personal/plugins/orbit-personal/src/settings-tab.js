@@ -37,7 +37,8 @@ class PersonalSettingsTab extends PluginSettingTab {
     new Setting(container).setName(t("Slider length")).setDesc(t("Length of the status-bar slider in pixels (60–240)."))
       .addSlider(slider => slider.setLimits(textWidth.SLIDER_LENGTH.min, textWidth.SLIDER_LENGTH.max, 1).setValue(settings.textWidthSliderLength).setDynamicTooltip()
         .onChange(value => { void save({ textWidthSliderLength: value }); }));
-    container.createEl("p", { cls: "orbit-personal-settings-note", text: t("The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).") });
+    container.createEl("p", { cls: "orbit-personal-settings-note",
+      text: t("The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).") });
   }
 
   refresh() { if (this.containerEl?.isConnected) this.display(); }

@@ -1,7 +1,10 @@
 body {
+  --orbit-ui-radius-xs: 4px;
   --orbit-ui-radius-s: 6px;
   --orbit-ui-radius-m: 10px;
   --orbit-ui-radius-l: 14px;
+  --orbit-ui-radius-xl: 18px;
+  --orbit-ui-radius-pill: 999px;
   --orbit-ui-border: var(--background-modifier-border);
   --orbit-ui-border-strong: var(--background-modifier-border-hover);
   --orbit-ui-surface: var(--background-primary);
@@ -32,9 +35,6 @@ body {
   --orbit-ui-space-8: 20px;
   --orbit-ui-space-9: 24px;
   --orbit-ui-space-10: 32px;
-  --orbit-ui-radius-xs: 4px;
-  --orbit-ui-radius-xl: 18px;
-  --orbit-ui-radius-pill: 999px;
   --orbit-ui-text-2xs: 10.5px;
   --orbit-ui-text-xs: 11.5px;
   --orbit-ui-text-s: 12px;
@@ -56,6 +56,7 @@ body {
   --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);
   --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);
   --orbit-ui-overlay-bg: var(--background-primary);
+  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);
   --orbit-ui-z-sticky: 3;
   --orbit-ui-z-float: 5;
   --orbit-ui-z-overlay: var(--layer-menu, 65);
@@ -83,7 +84,6 @@ body {
   --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);
   --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);
   --orbit-ui-thumb: var(--background-primary);
-  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);
   --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);
   --orbit-ui-switch-thumb: var(--background-primary);
 }

@@ -1,34 +1,24 @@
 "use strict";
 
-const FLASH_MS = 1800;
-const CHANGE_MS = 6000;
-const FLASH = "orbit-reveal-flash";
-const CHANGE = "orbit-change-flash";
-const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms";
-const FLASH_TIMER_PROPERTY = "__orbitRevealTimer";
-const FLASH_LAYER = "flash";
+const FLASH_MS = 1800, CHANGE_MS = 6000;
+const FLASH = "orbit-reveal-flash", CHANGE = "orbit-change-flash";
+const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms", FLASH_TIMER_PROPERTY = "__orbitRevealTimer", FLASH_LAYER = "flash";
 
 function ensureFlashStyle(doc) {
   if (!doc || typeof doc.createElement !== "function") return null;
-  return require("../ui/kit-styles").ensureKitStyles(doc, FLASH_LAYER);
-}
-
-function scrollIntoViewIfAttached(element, block) {
-  try {
-    element.scrollIntoView?.({ block, behavior: "auto" });
-  } catch {}
-}
-
-function restartAnimation(element, className) {
-  element.classList.remove(className);
-  void element.offsetWidth;
+  const rt = require("../ui/kit-styles-runtime");
+  if (!rt.KIT_LAYER_SOURCES[FLASH_LAYER].length) {
+    rt.registerKitLayer(FLASH_LAYER, [() => require("../styles/flash.css")]);
+  }
+  return rt.ensureKitStyles(doc, FLASH_LAYER);
 }
 
 function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureFlashStyle(element.ownerDocument);
-  if (scroll) scrollIntoViewIfAttached(element, block);
-  restartAnimation(element, className);
+  if (scroll) { try { element.scrollIntoView?.({ block, behavior: "auto" }); } catch {} }
+  element.classList.remove(className);
+  void element.offsetWidth;
   element.style?.setProperty?.(FLASH_DURATION_PROPERTY, `${flashMs}ms`);
   element.classList.add(className);
   clearTimeout(element[FLASH_TIMER_PROPERTY]);
@@ -39,4 +29,7 @@ function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "cen
   return true;
 }
 
-module.exports = { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement };
+module.exports = {
+  FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER,
+  FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement,
+};

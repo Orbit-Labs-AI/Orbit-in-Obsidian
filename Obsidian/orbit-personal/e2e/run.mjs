@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { buildInto, newEnvironment, removeEnvironment, Run, writeResults } from './harness.mjs';
 
-const SCENARIOS = Object.freeze({ history: () => import('./scenarios/history.mjs'), comments: () => import('./scenarios/comments.mjs'), guide: () => import('./scenarios/guide.mjs'), margin: () => import('./scenarios/margin.mjs'), update: () => import('./scenarios/update.mjs'), thread: () => import('./scenarios/thread.mjs'), follow: () => import('./scenarios/follow.mjs') });
+const SCENARIOS = Object.freeze({ history: () => import('./scenarios/history.mjs'), comments: () => import('./scenarios/comments.mjs'), guide: () => import('./scenarios/guide.mjs'), margin: () => import('./scenarios/margin.mjs'), update: () => import('./scenarios/update.mjs'), thread: () => import('./scenarios/thread.mjs'), follow: () => import('./scenarios/follow.mjs'), 'journey-personal-full': () => import('./scenarios/journey-personal-full.mjs') });
 
 async function main() {
   const names = process.argv.slice(2).filter(arg => !arg.startsWith('--'));

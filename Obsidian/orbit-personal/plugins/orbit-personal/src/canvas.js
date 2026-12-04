@@ -20,9 +20,14 @@ function canvasData(records, { title = "Orbit tasks" } = {}) {
       const id = `task-${record.id}`, y = row * 350 + 50;
       cards.push({ id, type: "text", x: x + 20, y, width: 380, height: 110, text: `**${escape(record.values.title)}**\n\n${escape(record.values.status)}\n\nLinked source below` });
       nodeIds.set(record.id, id);
-      const file = { id: `source-${record.id}`, type: "file", x: x + 20, y: y + 120, width: 380, height: 200, file: record.source.path };
-      if (record.source.blockId) file.subpath = `#^${record.source.blockId}`;
-      cards.push(file);
+      const notePath = typeof record.values?.note === "string" && record.values.note.endsWith(".md")
+        ? record.values.note
+        : typeof record.source?.path === "string" && record.source.path.endsWith(".md") ? record.source.path : "";
+      if (notePath) {
+        const file = { id: `source-${record.id}`, type: "file", x: x + 20, y: y + 120, width: 380, height: 200, file: notePath };
+        if (record.source?.blockId && notePath === record.source.path) file.subpath = `#^${record.source.blockId}`;
+        cards.push(file);
+      }
     });
   });
   for (const record of records) for (const dependency of new Set(record.values.blockedBy || [])) {

@@ -6,6 +6,32 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
+## 0.0.10 — 2026-12-04
+
+Orbit in Obsidian Personal grows to eight plugins (six offline core + two optional network add-ons) while cutting its five original plugins' source footprint by over 40%: structured JSONL task storage with an inline detail pane, a single-user Choice Log, single-user Document Lifecycle with an automatic attachment registry, offline Diagrams, standalone Orbit PDF, and optional Personal Projects and Link Cards — all inside the single `Orbit/` store folder with zero accounts or team wording.
+
+### Highlights
+
+- **Structured Task DB & Master-Detail Board**: New tasks live in per-device JSONL files under `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` (legacy `Orbit/任务.md` migrates losslessly once); Board adds an inline task detail pane beside list/table/board/whiteboard layouts, a **Choices** tab, a **Comments** tab, and shared router navigation.
+- **Choice Log**: Capture personal choices, trade-offs, options, conclusions, and optional revisit reminders under `Orbit/data/choices/<uuid>.json`, embed them in notes via ` ```orbit-choice ` blocks, and review due revisits in Board and Notify.
+- **Document Lifecycle & Attachment Registry**: Check backlinks, linked tasks, and referenced attachments before archiving or restoring notes (no Git required), backed by `Orbit/data/attachments.json` and orphan detection.
+- **Six Offline Core + Two Optional Network Plugins**: `orbit-diagrams` (offline Pele + Obsidian Mermaid rendering, zero Kit CSS) joins the six default offline plugins; `orbit-projects` (GitHub repository PR/Issue dashboard and sanitized publications in `Orbit/projects.json` and `Orbit/data/publications/`) and `orbit-tweet-card` (rich link cards with Fake-IP `198.18.0.0/15` refusal, zero Kit CSS) are opt-in via `install.mjs --with-network`.
+- **Standalone Orbit PDF**: Orbit PDF now works even when Orbit in Obsidian Personal is turned off, falling back to Obsidian's UI language and reading its own bundled kit.
+
+### Added
+
+- **Orbit in Obsidian Personal**: Structured Task DB (`Orbit/data/tasks/`), Choice Log (`Orbit/data/choices/`), Document Lifecycle & Attachment Auto-Registry (`Orbit/data/attachments.json`, `Orbit/data/doc-meta.json`), shared `OrbitRouter` (`app[Symbol.for("orbit.shared.v1")].router`), and expanded Agent Bridge operations (`choice.*`, `lifecycle.*`, `document.*`, `comment.query`, `comment.capture`, `comment.add`, `comment.edit`, `comment.resolve`, `comment.reattach`, `comment.open`).
+- **Orbit Diagrams** (`orbit-diagrams`): Renders Mermaid and Pele diagrams cleanly in Reading view and Live Preview without carrying any UI Kit stylesheet.
+- **Orbit Projects** (`orbit-projects`, optional `--with-network`): Personal repository workspace stored in `Orbit/projects.json` with GitHub Issue/PR status, inline diff/comment inspection, sanitized publication snapshots in `Orbit/data/publications/`, and a Notify inbox provider.
+- **Orbit Cards** (`orbit-tweet-card`, optional `--with-network`): Turns X/Twitter and web links into clean offline-cached cards with strict private/Fake-IP network refusal and zero UI Kit CSS.
+- **Orbit Notify**: `registerProvider` / `ProvidedRows` API for plugin sections (including Choice Log revisits and optional Projects alerts), async buffered activity/stats writes, row-signature diffing, and lazy per-tab refresh.
+
+### Fixed
+
+- **History & Comments**: Isolated cross-note history text cache keys (`path\0id`, `BUG-280`), fixed `GitSource.follow()` so HEAD watching awaits repo discovery (`BUG-281`), wired history-followed anchors into `CommentInterface` refresh and reveal (`BUG-282`), fixed UTF-8 byte-length checks in File recovery and cyclic `relatedpath` termination in Obsidian Sync (`BUG-300`), and eliminated duplicate `file-menu` listeners and duplicate `orbit-personal:loaded` events (`BUG-283`, `BUG-297`).
+- **Tasks, Reviews & Markdown**: Fixed local timezone dates and strict `YYYY-MM-DD` due-date validation (`BUG-295`), serialized `WorkspaceService` writes and cleanup (`BUG-293`), wrote review frontmatter before emitting reminders (`BUG-294`), removed double HTML escaping in `safe-markdown.js` (`BUG-301`), fixed `Private/` and `Archive/` vault filtering (`BUG-101`, `BUG-291`), and completed `Orbit/README.md` (`BUG-296`).
+- **Board, Notify, Split View, PDF & Add-ons**: Resolved 68 bugs across Round 1, Round 2, and live hidden Obsidian E2E: eliminated ReDoS on pathological HTML in Notify (`BUG-279`), fixed stale waiting-review stats (`BUG-285`), Board Reviews stale-row removal (`BUG-284`), Notify comment mark-read-after-reveal (`BUG-290`), `reveal.js` / `reviews-panel.js` DOM & timer leaks (`BUG-299`), PDF open-ended page range `"3-"` (`BUG-286`), PDF CSS cache invalidation (`BUG-287`), PDF `/tmp` preview close race (`BUG-288`), PDF pop-out DOM & language sync (`BUG-298`), OC-25 standalone PDF (`BUG-302`), Split View review/storeReady/layout/command fixes (`BUG-292`), lazy i18n catalog thunks (`BUG-289`), `ensureFolder`/`plainTitle` deduplication (`BUG-304`), `install.mjs` Personal `orbit-projects` support (`BUG-305`), repository clone paths in README (`BUG-303`), plus Round 2 & live-E2E hardening across Task DB UUIDv4/CRLF/concurrency, Choice Log live blocks, Git-free Lifecycle `vault.rename` archiving and attachment attribution, Notify choice reminders & accessible comment rows, PDF print-ready/cancel guards, Diagrams SVG ID isolation, Projects XSS/safe-HTML/host guards, and Cards IPv6/DNS-rebinding SSRF + cache guards.
+
 ## 0.0.9 — 2026-12-04
 
 Your notes get comments and a history: you and your agents comment on any passage, every note shows its comments in a margin with a button for its history, and the history page lays out every version that Git, Obsidian Sync or File recovery keeps. A short guide opens once in a new vault.

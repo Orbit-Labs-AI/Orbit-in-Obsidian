@@ -21,4 +21,4 @@ function mayResend(login, properties = {}, maintainers = []) {
   return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes(RESEND_EVERYONE) || senders.includes(login);
 }
 
-module.exports = { RESEND_EVERYONE, notifyRound, notifySenders, mayResend };
+module.exports = { notifyRound, notifySenders, mayResend };

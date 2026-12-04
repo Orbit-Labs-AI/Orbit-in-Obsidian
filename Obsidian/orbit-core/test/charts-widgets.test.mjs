@@ -251,4 +251,34 @@ describe("widget grid", () => {
     assert.equal(env.doc.body.querySelectorAll(".orbit-ui-spinner").length, 0);
     assert.equal(tiles[1].el.hasAttribute("aria-busy"), false);
   });
+
+  it("delta, stat, and barList render SVG marks and bar rows cleanly without throwing", () => {
+    const { env, widgets } = setup();
+    assert.ok(Object.keys(widgets).length >= 14);
+    const host = env.host();
+    const up = widgets.delta(host, { value: 0.25, against: "last week" });
+    assert.equal(up.dataset.trend, "good");
+    assert.equal(up.dataset.direction, "up");
+    const mark = up.querySelector("svg.orbit-ui-delta-mark");
+    assert.ok(mark);
+    assert.equal(mark.getAttribute("aria-hidden"), "true");
+    const down = widgets.delta(host, { value: -0.1, good: "down" });
+    assert.equal(down.dataset.trend, "good");
+    assert.equal(down.dataset.direction, "down");
+    const card = widgets.stat(host, { label: "Pages", value: 1240, delta: { value: 0.18 } });
+    assert.ok(card.el.querySelector("svg.orbit-ui-delta-mark"));
+    const list = widgets.barList(host, {
+      limit: 2,
+      items: [
+        { id: "a", label: "Alpha", value: 100, hint: "10 pages", icon: "folder" },
+        { id: "b", label: "Beta", value: 50, hint: "5 pages" },
+        { id: "c", label: "Gamma", value: 25, hint: "2 pages" },
+      ],
+    });
+    assert.equal(list.el.querySelectorAll(".orbit-ui-barlist-row").length, 2);
+    const more = list.el.querySelector(".orbit-ui-barlist-more");
+    assert.ok(more);
+    more.dispatchEvent(env.event("click"));
+    assert.equal(list.el.querySelectorAll(".orbit-ui-barlist-row").length, 3);
+  });
 });

@@ -65,32 +65,35 @@ function packBody(body, text, file, index = null) {
   return body;
 }
 
+const parentKey = (kind, id) =>
+  ((kind === "ballot" || kind === "reaction") && typeof id === "string"
+    ? `${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}` : "");
+
+function pushRefs(keys, values, pairs) {
+  for (const [field, type] of pairs) if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  return keys;
+}
+
 function references(event) {
-  const patch = event.patch, refs = [];
-  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
-  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
-  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
-  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
-  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
-  return refs;
+  const p = parentKey(event.entity, event.entityId), refs = p ? [p] : [];
+  const pairs = [["decisionId", "decision"], ["commentId", "comment"]];
+  if (event.entity === "comment") pairs.push(["documentId", "comment"], ["parentId", "comment"]);
+  return pushRefs(refs, event.patch, pairs);
 }
 
 function refKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
+  const p = parentKey(kind, id), keys = p ? [`${kind}/${id}`, p] : [`${kind}/${id}`];
+  return pushRefs(keys, values, [
+    ["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"],
+    ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"],
+  ]);
 }
 
 function touchKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
+  const p = parentKey(kind, id), keys = p ? [`${kind}/${id}`, p] : [`${kind}/${id}`];
+  return kind === "comment"
+    ? pushRefs(keys, values, [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]])
+    : keys;
 }
 
 function settleTimes(active, limit) {
@@ -98,13 +101,4 @@ function settleTimes(active, limit) {
   return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
 }
 
-module.exports = {
-  TOPIC_KINDS,
-  textBytes,
-  packIndex,
-  packBody,
-  references,
-  refKeys,
-  touchKeys,
-  settleTimes,
-};
+module.exports = { TOPIC_KINDS, textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes };

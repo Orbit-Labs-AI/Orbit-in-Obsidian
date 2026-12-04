@@ -1,338 +1,158 @@
 'use strict';
-
-const { debounce, Notice } = require('obsidian');
-const { getCapability } = require('../../../../orbit-core/runtime/capabilities');
-const { createLogger, sinkOf } = require('../../../../orbit-core/runtime/diagnostics');
-const { CORE_MENU_SOURCES, HISTORY_DIR, PLUGIN_ID, TAG_KINDS } = require('../../../../orbit-core/split-explorer/constants');
-const { kindOfTag, placeProperty } = require('../../../../orbit-core/split-explorer/classifier');
+const obs = require('obsidian');
+const { getCapability: cap } = require('../../../../orbit-core/runtime/capabilities');
+const { sinkOf } = require('../../../../orbit-core/runtime/diagnostics');
+const { archivedPath: archived } = require('../../../../orbit-core/storage/vault-paths');
+const C = require('../../../../orbit-core/split-explorer/constants');
+const { kindOfTag, placeProperty, treeOrder } = require('../../../../orbit-core/split-explorer/classifier');
 const { errorInfo, inside } = require('../../../../orbit-core/split-explorer/disk-move');
-const { historyFile, historyFileInfo, parseHistory, storedEntry } = require('../../../../orbit-core/split-explorer/history');
-const { splitText } = require('../../../../orbit-core/split-explorer/rules');
-const { PERSONAL_SWITCHER_EXAMPLES, getT, isChinese } = require('./personal-strings');
-const { REVIEW_MENU, PersonalReviewController } = require('./personal-reviews');
-const { ORDER: PROPERTY_ORDER } = require('../../../core/property-order');
+const { historyFileInfo: hfi, parseHistory: ph, storedEntry: se } = require('../../../../orbit-core/split-explorer/history');
+const { place, inStore, isMarker } = require('../../../core/store-layout');
+const { ORDER: PO } = require('../../../core/property-order');
+const { PERSONAL_SWITCHER_EXAMPLES: EX, getT, isChinese } = require('./personal-strings');
+const { REVIEW_MENU, createReviews } = require('./personal-reviews');
 
-const STORE_ROOT = 'Orbit';
-const STORE_MARKER = `${STORE_ROOT}/store.json`;
-const STORE_ID = 'orbit-personal';
-const RECORD_PLUGIN = 'orbit-personal';
-const HISTORY_PLACE = 'data/explorer';
-const HISTORY_KEEP_MONTHS = 24;
-const MENU_SOURCES = new Set([...CORE_MENU_SOURCES, REVIEW_MENU]);
+const R = place('root'), M = place('marker'), ID = 'orbit-personal', HP = place('explorer').slice(R.length + 1);
+const MS = new Set([...C.CORE_MENU_SOURCES, REVIEW_MENU]);
+const add = (m, own, title, icon, fn) => m.addItem(i => own(i).setSection('action').setTitle(title).setIcon(icon).onClick(fn));
 
-function setKindTags(frontmatter, kind, set, order = null) {
-  const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
-  const raw = frontmatter[key];
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
-  const kept = list.filter((value) => {
-    const own = kindOfTag(value);
-    return !own || (set ? own === kind : own !== kind);
-  });
-  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-  return frontmatter;
+function setKindTags(fm, kind, set, order = null) {
+  const k = Object.keys(fm).find(n => /^tags?$/i.test(n)) ?? 'tags', r = fm[k];
+  const kept = (Array.isArray(r) ? r : typeof r === 'string' ? r.split(/[,\s]+/).filter(Boolean) : r == null
+    ? [] : [r]).filter(v => { const o = kindOfTag(v); return !o || (set ? o === kind : o !== kind); });
+  if (set && !kept.some(v => kindOfTag(v) === kind)) kept.push(C.TAG_KINDS.find(([, e]) => e === kind)[0]);
+  if (kept.length) placeProperty(fm, k, kept, order); else delete fm[k];
+  return fm;
 }
 
-class PersonalSuite {
-  constructor(plugin) {
-    this.plugin = plugin;
-    this.logger = null;
-    this.movingHistory = false;
-    this.reviews = new PersonalReviewController(plugin, this);
-    this.refreshStore = debounce(() => { void this.updateStore(); }, 300, true);
-  }
-
-  get app() {
-    return this.plugin.app;
-  }
-
-  onLoad() {
-    this.logger = createLogger(this.app, {
-      plugin: PLUGIN_ID,
-      build: this.plugin.manifest?.version ?? '',
-    });
-    if (this.app?.orbitDiagnostics?.version >= 1) {
-      this.plugin.diagnostics = this.app.orbitDiagnostics;
-      this.plugin.diagnostics.attach?.(PLUGIN_ID);
-    }
-  }
-
-  onStart() {
-    this.reviews.loadReviews();
-    void this.moveHistory();
-  }
-
-  onUnload() {
-    this.refreshStore?.cancel?.();
-    this.reviews.dispose();
-    this.plugin.diagnostics?.detach?.(PLUGIN_ID);
-    this.logger = null;
-  }
-
-  onPluginEnabled() {
-    this.reviews.loadReviews();
-    void this.moveHistory();
-  }
-
-  showGitSettings() {
-    return false;
-  }
-
-  historyKeepMonths() {
-    return HISTORY_KEEP_MONTHS;
-  }
-
-  historyPlace() {
-    return HISTORY_PLACE;
-  }
-
-  isStoreRoot(path) {
-    return path === STORE_ROOT;
-  }
-
-  menuSources() {
-    return MENU_SOURCES;
-  }
-
-  switcherExamples() {
-    return PERSONAL_SWITCHER_EXAMPLES[isChinese() ? 'zh' : 'en'];
-  }
-
-  recordService() {
+function PersonalSuite(p) {
+  let mv = false;
+  const app = () => p.app;
+  if (app()?.orbitDiagnostics?.version >= 1) p.diagnostics = app().orbitDiagnostics;
+  const api = id => {
     try {
-      const api = (this.app?.plugins?.getPlugin?.(RECORD_PLUGIN) ?? this.app?.plugins?.plugins?.[RECORD_PLUGIN])?.api;
-      return api && typeof api === 'object' ? api : null;
+      const ps = app()?.plugins, x = (ps?.getPlugin?.(id) ?? ps?.plugins?.[id])?.api;
+      return x && typeof x === 'object' ? x : null;
     } catch {
       return null;
-    }
-  }
-
-  suiteLanguage() {
+    } };
+  const rec = () => api(ID);
+  const rev = createReviews(p, rec, { obs, cap, archived, inside, errorInfo, C, treeOrder, getT });
+  const lang = () => {
     try {
-      const capLang = getCapability(this.app, 'store')?.preferences?.()?.language;
-      if (typeof capLang === 'string' && capLang) return /^zh/i.test(capLang) ? 'zh' : 'en';
-      const language = this.app?.plugins?.plugins?.[RECORD_PLUGIN]?.settings?.language
-        ?? this.recordService()?.preferences?.()?.language;
-      return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
-    } catch {
-      return null;
-    }
-  }
-
-  renderLanguageSetting(footer, Setting) {
-    const lang = this.suiteLanguage();
-    if (!lang) return false;
-    const t = getT();
-    new Setting(footer)
-      .setName(t.language)
-      .setDesc(t.languageService(t.languageChoice[lang] ?? lang));
-    return true;
-  }
-
-  propertyOrder() {
-    const capOrder = getCapability(this.app, 'store')?.properties?.order;
-    if (Array.isArray(capOrder) && capOrder.length) return capOrder;
-    const svcOrder = this.recordService()?.properties?.order;
-    if (Array.isArray(svcOrder) && svcOrder.length) return svcOrder;
-    return PROPERTY_ORDER;
-  }
-
-  async writeKindTag(file, kind, set) {
-    const plugin = this.plugin;
-    plugin.watchWindow();
+      const a = app(), l = cap(a, 'store')?.preferences?.()?.language ?? rec()?.preferences?.()?.language ?? a?.plugins?.plugins?.[ID]?.settings?.language;
+      return typeof l === 'string' && l ? (/^zh/i.test(l) ? 'zh' : 'en') : null;
+    } catch { return null; }
+  };
+  const findStore = async () => {
+    const ad = app()?.vault?.adapter;
+    try { const m = ad && (await ad.exists(M)) && JSON.parse(await ad.read(M)); return isMarker(m) || m?.store === ID ? R : null; }
+    catch { return null; }
+  };
+  const moveHistory = async () => {
+    const ad = app()?.vault?.adapter, d = C.HISTORY_DIR;
+    if (!p.historyStore || mv || p.unloading || !ad) return false;
+    mv = true;
     try {
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-        setKindTags(frontmatter, kind, set, plugin.propertyOrder());
-      });
-    } catch (error) {
-      console.error('Orbit Split View: could not update the tags of', file.path, error);
-      plugin.report('error', 'tag.write', undefined, { path: file.path, error: errorInfo(error) });
-      new Notice(getT().writeFailed(file.path));
-    }
-  }
+      await p.tidying; if (!p.historyStore || !(await ad.exists(d))) return false;
+      await p.historyWrite; let n = 0;
+      const rd = async x => ((await ad.exists(x)) ? ph(await ad.read(x)) : []);
+      for (const f of (await ad.list(d)).files ?? []) {
+        const i = hfi(f); if (!i || !f.endsWith('.jsonl')) continue;
+        const to = `${p.historyStore}/${HP}/${i.month}/${i.device}.jsonl`;
+        const seen = new Set((await rd(to)).map(e => e.id)), ls = (await rd(f)).filter(e => e.type !== 'moved' && !seen.has(e.id)).map(e => JSON.stringify(se(e)));
+        if (ls.length) await p.appendHistory(to, ls);
+        await ad.remove(f); n++;
+      }
+      const r = await ad.list(d); if (!r.files?.length && !r.folders?.length) await ad.rmdir?.(d, true);
+      if (n) { p.historyCache = null; p.historyExists = await p.hasHistory(); p.historyChanged?.(); }
+      return n > 0;
+    } catch { return false; } finally { mv = false; }
+  };
+  const updateStore = async () => {
+    if (p.unloading) return;
+    const st = await findStore(); if (p.unloading) return;
+    if (st !== p.historyStore) {
+      Object.assign(p, { historyStore: st, historyFolder: null, historyCache: null });
+      p.historyExists = await p.hasHistory();
+      await p.loadHistory();
+      p.notifyHistoryViews?.();
+      }
+    if (st) await moveHistory();
+  };
+  const ref = obs.debounce(() => { void updateStore(); }, 300, true);
+  const onStart = () => { rev.reviewsChanged(); void moveHistory(); };
+  const lcMenu = (m, xs, own = z => z) => {
+    const lc = cap(app(), 'lifecycle') ?? rec()?.lifecycle, ar = p.archivePath?.() || '';
+    const paths = typeof lc?.apply === 'function' ? xs.filter(x => x?.path && !inStore(x.path) && !archived(x.path, app()) && !(ar && inside(x.path, ar))).map(x => x.path) : [];
+    if (paths.length) add(m, own, getT().archiveSafely, 'archive-restore', () => Promise.resolve(lc.apply({ action: 'archive', paths })).catch(e => {
+      p.report('warn', 'lifecycle.archive', undefined, { paths, error: errorInfo(e) });
+      if (typeof obs.Notice === 'function') new obs.Notice(getT().archiveSafelyFailed(typeof e?.message === 'string' ? e.message.trim().slice(0, 200) : ''));
+    }));
+  };
 
-  registerCommands() {
-    const t = getT();
-    this.plugin.addCommand({
-      id: 'show-review',
-      name: t.reviewCommand,
-      checkCallback: (checking) => {
-        const view = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane)
-          ?? this.plugin.paneView('upper');
-        if (!view || !this.reviews.reviewable(view)) return false;
-        if (!checking) this.reviews.setReview(view, !this.plugin.modeOf(view).review);
-        return true;
+  return {
+    ...rev, plugin: p, get app() { return p.app; },
+    onLoad: () => p.diagnostics?.attach?.(C.PLUGIN_ID),
+    onStart, onPluginEnabled: onStart, markMoved: moveHistory, moveHistory, findStore, updateStore, suiteLanguage: lang, addLifecycleMenu: lcMenu,
+    onUnload: () => { ref?.cancel?.(); rev.unloadReviews(); p.diagnostics?.detach?.(C.PLUGIN_ID); },
+    showGitSettings: () => false, historyKeepMonths: () => 24, historyPlace: () => HP, isStoreRoot: x => x === R, menuSources: () => MS,
+    switcherExamples: () => EX[isChinese() ? 'zh' : 'en'],
+    onRawPath: x => { if (x === M) ref(); },
+    isHistoryPath: x => Boolean(p.historyStore) && typeof x === 'string' && inside(x, `${p.historyStore}/${HP}`),
+    renderLanguageSetting: (ft, Setting) => {
+      const l = lang(), t = getT();
+      return Boolean(l) && (new Setting(ft).setName(t.language).setDesc(t.languageService(t.languageChoice[l] ?? l)), true);
       },
-    });
-  }
-
-  attachEvents() {
-    const { vault, workspace } = this.app ?? {};
-    if (vault?.on) {
-      const marker = (file, oldPath) => {
-        if (file?.path === STORE_MARKER || oldPath === STORE_MARKER) this.refreshStore();
-      };
-      for (const name of ['create', 'modify', 'delete']) {
-        this.plugin.registerEvent(vault.on(name, (file) => marker(file)));
+    propertyOrder: () => {
+      const o = cap(app(), 'store')?.properties?.order ?? rec()?.properties?.order;
+      return Array.isArray(o) && o.length ? o : PO;
+      },
+    async writeKindTag(f, kind, set) {
+      p.watchWindow();
+      try { await app().fileManager.processFrontMatter(f, fm => setKindTags(fm, kind, set, p.propertyOrder())); }
+      catch (e) { p.report('error', 'tag.write', undefined, { path: f.path, error: errorInfo(e) });
+      new obs.Notice(getT().writeFailed(f.path));
       }
-      this.plugin.registerEvent(vault.on('rename', marker));
-    }
-    if (!workspace?.on) return;
-    const syncLanguage = () => {
-      if (this.plugin.applyLanguage()) {
-        this.plugin.refresh();
-        for (const leaf of this.plugin.paneLeaves()) leaf.updateHeader?.();
-        this.plugin.paintTopSwitch();
+    },
+    registerCommands() {
+      const cmd = {
+        id: 'show-review', name: () => getT().reviewCommand, checkCallback: ch => {
+          const v = p.paneView(p.lastPane === 'agent' ? 'upper' : p.lastPane) ?? p.paneView('upper');
+          return Boolean(v && rev.reviewable(v)) && (ch || rev.setReview(v, !p.modeOf(v).review), true);
+        } };
+      p.addLocalizedCommand ? p.addLocalizedCommand(cmd) : p.addCommand({ ...cmd, name: cmd.name() });
+    },
+    addSingleItemMenus(m, x, own = z => z) {
+      if (!x?.path) return;
+      const prj = Array.isArray(x.children) && x.path !== R && (api('orbit-projects') ?? cap(app(), 'projects'));
+      if (prj) {
+        const t = getT(), b = prj.projectOf?.(x.path), ex = b && (b.folder === undefined || b.folder === x.path) ? b : null;
+        if (prj.openBindModal) add(m, own, ex ? t.editRepoBinding : t.bindRepo, 'git-branch', () => prj.openBindModal(ex ? { folder: x.path, existing: ex } : { folder: x.path }));
+        if (b && prj.open) add(m, own, t.projectMenu, 'folder-git-2', () => prj.open({ project: b.id ?? b.key ?? b.folder ?? x.path, repo: b.repo }));
       }
-      this.plugin.redrawSettings();
-    };
-    this.plugin.registerEvent(workspace.on('orbit-language:changed', syncLanguage));
-    this.plugin.registerEvent(workspace.on('orbit-personal:loaded', () => {
-      syncLanguage();
-      this.reviews.loadReviews();
-      this.reviews.reviewsChanged();
-    }));
-    this.plugin.registerEvent(workspace.on('orbit-reviews:changed', () => {
-      this.reviews.reviewsChanged();
-    }));
-    this.plugin.registerEvent(workspace.on('orbit-store:changed', () => {
-      this.refreshStore();
-    }));
-  }
-
-  onRawPath(path) {
-    if (path === STORE_MARKER) this.refreshStore();
-  }
-
-  report(level, event, ms, data) {
-    try {
-      const payload = {
-        plugin: PLUGIN_ID,
-        build: this.plugin.manifest?.version ?? '',
-        level: level || 'info',
-        event: String(event || ''),
-        ...(Number.isFinite(ms) ? { ms } : {}),
-        ...(data !== undefined ? { data } : {}),
-      };
-      const sink = this.logger?.sink ?? sinkOf(this.app) ?? this.plugin.diagnostics;
-      sink?.push?.(payload);
-    } catch {}
-  }
-
-  pruneViews(views) {
-    for (const view of [...this.reviews.reviewLists.keys()]) {
-      if (!views.includes(view)) this.reviews.closeReviewList(view);
-    }
-  }
-
-  async findStore() {
-    const adapter = this.app?.vault?.adapter;
-    if (!adapter) return null;
-    try {
-      const folders = (await adapter.list('/')).folders ?? [];
-      if (!folders.some((path) => path.split('/').pop() === STORE_ROOT)) return null;
-      if ((await adapter.stat(STORE_MARKER))?.type !== 'file') return null;
-      return JSON.parse(await adapter.read(STORE_MARKER))?.store === STORE_ID ? STORE_ROOT : null;
-    } catch (error) {
-      this.report('warn', 'history.store', undefined, { error: errorInfo(error) });
-      return null;
-    }
-  }
-
-  async updateStore() {
-    if (this.plugin.unloading) return;
-    const store = await this.findStore();
-    if (this.plugin.unloading) return;
-    if (store !== this.plugin.historyStore) {
-      this.plugin.historyStore = store;
-      this.plugin.historyFolder = null;
-      this.plugin.historyCache = null;
-      this.plugin.historyExists = await this.plugin.hasHistory();
-      await this.plugin.loadHistory();
-      this.plugin.notifyHistoryViews?.();
-    }
-    if (store) await this.moveHistory();
-  }
-
-  isHistoryPath(path) {
-    return Boolean(this.plugin.historyStore)
-      && typeof path === 'string'
-      && inside(path, `${this.plugin.historyStore}/${HISTORY_PLACE}`);
-  }
-
-  async moveHistory() {
-    if (!this.plugin.historyStore || this.movingHistory || this.plugin.unloading) return false;
-    const adapter = this.app?.vault?.adapter;
-    if (!adapter) return false;
-    this.movingHistory = true;
-    try {
-      await this.plugin.tidying;
-      if (!this.plugin.historyStore || !(await adapter.exists(HISTORY_DIR))) return false;
-      await this.plugin.historyWrite;
-      let moved = 0;
-      for (const path of (await adapter.list(HISTORY_DIR)).files ?? []) {
-        const info = historyFileInfo(path);
-        if (!info || !path.endsWith('.jsonl')) continue;
-        const to = historyFile({ time: `${info.month}-01T00:00:00.000Z`, device: info.device }, this.plugin.historyStore, HISTORY_PLACE);
-        const present = (await adapter.exists(to))
-          ? new Set(parseHistory(await adapter.read(to)).map((entry) => entry.id))
-          : new Set();
-        const lines = [];
-        for (const line of splitText(await adapter.read(path))) {
-          if (!line.trim()) continue;
-          let entry = null;
-          try { entry = JSON.parse(line); } catch {}
-          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) lines.push(line);
-          else if (entry.type !== 'moved' && !present.has(entry.id)) lines.push(JSON.stringify(storedEntry(entry)));
-        }
-        if (lines.length) await this.plugin.appendHistory(to, lines);
-        await adapter.remove(path);
-        moved += 1;
-      }
-      const rest = await adapter.list(HISTORY_DIR);
-      if (!(rest.files?.length || rest.folders?.length)) await adapter.rmdir?.(HISTORY_DIR, true);
-      if (moved > 0) {
-        this.plugin.historyCache = null;
-        this.plugin.historyExists = await this.plugin.hasHistory();
-        this.plugin.historyChanged?.();
-        this.report('info', 'history.moved', undefined, { files: moved });
-      }
-      return moved > 0;
-    } catch (error) {
-      console.error('Orbit Split View: could not move the history into Orbit’s folder', error);
-      this.report('warn', 'history.move', undefined, { error: errorInfo(error) });
-      return false;
-    } finally {
-      this.movingHistory = false;
-    }
-  }
-
-  async markMoved() {
-    await this.moveHistory();
-  }
-
-  paintRowActions(view, right, action) { this.reviews.paintRowActions(view, right, action); }
-  updateRowActions(view, row) { this.reviews.updateRowActions(view, row); }
-  isSpecialListOpen(view) { return this.reviews.isOpen(view); }
-  closeSpecialList(view) { this.reviews.setReview(view, false); }
-  teardownSpecialList(view) { this.reviews.closeReviewList(view); }
-  syncSpecialList(view) { this.reviews.syncReviewList(view); }
-  onFileOpen(file) { this.reviews.onFileOpen(file); }
-  onNoteMetadata(file) { this.reviews.onNoteMetadata(file); }
-  onFileRenamed(file) { this.reviews.onFileRenamed(file); }
-  onFileDeleted(file) { this.reviews.onFileDeleted(file); }
+      lcMenu(m, [x], own);
+    },
+    attachEvents() {
+      const { vault, workspace } = app() ?? {}, on = (t, ns, fn) => { if (t?.on) for (const n of ns) p.registerEvent(t.on(n, fn)); };
+      const sync = () => {
+        if (p.applyLanguage()) {
+          p.refresh();
+          for (const l of p.paneLeaves()) l.updateHeader?.();
+          p.paintTopSwitch();
+        } p.redrawSettings();
+        };
+      on(vault, ['create', 'modify', 'delete', 'rename'], (f, o) => (f?.path === M || o === M) && ref());
+      on(workspace, ['orbit-language:changed'], sync);
+      on(workspace, ['orbit-personal:loaded'], () => { sync(); rev.reviewsChanged(); });
+      on(workspace, ['orbit-personal:changed', 'orbit-reviews:changed'], rev.reviewsChanged);
+      on(workspace, ['orbit-store:changed'], ref);
+    },
+    report(level, event, ms, data) {
+      try {
+        (sinkOf(app()) ?? p.diagnostics)?.push?.({ plugin: C.PLUGIN_ID, build: p.manifest?.version ?? '', level: level || 'info', event: `${event
+          || ''}`, ...(Number.isFinite(ms) ? { ms } : {}), ...(data !== undefined ? { data } : {}) }); } catch {} },
+  };
 }
 
-module.exports = {
-  HISTORY_KEEP_MONTHS,
-  HISTORY_PLACE,
-  MENU_SOURCES,
-  RECORD_PLUGIN,
-  STORE_ID,
-  STORE_MARKER,
-  STORE_ROOT,
-  PersonalSuite,
-  setKindTags,
-};
+module.exports = { STORE_ROOT: R, STORE_MARKER: M, HISTORY_PLACE: HP, PersonalSuite, setKindTags };

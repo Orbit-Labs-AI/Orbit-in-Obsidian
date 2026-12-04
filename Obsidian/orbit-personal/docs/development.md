@@ -10,11 +10,14 @@ Since 0.0.6, Orbit in Obsidian Personal, Orbit in Obsidian Team and standalone l
 | --- | --- |
 | `../orbit-core/` | Single-source shared foundation across `collab`, `personal` and `standalone` modes: capabilities, UI kit/widgets/charts, Markdown/frontmatter, statistics engine and dashboard (`stats/`), task DAG (`tasks/task-graph.js`), Split Explorer core (`split-explorer/`), shared styles (`styles/`), i18n/locales and deterministic bundler (`build/`) |
 | `core/` | Personal-only modules: the store's places (`store-layout.js`), Personal constants (`constants.js`), the task-list parser (`personal-tasks.js`, one pass over the text however many tasks it holds), review states (`review-state.js`), safe Markdown (`safe-markdown.js`), and the thin adapter `task-graph.js` |
-| `plugins/orbit-personal/` | The record service: `src/plugin.js` and its modules (the task model in `workspace.js`, `reminders.js`, `review.js`, the move from 0.0.1 in `migrate.js`), `manifest.json`, `styles.css` |
-| `plugins/orbit-board/` | Orbit Board (`src/plugin.js`, `tasks-panel.js`, `whiteboard-panel.js`, `reviews-panel.js`, modals and options) |
-| `plugins/orbit-notify/` | Orbit Notify: `src/change-log.js` (activity log), `src/change-stats.js` (per-day word/change collector), `src/stats-data.js` (`buildStats` and `notify.stats`), `src/stats-own.js` (Personal's dashboard model), and 1-line re-exports `src/{stats-view,stats-widgets}.js` pointing to `orbit-core/stats/` |
+| `plugins/orbit-personal/` | The record service: `src/plugin.js`, structured Task DB (`workspace.js`), Choice Log (`choice-service.js`), Document Lifecycle & Attachment Auto-Registry (`lifecycle-service.js`), `reminders.js`, `review.js`, comments & history, `manifest.json`, `styles.css` |
+| `plugins/orbit-board/` | Orbit Board (`src/plugin.js`, `tasks-panel.js` with inline detail pane, `choices-panel.js`, `whiteboard-panel.js`, `reviews-panel.js`, `comments-panel.js`, modals and options) |
+| `plugins/orbit-notify/` | Orbit Notify: `src/change-log.js` (async buffered activity log), `src/change-stats.js` (async per-day word/change collector), `src/stats-data.js`, `src/stats-own.js`, `registerProvider` inbox sections, and thin re-exports pointing to `orbit-core/stats/` |
 | `plugins/orbit-split-explorer/` | Orbit Split View: thin Personal adapter (`src/{plugin,personal-suite,personal-reviews,personal-strings}.js`) extending `SplitExplorerCorePlugin` from `orbit-core/split-explorer/` |
-| `plugins/orbit-pdf/` | Orbit PDF: `src/plugin.js` (menus, commands, the replacement of Obsidian's own export, its catalogs), `print-document.js` (the hidden print window), `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js` (at most `PREVIEW_CANVASES_MAX` pages drawn, each within `PREVIEW_CANVAS_MAX_PIXELS`), the dialog in `dialog.js` and `options.js`, the settings model in `model.js`. It requires `orbit-core/runtime/i18n` and `orbit-core/ui/ui-kit` directly. |
+| `plugins/orbit-diagrams/` | Orbit Diagrams: offline Pele + Obsidian Mermaid renderer (zero UI Kit CSS) |
+| `plugins/orbit-pdf/` | Orbit PDF: standalone PDF export (`src/plugin.js`, `print-document.js`, `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js`, `dialog.js`, `options.js`, `model.js`) working with or without `orbit-personal` enabled |
+| `plugins/orbit-projects/` | Optional (`--with-network`) Personal Projects workspace (`Orbit/projects.json`, GitHub Issue/PR status & inline diffs, sanitized `Orbit/data/publications/`, Notify provider) |
+| `plugins/orbit-tweet-card/` | Optional (`--with-network`) Orbit Cards (cached link cards with Fake-IP `198.18.0.0/15` refusal and zero UI Kit CSS) |
 | `agent.mjs` | The request bridge that agents run outside Obsidian |
 | `install.mjs` | The installer |
 | `suite.json`, `package.json` | The version and date; every plugin's `manifest.json` carries the same version |
@@ -29,7 +32,7 @@ A module that only one plugin uses lives in that plugin's `src/`. Modules reach 
 - a plugin's `styles.css` repeats a rule of `../orbit-core/styles/` (the kit is added to each window by `orbit-core/ui/kit-styles.js`, never by a plugin stylesheet);
 - `--check` or `--out` finds the notification copy out of date (run `node build.mjs`);
 - a manifest's `id` differs from its folder, or its `version` from `suite.json`;
-- a bundle contains the text `child_process`, except the bundle of `orbit-personal` through `orbit-core/node/git-history.js` (`PROCESS_MODULES`), the reader of the history page; any other module that names it stops the build;
+- a bundle contains the text `child_process`, except modules explicitly allowlisted in `PROCESS_MODULES` (`orbit-core/node/git-history.js` in `orbit-personal` for read-only note history, and the `gh` CLI helper in opt-in `orbit-projects`); any other module that names it stops the build;
 - a bundle carries a module of `orbit-core/collab/` or `orbit-core/locales/collab/` that `SHARED_COLLAB_MODULES` does not list for it;
 - a text of the interface holds a word that [design.md](design.md) bans (team, member, assignee, owner, author, mention, permission, decision, vote and their Chinese forms; comment and 评论 are allowed for the comment feature, 讨论 is not), in a call of `t()`, in a catalog of `../orbit-core/locales/` that a bundle carries or in Split View's table of texts.
 
@@ -68,9 +71,9 @@ ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/
 
 ## Releasing
 
-Orbit in Obsidian Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and the five manifests together and dates the changelog sections in both languages.
+Orbit in Obsidian Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and all eight manifests together and dates the changelog sections in both languages.
 
-The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with the five plugin folders, `agent.mjs` and `suite.json`.
+The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with all eight plugin folders, `agent.mjs` and `suite.json`.
 
 ```sh
 node build.mjs

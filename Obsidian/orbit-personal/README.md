@@ -2,26 +2,29 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-Orbit in Obsidian Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, the history of each note, the comments of your agents on your notes, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
+Orbit in Obsidian Personal is eight Obsidian plugins (six offline core + two optional network add-ons) for one person's vault: structured tasks with an inline detail pane, a single-user Choice Log, reviews of pages your agents wrote, to-dos with due-date banners, the history of each note, comments on your notes, single-user document lifecycle and attachment auto-registry, offline diagrams, a file explorer split into your own notes and your agents' files, standalone PDF export, plus optional personal Projects and Link Cards.
 
-Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
+Every task, choice, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.9.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.10.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
-| Plugin | In Obsidian's list | What it does |
-| --- | --- | --- |
-| `orbit-personal` | Orbit in Obsidian Personal | The record service behind the other plugins: it keeps your tasks, reminders, reviews and comments in the vault, shows the history of each note and answers your agents' requests. Also the text width slider in the status bar and the getting started guide. |
-| `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; the pages that wait for your review. |
-| `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; the comments and replies your agents write on your notes; **My activity**, a view of what changed in the vault. |
-| `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section over the same folders, with a row of icons for your top-level folders, drops that move files, archiving and an undo history. |
-| `orbit-pdf` | Orbit PDF | Exports notes to PDF as the note view shows them, Chinese text included, with a live preview, a page range, bookmarks, headers and footers. It takes the place of Obsidian's **Export to PDF**. |
+| Plugin | In Obsidian's list | Tier | What it does |
+| --- | --- | --- | --- |
+| `orbit-personal` | Orbit in Obsidian Personal | Offline core | The record service behind the other plugins: structured Task DB, Choice Log, document lifecycle & attachment registry, reminders, reviews, comments, note history, agent bridge, text width slider and getting started guide. |
+| `orbit-board` | Orbit Board | Offline core | Your tasks in list, table, board and whiteboard layouts with an inline detail pane; note checkboxes; Choice Log tab; Reviews tab; Comments tab. |
+| `orbit-notify` | Orbit Notify | Offline core | To-dos for due/overdue tasks, pages waiting for review and Choice Log revisits, with system banners; agent notices; agent comments; **My activity** and local writing statistics; extensible inbox providers. |
+| `orbit-split-explorer` | Orbit Split View | Offline core | The file explorer in a Human and an Agent section over the same folders, with top-level folder icons, drag-and-drop moves, archiving, reviews list and undo history. |
+| `orbit-diagrams` | Orbit Diagrams | Offline core | Renders Mermaid and Pele diagrams cleanly offline in Reading view and Live Preview (zero UI Kit stylesheet overhead). |
+| `orbit-pdf` | Orbit PDF | Offline core | Standalone PDF export that looks like the note on screen (works even without Orbit in Obsidian Personal enabled), with CJK support, live preview, page ranges, bookmarks, headers and footers. |
+| `orbit-projects` | Orbit Projects | Optional (`--with-network`) | Personal repository workspace stored in `Orbit/projects.json` with GitHub Issue/PR status, inline diffs, sanitized publications in `Orbit/data/publications/`, and Notify alerts. |
+| `orbit-tweet-card` | Orbit Cards | Optional (`--with-network`) | Turns X/Twitter and web links into offline-cached cards with private/Fake-IP refusal and zero UI Kit stylesheet overhead. |
 
 ## Requirements
 
-- Obsidian desktop 1.14 or newer (the plugins are desktop only). Obsidian 1.15.0 on macOS is the version this release was checked on; Windows and Linux are not checked.
-- Node.js 22.19 or newer, to build and install from this repository. No other dependency, no network access.
-- A vault that does not run the Orbit suite for shared vaults (Orbit in Obsidian Team). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments, Orbit Projects or Orbit Identity. Orbit in Obsidian Personal keeps comments of its own, so Orbit in Obsidian Team's Orbit Comments stays refused.
-- Git, only if you want the versions that Git keeps in the history of a note.
+- Obsidian desktop 1.14 or newer (the plugins are desktop only). Obsidian 1.15.0 and 1.15.1 on macOS are the versions earlier releases were checked on; Windows and Linux are not checked.
+- Node.js 22.19 or newer, to build and install from this repository. No other dependency, no network access for the six offline core plugins.
+- A vault that does not run the Orbit suite for shared vaults (Orbit in Obsidian Team). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments or Orbit Identity. Orbit in Obsidian Personal keeps its own comments and optional personal Projects.
+- Git, only if you want Git commits in a note's history. `gh` CLI (or a GitHub token), only if you opt into `orbit-projects` via `--with-network`.
 - No folder named `Orbit` at the top of the vault, unless Orbit in Obsidian Personal created it: the plugins keep their files there.
 
 ## Install
@@ -29,18 +32,21 @@ Every task, review and notification in it is yours. So nothing names a person: t
 From a clone of this repository:
 
 ```sh
-cd "Orbit Tools/Obsidian/orbit-personal"
+cd "Orbit-in-Obsidian/Obsidian/orbit-personal"
 node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.9.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.9) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Add `--with-network` to also install and enable the two optional network add-ons (`orbit-projects` and `orbit-tweet-card`).
+
+Or unpack `orbit-personal-0.0.10.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.10) and run its `install.mjs` the same way; without Node.js, copy the plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
 | Option | Effect | Default |
 | --- | --- | --- |
-| `--enable` | Adds the five plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit in Obsidian Personal first. | off |
+| `--enable` | Adds the installed plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit in Obsidian Personal first. | off |
+| `--with-network` | Also installs (and enables with `--enable`) the two optional network plugins: `orbit-projects` and `orbit-tweet-card`. | off (six offline core plugins only) |
 | `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | every top-level folder is offered |
 | `--exclude <folder>` | A folder whose notes are not read for checkboxes; repeat it for several. You can change this later in Board (**Scan scope…**). | none |
 | `--from <folder>` | Where the built plugins are. | `dist/` |
@@ -68,8 +74,8 @@ The first time Orbit in Obsidian Personal starts in a vault, a short guide shows
 ### Tasks
 
 - **Open Board** from the ribbon or with the command **Open board**. **New task** creates a task with a title, description, status, due date, priority, labels, project, repeat cycle, parent, related tasks and prerequisites.
-- Your tasks live in one note that Orbit maintains, `Orbit/任务.md`. Edit tasks in Board, not in that note. Closed tasks roll over into `Orbit/已完成任务 <year> Q<n>.md`. You may move or rename the task list; Orbit finds it by its property `orbit_kind: tasks`.
-- Board has four layouts (list, table, board, whiteboard) with grouping, sorting, filters and search. Your view choices are kept on the device.
+- Your tasks live in structured per-device JSONL files under `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl`, so two synced devices never collide. Any existing legacy `Orbit/任务.md` is migrated losslessly once on start.
+- Board has four layouts (list, table, board, whiteboard) with an inline detail pane, grouping, sorting, filters, search, plus **Choices**, **Reviews**, and **Comments** tabs. Your view choices are kept on the device.
 - The switch **Checkboxes of notes** adds every checkbox (`- [ ]`) of the notes in the scan scope. A checkbox has a title and a state; ticking it in Board ticks it in the note. Renaming it in Board replaces the text of its line; a checkbox whose line is longer than 300 characters is renamed only in its note, so nothing is cut.
 
 ### Reviews
@@ -175,7 +181,18 @@ Orbit PDF exports a note to a PDF that looks like the note on screen. **Export t
 - **Several notes.** A folder or a selection becomes one PDF, or one PDF for each note.
 - **Scripts.** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` exports without the dialog.
 
-Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. It brings the interface kit for its dialog itself and takes the interface language from the record service, so Orbit in Obsidian Personal must be on.
+Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. It brings the interface kit for its dialog itself and runs standalone even when Orbit in Obsidian Personal is turned off (taking the language from Orbit in Obsidian Personal when enabled, or from Obsidian's locale otherwise).
+
+### Choice Log & Document Lifecycle
+
+- **Choice Log**: Record personal choices, options, trade-offs, conclusions, and optional revisit reminders in `Orbit/data/choices/<uuid>.json`. Embed choices inside notes using ` ```orbit-choice ` blocks and track open or due revisits in Board's **Choices** tab and Notify.
+- **Document Lifecycle & Attachment Registry**: Check backlinks, linked tasks, choices, and referenced attachments before archiving or restoring notes (works with or without Git). `Orbit/data/attachments.json` tracks attachment references and orphan files automatically.
+
+### Diagrams, Projects & Link Cards
+
+- **Orbit Diagrams** (offline core): Renders Mermaid and Pele diagrams cleanly in Reading view and Live Preview without shipping any UI Kit CSS.
+- **Orbit Projects** (optional `--with-network`): Keeps personal repository workspaces in `Orbit/projects.json`, inspects GitHub Issues/PRs and diffs, exports sanitized snapshots to `Orbit/data/publications/`, and surfaces alerts in Notify.
+- **Orbit Cards** (optional `--with-network`): Renders X/Twitter and web links as clean cached cards while refusing loopback, RFC1918, link-local, and Fake-IP (`198.18.0.0/15`) targets.
 
 ### Agents
 
@@ -196,7 +213,9 @@ A request is one JSON object, for example `{"operation":"task.create","values":{
 | `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` | Reviews: an agent sends a page with `review.request` and reports a revision with `review.revised` |
 | `notify.review`, `notify.list`, `notify.read` | Notices: an agent tells you what it did and which pages or tasks to look at |
 | `notify.stats` | The statistics of the last 7, 30, 90 or 365 days, as the board shows them, with the keywords (`"keywords": false` leaves them out) |
-| `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply`, `comment.state` | Comments: the threads of a note or of the vault, a passage found without writing, a comment on it, a reply, and resolving, reopening or deleting |
+| `choice.list`, `choice.get`, `choice.create`, `choice.update`, `choice.conclude`, `choice.archive`, `choice.delete`, `choice.restore` | Choice Log: personal choices, trade-offs, conclusions and revisit dates |
+| `lifecycle.impact`, `lifecycle.archive`, `lifecycle.restore`, `document.health`, `document.attachments` | Document lifecycle impact analysis, archive/restore and attachment registry |
+| `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply`, `comment.state`, `comment.query`, `comment.capture`, `comment.add`, `comment.edit`, `comment.resolve`, `comment.reattach`, `comment.open` | Comments: threads, passage selection, post, reply, edit, resolve, reattach and open |
 | `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` | Diagnostics and repair |
 
 No request carries a name: there is nobody else to name.
@@ -213,18 +232,22 @@ Everything Orbit keeps in the vault is in one folder at its top, `Orbit/`. What 
 
 ```text
 Orbit/
-  store.json                          marks the folder as Orbit's
-  README.md                           what this folder holds
-  任务.md                              your task list
-  已完成任务 <year> Q<n>.md             the tasks closed in a quarter
-  画布/                                canvases exported from Board (created on first export)
+  store.json                              marks the folder as Orbit's
+  README.md                               what this folder holds
+  projects.json                           optional Orbit Projects workspace config
+  画布/                                    canvases exported from Board (created on first export)
   data/
-    comments/<YYYY-MM>/<id>.json      one file for each comment and each change to it
-    scope.json                        the folders read for checkboxes, once you changed the default
-    history/<YYYY-MM>/<device>.jsonl  changes to tasks
-    explorer/<YYYY-MM>/<device>.jsonl Split View's change history
-    state/<name>--<device>.json       what follows you to your other devices: reminder receipts, read marks,
-                                      snoozes, your last visit of the activity view, whiteboard positions
+    tasks/<YYYY-MM>/local--<device>.jsonl structured Task DB, per device
+    choices/<uuid>.json                   personal Choice Log records
+    comments/<YYYY-MM>/<id>.json          one file for each comment and each change to it
+    publications/<uuid>.json              optional Orbit Projects sanitized snapshots
+    attachments.json                      attachment auto-registry manifest
+    doc-meta.json                         document lifecycle metadata
+    scope.json                            the folders read for checkboxes, once you changed the default
+    history/<YYYY-MM>/<device>.jsonl      changes to tasks
+    explorer/<YYYY-MM>/<device>.jsonl     Split View's change history
+    state/<name>--<device>.json           what follows you to your other devices: reminder receipts, read marks,
+                                          snoozes, your last visit of the activity view, whiteboard positions
 ```
 
 - Each device writes only files that carry its own ID, or a new ID for each comment change, so two of your devices never write the same file and your sync has nothing to merge.
@@ -233,7 +256,7 @@ Orbit/
 - **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
 - Task history and Split View's history are kept for 24 months; each device removes its own older files.
 
-No file that the plugins write holds a person's name or an account; a comment that an agent wrote records the agent program (its harness and model). The plugins make no network request. The one program they start is `git`, which Orbit in Obsidian Personal runs to read the history of a note, through one module; the build refuses any other module that names Node's `child_process` module.
+No file that the plugins write holds a person's name or an account; a comment that an agent wrote records the agent program (its harness and model). The six offline core plugins make no network request. The only subprocesses allowed by the build are `git` (read-only history in `orbit-personal`) and optional `gh` CLI authentication inside opt-in `orbit-projects`; the build refuses any other module that names Node's `child_process`.
 
 ## Settings
 
@@ -266,7 +289,7 @@ No file that the plugins write holds a person's name or an account; a comment th
 ## Checks
 
 ```sh
-cd "Orbit Tools/Obsidian/orbit-personal"
+cd "Orbit-in-Obsidian/Obsidian/orbit-personal"
 npm run check
 npm test
 ```

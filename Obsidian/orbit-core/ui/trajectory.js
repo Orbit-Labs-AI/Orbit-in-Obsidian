@@ -1,8 +1,16 @@
 "use strict";
 const { t } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
-const { button } = require("./ui-kit");
-const { ensureKitStyles } = require("./kit-styles");
+const { el, button } = require("./ui-kit");
+let reviewStyles = false;
+function ensureKitStyles(target, layer) {
+  const rt = require("./kit-styles-runtime");
+  if (!reviewStyles) {
+    reviewStyles = true;
+    rt.registerKitLayer("review", [() => require("../styles/trajectory.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
 
 const REVIEW_STATES = Object.freeze({
   pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
@@ -16,42 +24,37 @@ const REVIEW_STEPS = Object.freeze({
 });
 const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
 
-function el(parent, tag, className = "", text) {
-  const node = parent.ownerDocument.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = String(text);
-  parent.appendChild(node);
-  return node;
-}
 function reviewsApi(app) {
   const cap = getCapability(app, "reviews");
   if (cap?.version === 1) return cap;
   const api = app?.plugins?.plugins?.["orbit-personal"]?.api;
-  const reviews = api?.version === 1 ? api.reviews : null;
-  return reviews?.version === 1 ? reviews : null;
+  const rev = api?.version === 1 ? api.reviews : null;
+  return rev?.version === 1 ? rev : null;
 }
-function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
-function stepError(error) {
-  const { LOAD_TIMEOUT_CODE } = require("./load-state");
-  return error?.code === LOAD_TIMEOUT_CODE ? t("The step took too long. Check the review state before you try again.") : message(error);
+
+function stepError(err) {
+  if (err?.code === require("./load-state").LOAD_TIMEOUT_CODE) return t("The step took too long. Check the review state before you try again.");
+  return t(err instanceof Error ? err.message : String(err || ""));
 }
+
 function stepButtons(parent, row, { app, steps, order, labels, perform, done, report = () => {}, onDone = null, small = true, focusKey = "", primary = () => true }) {
   ensureKitStyles(parent, "review");
   const group = el(parent, "div", "orbit-review-steps");
   const shown = order.filter(to => steps.includes(to));
-  shown.forEach((to, index) => {
-    const control = button(group, { label: t(labels[to].label), icon: labels[to].icon, size: small ? "small" : undefined, variant: index === 0 && primary(to) ? "primary" : "quiet" });
-    control.dataset.step = to;
-    control.classList.toggle("orbit-review-approve", to === "approved");
-    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
-    control.addEventListener("click", event => {
-      event.stopPropagation();
-      const others = [...group.querySelectorAll("button")].filter(node => node !== control && !node.disabled);
-      for (const node of others) node.disabled = true;
+  shown.forEach((to, i) => {
+    const ctrl = button(group, { label: t(labels[to].label), icon: labels[to].icon, size: small ? "small" : undefined, variant: i === 0 && primary(to) ? "primary" : "quiet" });
+    ctrl.dataset.step = to;
+    ctrl.classList.toggle("orbit-review-approve", to === "approved");
+    if (focusKey) ctrl.dataset.focusKey = `${focusKey}-${to}`;
+    ctrl.addEventListener("click", e => {
+      e.stopPropagation();
+      const others = [...group.querySelectorAll("button")].filter(n => n !== ctrl && !n.disabled);
+      for (const n of others) n.disabled = true;
       report("", "");
-      const step = require("./loading").runBusy(control, () => perform(app, row, to));
-      step.then(() => { for (const node of others) node.disabled = false; }, () => { for (const node of others) node.disabled = false; });
-      step.then(() => { report(done(to), "success"); return onDone?.(to); }).catch(error => report(stepError(error), "error"));
+      const step = require("./loading").runBusy(ctrl, () => perform(app, row, to));
+      const restore = () => { for (const n of others) n.disabled = false; };
+      step.then(restore, restore);
+      step.then(() => { report(done(to), "success"); return onDone?.(to); }).catch(err => report(stepError(err), "error"));
     });
   });
   group.hidden = !shown.length;
@@ -65,15 +68,16 @@ function stateChip(parent, state, className = "") {
   node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
   return node;
 }
-function doneText(to) { return t("Now {state}.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
+
+const doneText = to => t("Now {state}.", { state: t(REVIEW_STATES[to]?.label || "Unknown") });
 
 async function performStep(app, row, to) {
-  const reviews = reviewsApi(app);
-  if (!reviews) throw new Error("Enable Orbit in Obsidian Personal first.");
-  return reviews.transition(row.path, to, { expected: row.state });
+  const rev = reviewsApi(app);
+  if (!rev) throw new Error("Enable Orbit in Obsidian Personal first.");
+  return rev.transition(row.path, to, { expected: row.state });
 }
-function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
-  return stepButtons(parent, row, { app, steps, order: STEP_ORDER, labels: REVIEW_STEPS, perform: performStep, done: doneText, report, onDone, small, focusKey });
-}
+
+const reviewSteps = (parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) =>
+  stepButtons(parent, row, { app, steps, order: STEP_ORDER, labels: REVIEW_STEPS, perform: performStep, done: doneText, report, onDone, small, focusKey });
 
 module.exports = { reviewsApi, stateChip, doneText, performStep, reviewSteps, stepButtons, REVIEW_STATES, REVIEW_STEPS };

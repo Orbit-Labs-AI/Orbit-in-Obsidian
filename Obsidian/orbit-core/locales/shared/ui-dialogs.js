@@ -1,10 +1,7 @@
 "use strict";
 
-module.exports = {
-  ", ": "、",
+module.exports = Object.assign({}, require("./common"), {
   "Confirm": "确认",
-  "Dismiss": "关闭提示",
-  "Properties": "属性",
   "History": "历史记录",
   "Add a description": "添加说明",
   "No subtasks yet.": "还没有子任务。",
@@ -25,7 +22,6 @@ module.exports = {
   "Next Monday": "下周一",
   "In one week": "一周后",
   "In two weeks": "两周后",
-  "Clear": "清除",
   "Previous month": "上个月",
   "Next month": "下个月",
   "Press Enter to set": "按 Enter 确认",
@@ -41,5 +37,5 @@ module.exports = {
   "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
   "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
   "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
-  "Save and scan": "保存并扫描"
-};
+  "Save and scan": "保存并扫描",
+});

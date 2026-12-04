@@ -19,17 +19,27 @@ export const PLUGINS = Object.freeze([
   { id: 'orbit-board', entry: 'src/plugin.js' },
   { id: 'orbit-notify', entry: 'src/plugin.js' },
   { id: 'orbit-split-explorer', entry: 'src/plugin.js' },
+  { id: 'orbit-diagrams', entry: 'src/plugin.js' },
   { id: 'orbit-pdf', entry: 'src/plugin.js' },
+  { id: 'orbit-projects', entry: 'src/plugin.js' },
+  { id: 'orbit-tweet-card', entry: 'src/plugin.js' },
 ]);
+export const KITLESS_PLUGINS = Object.freeze(['orbit-diagrams', 'orbit-tweet-card']);
 
-export const PROCESS_MODULES = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/node/git-history.js']) });
+export const PROCESS_MODULES = Object.freeze({
+  'orbit-personal': Object.freeze(['orbit-core/node/git-history.js']),
+  'orbit-projects': Object.freeze(['orbit-personal/plugins/orbit-projects/src/auth.js']),
+});
 export const SHARED_STYLESHEETS = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/comments/styles.css']) });
 export const SHARED_COLLAB_MODULES = Object.freeze({
   'orbit-notify': Object.freeze([
     'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/agent-tags.js',
+    'orbit-core/collab/excerpt.js',
+    'orbit-core/collab/flash.js',
     'orbit-core/collab/identities.js',
     'orbit-core/collab/person-style.js',
+    'orbit-core/collab/reveal.js',
   ]),
   'orbit-personal': Object.freeze([
     'orbit-core/collab/agent-identity.js',
@@ -101,7 +111,7 @@ export function processProblems(pluginId, sources) {
 
 export function wordingProblems(id, code) {
   const problems = [];
-  if (id.includes('/locales/')) {
+  if (id.includes('/locales/') || id.endsWith('/src/catalog.js')) {
     for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
       const hit = [match[2], match[4]].find(text => BANNED.test(text));
       if (hit) problems.push(`${id}: ${hit.slice(0, 80)}`);
@@ -157,6 +167,7 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
       validateSyntax: true,
     });
     for (const id of result.modules) bundled.add(id);
+    if (KITLESS_PLUGINS.includes(plugin.id) && result.bundle.includes(KIT_STYLES_PATH)) throw new Error(`${plugin.id} must carry no kit stylesheet (docs/design.md)`);
     const collab = collabProblems(plugin.id, result.modules);
     if (collab.length) throw new Error(`${plugin.id} bundles Collab modules that docs/design.md does not list as shared: ${collab.join(', ')}`);
     if (processModules.length) {

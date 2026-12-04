@@ -17,5 +17,5 @@ module.exports = {
   "{field}:": "{field}：",
   "{field}: {value}": "{field}：{value}",
   "Search…": "搜索…",
-  "No matches": "没有匹配项"
+  "No matches": "没有匹配项",
 };

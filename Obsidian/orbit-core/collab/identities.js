@@ -3,14 +3,14 @@
 const { validLogin } = require("../runtime/login");
 const { AGENT_AUTHOR, normalizeAgent, normalizeAuthors, memberAuthors, agentAuthored, agentTags } = require("./agent-identity");
 
-const ANY = "*";
-const SEPARATOR = "@";
-const IDENTITIES_MAX = 50;
+const ANY = "*", SEPARATOR = "@", IDENTITIES_MAX = 50;
 const IDENTITY_FIELDS = Object.freeze(["login", "agent", "harness", "model"]);
-const INVALID_IDENTITY = "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
+const INVALID_IDENTITY =
+  "Name an identity as a member login (\"bob\"), an agent of a member ({login, harness, model} or \"bob@Claude Code@Opus 5.5\"), "
+  + "every agent of a member (\"bob@*\"), one harness and model of any member (\"*@Claude Code@Opus 5.5\") or everyone (\"*\").";
 
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const fold = text => text.toLowerCase();
+const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const fold = s => s.toLowerCase();
 
 function loginPart(value) {
   if (value === ANY) return ANY;
@@ -26,15 +26,14 @@ function agentPart(value) {
   return agent && agent.harness !== ANY && agent.model !== ANY ? agent : undefined;
 }
 
-function build(login, agent) {
-  return Object.freeze({ login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }) });
-}
+const build = (login, agent) => Object.freeze({
+  login, agent: agent === null || agent === ANY ? agent : Object.freeze({ harness: agent.harness, model: agent.model }),
+});
 
 function parseKey(text) {
   const value = text.trim().replace(/^@/, "");
   if (!value) return null;
-  const parts = value.split(SEPARATOR);
-  const login = loginPart(parts[0]);
+  const parts = value.split(SEPARATOR), login = loginPart(parts[0]);
   if (!login) return null;
   if (parts.length === 1) return build(login, null);
   if (parts.length === 2) return parts[1].trim() === ANY ? build(login, ANY) : null;
@@ -45,7 +44,7 @@ function parseKey(text) {
 
 function parseIdentity(value) {
   if (typeof value === "string") return parseKey(value);
-  if (!plain(value) || Object.keys(value).some(key => !IDENTITY_FIELDS.includes(key))) return null;
+  if (!plain(value) || Object.keys(value).some(k => !IDENTITY_FIELDS.includes(k))) return null;
   const flat = Object.hasOwn(value, "harness") || Object.hasOwn(value, "model");
   if (flat && Object.hasOwn(value, "agent")) return null;
   const login = loginPart(value.login);
@@ -77,15 +76,11 @@ function identityKey(identity) {
   if (!identity) return "";
   const { login, agent } = identity;
   if (agent === null) return login;
-  if (agent === ANY) return `${login}${SEPARATOR}${ANY}`;
-  return [login, agent.harness, agent.model].join(SEPARATOR);
+  return agent === ANY ? `${login}${SEPARATOR}${ANY}` : [login, agent.harness, agent.model].join(SEPARATOR);
 }
 
 const identityId = identity => fold(identityKey(identity));
 const sameIdentity = (a, b) => Boolean(a && b) && identityId(a) === identityId(b);
-const isPattern = identity => Boolean(identity) && (identity.login === ANY || identity.agent === ANY);
-const isAgentIdentity = identity => Boolean(identity) && identity.agent !== null;
-const isEveryone = identity => Boolean(identity) && identity.login === ANY && identity.agent === null;
 const memberIdentity = login => (loginPart(login) && login !== ANY ? build(loginPart(login), null) : null);
 
 function matchesIdentity(pattern, identity) {
@@ -96,7 +91,7 @@ function matchesIdentity(pattern, identity) {
   return plain(identity.agent) && fold(identity.agent.harness) === fold(pattern.agent.harness) && fold(identity.agent.model) === fold(pattern.agent.model);
 }
 
-const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(pattern => matchesIdentity(pattern, identity));
+const addressedTo = (recipients, identity) => Array.isArray(recipients) && recipients.some(p => matchesIdentity(p, identity));
 
 function identityOfAuthors(authors, agent = null, fallback = "") {
   const list = normalizeAuthors(authors);
@@ -119,8 +114,6 @@ function identityTags(identity) {
   return identity.login === ANY ? [...tags, { kind: "everyone", text: "@all" }] : tags;
 }
 
-const identityText = identity => identityTags(identity).map(tag => tag.text).join(" ");
-
 function serializeIdentity(identity) {
   if (!identity) return null;
   if (identity.agent === null) return { login: identity.login };
@@ -128,13 +121,13 @@ function serializeIdentity(identity) {
 }
 
 function storedIdentity(value) {
-  if (!plain(value) || Object.keys(value).some(key => key !== "login" && key !== "agent") || !Object.hasOwn(value, "login")) return null;
+  if (!plain(value) || Object.keys(value).some(k => k !== "login" && k !== "agent") || !Object.hasOwn(value, "login")) return null;
   if (Object.hasOwn(value, "agent") && (value.agent === null || value.agent === undefined)) return null;
   return parseIdentity(value);
 }
 
 module.exports = {
-  ANY, SEPARATOR, IDENTITIES_MAX, INVALID_IDENTITY,
-  parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity, isPattern, isAgentIdentity, isEveryone, memberIdentity,
-  matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags, identityText, serializeIdentity, storedIdentity,
+  INVALID_IDENTITY, parseIdentity, validateIdentity, parseIdentities, identityKey, identityId, sameIdentity,
+  memberIdentity, matchesIdentity, addressedTo, identityOfAuthors, authorsOfIdentity, identityTags,
+  serializeIdentity, storedIdentity,
 };

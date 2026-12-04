@@ -12,7 +12,7 @@ import vm from "node:vm";
 import { isAscii } from "../../orbit-core/build/ascii.mjs";
 import { KIT_STYLES_PATH, evaluateBundleTranslators, extractTranslationKeys, kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
 import { PERSONAL_BANNED_WORDING } from "../../orbit-core/test/helpers/personal-wording.mjs";
-import { BANNED as BUILD_BANNED, PROCESS_MODULES, SHARED_COLLAB_MODULES, collabProblems, processProblems } from "../build.mjs";
+import { BANNED as BUILD_BANNED, KITLESS_PLUGINS, PROCESS_MODULES, SHARED_COLLAB_MODULES, collabProblems, processProblems } from "../build.mjs";
 
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -179,7 +179,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
   });
 
   it("lets only Orbit in Obsidian Personal's Git reader start a process, and only the listed Collab modules into a bundle", () => {
-    assert.deepEqual(PROCESS_MODULES, { "orbit-personal": ["orbit-core/node/git-history.js"] });
+    assert.deepEqual(PROCESS_MODULES, { "orbit-personal": ["orbit-core/node/git-history.js"], "orbit-projects": ["orbit-personal/plugins/orbit-projects/src/auth.js"] });
     assert.deepEqual(processProblems("orbit-personal", [["orbit-core/node/git-history.js", "require('node:child_process')"], ["orbit-core/collab/changes.js", "require('../node/git-history')"]]), []);
     assert.deepEqual(processProblems("orbit-personal", [["orbit-core/collab/journal.js", "require('node:child_process')"]]), ["orbit-core/collab/journal.js"]);
     assert.deepEqual(processProblems("orbit-board", [["orbit-core/node/git-history.js", "require('node:child_process')"]]), ["orbit-core/node/git-history.js"]);
@@ -188,14 +188,17 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
     assert.deepEqual(collabProblems("orbit-notify", ["orbit-core/collab/changes.js"]), ["orbit-core/collab/changes.js"]);
   });
 
-  it("builds five one-byte bundles that carry the kit text once, need every catalog key they use, name only the Collab modules design.md lists as shared, and ship stylesheets with their own rules only", async () => {
+  it("builds eight one-byte bundles: six kit plugins carry the kit text once, Diagrams and Cards carry none, each needs every catalog key it uses, names only the Collab modules design.md lists as shared, and ships stylesheets with their own rules only", async () => {
     const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
-    assert.match(checkRun.stdout, /Verified 5 plugins/);
+    assert.match(checkRun.stdout, /Verified 8 plugins/);
 
     const suite = JSON.parse(await readFile(path.join(rootDir, "suite.json"), "utf8"));
     const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
     assert.equal(pkg.version, suite.version);
-    assert.deepEqual(suite.plugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
+    assert.deepEqual(suite.corePlugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-diagrams", "orbit-pdf"]);
+    assert.deepEqual(suite.optionalPlugins, ["orbit-projects", "orbit-tweet-card"]);
+    assert.deepEqual(suite.plugins, [...suite.corePlugins, ...suite.optionalPlugins]);
+    assert.deepEqual([...KITLESS_PLUGINS], ["orbit-diagrams", "orbit-tweet-card"]);
     const kitRules = await readKitStyleRules(path.join(rootDir, "..", ...KIT_STYLES_PATH.split("/")));
 
     const dist = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-dist-"));
@@ -210,7 +213,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
         assert.equal(bundle.includes("child_process"), Boolean(PROCESS_MODULES[id]?.length), `${id} bundle names child_process only when docs/design.md lets it read Git`);
         assert.equal(bundle.includes("orbit-collab-core"), false, `${id} bundle must not import orbit-collab-core`);
         assert.deepEqual([...bundle.matchAll(/"(orbit-core\/(?:collab|locales\/collab)\/[^"]+)": \(module, exports\)/g)].map(match => match[1]).sort(), [...(SHARED_COLLAB_MODULES[id] || [])].sort(), `${id} bundles exactly the Collab modules that docs/design.md lists as shared`);
-        assert.equal(bundle.split(`"${KIT_STYLES_PATH}/tokens.css": (module, exports) => {`).length - 1, 1, `${id}/main.js carries the kit tokens once, as a string module`);
+        assert.equal(bundle.split(`"${KIT_STYLES_PATH}/tokens.css": (module, exports) => {`).length - 1, KITLESS_PLUGINS.includes(id) ? 0 : 1, `${id}/main.js carries the kit tokens ${KITLESS_PLUGINS.includes(id) ? "never" : "once, as a string module"}`);
         const translators = await evaluateBundleTranslators(bundle, { instantiate: true });
         assert.deepEqual(extractTranslationKeys(bundle).filter(key => !translators.some(mod => mod.hasTranslation(key))), [], `${id}/main.js uses keys that no registered catalog holds`);
         const css = await readFile(path.join(dist, id, "styles.css"), "utf8");
@@ -300,7 +303,7 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
     assert.ok(escaped.includes("``<b>keep</b>``"));
     assert.ok(escaped.includes("<img src=https://kept.example/code.png>"));
     assert.ok(escaped.includes("&lt;style>body{display:none}&lt;/style>"));
-    assert.ok(escaped.includes("a < b && <span>math</span>"));
+    assert.ok(escaped.includes("a \\lt  b && \\lt span>math\\lt /span>"), "math keeps its meaning while its raw HTML is neutralized");
 
     const mkAttrNode = (tagName, attrs) => {
       const map = new Map(Object.entries(attrs));
@@ -367,9 +370,8 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
     await store.dispose();
   });
 
-  it("creates, updates with head checks, and rolls back moveTaskBlocks cleanly on source write failure (S4-11, V3-17)", async () => {
+  it("creates tasks in the structured Task DB, refuses stale heads, and keeps the record when a DB append fails (S4-11, V3-17)", async () => {
     const app = makeMemoryVault();
-    const taskList = place("tasks");
     const plugin = {
       app,
       disposed: false,
@@ -382,29 +384,25 @@ describe("Orbit in Obsidian Personal build boundary & core checks", () => {
     await ws.start();
 
     const id1 = "22222222-2222-4222-8222-222222222222";
-    const created = await ws.createTask({ title: "Ship Personal 0.0.4", status: "done" }, id1);
+    const created = await ws.createTask({ title: "Ship Personal 0.0.10", status: "todo" }, id1);
     assert.equal(created.id, id1);
-    assert.equal(created.source.path, taskList);
-    assert.ok(app.files.has(taskList));
+    assert.match(created.source.path, /^Orbit\/data\/tasks\/\d{4}-\d{2}\/local--11111111-1111-4111-8111-111111111111\.jsonl$/);
+    assert.ok(app.files.get(created.source.path).includes(id1));
+    assert.equal(app.files.has(place("tasks")), false, "a new task never writes the legacy task list");
+    assert.ok(Object.isFrozen(created) && Object.isFrozen(created.values));
 
-    const quarterPath = "Orbit/2026-Q4 Tasks.md";
-    const origProcess = app.vault.process;
-    let calls = 0;
-    app.vault.process = async (file, fn) => {
-      calls++;
-      if (file.path === taskList) {
-        throw new Error("Simulated failure rewriting source after destination created");
-      }
-      return origProcess(file, fn);
-    };
+    await assert.rejects(() => ws.updateTask(id1, { title: "Stale" }, { expectedHeads: ["0"] }), err => err.code === "CONFLICT");
 
-    await assert.rejects(
-      () => ws.moveTaskBlocks(taskList, quarterPath, [id1], "2026-Q4"),
-      /Simulated failure rewriting source/,
-    );
-    assert.equal(calls, 1);
-    assert.equal(app.files.has(quarterPath), false, "newly created quarter page must be deleted on rollback");
-    assert.ok(app.files.get(taskList).includes(id1), "source task list must retain original task");
+    const origWrite = app.vault.adapter.write;
+    app.vault.adapter.write = async () => { throw new Error("Simulated DB append failure"); };
+    await assert.rejects(() => ws.updateTask(id1, { status: "done" }, { expectedHeads: created.heads }), /Simulated DB append failure/);
+    app.vault.adapter.write = origWrite;
+    assert.equal(ws.get(id1).values.status, "todo", "a failed append leaves the task as it was");
+    assert.deepEqual(ws.get(id1).heads, created.heads);
+
+    const updated = await ws.updateTask(id1, { status: "done" }, { expectedHeads: created.heads });
+    assert.equal(updated.values.status, "done");
+    assert.deepEqual(updated.heads, ["2"]);
 
     ws.dispose();
   });
