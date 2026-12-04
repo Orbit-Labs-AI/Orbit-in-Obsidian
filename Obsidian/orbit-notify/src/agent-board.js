@@ -61,6 +61,7 @@ class AgentBoard {
     const identity = this.requestIdentity(input, actor);
     const snapshot = await this.snapshot();
     await this.notices();
+    try { await this.warmCommentThreads?.([...this.activityMap(actor, snapshot.api, snapshot.rows).values(), ...this.todos(snapshot.rows)], { waitMs: 1500 }); } catch {}
     const store = this.store(actor);
     if (identity.agent !== null) this.rememberIdentity(store, identity);
     return { actor, api: snapshot.api, rows: snapshot.rows, identity, store };
