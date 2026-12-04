@@ -38,14 +38,41 @@ describe("Personal history versions for comment anchors", () => {
     assert.deepEqual(snapshotsOf(changes).map(item => item.id), ["git:c0", "git:c1", "sync:s1", "git:c2"]);
   });
 
-  it("binds the comment's version by its Git blob and answers the later versions without repeats", async () => {
+  it("binds the comment's version by its Git blob and answers every later version in time order", async () => {
     const calls = { history: [], texts: [], disposed: 0 };
     const source = historyVersionSource({}, { open: fakeSession(changes, texts, calls) });
     const history = await source.versions(NOTE, { blob: blobId(ORIGINAL) });
     assert.equal(history.base.text, ORIGINAL);
     assert.equal(history.base.nearest, false);
-    assert.deepEqual(history.versions.map(item => item.id), ["sync:s1", "git:c2"]);
+    assert.equal(history.start, null);
+    assert.deepEqual(history.versions.map(item => item.id), ["git:c1", "sync:s1", "git:c2"]);
+    assert.deepEqual([history.more, history.total], [false, 3]);
     assert.equal(calls.disposed, 1);
+  });
+
+  it("reads the later versions in chunks after a checkpoint, as the shared follower asks", async () => {
+    const source = historyVersionSource({}, { open: fakeSession(changes, texts, { history: [], texts: [], disposed: 0 }) });
+    const first = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { limit: 2 });
+    assert.deepEqual(first.versions.map(item => item.id), ["git:c1", "sync:s1"]);
+    assert.deepEqual([first.more, first.total], [true, 3]);
+    const rest = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { base: first.base.id, after: "sync:s1", limit: 2 });
+    assert.deepEqual([rest.start.id, rest.start.text], ["sync:s1", FIRST]);
+    assert.equal(rest.base.text, undefined);
+    assert.deepEqual(rest.versions.map(item => item.id), ["git:c2"]);
+    assert.equal(rest.more, false);
+    const none = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { base: first.base.id, after: "git:c2", limit: 0 });
+    assert.deepEqual([none.versions.length, none.more], [0, false]);
+  });
+
+  it("finds the newest version where the follower's locate places the passage, and has no ceiling of versions", async () => {
+    const source = historyVersionSource({}, { open: fakeSession(changes, texts, { history: [], texts: [], disposed: 0 }) });
+    const located = await source.versions(NOTE, { locate: text => { const at = text.indexOf("sleepy dog"); return at === -1 ? null : { from: at, to: at + 10 }; } });
+    assert.deepEqual([located.base.id, located.base.from, located.base.to], ["sync:s1", FIRST.indexOf("sleepy dog"), FIRST.indexOf("sleepy dog") + 10]);
+    const many = [], bodies = { "git:v0": ORIGINAL };
+    for (let index = 1; index <= 150; index += 1) { many.push(change(`git:v${index - 1}`, `git:v${index}`, index * 60000, "git")); bodies[`git:v${index}`] = `${ORIGINAL}\nLine ${index}.\n`; }
+    const long = historyVersionSource({}, { open: fakeSession(many, bodies, { history: [], texts: [], disposed: 0 }) });
+    const chunk = await long.versions(NOTE, { blob: blobId(ORIGINAL) }, { limit: 32 });
+    assert.deepEqual([chunk.versions.length, chunk.more, chunk.total], [32, true, 150]);
   });
 
   it("binds by the note's digest, else by the nearest version that holds the quote once, and answers null without a history", async () => {

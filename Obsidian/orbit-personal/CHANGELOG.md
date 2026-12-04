@@ -27,7 +27,7 @@ Your notes get comments and a history: you and your agents comment on any passag
 - **Orbit in Obsidian Personal**: A ribbon button opens the Comments sidebar and focuses it, and Notify's bell now focuses its tab too.
 - **Orbit in Obsidian Personal**: The right sidebar holds Notify and the Comments sidebar by default, added once on each device, and Backlinks, Outgoing links and Outline no longer come back at every start; one you open on purpose stays.
 - **Orbit in Obsidian Personal**: A quote in a comment card renders from the note's current text, so a table keeps its header, a callout its title and an image shows, and a long quote opens in place with a click, Enter, Space or **Show the whole passage**, also beyond 4,000 characters.
-- **Orbit in Obsidian Personal**: A comment follows its passage through the note's history in Git, Obsidian Sync and File recovery: a rewritten passage keeps its comment, which shows **Changed since the comment** (or **Following ended** when the passage is gone), **Show changes** compares the passage then and now, and **Edit history since then** opens the note's history page from the comment's version.
+- **Orbit in Obsidian Personal**: A comment follows its passage through the note's history in Git, Obsidian Sync and File recovery: a rewritten passage keeps its comment, a text selection whose words are rewritten away stays on its whole block, and one chip says **Changed since the comment** or **Following ended**; **Show changes** compares the passage then and now, and **Edit history since then** opens the note's history page from the comment's version.
 
 ### Changed
 
@@ -46,7 +46,7 @@ Your notes get comments and a history: you and your agents comment on any passag
 - **Developers and agents**: `comment.threads` with a `path` that names a note's earlier path (before a rename or an archive move) finds its threads, which report the note's current path.
 - **Developers and agents**: The shared core is synced from Orbit in Obsidian Team's integrated tree. The offline tests grow from 64 to 105, and hidden end-to-end scenarios in `e2e/` cover the history page, comments, the guide, the margin, the thread view and the update from 0.0.8.
 - **Developers and agents**: The event `orbit-comments:open-thread` with `{ topicId, path }` opens the note at a thread and shows its card in the Comments sidebar; the shared core comes from Orbit in Obsidian Team's 0.1.0-dev.19 tree, and `orbit-core/collab/identities.js` joins the shared modules that `docs/design.md` lists.
-- **Developers and agents**: `comment.thread` and `comment.threads` report the following in `anchor.follow` (`state`, `rule`, `since`, `changed`); Orbit in Obsidian Personal backs the shared seam `registerHistorySource` with a provider over its history (`historyVersionSource` in `plugins/orbit-personal/src/history-source.js`), and the hidden scenario `follow` checks a paragraph rewritten across two Git versions.
+- **Developers and agents**: `comment.thread` and `comment.threads` report the following in `anchor.follow` (`state`, `rule`, `since`, `changed`, `widened`); Orbit in Obsidian Personal backs the shared seam `registerHistorySource` with a provider over its history (`historyVersionSource` in `plugins/orbit-personal/src/history-source.js`) that the shared follower reads in chunks of at most 32 versions after a checkpoint, which each device keeps per thread, and the hidden scenario `follow` checks a paragraph rewritten across two Git versions.
 
 ### Notes
 

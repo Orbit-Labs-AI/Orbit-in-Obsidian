@@ -27,7 +27,7 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 - **Orbit in Obsidian 个人效率版**：左侧功能区新增一个按钮，打开并聚焦评论侧栏；Notify 的铃铛按钮现在也会聚焦它的页面。
 - **Orbit in Obsidian 个人效率版**：右侧栏默认包含 Notify 和评论侧栏，每台设备只添加一次；反向链接、出链和大纲不再在每次启动时回来，你主动打开的会保留。
 - **Orbit in Obsidian 个人效率版**：评论卡片中的引用按笔记当前的文字渲染，表格保留表头，标注块保留标题，图片也会显示；长引用点击、按 Enter 或空格，或点 **展开完整内容**，就在原处展开全文，超过 4000 字也能看全。
-- **Orbit in Obsidian 个人效率版**：评论会沿着笔记在 Git、Obsidian Sync 和文件恢复中的历史跟踪它的段落：段落被改写后评论仍留在原处并显示 **评论后已改动**（段落被删除时显示 **跟踪已结束**），**查看改动** 对比评论时与现在的段落，**查看此后的修改记录** 从评论所在的版本打开笔记的历史页面。
+- **Orbit in Obsidian 个人效率版**：评论会沿着笔记在 Git、Obsidian Sync 和文件恢复中的历史跟踪它的段落：段落被改写后评论仍留在原处，所选文字被整个改写时评论改为覆盖它所在的整个块，并由一个标签显示 **评论后已改动** 或 **跟踪已结束**；**查看改动** 对比评论时与现在的段落，**查看此后的修改记录** 从评论所在的版本打开笔记的历史页面。
 
 ### 变更
 
@@ -46,7 +46,7 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 - **面向开发者与 Agent**：`comment.threads` 的 `path` 写的是笔记以前的路径（重命名或归档移动之前）时，也能找到它的评论，返回的是笔记当前的路径。
 - **面向开发者与 Agent**：共享核心从 Orbit in Obsidian 团队协作版合并后的代码树同步。离线测试从 64 个增加到 105 个，`e2e/` 中的隐藏端到端场景覆盖历史页面、评论、新手指南、评论栏、评论线程和从 0.0.8 升级。
 - **面向开发者与 Agent**：事件 `orbit-comments:open-thread`（参数 `{ topicId, path }`）会打开笔记中的讨论，并在评论侧栏中显示它的卡片；共享核心取自 Orbit in Obsidian 团队协作版 0.1.0-dev.19 的代码树，`orbit-core/collab/identities.js` 加入 `docs/design.md` 列出的共享模块。
-- **面向开发者与 Agent**：`comment.thread` 和 `comment.threads` 在 `anchor.follow` 中给出跟踪结果（`state`、`rule`、`since`、`changed`）；Orbit in Obsidian 个人效率版用自己的历史为共享接口 `registerHistorySource` 提供版本（`plugins/orbit-personal/src/history-source.js` 中的 `historyVersionSource`），隐藏场景 `follow` 检查跨两个 Git 版本改写的段落。
+- **面向开发者与 Agent**：`comment.thread` 和 `comment.threads` 在 `anchor.follow` 中给出跟踪结果（`state`、`rule`、`since`、`changed`、`widened`）；Orbit in Obsidian 个人效率版用自己的历史为共享接口 `registerHistorySource` 提供版本（`plugins/orbit-personal/src/history-source.js` 中的 `historyVersionSource`），共享的跟踪程序从每台设备为每条评论保存的检查点开始，每次最多读取 32 个版本；隐藏场景 `follow` 检查跨两个 Git 版本改写的段落。
 
 ### 说明
 
