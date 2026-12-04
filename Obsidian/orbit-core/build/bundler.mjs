@@ -56,6 +56,23 @@ export function lexicalScanRequires(source) {
   return out;
 }
 
+export function findDynamicRequires(source) {
+  const text = String(source);
+  if (!text.includes("require")) return [];
+  const { tokens } = scanJavaScript(text), out = [];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const id = tokens[i], prev = tokens[i - 1], open = tokens[i + 1], arg = tokens[i + 2], close = tokens[i + 3];
+    if (id.type !== "name" || id.value !== "require") continue;
+    if (prev && ((prev.type === "punct" && (prev.value === "." || prev.value === "?.")) || (prev.type === "name" && (prev.value === "function" || prev.value === "class")))) continue;
+    if (open?.value !== "(") continue;
+    if (arg?.type === "string" && close?.value === ")" && decodeStringLiteral(arg.value) !== null) continue;
+    const line = text.slice(0, id.start).split("\n").length;
+    const excerpt = text.slice(id.start, Math.min(text.length, (close?.end ?? open.end) + 24)).replace(/\s+/g, " ").trim();
+    out.push({ start: id.start, line, excerpt });
+  }
+  return out;
+}
+
 export function extractTranslationKeys(source) {
   const { tokens } = scanJavaScript(String(source ?? "")), keys = new Set();
   for (let i = 0; i < tokens.length - 3; i++) {
@@ -183,8 +200,12 @@ function shippedModule(raw, key, bannedPattern) {
         throw new Error(`Bundled module ${key} would change meaning when its comments are stripped and its text is escaped to ASCII (${proof.checks.join(", ")}): ${proof.problems.join("; ")}`);
       }
     }
-    shipped = { stripped, code, requires: lexicalScanRequires(code) };
+    shipped = { stripped, code, requires: lexicalScanRequires(code), dynamicRequires: findDynamicRequires(code) };
     shippedModules.set(raw, shipped);
+  }
+  if (shipped.dynamicRequires.length) {
+    const bad = shipped.dynamicRequires[0];
+    throw new Error(`Dynamic require(...) is not supported in bundled module ${key}:${bad.line} (${bad.excerpt}); use a static string literal.`);
   }
   assertNotBanned(shipped.stripped, key, bannedPattern);
   return shipped;
