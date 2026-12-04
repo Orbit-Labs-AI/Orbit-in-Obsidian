@@ -43,9 +43,10 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   async onload() {
     configureI18n(() => resolveLang(this.app));
     Object.defineProperty(this, "internals", { enumerable: false, get: () => P });
-    Object.assign(this, { cssCache: new Map(), cssVersion: 0, dialogs: new Set(), localized: [] });
+    Object.assign(this, { cssCache: new Map(), cssVersion: 0, dialogs: new Set(), localized: [], unloaded: false });
     this.register(() => { for (const d of [...this.dialogs]) d.close(); });
     await this.loadSettings();
+    if (this.unloaded) return;
     this.addSettingTab(this.settingTab = new PdfSettingsTab(this.app, this));
     this.patchBuiltinExport();
     this.ribbonEl = this.addRibbonIcon?.("lucide-file-down", t("Export to PDF"), () => {
@@ -181,5 +182,10 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   }
 
   saveSettings() { return this.saveData(this.settings); }
-  onunload() { this.cssCache?.clear(); closeOverlays(this); releaseKitStyles(this); }
+  onunload() {
+    this.unloaded = true;
+    this.cssCache?.clear();
+    closeOverlays(this);
+    releaseKitStyles(this);
+  }
 };

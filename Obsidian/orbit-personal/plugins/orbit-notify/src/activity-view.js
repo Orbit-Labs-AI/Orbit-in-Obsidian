@@ -29,12 +29,40 @@ class ActivityView extends ItemView {
   getIcon() { return "activity"; }
 
   async onOpen() {
+    this.closed = false;
     this.contentEl.classList.add("orbit-notify-activity");
-    if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) return void setTimeout(() => void this.plugin.openActivity({ focus: false }).then(() => this.leaf.detach()), 0);
-    this.registerEvent(this.app.workspace.on("active-leaf-change",
-      l => { if (l === this.leaf && this.mode === "stats" && this.stale && this.board) { this.stale = false; void this.board.read({ quiet: true }); } }));
-    this.mode = this.state().view; this.build();
+    if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
+      return void setTimeout(() => void this.plugin.openActivity({ focus: false }).then(() => this.leaf.detach()), 0);
+    }
+    this.registerEvent(this.app.workspace.on("active-leaf-change", l => {
+      if (l !== this.leaf) return;
+      if (this.mode === "stats" && this.stale && this.board) {
+        this.stale = false;
+        void this.board.read({ quiet: true });
+      } else if (this.mode === "feed" && this.feedStale) {
+        this.queueFeed(0);
+      }
+    }));
+    this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.queueFeed()));
+    this.mode = this.state().view;
+    this.build();
     this.mode === "stats" ? this.showStats() : void this.read();
+  }
+
+  queueFeed(ms = 120) {
+    if (this.closed || this.mode !== "feed" || !this.body) return;
+    if (this.contentEl?.isShown?.() === false) {
+      this.feedStale = true;
+      return;
+    }
+    this.feedStale = false;
+    clearTimeout(this.feedTm);
+    this.feedTm = setTimeout(() => {
+      this.feedTm = null;
+      if (!this.closed && this.mode === "feed" && this.body) {
+        void this.read(true);
+      }
+    }, ms);
   }
 
   async relabel() {
@@ -45,7 +73,16 @@ class ActivityView extends ItemView {
     this.leaf.updateHeader?.();
     this.mode === "stats" ? this.showStats() : await this.read();
     }
-  async onClose() { this.gen++; this.unlisten?.(); this.unlisten = null; this.board?.destroy(); this.board = null; }
+  async onClose() {
+    this.closed = true;
+    this.gen++;
+    clearTimeout(this.feedTm);
+    this.feedTm = null;
+    this.unlisten?.();
+    this.unlisten = null;
+    this.board?.destroy();
+    this.board = null;
+  }
   state() { return this.plugin.activityState(); }
   changeFilters(p) { this.plugin.saveActivityState(p); this.render(); }
 
@@ -99,7 +136,14 @@ class ActivityView extends ItemView {
     if ((m !== "feed" && m !== "stats") || m === this.mode) return;
     this.mode = m; this.plugin.saveActivityState({ view: m }); this.viewSwitch.set(m);
     if (m === "stats") this.showStats();
-    else { if (this.board?.editing) this.board.setEditing(false); this.controls(); if (!this.listRead) void this.read(); }
+    else {
+      if (this.board?.editing) this.board.setEditing(false);
+      this.controls();
+      if (!this.listRead || this.feedStale) {
+        this.feedStale = false;
+        void this.read();
+      }
+    }
   }
 
   showStats() {
@@ -142,9 +186,17 @@ class ActivityView extends ItemView {
   syncRange() { const l = this.rangeBtn.querySelector(".orbit-ui-btn-label"); if (l) l.textContent = rLbl(this.range); }
   empty(icon, text, action) { this.body.replaceChildren(); kit.empty(this.body, { icon, text, ...(action ? { action } : {}) }); }
 
-  async read() {
-    const gen = ++this.gen; this.listRead = true; this.data = null; this.limit = 150; this.syncRange();
-    this.body.replaceChildren(); skeleton(this.body, { shape: "rows", count: 6 }); statusLine(this.body).set(t("Loading activity…"));
+  async read(quiet = false) {
+    const gen = ++this.gen;
+    this.listRead = true;
+    this.syncRange();
+    if (!quiet || !this.data) {
+      this.data = null;
+      this.limit = 150;
+      this.body.replaceChildren();
+      skeleton(this.body, { shape: "rows", count: 6 });
+      statusLine(this.body).set(t("Loading activity…"));
+    }
     try { this.data = await this.plugin.activityData(this.range); }
     catch (e) { if (gen === this.gen) this.empty("circle-alert", t(e?.message || "My activity is unavailable."), { label: t("Refresh"),
       icon: "refresh-cw", size: "small", onClick: () => void this.read() });
@@ -197,8 +249,11 @@ class Activity {
   activityState() { return this.device?.activity || activityState(null); }
   saveActivityState(p) { this.saveDevice({ activity: activityState({ ...this.activityState(), ...p }) }, true); }
   async activityData(range) {
-    const log = await this.startedLog(); await this.ensureStore();
-    const at = Date.now(), v = range === "visit" ? this.store().get("visit:at") : 0;
+    const log = await this.startedLog();
+    await this.ensureStore();
+    const at = Date.now();
+    const sv = this.store().get("visit:at");
+    const v = range === "visit" ? (Number.isSafeInteger(sv) && sv > 0 ? sv : this.device?.visitAt) : 0;
     const since = Number.isSafeInteger(v) && v > 0 ? v : range === "today" ? new Date(at).setHours(0, 0, 0, 0) : at - (range === "month" ? 30 : 7) * DAY;
     const { entries, more } = await log.read({ since, limit: 2000 }), exists = p => Boolean(this.app.vault.getAbstractFileByPath(p)), shown = p => log.shown(p);
     const api = this.provider(), tasks = R.taskRows(entries).map(e => ({ ...e, title: api?.get?.("task", e.id)?.values?.title })).filter(e => typeof e.title === "string");
@@ -208,8 +263,10 @@ class Activity {
   }
   async markVisit(at = Date.now()) {
     const st = this.active && !this.unloading ? await this.ensureStore() : null;
-    if (!st || st.memory) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
-    st.setMany({ "visit:at": Math.min(at, Date.now()) });
+    if (!st) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    const ts = Math.min(at, Date.now());
+    st.setMany({ "visit:at": ts });
+    if (st.memory) this.saveDevice?.({ visitAt: ts }, true);
   }
   async openActivityItem(r, ev = null) {
     if (r.type === "provided") return r.open?.({ app: this.app, event: ev });

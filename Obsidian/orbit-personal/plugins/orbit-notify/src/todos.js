@@ -14,7 +14,7 @@ const settingsFrom = v => ({ schema: 5, enabled: v?.enabled !== false, previews:
   agent: v?.kinds?.agent !== false } });
 
 function validRows(rows) {
-  if (!Array.isArray(rows) || rows.some(r => !isObj(r) || !HASH.test(r.id) || (r.kind !== "task" && r.kind !== "page") || !r.targetId)) {
+  if (!Array.isArray(rows) || rows.some(r => !isObj(r) || !HASH.test(r.id) || !["task", "page", "choice"].includes(r.kind) || !r.targetId)) {
     throw new Error(t("The reminders could not be read. Update the Orbit plugins together."));
   }
   return [...new Map(rows.map(r => [r.id, r])).values()];
@@ -72,8 +72,12 @@ class Delivery {
     await this.save();
     try { st.setMany(Object.fromEntries(ban.map(([, x]) => [`b:${x.id}`, 1]))); } catch {}
     const [isN, r] = ban[0], ex = cfg.previews && isN ? plainText(r.summary, 120) : "";
-    const hd = t(isN ? "Your agent finished a task: please review" : r.kind === "page" ? "This page waits for your review" : r.reason === "Overdue"
-      ? "This task is overdue" : "This task is due soon");
+    const hd = t(
+      isN ? "Your agent finished a task: please review"
+        : r.kind === "page" ? "This page waits for your review"
+          : r.kind === "choice" ? "This choice is due for revisit"
+            : r.reason === "Overdue" ? "This task is overdue" : "This task is due soon",
+    );
     const tx = ex ? t("{text}: {excerpt}", { text: hd, excerpt: ex }) : hd, id = ban.length === 1 ? r.id : null;
     const body = id ? tx : t("{count} new updates · {text}", { count: ban.length, text: tx });
     let ok = false;
@@ -119,7 +123,11 @@ function cleanProvidedItem(pid, raw) {
 }
 
 class Lists {
-  bump() { this.epoch = (this.epoch || 0) + 1; this.changed?.(); }
+  bump() {
+    this.epoch = (this.epoch || 0) + 1;
+    this.changed?.();
+    this.schedule?.();
+  }
   provide(id, prov) {
     if (typeof id !== "string" || !PID.test(id) || typeof prov?.list !== "function") throw new Error("Invalid provider.");
     this.withdraw(id); this.providers ||= new Map();
@@ -131,7 +139,12 @@ class Lists {
     const e = this.providers?.get(id);
     if (!e) return false;
     try { e.off?.(); } catch {}
-    return (this.providers.delete(id), this.bump(), true);
+    this.providers.delete(id);
+    if (!this.providers.size && !this.provider?.() && this.lastCount?.open) {
+      this.updateCount?.(0, 0);
+    }
+    this.bump();
+    return true;
   }
   providedRows(sec = "todo") {
     const out = [];
@@ -159,13 +172,28 @@ class Lists {
   todoRead(id, st = this.store()) { return st.get(`t:${id}`) === 1; }
   todoList(rows, record = false) {
     const st = this.store(), now = Date.now(), open = [], archived = [];
-    for (const r of [...(rows || []), ...this.choiceRows(), ...this.providedRows("todo")]) {
+    const seenChoices = new Set(
+      (rows || []).filter(r => r?.kind === "choice").map(r => r.targetId),
+    );
+    const extraChoices = this.choiceRows().filter(c => !seenChoices.has(c.targetId));
+    for (const r of [...(rows || []), ...extraChoices, ...this.providedRows("todo")]) {
       if (r.acknowledged) continue;
       if (record) for (const k of [`a:${this.todoKey(r)}`, `t:${r.id}`]) st.has(k) && now - st.stamp(k) > TOUCH && st.touch(k);
       const at = this.archivedAt(r, st);
       at === undefined ? open.push(r) : archived.push({ ...r, archivedAt: at });
     }
     return { open, archived: archived.sort((a, b) => b.archivedAt - a.archivedAt) };
+  }
+  async todoRows(fresh = false) {
+    try {
+      return (await this.snapshot(fresh)).rows;
+    } catch (e) {
+      if (e?.notReady === true && this.providers?.size > 0) {
+        await this.ensureStore?.().catch(() => {});
+        return [];
+      }
+      throw e;
+    }
   }
   markFlag(p, re, ids, read, quiet = false) {
     const st = this.store(), vals = {};
@@ -182,9 +210,14 @@ class Lists {
     if (n && Number.isFinite(this._commentUnread)) this._commentUnread = Math.max(0, this._commentUnread + (read ? -n : n));
     }
   async markAll(tab) {
-    if (tab === "todo") this.markTodos(this.todoList((await this.snapshot()).rows).open.map(r => r.id), true);
-    else if (tab === "comments") this.markComments((await this.commentList()).filter(r => !r.read).map(r => r.id), true);
-    else this.markNotices(this.noticeList().filter(n => !n.read).map(n => n.id), true);
+    if (tab === "todo") {
+      const rows = await this.todoRows();
+      this.markTodos(this.todoList(rows).open.map(r => r.id), true);
+    } else if (tab === "comments") {
+      this.markComments((await this.commentList()).filter(r => !r.read).map(r => r.id), true);
+    } else {
+      this.markNotices(this.noticeList().filter(n => !n.read).map(n => n.id), true);
+    }
   }
   archiveTodos(rows) {
     const st = this.store(), now = Date.now(), vals = {};
