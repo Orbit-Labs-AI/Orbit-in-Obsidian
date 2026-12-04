@@ -5,6 +5,7 @@ const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
 const { validLogin } = require("../orbit-core/runtime/login");
+const { todayIso } = require("../orbit-core/runtime/dates");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
@@ -14,39 +15,40 @@ const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 
-const ROOTS = Object.freeze({ member: "团队/成员与分工", weekly: "团队/进展汇报/周报" });
-const DEFAULT_LAYOUT = Object.freeze({ memberRoot: ROOTS.member, weeklyFolder: `${ROOTS.weekly}/{name}` });
-const KINDS = ["member", "weekly"], MAP_ROOT_OF = () => place("memberFolders"), MARKER = "orbit-member-folder.json";
-const TASK = "任务与待办.md", BOARD = "个人看板.md", LINK = `./${TASK}`, LEG_LINK = /^(- \[[^\]\r\n]*\]\()任务与待办\.md(\)\r?)$/m;
-const dirOf = p => { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); }, isDir = f => Array.isArray(f?.children);
+const DEFAULT_LAYOUT = Object.freeze({ memberRoot: "团队/成员与分工", weeklyFolder: "团队/进展汇报/周报/{name}" });
+const KINDS = ["member", "weekly"];
+const MAP_ROOT_OF = () => place("memberFolders");
+const MARKER = "orbit-member-folder.json";
+const TASK = "任务与待办.md", BOARD = "个人看板.md", LINK = `./${TASK}`;
+const LEG_LINK = /^(- \[[^\]\r\n]*\]\()任务与待办\.md(\)\r?)$/m;
+const dirOf = p => { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };
+const isDir = f => Array.isArray(f?.children);
 const safeDir = p => typeof p === "string" && p.length > 0 && p.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(p)
   && p.split("/").every(s => s && s === s.trim() && s !== "." && s !== ".." && s[0] !== ".");
 const kOf = v => String(v).normalize("NFKC").toLowerCase();
 const under = (p, f) => { const a = kOf(String(f).replace(/\/+$/, "")), b = kOf(String(p).replace(/\/+$/, "")); return Boolean(a) && (b === a || b.startsWith(`${a}/`)); };
-const nTxt = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""), die = m => { throw new Error(m); };
-const isBoard = (fm, s, tok, l) => Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")
-  ? fm.orbit_folder_token === tok && fm.orbit_member === l : typeof s === "string" && s.includes(MANAGED_NOTICE);
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const nTxt = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+const die = m => { throw new Error(m); };
+const isBoard = (s, tok, l) => {
+  const fm = splitFrontmatter(s, parseYaml).properties;
+  return Object.hasOwn(fm || {}, "orbit_folder_token") || Object.hasOwn(fm || {}, "orbit_member")
+    ? fm.orbit_folder_token === tok && fm.orbit_member === l : typeof s === "string" && s.includes(MANAGED_NOTICE);
+};
 const E = {
-  id: () => t("Refresh your own Git identity before managing member folders."),
-  idCh: () => t("Identity changed before the member-folder operation."),
-  excl: p => t("A member-folder path is excluded by the shared scope: {path}", { path: p }),
-  sym: p => t("Member-folder operations refuse symbolic links: {path}", { path: p }),
   map: () => t("Invalid member-folder ownership map. Preserve it and review before retrying."),
   chg: () => t("Member-folder ownership changed. Refresh before retrying."),
   own: p => t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path: p }),
-  only: () => t("Only the member can rename their managed folders after an alias change."),
   links: () => t("Enable Automatically update internal links in Obsidian before renaming member folders."),
   unsaved: () => t("Save unsaved Markdown editors before renaming member folders."),
   exists: p => t("The destination already exists; no folder was renamed: {path}", { path: p }),
 };
 
 function layoutOf(s) {
-  const memberRoot = safeDir(s?.memberRoot) ? s.memberRoot : DEFAULT_LAYOUT.memberRoot, pat = typeof s?.weeklyFolder === "string" ? s.weeklyFolder : "";
+  const memberRoot = safeDir(s?.memberRoot) ? s.memberRoot : DEFAULT_LAYOUT.memberRoot;
+  const pat = typeof s?.weeklyFolder === "string" ? s.weeklyFolder : "";
   const ex = pat.replaceAll("{member}", `${memberRoot}/a (@a)`).replaceAll("{name}", "a (@a)");
   return { memberRoot, weeklyFolder: /\{(?:member|name)\}/.test(pat) && safeDir(ex) && ex !== `${memberRoot}/a (@a)` ? pat : DEFAULT_LAYOUT.weeklyFolder };
 }
-const documentPermission = fm => documentPolicy(fm);
 function folderPaths(l, lbl, lay = DEFAULT_LAYOUT) {
   const n = `${lbl} (@${l})`, { memberRoot, weeklyFolder: pat } = layoutOf(lay), mf = `${memberRoot}/${n}`;
   return { memberFolder: mf, weeklyFolder: pat.replaceAll("{member}", mf).replaceAll("{name}", n), tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
@@ -61,19 +63,28 @@ class MemberFolders {
   dispose() { this.refs.splice(0).forEach(r => this.app?.metadataCache?.offref?.(r)); }
   paths(l, lbl) { return folderPaths(l, lbl, layoutOf(this.plugin.settings)); }
   ensure(l) { const p = this.q.then(() => this.ensureNow(l)); this.q = p.catch(() => {}); return p; }
-  actor() { this.plugin.assertActive(); this.plugin.workspaceService.assertWrite(); const a = this.plugin.getActor(); if (!validLogin(a)) die(E.id()); return a; }
+  actor() {
+    this.plugin.assertActive();
+    this.plugin.workspaceService.assertWrite();
+    const a = this.plugin.getActor();
+    if (!validLogin(a)) die(t("Refresh your own Git identity before managing member folders."));
+    return a;
+  }
   excl() { return [...(this.plugin.workspaceService.scope?.excludedFolders || []), ...(this.plugin.settings?.excludedFolders || [])]; }
   guard(a, p, file = false) {
-    if (this.actor() !== a) die(E.idCh());
+    if (this.actor() !== a) die(t("Identity changed before the member-folder operation."));
     this.plugin.validateNotePath(file ? (/\.md$/i.test(p) ? p : `${p}.md`) : `${p}/orbit-check.md`);
-    if (!inStore(p) && (this.app.metadataCache?.isUserIgnored?.(p) || this.excl().some(f => under(p, f)))) die(E.excl(p));
+    if (!inStore(p) && (this.app.metadataCache?.isUserIgnored?.(p) || this.excl().some(f => under(p, f)))) {
+      die(t("A member-folder path is excluded by the shared scope: {path}", { path: p }));
+    }
     const b = this.app.vault.adapter.getBasePath?.();
     assertPhysicalPath(b, p);
     if (b && fs.existsSync(b)) {
       let c = b;
       for (const s of p.split("/")) {
         c = paths.join(c, s);
-        try { if (fs.lstatSync(c).isSymbolicLink()) die(E.sym(p)); } catch (e) { if (e.code !== "ENOENT") throw e; }
+        try { if (fs.lstatSync(c).isSymbolicLink()) die(t("Member-folder operations refuse symbolic links: {path}", { path: p })); }
+        catch (e) { if (e.code !== "ENOENT") throw e; }
       }
     }
   }
@@ -90,9 +101,9 @@ class MemberFolders {
   member(l, lbl) {
     const r = this.plugin.journal.get("member", l);
     if (r && Object.keys(r.conflicts || {}).length) die(t("Resolve member-card conflicts before managing folders."));
-    const m = this.plugin.getMembers().find(i => i.id === l);
+    const ms = this.plugin.getMembers(), m = ms.find(i => i.id === l);
     if (!validLogin(l) || !m) die(t("Select a registered member."));
-    return validateAlias(lbl ?? m.label ?? l, l, this.plugin.getMembers());
+    return validateAlias(lbl ?? m.label ?? l, l, ms);
   }
   async lookup(p) {
     const v = this.app.vault, f = v.getAbstractFileByPath(p), pp = dirOf(p), par = pp ? v.getAbstractFileByPath(pp) : v.getRoot?.();
@@ -104,7 +115,8 @@ class MemberFolders {
   async ensureParents(a, p) {
     let c = "";
     for (const s of p.split("/")) {
-      c = c ? `${c}/${s}` : s; this.guard(a, c);
+      c = c ? `${c}/${s}` : s;
+      this.guard(a, c);
       const f = await this.lookup(c);
       if (f && !isDir(f)) die(t("A file blocks the member-folder path: {path}", { path: c }));
       if (!f) { this.guard(a, c); await this.app.vault.createFolder(c); }
@@ -174,8 +186,10 @@ class MemberFolders {
     }
     if (fd.length > 1) die(t("Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying."));
     if (!fd.length) return;
-    this.guard(a, fd[0]); await this.owned(a, fd[0], st.map, k);
-    const bef = e.path; e.path = fd[0]; await this.save(a, st);
+    await this.owned(a, fd[0], st.map, k);
+    const bef = e.path;
+    e.path = fd[0];
+    await this.save(a, st);
     if (k === "member") this.syncT(bef, fd[0]);
   }
   tOf(k, e, des, lbl, l) {
@@ -185,13 +199,14 @@ class MemberFolders {
   }
   async settleEds(a) {
     const ws = this.app.workspace, v = this.app.vault;
-    const lvs = () => {
+    const eds = () => {
       const r = [];
-      if (typeof ws.iterateAllLeaves === "function") { ws.iterateAllLeaves(l => r.push(l)); return r; }
-      if (v.adapter.getBasePath?.()) die(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
-      return ws.getLeavesOfType?.("markdown") || [];
+      if (typeof ws.iterateAllLeaves === "function") ws.iterateAllLeaves(l => r.push(l));
+      else if (v.adapter.getBasePath?.()) die(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
+      else r.push(...(ws.getLeavesOfType?.("markdown") || []));
+      return r.map(l => l.view).filter(x => x?.file?.extension === "md" && x.editor?.getValue);
     };
-    const sn = new Map(), eds = () => lvs().map(l => l.view).filter(x => x?.file?.extension === "md" && x.editor?.getValue);
+    const sn = new Map();
     let sv = false;
     for (const x of eds()) {
       const f = x.file;
@@ -205,7 +220,7 @@ class MemberFolders {
     return () => { for (const x of eds()) if (sn.has(x.file) && nTxt(x.editor.getValue()) !== sn.get(x.file)) die(E.unsaved()); };
   }
   async renameStatic(a, fr, to, m, k) {
-    if (a !== m.login) die(E.only());
+    if (a !== m.login) die(t("Only the member can rename their managed folders after an alias change."));
     this.guard(a, to);
     const f = await this.owned(a, fr, m, k);
     if (await this.lookup(to)) die(E.exists(to));
@@ -213,9 +228,8 @@ class MemberFolders {
   }
   async renamePreflight(a, fr, to, m, k) {
     const v = this.app.vault, mc = this.app.metadataCache;
-    if (a !== m.login) die(E.only());
-    if (v.getConfig?.("alwaysUpdateLinks") !== true || typeof this.app.fileManager?.renameFile !== "function") die(E.links());
     const folder = await this.renameStatic(a, fr, to, m, k);
+    if (v.getConfig?.("alwaysUpdateLinks") !== true || typeof this.app.fileManager?.renameFile !== "function") die(E.links());
     let cnt = 0;
     const vis = n => {
       if (++cnt > 5000) die(t("The managed folder is too large for a safe automatic rename. Review it manually."));
@@ -233,10 +247,13 @@ class MemberFolders {
       assertCanEdit(documentPolicy(mc?.getFileCache?.(f)?.frontmatter || splitFrontmatter(await v.read(f), parseYaml).properties), a);
     }
     const assertCurrent = () => {
-      this.guard(a, fr); this.guard(a, to); chkE();
+      this.guard(a, fr);
+      this.guard(a, to);
+      chkE();
       if (v.getConfig?.("alwaysUpdateLinks") !== true) die(E.links());
       if (this.ep !== ep || mc.resolvedLinks !== links || folder.path !== fr || v.getAbstractFileByPath(fr) !== folder || v.getAbstractFileByPath(to)) die(E.chg());
-      cnt = 0; vis(folder);
+      cnt = 0;
+      vis(folder);
     };
     assertCurrent();
     return { folder, assertCurrent, from: fr, to };
@@ -246,9 +263,8 @@ class MemberFolders {
     if (a !== l) die(t("You can edit only your own member card."));
     const al = validateAlias(lbl, l, this.plugin.getMembers()), des = this.paths(l, al), st = await this.readMap(a, l);
     for (const k of KINDS) {
-      const e = st.map?.folders[k];
-      if (live && e?.path && !e.pending && !await this.bound(e.path, st.map, k)) await this.locate(a, st, k);
-      const tgt = this.tOf(k, e, des, al, l);
+      if (live) await this.locate(a, st, k);
+      const e = st.map?.folders[k], tgt = this.tOf(k, e, des, al, l);
       this.guard(a, tgt);
       if (e?.pending) die(t("A member-folder operation is unfinished. Retry folder setup before changing the alias again."));
       if (e?.path && e.path !== tgt) await (live ? this.renamePreflight : this.renameStatic).call(this, a, e.path, tgt, st.map, k);
@@ -257,32 +273,36 @@ class MemberFolders {
     }
   }
   async recover(a, st, k, pre = null) {
-    const e = st.map.folders[k], p = e.pending;
+    const e = st.map.folders[k], p = e.pending, v = this.app.vault;
     if (!p) return;
     this.guard(a, p.to);
     const tgt = await this.lookup(p.to);
     if (!p.from) {
       if (!tgt) {
-        await this.ensureParents(a, dirOf(p.to)); await this.assertMap(a, st); this.guard(a, p.to);
-        await this.app.vault.createFolder(p.to);
+        await this.ensureParents(a, dirOf(p.to));
+        await this.assertMap(a, st);
+        this.guard(a, p.to);
+        await v.createFolder(p.to);
         const mp = `${p.to}/${MARKER}`;
         this.guard(a, mp, true);
-        await this.app.vault.create(mp, `${JSON.stringify({ schema: 1, login: st.map.login, token: st.map.token, kind: k }, null, 2)}\n`);
+        await v.create(mp, `${JSON.stringify({ schema: 1, login: st.map.login, token: st.map.token, kind: k }, null, 2)}\n`);
       }
-      await this.owned(a, p.to, st.map, k);
     } else {
       this.guard(a, p.from);
       const src = await this.lookup(p.from);
       if (src && tgt) die(t("Both old and new member folders exist. Preserve both and resolve ownership before retrying."));
-      if (!src && tgt) await this.owned(a, p.to, st.map, k);
-      else if (src) {
+      if (src) {
         const { folder, assertCurrent } = pre?.from === p.from && pre?.to === p.to ? pre : await this.renamePreflight(a, p.from, p.to, st.map, k);
         await this.assertMap(a, st);
         if (await this.lookup(p.to)) die(E.exists(p.to));
-        assertCurrent(); await this.app.fileManager.renameFile(folder, p.to); await this.owned(a, p.to, st.map, k);
-      } else die(t("Both managed folder locations are missing. Preserve the ownership map and review manually."));
+        assertCurrent();
+        await this.app.fileManager.renameFile(folder, p.to);
+      } else if (!tgt) die(t("Both managed folder locations are missing. Preserve the ownership map and review manually."));
     }
-    e.path = p.to; e.pending = null; await this.save(a, st);
+    await this.owned(a, p.to, st.map, k);
+    e.path = p.to;
+    e.pending = null;
+    await this.save(a, st);
     if (k === "member") this.syncT(p.from, p.to);
   }
   async ensureNow(l) {
@@ -308,20 +328,19 @@ class MemberFolders {
       else await this.owned(a, tgt, st.map, k);
     }
     await this.assertMap(a, st);
-    const mf = st.map.folders.member.path, act = { memberFolder: mf, weeklyFolder: st.map.folders.weekly.path, tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` }, bp = act.boardPath;
+    const mf = st.map.folders.member.path, act = { memberFolder: mf, weeklyFolder: st.map.folders.weekly.path, tasksPath: `${mf}/${TASK}`, boardPath: `${mf}/${BOARD}` };
+    const bp = act.boardPath, v = this.app.vault;
     this.guard(a, bp, true);
     const b = await this.lookup(bp);
     if (b) {
-      const s = await this.app.vault.read(b);
-      if (!isBoard(splitFrontmatter(s, parseYaml).properties, s, st.map.token, l)) {
-        die(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path: bp }));
-      }
+      const s = await v.read(b);
+      if (!isBoard(s, st.map.token, l)) die(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path: bp }));
       await this.upBoard(a, b, s);
     } else {
-      const url = `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&member=${encodeURIComponent(l)}&panel=tasks`, d = today();
+      const url = `obsidian://orbit-board?vault=${encodeURIComponent(v.getName())}&member=${encodeURIComponent(l)}&panel=tasks`, d = todayIso();
       const props = serialize({ added: d, updated: d, ...pageProperties(l), Types: ["Board"] });
       this.guard(a, bp, true);
-      await this.app.vault.create(bp, `${props}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${LINK})\n`);
+      await v.create(bp, `${props}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${LINK})\n`);
     }
     this.plugin.workspaceService.personalPaths?.add(act.tasksPath);
     return act;
@@ -335,9 +354,9 @@ class MemberFolders {
     return true;
   }
   async relocateMembers(a) {
-    const res = { relocated: 0, upgraded: 0, failed: 0 };
+    const res = { relocated: 0, upgraded: 0, failed: 0 }, v = this.app.vault;
     if (this.actor() !== a || !this.plugin.isAdmin?.(a)) return res;
-    const ls = (this.app.vault.getAbstractFileByPath(MAP_ROOT_OF())?.children || []).map(f => f.name)
+    const ls = (v.getAbstractFileByPath(MAP_ROOT_OF())?.children || []).map(f => f.name)
       .filter(n => /\.json$/i.test(n)).map(n => n.slice(0, -5)).filter(l => validLogin(l) && l !== a);
     for (const l of ls) try {
       const st = await this.readMap(a, l);
@@ -345,15 +364,15 @@ class MemberFolders {
       const sn = () => KINDS.map(k => st.map.folders[k].path).join("\n"), bef = sn();
       for (const k of KINDS) await this.locate(a, st, k);
       if (sn() !== bef) res.relocated++;
-      const f = st.map.folders.member, b = f.path && !f.pending ? this.app.vault.getAbstractFileByPath(`${f.path}/${BOARD}`) : null;
+      const f = st.map.folders.member, b = f.path && !f.pending ? v.getAbstractFileByPath(`${f.path}/${BOARD}`) : null;
       if (b && !isDir(b)) {
-        const s = await this.app.vault.read(b);
-        if (isBoard(splitFrontmatter(s, parseYaml).properties, s, st.map.token, l) && await this.upBoard(a, b, s)) res.upgraded++;
+        const s = await v.read(b);
+        if (isBoard(s, st.map.token, l) && await this.upBoard(a, b, s)) res.upgraded++;
       }
     } catch { res.failed++; }
     return res;
   }
 }
 
-module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission, ROOTS, DEFAULT_LAYOUT, MARKER };
+module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission: documentPolicy, DEFAULT_LAYOUT, MARKER };
 Object.defineProperty(module.exports, "MAP_ROOT", { get: MAP_ROOT_OF, enumerable: true });

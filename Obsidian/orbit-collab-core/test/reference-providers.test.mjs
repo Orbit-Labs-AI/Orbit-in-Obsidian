@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { createRegistry, builtInProviders, graphOf, validProvider } = require("../reference-providers.js");
-const { plan, scan } = require("../reference-graph.js");
+const { createRegistry, builtInProviders, graphOf, validProvider, plan, scan } = require("../reference-providers.js");
 
 const UUID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const TASKS = "Team/alice/Tasks.md";

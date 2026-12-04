@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { LifecycleService } = require("../lifecycle-service.js");
-const ops = require("../lifecycle-ops.js");
-const actions = require("../lifecycle-actions.js");
+const svc = require("../lifecycle-service.js");
+const { LifecycleService } = svc;
+const ops = svc;
+const actions = svc;
 const { place, setLayout, currentLayout } = require("../store-layout.js");
 
 function fakeApp(files) {

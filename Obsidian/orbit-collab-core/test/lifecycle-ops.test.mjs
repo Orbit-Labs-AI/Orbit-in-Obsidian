@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { createOperation, operationText, parseOperation, withState, resolveFacts, pendingOn, validOperation } = require("../lifecycle-ops.js");
+const { createOperation, operationText, parseOperation, withState, resolveFacts, pendingOn, validOperation } = require("../lifecycle-service.js");
 
 const ID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const base = (n, extra = {}) => createOperation({
@@ -74,7 +74,7 @@ describe("lifecycle operation records", () => {
 });
 
 describe("who completes the undo after a restore", () => {
-  const { undoDue, UNDO_TAKEOVER_MS } = require("../lifecycle-ops.js");
+  const { undoDue, UNDO_TAKEOVER_MS } = require("../lifecycle-service.js");
   const archive = { id: "00000000-0000-4000-8000-000000000001", action: "archive", actor: "alice" };
   it("any device of the account that ran the operation completes it at once", () => {
     assert.equal(undoDue(archive, { actor: "alice", admin: false }).due, true);
@@ -94,7 +94,7 @@ describe("who completes the undo after a restore", () => {
 });
 
 describe("partial restores and reused paths", () => {
-  const { createOperation, withState, resolveFacts } = require("../lifecycle-ops.js");
+  const { createOperation, withState, resolveFacts } = require("../lifecycle-service.js");
   const ID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
   const archive = withState(createOperation({ id: ID(1), action: "archive", actor: "alice", device: "d1", at: "2026-12-01T00:00:00.000Z",
     documents: ["A.md", "B.md", "C.md"].map(path => ({ path, to: "Archive/x/" + path })),

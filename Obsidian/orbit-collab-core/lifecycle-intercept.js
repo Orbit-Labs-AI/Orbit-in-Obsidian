@@ -2,7 +2,7 @@
 
 const { archivedPath } = require("./markdown");
 
-const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
+const PROMPTS = ["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"];
 
 function installIntercept(app, { intercept, disposed = () => false } = {}) {
   const fm = app?.fileManager, undo = [], originals = {}, pass = new Map();
@@ -43,10 +43,8 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
       const p = f?.path;
       if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || okP(p)) return o.call(this, f, ...r);
       let out;
-      if (batch?.ps.has(p)) {
-        batch.ps.delete(p);
-        out = await batch.out;
-      } else {
+      if (batch?.ps.has(p)) { batch.ps.delete(p); out = await batch.out; }
+      else {
         const g = sel(f);
         if (g) {
           const c = { ps: new Set(g.map(e => e.path).filter(x => x !== p)), out: ask("delete", g, {}) };
@@ -54,9 +52,7 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
           out = await c.out;
           if (out === "applied" || out === "native") { clearTimeout(tm); tm = setTimeout(() => drop(c), 5000); }
           else drop(c);
-        } else {
-          out = await ask("delete", [f], {});
-        }
+        } else out = await ask("delete", [f], {});
       }
       return out === "native" ? thru(p, () => o.call(this, f, ...r), 3e4) : out === "applied";
     });
@@ -70,12 +66,10 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
   wrap("renameFile", (o, s) => async function (f, to, ...r) {
     const p = f?.path;
     if (!s.off && ctx && !ctx.disposed() && typeof p === "string" && typeof to === "string" && !okP(p)
-      && !archivedPath(p, ctx.app) && archivedPath(to, ctx.app) && await ask("archive", [f], { to }) !== "native") {
-      return undefined;
-    }
+      && !archivedPath(p, ctx.app) && archivedPath(to, ctx.app) && await ask("archive", [f], { to }) !== "native") return undefined;
     return o.call(this, f, to, ...r);
   });
   return rm;
 }
 
-module.exports = { installIntercept, PROMPTS };
+module.exports = { installIntercept };

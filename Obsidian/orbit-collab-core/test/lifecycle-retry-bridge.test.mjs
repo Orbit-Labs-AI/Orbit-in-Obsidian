@@ -9,8 +9,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const { loadLocal } = require("./load.cjs");
 const { host } = require("./comment-dom.cjs");
 const { dispatchRequest } = loadLocal(path.join(here, "../../orbit-identity/src/request-router.js"), host);
-const { LifecycleService } = require("../lifecycle-service.js");
-const ops = require("../lifecycle-ops.js");
+const ops = require("../lifecycle-service.js");
+const { LifecycleService } = ops;
 
 const OP = "00000000-0000-4000-8000-000000000071";
 const partial = () => ops.withState(ops.createOperation({ id: OP, action: "archive", actor: "alice", device: "d1", at: "2026-12-03T10:00:00.000Z",

@@ -8,8 +8,7 @@ const require = createRequire(import.meta.url);
 const { loadLocal } = require("./load.cjs");
 const { host } = require("./comment-dom.cjs");
 const states = loadLocal(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/collab/document-state.js"), host);
-const { createRegistry, builtInProviders, graphOf } = require("../reference-providers.js");
-const { scan } = require("../reference-graph.js");
+const { createRegistry, builtInProviders, graphOf, scan } = require("../reference-providers.js");
 
 const UUID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
