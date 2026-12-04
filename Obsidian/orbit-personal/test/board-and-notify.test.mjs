@@ -45,7 +45,7 @@ const { whiteboardPanel } = require("../plugins/orbit-board/src/whiteboard-panel
 const { SCORE, buildStats, dayMetrics, Stats } = require("../plugins/orbit-notify/src/stats-data.js");
 const { createStatsBoard } = require("../plugins/orbit-notify/src/stats-view.js");
 const { ownModel } = require("../plugins/orbit-notify/src/stats-own.js");
-const { plainText, isTableSep, Lists } = require("../plugins/orbit-notify/src/todos.js");
+const { plainText, isTableSep, Lists, validRows } = require("../plugins/orbit-notify/src/todos.js");
 const { todoSection } = require("../plugins/orbit-notify/src/notify-sections.js");
 const { NotifyView } = require("../plugins/orbit-notify/src/view.js");
 const { detailPane } = require("../plugins/orbit-board/src/detail-pane.js");
@@ -561,5 +561,114 @@ describe("Phase 2 Personal Board & Notify regressions", () => {
     });
     await view.render();
     assert.equal(commentCalls, 0);
+  });
+
+  it("accepts due choice rows in validRows and deduplicates choiceRows by targetId (P0-2)", () => {
+    const hash = n => `${n}`.repeat(64);
+    const taskRow = { id: hash("a"), kind: "task", targetId: "t-1", title: "Task" };
+    const pageRow = { id: hash("b"), kind: "page", targetId: "Notes/Spec.md", title: "Spec" };
+    const choiceRow = { id: hash("c"), kind: "choice", targetId: "choice-1", title: "Pick DB", due: "2026-12-05" };
+    const ackChoiceRow = { id: hash("d"), kind: "choice", targetId: "choice-ack", title: "Done choice", due: "2026-12-05", acknowledged: true };
+
+    const validated = validRows([taskRow, pageRow, choiceRow, ackChoiceRow]);
+    assert.equal(validated.length, 4);
+    assert.throws(() => validRows([{ id: hash("e"), kind: "unknown", targetId: "x" }]));
+
+    const store = { get: () => undefined, has: () => false, stamp: () => 0, touch() {}, set() {}, setMany() {} };
+    const host = Object.assign(Object.create(Lists.prototype), {
+      store: () => store,
+      changed() {},
+      provider: () => ({
+        choices: {
+          revisitDue: () => [
+            { id: "choice-1", title: "Pick DB", revisitAt: "2026-12-05", updatedAt: "2026-12-01T00:00:00.000Z" },
+            { id: "choice-ack", title: "Done choice", revisitAt: "2026-12-05", updatedAt: "2026-12-01T00:00:00.000Z" },
+            { id: "choice-2", title: "Extra choice", revisitAt: "2026-12-06", updatedAt: "2026-12-02T00:00:00.000Z" },
+          ],
+        },
+      }),
+    });
+
+    const list = host.todoList([choiceRow, ackChoiceRow]);
+    const choiceTargets = list.open.filter(r => r.kind === "choice").map(r => r.targetId);
+    assert.deepEqual(choiceTargets, ["choice-1", "choice-2"]);
+  });
+
+  it("supports standalone ProvidedRows refresh/openTarget/markAll and persisted local device markVisit without orbit-personal (P1-10)", async () => {
+    const OrbitNotifyPlugin = require("../plugins/orbit-notify/src/plugin.js");
+    const ls = new Map();
+    const opened = [];
+    const countEl = { hidden: true, textContent: "" };
+    const app = {
+      plugins: { plugins: {} },
+      workspace: { trigger() {}, on: () => ({}), getLeavesOfType: () => [] },
+      vault: { on: () => ({}) },
+      loadLocalStorage: k => ls.get(k),
+      saveLocalStorage: (k, v) => { ls.set(k, v); },
+    };
+    const plugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      app,
+      active: true,
+      unloading: false,
+      lastError: "",
+      device: { openIn: "reuse", panes: {}, visitAt: 0 },
+      epoch: 0,
+      listedPages: new Set(),
+      providers: new Map(),
+      countEl,
+      announce: () => {},
+      schedule() {},
+      delivery: { refresh: async () => {}, notices: () => [] },
+      openInbox: async () => "inbox",
+    });
+
+    const off = plugin.provide("orbit-projects", {
+      list: () => [
+        { id: "pr-1", section: "todo", title: "Review PR #1", reason: "Checks passed", open: async () => { opened.push("pr-1"); return "opened-pr-1"; } },
+        { id: "pr-2", section: "todo", title: "Review PR #2", reason: "Needs look" },
+      ],
+    });
+
+    try {
+      await plugin.refresh();
+      assert.deepEqual(plugin.lastCount, { open: 2, unread: 2 });
+      assert.equal(countEl.hidden, false);
+
+      const provided = plugin.providedRows("todo");
+      assert.equal(provided.length, 2);
+      const res = await plugin.openTarget(provided[0].id);
+      assert.equal(res, "opened-pr-1");
+      assert.deepEqual(opened, ["pr-1"]);
+      assert.equal(plugin.todoRead(provided[0].id), true);
+      assert.equal(plugin.todoRead(provided[1].id), false);
+
+      await plugin.markAll("todo");
+      assert.equal(plugin.todoRead(provided[1].id), true);
+
+      await plugin.refresh();
+      assert.deepEqual(plugin.lastCount, { open: 2, unread: 0 });
+
+      const visitTs = Date.now() - 1000;
+      await plugin.markVisit(visitTs);
+      assert.equal(plugin.store().get("visit:at"), visitTs);
+      assert.match(String(ls.get("orbit-notify-device-id") || ""), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      off();
+      await plugin.stateStore?.store?.dispose?.();
+    }
+
+    const memPlugin = Object.assign(Object.create(OrbitNotifyPlugin.prototype), {
+      app: { plugins: { plugins: {} }, workspace: { trigger() {} } },
+      active: true,
+      unloading: false,
+      device: { openIn: "reuse", panes: {}, visitAt: 0 },
+      providers: new Map(),
+      announce: () => {},
+    });
+    const memTs = Date.now() - 500;
+    await memPlugin.markVisit(memTs);
+    assert.equal(memPlugin.store().memory, true);
+    assert.equal(memPlugin.store().get("visit:at"), memTs);
+    assert.equal(memPlugin.device.visitAt, memTs);
   });
 });

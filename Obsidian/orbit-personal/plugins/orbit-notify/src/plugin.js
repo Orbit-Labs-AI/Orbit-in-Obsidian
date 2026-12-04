@@ -4,8 +4,9 @@ const { Plugin, PluginSettingTab, Setting, Notice } = require("obsidian");
 const { createNotifier } = require("./native-notification");
 const { Lists, Delivery, isObj, validRows, noticeId, HASH, DAY } = require("./todos");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
-const { ReplicatedState } = require("../../../../orbit-core/storage/account-state");
+const { ReplicatedState, DEVICE } = require("../../../../orbit-core/storage/account-state");
 const { validDeviceId } = require("../../../../orbit-core/storage/store-layout");
+const { newId } = require("../../../core/constants");
 const { place } = require("../../../core/store-layout");
 const { openPlace, clickMode } = require("../../../core/reveal");
 const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
@@ -33,7 +34,7 @@ registerCatalogs([
   () => require("../../../../orbit-core/locales/personal/ui-widgets"),
 ]);
 
-const DEV = "orbit-notify-device", plug = (a, id) => a?.plugins?.plugins?.[id];
+const DEV = "orbit-notify-device", DEV_ID = "orbit-notify-device-id", plug = (a, id) => a?.plugins?.plugins?.[id];
 const OPEN_OPTS = [["reuse", "Go to the tab that shows it, else use the current tab"], ["current", "Open in the current tab"], ["tab", "Open in a new tab"]];
 const EV_SYNC = ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed", "orbit-choices:changed", "orbit-personal:comments"];
 const WAIT = () => t("Orbit in Obsidian Personal is still starting. Try again in a moment.");
@@ -106,7 +107,7 @@ class Navigation {
   async openTarget(id) {
     const n = id && this.noticeList().find(x => x.id === id);
     if (n) return this.openNotice(n);
-    const r = id && this.todoList((await this.snapshot()).rows).open.find(x => x.id === id);
+    const r = id && this.todoList(await this.todoRows()).open.find(x => x.id === id);
     return r ? this.openTodo(r) : this.openInbox();
   }
   async openInbox(tab = null) {
@@ -167,12 +168,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
 
   openActivityLog() {
-    const st = startupScheduler(this.app), bg = (label, fn) => st.schedule(fn, { priority: "background", label });
-    return bg("notify:change-log",
-      async () => { if (this.active) try { this.changeLog = openChangeLog(this); await this.changeLog.ready; } catch (e) { this.changeLogError = e; } })
-      .then(() => bg("notify:change-stats", () => { if (this.active && this.changeLog) try { this.changeStats = openChangeStats(this,
-        this.changeLog); } catch (e) { this.changeStatsError = e; } }))
-      .catch(e => { this.changeLogError ||= e; });
+    const st = startupScheduler(this.app);
+    const bg = (label, fn) => st.schedule(fn, { priority: "background", label });
+    return bg("notify:change-log", async () => {
+      if (!this.active) return;
+      try {
+        this.changeLog = openChangeLog(this);
+        await this.changeLog.ready;
+      } catch (e) {
+        this.changeLogError = e;
+      }
+    }).then(() => bg("notify:change-stats", () => {
+      if (!this.active || !this.changeLog || this.changeLog.disposed) return;
+      try {
+        this.changeStats = openChangeStats(this, this.changeLog);
+      } catch (e) {
+        this.changeStatsError = e;
+      }
+    })).catch(e => {
+      this.changeLogError ||= e;
+    });
   }
 
   registerCommands() {
@@ -231,31 +246,63 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
 
   loadDevice() {
-    let v = null; try { v = this.app.loadLocalStorage?.(DEV); } catch {}
-    return { openIn: OPEN_OPTS.some(([k]) => k === v?.openIn) ? v.openIn : "reuse", activity: activityState(v?.activity), panes: isObj(v?.panes) ? {
-      ...v.panes
-    } : {
-    } };
+    let v = null;
+    try { v = this.app.loadLocalStorage?.(DEV); } catch {}
+    return {
+      openIn: OPEN_OPTS.some(([k]) => k === v?.openIn) ? v.openIn : "reuse",
+      activity: activityState(v?.activity),
+      panes: isObj(v?.panes) ? { ...v.panes } : {},
+      visitAt: Number.isSafeInteger(v?.visitAt) && v.visitAt > 0 ? v.visitAt : 0,
+    };
   }
   saveDevice(p, quiet = false) {
-    this.device = {
-      ...this.device, ...p };
-      try {
-        this.app.saveLocalStorage?.(DEV, this.device);
-      } catch {
-    } if (!quiet) this.changed();
+    this.device = { ...this.device, ...p };
+    try {
+      this.app.saveLocalStorage?.(DEV, this.device);
+    } catch {}
+    if (!quiet) this.changed();
+  }
+  localDeviceId() {
+    let id = null;
+    try { id = this.app?.loadLocalStorage?.(DEV_ID); } catch {}
+    if (typeof id === "string" && validDeviceId(id) && DEVICE.test(id)) return id;
+    if (typeof this.app?.saveLocalStorage !== "function") return null;
+    try {
+      id = newId();
+      this.app.saveLocalStorage(DEV_ID, id);
+      const saved = this.app?.loadLocalStorage?.(DEV_ID);
+      if (typeof saved === "string" && validDeviceId(saved) && DEVICE.test(saved)) return saved;
+      return validDeviceId(id) && DEVICE.test(id) ? id : null;
+    } catch {
+      return null;
     }
+  }
   store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
     if (this.stateStore) return this.stateStore.ready;
-    const dev = [api?.deviceId?.(), getCapability(this.app, "store")?.deviceId?.(), this.app?.loadLocalStorage?.("orbit-personal-device")].find(validDeviceId);
+    let stored = null;
+    try { stored = this.app?.loadLocalStorage?.("orbit-personal-device"); } catch {}
+    const dev = [
+      api?.deviceId?.(),
+      getCapability(this.app, "store")?.deviceId?.(),
+      stored,
+    ].find(v => validDeviceId(v) && DEVICE.test(v)) || this.localDeviceId();
     if (!dev) return Promise.resolve(this.store());
     try {
-      const st = new ReplicatedState(this.app, { namespace: "notify", device: dev, folder: () => place("state"), retentionDays: { default: 180,
-        prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"], onChange: () => { this.changed(); this.schedule(); },
-        onError: () => this.changed() });
-      return (this.stateStore = { store: st, ready: st.load().catch(() => {}).then(() => (this.changed(), st)) }).ready;
-    } catch { return Promise.resolve(this.store()); }
+      const st = new ReplicatedState(this.app, {
+        namespace: "notify",
+        device: dev,
+        folder: () => place("state"),
+        retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } },
+        forever: ["visit:"],
+        onChange: () => { this.changed(); this.schedule(); },
+        onError: () => this.changed(),
+      });
+      this.stateStore = { store: st, ready: st.load().catch(() => {}).then(() => (this.changed(), st)) };
+      return this.stateStore.ready;
+    } catch {
+      return Promise.resolve(this.store());
+    }
   }
 
   tab() { return normTab(this.store().get("ui:tab")); }
@@ -273,9 +320,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async refresh() {
     if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
     return (this.refreshing ||= (async () => {
-      const { rows } = await this.snapshot(true), open = this.todoList(rows, true).open;
+      const rows = await this.todoRows(true);
+      const open = this.todoList(rows, true).open;
       this.updateCount(open.length, open.filter(r => !this.todoRead(r.id)).length);
-      this.lastError = ""; await this.delivery.refresh(rows); this.changed();
+      this.lastError = "";
+      await this.delivery.refresh(rows);
+      this.changed();
     })().finally(() => { this.refreshing = null; }));
   }
 
@@ -355,12 +405,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
 
   unload() { this.unloading = true; try { void this.changeStats?.finish(); } catch {} return super.unload(); }
   onunload() {
-    this.active = false; clearTimeout(this.timer); this.countEl = null; this.logStarted?.();
+    this.active = false;
+    clearTimeout(this.timer);
+    this.countEl = null;
+    this.logStarted?.();
     for (const id of [...(this.providers?.keys() || [])]) this.withdraw(id);
-    this.delivery?.dispose(); this.notifier?.dispose(); this.announce?.cancel(); this.api = undefined;
-    void this.stateStore?.store?.dispose?.(); this.stateStore = null;
+    void this.changeStats?.dispose?.();
+    void this.changeLog?.dispose?.();
+    this.delivery?.dispose();
+    this.notifier?.dispose();
+    this.announce?.cancel();
+    this.api = undefined;
+    void this.stateStore?.store?.dispose?.();
+    this.stateStore = null;
     require("../../../../orbit-core/ui/floating").closeOverlays(this);
-    releaseKitStyles(this); this.app.workspace.trigger("orbit-notify:changed");
+    releaseKitStyles(this);
+    this.app.workspace.trigger("orbit-notify:changed");
   }
 };
 

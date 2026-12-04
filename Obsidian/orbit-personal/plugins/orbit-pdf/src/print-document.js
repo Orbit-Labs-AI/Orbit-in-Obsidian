@@ -286,8 +286,11 @@ async function repairOutline(fp, hs) {
 
 class PrintDocument {
   constructor(plugin, files, title) {
-    Object.assign(this, { plugin, app: plugin.app, files, title, component: new Component(), win: null, doc: null, root: null, vc: null, sk: null,
-      geom: null, docs: [], links: [], linkInfo: new WeakMap(), callouts: [], patches: [], baseFont: "sans-serif", noteW: 700, destroyed: false });
+    Object.assign(this, {
+      plugin, app: plugin.app, files, title, component: new Component(), win: null, doc: null, root: null, vc: null, sk: null,
+      geom: null, docs: [], links: [], linkInfo: new WeakMap(), callouts: [], patches: [], baseFont: "sans-serif", noteW: 700,
+      destroyed: false, ready: false, cancelPrint: null,
+    });
   }
   dead() { return this.destroyed || !this.root; }
   el(p, tag, cls, attrs) {
@@ -343,6 +346,7 @@ class PrintDocument {
     await this.settle(); if (this.dead()) return;
     this.copyStyles(Boolean(s.usePrintStyles)); this.sk = `${Boolean(s.usePrintStyles)}:${this.plugin.cssVersion || 0}`;
     this.prepare();
+    if (!this.dead()) this.ready = true;
   }
 
   async renderFile(file, idx) {
@@ -557,22 +561,53 @@ class PrintDocument {
       ? qsa(this.root, 'h1,h2,h3,h4,h5,h6,[role="heading"]').filter(n => n.getClientRects().length).map(n => n.textContent.replace(/\s+/g,
       " ").trim()).filter(Boolean) : [];
     return new Promise((res, rej) => {
-      const tm = st(() => { ipc.removeListener("print-to-pdf", done); rej(new Error("Printing took too long.")); }, 18e4);
-      const done = async () => {
+      let settled = false;
+      const clear = () => {
         ct(tm);
-        try { const st0 = fs.statSync(filepath); if (!(st0.size > 0 && st0.mtimeMs >= t0 - 2e3)) throw 0; }
-        catch { return rej(new Error(opts.pageRanges ? "The PDF file was not written. Check that the page range fits the document." : "The PDF file was not written."));
+        try { ipc.removeListener("print-to-pdf", done); } catch {}
+        if (this.cancelPrint === cancel) this.cancelPrint = null;
+      };
+      const cancel = () => {
+        if (settled) return;
+        settled = true;
+        clear();
+        rej(new Error("The print window could not be opened."));
+      };
+      const tm = st(() => {
+        if (settled) return;
+        settled = true;
+        clear();
+        rej(new Error("Printing took too long."));
+      }, 18e4);
+      const done = async () => {
+        if (settled) return;
+        settled = true;
+        clear();
+        try {
+          const st0 = fs.statSync(filepath);
+          if (!(st0.size > 0 && st0.mtimeMs >= t0 - 2e3)) throw 0;
+        } catch {
+          return rej(new Error(opts.pageRanges
+            ? "The PDF file was not written. Check that the page range fits the document."
+            : "The PDF file was not written."));
         }
         try { await repairOutline(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
         res(fs.statSync(filepath).size);
       };
-      ipc.once("print-to-pdf", done); ipc.send("print-to-pdf", opts);
+      this.cancelPrint?.();
+      this.cancelPrint = cancel;
+      ipc.once("print-to-pdf", done);
+      ipc.send("print-to-pdf", opts);
     });
   }
 
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.ready = false;
+    const cancel = this.cancelPrint;
+    this.cancelPrint = null;
+    try { cancel?.(); } catch {}
     try { this.component.unload(); } catch {}
     try { this.win?.close(); } catch {}
     this.win = this.doc = this.root = this.vc = this.geom = null;

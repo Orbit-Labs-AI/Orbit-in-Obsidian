@@ -239,39 +239,52 @@ class ExportDialog extends Modal {
       }
       const job = d.job = new P.PrintDocument(d.plugin, d.files, d.title);
       await job.build(d.s);
-      if (d.closed || d.job !== job) { job.destroy(); return; }
+      if (d.closed || d.job !== job || !job.ready) { job.destroy(); return; }
       d.eb.disabled = false; await d.refresh();
     } catch (e) { d.fail(e); }
   }
 
-  async rebuild() { await this.waitIdle(); if (this.closed) return; this.job?.destroy(); this.job = this.last = null; await this.start(); }
+  async rebuild() {
+    this.schedule?.cancel?.();
+    await this.waitIdle();
+    if (this.closed) return;
+    this.schedule?.cancel?.();
+    this.job?.destroy();
+    this.job = this.last = null;
+    await this.start();
+  }
 
   async refresh() {
-    const d = this; if (d.closed || !d.job?.root) return;
+    const d = this;
+    if (d.closed || !d.job?.ready) return;
     if (d.busy) { d.again = true; return; }
     d.busy = true;
     try {
       do {
         d.again = false; d.modalEl.classList.add("is-updating");
-        const key = P.settingsKey(d.s), s = { ...d.s };
-        await d.job.apply(s); if (d.closed || !d.job?.root || !d.tmpDir) return;
-        const f = path.join(d.tmpDir, `p-${++d.cnt}.pdf`), size = await d.job.print(f, s, false);
-        if (d.closed) return;
+        const job = d.job, key = P.settingsKey(d.s), s = { ...d.s };
+        if (!job?.ready) return;
+        await job.apply(s);
+        if (d.closed || d.job !== job || !job.ready || !d.tmpDir) return;
+        const f = path.join(d.tmpDir, `p-${++d.cnt}.pdf`), size = await job.print(f, s, false);
+        if (d.closed || d.job !== job || !job.ready) return;
         const prev = d.last; d.last = { path: f, key, size };
         if (prev) fs.promises.unlink(prev.path).catch(() => {});
         const info = await d.pv.show(new Uint8Array(await fs.promises.readFile(f)));
         if (d.closed) return;
         if (info) { d.ld.remove(); d.st.hidden = true; d.info = { size, ...info }; d.pageCount = info.pages; d.updateRange(); }
-      } while (d.again && !d.closed);
+      } while (d.again && !d.closed && d.job?.ready);
     } catch (e) { d.fail(e); } finally { d.busy = false; d.modalEl.classList.remove("is-updating"); }
   }
 
   async waitIdle() { while (this.busy && !this.closed) await P.sleep(60); }
 
   async doExport() {
-    const d = this, p = d.plugin; if (d.closed || !d.job?.root) return;
+    const d = this, p = d.plugin;
+    if (d.closed || !d.job?.ready) return;
     const s = { ...d.s }, sep = d.files.length > 1 && s.multiMode === "separate";
-    await d.waitIdle(); if (d.closed || !d.job?.root) return;
+    await d.waitIdle();
+    if (d.closed || !d.job?.ready) return;
     const r = P.parsePageRange(d.pageRange, d.pageCount); if (!r.ok) { d.ri.focus(); return; }
     d.st.hidden = true;
     let dst; try { dst = sep ? await p.pickFolder() : await p.pickSavePath(d.title); } catch (e) { d.fail(e); return; }
@@ -283,15 +296,17 @@ class ExportDialog extends Modal {
         const n = await p.exportSeparately(d.files, s, dst, (i, tot) => { if (!d.closed) d.mt.textContent = t("Exporting {i} of {n}…", { i, n: tot }); });
         new Notice(t("{n} PDF files saved in {path}", { n, path: dst }));
       } else {
-        await d.waitIdle(); if (d.closed || !d.job?.root) return;
+        await d.waitIdle();
+        if (d.closed || !d.job?.ready) return;
         if (!r.text && d.last?.key === P.settingsKey(s) && fs.existsSync(d.last.path)) await fs.promises.copyFile(d.last.path, dst);
         else {
+          const job = d.job;
           d.busy = true;
-          try { await d.job.apply(s);
-          if (d.closed || !d.job?.root) return;
-          await d.job.print(dst, { ...s, pageRange: r.text, pageCount: d.pageCount }, false);
-          }
-          finally { d.busy = false; }
+          try {
+            await job.apply(s);
+            if (d.closed || d.job !== job || !job.ready) return;
+            await job.print(dst, { ...s, pageRange: r.text, pageCount: d.pageCount }, false);
+          } finally { d.busy = false; }
         }
         new Notice(t("PDF saved: {path}", { path: dst }));
       }

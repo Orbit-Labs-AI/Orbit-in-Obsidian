@@ -248,4 +248,103 @@ describe("Orbit PDF's print window", () => {
     await job.settle();
     await assert.rejects(() => job.print("/tmp/never.pdf", DEFAULT_SETTINGS, false));
   });
+
+  it("guards ExportDialog refresh/doExport until PrintDocument.ready, cancels schedule in rebuild, guards early plugin unload, and cancels in-flight print timer on destroy (P1-11)", async () => {
+    const require = requireWithObsidian(import.meta.url);
+    const { ExportDialog } = require("../plugins/orbit-pdf/src/dialog.js");
+    const { PrintDocument, DEFAULT_SETTINGS } = require("../plugins/orbit-pdf/src/print-document.js");
+
+    let applyCalls = 0;
+    let printCalls = 0;
+    let scheduleCancelled = 0;
+    const plugin = { app: {}, settings: { ...DEFAULT_SETTINGS }, dialogs: new Set() };
+    const dialog = new ExportDialog(plugin, [new TFile("Notes/A.md")], "A");
+    dialog.modalEl = { classList: { toggle() {}, add() {}, remove() {} } };
+    dialog.contentEl = { replaceChildren() {} };
+    dialog.ld = { isConnected: false, remove() {} };
+    dialog.lt = {};
+    dialog.eb = { disabled: false, classList: { add() {}, remove() {} } };
+    dialog.st = { hidden: true };
+    dialog.schedule = Object.assign(() => {}, { cancel: () => { scheduleCancelled++; } });
+
+    const job = new PrintDocument(plugin, [new TFile("Notes/A.md")], "A");
+    job.root = { querySelectorAll: () => [] };
+    job.apply = async () => { applyCalls++; };
+    job.print = async () => { printCalls++; return 10; };
+    assert.equal(job.ready, false);
+    dialog.job = job;
+
+    await dialog.refresh();
+    await dialog.doExport();
+    assert.equal(applyCalls, 0, "refresh/doExport must not run apply before PrintDocument.ready");
+    assert.equal(printCalls, 0, "refresh/doExport must not run print before PrintDocument.ready");
+
+    dialog.start = async () => {};
+    await dialog.rebuild();
+    assert.ok(scheduleCancelled >= 1, "rebuild must cancel pending schedule");
+    assert.equal(job.destroyed, true);
+    assert.equal(job.ready, false);
+
+    class EarlyMarkdownView {
+      printToPdf() {}
+    }
+    const origPrint = EarlyMarkdownView.prototype.printToPdf;
+    const reqPdf = requireWithObsidian(import.meta.url, { MarkdownView: EarlyMarkdownView });
+    const OrbitPdfPlugin = reqPdf("../plugins/orbit-pdf/src/plugin.js");
+    let releaseLoad = null;
+    let addedTabs = 0;
+    const earlyApp = {
+      plugins: { plugins: {} },
+      vault: { getName: () => "V", getConfig: () => null },
+      workspace: { on: () => ({}), getActiveViewOfType: () => null },
+    };
+    const earlyPlugin = new OrbitPdfPlugin(earlyApp, { id: "orbit-pdf", version: "0.0.10" });
+    earlyPlugin.loadData = () => new Promise(resolve => { releaseLoad = () => resolve(null); });
+    earlyPlugin.addSettingTab = () => { addedTabs++; };
+    earlyPlugin.addCommand = () => null;
+    earlyPlugin.addRibbonIcon = () => null;
+    const loading = earlyPlugin.onload();
+    while (!releaseLoad) await turn();
+    earlyPlugin.onunload();
+    releaseLoad();
+    await loading;
+    assert.equal(EarlyMarkdownView.prototype.printToPdf, origPrint, "early unload must not leak patchBuiltinExport");
+    assert.equal(addedTabs, 0);
+
+    const prevWindow = globalThis.window;
+    const activeTimers = new Map();
+    const clearedTimers = [];
+    let nextTimerId = 100;
+    globalThis.window = {
+      setTimeout: (fn, ms) => { const id = nextTimerId++; activeTimers.set(id, { fn, ms }); return id; },
+      clearTimeout: id => { clearedTimers.push(id); activeTimers.delete(id); },
+    };
+    try {
+      let removedListeners = 0;
+      const ipcRenderer = {
+        once(channel, fn) { this._channel = channel; this._fn = fn; },
+        removeListener(channel, fn) { if (channel === this._channel && fn === this._fn) { removedListeners++; this._fn = null; } },
+        send() {},
+      };
+      const inFlight = new PrintDocument({ app: {} }, [], "Note");
+      inFlight.root = { querySelectorAll: () => [] };
+      inFlight.geom = { scale: 1 };
+      inFlight.ready = true;
+      inFlight.win = { require: () => ({ ipcRenderer }), close() {} };
+
+      const printing = inFlight.print("/tmp/cancelled.pdf", { outline: false }, false);
+      assert.equal(activeTimers.size, 1);
+      const [timerId] = activeTimers.keys();
+
+      inFlight.destroy();
+      assert.equal(inFlight.ready, false);
+      assert.equal(inFlight.cancelPrint, null);
+      assert.ok(clearedTimers.includes(timerId), "destroy must clear the 180s print timeout");
+      assert.equal(activeTimers.size, 0);
+      assert.equal(removedListeners, 1, "destroy must remove the IPC print-to-pdf listener");
+      await assert.rejects(() => printing);
+    } finally {
+      globalThis.window = prevWindow;
+    }
+  });
 });
