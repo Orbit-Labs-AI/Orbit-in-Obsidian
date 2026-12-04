@@ -29,12 +29,14 @@ const layout = host => host.eval(() => {
 });
 
 const setWidth = (host, width) => host.eval(async width => {
-  const split = window.app.workspace.rightSplit;
+  const split = window.app.workspace.rightSplit, measure = () => Math.round(document.querySelector('.orbit-notify-inbox')?.getBoundingClientRect().width || 0);
   if (split.collapsed) split.expand();
-  if (typeof split.setSize === 'function') split.setSize(width); else split.containerEl.style.width = `${width}px`;
-  window.app.workspace.onLayoutChange?.();
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  return Math.round(document.querySelector('.orbit-notify-inbox')?.getBoundingClientRect().width || 0);
+  for (let attempt = 0; attempt < 20 && Math.abs(measure() - width) > 2; attempt++) {
+    if (typeof split.setSize === 'function') split.setSize(width); else split.containerEl.style.width = `${width}px`;
+    window.app.workspace.onLayoutChange?.();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+  return measure();
 }, width);
 
 const board = (host, body) => pluginRequest(host, 'orbit-notify', { operation: 'notify.board', ...body });
@@ -83,7 +85,7 @@ export default {
       await afterFrames(maint, 3);
       const measured = await layout(maint);
       ctx.check(`at a sidebar of ${width} px (inbox ${actual} px) no text of a card overlaps another and nothing leaves the card; chips carry no native tooltip`,
-        measured.cards >= 3 && !measured.problems.length && measured.titled === 0 && measured.labelled, measured);
+        Math.abs(actual - width) <= 2 && measured.cards >= 3 && !measured.problems.length && measured.titled === 0 && measured.labelled, measured);
       await ctx.shot(maint, `cards-${width}`);
     }
 
@@ -147,7 +149,11 @@ export default {
     }, { tries: 20, waitMs: 1500 });
     if (!resolved) ctx.note('resolve: ' + await maint.eval(id => document.querySelector('.orbit-notify-row[data-id="' + id + '"] .orbit-notify-row-error')?.textContent || '', cardId));
     ctx.check('resolving from the card reaches the thread on bob\'s device', Boolean(resolved));
-    if (cardId) await maint.eval(id => { document.querySelector(`.orbit-notify-row[data-id="${id}"]`)?.click(); return true; }, cardId);
+    await maint.eval(() => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setPaneOpen('activity', 'read', true); plugin.changed(); return true; });
+    ctx.defer(() => maint.eval(() => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setPaneOpen('activity', 'read', false); plugin.changed(); return true; }));
+    const readCard = await pollUntil(() => maint.eval(() => [...document.querySelectorAll('.orbit-notify-row.is-comment:not(.is-leaving):not(.is-snapshot)')].find(row => row.getClientRects().length && row.querySelector('.orbit-notify-comment-text')?.textContent.includes('已复核'))?.dataset.id || null), { tries: 20, waitMs: 500 });
+    await ctx.shot(maint, 'comment-resolved');
+    if (readCard) await maint.eval(id => { document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot)`)?.click(); return true; }, readCard);
     const opened = await pollUntil(() => maint.eval(path => (window.app.workspace.getActiveFile?.()?.path === path ? window.app.workspace.getLeavesOfType('orbit-comments-sidebar').length : null), NOTE), { tries: 20, waitMs: 500 });
     ctx.check('a click on the card opens the note at the thread with the comments sidebar', Number(opened) >= 1, opened);
   },
