@@ -406,7 +406,10 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
       ]) {
         const s = new Setting(el).setName(name).setDesc(desc);
         if (mark) s.settingEl.dataset.source = src;
-        if (src === "auto") s.settingEl.dataset.autoConnect = "true";
+        if (src === "auto") {
+          s.settingEl.dataset.autoConnect = "true";
+          s.settingEl.classList.add("op-ac");
+        }
         if (src === "token") {
           s.addText(c => {
             Object.assign(c.inputEl, { type: "password", autocomplete: "off" });

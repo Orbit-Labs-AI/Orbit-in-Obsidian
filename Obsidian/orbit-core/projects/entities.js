@@ -239,7 +239,7 @@ function parsePullStates(data, numbers, at) {
       headSha: sha,
       review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
       checks: checksOf(commit?.statusCheckRollup || null, sha, at),
-      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN", behind: null, state: null },
+      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN" },
     };
     for (const k of ["additions", "deletions", "changedFiles"]) if (Number.isInteger(node[k])) next[k] = node[k];
     states.set(n, next);
@@ -249,14 +249,17 @@ function parsePullStates(data, numbers, at) {
 
 function pullThreadsQuery(repo, number) {
   const [owner, name] = String(repo).split("/");
+  const rx = "reactionGroups{content viewerHasReacted reactors{totalCount}}";
+  const th = "reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}";
+  const cm = "commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}";
   return {
-    query: "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id reactionGroups{content viewerHasReacted reactors{totalCount}}reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}}}}",
+    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id ${rx} ${th} ${cm}}}}}`,
     variables: { owner, name, number },
   };
 }
 
 function parsePullExtras(data) {
-  const pr = data?.repository?.pullRequest;
+  const pr = data?.repository?.issueOrPullRequest || data?.repository?.pullRequest;
   if (!obj(pr)) return null;
   return {
     nodeId: str(pr.id),

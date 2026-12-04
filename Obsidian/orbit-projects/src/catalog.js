@@ -13,6 +13,13 @@ const EXTRA_ZH = Object.freeze({
   "Resolved": "\u5df2\u89e3\u51b3",
   "Reopen": "\u91cd\u65b0\u6253\u5f00",
   "Resolve": "\u89e3\u51b3",
+  "Code copied.": "\u4ee3\u7801\u5df2\u590d\u5236\u3002",
+  "Label not found in this repository.": "\u6b64\u4ed3\u5e93\u4e2d\u672a\u627e\u5230\u8be5\u6807\u7b7e\u3002",
+  "GitHub user not found.": "\u672a\u627e\u5230\u8be5 GitHub \u7528\u6237\u3002",
+  "Merge method": "\u5408\u5e76\u65b9\u5f0f",
+  "Squash and merge": "\u538b\u7f29\u5e76\u5408\u5e76",
+  "Create a merge commit": "\u521b\u5efa\u5408\u5e76\u63d0\u4ea4",
+  "Rebase and merge": "\u53d8\u57fa\u5e76\u5408\u5e76",
 });
 
 const PROJECTS_CATALOGS = Object.freeze([

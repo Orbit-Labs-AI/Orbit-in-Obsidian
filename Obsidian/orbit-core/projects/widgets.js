@@ -12,13 +12,12 @@ const REACTION_GLYPHS = Object.freeze({
 function diffBarWidget(parent, item, onClick = null) {
   const add = +item?.additions || 0;
   const del = +item?.deletions || 0;
-  const wrap = kit.el(parent, "span", "op-diff");
-  if (!add && !del) return wrap;
-  const pct = Math.max(8, Math.min(92, Math.round((add / (add + del)) * 100)));
+  if (!add && !del) return null;
+  const wrap = kit.el(parent, "span", "op-meta-i op-diff");
+  const pct = del === 0 ? 100 : add === 0 ? 0 : Math.max(8, Math.min(92, Math.round((add / (add + del)) * 100)));
   const bar = kit.el(wrap, "span", "op-dbar");
-  kit.el(bar, "span", "op-dadd").style.width = `${pct}%`;
-  kit.el(bar, "span", "op-ddel").style.width = `${100 - pct}%`;
-  kit.el(wrap, "span", "op-rev", `+${add} \u2212${del}`);
+  if (pct > 0) kit.el(bar, "span", "op-dadd").style.width = `${pct}%`;
+  if (pct < 100) kit.el(bar, "span", "op-ddel").style.width = `${100 - pct}%`;
   wrap.title = `+${add} \u2212${del}${item.changedFiles ? ` (${item.changedFiles})` : ""}`;
   if (typeof onClick === "function") wrap.addEventListener("click", e => { e.stopPropagation(); onClick(); });
   return wrap;
@@ -39,7 +38,7 @@ function repoHealthWidget(parent, state, onOpen = null) {
 function reactionsBar(parent, reactions = [], onToggle = null) {
   const active = (reactions || []).filter(r => r.count > 0);
   if (!active.length) return null;
-  const bar = kit.el(parent, "div", "op-wrap");
+  const bar = parent.classList?.contains("op-wrap") ? parent : kit.el(parent, "div", "op-wrap");
   for (const r of active) {
     const label = `${REACTION_GLYPHS[r.content] || r.content} ${r.count}`;
     if (typeof onToggle === "function") {
@@ -68,7 +67,7 @@ function reviewThreadEl(parent, thread, { renderBody, onResolve } = {}) {
   for (const c of thread.comments) {
     const msg = kit.el(body, "div", "");
     if (c.author) kit.el(msg, "strong", "", `@${c.author}`);
-    const html = kit.el(msg, "div", "orbit-projects-html");
+    const html = kit.el(msg, "div", "orbit-ui-markdown orbit-projects-html");
     if (typeof renderBody === "function") renderBody(html, { body_html: c.bodyHtml || undefined, body: c.body || "" });
     else html.textContent = c.body || "";
   }

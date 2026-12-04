@@ -23,8 +23,8 @@ const ERRORS = {
 };
 
 class GitHubError extends Error {
-  constructor(code, status = 0, reset = 0) {
-    super((ERRORS[code] || (() => t("GitHub answered with an error.")))());
+  constructor(code, status = 0, reset = 0, detail = "") {
+    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
     this.name = "GitHubError";
     this.code = code;
     this.status = status;
@@ -195,7 +195,9 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if (st === 403 && txt) try { msg = String(JSON.parse(txt)?.message || ""); } catch {}
+    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
+      try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
+    }
     const ra = +h["retry-after"];
     if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
       return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
@@ -207,6 +209,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
+    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
 

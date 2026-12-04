@@ -77,7 +77,9 @@ function projectOf(projects, vaultPath) {
     for (const b of map.values()) b.sort((a, b2) => b2.len - a.len);
     compiled.set(projects, map);
   }
-  const low = vaultPath.toLowerCase();
+  const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!clean) return null;
+  const low = clean.toLowerCase();
   return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
 }
 
@@ -108,23 +110,30 @@ function suggestId(src, existing = {}, fbRepo = "") {
 }
 
 function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to) return null;
+  const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!fromClean || !toClean || fromClean === toClean) return null;
+  const fromLow = fromClean.toLowerCase();
   let changed = false;
   const next = {};
   for (const [id, p] of Object.entries(projects || {})) {
-    const inside = p.folder === from || p.folder.startsWith(`${from}/`);
-    next[id] = inside ? { ...p, folder: to + p.folder.slice(from.length) } : p;
+    const pLow = String(p.folder || "").toLowerCase();
+    const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
+    next[id] = inside ? { ...p, folder: toClean + p.folder.slice(fromClean.length) } : p;
     changed ||= inside;
   }
   return changed ? next : null;
 }
 
 function suggestBindings(app, existing = {}) {
-  const { rootNames, resolveTop } = require("../../orbit-core/collab/vault-paths");
+  const { rootNames, resolveTop, AGENT_FOLDERS, PRIVATE_ROOT_FOLDER } = require("../../orbit-core/collab/vault-paths");
   const tools = resolveTop(rootNames(app), "tools");
+  const forbidden = [...AGENT_FOLDERS.archive, ...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, PRIVATE_ROOT_FOLDER];
   return require("../../orbit-core/projects/smart-bind").suggestBindings({
     app,
     existing,
+    forbidden,
     workspaceFile: tools ? `${tools}/workspace.json` : "",
   });
 }

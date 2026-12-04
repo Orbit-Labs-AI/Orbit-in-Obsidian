@@ -142,7 +142,23 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu", (m, f) => this.onFileMenu(m, f)));
     const touched = (f, old, kind) => {
       if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
-      if (this.linkIndex) { if (f?.path) this.linkIndex.forget(f.path); if (old) this.linkIndex.forget(old); }
+      const repos = new Set();
+      for (const fp of [f?.path, old]) {
+        if (!fp) continue;
+        this.linkIndex?.forget(fp);
+        const proj = this.projectOf(fp);
+        if (proj && (fp.endsWith(".md") || kind !== "modify")) repos.add(proj.repo.toLowerCase());
+      }
+      if (repos.size) {
+        this._pendingLinkRepos ||= new Set();
+        for (const r of repos) this._pendingLinkRepos.add(r);
+        clearTimeout(this.linksTimer);
+        this.linksTimer = setTimeout(() => {
+          const ks = [...(this._pendingLinkRepos || [])];
+          this._pendingLinkRepos?.clear();
+          if (this.active && ks.length) this.changed("links", ks);
+        }, 120);
+      }
       if (isBindingsFile(f?.path) || isBindingsFile(old)) {
         clearTimeout(this.bindingsTimer);
         this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_RELOAD_DEBOUNCE_MS);
@@ -307,7 +323,8 @@ class OrbitProjectsPlugin extends Plugin {
       if (!splitHandles && !dup) add(openLabel, VIEW_ICON, () => { void this.run(() => this.open({ project: bound.id })); });
     }
     if (this.isMaintainer() && bindings.safeFolder(file.path)) {
-      const direct = this.projects().find(p => p.folder === file.path) || null;
+      const fLow = String(file.path || "").toLowerCase();
+      const direct = this.projects().find(p => p.folder.toLowerCase() === fLow) || null;
       add(direct ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"), "git-branch", () => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
     }
   }
@@ -606,6 +623,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.api = undefined;
     this.lifetime?.abort();
     clearTimeout(this.bindingsTimer);
+    clearTimeout(this.linksTimer);
     if (this.reviewTimer !== undefined) this.reviewTimers?.clearInterval?.(this.reviewTimer);
     this.unregRouter?.();
     this.unregRouter = null;
@@ -2343,7 +2361,7 @@ module.exports = {
 "use strict";
 
 const { createHash } = require("crypto");
-const { ORDER, LEGACY_KEYS } = __orbitUse("orbit-core/collab/properties.js");
+const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
 const { splitFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
 const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -2358,7 +2376,7 @@ const BARE_VAULT = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/
 const REF_DEF = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
 const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
 const HTML_SRC = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
-const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
+const SUITE_KEYS = new Set([...ORDER, "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
 const publishing = new Set();
 const openDialogs = new Map();
 
@@ -8669,542 +8687,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/properties.js": (module, exports) => {
-"use strict";
-
-const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
-const AGENT_ID = "agent";
-const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
-  origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_kind: "text", orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", status: "text", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
-});
-const SET_KEYS = Object.freeze(["Author", "Agent", "Reviewer", "Types", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-const HUMAN_OPTIONAL = Object.freeze(["created", "Owner", "Agent", "Reviewer", "Types", "orbit_kind", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due",
-  "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_related", "orbit_published"]);
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: HUMAN_OPTIONAL },
-  "member-board": { required: ["added", "updated", "Author", "Owner", "Agent", "Reviewer", "Types"], optional: ["orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
-});
-const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision"]);
-const BOARD_KEYS = Object.freeze(["orbit_member", "orbit_folder_token"]);
-const BOARD_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis",
-  "orbit_owner", ...REVIEW_KEYS, ...BOARD_KEYS]);
-const COMPAT_PATCH_KEYS = new Set([...REVIEW_KEYS, "orbit_owner"]);
-const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
-const ORDER_SET = new Set(ORDER);
-const SET_KEY_SET = new Set(SET_KEYS);
-const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
-const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-const PARSE_LRU_MAX = 512;
-const PARSE_LRU_MAX_CHARS = 1024 * 1024;
-const PARSE_LRU = new Map();
-let parseLruChars = 0;
-const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
-const LOGIN_LISTS = new Set(["Author", "Reviewer", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
-const LOGIN_VALUES = new Set(["Owner", "orbit_owner", "orbit_member"]);
-const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
-const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const MAX_LINES = 2000;
-const BOARD_FILE = /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:(\u4efb\u52a1\u4e0e\u5f85\u529e|\u5df2\u5b8c\u6210\u4efb\u52a1 \d{4} Q[1-4])|(\u4e2a\u4eba\u770b\u677f))\.md$/i;
-const HARNESSES = Object.freeze({ "claude-code": "Claude Code", "claude code": "Claude Code", claudecode: "Claude Code", pi: "Pi", codex: "Codex", dsh: "DSH",
-  antigravity: "Antigravity", agy: "Antigravity", gemini: "Gemini CLI", cursor: "Cursor", opencode: "OpenCode" });
-const MODEL_NAMES = Object.freeze([
-  [/^claude-(opus|sonnet|haiku|fable)-(\d+)[-.](\d+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} ${match[2]}.${match[3]}`],
-  [/^gemini-\d+(?:\.\d+)?-([a-z]+)$/i, match => `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`],
-  [/^deepseek-v?(\d+(?:\.\d+)?)-flash$/i, match => `DeepSeek V${match[1]} Flash`],
-  [/^deepseek-flash$/i, () => "DeepSeek Flash"],
-  [/^gpt-(\d+(?:\.\d+)?)$/i, match => `GPT-${match[1]}`],
-  [/^orchestrator$/i, () => ""],
-]);
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
-}
-function person(value) {
-  const id = login(value);
-  return id && id !== AGENT_ID ? id : null;
-}
-function boardKindOf(path, frontmatter = null) {
-  if (BOARD_KINDS.includes(frontmatter?.orbit_kind)) return frontmatter.orbit_kind;
-  const match = typeof path === "string" ? BOARD_FILE.exec(path) : null;
-  if (!match) return null;
-  return match[2] ? "personal-board" : "personal-tasks";
-}
-function agentLabel(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/\s+/g, " ");
-  if (!text) return null;
-  if (text.includes(" \u00b7 ")) return text.split(" \u00b7 ").map(part => part.trim()).filter(Boolean).join(" \u00b7 ");
-  const colon = text.indexOf(":");
-  const harnessText = colon < 0 ? text : text.slice(0, colon).trim(), modelText = colon < 0 ? "" : text.slice(colon + 1).trim();
-  const harness = HARNESSES[harnessText.toLowerCase()] || harnessText;
-  if (!modelText) return harness;
-  const named = MODEL_NAMES.find(([pattern]) => pattern.test(modelText));
-  const model = named ? named[1](named[0].exec(modelText)) : modelText;
-  return model ? `${harness} \u00b7 ${model}` : harness;
-}
-function pageType(value) {
-  if (typeof value !== "string") return null;
-  const text = value.trim().replace(/^#/, "").toLowerCase();
-  return PAGE_TYPES.find(type => type.toLowerCase() === text) || null;
-}
-const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
-}
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
-  return true;
-}
-function kindOf(frontmatter = {}, { section = null, path = "" } = {}) {
-  if (boardKindOf(path, frontmatter)) return "member-board";
-  if (section === "agent") return "agent-file";
-  return "human";
-}
-function dropPeopleTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-}
-function migrateTags(fm, changes) {
-  if (!has(fm, "tags")) return;
-  const tags = listOf(fm.tags), types = [], rest = [];
-  for (const tag of tags) {
-    const text = typeof tag === "string" ? tag.trim().replace(/^#/, "").toLowerCase() : "";
-    if (text === "orbit/log" || text.startsWith("orbit/log/")) types.push("Log");
-    else if (text === "orbit/agent" || text.startsWith("orbit/agent/")) types.push("Research");
-    else if (!/^people\//.test(text)) rest.push(tag);
-  }
-  if (rest.length === tags.length) return;
-  if (rest.length) fm.tags = rest; else delete fm.tags;
-  changes.push("tags");
-  if (types.length) {
-    const existing = listOf(fm.Types).map(pageType).filter(Boolean);
-    const merged = [...new Set([...existing, ...(existing.some(type => ["Log", "Changelog", "State"].includes(type)) ? types.filter(type => type !== "Log") : types)])];
-    fm.Types = merged; changes.push("Types");
-  }
-}
-function migrateReview(fm, kind, changes, final) {
-  if (!final) return;
-  if (kind === "agent-file") {
-    for (const key of REVIEW_KEYS) if (key !== "status" && has(fm, key)) { delete fm[key]; changes.push(key); }
-    return;
-  }
-  if (has(fm, "orbit_reviewers")) {
-    const reviewers = listOf(fm.orbit_reviewers).map(person).filter(Boolean), existing = listOf(fm.Reviewer).map(person).filter(Boolean);
-    const merged = [...new Set([...existing, ...reviewers])];
-    if (merged.length && JSON.stringify(merged) !== JSON.stringify(listOf(fm.Reviewer))) { fm.Reviewer = merged; changes.push("Reviewer"); }
-  }
-  if (fm.origin === "agent") {
-    const authors = listOf(fm.Author);
-    if (!authors.length) { fm.Author = [AGENT_ID]; changes.push("Author"); }
-  }
-  for (const key of REVIEW_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrateOwner(fm, changes, kept) {
-  if (!has(fm, "orbit_owner")) return;
-  const owner = person(fm.orbit_owner);
-  if (!owner) { kept.push("orbit_owner"); return; }
-  if (!has(fm, "Owner")) { fm.Owner = owner; changes.push("Owner"); }
-  delete fm.orbit_owner; changes.push("orbit_owner");
-}
-function pageProperties(owner, { authors = [owner] } = {}) {
-  return { Author: [...authors], Owner: owner, Agent: [], Reviewer: [owner], Types: [] };
-}
-function completePage(fm, changes) {
-  for (const key of ["Author", "Agent", "Reviewer", "Types"]) if (!has(fm, key)) { fm[key] = []; changes.push(key); }
-  const owner = person(fm.Owner) || listOf(fm.Author).map(person).find(Boolean);
-  if (!has(fm, "Owner") && owner) { fm.Owner = owner; changes.push("Owner"); }
-  if (!listOf(fm.Author).some(value => login(value)) && person(fm.Owner)) { fm.Author = [person(fm.Owner)]; changes.push("Author"); }
-  if (!listOf(fm.Reviewer).some(value => person(value)) && person(fm.Owner)) { fm.Reviewer = [person(fm.Owner)]; changes.push("Reviewer"); }
-}
-function migrateBoard(fm, changes) {
-  if (BOARD_KINDS.includes(fm.orbit_kind)) { delete fm.orbit_kind; changes.push("orbit_kind"); }
-  for (const key of BOARD_KEYS) if (has(fm, key)) { delete fm[key]; changes.push(key); }
-}
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null, final = false } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid, canonical) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const base = existing && existing.every(value => canonical(value)) ? existing.map(canonical) : existing || [];
-    const merged = [...new Set([...base, ...values.map(canonical)])];
-    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
-  };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors", "orbit_owner", ...BOARD_KEYS]) drop(key);
-    for (const key of ["Author", "Owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "Owner") && !has(fm, "orbit_owner") && person(fm.orbit_author)) { fm.Owner = person(fm.orbit_author); changes.push("Owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)), login);
-    if (final) { migrateOwner(fm, changes, kept); migrateBoard(fm, changes); drop("orbit_notify_round"); }
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()), value => agentLabel(value) || String(value).trim());
-  migrateReview(fm, kind, changes, final);
-  if (final && kind !== "agent-file") completePage(fm, changes);
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  if (kind === "member-board") drop("origin");
-  if (fm.status === "approved" && kind !== "agent-file") drop("status");
-  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  if (final) migrateTags(fm, changes);
-  else dropPeopleTags(fm, changes);
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
-  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
-}
-
-function validDate(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!match) return false;
-  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
-  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
-}
-function dateValue(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value !== "string") return undefined;
-  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
-  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
-  return validDate(date) ? date : undefined;
-}
-function loginListValue(value, key) {
-  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  const everyone = item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all";
-  const one = item => {
-    if (everyone(item)) return "all";
-    return key === "Author" ? login(item) : person(item);
-  };
-  const ids = items.map(one);
-  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
-}
-function textListValue(value, key) {
-  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
-  if (key === "Types") {
-    const types = items.map(pageType);
-    return types.every(Boolean) ? [...new Set(types)].sort((a, b) => PAGE_TYPES.indexOf(a) - PAGE_TYPES.indexOf(b)) : undefined;
-  }
-  if (key === "Agent") {
-    const labels = [...new Set(items.map(item => agentLabel(item)).filter(Boolean))];
-    return labels.filter(label => label.includes(" \u00b7 ") || !labels.some(other => other.startsWith(`${label} \u00b7 `)));
-  }
-  if (key !== "tags") return items;
-  const tags = items.map(item => item.trim().replace(/^#/, ""));
-  return tags.every(Boolean) ? tags : undefined;
-}
-function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
-  if (DATE_KEYS.has(key)) return dateValue(value);
-  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEY_SET.has(key)) return textListValue(value, key);
-  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? person(value) || undefined : undefined;
-  if (NUMBER_KEYS.has(key)) {
-    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-    return Number.isSafeInteger(number) ? number : undefined;
-  }
-  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
-  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
-}
-function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
-  for (const key of Object.keys(fm)) {
-    if (!ORDER_SET.has(key)) continue;
-    const next = canonicalValue(key, fm[key]);
-    if (next === undefined) { kept.push(key); continue; }
-    const empty = next === null || (Array.isArray(next) && !next.length);
-    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
-    if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
-  }
-  return { frontmatter: fm, changes, kept };
-}
-
-function frontMatterScan(text) {
-  if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
-  const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
-    let end = text.indexOf("\n", at);
-    const last = end < 0;
-    if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
-    if (last) return { block: null, overLimit: false };
-    lines.push(line);
-    at = end + 1;
-  }
-  return { block: null, overLimit: true };
-}
-function span(text) {
-  return frontMatterScan(text).block;
-}
-const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
-const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
-const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-function plainValue(text) {
-  if (text === "" || NULL.test(text)) return null;
-  if (BOOL.test(text)) return /^t/i.test(text);
-  if (INT.test(text) || FLOAT.test(text)) return Number(text);
-  if (OCT.test(text)) return parseInt(text.slice(2), 8);
-  if (HEX.test(text)) return parseInt(text.slice(2), 16);
-  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
-  return text;
-}
-function scalarOf(text, flow = false) {
-  if (text.startsWith('"')) {
-    let end = 1;
-    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-    if (end >= text.length) return null;
-    const raw = text.slice(0, end + 1);
-    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
-    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
-  }
-  if (text.startsWith("'")) {
-    let decoded = "";
-    let end = -1;
-    for (let i = 1; i < text.length; i++) {
-      if (text[i] === "'") {
-        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
-        end = i;
-        break;
-      }
-      decoded += text[i];
-    }
-    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
-  }
-  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
-  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  if (/:(?:[ \t]|$)/.test(plain)) return null;
-  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
-}
-const commentOnly = rest => /^[ \t]*#/.test(rest);
-function valueOf(inline, more) {
-  const text = inline.trim();
-  if (!text) {
-    if (!more.length) return { value: null };
-    const items = [];
-    for (const line of more) {
-      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!match) return {};
-      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
-      if (!item) return {};
-      if (commentOnly(item.rest)) return { comment: true };
-      if (item.rest.trim()) return {};
-      items.push(item.value);
-    }
-    return { value: items };
-  }
-  if (more.length) return {};
-  if (text.startsWith("[")) {
-    const items = [];
-    let rest = text.slice(1).trimStart();
-    if (rest.startsWith("]")) rest = rest.slice(1);
-    else for (;;) {
-      const item = scalarOf(rest, true);
-      if (!item) return {};
-      items.push(item.value);
-      rest = item.rest.trimStart();
-      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
-      if (!rest.startsWith("]")) return {};
-      rest = rest.slice(1);
-      break;
-    }
-    if (commentOnly(rest)) return { comment: true };
-    return rest.trim() ? {} : { value: items };
-  }
-  const item = scalarOf(text);
-  if (!item) return {};
-  if (commentOnly(item.rest)) return { comment: true };
-  return item.rest.trim() ? {} : { value: item.value };
-}
-function cloneParsedResult(cached) {
-  const fm = {};
-  for (const key of Object.keys(cached.frontmatter)) {
-    const val = cached.frontmatter[key];
-    fm[key] = Array.isArray(val) ? val.slice() : val;
-  }
-  return {
-    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
-    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
-    frontmatter: fm,
-    refused: cached.refused,
-  };
-}
-
-function parse(text) {
-  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
-  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
-  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
-    return { span: null, entries: [], frontmatter: {}, refused: "" };
-  }
-  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
-  if (!block) return result;
-  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
-  if (fmSlice) {
-    const cached = PARSE_LRU.get(fmSlice);
-    if (cached) {
-      PARSE_LRU.delete(fmSlice);
-      PARSE_LRU.set(fmSlice, cached);
-      return cloneParsedResult(cached);
-    }
-  }
-  const cacheAndReturn = () => {
-    if (fmSlice) {
-      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
-      parseLruChars += fmSlice.length;
-      for (const oldest of PARSE_LRU.keys()) {
-        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
-        PARSE_LRU.delete(oldest);
-        parseLruChars -= oldest.length;
-      }
-    }
-    return result;
-  };
-  let blank = [];
-  for (const line of block.lines) {
-    if (!line.trim()) { blank.push(line); continue; }
-    const entry = result.entries.at(-1);
-    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
-      entry.lines.push(...blank, line); blank = [];
-      continue;
-    }
-    blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
-    const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
-    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
-    const afterColon = line.slice(colon + 1);
-    let inline = "";
-    if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
-      let pos = 1;
-      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
-      inline = afterColon.slice(pos);
-    }
-    result.entries.push({ key, inline, lines: [line], known: false });
-  }
-  const seen = new Set();
-  for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
-    seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
-    delete entry.inline;
-    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
-    entry.known = has(read, "value");
-    if (entry.known) result.frontmatter[entry.key] = read.value;
-  }
-  return cacheAndReturn();
-}
-function scalarText(value) {
-  if (value === null) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  const text = String(value);
-  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
-    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
-  if (plain) return text;
-  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
-}
-function entryLines(key, value) {
-  if (value instanceof Date) value = dateValue(value);
-  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
-  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
-  const text = scalarText(value);
-  return [text ? `${key}: ${text}` : `${key}:`];
-}
-function serialize(frontmatter = {}) {
-  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
-  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
-}
-const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
-  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
-  long: "properties too long to read" });
-const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-const patchable = key => ORDER.includes(key) || COMPAT_PATCH_KEYS.has(key);
-function plan(text, { section = null, location = null, path = "", patch = null, fill = false, final = false } = {}) {
-  const source = typeof text === "string" ? text : "";
-  const read = parse(source), block = read.span;
-  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
-  if (read.refused) return result;
-  const keys = read.entries.map(entry => entry.key);
-  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
-  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
-  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
-  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section, path }), location, final });
-  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
-  for (const key of Object.keys(patch || {})) {
-    if (!patchable(key)) throw new Error(`Only standard properties can be patched: ${key}`);
-    const before = JSON.stringify(fm[key]);
-    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
-    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
-  }
-  const kind = kindOf(fm, { section, path });
-  if (fill && !has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
-  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
-  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  const original = new Map(read.entries.map(entry => [entry.key, entry])), patchedKeys = new Set(changes.filter(item => item.what === "patch").map(item => item.key));
-  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
-  const lines = [];
-  for (const key of names) {
-    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
-    const own = Boolean(entry) && !patchedKeys.has(key) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
-    const written = own ? entry.lines : entryLines(key, next[key]);
-    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
-    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
-    lines.push(...written);
-  }
-  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
-  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
-  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
-  if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
-  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
-  result.text = result.insert + source.slice(result.to);
-  result.changed = result.text !== source;
-  result.changes = result.changed ? changes : [];
-  return result;
-}
-
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES, ordered, reorder, kindOf, migrate, missing,
-  login, person, boardKindOf, agentLabel, pageType, pageProperties, normalizeValues, span, parse, serialize, plan, REFUSALS };
-
-},
 "orbit-core/collab/property-order.js": (module, exports) => {
 "use strict";
 
@@ -9276,23 +8758,24 @@ function lookupQuery({ logins, label }) {
 
 function failureOf(errors) {
   const types = (errors || []).map(e => String(e?.type || "").toUpperCase());
+  if (types.includes("RATE_LIMITED")) return new GitHubError("rate", 429);
   if (types.includes("FORBIDDEN")) return new GitHubError("permissions", 403);
   if (types.includes("NOT_FOUND")) return new GitHubError("access", 404);
   return new GitHubError("invalid", 422);
 }
 
-async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null }) {
+async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null, confirmed = false }) {
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_RE.exec(String(project?.repo || ""));
   if (!repo || !Number.isInteger(number) || number < 1) throw new GitHubError("invalid");
   const wanted = action === "request-review"
-    ? [...new Set((Array.isArray(logins) ? logins : []).map(String).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
+    ? [...new Set((Array.isArray(logins) ? logins : []).map(l => String(l).trim().replace(/^@/, "")).filter(l => LOGIN_RE.test(l)))].slice(0, MAX_REQUESTED_REVIEWERS)
     : [];
   if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
   const known = plugin.data.item({ repo: project.repo, number });
-  if (!(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
+  if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
   const gh = await plugin.data.client();
   if (!gh) throw new Error(t("Connect GitHub first."));
   const lookup = await gh.graphql(lookupQuery({ logins: wanted, label: labelName }), {
@@ -9309,11 +8792,15 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "ready" && !target.isDraft) return true;
   const vars = { id: target.id };
   if (action === "assign-me") vars.users = [lookup.data?.viewer?.id].filter(Boolean);
-  if (action === "request-review") vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
-  if (labelName) vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
-  if ((vars.users && !vars.users.length) || (vars.labels && !vars.labels.length)) {
-    throw failureOf(lookup.errors.length ? lookup.errors : [{ type: "NOT_FOUND" }]);
+  if (action === "request-review") {
+    vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id).filter(Boolean);
+    if (!vars.users.length) throw new Error(t("GitHub user not found."));
   }
+  if (labelName) {
+    vars.labels = [lookup.data?.repository?.label?.id].filter(Boolean);
+    if (!vars.labels.length) throw new Error(t("Label not found in this repository."));
+  }
+  if (vars.users && !vars.users.length) throw failureOf(lookup.errors);
   const key = action === "close" || action === "reopen" ? `${action}-${isPull ? "pull" : "issue"}` : action;
   const [field, inKey, extraDecl, extraArg] = MUT_SPECS[key];
   const answer = await gh.graphql(`mutation($id: ID!${extraDecl}) { ${field}(input: { ${inKey}: $id${extraArg} }) { clientMutationId } }`, vars);
@@ -9323,8 +8810,8 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   return true;
 }
 
-async function mergePull(plugin, { project, number, method = "squash", anchor = null }) {
-  if (!(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
+async function mergePull(plugin, { project, number, method = "squash", anchor = null, confirmed = false }) {
+  if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
   const gh = await plugin.data.client();
   if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
   await gh.mergePull(project.repo, number, { method });
@@ -9333,10 +8820,18 @@ async function mergePull(plugin, { project, number, method = "squash", anchor = 
   return true;
 }
 
-async function toggleReaction(plugin, { project, number, content }) {
+async function toggleReaction(plugin, { project, number, content, rest = "", reacted = false, nodeId = "" }) {
   const gh = await plugin.data.client();
-  if (!gh || typeof gh.addReaction !== "function") return false;
-  await gh.addReaction(project.repo, number, content);
+  if (!gh) return false;
+  if (nodeId && content && typeof gh.graphql === "function") {
+    const op = reacted ? "removeReaction" : "addReaction";
+    const ans = await gh.graphql(`mutation($id:ID!,$c:ReactionContent!){${op}(input:{subjectId:$id,content:$c}){reaction{content}}}`, { id: nodeId, c: content });
+    if (!ans.data?.[op]) throw failureOf(ans.errors);
+  } else if (rest && !reacted && typeof gh.addReaction === "function") {
+    await gh.addReaction(project.repo, number, rest);
+  } else {
+    return false;
+  }
   await plugin.data.loadExtras?.({ repo: project.repo, number });
   return true;
 }
@@ -9345,7 +8840,8 @@ async function resolveThread(plugin, { project, number, threadId, resolved }) {
   const gh = await plugin.data.client();
   if (!gh || typeof gh.graphql !== "function" || !threadId) return false;
   const op = resolved ? "unresolveReviewThread" : "resolveReviewThread";
-  await gh.graphql(`mutation($id: ID!) { ${op}(input: { threadId: $id }) { thread { isResolved } } }`, { id: threadId });
+  const ans = await gh.graphql(`mutation($id: ID!) { ${op}(input: { threadId: $id }) { thread { isResolved } } }`, { id: threadId });
+  if (!ans.data?.[op]) throw failureOf(ans.errors);
   await plugin.data.loadExtras?.({ repo: project.repo, number });
   return true;
 }
@@ -9382,8 +8878,8 @@ const ERRORS = {
 };
 
 class GitHubError extends Error {
-  constructor(code, status = 0, reset = 0) {
-    super((ERRORS[code] || (() => t("GitHub answered with an error.")))());
+  constructor(code, status = 0, reset = 0, detail = "") {
+    super(detail || (ERRORS[code] || (() => t("GitHub answered with an error.")))());
     this.name = "GitHubError";
     this.code = code;
     this.status = status;
@@ -9554,7 +9050,9 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     if (st === 401) { try { onAuthError?.({ status: 401, url: tUrl, base }); } catch {} return new GitHubError("auth", st); }
     if (st === 403 && h["x-github-sso"]) return new GitHubError("sso", st);
     let msg = "";
-    if (st === 403 && txt) try { msg = String(JSON.parse(txt)?.message || ""); } catch {}
+    if ((st === 403 || st === 405 || st === 409 || st === 422) && txt) {
+      try { msg = String(JSON.parse(txt)?.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200); } catch {}
+    }
     const ra = +h["retry-after"];
     if (st === 429 || (st === 403 && (h["x-ratelimit-remaining"] === "0" || ra > 0 || /secondary rate limit|abuse detection/i.test(msg)))) {
       return Object.assign(new GitHubError("rate", st, (ra > 0 ? ra * 1000 + Date.now() : 0) || +h["x-ratelimit-reset"] * 1000 || 0), {
@@ -9566,6 +9064,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
       try { isUser = new URL(tUrl).pathname === `${prefix}/user`; } catch {}
       return new GitHubError(h["x-accepted-github-permissions"] || isUser || /resource not accessible|insufficient|scope|administrative rules/i.test(msg) ? "permissions" : "access", st);
     }
+    if (st === 405 || st === 409) return new GitHubError("invalid", st, 0, msg);
     return new GitHubError(st === 404 || st === 410 ? "access" : st === 422 ? "invalid" : st ? "failed" : "offline", st);
   };
 
@@ -11142,35 +10641,57 @@ async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFi
   };
   const folders = (app?.vault?.getAllLoadedFiles?.() || []).filter(f => Array.isArray(f?.children) && f.path && !isForbidden(f.path, forbidden));
   const adapter = app?.vault?.adapter;
+  const arr = v => (Array.isArray(v) ? v : []);
   if (workspaceFile && typeof adapter?.read === "function") {
     try {
       if (typeof adapter.exists !== "function" || (await adapter.exists(workspaceFile))) {
         const ws = JSON.parse(await adapter.read(workspaceFile));
         const org = String(ws?.organization || "").trim();
-        const excl = new Set([...(ws?.excluded_repositories || []), ...(ws?.archived_repositories || [])].map(r => String(r).toLowerCase()));
+        const excl = new Set([
+          ...arr(ws?.excluded_repositories),
+          ...arr(ws?.archived_repositories),
+          ...arr(ws?.inactive_repositories),
+        ].map(r => String(r).toLowerCase()));
         if (org) {
-          for (const rn of new Set([...(ws?.default_repositories || []), ...(ws?.optional_repositories || [])])) {
+          for (const rn of new Set([...arr(ws?.default_repositories), ...arr(ws?.optional_repositories)])) {
             if (!rn || excl.has(String(rn).toLowerCase())) continue;
-            const aliases = new Set([normName(rn), normName(ws?.local_directories?.[rn] || "")].filter(Boolean));
-            for (const f of folders) if (aliases.has(normName(f.name || f.path.split("/").pop()))) add(f.path, `${org}/${rn}`, "workspace", 0.95);
+            const rawAlias = ws?.local_directory_aliases?.[rn];
+            const extraAliases = Array.isArray(rawAlias) ? rawAlias : rawAlias ? [rawAlias] : [];
+            const aliases = new Set([
+              normName(rn),
+              normName(ws?.local_directories?.[rn] || ""),
+              ...extraAliases.map(normName),
+            ].filter(Boolean));
+            if (!aliases.size) continue;
+            for (const f of folders) {
+              const fn = normName(f.name || f.path.split("/").pop());
+              if (fn && aliases.has(fn)) add(f.path, `${org}/${rn}`, "workspace", 0.95);
+            }
           }
         }
       }
     } catch {}
   }
   if (Array.isArray(remoteRepos) && remoteRepos.length) {
-    const byNorm = new Map(remoteRepos.map(cleanRepo).filter(Boolean).map(r => [normName(r.split("/")[1]), r]));
+    const byNorm = new Map();
+    for (const raw of remoteRepos) {
+      const r = cleanRepo(raw);
+      const k = r ? normName(r.split("/")[1]) : "";
+      if (k && !byNorm.has(k)) byNorm.set(k, r);
+    }
     for (const f of folders) {
-      const hit = byNorm.get(normName(f.name || f.path.split("/").pop()));
+      const fn = normName(f.name || f.path.split("/").pop());
+      const hit = fn ? byNorm.get(fn) : null;
       if (hit) add(f.path, hit, "github", 0.7);
     }
   }
   return out.sort((a, b) => b.confidence - a.confidence || a.folder.localeCompare(b.folder));
 }
 
-function createLinkIndex({ app }) {
+function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
   const byPath = new Map();
   const inverted = new Map();
+  const scanned = new Map();
   const detach = fp => {
     for (const ref of byPath.get(fp)?.refs || []) {
       const s = inverted.get(ref);
@@ -11182,34 +10703,57 @@ function createLinkIndex({ app }) {
   return {
     async notesFor(folder, repo, number) {
       if (!folder || !repo || !number) return [];
-      const files = folderNotes(app, folder);
-      const seen = new Set();
-      for (const file of files) {
-        seen.add(file.path);
-        const st = file.stat || {};
-        const stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "";
-        if (stamp && byPath.get(file.path)?.stamp === stamp) continue;
-        let raw = "";
-        try { raw = await app.vault.cachedRead(file); } catch { continue; }
-        const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
-        detach(file.path);
-        byPath.set(file.path, { stamp, refs });
-        for (const r of refs) {
-          const s = inverted.get(r) || new Set();
-          s.add(file.path);
-          inverted.set(r, s);
+      const clean = cleanPath(folder);
+      const fKey = clean.toLowerCase();
+      if (!fKey) return [];
+      const lastScan = scanned.get(fKey) || 0;
+      if (!lastScan || now() - lastScan >= scanTtlMs) {
+        const files = folderNotes(app, clean);
+        const seen = new Set();
+        for (const file of files) {
+          seen.add(file.path);
+          const st = file.stat || {};
+          const stamp = Number.isFinite(st.mtime) ? `${st.mtime}:${st.size || 0}` : "";
+          const cur = byPath.get(file.path);
+          if (stamp && cur?.stamp === stamp) { cur.file = file; continue; }
+          let raw = "";
+          try { raw = await app.vault.cachedRead(file); } catch { continue; }
+          const refs = new Set([...String(raw).matchAll(ITEM_URL_RE)].map(m => `${m[2].toLowerCase()}/${m[3].toLowerCase()}#${Number(m[4])}`));
+          detach(file.path);
+          byPath.set(file.path, { stamp, refs, file });
+          for (const r of refs) {
+            const s = inverted.get(r) || new Set();
+            s.add(file.path);
+            inverted.set(r, s);
+          }
         }
+        const pfx = `${fKey}/`;
+        for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(pfx) && !seen.has(p)) detach(p);
+        scanned.set(fKey, now());
       }
-      const pfx = `${cleanPath(folder)}/`;
-      for (const p of [...byPath.keys()]) if (p.startsWith(pfx) && !seen.has(p)) detach(p);
       const hits = inverted.get(`${String(repo).toLowerCase()}#${number}`);
       if (!hits?.size) return [];
-      const byFile = new Map(files.map(f => [f.path, f]));
-      return [...hits].map(p => byFile.get(p)).filter(Boolean)
-        .map(f => ({ path: f.path, title: f.basename || f.path.split("/").pop().replace(/\.md$/i, ""), file: f }))
-        .sort((a, b) => a.path.localeCompare(b.path));
+      const pfx = `${fKey}/`;
+      const out = [];
+      for (const p of hits) {
+        if (!p.toLowerCase().startsWith(pfx)) continue;
+        const file = byPath.get(p)?.file;
+        if (file) out.push({ path: file.path, title: file.basename || file.path.split("/").pop().replace(/\.md$/i, ""), file });
+      }
+      return out.sort((a, b) => a.path.localeCompare(b.path));
     },
-    forget(fp) { if (fp) detach(fp); else { byPath.clear(); inverted.clear(); } },
+    forget(fp) {
+      if (!fp) { byPath.clear(); inverted.clear(); scanned.clear(); return; }
+      detach(fp);
+      const c = cleanPath(fp);
+      if (!c) return;
+      const cLow = c.toLowerCase();
+      const pfx = `${cLow}/`;
+      for (const k of [...byPath.keys()]) if (k.toLowerCase().startsWith(pfx)) detach(k);
+      for (const fKey of [...scanned.keys()]) {
+        if (cLow === fKey || cLow.startsWith(`${fKey}/`) || fKey.startsWith(pfx)) scanned.delete(fKey);
+      }
+    },
   };
 }
 
@@ -11527,7 +11071,7 @@ function parsePullStates(data, numbers, at) {
       headSha: sha,
       review: { decision: DECISIONS[node.reviewDecision] || null, latest, requested, requestedTeams, at },
       checks: checksOf(commit?.statusCheckRollup || null, sha, at),
-      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN", behind: null, state: null },
+      merge: { mergeable: ["MERGEABLE", "CONFLICTING", "UNKNOWN"].includes(node.mergeable) ? node.mergeable : "UNKNOWN" },
     };
     for (const k of ["additions", "deletions", "changedFiles"]) if (Number.isInteger(node[k])) next[k] = node[k];
     states.set(n, next);
@@ -11537,14 +11081,17 @@ function parsePullStates(data, numbers, at) {
 
 function pullThreadsQuery(repo, number) {
   const [owner, name] = String(repo).split("/");
+  const rx = "reactionGroups{content viewerHasReacted reactors{totalCount}}";
+  const th = "reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}";
+  const cm = "commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}";
   return {
-    query: "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id reactionGroups{content viewerHasReacted reactors{totalCount}}reviewThreads(first:40){nodes{id isResolved isOutdated path line originalLine comments(first:20){nodes{id body bodyHTML createdAt url author{login}}}}}commits(last:30){nodes{commit{oid messageHeadline committedDate author{name user{login}}statusCheckRollup{state}}}}}}}",
+    query: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename ...on Issue{id ${rx}}...on PullRequest{id ${rx} ${th} ${cm}}}}}`,
     variables: { owner, name, number },
   };
 }
 
 function parsePullExtras(data) {
-  const pr = data?.repository?.pullRequest;
+  const pr = data?.repository?.issueOrPullRequest || data?.repository?.pullRequest;
   if (!obj(pr)) return null;
   return {
     nodeId: str(pr.id),
@@ -12113,40 +11660,52 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     }
   }
 
-  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}` } = {}) {
+  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}`, commitValidator = true, signal } = {}) {
     const etag = fresh ? "" : db.rp(repo, false)?.validators.get(url)?.etag || "";
-    const a = await guarded(() => gh.conditional(url, { etag, ...(accept ? { accept } : {}) }), group);
-    if (a.etag) db.setValidator(repo, url, a.etag);
+    const a = await guarded(() => gh.conditional(url, { etag, ...(accept ? { accept } : {}), ...(signal ? { signal } : {}) }), group);
+    if (commitValidator && a.etag) db.setValidator(repo, url, a.etag);
     return a;
   }
 
-  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false } = {}) {
+  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false, cachedRuns = null } = {}) {
     if (!sha) return null;
     const rp = gh.repoPath(repo);
-    const ask = u => (safe ? getCond(gh, repo, u, { fresh, group }).catch(() => null) : getCond(gh, repo, u, { fresh, group }));
-    const [r1, r2] = await Promise.all([
-      ask(gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE })),
-      ask(gh.url(`${rp}/commits/${sha}/status`)),
-    ]);
-    const runs = [
-      ...(r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun) : []),
-      ...(r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus) : []),
-    ].filter(Boolean);
-    return { notMod: r1?.status === 304 && r2?.status === 304, runs };
+    const u1 = gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
+    const u2 = gh.url(`${rp}/commits/${sha}/status`);
+    const ask = (u, forceFresh = fresh) => {
+      const p = getCond(gh, repo, u, { fresh: forceFresh, group });
+      return safe ? p.catch(() => null) : p;
+    };
+    let [r1, r2] = await Promise.all([ask(u1), ask(u2)]);
+    if (r1?.status === 304 && r2?.status === 304) return { notMod: true, runs: Array.isArray(cachedRuns) ? cachedRuns : [] };
+    if (r1?.status === 304 && !cachedRuns) r1 = await ask(u1, true);
+    if (r2?.status === 304 && !cachedRuns) r2 = await ask(u2, true);
+    const prevRuns = Array.isArray(cachedRuns) ? cachedRuns : [];
+    const checkRuns = r1?.status === 304
+      ? prevRuns.filter(r => !String(r?.id || "").startsWith("status:"))
+      : (r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []);
+    const statuses = r2?.status === 304
+      ? prevRuns.filter(r => String(r?.id || "").startsWith("status:"))
+      : (r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []);
+    return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
   async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
     const out = [];
+    const pendingValidators = [];
     let url = startUrl;
-    let changed = false;
     for (let pg = 0; url && pg < maxPages; pg++) {
       gate("core", { background, group: `detail:${repo}` });
-      const ans = await getCond(gh, repo, url, { accept, fresh });
-      if (ans.status === 304) return { notModified: pg === 0 && !changed, items: null };
-      changed = true;
+      let ans = await getCond(gh, repo, url, { accept, fresh: fresh || pg > 0, commitValidator: false });
+      if (ans.status === 304) {
+        if (pg === 0) return { notModified: true, items: null };
+        ans = await getCond(gh, repo, url, { accept, fresh: true, commitValidator: false });
+      }
+      if (ans.etag) pendingValidators.push([url, ans.etag]);
       if (Array.isArray(ans.body)) out.push(...ans.body);
       url = ans.links?.next || "";
     }
+    for (const [u, etag] of pendingValidators) db.setValidator(repo, u, etag);
     return { notModified: false, items: out };
   }
 
@@ -12174,7 +11733,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
@@ -12193,7 +11752,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         const fetchPage = async (idx, url) => {
           const prev = prevPages[idx]?.url === url ? prevPages[idx] : null;
           gate("core", { background, group: `list:${repo}` });
-          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "" }), `list:${repo}`);
+          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "", ...(signal ? { signal } : {}) }), `list:${repo}`);
           const notMod = ans.status === 304 && Boolean(prev);
           const links = notMod ? (ans.links?.next || ans.links?.last ? ans.links : prev.links) : ans.links;
           let ids;
@@ -12217,7 +11776,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false });
           emit("lists", lk);
         }
-        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, total: est });
+        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, done: 1, total: est });
 
         const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
         let nextUrl = p1.links?.next || "";
@@ -12228,7 +11787,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           pg += batch.length;
           const resList = await Promise.all(batch.map(async ([n, u]) => [n, await fetchPage(n - 1, u)]));
           for (const [n, rec] of resList) {
-            if (rec.rows.length) onChunk?.(rec.rows, { page: n, total: Math.max(n, kind === "pulls" ? total : est) });
+            if (rec.rows.length) onChunk?.(rec.rows, { page: n, done: n, total: Math.max(n, kind === "pulls" ? total : est) });
             nextUrl = rec.links?.next || "";
             if (!nextUrl) { complete = true; break; }
           }
@@ -12241,11 +11800,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
           if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
           else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
         }
-        if (stored && stored.complete === complete && sameValue(trimmed.map(p => p.ids), prevPages.map(p => p.ids))) {
-          stored.fetchedAt = now();
-        } else {
-          db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
-        }
+        db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
@@ -12272,14 +11827,18 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         requestedTeams: s.review.requestedTeams,
         review: s.review,
         checks: s.checks,
-        merge: s.merge,
+        ...(s.state === "open" ? { closedAt: null, mergedAt: null } : {}),
       };
       for (const k of ["mergedAt", "closedAt", "comments", "additions", "deletions", "changedFiles"]) {
         if (s[k] !== undefined && s[k] !== null) patch[k] = s[k];
       }
-      if (db.patchEntity(repo, n, p => ({ ...p, ...patch, ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}) }))) {
-        changed.push(itemKey(repo, n));
-      }
+      const ok = db.patchEntity(repo, n, p => ({
+        ...p,
+        ...patch,
+        merge: { behind: null, state: null, ...(p.merge || {}), ...(s.merge || {}) },
+        ...(s.headSha ? { head: { ...(p.head || { ref: "" }), sha: s.headSha } } : {}),
+      }));
+      if (ok) changed.push(itemKey(repo, n));
     }
     if (changed.length) emit("items", changed);
     return states;
@@ -12288,55 +11847,76 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
   function pullStates({ repo, numbers = [] } = {}, { background = true } = {}) {
     checkRepo(repo);
     syncAccount();
-    const wanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0).slice(0, entities.PULL_STATE_BATCH);
-    if (!wanted.length) return Promise.resolve(new Map());
-    return dedupe(running, `S:${repoKey(repo)}|${wanted.join(",")}`, async () => {
+    const allWanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0);
+    if (!allWanted.length) return Promise.resolve(new Map());
+    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async () => {
       await db.ready(repo);
       const gh = await client();
       if (!gh) return new Map();
-      const at = now();
+      const combined = new Map();
       const group = `states:${repo}`;
-      if (graphqlState !== "unavailable") {
-        const ask = async v => {
-          gate("graphql", { background, group });
-          const q = entities.pullStateQuery(repo, wanted, v);
-          return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
-        };
-        for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
-          try {
-            const { q, res } = await ask(variant);
-            if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
-            if (graphqlState === "unknown") graphqlState = "available";
-            return applyStates(repo, entities.parsePullStates(res.data, q.numbers, at));
-          } catch (e) {
-            if (e?.status === 404 || e?.code === "access") { graphqlState = "unavailable"; break; }
-            if (variant === "counts" && (entities.isSchemaError(e?.graphqlErrors) || e?.code === "invalid")) { graphqlState = "rollup"; continue; }
-            throw e;
+      for (let i = 0; i < allWanted.length; i += entities.PULL_STATE_BATCH) {
+        const wanted = allWanted.slice(i, i + entities.PULL_STATE_BATCH);
+        const at = now();
+        let batchStates = null;
+        if (graphqlState !== "unavailable") {
+          const ask = async v => {
+            gate("graphql", { background, group });
+            const q = entities.pullStateQuery(repo, wanted, v);
+            return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
+          };
+          for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
+            try {
+              const { q, res } = await ask(variant);
+              if (res.data?.repository == null && res.errors?.length) {
+                const types = res.errors.map(e => String(e?.type || "").toUpperCase());
+                if (types.includes("RATE_LIMITED")) {
+                  const err = new GitHubError("rate", 429);
+                  tracker.noteRateError(err, group);
+                  emit("status");
+                  throw err;
+                }
+                if (types.includes("FORBIDDEN")) throw new GitHubError("permissions", 403);
+              }
+              if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
+              if (graphqlState === "unknown") graphqlState = "available";
+              batchStates = entities.parsePullStates(res.data, q.numbers, at);
+              break;
+            } catch (e) {
+              if (e?.status === 404 || e?.code === "access") { graphqlState = "unavailable"; break; }
+              if (variant === "counts" && (entities.isSchemaError(e?.graphqlErrors) || e?.code === "invalid")) { graphqlState = "rollup"; continue; }
+              throw e;
+            }
           }
         }
+        if (!batchStates) {
+          batchStates = new Map();
+          await runPool(wanted, 4, async n => {
+            const e = entityOf(repo, n);
+            const sha = e?.head?.sha || "";
+            const cachedChecks = detailOf(repo, n)?.checks;
+            gate("core", { background, group });
+            const [revR, chk] = await Promise.all([
+              getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
+              fetchChecks(gh, repo, sha, { group, safe: true, cachedRuns: cachedChecks?.sha === sha ? cachedChecks.runs : null }),
+            ]);
+            const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+            const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
+            batchStates.set(n, {
+              draft: Boolean(e?.draft),
+              state: e?.state || "open",
+              updatedAt: e?.updatedAt || "",
+              headSha: sha,
+              review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
+              checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+              merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
+            });
+          });
+        }
+        applyStates(repo, batchStates);
+        for (const [k, v] of batchStates) combined.set(k, v);
       }
-      const states = new Map();
-      await runPool(wanted, 4, async n => {
-        const e = entityOf(repo, n);
-        const sha = e?.head?.sha || "";
-        gate("core", { background, group });
-        const [revR, chk] = await Promise.all([
-          getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
-          fetchChecks(gh, repo, sha, { group, safe: true }),
-        ]);
-        const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
-        const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
-        states.set(n, {
-          draft: Boolean(e?.draft),
-          state: e?.state || "open",
-          updatedAt: e?.updatedAt || "",
-          headSha: sha,
-          review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-          checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
-          merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
-        });
-      });
-      return applyStates(repo, states);
+      return combined;
     });
   }
 
@@ -12381,18 +11961,24 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
     const key = itemKey(repo, number);
     setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
-    const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
-    if (!res.notModified && res.items) {
-      const arr = res.items.map(slimFn).filter(Boolean);
-      db.putDetail(repo, number, { [sec]: arr });
-      onData?.(arr);
-    } else if (!detailOf(repo, number)?.[sec]) {
-      db.putDetail(repo, number, { [sec]: [] });
+    try {
+      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
+      if (!res.notModified && res.items) {
+        const arr = res.items.map(slimFn).filter(Boolean);
+        db.putDetail(repo, number, { [sec]: arr });
+        onData?.(arr);
+      } else if (!detailOf(repo, number)?.[sec]) {
+        db.putDetail(repo, number, { [sec]: [] });
+      }
+      setSec(key, sec, "ready");
+      emit("detail", key);
+      onDone?.(sec);
+      return detailOf(repo, number)?.[sec] || [];
+    } catch (e) {
+      setSec(key, sec, "error");
+      emit("detail", key);
+      throw e;
     }
-    setSec(key, sec, "ready");
-    emit("detail", key);
-    onDone?.(sec);
-    return detailOf(repo, number)?.[sec] || [];
   }
 
   function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
@@ -12448,26 +12034,37 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
       const loadChecks = async sha => {
         if (!sha) { done("checks"); return; }
         setSec(key, "checks", "loading");
-        const chk = await fetchChecks(gh, repo, sha, { group: `detail:${repo}`, fresh });
-        if (chk && !(chk.notMod && detailOf(repo, number)?.checks)) {
-          const summary = entities.checksSummary(chk.runs, sha, now());
-          db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
-          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
-          emit("items", key);
+        try {
+          const prevChecks = detailOf(repo, number)?.checks;
+          const chk = await fetchChecks(gh, repo, sha, {
+            group: `detail:${repo}`,
+            fresh,
+            cachedRuns: prevChecks?.sha === sha ? prevChecks.runs : null,
+          });
+          if (chk && !(chk.notMod && prevChecks)) {
+            const summary = entities.checksSummary(chk.runs, sha, now());
+            db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
+            db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+            emit("items", key);
+          }
+          done("checks");
+        } catch (e) {
+          done("checks", "error");
+          throw e;
         }
-        done("checks");
       };
 
+      const startedAsPull = resolved === "pull";
       const itemP = loadItem();
       const tasks = [
         itemP,
         loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, background, fresh, onDone: onSection }),
       ];
-      if (resolved === "pull") {
+      if (startedAsPull) {
         tasks.push(loadReviews(), known?.head?.sha ? loadChecks(known.head.sha) : itemP.then(e => loadChecks(e?.head?.sha || "")));
       }
       const outcomes = await Promise.allSettled(tasks);
-      if (resolved !== "pull" && entityOf(repo, number)?.kind === "pull") {
+      if (!startedAsPull && entityOf(repo, number)?.kind === "pull") {
         await Promise.allSettled([loadReviews(), loadChecks(entityOf(repo, number)?.head?.sha || "")]);
       }
       if (outcomes[0].status === "rejected") { done("item", "error"); throw outcomes[0].reason; }
@@ -12856,7 +12453,11 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const kept = new Set(Object.keys(model.repos));
     for (const u of Object.keys(model.validators)) {
       const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      if (!m || !kept.has(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase())) delete model.validators[u];
+      const rk = m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "";
+      const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
+      if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
+        delete model.validators[u];
+      }
     }
     snap?.write(model);
     if (!prev || !sameValue(norm(prev), norm(state))) plugin.changed("repos", [key]);
@@ -13708,7 +13309,7 @@ class ProjectsView extends ItemView {
     const content = this.contentEl;
     this.builtLanguage = language();
     content.classList.add("orbit-projects-view");
-    this.headerEl = kit.el(content, "div", "orbit-projects-header");
+    this.headerEl = kit.el(content, "div", "orbit-projects-header op-hd");
     this.bar = kit.toolbar(this.headerEl);
     this.bar.el.classList.add("op-bar");
     this.switcher = controls.menuButton(this.bar.start, {
@@ -14076,7 +13677,11 @@ class ProjectsView extends ItemView {
 
   onContentClick(e) {
     const pre = e.target?.closest?.(".orbit-projects-html pre");
-    if (pre && this.contentEl.contains(pre) && !e.target?.closest?.("a")) { void this.copyText(pre.textContent || "", t("Link copied.")); return; }
+    if (pre && this.contentEl.contains(pre) && !e.target?.closest?.("a")) {
+      if (this.contentEl.ownerDocument.defaultView?.getSelection?.()?.toString()) return;
+      void this.copyText(pre.textContent || "", t("Code copied."));
+      return;
+    }
     const link = e.target?.closest?.("a.external-link");
     if (link && this.contentEl.contains(link)) { e.preventDefault(); this.openExternal(link.getAttribute("href")); }
   }
@@ -14085,14 +13690,14 @@ class ProjectsView extends ItemView {
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey) return;
     const typing = e.target?.closest?.("input, textarea, select, [contenteditable='true'], .orbit-ui-composer");
     if (this.detail) {
-      if ((e.key === "Escape" && !typing) || (e.key === "ArrowLeft" && e.altKey)) { e.preventDefault(); this.closeDetail(); }
+      if (!typing && (e.key === "Escape" || (e.key === "ArrowLeft" && e.altKey))) { e.preventDefault(); this.closeDetail(); }
       else if (!typing && !e.altKey && !e.shiftKey) {
         const map = { c: () => this.item?.composer?.focus?.(), r: () => { void this.refresh(true); }, x: () => this.openExternal(this.item?.url()) };
         if (map[e.key]) { e.preventDefault(); map[e.key](); }
       }
       return;
     }
-    if (typing || e.altKey || e.shiftKey) return;
+    if (this.mode() !== "list" || typing || e.altKey || e.shiftKey) return;
     const listKeys = {
       "/": () => this.search.input.focus(),
       r: () => { void this.refresh(true); },
@@ -14327,7 +13932,9 @@ function projectOf(projects, vaultPath) {
     for (const b of map.values()) b.sort((a, b2) => b2.len - a.len);
     compiled.set(projects, map);
   }
-  const low = vaultPath.toLowerCase();
+  const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!clean) return null;
+  const low = clean.toLowerCase();
   return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
 }
 
@@ -14358,23 +13965,30 @@ function suggestId(src, existing = {}, fbRepo = "") {
 }
 
 function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to) return null;
+  const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!fromClean || !toClean || fromClean === toClean) return null;
+  const fromLow = fromClean.toLowerCase();
   let changed = false;
   const next = {};
   for (const [id, p] of Object.entries(projects || {})) {
-    const inside = p.folder === from || p.folder.startsWith(`${from}/`);
-    next[id] = inside ? { ...p, folder: to + p.folder.slice(from.length) } : p;
+    const pLow = String(p.folder || "").toLowerCase();
+    const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
+    next[id] = inside ? { ...p, folder: toClean + p.folder.slice(fromClean.length) } : p;
     changed ||= inside;
   }
   return changed ? next : null;
 }
 
 function suggestBindings(app, existing = {}) {
-  const { rootNames, resolveTop } = __orbitUse("orbit-core/collab/vault-paths.js");
+  const { rootNames, resolveTop, AGENT_FOLDERS, PRIVATE_ROOT_FOLDER } = __orbitUse("orbit-core/collab/vault-paths.js");
   const tools = resolveTop(rootNames(app), "tools");
+  const forbidden = [...AGENT_FOLDERS.archive, ...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, PRIVATE_ROOT_FOLDER];
   return __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({
     app,
     existing,
+    forbidden,
     workspaceFile: tools ? `${tools}/workspace.json` : "",
   });
 }
@@ -14528,11 +14142,11 @@ class ItemPanel {
   constructor(view, parent, project, number) {
     Object.assign(this, {
       view, project, repo: project.repo, number, disposed: false, drawn: {},
-      threadKeys: new Set(), authorNodes: new Map(), checksPoll: null,
+      threadKeys: new Set(), authorNodes: new Map(), posting: new Set(), checksPoll: null,
       checks: null, files: null, commitsSec: null, diff: null, composer: null, links: null,
       checksOpened: false, linksRequested: false, extrasRequested: false,
     });
-    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-col");
+    this.el = kit.el(parent, "section", "orbit-projects-item orbit-projects-detail op-item op-col");
     this.el.dataset.item = String(number);
     this.buildToolbar();
     this.deniedEl = kit.el(this.el, "div", "");
@@ -14561,7 +14175,7 @@ class ItemPanel {
     this.bar.el.classList.add("op-ibar");
     kit.iconButton(this.bar.start, { icon: "arrow-left", label: t("Back to the list"), onClick: () => view.closeDetail() }).dataset.action = "back";
     this.mark = controls.kind(this.bar.start, { icon: "circle-dashed", tone: "gray" });
-    this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title");
+    this.titleEl = kit.el(this.bar.start, "h2", "orbit-projects-item-title op-it");
     this.titleText = kit.el(this.titleEl, "span", "op-trunc");
     kit.el(this.titleEl, "span", "op-no op-num", `#${this.number}`);
     this.freshness = controls.freshness(this.bar.end, { label: t("Refresh the item"), onRefresh: () => { void this.load({ force: true }); } });
@@ -14589,6 +14203,26 @@ class ItemPanel {
     }).open();
   }
 
+  openMergeDialog() {
+    const { Setting } = require("obsidian");
+    let method = "squash";
+    dialog(this.view.app, {
+      title: t("Merge pull request"), size: "narrow", cancel: true,
+      primary: {
+        label: t("Merge pull request"), action: "merge-confirm",
+        run: () => __orbitUse("orbit-projects/src/actions.js").mergePull(this.view.plugin, { project: this.project, number: this.number, method, confirmed: true }),
+      },
+      onOpen: h => {
+        new Setting(h.body).setName(t("Merge method")).addDropdown(d => d
+          .addOption("squash", t("Squash and merge"))
+          .addOption("merge", t("Create a merge commit"))
+          .addOption("rebase", t("Rebase and merge"))
+          .setValue(method)
+          .onChange(v => { method = v; }));
+      },
+    }).open();
+  }
+
   openActions(event) {
     const mod = __orbitUse("orbit-projects/src/actions.js");
     const e = this.entity();
@@ -14604,13 +14238,15 @@ class ItemPanel {
       for (const a of oneStep) items.push([mod.actionLabel(a, e.kind), ACTION_ICONS[a] || "circle", () => { void this.runAction(a, anchor); }]);
       if (e.kind === "pull" && open) {
         items.push([mod.actionLabel("request-review", "pull"), "user-plus", () => this.promptInput(
-          t("Request review"), "github-login", v => (v ? this.runAction("request-review", anchor, { logins: v.split(/[\s,]+/).filter(Boolean) }) : false)
+          t("Request review"), "github-login",
+          v => (v ? this.view.plugin.runAction(this.project, this.number, "request-review", { logins: v.split(/[\s,]+/).filter(Boolean), confirmed: true }) : false)
         )]);
-        if (!e.draft) {
-          items.push([t("Merge pull request"), "git-merge", () => { void this.view.plugin.run(() => mod.mergePull(this.view.plugin, { project: this.project, number: this.number, anchor })); }]);
-        }
+        if (!e.draft) items.push([t("Merge pull request"), "git-merge", () => this.openMergeDialog()]);
       }
-      items.push([mod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(t("Add label"), "bug", v => (v ? this.runAction("add-label", anchor, { label: v }) : false))]);
+      items.push([mod.actionLabel("add-label", e.kind), "tag", () => this.promptInput(
+        t("Add label"), "bug",
+        v => (v ? this.view.plugin.runAction(this.project, this.number, "add-label", { label: v, confirmed: true }) : false)
+      )]);
       for (const l of (e.labels || []).slice(0, 5)) items.push([`${t("Remove label")}: ${l.name}`, "x", () => { void this.runAction("remove-label", anchor, { label: l.name }); }]);
     }
     items.push([t("Copy link"), "link", () => { void this.view.copyLink(this.url()); }]);
@@ -14631,7 +14267,7 @@ class ItemPanel {
     return this.loader.request(async () => {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet });
-      if (!quiet && !this.extrasRequested && data.connected()) {
+      if (!quiet && (force || !this.extrasRequested) && data.connected()) {
         this.extrasRequested = true;
         void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
       }
@@ -14710,8 +14346,11 @@ class ItemPanel {
     const reactions = detail?.reactions || null;
     parts.onceKey(this.drawn, "reactions", reactions, this.reactionsEl, () => {
       if (reactions?.length) {
+        const nodeId = detail?.extras?.nodeId || "";
         reactionsBar(this.reactionsEl, reactions, r => {
-          void this.view.plugin.run(() => __orbitUse("orbit-projects/src/actions.js").toggleReaction(this.view.plugin, { project: this.project, number: this.number, content: r.content }));
+          void this.view.plugin.run(() => __orbitUse("orbit-projects/src/actions.js").toggleReaction(this.view.plugin, {
+            project: this.project, number: this.number, content: r.content, rest: r.rest, reacted: r.reacted, nodeId,
+          }));
         });
       }
     });
@@ -14975,10 +14614,15 @@ class ItemPanel {
         moreLabel: t("Review"),
         note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
-        confirm: (act, _, anchor) => (this.view.data().status().offline ? false : this.confirmPost(act, anchor)),
+        confirm: (act, _, anchor) => (this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor)),
         onSubmit: (act, text) => { void this.post(act, text); },
       });
-      if (offline) { const b = this.replyEl.querySelector('[data-action="comment"]'); if (b) b.disabled = true; }
+      if (offline) {
+        for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
+          const b = this.replyEl.querySelector(sel);
+          if (b) b.disabled = true;
+        }
+      }
     });
   }
 
@@ -14986,10 +14630,12 @@ class ItemPanel {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
   post(act, text) {
+    if (this.posting.has(act)) return Promise.resolve(false);
+    this.posting.add(act);
     return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || "") }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
       return false;
-    });
+    }).finally(() => { this.posting.delete(act); });
   }
   async retryPost(e, h) {
     const act = actionOfFailed(e);
@@ -15123,7 +14769,7 @@ function searchTextOf(e) {
 const filterWords = f => { const s = lower(f).trim(); return s ? s.split(/\s+/) : []; };
 const matchesWords = (s, w) => w.every(x => s.includes(x));
 
-function peopleOf(e) {
+function peopleOf(e, limit = MAX_ROW_PEOPLE) {
   const seen = new Set();
   const out = [];
   for (const l of [e?.author, ...(e?.assignees || [])]) {
@@ -15131,7 +14777,7 @@ function peopleOf(e) {
     if (!k || seen.has(k)) continue;
     seen.add(k);
     out.push(l);
-    if (out.length >= MAX_ROW_PEOPLE) break;
+    if (limit > 0 && out.length >= limit) break;
   }
   return out;
 }
@@ -15231,6 +14877,8 @@ const KEEP = new Set([
   "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td",
   "details", "summary", "kbd", "sup", "sub",
 ]);
+const INLINE_RE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*/g;
+const BLOCK_START = /^```|^~~~|^#{1,6}(?:\s|$)|^\s*>\s?|^\s*[-*+]\s+|^\s*\d+[.)]\s+/;
 
 function httpsUrl(raw) {
   try {
@@ -15243,14 +14891,19 @@ function httpsUrl(raw) {
   }
 }
 
-function plainTextOf(html) {
-  return String(html || "").replace(/<[^>]*>/g, " ");
-}
+const plainTextOf = html => String(html || "").replace(/<[^>]*>/g, " ");
 
 function linkNode(doc, href, text) {
   const a = Object.assign(doc.createElement("a"), { href, className: "external-link", rel: "noopener noreferrer", target: "_blank" });
+  a.setAttribute?.("href", href);
   if (text !== undefined) a.textContent = text;
   return a;
+}
+
+function checkboxNode(doc, checked) {
+  return Object.assign(doc.createElement("input"), {
+    type: "checkbox", className: "task-list-item-checkbox", disabled: true, checked: Boolean(checked),
+  });
 }
 
 function copyNode(doc, node, out, inLink, depth) {
@@ -15268,10 +14921,7 @@ function copyNode(doc, node, out, inLink, depth) {
   }
   if (tag === "input") {
     if (String(node.getAttribute?.("type") || "").toLowerCase() !== "checkbox") return;
-    out.appendChild(Object.assign(doc.createElement("input"), {
-      type: "checkbox", className: "task-list-item-checkbox", disabled: true,
-      checked: Boolean(node.checked || node.hasAttribute?.("checked")),
-    }));
+    out.appendChild(checkboxNode(doc, node.checked || node.hasAttribute?.("checked")));
     return;
   }
   if (tag === "a") {
@@ -15302,53 +14952,97 @@ function safeFragment(doc, html) {
 
 function appendInline(doc, parent, text) {
   let last = 0;
-  for (const m of text.matchAll(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g)) {
+  for (const m of text.matchAll(INLINE_RE)) {
     if (m.index > last) parent.appendChild(doc.createTextNode(text.slice(last, m.index)));
-    const el = doc.createElement(m[1] !== undefined ? "code" : "strong");
-    el.textContent = m[1] ?? m[2];
-    parent.appendChild(el);
+    if (m[2] !== undefined) {
+      const href = httpsUrl(m[3]);
+      parent.appendChild(href ? linkNode(doc, href, m[2]) : doc.createTextNode(m[2]));
+    } else {
+      const [tag, val] = m[1] !== undefined ? ["code", m[1]]
+        : m[4] !== undefined ? ["strong", m[4]]
+        : m[5] !== undefined ? ["del", m[5]]
+        : ["em", m[6]];
+      const el = doc.createElement(tag);
+      el.textContent = val;
+      parent.appendChild(el);
+    }
     last = m.index + m[0].length;
   }
   if (last < text.length) parent.appendChild(doc.createTextNode(text.slice(last)));
 }
 
-function renderBody(host, { body_html: html, body } = {}) {
-  if (typeof host.replaceChildren === "function") host.replaceChildren();
-  else while (host.firstChild) host.removeChild(host.firstChild);
-  const doc = host.ownerDocument;
-  if (typeof html === "string" && html.trim()) { host.appendChild(safeFragment(doc, html)); return; }
-  const lines = String(body || "").replace(/\r\n?/g, "\n").split("\n");
+function renderLines(doc, host, lines, depth = 0) {
   for (let i = 0; i < lines.length;) {
     if (!lines[i].trim()) { i++; continue; }
-    if (/^```/.test(lines[i])) {
+    const fence = /^(```|~~~)/.exec(lines[i]);
+    if (fence) {
+      const mark = fence[1];
       i++;
       const code = [];
-      while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
+      while (i < lines.length && !lines[i].startsWith(mark)) code.push(lines[i++]);
       if (i < lines.length) i++;
       const pre = doc.createElement("pre");
       pre.appendChild(Object.assign(doc.createElement("code"), { textContent: code.join("\n") }));
       host.appendChild(pre);
-    } else if (/^(#{1,6})\s+(.+)$/.test(lines[i])) {
-      const [, hashes, txt] = /^(#{1,6})\s+(.+)$/.exec(lines[i++]);
-      const el = doc.createElement(`h${hashes.length}`);
-      appendInline(doc, el, txt);
-      host.appendChild(el);
-    } else if (/^\s*[-*]\s+/.test(lines[i])) {
-      const ul = doc.createElement("ul");
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        const li = doc.createElement("li");
-        appendInline(doc, li, lines[i++].replace(/^\s*[-*]\s+/, ""));
-        ul.appendChild(li);
-      }
-      host.appendChild(ul);
-    } else {
-      const block = [];
-      while (i < lines.length && lines[i].trim() && !/^```|^#{1,6}\s|^\s*[-*]\s+/.test(lines[i])) block.push(lines[i++]);
-      const p = Object.assign(doc.createElement("p"), { className: "op-p" });
-      appendInline(doc, p, block.join("\n"));
-      host.appendChild(p);
+      continue;
     }
+    const h = /^(#{1,6})(?:\s+(.*))?$/.exec(lines[i]);
+    if (h) {
+      i++;
+      const txt = (h[2] || "").trim();
+      if (txt) {
+        const el = doc.createElement(`h${h[1].length}`);
+        appendInline(doc, el, txt);
+        host.appendChild(el);
+      }
+      continue;
+    }
+    if (/^\s*>\s?/.test(lines[i]) && depth < 4) {
+      const quote = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
+      const bq = doc.createElement("blockquote");
+      renderLines(doc, bq, quote, depth + 1);
+      host.appendChild(bq);
+      continue;
+    }
+    const isUl = /^\s*[-*+]\s+/.test(lines[i]);
+    const isOl = !isUl && /^\s*\d+[.)]\s+/.test(lines[i]);
+    if (isUl || isOl) {
+      const re = isUl ? /^\s*[-*+]\s+/ : /^\s*\d+[.)]\s+/;
+      const list = doc.createElement(isUl ? "ul" : "ol");
+      while (i < lines.length && re.test(lines[i])) {
+        const li = doc.createElement("li");
+        let txt = lines[i++].replace(re, "");
+        const task = isUl ? /^\[([ xX])\]\s+(.*)$/.exec(txt) : null;
+        if (task) {
+          li.appendChild(checkboxNode(doc, task[1].toLowerCase() === "x"));
+          txt = task[2];
+        }
+        appendInline(doc, li, txt);
+        list.appendChild(li);
+      }
+      host.appendChild(list);
+      continue;
+    }
+    const block = [];
+    while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i])) block.push(lines[i++]);
+    if (!block.length) block.push(lines[i++]);
+    const p = Object.assign(doc.createElement("p"), { className: "op-p" });
+    appendInline(doc, p, block.join("\n"));
+    host.appendChild(p);
   }
+}
+
+function renderBody(host, { body_html: html, body } = {}) {
+  host.classList?.add?.("orbit-ui-markdown", "orbit-projects-html", "op-md");
+  if (typeof host.replaceChildren === "function") host.replaceChildren();
+  else while (host.firstChild) host.removeChild(host.firstChild);
+  const doc = host.ownerDocument;
+  if (typeof html === "string" && html.trim()) {
+    host.appendChild(safeFragment(doc, html));
+    return;
+  }
+  renderLines(doc, host, String(body || "").replace(/\r\n?/g, "\n").split("\n"));
 }
 
 module.exports = { MAX_HTML, MAX_DEPTH, DROP, KEEP, httpsUrl, plainTextOf, safeFragment, renderBody };
@@ -15369,13 +15063,12 @@ const REACTION_GLYPHS = Object.freeze({
 function diffBarWidget(parent, item, onClick = null) {
   const add = +item?.additions || 0;
   const del = +item?.deletions || 0;
-  const wrap = kit.el(parent, "span", "op-diff");
-  if (!add && !del) return wrap;
-  const pct = Math.max(8, Math.min(92, Math.round((add / (add + del)) * 100)));
+  if (!add && !del) return null;
+  const wrap = kit.el(parent, "span", "op-meta-i op-diff");
+  const pct = del === 0 ? 100 : add === 0 ? 0 : Math.max(8, Math.min(92, Math.round((add / (add + del)) * 100)));
   const bar = kit.el(wrap, "span", "op-dbar");
-  kit.el(bar, "span", "op-dadd").style.width = `${pct}%`;
-  kit.el(bar, "span", "op-ddel").style.width = `${100 - pct}%`;
-  kit.el(wrap, "span", "op-rev", `+${add} \u2212${del}`);
+  if (pct > 0) kit.el(bar, "span", "op-dadd").style.width = `${pct}%`;
+  if (pct < 100) kit.el(bar, "span", "op-ddel").style.width = `${100 - pct}%`;
   wrap.title = `+${add} \u2212${del}${item.changedFiles ? ` (${item.changedFiles})` : ""}`;
   if (typeof onClick === "function") wrap.addEventListener("click", e => { e.stopPropagation(); onClick(); });
   return wrap;
@@ -15396,7 +15089,7 @@ function repoHealthWidget(parent, state, onOpen = null) {
 function reactionsBar(parent, reactions = [], onToggle = null) {
   const active = (reactions || []).filter(r => r.count > 0);
   if (!active.length) return null;
-  const bar = kit.el(parent, "div", "op-wrap");
+  const bar = parent.classList?.contains("op-wrap") ? parent : kit.el(parent, "div", "op-wrap");
   for (const r of active) {
     const label = `${REACTION_GLYPHS[r.content] || r.content} ${r.count}`;
     if (typeof onToggle === "function") {
@@ -15425,7 +15118,7 @@ function reviewThreadEl(parent, thread, { renderBody, onResolve } = {}) {
   for (const c of thread.comments) {
     const msg = kit.el(body, "div", "");
     if (c.author) kit.el(msg, "strong", "", `@${c.author}`);
-    const html = kit.el(msg, "div", "orbit-projects-html");
+    const html = kit.el(msg, "div", "orbit-ui-markdown orbit-projects-html");
     if (typeof renderBody === "function") renderBody(html, { body_html: c.bodyHtml || undefined, body: c.body || "" });
     else html.textContent = c.body || "";
   }
@@ -17692,7 +17385,7 @@ class ListPanel {
       retry: () => this.loadNow({ force: true }),
     });
     this.rowsEl = kit.rows(this.surface.content);
-    this.rowsEl.classList.add("op-rows");
+    this.rowsEl.classList.add("op-rows", `op-l${kind === "published" ? "u" : kind[0]}`);
     this.rows = keyedList(this.rowsEl, {
       key: m => m.key, sig: m => m.sig,
       create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
@@ -17804,7 +17497,7 @@ class ListPanel {
     const q = this.query();
     return this.load.request(async ({ signal, progress }) => {
       if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done, total: step.total }) });
+      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {
@@ -17853,7 +17546,7 @@ class ListPanel {
 
   makeRow(onOpen, data, kindSpec) {
     const row = kit.row(this.holder, { onOpen });
-    row.classList.add("orbit-projects-row");
+    row.classList.add("orbit-projects-row", "op-r");
     Object.assign(row.dataset, data);
     controls.kind(kit.cell(row, "mod-icon"), kindSpec);
     return row;
@@ -17865,9 +17558,18 @@ class ListPanel {
     const row = this.makeRow(() => view.openItem(e.number), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
     const title = kit.cell(row, "mod-title op-row-t");
     title.title = e.title;
-    kit.el(title, "span", "op-trunc op-fw", e.title);
+    kit.el(title, "span", "op-trunc", e.title);
     kit.el(title, "span", "op-no op-num", `#${e.number}`);
-    for (const l of (e.labels || []).slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: l.name, hex: l.color, size: "s" });
+    const allLabels = e.labels || [];
+    for (const l of allLabels.slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: l.name, hex: l.color, size: "s" });
+    if (allLabels.length > parts.MAX_ROW_LABELS) {
+      controls.chip(title, {
+        text: `+${allLabels.length - parts.MAX_ROW_LABELS}`,
+        tone: "gray",
+        size: "s",
+        title: allLabels.slice(parts.MAX_ROW_LABELS).map(l => l.name).join(", "),
+      });
+    }
     if (this.kind === "pulls") {
       const chip = parts.reviewChipOf(e, view.viewer());
       const revCell = kit.cell(row, "mod-chips orbit-projects-review");
@@ -17885,8 +17587,13 @@ class ListPanel {
     }
     const comments = kit.cell(row, "mod-num op-hm", e.comments ? String(e.comments) : "");
     if (e.comments) comments.title = t("{count} comments", { count: e.comments });
-    const people = kit.cell(row, "mod-icon op-hm");
-    for (const login of parts.peopleOf(e)) parts.person(plugin, people, login);
+    const people = kit.cell(row, "mod-icon op-hm orbit-ui-avatars op-ppl");
+    const allPeople = parts.peopleOf(e, 0);
+    for (const login of allPeople.slice(0, parts.MAX_ROW_PEOPLE)) parts.person(plugin, people, login);
+    if (allPeople.length > parts.MAX_ROW_PEOPLE) {
+      const more = kit.el(people, "span", "orbit-ui-avatars-more", `+${allPeople.length - parts.MAX_ROW_PEOPLE}`);
+      more.title = allPeople.slice(parts.MAX_ROW_PEOPLE).map(l => `@${l}`).join(", ");
+    }
     const updated = kit.cell(row, "mod-num op-hs");
     if (e.updatedAt) updated.title = new Date(e.updatedAt).toLocaleString();
     this.clocks.set(row, controls.liveTime(updated, e.updatedAt));
@@ -19688,7 +19395,10 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
       ]) {
         const s = new Setting(el).setName(name).setDesc(desc);
         if (mark) s.settingEl.dataset.source = src;
-        if (src === "auto") s.settingEl.dataset.autoConnect = "true";
+        if (src === "auto") {
+          s.settingEl.dataset.autoConnect = "true";
+          s.settingEl.classList.add("op-ac");
+        }
         if (src === "token") {
           s.addText(c => {
             Object.assign(c.inputEl, { type: "password", autocomplete: "off" });
@@ -19738,6 +19448,13 @@ const EXTRA_ZH = Object.freeze({
   "Resolved": "\u5df2\u89e3\u51b3",
   "Reopen": "\u91cd\u65b0\u6253\u5f00",
   "Resolve": "\u89e3\u51b3",
+  "Code copied.": "\u4ee3\u7801\u5df2\u590d\u5236\u3002",
+  "Label not found in this repository.": "\u6b64\u4ed3\u5e93\u4e2d\u672a\u627e\u5230\u8be5\u6807\u7b7e\u3002",
+  "GitHub user not found.": "\u672a\u627e\u5230\u8be5 GitHub \u7528\u6237\u3002",
+  "Merge method": "\u5408\u5e76\u65b9\u5f0f",
+  "Squash and merge": "\u538b\u7f29\u5e76\u5408\u5e76",
+  "Create a merge commit": "\u521b\u5efa\u5408\u5e76\u63d0\u4ea4",
+  "Rebase and merge": "\u53d8\u57fa\u5e76\u5408\u5e76",
 });
 
 const PROJECTS_CATALOGS = Object.freeze([

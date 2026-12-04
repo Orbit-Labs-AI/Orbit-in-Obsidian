@@ -39,7 +39,7 @@ class ListPanel {
       retry: () => this.loadNow({ force: true }),
     });
     this.rowsEl = kit.rows(this.surface.content);
-    this.rowsEl.classList.add("op-rows");
+    this.rowsEl.classList.add("op-rows", `op-l${kind === "published" ? "u" : kind[0]}`);
     this.rows = keyedList(this.rowsEl, {
       key: m => m.key, sig: m => m.sig,
       create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
@@ -151,7 +151,7 @@ class ListPanel {
     const q = this.query();
     return this.load.request(async ({ signal, progress }) => {
       if (force) await data.client({ force: true });
-      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done, total: step.total }) });
+      const shown = await data.loadList(q, { signal, background: quiet, onChunk: (_, step) => progress({ done: step.done ?? step.page, total: step.total }) });
       if (q.kind === "pulls") {
         const nums = (shown?.items || []).filter(e => e.kind === "pull" && e.state === "open").slice(0, PULL_STATE_ROWS).map(e => e.number);
         if (nums.length) {
@@ -200,7 +200,7 @@ class ListPanel {
 
   makeRow(onOpen, data, kindSpec) {
     const row = kit.row(this.holder, { onOpen });
-    row.classList.add("orbit-projects-row");
+    row.classList.add("orbit-projects-row", "op-r");
     Object.assign(row.dataset, data);
     controls.kind(kit.cell(row, "mod-icon"), kindSpec);
     return row;
@@ -212,9 +212,18 @@ class ListPanel {
     const row = this.makeRow(() => view.openItem(e.number), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
     const title = kit.cell(row, "mod-title op-row-t");
     title.title = e.title;
-    kit.el(title, "span", "op-trunc op-fw", e.title);
+    kit.el(title, "span", "op-trunc", e.title);
     kit.el(title, "span", "op-no op-num", `#${e.number}`);
-    for (const l of (e.labels || []).slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: l.name, hex: l.color, size: "s" });
+    const allLabels = e.labels || [];
+    for (const l of allLabels.slice(0, parts.MAX_ROW_LABELS)) controls.chip(title, { text: l.name, hex: l.color, size: "s" });
+    if (allLabels.length > parts.MAX_ROW_LABELS) {
+      controls.chip(title, {
+        text: `+${allLabels.length - parts.MAX_ROW_LABELS}`,
+        tone: "gray",
+        size: "s",
+        title: allLabels.slice(parts.MAX_ROW_LABELS).map(l => l.name).join(", "),
+      });
+    }
     if (this.kind === "pulls") {
       const chip = parts.reviewChipOf(e, view.viewer());
       const revCell = kit.cell(row, "mod-chips orbit-projects-review");
@@ -232,8 +241,13 @@ class ListPanel {
     }
     const comments = kit.cell(row, "mod-num op-hm", e.comments ? String(e.comments) : "");
     if (e.comments) comments.title = t("{count} comments", { count: e.comments });
-    const people = kit.cell(row, "mod-icon op-hm");
-    for (const login of parts.peopleOf(e)) parts.person(plugin, people, login);
+    const people = kit.cell(row, "mod-icon op-hm orbit-ui-avatars op-ppl");
+    const allPeople = parts.peopleOf(e, 0);
+    for (const login of allPeople.slice(0, parts.MAX_ROW_PEOPLE)) parts.person(plugin, people, login);
+    if (allPeople.length > parts.MAX_ROW_PEOPLE) {
+      const more = kit.el(people, "span", "orbit-ui-avatars-more", `+${allPeople.length - parts.MAX_ROW_PEOPLE}`);
+      more.title = allPeople.slice(parts.MAX_ROW_PEOPLE).map(l => `@${l}`).join(", ");
+    }
     const updated = kit.cell(row, "mod-num op-hs");
     if (e.updatedAt) updated.title = new Date(e.updatedAt).toLocaleString();
     this.clocks.set(row, controls.liveTime(updated, e.updatedAt));

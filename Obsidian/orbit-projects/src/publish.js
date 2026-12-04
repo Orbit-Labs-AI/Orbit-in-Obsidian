@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("crypto");
-const { ORDER, LEGACY_KEYS } = require("../../orbit-core/collab/properties");
+const { ORDER } = require("../../orbit-core/collab/property-order");
 const { splitFrontmatter } = require("../../orbit-core/markdown/frontmatter");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const { t, language } = require("../../orbit-core/runtime/i18n");
@@ -16,7 +16,7 @@ const BARE_VAULT = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/
 const REF_DEF = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
 const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
 const HTML_SRC = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
-const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
+const SUITE_KEYS = new Set([...ORDER, "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
 const publishing = new Set();
 const openDialogs = new Map();
 
