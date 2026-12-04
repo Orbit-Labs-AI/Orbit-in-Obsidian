@@ -97,6 +97,10 @@ function renameFolder(projects, from, to) {
   return changed ? next : null;
 }
 
-const suggestBindings = (app, existing = {}) => require("../../orbit-core/projects/smart-bind").suggestBindings({ app, existing });
+const suggestBindings = (app, existing = {}) => {
+  const { rootNames, resolveTop } = require("../../orbit-core/collab/vault-paths");
+  const tools = resolveTop(rootNames(app), "tools");
+  return require("../../orbit-core/projects/smart-bind").suggestBindings({ app, existing, workspaceFile: tools ? `${tools}/workspace.json` : "" });
+};
 
 module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings };

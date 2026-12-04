@@ -26,7 +26,7 @@ function projectOf(projects, vaultPath) {
   return best;
 }
 
-async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "Tools/workspace.json", remoteRepos = [] } = {}) {
+async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {
   const out = [], seen = new Set();
   const boundF = new Set(Object.values(existing || {}).map(p => cleanPath(p?.folder).toLowerCase()).filter(Boolean));
   const add = (folder, repo, source, confidence) => {

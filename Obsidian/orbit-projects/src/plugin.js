@@ -392,10 +392,12 @@ class OrbitProjectsPlugin extends Plugin {
       if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
       if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
       if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
-      const st = this.connection.state(), counts = {}, status = this.dataLayer?.status() || null;
-      const cnt = (repo, kind) => { const items = this.dataLayer?.list({ repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
-      for (const p of this.projects()) counts[p.id] = { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") };
-      return { source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }), cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null }, counts };
+      if (input.operation === "projects.status") {
+        const st = this.connection.state(), counts = {}, status = this.dataLayer?.status() || null;
+        const cnt = (repo, kind) => { const items = this.dataLayer?.list({ repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
+        for (const p of this.projects()) counts[p.id] = { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") };
+        return { source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }), cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null }, counts };
+      }
     } catch (e) { throw requestErrors().requestError(e); }
   }
 

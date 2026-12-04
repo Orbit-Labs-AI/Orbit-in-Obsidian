@@ -420,10 +420,12 @@ class OrbitProjectsPlugin extends Plugin {
       if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
       if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
       if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
-      const st = this.connection.state(), counts = {}, status = this.dataLayer?.status() || null;
-      const cnt = (repo, kind) => { const items = this.dataLayer?.list({ repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
-      for (const p of this.projects()) counts[p.id] = { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") };
-      return { source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }), cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null }, counts };
+      if (input.operation === "projects.status") {
+        const st = this.connection.state(), counts = {}, status = this.dataLayer?.status() || null;
+        const cnt = (repo, kind) => { const items = this.dataLayer?.list({ repo, kind, state: "open" }).items; return Array.isArray(items) ? items.length : null; };
+        for (const p of this.projects()) counts[p.id] = { pulls: cnt(p.repo, "pulls"), issues: cnt(p.repo, "issues") };
+        return { source: this.settings.source || null, resolvedSource: st.resolvedSource || null, connected: st.connected, login: st.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }), cache: { account: status?.account || null, offline: Boolean(status?.offline), graphql: status?.graphql || "unknown", rate: status?.rate || null }, counts };
+      }
     } catch (e) { throw requestErrors().requestError(e); }
   }
 
@@ -11088,7 +11090,7 @@ function projectOf(projects, vaultPath) {
   return best;
 }
 
-async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "Tools/workspace.json", remoteRepos = [] } = {}) {
+async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {
   const out = [], seen = new Set();
   const boundF = new Set(Object.values(existing || {}).map(p => cleanPath(p?.folder).toLowerCase()).filter(Boolean));
   const add = (folder, repo, source, confidence) => {
@@ -13616,7 +13618,11 @@ function renameFolder(projects, from, to) {
   return changed ? next : null;
 }
 
-const suggestBindings = (app, existing = {}) => __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({ app, existing });
+const suggestBindings = (app, existing = {}) => {
+  const { rootNames, resolveTop } = __orbitUse("orbit-core/collab/vault-paths.js");
+  const tools = resolveTop(rootNames(app), "tools");
+  return __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({ app, existing, workspaceFile: tools ? `${tools}/workspace.json` : "" });
+};
 
 module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings };
 
