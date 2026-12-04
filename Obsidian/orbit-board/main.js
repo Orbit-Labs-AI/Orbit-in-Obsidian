@@ -188,8 +188,7 @@ class OrbitBoardView extends ItemView {
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.diagnosticErrors = undefined;
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
-    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
-    this.board = element(root, "div", "orbit-board-columns is-scroll");
+    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;    this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
     this.registerDomEvent(this.board, "compositionend", () => {
       if (this.renderDeferred) setTimeout(() => { if (this.renderDeferred) this.refreshSafely(); }, 60);
@@ -576,6 +575,20 @@ class OrbitBoardView extends ItemView {
       tab === "mentions" ? [...this.heldMentionPaths()].sort() : null, tab === "reviews" ? (this.reviewRequests?.("@me", "") || []).map(row => [row.id, row.title, row.reason]) : null]);
   }
 
+  showWaitingLine(more) {
+    const text = more > 0 ? t("{count} more wait for you; see them in the list", { count: more }) : "";
+    if ((this.waitingLineKey || "") === text && (!text || this.waitingLine?.isConnected)) return;
+    this.waitingLineKey = text;
+    this.waitingLine?.remove();
+    this.waitingLine = null;
+    if (!text || !this.board?.parentNode) return;
+    const line = this.waitingLine = this.board.ownerDocument.createElement("div");
+    line.className = "orbit-board-waiting-line";
+    this.board.before(line);
+    __orbitUse("orbit-core/ui/controls.js").banner(line, { tone: "info", icon: "inbox", live: true, text,
+      actions: [{ label: t("List"), icon: "list", action: "waiting-list", onClick: () => this.setLayout("list") }] });
+  }
+
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
@@ -782,6 +795,7 @@ class OrbitBoardView extends ItemView {
 
   renderBody(snapshot, tasks) {
     this.drawnListing = this.notifyListing(this.mode, snapshot);
+    if (this.mode !== "tasks" || this.layout !== "board") { this.laneWaiting = null; this.showWaitingLine(0); }
     const mode = this.mode, board = this.board;
     const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
     if (snapshot.loading) return this.renderLoading(board);
@@ -25639,7 +25653,7 @@ const tasksPanel = {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
     const groups = this.taskGroups(tasks, snapshot, layout === "table", layout === "list");
-    if (layout === "board") this.renderLanes(groups, snapshot);
+    if (layout === "board") this.renderLanes(groups, snapshot, this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
@@ -26338,10 +26352,22 @@ const tasksPanel = {
     });
   },
 
-  renderLanes(groups, snapshot) {
+  laneWaitingOf(groups, snapshot, waiting) {
+    const placed = new Map();
+    for (const group of groups) for (const item of group.items) if (item.record && waiting.has(`task:${item.record.id}`)) placed.set(item.record.id, item.record);
+    const entries = waitingModule().notifyEntries(this, "tasks", snapshot);
+    if (!entries) return { marked: new Set(placed.keys()), more: [...waiting].filter(key => !placed.has(key.slice(5))).length };
+    const joined = waitingModule().joinWaiting(entries, [...placed.values()], task => [`task:${task.id}`]);
+    return { marked: new Set(joined.items.map(task => task.id)), more: joined.entries.length };
+  },
+
+  renderLanes(groups, snapshot, waiting = null) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument;
     const ctx = this.renderContext(snapshot, { layout: "board", field, fields: this.opt("fields", "tasks") });
+    this.laneWaiting = waiting ? this.laneWaitingOf(groups, snapshot, waiting) : null;
+    ctx.waiting = this.laneWaiting?.marked || null;
+    this.showWaitingLine?.(this.laneWaiting?.more || 0);
     let board = this.boardLanesByField?.get(field) || (this.boardLanes?.field === field ? this.boardLanes : null);
     if (!board || board.el !== this.board || board.field !== field) {
       if (board && board.field === field) board.dispose?.();
@@ -26452,7 +26478,7 @@ const tasksPanel = {
       id: task.id, status: value.status || "", archived: Boolean(value.archived), priority, depth: item.depth, group: item.groupKey,
       closed: ["done", "canceled"].includes(value.status) || Boolean(value.archived),
       draggable: Boolean(ctx.writable && !lock && !inlineTask(task)), lock: lock?.text || "",
-      title: plainTitleOf(task), showStatus: field !== "status",
+      title: plainTitleOf(task), showStatus: field !== "status", waiting: Boolean(ctx.waiting?.has(task.id)),
       priorityMark: fields.includes("priority") && field !== "priority" && priority !== "none" ? priority : "",
       due: fields.includes("due") && value.due ? [value.due, dueText(value.due, ctx.days), isOverdue(value)] : null,
       progress: subtaskProgress(task, ctx.snapshot.tasks, ctx.taskIndex),
@@ -26504,6 +26530,10 @@ const tasksPanel = {
     card.head.replaceChildren();
     card.meta.replaceChildren();
     if (model.showStatus) kit.statusIcon(card.head, model.archived ? "archived" : model.status);
+    if (model.waiting) {
+      const mark = __orbitUse("orbit-board/src/rows.js").kindIcon(card.head, "inbox", t("Waiting for me"), "accent");
+      mark.classList.add("orbit-board-card-waiting"); mark.title = t("Waiting for me");
+    }
     kit.el(card.head, "span", "orbit-board-card-title", model.title).title = model.title;
     const more = kit.iconButton(card.head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => {
       event.stopPropagation();
@@ -28618,6 +28648,7 @@ module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
   "Orbit notifications": "Orbit \u901a\u77e5",
+  "{count} more wait for you; see them in the list": "\u53e6\u6709 {count} \u9879\u7b49\u5f85\u4f60\u5904\u7406\uff0c\u5728\u5217\u8868\u4e2d\u67e5\u770b",
   "Open item": "\u6253\u5f00\u6761\u76ee",
   "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
