@@ -219,8 +219,8 @@ test("publishes contract v1 API without writes or polls before layout-ready, and
   assert.equal(state.reads, 0);
   assert.equal(state.intervals.size, 0, "no poll runs before the layout");
   assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(),
-    ["file-menu", "file-open", "layout-change", "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-workspace:changed"],
-    "before the layout Identity listens only for its file menu and the redraws of the mention editor it registered");
+    ["file-menu", "file-open", "layout-change", "orbit-access:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-workspace:changed"],
+    "before the layout Identity listens only for its file menu and the redraws of the mention editor and the identity fields it registered");
   assert.equal(state.editorSuggests?.length, 1, "the mention suggestions need no startup step");
   window.handlers.focus();
   assert.equal(plugin.identityCheck, undefined, "a focus before the layout stage leaves the identity to the layout stage");

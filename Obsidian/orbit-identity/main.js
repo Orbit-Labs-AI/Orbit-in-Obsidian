@@ -497,13 +497,16 @@ class OrbitIdentityPlugin extends Plugin {
     if (single && typeof single.path === "string" && archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
       let restorable = false;
       try { restorable = this.referencesService()?.restorable?.(single.path) === true; } catch { restorable = false; }
-      if (restorable) menu.addItem(item => item.setTitle(t("Restore with what went with it\u2026")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }));
+      if (restorable) menu.addItem(item => { item.setTitle(t("Restore with what went with it\u2026")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }); item.setSection?.("action"); });
       return;
     }
     const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
     if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
-    menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it\u2026") : t("Archive {count} items with what belongs to them\u2026", { count: list.length }))
-      .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
+    menu.addItem(item => {
+      item.setTitle(list.length === 1 ? t("Archive with what belongs to it\u2026") : t("Archive {count} items with what belongs to them\u2026", { count: list.length }))
+        .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); });
+      item.setSection?.("action");
+    });
   }
 
   async restoreFromMenu(file) {
@@ -12248,18 +12251,36 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
 }
 
 const KIND_COUNT = Object.freeze({ task: "{count} task(s)", decision: "{count} decision(s)", comment: "{count} comment thread(s)", mention: "{count} mention(s)", review: "{count} review(s)" });
+const KIND_CATEGORY = Object.freeze({ task: "tasks", decision: "decisions", comment: "comments", mention: "mentions", review: "reviews" });
+const plainExcerpt = (value, max = 80) => {
+  const plain = String(value || "").replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
+  return plain.length > max ? plain.slice(0, max - 1) + "\u2026" : plain;
+};
+
+function restoredItem(service, item) {
+  let record = null;
+  try { record = ["task", "decision", "comment"].includes(item.kind) ? service.plugin.api?.get?.(item.kind, item.id) : service.plugin.workspaceService?.get?.(item.id); } catch { record = null; }
+  const values = record?.values || {};
+  const title = item.kind === "comment" ? plainExcerpt(values.text) : plainExcerpt(values.title);
+  return { kind: item.kind, id: item.id, title: title || t(CATEGORY_TEXT[KIND_CATEGORY[item.kind]] || "Item"), status: item.kind === "task" ? values.status || "todo" : values.status || (item.kind === "comment" ? (values.resolved ? "resolved" : "open") : ""), owner: values.owner || "" };
+}
 
 function openRestoreDialog(service, { path, plan }) {
   return new Promise(resolve => {
     let settled = false;
     const finish = value => { if (!settled) { settled = true; resolve(value); } };
     const ops = service.operations().filter(op => (plan?.operations || []).includes(op.id));
-    const byKind = {};
-    for (const op of ops) for (const item of op.items) if (item.choice === "archive" || item.choice === "delete") byKind[item.kind] = (byKind[item.kind] || 0) + 1;
-    const attachments = ops.reduce((sum, op) => sum + op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to).length, 0);
     const moves = Array.isArray(plan?.moves) ? plan.moves : [];
+    const byKind = new Map();
+    for (const op of ops) for (const item of op.items) {
+      if (item.choice !== "archive" && item.choice !== "delete") continue;
+      const list = byKind.get(item.kind) || [];
+      if (!list.some(entry => entry.id === item.id)) list.push(restoredItem(service, item));
+      byKind.set(item.kind, list);
+    }
+    const attachments = ops.flatMap(op => op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to));
     const modal = new ImpactModal(service.app, {
-      title: t("Restore {name}", { name: titleOf(path) || path }),
+      title: t("Restore {name}", { name: titleOf(path) || nameOf(path) || path }),
       onClose: () => finish(false),
       onOpen: shell => {
         shell.modalEl.dataset.dialog = "restore";
@@ -12268,15 +12289,40 @@ function openRestoreDialog(service, { path, plan }) {
         box.dataset.section = "summary";
         const line = kit.el(box, "div", "orbit-ui-meta");
         chip(line, { text: t("{count} page(s) come back", { count: moves.length }), tone: "green", icon: "archive-restore", size: "s" });
-        for (const [kind, count] of Object.entries(byKind)) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count }), tone: "gray", size: "s" });
-        if (attachments) chip(line, { text: t("{count} attachment(s)", { count: attachments }), tone: "gray", icon: "paperclip", size: "s" });
-        const list = content.createDiv({ cls: "orbit-ui-modal-section" });
-        for (const move of moves.slice(0, 20)) list.createDiv({ cls: "orbit-ui-field-help", text: t("{from} \u2192 {to}", { from: move.from, to: move.to }) });
+        for (const [kind, list] of byKind) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count: list.length }), tone: "gray", icon: CATEGORY_ICON[KIND_CATEGORY[kind]] || "circle", size: "s" });
+        if (attachments.length) chip(line, { text: t("{count} attachment(s)", { count: attachments.length }), tone: "gray", icon: "paperclip", size: "s" });
+        const body = content.createDiv({ cls: "orbit-lifecycle-body" });
+        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
+        const row = (rowsEl, mark, title, meta) => {
+          const node = kit.row(rowsEl);
+          mark(kit.cell(node, "mod-icon"));
+          const name = kit.cell(node, "mod-title", title);
+          name.setAttribute("title", title);
+          const detail = kit.cell(node, "mod-detail");
+          metaLine(detail, meta);
+          detail.setAttribute("title", meta.filter(Boolean).join(" \u00b7 "));
+          return node;
+        };
+        if (moves.length) {
+          const rowsEl = group("pages", t("Pages"), "file-text", moves.length);
+          for (const move of moves) row(rowsEl, cell => chip(cell, { text: t("Page"), tone: "green", icon: "file-text", size: "s" }), titleOf(move.to) || nameOf(move.to), [t("Back to {path}", { path: move.to }), t("now in {path}", { path: move.from })]);
+        }
+        for (const category of CATEGORY_ORDER) {
+          const kind = Object.keys(KIND_CATEGORY).find(entry => KIND_CATEGORY[entry] === category);
+          const list = kind ? byKind.get(kind) : null;
+          if (!list?.length) continue;
+          const rowsEl = group(category, t(CATEGORY_TEXT[category]), CATEGORY_ICON[category] || "circle", list.length);
+          for (const item of list) row(rowsEl, cell => stateMark(cell, { ...item, category }), item.title, [item.owner ? "@" + item.owner : "", t("Comes back with its page")]);
+        }
+        if (attachments.length) {
+          const rowsEl = group("attachments", t(CATEGORY_TEXT.attachments), "paperclip", attachments.length);
+          for (const entry of attachments) row(rowsEl, cell => chip(cell, { text: t("Attachment"), tone: "gray", icon: "paperclip", size: "s" }), nameOf(entry.path), [t("Back to {path}", { path: entry.path }), t("now in {path}", { path: entry.to })]);
+        }
         const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
         footer.createDiv({ cls: "orbit-ui-spacer" });
         const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
         cancel.dataset.action = "cancel";
-        const apply = kit.button(footer, { label: t("Restore"), icon: "archive-restore", variant: "primary" });
+        const apply = kit.button(footer, { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" });
         apply.dataset.action = "apply";
         const confirm = () => { finish(true); shell.close(); };
         apply.addEventListener("click", confirm);
@@ -16129,6 +16175,19 @@ class LifecycleService {
     return map;
   }
 
+  besideArchived(rootPath, explicit) {
+    const mirrored = explicit.endsWith("/" + rootPath), base = mirrored ? explicit.slice(0, explicit.length - rootPath.length - 1) : parentOf(explicit);
+    return path => (base ? base + "/" : "") + (mirrored ? path : nameOf(path));
+  }
+
+  freePath(path, taken = new Set()) {
+    const dot = path.lastIndexOf("."), slash = path.lastIndexOf("/"), stem = dot > slash ? path.slice(0, dot) : path, ext = dot > slash ? path.slice(dot) : "";
+    let candidate = path;
+    for (let n = 2; (this.exists(candidate) || taken.has(candidate)) && n < 100; n++) candidate = stem + " " + n + ext;
+    taken.add(candidate);
+    return candidate;
+  }
+
   archiveDestination(roots, explicit = "") {
     if (explicit) return () => explicit;
     const top = resolveTop(rootNames(this.app), "archive");
@@ -16165,8 +16224,10 @@ class LifecycleService {
       return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
     });
     const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
-    const attachmentBase = destination || this.archiveDestination(targets.roots, "");
-    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? attachmentBase(entry.path) : "", choice: entry.choice, done: false }));
+    const explicit = action === "archive" && targets.roots.length === 1 && typeof to === "string" && to ? to : "";
+    const attachmentBase = explicit ? this.besideArchived(targets.roots[0].path, explicit) : destination || this.archiveDestination(targets.roots, "");
+    const taken = new Set();
+    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? this.freePath(attachmentBase(entry.path), taken) : "", choice: entry.choice, done: false }));
     const named = new Set(items.map(item => item.kind + ":" + item.id));
     const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
     const op = ops.createOperation({ id: newId(), action, actor, device: this.device(), at: new Date().toISOString(), documents, items, attachments, supersedes, agent });
@@ -17953,18 +18014,18 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending";
+  let state = "pending", round = 1, start = "pending", since = "";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
       start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start };
+  return { state, round, start, since };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
@@ -17986,9 +18047,9 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round, start } = replay(decision, ballots);
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
   return null;
@@ -23715,7 +23776,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
     case "lifecycle.scan": return plugin.referencesService().scan();
     case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
-    case "lifecycle.retry": return plugin.referencesService().retry(args.operation);
+    case "lifecycle.retry": return plugin.referencesService().retry(args.operationId);
     case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
     case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
@@ -23787,7 +23848,7 @@ const OPERATION_FIELDS = Object.freeze({
   "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
   "lifecycle.scan": Object.freeze([]),
   "lifecycle.collect": Object.freeze(["dryRun"]),
-  "lifecycle.retry": Object.freeze(["operation"]),
+  "lifecycle.retry": Object.freeze(["operationId"]),
   "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
 });
 
@@ -23914,6 +23975,7 @@ const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js"
 const { documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-core/collab/notification-links.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = __orbitUse("orbit-collab-core/relevance.js");
+const restarts = () => __orbitUse("orbit-collab-core/restarts.js");
 const targets = () => __orbitUse("orbit-collab-core/reminder-targets.js");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
@@ -23943,7 +24005,7 @@ function decisionReason(todo, state, team, value) {
 }
 function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
 
-function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
+function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, history = () => null, now = new Date() }) {
   if (!actor) return { rows: [], nextChangeAt: Infinity };
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon);
@@ -23980,24 +24042,27 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const candidate = ["mention", "request"].includes(record.nativeKind);
     if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
-    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
+    let starts = null;
+    const since = category => { if (candidate) return {}; starts ||= restarts().taskStartsOf(record, actor, Array.isArray(record.history) && record.history.length ? null : history(record.id)); return restarts().sinceField(restarts().taskSince(starts, category)); };
+    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!candidate && !assigned.includes(actor)) continue;
-    if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
+    if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review", undefined, since("document-review"));
     if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
-    else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
-    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
-    else add("task", record, "Assigned to you", assignment, "assignment");
+    else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment", undefined, since("assignment"));
+    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline", undefined, since("deadline")); }
+    else add("task", record, "Assigned to you", assignment, "assignment", undefined, since("assignment"));
   }
   for (const record of decisions) {
     if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
     const value = record.values, state = value.status === "open" ? decisionState(record, ballotsByDecision.get(record.id) || [], { team, now }) : null;
     if (state) changesAt(Date.parse(state.deadline || "") + (state.counting ? VOTE_GRACE_MS : 0));
+    const start = restarts().decisionStart(record);
     for (const todo of decisionTodos(record, state, actor, { team, memberIds, ballot: ballotsById.get(`${record.id}--${actor}`) || null })) {
-      const reason = decisionReason(todo, state, team, value);
-      add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? {}
-        : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}) });
+      const reason = decisionReason(todo, state, team, value), since = restarts().sinceField(restarts().decisionSince(start, todo.category, state?.tally?.editedAt));
+      add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? since
+        : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}), ...since });
     }
   }
   for (const record of comments) {
@@ -24016,7 +24081,8 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
     return clean(record) ? reviewRequester(info, record, ballotsById.get(`${record.id}--${record.values.owner}`)) : "";
   };
   for (const { page, info } of reviews) {
-    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
+    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round,
+      ...(info.round > 1 && typeof info.since === "string" && info.since ? { since: info.since } : {}) };
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && waitsFor(info, actor, requester(info))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
@@ -24026,6 +24092,7 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
 function collectReminders(input) { return computeReminders(input).rows; }
 
 const STORE_FIRST_LOAD_WAIT_MS = 300;
+const HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 1000;
 const RECEIPT_WRITE_WAIT_MS = 10000;
 const STORE_RETRY_MS = 30000, STORE_RETRY_MAX_MS = 600000;
 const REFRESH_DELAY_MS = 500;
@@ -24061,6 +24128,7 @@ class ReminderService {
     this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
     this.storeDevice = null; this.storeLoading = null; this.storeFailures = 0; this.storeRetryTimer = null;
     this.timer = null; this.boundaryTimer = null; this.listing = null; this.inputsEpoch = 0; this.reviewPaths = new Set(); this.reported = new Set();
+    this.histories = new Map(); this.historyWanted = new Set(); this.historyLoading = null; this.historyTimer = null; this.historyWatch = null;
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
   async readLegacy() {
@@ -24129,15 +24197,67 @@ class ReminderService {
   list() {
     this.assertAvailable();
     this.accountStore();
-    return this.currentListing().rows.map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
+    return this.currentListing().rows.map(row => ({ ...row, acknowledged: this.receiptHolds("acknowledged", row) }));
+  }
+  receiptHolds(kind, row) {
+    const time = this.receipt(kind, row.id), since = Date.parse(row.since || "");
+    return time > 0 && !(time < since);
+  }
+  historyOf(id) {
+    this.historyWanted.add(id);
+    return this.histories.get(id)?.records || null;
+  }
+  watchHistory() {
+    const store = this.plugin.workspaceService?.historyStore;
+    if (this.disposed || !store) return;
+    if (this.historyWatch?.store !== store) {
+      this.historyWatch?.stop?.();
+      const stop = typeof store.subscribe === "function" ? store.subscribe(() => this.historyChanged()) : null;
+      this.historyWatch = { store, stop };
+    }
+    if (this.historyLoading) return;
+    let actor = "";
+    try { actor = this.plugin.api?.getActor?.() || ""; } catch { actor = ""; }
+    for (const id of this.histories.keys()) if (!this.historyWanted.has(id)) this.histories.delete(id);
+    const revision = store.revision || 0, stale = [...this.historyWanted].filter(id => { const held = this.histories.get(id); return !held || held.revision !== revision || held.actor !== actor; });
+    if (!stale.length || !actor) return;
+    this.historyLoading = this.loadHistories(stale, revision, actor).catch(error => this.reportOnce("reminders.history-failed", error)).finally(() => {
+      this.historyLoading = null;
+      if ((store.revision || 0) !== revision) this.historyChanged();
+    });
+  }
+  historyChanged() {
+    if (this.disposed) return;
+    clearTimeout(this.historyTimer);
+    this.historyTimer = unrefTimer(setTimeout(() => { this.historyTimer = null; this.watchHistory(); }, HISTORY_DELAY_MS));
+  }
+  async loadHistories(ids, revision, actor) {
+    const workspace = this.plugin.workspaceService;
+    if (typeof workspace?.history !== "function") return;
+    let changed = false;
+    for (const id of ids) {
+      let records = [];
+      try { records = await workspace.history(id, HISTORY_LIMIT); } catch (error) { this.reportOnce("reminders.history-failed", error); }
+      if (this.disposed) return;
+      const own = (Array.isArray(records) ? records : []).filter(record => record?.observedBy === actor), key = own.map(record => record.id).sort().join(",");
+      if ((this.histories.get(id)?.key ?? "") !== key) changed = true;
+      this.histories.set(id, { revision, actor, key, records: own });
+    }
+    if (!changed) return;
+    this.inputsEpoch++;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.app.workspace.trigger(REMINDERS_CHANGED, { cause: "history" });
   }
   currentListing() {
     const pages = this.reviewPages(), key = this.listingKey(pages), now = Date.now(), held = this.listing;
     if (held && key !== null && held.key === key && now < held.nextChangeAt) return held;
+    this.historyWanted = new Set();
     const { rows, nextChangeAt } = this.computeListing(pages, now);
     this.listing = { key, rows, nextChangeAt };
     this.reviewPaths = new Set(pages.map(page => page.path));
     this.armBoundary(nextChangeAt);
+    this.watchHistory();
     return this.listing;
   }
   listingKey(pages) {
@@ -24178,7 +24298,7 @@ class ReminderService {
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
     return computeReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
-      team: api.team?.() || {}, bound, now: new Date(now) });
+      team: api.team?.() || {}, bound, history: id => this.historyOf(id), now: new Date(now) });
   }
   reviewRows(review) {
     const workspace = this.plugin.workspaceService;
@@ -24304,7 +24424,7 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     return Boolean(device && this.storeReady && this.store?.has(`reminders.migrated:${device}`));
   }
-  async record(kind, ids, { wait = false } = {}) {
+  async record(kind, ids, { wait = false, since = null } = {}) {
     let store = this.accountStore();
     if (store === PENDING) {
       if (!wait) return false;
@@ -24314,13 +24434,13 @@ class ReminderService {
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
       if (store === PENDING) throw notReadyError();
     }
-    const time = Date.now();
+    const now = Date.now(), timeOf = id => { const start = since?.get?.(id); return Number.isFinite(start) && start > now ? start : now; };
     if (store) {
-      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
+      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, timeOf(id)])));
       if (wait) await store.flush();
       return true;
     }
-    for (const id of ids) this.state[kind][id] = time;
+    for (const id of ids) this.state[kind][id] = timeOf(id);
     await this.save();
     return true;
   }
@@ -24349,16 +24469,16 @@ class ReminderService {
     this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
-    const unseen = pending.filter(row => !this.receipt("shown", row.id));
+    const unseen = pending.filter(row => !this.receiptHolds("shown", row));
     if (!unseen.length) return;
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    try { await this.record("shown", unseen.map(row => row.id)); }
+    try { await this.record("shown", unseen.map(row => row.id), { since: new Map(unseen.map(row => [row.id, Date.parse(row.since || "")])) }); }
     catch (error) { this.reportOnce("reminders.shown-failed", error); }
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    await this.record("acknowledged", [id], { wait: true });
+    await this.record("acknowledged", [id], { wait: true, since: new Map([[id, Date.parse(row.since || "")]]) });
     this.remoteChanged();
     return { id, acknowledged: true, deviceLocal: !this.store };
   }
@@ -24386,8 +24506,9 @@ class ReminderService {
   }
   dispose() {
     this.disposed = true;
-    for (const timer of [this.timer, this.boundaryTimer, this.storeRetryTimer]) clearTimeout(timer);
-    this.timer = this.boundaryTimer = this.storeRetryTimer = null;
+    for (const timer of [this.timer, this.boundaryTimer, this.storeRetryTimer, this.historyTimer]) clearTimeout(timer);
+    this.timer = this.boundaryTimer = this.storeRetryTimer = this.historyTimer = null;
+    this.historyWatch?.stop?.(); this.historyWatch = null;
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const modal of [...this.modals]) modal.close(); this.status?.remove();
   }
@@ -24646,6 +24767,120 @@ module.exports = __orbitUse("orbit-core/collab/reveal.js");
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/review-state.js");
+
+},
+"orbit-collab-core/restarts.js": (module, exports) => {
+"use strict";
+
+const SET_BACK = new Set(["done", "in-review"]), ENDED = new Set(["done", "in-review", "canceled"]);
+const OBSERVED = new Set(["source-observation", "initial-index"]);
+const SINCE_EDIT = new Set(["decision-edited", "decision-close"]);
+const FIELDS = ["status", "assignees", "due"];
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const has = (object, key) => plain(object) && Object.prototype.hasOwnProperty.call(object, key);
+const timeOf = value => { const time = typeof value === "string" ? Date.parse(value) : NaN; return Number.isFinite(time) ? time : NaN; };
+const latest = (...times) => times.reduce((best, time) => (Number.isFinite(time) && !(time <= best) ? time : best), NaN);
+const people = value => (Array.isArray(value) ? value.filter(item => typeof item === "string" && item) : []);
+const ordered = list => (Array.isArray(list) ? list : []).filter(plain)
+  .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || String(a.id || "").localeCompare(String(b.id || "")));
+const itemIn = (list, id) => (Array.isArray(list) ? list.find(item => plain(item) && item.id === id) : undefined);
+
+function decisionStart(record) {
+  let status = null, closesAt = "", start = NaN;
+  for (const event of ordered(record?.history)) {
+    const patch = plain(event.patch) ? event.patch : {}, at = timeOf(event.at), first = status === null;
+    const next = has(patch, "status") ? patch.status : first ? "open" : status;
+    const deadline = has(patch, "closesAt") ? patch.closesAt : closesAt;
+    const resumed = status === "open" && has(patch, "closesAt") && timeOf(closesAt) <= at && timeOf(deadline) > at;
+    if (!first && Number.isFinite(at) && next === "open" && (status !== "open" || resumed)) start = at;
+    status = next;
+    closesAt = typeof deadline === "string" ? deadline : "";
+  }
+  return start;
+}
+
+function patchStep(patch, at) {
+  const step = { at };
+  if (has(patch, "status")) step.status = patch.status;
+  if (has(patch, "assignees")) step.assignees = people(patch.assignees);
+  else if (has(patch, "assignee")) step.assignees = people([patch.assignee]);
+  if (has(patch, "due")) step.due = typeof patch.due === "string" ? patch.due : "";
+  return step;
+}
+
+function itemState(item, full) {
+  const state = {}, values = plain(item?.values) ? item.values : {};
+  if (has(values, "status")) state.status = values.status;
+  if (has(item, "assignees")) state.assignees = people(item.assignees);
+  else if (has(values, "assignee")) state.assignees = people([values.assignee]);
+  else if (full) state.assignees = [];
+  if (has(values, "due")) state.due = typeof values.due === "string" ? values.due : "";
+  else if (full) state.due = "";
+  return state;
+}
+
+function journalSteps(record) {
+  return ordered(record?.history).map(event => patchStep(plain(event.patch) ? event.patch : {}, timeOf(event.at)));
+}
+
+function historySteps(records, id) {
+  const list = ordered(records), steps = [];
+  const completed = new Set(list.filter(record => /-completed$/.test(record.action || "") && typeof record.intent === "string").map(record => record.intent));
+  for (const record of list) {
+    const at = timeOf(record.at);
+    if (OBSERVED.has(record.action)) {
+      const after = itemIn(record.after, id);
+      if (!after) continue;
+      const before = itemIn(record.before, id), full = record.changes !== "fields", next = itemState(after, full);
+      if (before) {
+        const prior = itemState(before, full);
+        if (!full) for (const key of ["assignees", "due"]) if (prior[key] !== undefined && next[key] === undefined) next[key] = key === "due" ? "" : [];
+        steps.push({ ...prior, at, prior: true });
+      }
+      steps.push({ ...next, at });
+    } else if (/-intent$/.test(record.action || "") && record.taskId === id && completed.has(record.id)) {
+      const patch = plain(record.patch) ? record.patch : plain(record.after) ? record.after : null;
+      if (patch) steps.push(patchStep(patch, at));
+    }
+  }
+  return steps;
+}
+
+function taskStarts(steps, actor) {
+  const state = {};
+  let reopened = NaN, assigned = NaN, moved = NaN;
+  for (const step of steps) {
+    for (const key of FIELDS) {
+      if (step[key] === undefined) continue;
+      const value = step[key], known = state[key] !== undefined;
+      if (step.prior) { if (!known) state[key] = value; continue; }
+      if (known && Number.isFinite(step.at)) {
+        if (key === "status" && SET_BACK.has(state.status) && !ENDED.has(value)) reopened = step.at;
+        if (key === "assignees" && !state.assignees.includes(actor) && value.includes(actor)) assigned = step.at;
+        if (key === "due" && value !== state.due) moved = step.at;
+      }
+      state[key] = value;
+    }
+  }
+  return { reopened, assigned, moved };
+}
+
+function taskStartsOf(record, actor, records) {
+  return taskStarts(Array.isArray(record?.history) && record.history.length ? journalSteps(record) : historySteps(records, record?.id), actor);
+}
+
+function taskSince(starts, category) {
+  if (!starts) return NaN;
+  return category === "deadline" ? latest(starts.reopened, starts.assigned, starts.moved) : latest(starts.reopened, starts.assigned);
+}
+
+function decisionSince(start, category, editedAt) {
+  return SINCE_EDIT.has(category) ? latest(start, timeOf(editedAt)) : start;
+}
+
+const sinceField = time => (Number.isFinite(time) ? { since: new Date(time).toISOString() } : {});
+
+module.exports = { decisionStart, journalSteps, historySteps, taskStarts, taskStartsOf, taskSince, decisionSince, sinceField };
 
 },
 "orbit-collab-core/account-state.js": (module, exports) => {
@@ -25822,12 +26057,13 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
       out.push(next); edits.set(row.path, next);
       continue;
     }
-    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
+    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
     const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
     out.push(next);
-    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
+    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
@@ -31525,6 +31761,13 @@ module.exports = {
   "{from} \u2192 {to}": "{from} \u2192 {to}",
   "Restore": "\u6062\u590d",
   "The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.": "\u5171\u4eab\u65e5\u5fd7\u4e2d\u6709\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u7684\u8bb0\u5f55\uff0c\u5728\u5168\u90e8\u53ef\u8bfb\u4e4b\u524d\u4e0d\u4f1a\u5220\u9664\u4efb\u4f55\u767d\u677f\u4f4d\u7f6e\u3002",
+  "Pages": "\u9875\u9762",
+  "Page": "\u9875\u9762",
+  "Back to {path}": "\u56de\u5230 {path}",
+  "now in {path}": "\u73b0\u5728\u5728 {path}",
+  "Comes back with its page": "\u968f\u9875\u9762\u4e00\u8d77\u6062\u590d",
+  "Restore {count} page(s) with what went with them": "\u6062\u590d {count} \u7bc7\u9875\u9762\u53ca\u76f8\u5173\u5185\u5bb9",
+  "Item": "\u6761\u76ee",
 };
 
 },
@@ -32158,6 +32401,10 @@ module.exports = {
 module.exports = {
   "Dismiss": "\u5173\u95ed\u63d0\u793a",
   "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Orbit notifications": "Orbit \u901a\u77e5",
+  "{count} more wait for you; see them in the list": "\u53e6\u6709 {count} \u9879\u7b49\u5f85\u4f60\u5904\u7406\uff0c\u5728\u5217\u8868\u4e2d\u67e5\u770b",
+  "Open item": "\u6253\u5f00\u6761\u76ee",
+  "Untitled": "\u672a\u547d\u540d",
   "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
   "Section": "\u7ae0\u8282",
   "List": "\u5217\u8868",
@@ -32195,6 +32442,12 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "Waiting for me": "\u7b49\u5f85\u6211\u5904\u7406",
+  "Nothing waits for you here.": "\u8fd9\u91cc\u6ca1\u6709\u7b49\u5f85\u4f60\u5904\u7406\u7684\u4e8b\u9879\u3002",
+  "In progress or waiting for others": "\u8fdb\u884c\u4e2d\u6216\u7b49\u5f85\u4ed6\u4eba",
+  "Open and answered": "\u8fdb\u884c\u4e2d\uff08\u5df2\u56de\u5e94\uff09",
+  "Other reviews involving you": "\u5176\u4ed6\u4e0e\u4f60\u6709\u5173\u7684\u5ba1\u9605",
+  "Mentions not yet turned into tasks": "\u5c1a\u672a\u8f6c\u4e3a\u4efb\u52a1\u7684\u63d0\u53ca",
   "From Orbit": "\u6765\u81ea Orbit",
   "Orbit": "Orbit",
   "Release": "\u7248\u672c\u53d1\u5e03",
@@ -34459,6 +34712,7 @@ const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
 const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member-join" });
 const STAGE_RETRY_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-workspace:changed"]);
+const DECORATE_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-access:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]);
 const SPLIT_VIEW_LOAD_WAIT_MS = 30000;
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
@@ -34467,6 +34721,7 @@ const managedKind = (fm, path = "") => Boolean(props.boardKindOf(path, fm));
 const hasOwner = fm => has(fm, "Owner") || has(fm, "orbit_owner");
 const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author", "authors", "Owner", "orbit_owner"].map(key => [key, has(fm, key), fm[key]]));
 const drawing = (path, fm) => /\.excalidraw\.md$/i.test(path || "") || (fm != null && has(fm, "excalidraw-plugin"));
+const broadcastRevision = () => `all:${language()}`;
 const dateText = value => value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : String(value ?? "");
 const loginOf = value => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
 function refusal(path, reason) {
@@ -34500,8 +34755,11 @@ function finalCallout(text, result, final) {
   if (next === result.text) return result;
   return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
 }
+function controlButton(control) {
+  return control.querySelector(":scope > button.orbit-person") || control.querySelector("button.orbit-person") || control.querySelector("button");
+}
 function focusControl(control) {
-  const button = control.querySelector(":scope > button.orbit-person") || control.querySelector("button.orbit-person") || control.querySelector("button");
+  const button = controlButton(control);
   if (!button) return false;
   button.focus({ preventScroll: true });
   return button.ownerDocument.activeElement === button;
@@ -35081,11 +35339,8 @@ class IdentityExtension {
     if (contributions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(contributions);
     this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
     this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.metadataCache.on("changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.metadataCache.on("changed", file => this.queueDecorate(file?.path)));
+    for (const event of DECORATE_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.queueDecorate()));
     this.observer = new MutationObserver(records => {
       const views = new Set();
       for (const record of records) {
@@ -35093,7 +35348,7 @@ class IdentityExtension {
         const view = this.observedViews.get(record.target.closest?.(".metadata-container, .view-header-title-container") || record.target);
         if (view) views.add(view);
       }
-      for (const view of views) this.decorateView(view);
+      for (const view of views) if (this.drawView(view, true)) this.decorateView(view);
     });
     this.observedViews = new WeakMap();
     this.observed = new WeakSet();
@@ -35573,7 +35828,7 @@ class IdentityExtension {
       return { Author: [...authors], ...(!hasOwner(fm) && owner ? { Owner: owner } : {}), updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "author-change-completed", actor, path, intent });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, authors };
   }
   async setOwner(path, to) {
@@ -35595,7 +35850,7 @@ class IdentityExtension {
       return { Owner: next, updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "owner-change-completed", actor, path, intent });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, owner: next };
   }
   async normalizeDocument(path, { final = false } = {}) {
@@ -35716,11 +35971,20 @@ class IdentityExtension {
     return (this.app.workspace.getLeavesOfType?.("markdown") || []).some(leaf => leaf.view?.file === file && typeof leaf.view.editor?.getValue === "function"
       && leaf.view.editor.getValue().replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n"));
   }
-  queueDecorate() { if (this.disposed) return; clearTimeout(this.decorateTimer); this.decorateTimer = setTimeout(() => this.decorate(), 100); }
+  queueDecorate(path) {
+    if (this.disposed) return;
+    if (typeof path !== "string") this.decorateScope = null;
+    else if (this.decorateScope !== null) (this.decorateScope ??= new Set()).add(path);
+    clearTimeout(this.decorateTimer); this.decorateTimer = setTimeout(() => this.decorate(), 100);
+  }
   decorate() {
     if (this.disposed) return;
+    const scope = this.decorateScope; this.decorateScope = undefined;
     this.refreshMentions?.();
-    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) this.decorateView(leaf.view);
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (scope && !scope.has(leaf.view?.file?.path)) continue;
+      if (this.drawView(leaf.view, true)) this.decorateView(leaf.view);
+    }
   }
   shownFrontmatter(view) {
     const doc = view.editor?.cm?.state?.doc;
@@ -35730,12 +35994,15 @@ class IdentityExtension {
     if (typeof text === "string") { const read = props.parse(text); if (!read.refused) return read.frontmatter; }
     return this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
   }
-  decorateView(view) {
-    if (this.disposed || !view) return;
+  decorateView(view) { this.drawView(view, false); }
+  drawView(view, dry) {
+    if (this.disposed || !view) return false;
+    const root = view.containerEl;
     if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
-      view.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-      view.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
-      return;
+      const controls = [...(root?.querySelectorAll(".orbit-author-control") || [])];
+      const rows = [...(root?.querySelectorAll(".orbit-property-person") || [])];
+      if (!dry) { controls.forEach(el => el.remove()); rows.forEach(el => el.classList.remove("orbit-property-person")); }
+      return controls.length > 0 || rows.length > 0;
     }
     const path = view.file.path; const fm = this.shownFrontmatter(view);
     const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
@@ -35751,22 +36018,34 @@ class IdentityExtension {
     );
     const editable = !blockedByAccess && canEdit(docPolicy, actor);
     const failed = error => this.plugin.notifyError(error);
-    const root = view.containerEl;
     const fields = this.personFields(path, fm, { actor, editable, authors, members, root });
     const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
-    const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
-    this.watchKeys(view.metadataEditor?.containerEl || root.querySelector(".metadata-container"));
-    for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
+    const container = view.metadataEditor?.containerEl || root.querySelector(".metadata-container");
+    const header = root.querySelector(".view-header-title-container");
+    if (dry && container && !this.keyContainers?.has(container)) return true;
+    if (!dry) this.watchKeys(container);
+    for (const target of [container, header]) {
       if (!target) continue;
+      if (dry) {
+        if ((this.observedViews && this.observedViews.get(target) !== view) || (this.observer && !this.observed.has(target))) return true;
+        continue;
+      }
       this.observedViews?.set(target, view);
       if (!this.observer || this.observed.has(target)) continue;
       this.observed.add(target); this.observer.observe(target, { childList: true, subtree: true });
     }
-    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
-    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) {
+      if (!dry) this.renderMention(wrap, wrap.dataset.orbitLogin);
+      else if (wrap.dataset.revision !== this.mentionRevision(wrap.dataset.orbitLogin)) return true;
+    }
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) {
+      if (!dry) this.renderBroadcast(wrap);
+      else if (wrap.dataset.revision !== broadcastRevision()) return true;
+    }
     const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
     for (const row of root.querySelectorAll(".orbit-property-person")) {
       if (placed.some(item => item.row === row)) continue;
+      if (dry) return true;
       row.classList.remove("orbit-property-person");
       row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
     }
@@ -35777,10 +36056,16 @@ class IdentityExtension {
       if (field.key === "Author") found = true;
       let control = value.querySelector(":scope > .orbit-author-control");
       const focused = Boolean(active && value.contains(active) && !control?.contains(active));
+      if (dry) {
+        if (focused || !control || control.dataset.member !== revision || !row.classList.contains("orbit-property-person")
+          || control.getAttribute("role") !== "group" || control.getAttribute("aria-label") !== field.key) return true;
+        continue;
+      }
       const inside = Boolean(active && control?.contains(active));
-      row.classList.add("orbit-property-person");
+      if (!row.classList.contains("orbit-property-person")) row.classList.add("orbit-property-person");
       if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
-      control.setAttribute("role", "group"); control.setAttribute("aria-label", field.key);
+      if (control.getAttribute("role") !== "group") control.setAttribute("role", "group");
+      if (control.getAttribute("aria-label") !== field.key) control.setAttribute("aria-label", field.key);
       if (control.dataset.member !== revision) {
         control.replaceChildren(); control.dataset.member = revision;
         this.renderPeople(control, field, members, failed);
@@ -35788,15 +36073,18 @@ class IdentityExtension {
       }
       if (focused) focusControl(control);
     }
-    this.applyFocusReturn(root);
-    const header = root.querySelector(".view-header-title-container"); if (!header) return;
+    if (dry) { if (this.applyFocusReturn(root, true)) return true; }
+    else this.applyFocusReturn(root);
+    if (!header) return false;
     let badge = header.querySelector(":scope > .orbit-author-control");
+    if (dry) return !badge || badge.hidden !== found || badge.dataset.member !== revision;
     if (!badge) { badge = header.ownerDocument.createElement("span"); badge.className = "orbit-author-control"; header.appendChild(badge); }
-    badge.hidden = found;
+    if (badge.hidden !== found) badge.hidden = found;
     if (badge.dataset.member !== revision) {
       badge.replaceChildren(); badge.dataset.member = revision;
-      renderAuthors(badge);
+      this.renderPeople(badge, fields[0], members, failed);
     }
+    return true;
   }
   watchKeys(container) {
     if (!container) return;
@@ -35843,15 +36131,18 @@ class IdentityExtension {
     this.focusReturn = { root, rows, until: Date.now() + FOCUS_RETURN_MS };
     this.applyFocusReturn(root);
   }
-  applyFocusReturn(root) {
+  applyFocusReturn(root, dry = false) {
     const wanted = this.focusReturn;
-    if (!wanted || wanted.root !== root) return;
+    if (!wanted || wanted.root !== root) return false;
     const doc = root.ownerDocument, active = doc.activeElement;
     const waiting = !active || active === doc.body || Boolean(active.closest?.(".modal-container, .orbit-author-control"));
-    if (Date.now() > wanted.until || !waiting) { this.focusReturn = null; return; }
-    if (active && active !== doc.body) return;
+    if (Date.now() > wanted.until || !waiting) { if (!dry) this.focusReturn = null; return false; }
+    if (active && active !== doc.body) return false;
     const control = root.querySelector(wanted.rows.split(", ").map(row => `${row} .orbit-author-control`).join(", "));
-    if (control && focusControl(control)) this.focusReturn = null;
+    if (!control || !controlButton(control)) return false;
+    if (dry) return true;
+    if (focusControl(control)) this.focusReturn = null;
+    return true;
   }
   personFields(path, fm, { actor, editable, authors, members, root = null }) {
     const owner = documentOwner(fm), admin = Boolean(this.plugin.isAdmin?.(actor));
@@ -35906,19 +36197,23 @@ class IdentityExtension {
       const key = has(fm, "orbit_reviewers") && !has(fm, "Reviewer") ? "orbit_reviewers" : "Reviewer";
       return { [key]: [...wanted], updated: localDate() };
     });
-    this.queueDecorate();
+    this.queueDecorate(path);
     return { path, reviewers: wanted };
+  }
+  mentionRevision(login, members = this.plugin.getMembers()) {
+    const label = members.find(member => member.id === login)?.label;
+    return `${login}:${label || ""}:${language()}:${members.map(member => member.id).join(",")}`;
   }
   renderMention(wrap, login) {
     const members = this.plugin.getMembers(), label = members.find(member => member.id === login)?.label;
-    const revision = `${login}:${label || ""}:${language()}:${members.map(member => member.id).join(",")}`;
+    const revision = this.mentionRevision(login, members);
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitLogin = login;
     renderPerson(wrap, login, { label, mention: true, members, onClick: () => this.openMember(login) });
   }
   renderBroadcast(wrap) {
     ensureKitStyles(wrap, "people");
-    const revision = `all:${language()}`;
+    const revision = broadcastRevision();
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitAll = "true";
     const node = wrap.ownerDocument.createElement("button"); node.type = "button";
@@ -39307,11 +39602,17 @@ class HistoryStore {
   constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
-    this.listedAt = 0; this.stale = true;
+    this.listedAt = 0; this.stale = true; this.revision = 0; this.watchers = new Set();
   }
-  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) this.stale = true; }
+  subscribe(watcher) { this.watchers.add(watcher); return () => { this.watchers.delete(watcher); }; }
+  changed() {
+    this.revision++;
+    for (const watcher of [...this.watchers]) { try { watcher(); } catch (error) { this.logger?.warn?.("history.watcher-failed", { error: error?.message }); } }
+  }
+  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) { this.stale = true; this.changed(); } }
   added(file, record) {
     if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
+    this.changed();
   }
   async loadCache() {
     if (this.cached) return this.cached;

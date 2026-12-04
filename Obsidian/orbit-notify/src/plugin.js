@@ -301,6 +301,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
       openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
+      openItem: id => this.openTarget(this.provider()?.getActor?.(), id, this.provider()),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
@@ -767,7 +768,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const { rows, api, actor } = await this.snapshot();
       const lists = this.todoList(rows, api, actor, Date.now(), { record: false }), list = lists.open;
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
-      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }));
+      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }), api);
     } catch {
       const actor = this.provider()?.getActor?.();
       if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
@@ -778,24 +779,43 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const tip = t("{open} open to-dos, {unread} unread", { open, unread });
     el.setAttribute("aria-label", tip);
   }
-  publishSections(actor, todo, activity) {
+  publishSections(actor, todo, activity, api = null) {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
     const keys = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, new Set()])), rows = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, {}]));
-    for (const row of todo) { const section = todoSection(row) || "tasks"; todoCounts[section] += 1; keys[section].add(sectionKeyOf(row)); }
+    const entries = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, []]));
+    let roster = [];
+    try { roster = api?.getMembers?.() || []; } catch { roster = []; }
+    for (const row of todo) { const section = todoSection(row) || "tasks", key = sectionKeyOf(row); todoCounts[section] += 1; keys[section].add(key); entries[section].push(this.sectionEntry(row, false, api, [key], roster)); }
     for (const entry of activity) {
       if (entry.read) continue;
-      const section = activitySection(entry);
+      const section = activitySection(entry), found = new Set();
       activityCounts[section] += 1;
-      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); (rows[section][key] ||= []).push(row.id); }
+      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); found.add(key); (rows[section][key] ||= []).push(row.id); }
+      entries[section].push(this.sectionEntry(entry, true, api, [...found], roster));
     }
     const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
       .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
     const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests,
+      entries: Object.freeze(Object.fromEntries(Object.entries(entries).map(([id, list]) => [id, Object.freeze(list)]))),
       keys: Object.freeze(Object.fromEntries(Object.entries(keys).map(([id, set]) => [id, Object.freeze([...set].sort())]))),
       rows: Object.freeze(Object.fromEntries(Object.entries(rows).map(([id, map]) => [id, Object.freeze(Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).map(([key, ids]) => [key, Object.freeze([...new Set(ids)].sort())])))]))) });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
+  }
+  sectionEntry(item, activity, api, keys, roster) {
+    const { displayName, activityText, reminderText } = require("../../orbit-collab-core/notifications");
+    const reminder = activity ? item.reminder || null : item, row = reminder || item, provided = row.kind === PROVIDED_KIND;
+    let facts = {};
+    if (!provided) { try { facts = (reminder ? this.facts(reminder, false, api) : this.facts(item, true, api)) || {}; } catch { facts = {}; } }
+    const sender = row.sender || facts.sender || "";
+    let text = "";
+    try {
+      text = provided ? row.reason || "" : reminder ? reminderText(reminder, displayName(sender, roster, reminder.agent === true), "", facts)
+        : activityText(item, displayName(sender, roster, item.agent === true && item.kind !== "agent"), "", facts);
+    } catch { text = ""; }
+    return Object.freeze({ id: row.id, keys: Object.freeze([...new Set(keys)].sort()), kind: row.kind || "", title: plainTitle(facts.item || facts.title || row.title || item.title || "", 120),
+      text: plainTitle(text, 200), sender, at: Number.isSafeInteger(item.at) ? item.at : 0 });
   }
   sections() {
     const actor = this.provider()?.getActor?.();
