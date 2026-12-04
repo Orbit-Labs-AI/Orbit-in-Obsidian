@@ -171,13 +171,14 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
     };
     const groupWith = (body, key, title, list, { isAttachment = false, open = true, count = list.length } = {}) => {
       const group = kit.group(body, { key, title, icon: CATEGORY_ICON[key] || "circle", count, open });
-      group.el.classList.add("mod-sticky");
+      group.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group");
       const choosable = isAttachment ? list : list.filter(item => !item.fixed && choicesFor(action, item).length > 1);
       if (!choosable.length) return group;
       const offered = isAttachment ? (action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"])
         : ["keep", "archive", "delete"].filter(value => choosable.some(item => choicesFor(action, item).includes(value)));
       const values = new Set(choosable.map(item => isAttachment ? attachmentChoiceOf(item) : choiceOf(item)));
-      const control = kit.segmented(group.header, { options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
+      kit.el(group.header, "span", "orbit-identity-lifecycle-scope", t("Whole group")).setAttribute("aria-hidden", "true");
+      const control = kit.segmented(group.header, { quiet: true, options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
         label: t("Choice for every item in {group}", { group: title }), onChange: value => setAll(choosable, value, isAttachment) });
       control.el.dataset.field = "group-choice";
       control.el.dataset.group = key;
@@ -387,7 +388,7 @@ function openRestoreDialog(service, { path, plan }) {
         for (const [kind, list] of byKind) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count: list.length }), tone: "gray", icon: CATEGORY_ICON[KIND_CATEGORY[kind]] || "circle", size: "s" });
         if (attachments.length) chip(line, { text: t("{count} attachment(s)", { count: attachments.length }), tone: "gray", icon: "paperclip", size: "s" });
         const body = content.createDiv({ cls: "orbit-lifecycle-body" });
-        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
+        const group = (key, title, icon, count) => { const made = kit.group(body, { key, title, icon, count, open: true }); made.el.classList.add("mod-sticky", "orbit-identity-lifecycle-group"); return kit.rows(made.body, { cols: "auto minmax(0, 1fr)", long: count > 30 }); };
         const row = (rowsEl, mark, title, meta) => {
           const node = kit.row(rowsEl);
           mark(kit.cell(node, "mod-icon"));
