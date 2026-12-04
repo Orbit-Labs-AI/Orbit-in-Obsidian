@@ -148,6 +148,7 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
+const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
 const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 60000;
 const documentState = () => require("../../orbit-core/collab/document-state");
 const NOTICE_REFERENCES = Object.freeze({ kind: "notice", category: "notifications", written: "person", follows: Object.freeze({
@@ -306,7 +307,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       notices: () => this.noticeBoard(),
       openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
       openItem: id => this.openTarget(this.provider()?.getActor?.(), id, this.provider()),
-      postNotice: input => this.postNotice({ to: input?.to, with: input?.with, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
+      postNotice: input => this.postNotice({ to: input?.to, with: input?.with, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days, key: input?.key }),
+      postSystemNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days, key: input?.key, system: true }),
       identities: () => this.knownIdentities(),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
@@ -690,7 +692,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { device = api?.deviceId?.() || null; } catch { device = null; }
     device ||= deviceIdOf(this.app);
     let store = null;
-    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } }, keep: ["feed:"],
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, keep: ["feed:"],
       forever: ["visit:"],
       onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed() }); }
     catch (error) { console.error("Orbit Notify account state", error); store = null; }
@@ -1512,7 +1514,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) throw requestErrors().requestRefusal("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw requestErrors().requestRefusal(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
-    if (!review && input.agent === undefined) throw requestErrors().requestRefusal("agent is required: { harness, model } names the agent session that sends the notice.", "INVALID_ARGUMENT");
+    const member = !review && input.agent === undefined && input.with !== undefined;
+    if (!review && input.agent === undefined && !member) throw requestErrors().requestRefusal("agent is required: { harness, model } names the agent session that sends the notice.", "INVALID_ARGUMENT");
+    if (!review && input.agent !== undefined && !require("../../orbit-core/collab/agent-identity").normalizeAgent(input.agent)) throw requestErrors().requestRefusal(require("../../orbit-core/collab/agent-identity").INVALID_AGENT, "INVALID_ARGUMENT");
+    if (typeof input.key === "string" && input.key.startsWith("orbit:")) throw requestErrors().requestRefusal("Keys that start with orbit: belong to Orbit's own notices.", "INVALID_ARGUMENT");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
     if (review && (!summary || summary.length > 200)) throw requestErrors().requestRefusal("summary must be 1–200 characters.", "INVALID_ARGUMENT");
     const list = (name, max) => {
@@ -1537,7 +1542,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
     if (review && input.with !== undefined) throw requestErrors().requestRefusal("notify.review names no co-senders; use notify.notice.", "INVALID_ARGUMENT");
-    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
+    const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: member ? null : input.agent ?? null, byAgent: !member });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)), ...(posted.senders?.length > 1 ? { senders: posted.senders.map(identity => identitiesModule().identityKey(identity)) } : {}) } : {};
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
@@ -1587,3 +1592,4 @@ for (const name of ["requestIdentity", "identityHash", "agentReadKey", "remember
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
+module.exports.ACCOUNT_RETENTION = ACCOUNT_RETENTION;

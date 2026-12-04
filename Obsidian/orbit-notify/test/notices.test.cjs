@@ -302,3 +302,62 @@ test("qa-18: the refusals of notices carry the codes that the bridge reference d
   await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: "0b6f3c1e-8f2a-4c3d-9e4f-5a6b7c8d9e0f" }), error => error.code === "NOT_FOUND");
   await bob.plugin.withdrawNotice(notice.id);
 });
+
+test("a notice from Orbit itself reaches every member it names, the member whose device posted it included, and a second post of its key is a no-op on every device", async () => {
+  const vault = memoryVault(), first = device("alice", vault), second = device("alice", vault), bob = device("bob", vault);
+  const model = loader.createSandbox(HOST).require(path.resolve(__dirname, "../../orbit-core/collab/notices.js"));
+  const digest = { to: ["alice"], title: "Lifecycle: 2 item(s) need a person", body: "2 × leak", key: "lifecycle-digest-2026-12-04-0000abcd", days: 7, system: true };
+  const one = await first.plugin.postNotice(digest);
+  assert.equal(one.notice.key, "orbit:lifecycle-digest-2026-12-04-0000abcd");
+  const file = [...vault.files.keys()].find(name => name.endsWith(`/${one.notice.id}.json`));
+  assert.ok(model.validNotice(JSON.parse(vault.files.get(file).text), `${one.notice.id}.json`), "0.1.0-dev.18 reads it as an ordinary notice");
+  const two = await second.plugin.postNotice(digest);
+  assert.equal(two.duplicate, true);
+  assert.equal(two.notice.id, one.notice.id);
+  const again = await bob.plugin.postNotice({ ...digest, to: ["alice", "bob"] });
+  assert.equal(again.duplicate, true, "the same key from another member's device is the same notice");
+  const copy = { ...JSON.parse(vault.files.get(file).text), id: "9b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at: new Date(Date.parse(one.notice.at) + 1000).toISOString() };
+  vault.files.set(file.replace(one.notice.id, copy.id), { text: JSON.stringify(copy), mtime: Date.now() });
+  const listed = (await first.plugin.notices({ force: true })).filter(item => item.record.key === one.notice.key);
+  assert.deepEqual(listed.map(item => item.record.id), [one.notice.id], "two devices that posted the same key at once still give one notice, the earlier");
+  for (const member of [first, second]) await member.plugin.ingestNotices("alice", member.api, { force: true });
+  const rows = member => member.plugin.activity("alice").filter(row => row.kind === "message");
+  assert.equal(rows(first).length, 1, "the maintainer whose device posted the digest gets it in the inbox");
+  assert.deepEqual(rows(second).map(row => row.id), rows(first).map(row => row.id));
+  const item = first.plugin.noticeBoard("alice").items.find(entry => entry.id === one.notice.id);
+  assert.deepEqual([item.system, item.mine, item.read, item.from], [true, false, false, null]);
+  await assert.rejects(() => first.plugin.postNotice({ ...digest, key: "orbit:twice" }), /orbit:/);
+  await assert.rejects(() => first.plugin.postNotice({ to: ["alice"], body: "x", key: "orbit:forged" }), /belong to Orbit's own notices/);
+});
+
+test("a member posts through the bridge with co-senders and no agent as themself; an agent that does not name its harness and model is told so", async () => {
+  const vault = memoryVault(), bob = device("bob", vault);
+  const posted = await bob.plugin.request({ operation: "notify.notice", with: ["carol"], to: ["alice"], body: "From bob and carol." });
+  assert.deepEqual(posted.senders, ["bob", "carol"]);
+  const record = (await bob.plugin.notices({ force: true })).find(item => item.record.id === posted.notice).record;
+  assert.deepEqual([...record.authors], ["bob"], "the member themself is the poster");
+  for (const agent of [null, {}, { harness: "Claude Code" }]) {
+    await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent, with: ["carol"], body: "x" }), /Name the agent as \{harness, model\}/, JSON.stringify(agent));
+  }
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", body: "No agent and no co-senders" }), /agent is required/);
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, key: "orbit:x", body: "x" }), /belong to Orbit's own notices/);
+});
+
+test("an address record is an orphan only when its notice file is gone, not when the notice does not read on this device", async () => {
+  const vault = memoryVault(), bob = device("bob", vault);
+  const posted = await bob.plugin.postNotice({ to: ["alice", "alice@Codex@GPT-6"], body: "For alice and her Codex." });
+  const file = [...vault.files.keys()].find(name => name.includes("/notices/") && name.endsWith(`/${posted.notice.id}.json`));
+  vault.files.set(file, { text: "{ a later build's notice", mtime: Date.now() + 1 });
+  await bob.plugin.notices({ force: true });
+  assert.deepEqual(bob.plugin.orphanAddresses, [], "a notice that exists but does not validate here keeps its address record");
+  vault.files.delete(file);
+  await bob.plugin.notices({ force: true });
+  assert.equal(bob.plugin.orphanAddresses.length, 1);
+});
+
+test("an agent's read marks and remembered identities expire like the member's own read marks", () => {
+  const Notify = loader.createSandbox(HOST).require(src("plugin.js"));
+  const { prefixes } = Notify.ACCOUNT_RETENTION;
+  assert.equal(prefixes["ia:"], prefixes["r:"]);
+  assert.equal(prefixes["ix:"], prefixes["r:"]);
+});

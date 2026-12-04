@@ -40,3 +40,14 @@ describe("lifecycle.retry through the request router", () => {
     assert.deepEqual(other.ran, []);
   });
 });
+
+describe("lifecycle.health and lifecycle.log after the lifecycle service shut down", () => {
+  it("answer with the bridge's refusal for a service that is not running, not with a TypeError", async () => {
+    const { plugin } = bridgeFor("maint", ["maint"]);
+    const service = plugin.referencesService();
+    service.disposed = true; service.monitorValue = null;
+    for (const operation of ["lifecycle.health", "lifecycle.log"]) {
+      await assert.rejects(() => dispatchRequest(plugin, { operation }, {}), error => error?.code === "NOT_READY" && /lifecycle service is not running/.test(error.message), operation);
+    }
+  });
+});

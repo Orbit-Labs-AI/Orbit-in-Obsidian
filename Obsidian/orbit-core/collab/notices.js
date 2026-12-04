@@ -110,6 +110,20 @@ const addressedTo = (notice, login) => forEveryone(notice) || notice.to.includes
 const sentBy = (notice, login) => notice.by === login;
 const notifies = (notice, login) => addressedTo(notice, login) && (!sentBy(notice, login) || (fromAgent(notice) && notice.to.includes(login)));
 const prunable = (notice, login, now) => sentBy(notice, login) && now - shownUntil(notice) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
+const SYSTEM_KEY_PREFIX = "orbit:";
+const systemNotice = notice => typeof notice?.key === "string" && notice.key.startsWith(SYSTEM_KEY_PREFIX) && Array.isArray(notice.authors) && !notice.authors.includes(AGENT_AUTHOR);
+const systemKey = key => (typeof key === "string" && NOTICE_KEY.test(SYSTEM_KEY_PREFIX + key) && !key.startsWith(SYSTEM_KEY_PREFIX) ? SYSTEM_KEY_PREFIX + key : "");
+const earlier = (a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+function withoutRepeatedSystemNotices(items, recordOf = item => item.record) {
+  const first = new Map();
+  for (const item of items) {
+    const record = recordOf(item);
+    if (!systemNotice(record)) continue;
+    const kept = first.get(record.key);
+    if (!kept || earlier(record, recordOf(kept)) < 0) first.set(record.key, item);
+  }
+  return items.filter(item => !systemNotice(recordOf(item)) || first.get(recordOf(item).key) === item);
+}
 
 const ADDRESSES_SCHEMA = 1;
 const ADDRESSES_KEYS = Object.freeze(["schema", "id", "at", "by", "from", "to"]);
@@ -167,6 +181,7 @@ const noticeSenders = (notice, addresses = null) => Object.freeze(consistentAddr
 function notifiesMember(notice, recipients, login) {
   const me = memberIdentity(login);
   if (!me || !identitiesInclude(recipients, me)) return false;
+  if (systemNotice(notice)) return true;
   return notice.by !== login || (fromAgent(notice) && recipients.some(identity => identity.login === login && identity.agent === null));
 }
 
@@ -185,5 +200,5 @@ module.exports = {
   NOTICE_SHOWN_DAYS, NOTICE_SHOWN_MAX_DAYS, NOTICE_PRUNE_AFTER_DAYS, NOTICE_KEYS,
   authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
   ADDRESSES_SCHEMA, ADDRESSES_KEYS, NOTICE_SENDERS_MAX, validAddresses, needsAddresses, loginsOf, createAddresses, noticeSender, noticeSenders, projectedRecipients, consistentAddresses, noticeRecipients,
-  notifiesMember, notifiesIdentity, toAgentsOf, sentByIdentity, sentByMember,
+  notifiesMember, notifiesIdentity, toAgentsOf, sentByIdentity, sentByMember, SYSTEM_KEY_PREFIX, systemNotice, systemKey, withoutRepeatedSystemNotices,
 };
