@@ -13313,7 +13313,7 @@ class ProjectsView extends ItemView {
     this.bar = kit.toolbar(this.headerEl);
     this.bar.el.classList.add("op-bar");
     this.switcher = controls.menuButton(this.bar.start, {
-      label: t("Project"), icon: VIEW_ICON, quiet: true, field: "project", options: [], onChange: id => this.pick({ project: id }),
+      label: t("Project"), icon: VIEW_ICON, quiet: true, flush: true, field: "project", options: [], onChange: id => this.pick({ project: id }),
     });
     this.tabs = makeSeg(this.bar.start, "tab", {
       options: [
@@ -13321,15 +13321,15 @@ class ProjectsView extends ItemView {
         { id: "issues", label: t("Issues"), icon: "circle-dot" },
         { id: "published", label: t("Published"), icon: "upload" },
       ],
-      value: this.view.tab, label: t("Lists"), onChange: id => this.pick({ tab: id }),
+      value: this.view.tab, label: t("Lists"), collapse: true, onChange: id => this.pick({ tab: id }),
     });
-    const act = kit.iconButton(this.bar.end, { icon: "more-vertical", label: t("Project actions"), onClick: e => this.openActions(e) });
-    Object.assign(act.dataset, { action: "project-actions", fold: "0" });
     this.search = kit.search(this.bar.end, { placeholder: t("Filter by title, number, author or label"), value: this.view.filter, onInput: s => this.setFilter(s) });
     this.search.el.dataset.group = "filter";
     this.search.input.dataset.field = "filter";
     this.freshness = controls.freshness(this.bar.end, { onRefresh: () => { void this.refresh(true); } });
     this.freshness.el.dataset.fold = "1";
+    const act = kit.iconButton(this.bar.end, { icon: "more-vertical", label: t("Project actions"), onClick: e => this.openActions(e) });
+    Object.assign(act.dataset, { action: "project-actions", fold: "0" });
     this.primary = null;
     this.sub = kit.toolbar(this.headerEl, { sub: true });
     this.sub.el.classList.add("orbit-projects-controls");
@@ -13416,7 +13416,11 @@ class ProjectsView extends ItemView {
       this.primary = kind ? kit.button(this.bar.end, {
         label: kind === "pull" ? t("New pull request") : t("New issue"), icon: "plus", variant: "primary", onClick: () => this.openNew(kind),
       }) : null;
-      if (this.primary) this.primary.dataset.action = kind === "pull" ? "new-pull" : "new-issue";
+      if (this.primary) {
+        this.primary.dataset.action = kind === "pull" ? "new-pull" : "new-issue";
+        this.primary.dataset.fold = "2";
+      }
+      this.bar.fit();
     });
     if (project && this.drawnKeys.repoRequested !== project.repo && plugin.settings.source && this.shownNow()) {
       this.drawnKeys.repoRequested = project.repo;
@@ -13982,9 +13986,9 @@ function renameFolder(projects, from, to) {
 }
 
 function suggestBindings(app, existing = {}) {
-  const { rootNames, resolveTop, AGENT_FOLDERS, PRIVATE_ROOT_FOLDER } = __orbitUse("orbit-core/collab/vault-paths.js");
+  const { rootNames, resolveTop, AGENT_FOLDERS, ROOT_FOLDERS_NEVER_MAPPED } = __orbitUse("orbit-core/collab/vault-paths.js");
   const tools = resolveTop(rootNames(app), "tools");
-  const forbidden = [...AGENT_FOLDERS.archive, ...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, PRIVATE_ROOT_FOLDER];
+  const forbidden = [...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, ...ROOT_FOLDERS_NEVER_MAPPED];
   return __orbitUse("orbit-core/projects/smart-bind.js").suggestBindings({
     app,
     existing,

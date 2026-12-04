@@ -65,15 +65,15 @@ test("R2 P0-3, P1-6, P1-9, UX-1, UX-4 & UX-5: styles.css fixes 9-track PR grid, 
   const css = fs.readFileSync(path.join(HERE, "..", "styles.css"), "utf8");
   assert.match(css, /\.op-rows\s*\{[^}]*--c1:\s*40px[^}]*--c2:\s*32px 64px[^}]*--c4:\s*68px/);
   assert.match(css, /\.op-lp\s*\{\s*--orbit-ui-cols:\s*var\(--m\)\s+108px\s+var\(--c1\)\s+48px\s+var\(--c2\)\s+var\(--c4\)\s+78px/);
-  assert.match(css, /@container\s*\(max-width:\s*640px\)\s*\{[\s\S]*--c1:\s*;[\s\S]*--c2:\s*;[\s\S]*--c3:\s*;/);
-  assert.match(css, /@container\s*\(max-width:\s*420px\)\s*\{[\s\S]*--c4:\s*;[\s\S]*--c5:\s*;/);
+  assert.match(css, /@container\s*\(max-width:\s*640px\)\s*\{[^}]*\.op-rows\s+\.op-r\s*>\s*\.op-hm\s*\{\s*display:\s*none;?\s*\}[\s\S]*--c1:\s*;[\s\S]*--c2:\s*;[\s\S]*--c3:\s*;/);
+  assert.match(css, /@container\s*\(max-width:\s*420px\)\s*\{[^}]*\.op-rows\s+\.op-r\s*>\s*\.op-hs\s*\{\s*display:\s*none;?\s*\}[\s\S]*--c4:\s*;[\s\S]*--c5:\s*;/);
   assert.match(css, /\.op-ac\s*\{[^}]*padding-inline/);
   assert.match(css, /\.op-health,\s*\.op-side,\s*\.op-ac\s*\{\s*background:\s*var\(--orbit-ui-well\)/);
   assert.match(css, /\.op-rev\s*\{\s*opacity:\s*0;[^}]*transition:\s*opacity\s+var\(--orbit-ui-fast\)/);
   assert.match(css, /\.op-ibar\s*\{[^}]*z-index:\s*4/);
   assert.match(css, /:is\(\.mod-left-split,\s*\.mod-right-split\)\s*\.op-ibar\s*\{\s*background:\s*var\(--background-secondary\)/);
   assert.match(css, /\.orbit-projects-files-section\s+\.orbit-ui-diff-file-head\s*\{\s*top:\s*37px/);
-  assert.match(css, /\.op-th-h\s*\{\s*cursor:\s*pointer/);
+  assert.match(css, /\.op-health,\s*\.op-th-h\s*\{\s*cursor:\s*pointer/);
   assert.match(css, /\.op-th-h::before\s*\{/);
 });
 
@@ -468,6 +468,9 @@ test("R2 P1-5, UX-6, P1-11, P2-3, UX-2, UX-3 & UX-5: view shortcuts, pre copy se
   pr.assignees = ["alice", "carol", "dave", "erin"].map(login => ({ login }));
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pr] } } });
   try {
+    assert.equal(h.view.tabs.el.classList.contains("mod-collapse"), true, "RC-7: tabs enable mod-collapse for narrow viewports");
+    assert.equal(h.view.switcher.el.classList.contains("mod-flush"), true, "RC-7: switcher is flush");
+    assert.equal(h.view.headerEl.querySelector('[data-action="new-pull"]')?.dataset.fold, "2", "RC-7: primary action folds at narrow width so tabs never collide with search");
     const row = shownRows(h.view)[0];
     assert.ok(row.textContent.includes("+2"), "shows +2 label overflow chip");
     assert.equal(row.querySelector(".orbit-ui-avatars-more")?.textContent, "+2", "shows +2 avatar overflow");
