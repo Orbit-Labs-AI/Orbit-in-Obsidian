@@ -314,3 +314,19 @@ test("Whiteboard cards draw the kit's chips and take the hooks the e2e harness u
   assert.ok(chip.querySelector(".orbit-ui-chip-label"), "a status chip is the kit's chip");
   for (const action of ["wb-zoom-out", "wb-zoom-in", "wb-fit", "wb-tidy"]) assert.ok(f.view.wbBar.querySelector(`[data-action="${action}"]`), action);
 });
+
+test("wbFit keeps the top-left cards inside the viewport when a tall board clamps at minimum zoom", async t => {
+  const f = await whiteboard(t, { tasks: fixture => gridTasks(fixture, 145) });
+  const wb = f.view.wb;
+  wb.viewport.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 600, right: 900, bottom: 600 });
+  f.view.wbFit();
+  assert.equal(wb.zoom, 0.25, "tall 145-card board should clamp at MIN_Z");
+  let minX = Infinity, minY = Infinity;
+  for (const node of wb.nodes) {
+    const pos = f.view.wbPosition(node.id);
+    minX = Math.min(minX, pos.x);
+    minY = Math.min(minY, pos.y);
+  }
+  assert.ok(wb.x + minX * wb.zoom >= 24 - 0.01, "leftmost card must stay inside viewport left padding");
+  assert.ok(wb.y + minY * wb.zoom >= 24 - 0.01, "topmost card must not clip above viewport top edge");
+});
