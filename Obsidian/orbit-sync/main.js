@@ -529,11 +529,17 @@ class SyncSettings extends PluginSettingTab {
     c.classList.add("orbit-sync-settings");
     const save = patch => void p.run(async () => { if (!p.active) return; await p.updateLocal(patch); this.display(); });
     const row = (name, desc) => { const s = new Setting(c).setName(name); return desc ? s.setDesc(desc) : s; };
+    const toggleRow = (name, desc, val, fn) => row(name, desc).addToggle(x => x.setValue(val).onChange(fn));
+    const textRow = (name, desc, field, ph, val, ms, fn) => row(name, desc).addText(x => {
+      x.inputEl.dataset.field = field;
+      x.setPlaceholder(ph).setValue(val).onChange(v => this.later(field, ms, () => fn(v.trim())));
+    });
     row(t("Git sync")).setHeading();
-    row(
+    toggleRow(
       t("Sync this vault with Git"),
       t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."),
-    ).addToggle(x => x.setValue(loc.enabled).onChange(v => save({ enabled: v })));
+      loc.enabled, v => save({ enabled: v }),
+    );
     const st = row(t("Status"), p.statusText(p.statusInfo()));
     button(st.controlEl, t("Details"), () => p.openPanel(), { hook: "details" });
     this.statusRef = this.app.workspace.on("orbit-sync:changed", () => {
@@ -543,21 +549,17 @@ class SyncSettings extends PluginSettingTab {
       s.sliderEl.dataset.field = "fetch-seconds";
       s.setLimits(5, 120, 5).setValue(loc.fetchSeconds).setDynamicTooltip().onChange(v => this.later("fetchSeconds", 400, () => save({ fetchSeconds: v })));
     });
-    row(t("Git program"), t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.")).addText(x => {
-      x.inputEl.dataset.field = "git-binary";
-      x.setPlaceholder("git").setValue(loc.gitBinary).onChange(v => this.later("gitBinary", 800, () => save({ gitBinary: v.trim() })));
-    });
-    row(
+    textRow(t("Git program"), t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."), "git-binary", "git", loc.gitBinary, 800, gitBinary => save({ gitBinary }));
+    textRow(
       t("Synced branch"),
       t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."),
-    ).addText(x => {
-      x.inputEl.dataset.field = "branch";
-      x.setPlaceholder("collab").setValue(loc.branch || "").onChange(v => this.later("branch", 800, () => save({ branch: v.trim(), upstream: "" })));
-    });
-    row(
+      "branch", "collab", loc.branch || "", 800, branch => save({ branch, upstream: "" }),
+    );
+    toggleRow(
       t("Let Obsidian Git sync this device"),
       t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."),
-    ).addToggle(x => x.setValue(loc.letObsidianGit).onChange(v => save({ letObsidianGit: v })));
+      loc.letObsidianGit, v => save({ letObsidianGit: v }),
+    );
     const team = p.api?.teamSettings?.(p.manifest?.id || "orbit-sync") || { managed: false, editable: false };
     row(
       t("Ask GitHub before each check"),
@@ -949,7 +951,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const changing = new Set(await list()), open = new Map();
     for (const v of views) if (changing.has(v.file.path)) open.set(v.file.path, [...(open.get(v.file.path) || []), v]);
     if (!open.size) return null;
-    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [];
+    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [], heldReloaded = new WeakSet();
     let reloadHeld = false;
     for (const [p, items] of open) {
       for (const view of items) {
@@ -960,7 +962,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
         const wrapper = function (...args) {
           const sourceMode = typeof view.getMode !== "function" || view.getMode() === "source";
-          if (reloadHeld && view.editor?.cm && sourceMode && !(open.get(p) || []).some(o => o !== view && o.getViewData?.() === args[0])) return;
+          const mirrored = (open.get(p) || []).some(o => o !== view && !heldReloaded.has(o) && (typeof o.getMode !== "function" || o.getMode() === "source") && o.getViewData?.() === args[0]);
+          if (reloadHeld && view.editor?.cm && sourceMode && !mirrored) return;
+          if (reloadHeld && !sourceMode) heldReloaded.add(view);
           try {
             const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
             entry.reload = { at: saves.get(p).length, base: text };
@@ -1047,6 +1051,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (from !== null && (lf(current) !== from || views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
     let diskRaw = null;
     try { diskRaw = await this.app.vault.adapter.read(view.file.path); } catch {}
+    if (views.some(composingIn)) return "changed";
+    const fresh = editing ? editor.getValue() : view.getViewData();
+    if (fresh !== current || (from !== null && views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
     const encoded = restoreEncoding(text, diskRaw);
     if (current !== text && !editing) view.setViewData(encoded, false);
     else if (current !== text) {
@@ -6603,36 +6610,37 @@ function chunksOf(paths, limit = CHUNK) {
   return out;
 }
 
+const parseGitdir = (cwd, raw) => { const m = /^gitdir:\s*(.+)$/m.exec(raw); return m ? nodePath.resolve(cwd, m[1].trim()) : ""; };
+const parseHead = raw => {
+  const s = raw.trim();
+  if (OID_RE.test(s)) return { oid: s.toLowerCase() };
+  const ref = s.startsWith("ref:") ? s.slice(4).trim() : "";
+  return ref && !ref.includes("..") ? { ref } : null;
+};
+const packedOid = (text, ref) => {
+  for (const l of text.split(/\r?\n/)) {
+    if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
+  }
+  return "";
+};
+
 function readHeadOidSync(cwd) {
   if (typeof cwd !== "string" || !cwd) return "";
+  const rd = p => fs.readFileSync(p, "utf8");
   try {
     let dir = nodePath.join(cwd, ".git");
     const st = fs.statSync(dir);
-    if (st.isFile()) {
-      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dir, "utf8"));
-      if (!m) return "";
-      dir = nodePath.resolve(cwd, m[1].trim());
-    } else if (!st.isDirectory()) return "";
-    const raw = fs.readFileSync(nodePath.join(dir, "HEAD"), "utf8").trim();
-    if (OID_RE.test(raw)) return raw.toLowerCase();
-    if (!raw.startsWith("ref:")) return "";
-    const ref = raw.slice(4).trim();
-    if (!ref || ref.includes("..")) return "";
+    if (st.isFile()) { dir = parseGitdir(cwd, rd(dir)); if (!dir) return ""; }
+    else if (!st.isDirectory()) return "";
+    const head = parseHead(rd(nodePath.join(dir, "HEAD")));
+    if (!head) return "";
+    if (head.oid) return head.oid;
     let common = dir;
-    try { const c = fs.readFileSync(nodePath.join(dir, "commondir"), "utf8").trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
+    try { const c = rd(nodePath.join(dir, "commondir")).trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
     for (const base of [dir, common]) {
-      const rf = nodePath.join(base, ...ref.split("/"));
-      if (fs.existsSync(rf)) {
-        const v = fs.readFileSync(rf, "utf8").trim();
-        if (OID_RE.test(v)) return v.toLowerCase();
-      }
+      try { const v = rd(nodePath.join(base, ...head.ref.split("/"))).trim(); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
     }
-    const pf = nodePath.join(common, "packed-refs");
-    if (fs.existsSync(pf)) {
-      for (const l of fs.readFileSync(pf, "utf8").split(/\r?\n/)) {
-        if (l.length > 41 && l[40] === " " && l.slice(41).trim() === ref && OID_RE.test(l.slice(0, 40))) return l.slice(0, 40).toLowerCase();
-      }
-    }
+    return packedOid(rd(nodePath.join(common, "packed-refs")), head.ref);
   } catch {}
   return "";
 }
@@ -6743,9 +6751,30 @@ async function isAncestor(git, a, b) {
   catch { return false; }
 }
 
+async function readHeadOid(cwd) {
+  if (typeof cwd !== "string" || !cwd) return "";
+  const fsp = fs.promises, rd = p => fsp.readFile(p, "utf8");
+  try {
+    let dir = nodePath.join(cwd, ".git");
+    const st = await fsp.stat(dir);
+    if (st.isFile()) { dir = parseGitdir(cwd, await rd(dir)); if (!dir) return ""; }
+    else if (!st.isDirectory()) return "";
+    const head = parseHead(await rd(nodePath.join(dir, "HEAD")));
+    if (!head) return "";
+    if (head.oid) return head.oid;
+    let common = dir;
+    try { const c = (await rd(nodePath.join(dir, "commondir"))).trim(); if (c) common = nodePath.resolve(dir, c); } catch {}
+    for (const base of [dir, common]) {
+      try { const v = (await rd(nodePath.join(base, ...head.ref.split("/")))).trim(); if (OID_RE.test(v)) return v.toLowerCase(); } catch {}
+    }
+    return packedOid(await rd(nodePath.join(common, "packed-refs")), head.ref);
+  } catch {}
+  return "";
+}
+
 async function revParseHead(git) {
-  const sync = readHeadOidSync(git?.cwd);
-  if (sync) return sync;
+  const fast = await readHeadOid(git?.cwd);
+  if (fast) return fast;
   try {
     const out = (await git.text(["rev-parse", "--verify", "HEAD"], { ok: [0, 128] })).trim();
     return OID_RE.test(out) ? out.toLowerCase() : "";
@@ -6838,7 +6867,7 @@ function createGit({
 module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
-  chunksOf, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
+  chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
   parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };
 
@@ -6852,6 +6881,7 @@ const properties = __orbitUse("orbit-collab-core/properties.js");
 const { isObj, lf } = __orbitUse("orbit-sync/src/git.js");
 
 const MAX_D = 4000, CONTEXT = 64, MISSING = Symbol("missing");
+const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const CODE = new Set((
   "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
   + "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base"
@@ -6942,7 +6972,7 @@ function fenceAfter(open, text) {
   }
   return open;
 }
-const hasFence = text => lines(text).some(raw => {
+const hasFence = text => (text.includes("`") || text.includes("~")) && lines(text).some(raw => {
   const l = raw.replace(/\r?\n$/, "");
   return Boolean(parseFenceOpen(l)) || /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(l);
 });
@@ -6950,7 +6980,7 @@ const hasFence = text => lines(text).some(raw => {
 function mergeText(base, ours, theirs, { words = true } = {}) {
   let text = "", fence = null;
   const conflicts = [];
-  const add = part => { text += part; if (words) fence = fenceAfter(fence, part); };
+  const add = part => { text += part; if (words && (fence || part.includes("`") || part.includes("~"))) fence = fenceAfter(fence, part); };
   for (const c of chunks(lines(base), lines(ours), lines(theirs))) {
     if (c.stable) { add(join(c.items)); continue; }
     const s = settle(c);
@@ -7204,7 +7234,7 @@ function mergeJson(base, ours, theirs) {
 function decode(buf) {
   if (buf === null) return null;
   if (buf.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); } catch { return undefined; }
+  try { return UTF8_FATAL.decode(buf); } catch { return undefined; }
 }
 const pad = v => String(v).padStart(2, "0");
 
@@ -8664,11 +8694,12 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length, pPos = at - TAILS[0];
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end) && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pt = basis.prefix.slice(-TAILS[0]), sh = basis.suffix.slice(0, TAILS[0]);
+    const pLen = TAILS.find(s => s <= basis.prefix.length), sLen = TAILS.find(s => s <= basis.suffix.length);
+    if (!overflow && found.hits.length === 1 && !short && pLen && sLen) {
+      const at = found.hits[0], end = at + basis.quote.length, pPos = at - pLen;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length) && text.startsWith(basis.suffix, end)) {
+        const pt = basis.prefix.slice(-pLen), sh = basis.suffix.slice(0, sLen);
         if (text.indexOf(pt) === pPos && text.indexOf(pt, pPos + 1) === -1 && text.indexOf(sh) === end && text.indexOf(sh, end + 1) === -1) {
           const ctx = weightedLength(basis.prefix) + weightedLength(basis.suffix);
           return { found: { from: at, to: end, score: ctx + LIKENESS, strong: ctx >= 2 * STRONG, exact: true } };
@@ -14062,7 +14093,16 @@ const DERIVED = (p, base = undefined) => {
     || [1, 2].some(l => ((within(p, storePath(l, "index")) || within(p, storePath(l, "anchors"))) && c.endsWith(".json")) || storeCanon(storePath(l, "members")) === c)
     || CATALOG.test(c) || (base === null && SEED.some(re => re.test(c))) || (currentLayout() === 2 && inLayout(c, 1));
 };
-const isProtectedConfig = p => /^\.obsidian\//i.test(p) || isGitattributes(p);
+const isProtectedConfig = (p, configDir = ".obsidian") => {
+  const dir = String(configDir || ".obsidian").replace(/\/+$/, "").toLowerCase();
+  return p.toLowerCase().startsWith(`${dir}/`) || isGitattributes(p);
+};
+const restoreEnc = (text, ref) => {
+  if (ref == null) return text;
+  const s = Buffer.isBuffer(ref) ? ref.toString("utf8") : String(ref);
+  const body = /\r\n/.test(s) ? text.replace(/\r?\n/g, "\r\n") : text;
+  return s.startsWith("\uFEFF") && !body.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+};
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
@@ -14462,6 +14502,9 @@ class SyncEngine {
   busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
   idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
 
+  rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
+  checkoutHead(paths) { return this.git.chunked(["checkout", "HEAD"], paths); }
+  setSkipped(skipped) { this.set({ skipped: collapseSkipped(skipped) }); }
   gitFile(name) { return nodePath.join(this.gitDir, name); }
   workFile(p) { return nodePath.join(this.root, ...p.split("/")); }
   exists(file) { return this.fs.stat(file).then(() => true, () => false); }
@@ -14962,18 +15005,22 @@ class SyncEngine {
     let folders = null;
     const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
     const leaving = new Set();
-    for (const e of entries) { if (e.from) leaving.add(e.from); if (e.x === "D") leaving.add(e.path); }
-    const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => e.x !== "D").map(e => pathKey(e.path)));
-    for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && e.x !== "D")) caseVariant.add(p);
+    for (const e of entries) { if (e.from) leaving.add(e.from); if (deletedOf(e)) leaving.add(e.path); }
+    const caseVariant = new Set(), lowerKept = new Set(entries.filter(e => !deletedOf(e)).map(e => pathKey(e.path)));
+    for (const p of leaving) if (lowerKept.has(pathKey(p)) && !entries.some(e => e.path === p && !deletedOf(e))) caseVariant.add(p);
     for (const e of entries) {
-      if (!"ARC".includes(e.x) || tracked.has(e.path) || !e.path.includes("/")) continue;
+      if (!"ARC?".includes(e.x) || tracked.has(e.path) || !e.path.includes("/")) continue;
       const sp = this.spellFolders(e.path, folderMap());
       if (sp === e.path) continue;
       const a = e.path.split("/"), b = sp.split("/");
-      let i = 0;
-      while (i < a.length - 1 && a[i] === b[i]) i++;
-      const old = `${b.slice(0, i + 1).join("/")}/`, under = [...tracked].filter(f => f.startsWith(old));
-      if (under.length && under.every(f => leaving.has(f))) { const np = a.slice(0, i + 1).join("/"); folders.set(pathKey(np), np); }
+      for (let i = 0; i < a.length - 1; i++) {
+        if (a[i] === b[i]) continue;
+        const old = `${b.slice(0, i + 1).join("/")}/`, under = [...tracked].filter(f => f.startsWith(old));
+        if (under.length && under.every(f => leaving.has(f))) {
+          const np = a.slice(0, i + 1).join("/");
+          folders.set(pathKey(np), np);
+        } else break;
+      }
     }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
@@ -15009,7 +15056,6 @@ class SyncEngine {
         else candidates.set(p, { path: p, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
       }
     }
-    for (const p of await this.attributeRewrites(candidates, tracked)) { candidates.delete(p); skipped.push({ path: p, reason: ATTRIBUTE_REWRITE }); }
     if (this.localRolledBack.size && candidates.size) {
       const checkPaths = [...this.localRolledBack.keys()].filter(p => candidates.has(p));
       if (checkPaths.length) {
@@ -15023,7 +15069,7 @@ class SyncEngine {
     let guard = null;
     try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch {}
     if (guard?.rules && candidates.size) skipped.push(...await this.step("protect", () => this.protect(candidates, tracked, guard)));
-    this.set({ skipped: collapseSkipped(skipped) });
+    this.setSkipped(skipped);
     const list = [...candidates.values()], signing = await this.signingMode();
     const filtered = this.hooks.filterCommit
       ? await this.hooks.filterCommit(list, { signing: { required: signing.required, usable: signing.usable, failure: signing.failure } })
@@ -15035,16 +15081,25 @@ class SyncEngine {
       const keptRoot = this._gitRel(keptFolder(this.clock.now()));
       for (const p of attrsReverting) await this._backupKept(p, keptRoot).catch(() => {});
     }
-    if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
+    if (revert.length) { this.markSelfWrite(revert, 2000); await this.checkoutHead(revert); await this.hooks.afterRevert?.(revert); }
     if (unstage.length) {
-      for (const p of unstage) if (isGitattributes(p)) await this._removeWorkFile(p).catch(() => {});
-      await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
+      const removedAttrs = [];
+      for (const p of unstage) if (isGitattributes(p)) { removedAttrs.push(p); await this._removeWorkFile(p).catch(() => {}); }
+      if (removedAttrs.length) { this.markSelfWrite(removedAttrs, 2000); await this.hooks.afterRevert?.(removedAttrs); }
+      await this.rmCached(unstage);
     }
     let stage = named(filtered?.stage).filter(p => !reverting.includes(p));
+    const stageMap = new Map(stage.map(p => [p, candidates.get(p)]));
+    const rewritten = new Set(await this.attributeRewrites(stageMap, tracked));
+    if (rewritten.size) {
+      stage = stage.filter(p => !rewritten.has(p));
+      for (const p of rewritten) skipped.push({ path: p, reason: ATTRIBUTE_REWRITE });
+      this.setSkipped(skipped);
+    }
     const needsSigning = p => (signing.required !== false && this.hooks.signedOnly?.(p) === true) || this.hooks.signersFile?.(p) === true;
     const holdUnsigned = (paths, addHeld) => {
       for (const p of paths) { if (addHeld) this.held.add(p); skipped.push({ path: p, reason: SIGNING_HELD }); }
-      this.set({ skipped: collapseSkipped(skipped) });
+      this.setSkipped(skipped);
     };
     if (!signing.usable) {
       const unsigned = stage.filter(needsSigning);
@@ -15212,7 +15267,7 @@ class SyncEngine {
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then restore the files.");
       const paths = [];
       for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
-      if (paths.length) await this.git.chunked(["checkout", "HEAD"], paths);
+      if (paths.length) await this.checkoutHead(paths);
       this.deleteCheck = null;
       this._log("info", "sync.deletions-restored", { count: paths.length }, { keep: true });
       return paths.length;
@@ -15288,7 +15343,7 @@ class SyncEngine {
     try { after = (await this.tips(repo)).head || targetCommit; } catch {}
     this.markSelfWrite(changed, 2000);
     try {
-      if (changed.some(isProtectedConfig)) await this.verifyPulledObsidian(changed, before);
+      if (changed.some(p => isProtectedConfig(p, this.settings.configDir))) await this.verifyPulledObsidian(changed, before);
       try { await this.settleHeld(held, session); }
       finally { await this.settleEditors(session, before, held); }
       if (changed.length) {
@@ -15316,7 +15371,7 @@ class SyncEngine {
     return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   async verifyPulledObsidian(changed, before) {
-    if (!changed.some(isProtectedConfig) || !this.hooks.verifyObsidian) return { verified: [], untrusted: [] };
+    if (!changed.some(p => isProtectedConfig(p, this.settings.configDir)) || !this.hooks.verifyObsidian) return { verified: [], untrusted: [] };
     const res = await this.hooks.verifyObsidian({ changed, before, git: this.git });
     const raw = Array.isArray(res) ? res : (res?.rolledBack || res?.untrusted || []);
     const rolled = raw.map(i => (typeof i === "string" ? i : i?.path)).filter(Boolean);
@@ -15372,7 +15427,7 @@ class SyncEngine {
             if (np && nTheirs !== null) {
               const out = this.mergeOpen({ path: np, baseText, theirsText: lf(nTheirs.toString("utf8")), saves: seen, editor, editorBase, at });
               if (out) {
-                await ensureWrite(this.fs, this.workFile(np), out.text, "utf8");
+                await ensureWrite(this.fs, this.workFile(np), restoreEnc(out.text, nTheirs ?? base), "utf8");
                 try { await session.redirect?.(p, np, out.text); } catch {}
                 for (const conflict of out.conflicts) records.push({ path: np, conflict, theirs: nTheirs, theirsPath: np });
                 this.stats.editorMerges++; this.dirty = true;
@@ -15380,7 +15435,7 @@ class SyncEngine {
               }
               continue;
             }
-            await ensureWrite(this.fs, this.workFile(p), localText, "utf8");
+            await ensureWrite(this.fs, this.workFile(p), restoreEnc(localText, base ?? st?.text), "utf8");
             try { await session.write(p, localText, editor); } catch {}
             records.push({ path: p, conflict: { kind: "deleted", deletedBy: "theirs" }, theirs: Buffer.alloc(0), theirsPath: p });
             this.stats.editorMerges++; this.dirty = true;
@@ -15407,8 +15462,7 @@ class SyncEngine {
             if (!written && disk !== null) {
               const raw = await this.fs.readFile(this.workFile(p), "utf8").catch(() => null);
               if (typeof raw === "string" && lf(raw) === disk) {
-                const body = /\r\n/.test(raw) ? out.text.replace(/\r?\n/g, "\r\n") : out.text;
-                await this.fs.writeFile(this.workFile(p), raw.startsWith("\uFEFF") ? `\uFEFF${body}` : body, "utf8");
+                await this.fs.writeFile(this.workFile(p), restoreEnc(out.text, raw), "utf8");
                 written = true;
               }
             }
@@ -15851,14 +15905,14 @@ class SyncEngine {
       ready.push(p);
     }
     if (ready.length) {
-      try { await this.git.chunked(["checkout", "HEAD"], ready); restoring.push(...ready); }
+      try { await this.checkoutHead(ready); restoring.push(...ready); }
       catch {
         if (ready.length === 1) failed.set(ready[0], maintMsg("could not be restored (locked or read-only)"));
         else for (const p of ready) { try { await this.git.run(["checkout", "HEAD", "--", p]); restoring.push(p); } catch { failed.set(p, maintMsg("could not be restored (locked or read-only)")); } }
       }
     }
     for (const p of restoring) { const e = this.keptHash.get(p); if (e && copied.has(p) && e.sha === hashes.get(p)) e.head = heads.get(p) || ""; }
-    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
+    if (aside.length) { try { await this.rmCached(aside); } catch { for (const p of aside) failed.set(p, maintMsg("could not be kept aside")); } }
     for (const [p, r] of failed) if (!held.some(i => i.path === p)) held.push({ path: p, reason: r });
     for (const p of [...restore.map(i => i.path), ...aside, ...held.map(i => i.path)]) candidates.delete(p);
     const top = held.filter(i => i.top).map(i => i.path), refused = restoring.length + moved.length, newTop = top.filter(p => !this.reportedTop.has(p));
@@ -18649,7 +18703,7 @@ const { documentOwner, documentLogins } = __orbitUse("orbit-collab-core/document
 const reviewMod = __orbitUse("orbit-collab-core/review-state.js");
 const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = __orbitUse("orbit-core/collab/resend.js");
-const { REVIEW_OPTION_IDS } = __orbitUse("orbit-core/collab/core-constants.js");
+const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = __orbitUse("orbit-core/collab/placement.js");
 const { lf } = __orbitUse("orbit-sync/src/git.js");
 
@@ -19241,577 +19295,43 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/core-constants.js": (module, exports) => {
+"orbit-core/collab/resend.js": (module, exports) => {
 "use strict";
 
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
-const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
+const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
 
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-const RECORD_TITLE_MAX_CHARS = 300;
-const DECISION_OPTIONS_MAX = 20;
-const OPTION_LABEL_MAX_CHARS = 200;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+const RESEND_EVERYONE = "all";
 
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
-const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
-const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
+function notifyRound(properties) {
+  const value = Number(properties?.orbit_notify_round);
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
+function notifySenders(properties) {
+  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
 }
 
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
-    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
-    else if (key === "origin") commentRecords().validateOrigin(value);
-    else if (key === "range") commentRecords().validateRange(value);
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment") {
-    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
-    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
-    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
-  }
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
-    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
-  }
+function mayResend(login, properties = {}, maintainers = []) {
+  if (!validLogin(login)) return false;
+  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
+  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes(RESEND_EVERYONE) || senders.includes(login);
 }
 
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
-      }
-    }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
-    }
-  }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-  return false;
-}
-
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
-  }
-  return seen;
-}
-
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(current.id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
-    }
-  }
-  return order;
-}
-
-const retireOrder = (events) => causalOrder(events).reverse();
-
-module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-};
+module.exports = { RESEND_EVERYONE, notifyRound, notifySenders, mayResend };
 
 },
-"orbit-core/collab/comment-records.js": (module, exports) => {
+"orbit-collab-core/document-metadata.js": (module, exports) => {
 "use strict";
 
-const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
-const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16, QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
-const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]), MODES = Object.freeze(["text", "structure"]);
-const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
-const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/, BLOCKS = new Set([...KINDS, "document"]);
-
-const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const hasKeys = (v, ks) => plain(v) && Object.keys(v).sort().join(",") === ks;
-const offset = v => Number.isInteger(v) && v >= 0 && v <= MAX_OFFSET;
-const shortText = (v, max) => typeof v === "string" && v.length <= max && !v.includes("\0");
-const headingList = v => Array.isArray(v) && v.length <= MAX_HEADINGS && v.every(x => shortText(x, MAX_TITLE));
-
-function validateOrigin(v) {
-  if (!hasKeys(v, "block,endLine,from,headings,length,line,quote,state,to,version") || !hasKeys(v.version, "blob,hash")
-    || !HASH.test(v.version.hash) || !BLOB.test(v.version.blob) || !ORIGIN_STATES.includes(v.state)
-    || !shortText(v.quote, QUOTE_MAX + 2) || ![v.length, v.from, v.to, v.line, v.endLine].every(offset) || v.to < v.from || v.endLine < v.line
-    || !headingList(v.headings) || !BLOCKS.has(v.block)
-    || (v.state === "range" ? !v.quote || v.length < 1 : v.quote || v.length || v.from || v.to)) throw new Error("Invalid comment origin.");
-  return v;
-}
-
-const validEnd = v => hasKeys(v, "block,context,inner,line,offset,quote") && offset(v.offset) && offset(v.line) && offset(v.inner)
-  && shortText(v.quote, END_TEXT) && shortText(v.context, END_TEXT) && hasKeys(v.block, "headings,index,kind,ordinal")
-  && BLOCKS.has(v.block.kind) && headingList(v.block.headings) && offset(v.block.index) && offset(v.block.ordinal);
-
-const validStructure = v => hasKeys(v, "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail")
-  && KINDS.includes(v.kind) && headingList(v.headings) && [v.index, v.count, v.ordinal, v.level, v.size, v.lines].every(offset)
-  && shortText(v.info, 40) && shortText(v.head, 64) && shortText(v.tail, 64) && Array.isArray(v.signature)
-  && (v.signature.length === 0 || v.signature.length === SIGNATURE_SIZE) && v.signature.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff);
-
-function validateRange(v) {
-  if (!hasKeys(v, "anchor,end,length,mode,start,structure") || !HASH.test(v.anchor) || !MODES.includes(v.mode) || !offset(v.length) || v.length < 1
-    || !validEnd(v.start) || !validEnd(v.end) || v.end.offset - v.start.offset !== v.length
-    || (v.mode === "structure" ? !validStructure(v.structure) : v.structure !== null)) throw new Error("Invalid comment range.");
-  return v;
-}
-
-module.exports = {
-  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
-  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
-};
+module.exports = __orbitUse("orbit-core/collab/document-metadata.js");
 
 },
-"orbit-core/collab/agent-identity.js": (module, exports) => {
+"orbit-collab-core/store-layout.js": (module, exports) => {
 "use strict";
 
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const AGENT_AUTHOR = "agent";
-const AGENT_TEXT_MAX = 40;
-const AGENT_KEYS = Object.freeze(["harness", "model"]);
-const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
-const SPACES = /\p{Zs}+/gu;
-const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
-const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
-const AUTHORS_MAX = 32;
-
-function agentText(value) {
-  if (typeof value !== "string" || REFUSED.test(value)) return null;
-  const text = value.normalize("NFC").replace(SPACES, " ").trim();
-  const length = [...text].length;
-  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
-}
-
-function normalizeAgent(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
-  const harness = agentText(value.harness), model = agentText(value.model);
-  return harness && model ? Object.freeze({ harness, model }) : null;
-}
-
-function validateAgent(value) {
-  const agent = normalizeAgent(value);
-  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
-  return agent;
-}
-
-function agentLabel(agent) {
-  const known = normalizeAgent(agent);
-  return known ? `${known.harness}/${known.model}` : "";
-}
-
-function sameAgent(a, b) {
-  const left = normalizeAgent(a), right = normalizeAgent(b);
-  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
-}
-
-function authorLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function normalizeAuthors(value) {
-  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
-  const list = [];
-  for (const item of value) {
-    const login = authorLogin(item);
-    if (!login) return null;
-    if (!list.includes(login)) list.push(login);
-  }
-  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
-}
-
-function validateAuthors(value) {
-  const authors = normalizeAuthors(value);
-  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
-  return authors;
-}
-
-function authorsFor(operator, agent = null) {
-  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
-  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
-}
-
-function authorsOf(authors, owner = "") {
-  const known = normalizeAuthors(authors);
-  if (known) return known;
-  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
-}
-
-const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
-const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
-
-function agentTags(agent, operators = "") {
-  const known = normalizeAgent(agent);
-  if (!known && !agentAuthored(operators)) return [];
-  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
-  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
-  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
-  return tags;
-}
-
-function agentLine(agent, operators = "") {
-  return agentTags(agent, operators).map(tag => tag.text).join(" ");
-}
-
-module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
+module.exports = __orbitUse("orbit-core/collab/store-layout.js");
 
 },
 "orbit-core/collab/store-layout.js": (module, exports) => {
@@ -20217,45 +19737,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/resend.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
-
-const RESEND_EVERYONE = "all";
-
-function notifyRound(properties) {
-  const value = Number(properties?.orbit_notify_round);
-  return Number.isSafeInteger(value) && value > 0 ? value : 0;
-}
-
-function notifySenders(properties) {
-  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
-  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
-}
-
-function mayResend(login, properties = {}, maintainers = []) {
-  if (!validLogin(login)) return false;
-  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
-  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes(RESEND_EVERYONE) || senders.includes(login);
-}
-
-module.exports = { RESEND_EVERYONE, notifyRound, notifySenders, mayResend };
-
-},
-"orbit-collab-core/document-metadata.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/document-metadata.js");
-
-},
-"orbit-collab-core/store-layout.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/store-layout.js");
-
-},
 "orbit-collab-core/diff.js": (module, exports) => {
 "use strict";
 
@@ -20383,9 +19864,12 @@ class ConfigSync {
     if (key) this.fileCache.set(p, { key, value: val }); else this.fileCache.delete(p);
     return val;
   }
-  async _writeBytes(p, buf) {
-    const folder = p.slice(0, p.lastIndexOf("/"));
+  async _ensureDir(p) {
+    const slash = p.lastIndexOf("/"), folder = slash > 0 ? p.slice(0, slash) : "";
     if (folder && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+  }
+  async _writeBytes(p, buf) {
+    await this._ensureDir(p);
     if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     else await this.adapter.write(p, buf.toString("utf8"));
   }
@@ -20411,6 +19895,9 @@ class ConfigSync {
     return { file, cur, ours: cur !== null && cur.includes(HOOK_MARK), fs, nodePath };
   }
 
+  async _needTops() { if (!this.headTops) await this.refreshHeadTops(); }
+  _clearTrust() { this.trustContext = this.authorityMemo = null; }
+  _newCtx() { return { signatures: new Map() }; }
   async start() {
     if (this.running) return;
     this.running = true;
@@ -20419,7 +19906,7 @@ class ConfigSync {
       if (this.reloads.size && Date.now() - (this.reloadsSince || 0) >= RELOAD_LATE_MS) this.scheduleReloads(true);
     });
     await this.ensureState();
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     await this.serial(async () => {
       this.resolveRole();
       if (this.role === "unknown" && !this.identityActive()) await this.loginFromGit();
@@ -20480,7 +19967,7 @@ class ConfigSync {
     this.startupAbort?.abort();
     if (this.memoDirty) void this.saveTrustMemo();
     this.memo = trust.emptyMemo();
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.trustHeadOid = "";
     cancelRestoreLeaves(this.app);
   }
@@ -20654,7 +20141,7 @@ class ConfigSync {
     if (roster !== this.memo.roster) {
       if (trust.evictRoster(this.memo)) this.noteTrustMemo();
       this.memo.roster = roster;
-      this.authorityMemo = this.trustContext = null;
+      this._clearTrust();
     }
     if (caller?._syncedHead && this.trustContext) return this.trustContext;
     const headOid = caller?.headOid || await revParseHead(this.git);
@@ -20671,18 +20158,20 @@ class ConfigSync {
   }
   async advanceTrust(headOid) {
     const from = this.trustHeadOid || this.memo.head;
-    const changed = from ? await trust.changedPaths(this.git, from, headOid, trust.trustPrefixes(this.trustOptions())) : null;
+    const attrs = new Set([".gitattributes", ...(this.memo.who?.keys() || []), ...(this.memo.facts?.keys() || []), ...(this.memo.tracked?.keys() || [])].filter(policy.isGitattributes));
+    const prefixes = [...new Set([...trust.trustPrefixes(this.trustOptions()), ...attrs])].sort();
+    const changed = from ? await trust.changedPaths(this.git, from, headOid, prefixes) : null;
     if (changed === null) this.resetTrustMemo(headOid);
     else if (changed.size) this.evictTrust([...changed]);
     this.memo.head = this.trustHeadOid = headOid;
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.noteTrustMemo();
   }
   resetTrustMemo(headOid) {
     const { texts, disk, roster } = this.memo;
     this.memo = { ...trust.emptyMemo(), head: headOid, texts, disk, roster };
     this.trustHeadOid = headOid;
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.noteTrustMemo();
   }
   async trustAuthority(ctx = null) {
@@ -20844,12 +20333,14 @@ class ConfigSync {
       }
       if (!sha) {
         if (!policy.isGitattributes(p)) return this.holdUntrusted(p, login);
-        await this.removeCommitted(p);
+        if (!await this.maskCommittedGitattributes(p)) return this.holdUntrusted(p, login);
       } else {
         const res = await this.git.run(["show", `${sha}:${p}`], { ok: [0, 128] });
         if (res.code === 0) await this._writeBytes(p, res.stdout);
         else if (!await this.absentAt(sha, p)) throw new Error((res.stderr || "").trim() || `git show ${sha.slice(0, 12)}:${p} failed`);
-        else if (!await this.removeCommitted(p)) return this.holdUntrusted(p, login);
+        else if (policy.isGitattributes(p)) {
+          if (!await this.maskCommittedGitattributes(p)) return this.holdUntrusted(p, login);
+        } else if (!await this.removeCommitted(p)) return this.holdUntrusted(p, login);
       }
       if (!sha || keepLocal || !this.deviceTrusted() || badManifest) this.rolledBack.add(p);
       this.trustCache.delete(p);
@@ -20858,15 +20349,29 @@ class ConfigSync {
     } catch (e) { this.problems.set(`restore-${p}`, t("Could not put back {path}: {error}", { path: p, error: msgOf(e) })); return false; }
   }
   async absentAt(sha, p) { try { return (await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", p], { ok: [0] })) === ""; } catch { return false; } }
-  async removeCommitted(p) {
-    if (!await this.adapter.exists(p)) return true;
-    const disk = await this.worktreeDigest(p);
+  async _unlinkSymlink(p) {
+    const root = this.git?.cwd;
+    if (!root) return false;
+    const fsp = require("node:fs").promises, full = require("node:path").join(root, ...p.split("/"));
+    try { if (!(await fsp.lstat(full)).isSymbolicLink()) return false; await fsp.unlink(full); return true; } catch { return false; }
+  }
+  async _matchesHead(p) {
+    const raw = await this._readBytes(p);
+    if (raw === null) return true;
     let head = "";
     try { head = (await this.git.text(["rev-parse", "--verify", "--quiet", `HEAD:${p}`], { ok: [0, 1, 128] })).trim().toLowerCase(); } catch { return false; }
-    if (!disk || disk.blob !== head) return false;
-    await this.adapter.remove(p);
+    if (!head) return false;
+    return trust.digestOf(raw)?.blob === head || trust.digestOf(Buffer.from(raw.toString("utf8").replace(/\r\n/g, "\n"), "utf8"))?.blob === head;
+  }
+  async _dropOrMask(p, mask) {
+    const unlinked = await this._unlinkSymlink(p);
+    if (!unlinked && await this.adapter.exists(p) && !await this._matchesHead(p)) return false;
+    if (mask) await this._writeBytes(p, Buffer.alloc(0));
+    else if (!unlinked && await this.adapter.exists(p)) await this.adapter.remove(p);
     return true;
   }
+  maskCommittedGitattributes(p) { return this._dropOrMask(p, true); }
+  removeCommitted(p) { return this._dropOrMask(p, false); }
   holdUntrusted(p, login) {
     this.rolledBack.add(p);
     const text = t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" });
@@ -20906,7 +20411,7 @@ class ConfigSync {
 
   async readSync() {
     await this.ensureState();
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
     const readText = async f => { who = this.git ? await this.authorship(f) : null; return this.trustedText(f); };
@@ -21001,7 +20506,7 @@ class ConfigSync {
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
     if (this.protectionRetryAt && Date.now() < this.protectionRetryAt) return READ_FAILED;
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(p); }
@@ -21063,7 +20568,7 @@ class ConfigSync {
   }
   async auditFile(knownWho = null) {
     if (!this.git) return null;
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("access.json");
     let who = knownWho, text;
     if (!who) { try { who = await this.authorship(p); } catch { return READ_FAILED; } }
@@ -21080,7 +20585,7 @@ class ConfigSync {
     return (this.memberRootCache = memberRootOf(isObj(shared) ? shared : null));
   }
   async accessFile() {
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("access.json"), trusted = this.deviceTrusted();
     let stamp = trusted ? "trusted:" : "member";
     if (trusted) { try { const st = await this.adapter.stat(p); stamp += st ? `${st.mtime}:${st.size}` : "none"; } catch { stamp += "none"; } }
@@ -21290,10 +20795,10 @@ class ConfigSync {
     const isChecked = p => typeof p === "string" && (p.startsWith(`${this.configDir}/`) || policy.isGitattributes(p));
     if (!paths.some(isChecked)) return [];
     if (this.git && ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync"))) await this.readSync();
-    if (this.syncError?.error === "missing" && !paths.some(policy.isGitattributes)) return [];
+    if (this.syncError?.error === "missing") return [];
     const ctx = { signatures: new Map() }, rolled = [];
     for (const p of paths) {
-      if (!isChecked(p) || (this.syncError?.error === "missing" && !policy.isGitattributes(p))) continue;
+      if (!isChecked(p)) continue;
       const kind = policy.classify(p, this.configDir);
       if (kind?.kind === "build" && before && !this.buildBefore.has(kind.id)) this.buildBefore.set(kind.id, before);
       if ((kind?.kind === "config" && kind.name === "types.json") || (!kind && /\/plugins\/[^/]+\/data\.json$/i.test(p))) continue;
@@ -21483,7 +20988,7 @@ class ConfigSync {
   async applyPathsTimed(paths, { reverted, revertedPaths = null }) {
     let items = paths.map(p => ({ path: p, kind: policy.classify(p, this.configDir) })).filter(i => i.kind);
     if (!items.length) return;
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     if (this.git) {
       const kept = [];
       for (const item of items) {
@@ -21548,7 +21053,7 @@ class ConfigSync {
     const plugins = this.app.plugins;
     if (typeof plugins?.loadManifests !== "function") return;
     try { await plugins.loadManifests(); } catch { return; }
-    const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = { signatures: new Map() };
+    const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = this._newCtx();
     for (const [id, inst] of Object.entries(plugins.plugins || {})) {
       let changed = Boolean(plugins.manifests?.[id]?.version && inst?.manifest?.version && plugins.manifests[id].version !== inst.manifest.version);
       if (!changed && id !== this.selfId && started && typeof this.adapter.stat === "function") {
@@ -21573,7 +21078,7 @@ class ConfigSync {
     }
   }
   async applyCommunity() {
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     const { ok, val: list } = await this._verifyConfig(`${this.configDir}/community-plugins.json`, "plugins-unverified", ctx, this.deviceTrusted(), true);
     if (!ok || !Array.isArray(list)) return [];
     const wanted = list.filter(id => typeof id === "string"), verified = new Set();
@@ -21596,11 +21101,11 @@ class ConfigSync {
     return res.enabled;
   }
   async applyCore() {
-    const { ok, val } = await this._verifyConfig(`${this.configDir}/core-plugins.json`, "core-unverified", { signatures: new Map() }, this.deviceTrusted(), true);
+    const { ok, val } = await this._verifyConfig(`${this.configDir}/core-plugins.json`, "core-unverified", this._newCtx(), this.deviceTrusted(), true);
     if (ok && val) await applyCorePlugins(this.app, val);
   }
   async applyApp() {
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     for (const name of ["app.json", "appearance.json"]) {
       const allowWt = this.deviceTrusted() || (this.keepsAppearance && name === "appearance.json");
       if (!(await this._verifyConfig(`${this.configDir}/${name}`, `app-unverified-${name}`, ctx, allowWt)).ok) return;
@@ -21895,8 +21400,7 @@ class ConfigSync {
   async writeJson(p, val) {
     const text = policy.formatJson(val, !p.startsWith(`${this.configDir}/`));
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
-    const folder = p.split("/").slice(0, -1).join("/");
-    if (folder && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+    await this._ensureDir(p);
     await this.adapter.write(p, text);
     if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
   }

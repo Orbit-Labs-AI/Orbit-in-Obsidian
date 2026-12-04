@@ -311,12 +311,12 @@ function markdownTargets(s) {
   }
 }
 
-function localPath(x) {
+function localPath(x, decode = true) {
   if (typeof x !== "string" || x.includes("{{") || x.includes("<%")) return "";
   let u = x.replace(/^[\x00-\x20]+/, "").replace(/[\t\r\n]/g, "");
   if (SCHEME.test(u) || u.startsWith("//")) return "";
   u = u.split("#")[0].split("?")[0];
-  return !u || !u.includes("%") ? u : u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => new TextDecoder().decode(Uint8Array.from(r.slice(1).split("%"), h => parseInt(h, 16))));
+  return !decode || !u || !u.includes("%") ? u : u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => new TextDecoder().decode(Uint8Array.from(r.slice(1).split("%"), h => parseInt(h, 16))));
 }
 
 function resolveFrom(note, p) {
@@ -332,10 +332,10 @@ function resolveFrom(note, p) {
 function noteTargets(note, s) {
   const o = new Set(), mk = maskBackticks(s);
   const addR = p => { const r = resolveFrom(note, p); if (r) o.add(norm(r)); };
-  for (const x of markdownTargets(mk)) addR(localPath(x));
+  for (const x of markdownTargets(mk)) addR(localPath(x, true));
   WIKI.lastIndex = 0;
   for (let m; (m = WIKI.exec(mk));) {
-    const p = localPath(m[1].trim());
+    const p = localPath(m[1].replace(/\\$/, "").trim(), false);
     if (p) { if (!p.startsWith("./") && !p.startsWith("../")) o.add(norm(p)); addR(p); }
   }
   return o;
@@ -792,23 +792,25 @@ class LifecycleMonitor {
   }
   async log({ since = "", limit = 100, device = "" } = {}) {
     chk((!since || (typeof since === "string" && Number.isFinite(Date.parse(since)))) && Number.isInteger(limit) && limit >= 1 && limit <= 500 && typeof device === "string");
+    const sinceIso = since ? new Date(Date.parse(since)).toISOString() : "", sinceMonth = sinceIso ? sinceIso.slice(0, 7) : "";
     const ad = this.app.vault.adapter, root = place("lifecycle"), out = [], probs = [];
     if (!await ad.exists(root)) return { entries: [], problems: probs, operations: [] };
     for (const folder of (await ad.list(root)).folders.sort().reverse()) {
-      if (since && base(folder) < since.slice(0, 7)) break;
+      const m = base(folder);
+      if (sinceMonth && /^\d{4}-\d{2}$/.test(m) && m < sinceMonth) break;
       for (const p of (await ad.list(folder)).files) {
         const own = ACT_FILE.exec(base(p))?.[1] || "";
         if (!own || (device && own !== device)) continue;
         T(await ad.read(p)).split("\n").forEach((l, i) => {
           if (!l.trim()) return;
-          try { const e = validAction(JSON.parse(l)); if (!since || iso(e.at, since) >= 0) out.push(e); }
+          try { const e = validAction(JSON.parse(l)); if (!sinceIso || iso(e.at, sinceIso) >= 0) out.push(e); }
           catch (er) { probs.push({ path: p, line: i + 1, reason: err(er) }); }
         });
       }
       if (out.length >= limit * 4) break;
     }
     out.sort((a, b) => byIso(b, a));
-    const operations = this.ops().filter(o => !since || iso(o.at, since) >= 0).reverse().slice(0, limit).map(o => ({
+    const operations = this.ops().filter(o => !sinceIso || iso(o.at, sinceIso) >= 0).reverse().slice(0, limit).map(o => ({
       ...pick(o, S("id action actor device at state restores")), ...(o.agent ? { agent: o.agent } : {}),
       documents: o.documents.map(({ path, to }) => ({ path, to })),
       attachments: o.attachments.map(({ path, to, choice, done }) => ({ path, to, choice, done })),
@@ -1252,21 +1254,44 @@ class LifecycleService {
         if (i.step !== "promote") return false;
         const src = safe(() => this.plugin.workspaceService?.get?.(i.id)?.source?.path, ""), d = src ? docByP.get(nfc(src)) : null;
         return d ? docReady(d) : allReady;
-      }), okD = 0, badD = 0;
+      });
+      const doneDocs = [], failDocs = [];
+      let okD = 0, badD = 0;
       for (const d of op.documents) {
-        if (docDone(d)) { okD++; continue; }
+        if (docDone(d)) { okD++; doneDocs.push(d.path); continue; }
         try {
           if (arch) chk(Boolean(d.to), t("{path} is live again.", { path: d.path }));
           await this.actFile(d.path, arch ? d.to : "");
-          okD++;
-        } catch (e) { badD++; errs.push({ target: d.path, error: err(e) }); }
+          okD++; doneDocs.push(d.path);
+        } catch (e) { badD++; failDocs.push(d.path); errs.push({ target: d.path, error: err(e) }); }
       }
-      if (!badD) for (const d of dirs) { const f = this.fileAt(d); if (isDir(f) && !walk(f, hiddenPath).length) try { await this.actFile(d); } catch {} }
+      const isEmptyDir = async (d, f) => {
+        if (!isDir(f) || (f.children?.length || 0) > 0) return false;
+        const root = this.app.vault.adapter?.getBasePath?.();
+        if (root) {
+          try { return (await fs.promises.readdir(nodePath.join(root, ...d.split("/")))).length === 0; }
+          catch { return false; }
+        }
+        try {
+          const ls = await this.app.vault.adapter.list(d);
+          return !(ls.files?.length || ls.folders?.length);
+        } catch { return false; }
+      };
+      if (!badD) for (const d of dirs) { const f = this.fileAt(d); if (await isEmptyDir(d, f)) try { await this.actFile(d); } catch {} }
       const atts = [];
       if (okD > 0 || !op.documents.length) {
-        items = await exec(items, i => i.step !== "promote");
+        let okItems = null, blockedAtts = null;
+        if (badD > 0) {
+          const g = await this.graph();
+          const forOk = this.itemsOf(op, doneDocs, g), forBad = this.itemsOf(op, failDocs, g);
+          okItems = new Set([...forOk].filter(k => !forBad.has(k)));
+          blockedAtts = this.linkedFrom(failDocs);
+          for (const p of failDocs) for (const [ak, us] of g.usersOf) if (us.has(pathKey(p))) blockedAtts.add(ak);
+        }
+        items = await exec(items, i => i.step !== "promote" && (!okItems || okItems.has(ik(i))));
         for (const a of op.attachments) {
           if (a.done || a.choice === "keep") { atts.push({ ...a, done: true }); continue; }
+          if (blockedAtts && (blockedAtts.has(a.path) || blockedAtts.has(pathKey(a.path)))) { atts.push(a); continue; }
           try { await this.actFile(a.path, a.choice === "archive" ? a.to : ""); atts.push({ ...a, done: true }); }
           catch (e) { atts.push(a); errs.push({ target: a.path, error: err(e) }); }
         }
@@ -1342,7 +1367,7 @@ class LifecycleService {
     const atts = op.attachments.filter(a => a.done && a.choice === "archive" && a.to && (!linked || linked.has(a.to)));
     return { items, atts, blocked: items.filter(i => i.done && STEP_UNDO[i.step] && this.held(i.kind, i.id)) };
   }
-  async undo(op, { docs = null, keys: ks = null, linked = null } = {}) {
+  async undo(op, { docs = null, keys: ks = null, linked = null, parse = null } = {}) {
     const api = this.plugin.api, errs = [], items = [], atts = [], sel = this.undoPick(op, ks, linked);
     chk(!sel.blocked.length, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: sel.blocked.length }));
     for (const i of sel.items) {
@@ -1360,7 +1385,7 @@ class LifecycleService {
       documents: (docs || op.documents).map(d => ({ path: d.path, to: "", documentId: d.documentId || "" })), items, attachments: atts, restores: [op.id],
     }), errs.length ? "partial" : "applied", errs);
     await this.writeOp(w);
-    await this.monitor()?.finalize(w, { parse: w.documents.map(d => d.path) });
+    await this.monitor()?.finalize(w, { parse: parse || w.documents.map(d => d.path) });
     return w;
   }
 
@@ -1373,53 +1398,69 @@ class LifecycleService {
   async restore({ path = "", operation = "", dryRun = false } = {}) {
     await this.ensureLoaded();
     chk(Boolean(this.actor()), t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    const f = this.facts(), m = this.rMatch(path);
-    const want = this.operations().filter(o => o.action !== "restore" && !f.reverted.has(o.id) && o.state !== "rolled-back" && (operation ? o.id === operation : o.documents.some(m)));
-    chk(want.length > 0, t("No archive or deletion of {path} can be restored.", { path: operation || path }));
-    const moves = [], plans = [], g = await this.graph();
     const tgtOf = p => {
       const d = dir(p);
       if (!d || this.exists(d)) return p;
-      const mv = this.follow(d);
-      return mv && mv !== d && this.exists(mv) && !archivedPath(mv, this.app) ? `${mv}/${base(p)}` : p;
-    };
-    for (const op of want) {
-      const rec = f.recorded?.get(op.id) || new Set(), docs = op.documents.filter(d => !rec.has(nfc(d.path)) && (operation || m(d))), ms = [];
-      for (const d of docs) {
-        const at0 = d.to ? (this.exists(d.to) ? d.to : this.follow(d.to)) : "";
-        const fr = op.action === "archive" && at0 && nfc(at0) !== nfc(d.path) && this.exists(at0) ? this.fileAt(at0)?.path || at0 : "";
-        if (this.exists(d.path)) {
-          chk(!fr || (d.documentId && this.docId(d.path) === d.documentId), t("{path} is taken by another document. Rename or move that one first, then restore.", { path: d.path }));
-          continue;
-        }
-        const mv = fr ? { from: fr, to: tgtOf(d.path), op: op.id, path: d.path } : { from: "", to: d.path, op: op.id, missing: true };
-        ms.push(mv);
-        moves.push(mv);
+      const parts = d.split("/");
+      for (let i = parts.length; i >= 1; i--) {
+        const pre = parts.slice(0, i).join("/"), mv = this.follow(pre);
+        if (mv && mv !== pre && this.exists(mv) && !archivedPath(mv, this.app)) return [mv, ...parts.slice(i), base(p)].join("/");
       }
-      const full = rec.size + docs.length >= op.documents.length;
-      const ks = full ? null : this.itemsOf(op, [...docs.map(d => d.path), ...ms.flatMap(x => [x.from, x.to])], g);
-      const linked = full ? null : this.linkedFrom([...ms.map(x => x.from), ...docs.map(d => d.path)]);
-      plans.push({ op, docs, keys: ks, linked, sel: this.undoPick(op, ks, linked) });
-    }
-    const miss = moves.filter(x => x.missing);
+      return p;
+    };
+    const buildPlan = async () => {
+      const f = this.facts(), m = this.rMatch(path);
+      const want = this.operations().filter(o => o.action !== "restore" && !f.reverted.has(o.id) && o.state !== "rolled-back" && (operation ? o.id === operation : o.documents.some(m)));
+      chk(want.length > 0, t("No archive or deletion of {path} can be restored.", { path: operation || path }));
+      const moves = [], plans = [], g = await this.graph();
+      for (const op of want) {
+        const rec = f.recorded?.get(op.id) || new Set(), docs = op.documents.filter(d => !rec.has(nfc(d.path)) && (operation || m(d))), ms = [];
+        for (const d of docs) {
+          const at0 = d.to ? (this.exists(d.to) ? d.to : this.follow(d.to)) : "";
+          const fr = op.action === "archive" && at0 && nfc(at0) !== nfc(d.path) && this.exists(at0) ? this.fileAt(at0)?.path || at0 : "";
+          const to = fr ? tgtOf(d.path) : d.path;
+          for (const checkPath of to === d.path ? [d.path] : [d.path, to]) {
+            if (!this.exists(checkPath)) continue;
+            chk(!fr || (d.documentId && this.docId(checkPath) === d.documentId), t("{path} is taken by another document. Rename or move that one first, then restore.", { path: checkPath }));
+            break;
+          }
+          if (this.exists(d.path) || (to !== d.path && this.exists(to))) continue;
+          const mv = fr ? { from: fr, to, op: op.id, path: d.path } : { from: "", to: d.path, op: op.id, missing: true };
+          ms.push(mv);
+          moves.push(mv);
+        }
+        const full = rec.size + docs.length >= op.documents.length;
+        const ks = full ? null : this.itemsOf(op, [...docs.map(d => d.path), ...ms.flatMap(x => [x.from, x.to])], g);
+        const linked = full ? null : this.linkedFrom([...ms.map(x => x.from), ...docs.map(d => d.path)]);
+        const actual = new Map(ms.map(x => [nfc(x.path), x.to]));
+        const parse = docs.map(d => actual.get(nfc(d.path)) || d.path);
+        plans.push({ op, docs, keys: ks, linked, parse, sel: this.undoPick(op, ks, linked) });
+      }
+      return { want, moves, plans, miss: moves.filter(x => x.missing) };
+    };
     if (dryRun) {
-      const seen = new Set(), items = [], attachments = [];
+      const { want, moves, plans, miss } = await buildPlan(), seen = new Set(), items = [], attachments = [];
       for (const { sel } of plans) {
         for (const i of sel.items) if ((i.choice === "archive" || i.choice === "delete") && !seen.has(ik(i))) { seen.add(ik(i)); items.push(i); }
         attachments.push(...sel.atts);
       }
       return { dryRun: true, operations: want.map(o => o.id), moves, missing: miss.map(x => x.to), items, attachments };
     }
-    chk(!miss.length, t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: miss.slice(0, 3).map(x => x.to).join(", ") }));
-    this.plugin.workspaceService.assertWrite();
-    for (const x of moves) chk(this.can("move", x.from, { to: x.to }), t("You may not {action} {path}; ask its owner.", { action: t("restore"), path: x.from }));
-    const blk = plans.reduce((n, p) => n + p.sel.blocked.length, 0);
-    chk(!blk, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blk }));
     const operations = await this.withLock(() => this.withSync(async () => {
+      const { want, moves, plans, miss } = await buildPlan();
+      chk(!miss.length, t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: miss.slice(0, 3).map(x => x.to).join(", ") }));
+      this.plugin.workspaceService.assertWrite();
+      for (const x of moves) chk(this.can("move", x.from, { to: x.to }), t("You may not {action} {path}; ask its owner.", { action: t("restore"), path: x.from }));
+      const blk = plans.reduce((n, p) => n + p.sel.blocked.length, 0);
+      chk(!blk, t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blk }));
       const out = [], moved = [];
-      try { for (const x of moves) { await this.actFile(x.from, x.to); moved.push(x); } }
-      catch (e) { for (const x of moved.reverse()) try { await this.actFile(x.to, x.from); } catch {} throw e; }
-      for (const p of plans) out.push(await this.undo(p.op, p));
+      try {
+        for (const x of moves) { await this.actFile(x.from, x.to); moved.push(x); }
+        for (const p of plans) out.push(await this.undo(p.op, p));
+      } catch (e) {
+        if (!out.length) for (const x of moved.reverse()) try { await this.actFile(x.to, x.from); } catch {}
+        throw e;
+      }
       try {
         const back = [...new Set([...moves.flatMap(x => [x.to, x.path]), ...plans.flatMap(p => p.docs.map(d => d.path))])];
         await this.reviveMore(back, new Set(want.map(o => o.id)), await this.graph());

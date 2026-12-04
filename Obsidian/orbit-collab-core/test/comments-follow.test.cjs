@@ -123,3 +123,79 @@ test("the Git history source reads a long history in chunks after a checkpoint, 
   const rest = await source.versions("Notes/a.md", { hash: "unknown" }, { base: shas[0], after: shas[140], limit: 32 });
   assert.equal(rest.start.id, shas[140]); assert.equal(rest.start.text, texts[140]); assert.equal(rest.versions.length, 9); assert.equal(rest.more, false);
 });
+
+test("SL-P0-3: Git history source follows comment anchors across orbit-sync merge commits where shared collab is Parent 2", async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { execFileSync } = require("node:child_process");
+  const { GitHistory } = require("../git-history");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-merge-follow-"));
+  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const g = (...a) => execFileSync("git", a, { cwd: root, env, encoding: "utf8" }).trim();
+  const git = new GitHistory({ root });
+  try {
+    g("init", "-q", "-b", "collab");
+    fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
+    const v0 = "Intro.\n\nBase paragraph.\n\nOutro.\n";
+    const v1 = "Intro.\n\nTeam paragraph v1.\n\nOutro.\n";
+    const v2 = "Intro.\n\nTeam paragraph v2 rewritten.\n\nOutro.\n";
+    fs.writeFileSync(path.join(root, "Notes/a.md"), v0);
+    g("add", "-A"); g("commit", "-q", "-m", "base");
+    const c0 = g("rev-parse", "HEAD");
+    g("checkout", "-q", "-b", "remote-collab");
+    fs.writeFileSync(path.join(root, "Notes/a.md"), v1);
+    g("add", "-A"); g("commit", "-q", "-m", "remote-v1");
+    const c1 = g("rev-parse", "HEAD"), blob1 = g("rev-parse", `${c1}:Notes/a.md`);
+    fs.writeFileSync(path.join(root, "Notes/a.md"), v2);
+    g("add", "-A"); g("commit", "-q", "-m", "remote-v2");
+    const c2 = g("rev-parse", "HEAD");
+    g("checkout", "-q", "collab");
+    fs.writeFileSync(path.join(root, "Notes/local.md"), "local spur\n");
+    g("add", "-A"); g("commit", "-q", "-m", "local-spur");
+    const localHead = g("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(root, "Notes/a.md"), v2);
+    g("add", "-A");
+    const tree = g("write-tree");
+    const mergeSha = g("commit-tree", tree, "-p", localHead, "-p", c2, "-m", "sync merge");
+    g("reset", "-q", "--hard", mergeSha);
+    assert.equal(g("rev-parse", "HEAD^1"), localHead);
+    assert.equal(g("rev-parse", "HEAD^2"), c2);
+    const source = createGitHistorySource({ git });
+    assert.equal(source.revision(), mergeSha);
+    const hist = await source.versions("Notes/a.md", { blob: blob1, quote: "Team paragraph v1." });
+    assert.ok(hist, "must bind Parent 2 commit across merge");
+    assert.equal(hist.base.id, c1);
+    assert.equal(hist.base.text, v1);
+    assert.ok(hist.versions.length >= 1);
+    assert.equal(hist.versions.at(-1).text, v2);
+    assert.ok(c0 && mergeSha);
+  } finally { git.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("SL-P1-5 & SL-P2-2: unreadable resume start blob returns null instead of undefined string, and enqueue honors path changes", async () => {
+  const { shas, git } = fakeGit(["v0\n", "v1\n", "v2\n"]);
+  git.blobs = async wanted => new Map(wanted.map(b => [b, { text: undefined, truncated: true }]));
+  const source = createGitHistorySource({ git });
+  assert.equal(await source.versions("Notes/a.md", { hash: "h" }, { base: shas[0], after: shas[1], limit: 10 }), null);
+
+  let releaseFirst;
+  const pathsSeen = [];
+  const store = new Map();
+  const app = { loadLocalStorage: k => store.get(k), saveLocalStorage: (k, v) => store.set(k, v) };
+  registerHistorySource(app, {
+    revision: () => "r1",
+    versions: async p => {
+      pathsSeen.push(p);
+      if (pathsSeen.length === 1) await new Promise(r => { releaseFirst = r; });
+      return { base: { id: "c1", text: "alpha\n" }, start: null, versions: [], more: false, total: 0 };
+    },
+  });
+  const follower = createAnchorFollower(app);
+  const root = { id: "t1", values: { anchor: { kind: "range", from: 0, to: 5, quote: "alpha", prefix: "", suffix: "\n", documentHash: "a".repeat(64) } } };
+  await follower.follow(root, { path: "old.md", raw: "alpha\n" });
+  while (!releaseFirst) await new Promise(r => setTimeout(r, 1));
+  await follower.follow(root, { path: "new.md", raw: "alpha\n" });
+  releaseFirst();
+  await follower.idle();
+  assert.deepEqual(pathsSeen, ["old.md", "new.md"]);
+  follower.dispose();
+});

@@ -281,7 +281,13 @@ class CommentsCorePlugin extends Plugin {
     else this.scheduleBubbles();
   }
 
-  showsAny(paths) { return !Array.isArray(paths) || (this.app.workspace?.getLeavesOfType?.("markdown") || []).some(l => paths.includes(l.view?.file?.path)); }
+  requireActive() { if (!this.active) throw new Error("Orbit Comments is disabled."); }
+  fileAt(p) { return this.app.vault.getAbstractFileByPath?.(p) || null; }
+  mdLeaves() { return this.app.workspace?.getLeavesOfType?.("markdown") || []; }
+  activeView() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || null; }
+  loadRawSettings() { return typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.(); }
+  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : this.saveData?.(v); }
+  showsAny(paths) { return !Array.isArray(paths) || this.mdLeaves().some(l => paths.includes(l.view?.file?.path)); }
 
   startViews() {
     if (!this.active || this.viewsStarted) return;
@@ -325,13 +331,13 @@ class CommentsCorePlugin extends Plugin {
   }
 
   renderDiscussion(parent, opts = {}) {
-    if (!this.active) throw new Error("Orbit Comments is disabled.");
+    this.requireActive();
     this.ensureProvider();
     return this.track(this.discussionModule().renderDiscussion(parent, { ...opts, app: opts.app || this.app }));
   }
 
   openDiscussion(opts = {}) {
-    if (!this.active) throw new Error("Orbit Comments is disabled.");
+    this.requireActive();
     this.ensureProvider();
     return this.track(this.discussionModule().openDiscussion({ ...opts, app: opts.app || this.app }));
   }
@@ -349,7 +355,7 @@ class CommentsCorePlugin extends Plugin {
     return tracked;
   }
 
-  activeMarkdown() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || this.lastMarkdown; }
+  activeMarkdown() { return this.activeView() || this.lastMarkdown; }
 
   async run(action) {
     try { await action(); return true; }
@@ -381,7 +387,7 @@ class CommentsCorePlugin extends Plugin {
   windowClosed(doc) { if (doc) { this.readingMarks?.get(doc)?.dispose(); this.dropToolbar(doc); } }
 
   async open({ path = "", topicId = "", commentId = "", focus = true } = {}) {
-    if (!this.active) throw new Error("Orbit Comments is disabled.");
+    this.requireActive();
     if (topicId || commentId) return this.reveal({ topicId, commentId });
     if (!path) throw new Error("Open a Markdown document first.");
     await require("../collab/reveal").revealInNote(this.app, { path, flash: false }, { focus });
@@ -395,7 +401,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   async reveal(req = {}) {
-    if (!this.active) throw new Error("Orbit Comments is disabled.");
+    this.requireActive();
     const { topicId: given = "", commentId = "", leaf = "", path: hint = "", sidebar = false } = typeof req === "string" ? { topicId: req } : req || {};
     if (leaf && !LEAVES.includes(leaf)) throw new Error("Choose where to open the note: tab, split, window or current.");
     const api = this.requireProvider(), topicId = given || api.get("comment", commentId)?.values.documentId || "";
@@ -410,12 +416,12 @@ class CommentsCorePlugin extends Plugin {
       if (loc.status === "pending") { await api.comments.refresh({ scan: true }); loc = api.comments.location(topicId); }
     }
     const anchor = root.values.anchor, whole = anchor.kind === "document", known = loc.path || anchor.path;
-    const path = !this.app.vault.getAbstractFileByPath?.(known) && hint && this.app.vault.getAbstractFileByPath?.(hint) ? hint : known;
+    const path = !this.fileAt(known) && hint && this.fileAt(hint) ? hint : known;
     const attached = !whole && loc.status === "attached", status = whole || (attached && loc.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false }
       : attached ? { path, from: loc.from, to: loc.to, quote: loc.quote, line: loc.line, flash: false }
         : { path, line: Number.isInteger(loc.lastLine) ? loc.lastLine : undefined, quote: anchor.quote, flash: true };
-    if (!attached && !this.app.vault.getAbstractFileByPath?.(path)) {
+    if (!attached && !this.fileAt(path)) {
       if (sidebar) (await this.showSidebar({ path, topicId, focus: false }))?.revealThread?.(topicId, { commentId });
       this.showThread(topicId, { commentId });
       return sidebar ? { ok: true, status: "detached", topicId, path } : { ok: true, status: "detached" };
@@ -426,7 +432,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   async openAt(target, leaf) {
-    const file = this.app.vault.getAbstractFileByPath(target.path);
+    const file = this.fileAt(target.path);
     if (leaf === "split" || leaf === "window") {
       if (!file || file.children !== undefined) throw new Error("Document thread is unavailable.");
       const pane = this.app.workspace.getLeaf(leaf);
@@ -463,7 +469,7 @@ class CommentsCorePlugin extends Plugin {
       let timer = null;
       const finish = r => { this.railWaiters.delete(check); clearTimeout(timer); resolve(r); return true; };
       const check = () => {
-        const v = this.app.workspace.getActiveViewOfType(MarkdownView);
+        const v = this.activeView();
         if (!this.active) return finish(null);
         if (v?.file?.path !== path) return false;
         if (!this.settings.margin) return finish(null);
@@ -472,7 +478,7 @@ class CommentsCorePlugin extends Plugin {
       };
       if (check()) return;
       this.railWaiters.add(check);
-      timer = setTimeout(() => { const v = this.app.workspace.getActiveViewOfType(MarkdownView); finish(v?.file?.path === path ? this.railOf(v) : null); }, 1500);
+      timer = setTimeout(() => { const v = this.activeView(); finish(v?.file?.path === path ? this.railOf(v) : null); }, 1500);
     });
   }
 
@@ -487,7 +493,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   underlineAnchor(topicId) {
-    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const view = this.activeView();
     let mark = null;
     const current = () => {
       if (!mark?.isConnected || !(mark.dataset.orbitTopics || "").split(" ").includes(topicId)) mark = this.markOf(view, topicId);
@@ -503,7 +509,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   showThread(topicId, { anchor = null, commentId = "" } = {}) {
-    if (!this.active) throw new Error("Orbit Comments is disabled.");
+    this.requireActive();
     const el = anchor?.ownerDocument && typeof anchor.getBoundingClientRect === "function" ? anchor : null;
     const fresh = el ? this.underlineAnchor(topicId) : null;
     const target = el ? Object.assign(() => (el.isConnected ? el.getBoundingClientRect() : fresh()), { ownerDocument: el.ownerDocument }) : anchor || this.underlineAnchor(topicId);
@@ -514,7 +520,7 @@ class CommentsCorePlugin extends Plugin {
     if (!this.active || !topicId) return;
     this.flashing = { id: topicId, until: Date.now() + 1700 };
     this.flashCommentEditors?.(topicId);
-    for (const d of new Set(this.app.workspace.getLeavesOfType?.("markdown").map(l => l.view?.containerEl?.ownerDocument).filter(Boolean))) {
+    for (const d of new Set(this.mdLeaves().map(l => l.view?.containerEl?.ownerDocument).filter(Boolean))) {
       for (const l of d.body?.querySelectorAll?.(".orbit-comment-reading-line") || []) {
         if ((l.dataset.orbitTopics || "").split(" ").includes(topicId)) l.classList.add("is-flash");
       }
@@ -601,7 +607,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null, onEnd = null } = {}) {
-    const reattach = this.reattaching, file = view?.file || this.app.vault.getAbstractFileByPath?.(anchor.path) || null;
+    const reattach = this.reattaching, file = view?.file || this.fileAt(anchor.path);
     if (reattach && reattach.path === anchor.path) {
       if (anchor.kind !== "range") throw new Error("Select the new passage first.");
       this.reattaching = null;
@@ -678,7 +684,7 @@ class CommentsCorePlugin extends Plugin {
 
   sameFile(path, file, api, actor, view = null) {
     return this.provider() === api && api.getActor() === actor && (!view || view.file === file)
-      && (!file || file.path === path) && this.app.vault.getAbstractFileByPath(path) === file;
+      && (!file || file.path === path) && this.fileAt(path) === file;
   }
 
   async captureEditor(editor, view, selection = true) {
@@ -694,7 +700,7 @@ class CommentsCorePlugin extends Plugin {
   async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text", { onEnd = null } = {}) {
     const editor = view.editor, { file, path } = expected, api = this.requireProvider(), actor = api.getActor();
     const cur = () => Boolean(file) && this.active && editor?.getValue?.() === raw && this.sameFile(path, file, api, actor, view);
-    if (!file || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
+    if (!file || view.file !== file || file.path !== path || this.fileAt(path) !== file) throw new Error(CHANGED);
     let saved = await this.app.vault.read(file);
     if (normalized(saved) !== normalized(raw)) {
       if (editor?.getValue?.() !== raw || typeof view.save !== "function") throw new Error(CHANGED);
@@ -733,7 +739,7 @@ class CommentsCorePlugin extends Plugin {
   }
 
   async capturePassage(path, info, geometry = null, expectedFile = null) {
-    const api = this.requireProvider(), actor = api.getActor(), doc = rangesMod().documentOf(api.comments, path), file = this.app.vault.getAbstractFileByPath(path);
+    const api = this.requireProvider(), actor = api.getActor(), doc = rangesMod().documentOf(api.comments, path), file = this.fileAt(path);
     if (!doc || !file || (expectedFile && expectedFile !== file)) throw new Error("Source is unavailable or excluded.");
     const text = normalized(await this.app.vault.read(file)), lines = text.split("\n");
     if (text !== normalized(info.text) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)
@@ -789,7 +795,7 @@ class CommentsCorePlugin extends Plugin {
     this.readingAllowed = allowed;
     const wanted = new Set();
     if (this.active && this.settings.margin) {
-      for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
+      for (const { view } of this.mdLeaves()) {
         const path = view?.file?.path;
         if (view?.getMode?.() !== "preview" || typeof path !== "string" || !path.endsWith(".md") || hiddenIn(path, this.adapter || undefined)) continue;
         const scroller = this.scrollerOf(view);
@@ -845,9 +851,8 @@ class CommentsCorePlugin extends Plugin {
     this.settings = { ...settingsFrom(merged), ...saveDeviceSettings(this.app, merged, this.settingsAccount, this.deviceKey()) };
     this.applySettings();
     if (Object.keys(patch).every(k => !Object.hasOwn(storedValues(this.settings), k))) return this.saving;
-    const save = v => (typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : this.saveData?.(v));
     this.saving = (this.saving || Promise.resolve())
-      .then(() => (this.active ? save(storedValues(this.settings)) : undefined))
+      .then(() => (this.active ? this.saveRawSettings(storedValues(this.settings)) : undefined))
       .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
@@ -857,7 +862,7 @@ class CommentsCorePlugin extends Plugin {
     const acc = this.account();
     let next;
     try {
-      const data = await (typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.());
+      const data = await this.loadRawSettings();
       next = { ...settingsFrom(data), ...deviceSettings(this.app, data, acc, this.deviceKey()) };
     } catch { return; }
     if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
@@ -878,7 +883,7 @@ class CommentsCorePlugin extends Plugin {
   async updateSnapshots(docs, dirty) {
     for (const p of dirty) this.pendingDirty.add(p);
     const token = this.snapshotToken = {}, api = this.provider(), next = new Map(), reads = [];
-    const leaves = this.app.workspace.getLeavesOfType("markdown"), shown = leaves.filter(l => onScreen(l.view));
+    const leaves = this.mdLeaves(), shown = leaves.filter(l => onScreen(l.view));
     for (const { view } of [...shown, ...leaves.filter(l => !shown.includes(l))]) {
       const file = view.file, path = file?.path, doc = docs.get(path);
       if (!doc || next.has(path)) continue;
@@ -908,7 +913,7 @@ class CommentsCorePlugin extends Plugin {
     try {
       const raw = await this.app.vault.read(file);
       return this.active && this.provider() === api && view.file === file && file.path === path
-        && this.app.vault.getAbstractFileByPath(path) === file && digest(raw) === doc.documentHash
+        && this.fileAt(path) === file && digest(raw) === doc.documentHash
         ? { file, hash: doc.documentHash, text: normalized(raw) } : null;
     } catch { return null; }
   }
@@ -936,7 +941,7 @@ class CommentsCorePlugin extends Plugin {
     const api = this.provider(), comments = api?.comments;
     if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
     if (this.viewsStarted) this.useAccount();
-    const leaves = this.app.workspace?.getLeavesOfType?.("markdown") || [], docs = new Map();
+    const leaves = this.mdLeaves(), docs = new Map();
     for (const { view } of leaves) {
       const p = view?.file?.path;
       if (p && !docs.has(p)) { const d = rangesMod().documentOf(comments, p); if (d) docs.set(p, d); }
@@ -950,7 +955,7 @@ class CommentsCorePlugin extends Plugin {
     this.reviveReadingViews(leaves, docs);
     const live = new Set(leaves.map(l => l.view));
     if (this.lastMarkdown && !live.has(this.lastMarkdown)) this.lastMarkdown = null;
-    const cur = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const cur = this.activeView();
     if (cur?.file) this.lastMarkdown = cur;
     const boardReady = this.hasBoard();
     for (const [v, e] of this.bubbles) if (!live.has(v) || !docs.has(v.file?.path) || v.file?.path !== e.path) {

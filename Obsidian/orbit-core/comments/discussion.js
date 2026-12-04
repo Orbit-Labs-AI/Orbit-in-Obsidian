@@ -223,6 +223,8 @@ function renderDiscussion(parent, options = {}) {
   const badge = node(toggle, "span", "orbit-ui-btn-label orbit-discussion-count");
 
   const release = child => { if (child) component.removeChild(child); };
+  const hasDraftText = () => Boolean((draft.text || "").trim());
+  const openReplies = id => { draft.replies = [...new Set([...(draft.replies || []), id])]; };
   const resetEdit = id => { if (id && draft.editDrafts) delete draft.editDrafts[id]; draft.editId = draft.editText = draft.editOriginal = ""; };
   const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
   const renderPath = () => safe(() => {
@@ -368,7 +370,7 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function staleState(api) {
-    if (!(draft.text || "").trim() || !api) return "";
+    if (!hasDraftText() || !api) return "";
     if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
     const cur = safe(() => topicRevision(api));
     if (!cur) return "";
@@ -469,7 +471,7 @@ function renderDiscussion(parent, options = {}) {
       if (entry.recordId) { entry.state = "sent"; entry.sentAt = Date.now(); return; }
       entry.state = "failed";
       entry.message = failureText(err, false);
-      if (!(draft.text || "").trim()) restorePost(entry);
+      if (!hasDraftText()) restorePost(entry);
     } finally { if (S.alive) refresh(); }
   }
 
@@ -1140,14 +1142,14 @@ function renderDiscussion(parent, options = {}) {
       if (layout.earlier > 0 && e.record.id === layout.rootId) {
         items.push(extraBtn("earlier", JSON.stringify([layout.earlier, base.language]), {
           label: t("Earlier replies: {count}", { count: layout.earlier }), icon: "chevrons-up-down", variant: "quiet", size: "small",
-          onClick: () => { draft.folded = false; draft.replies = [...new Set([...(draft.replies || []), layout.rootId])]; refresh(); },
+          onClick: () => { draft.folded = false; openReplies(layout.rootId); refresh(); },
         }, "orbit-discussion-earlier", ["aria-expanded", "false"]));
       }
       if (!layout.foldedNow && layout.moreAfter.has(e.record.id)) {
         const info = layout.moreAfter.get(e.record.id);
         items.push(extraBtn(`more:${info.root}`, JSON.stringify([info.count, base.language]), {
           label: t("Show {count} more replies", { count: info.count }), icon: "corner-down-right", variant: "link", size: "small",
-          onClick: () => { draft.replies = [...new Set([...(draft.replies || []), info.root])]; refresh(); },
+          onClick: () => { openReplies(info.root); refresh(); },
         }, "orbit-discussion-replies"));
       }
     }
@@ -1160,12 +1162,12 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function updateComposer() {
-    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
+    toggle.classList.toggle("has-draft", hasDraftText());
     if (!S.ui) return;
     S.ui.stale.hidden = !S.staleKind;
     setText(S.ui.staleText, S.staleKind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : S.staleKind ? t("This topic changed while you were writing.") : "");
     S.ui.review.disabled = S.busy || !S.writableNow;
-    S.ui.post.disabled = S.busy || !S.writableNow || S.topicBlocked || Boolean(S.staleKind) || !(draft.text || "").trim();
+    S.ui.post.disabled = S.busy || !S.writableNow || S.topicBlocked || Boolean(S.staleKind) || !hasDraftText();
   }
 
   function refreshToggle(api, list) {
@@ -1178,7 +1180,7 @@ function renderDiscussion(parent, options = {}) {
     setText(badge, S.count ? String(S.count) : "");
     badge.hidden = !S.count;
     toggle.classList.toggle("mod-icon", !S.count);
-    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
+    toggle.classList.toggle("has-draft", hasDraftText());
   }
 
   function refresh() {
@@ -1201,7 +1203,7 @@ function renderDiscussion(parent, options = {}) {
     if (S.previewPath !== path) { S.previewPath = path; S.composer?.refreshPreview(); S.editEditor?.refreshPreview(); }
     if (S.composer && S.composer.getValue() !== (draft.text || "") && !S.composer.hasFocus()) S.composer.setValue(draft.text || "");
     refreshToggle(api, list);
-    const hasDraft = Boolean((draft.text || "").trim()), resolved = safe(() => resolvedTopic(api), false);
+    const hasDraft = hasDraftText(), resolved = safe(() => resolvedTopic(api), false);
     const topicRoot = safe(() => (topicKind === "document" ? api?.get("comment", topicId) : null));
     ui.body.hidden = false;
     root.classList.add("is-open");
@@ -1279,7 +1281,7 @@ function renderDiscussion(parent, options = {}) {
       let o = target;
       for (const w = new Set(); o.values.parentId && byId.has(o.values.parentId) && !w.has(o.id);) { w.add(o.id); o = byId.get(o.values.parentId); }
       draft.folded = false;
-      draft.replies = [...new Set([...(draft.replies || []), o.id])];
+      openReplies(o.id);
     }
     reveal(root);
     setOpen(true);

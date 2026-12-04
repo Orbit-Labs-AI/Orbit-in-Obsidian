@@ -501,11 +501,17 @@ class SyncSettings extends PluginSettingTab {
     c.classList.add("orbit-sync-settings");
     const save = patch => void p.run(async () => { if (!p.active) return; await p.updateLocal(patch); this.display(); });
     const row = (name, desc) => { const s = new Setting(c).setName(name); return desc ? s.setDesc(desc) : s; };
+    const toggleRow = (name, desc, val, fn) => row(name, desc).addToggle(x => x.setValue(val).onChange(fn));
+    const textRow = (name, desc, field, ph, val, ms, fn) => row(name, desc).addText(x => {
+      x.inputEl.dataset.field = field;
+      x.setPlaceholder(ph).setValue(val).onChange(v => this.later(field, ms, () => fn(v.trim())));
+    });
     row(t("Git sync")).setHeading();
-    row(
+    toggleRow(
       t("Sync this vault with Git"),
       t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."),
-    ).addToggle(x => x.setValue(loc.enabled).onChange(v => save({ enabled: v })));
+      loc.enabled, v => save({ enabled: v }),
+    );
     const st = row(t("Status"), p.statusText(p.statusInfo()));
     button(st.controlEl, t("Details"), () => p.openPanel(), { hook: "details" });
     this.statusRef = this.app.workspace.on("orbit-sync:changed", () => {
@@ -515,21 +521,17 @@ class SyncSettings extends PluginSettingTab {
       s.sliderEl.dataset.field = "fetch-seconds";
       s.setLimits(5, 120, 5).setValue(loc.fetchSeconds).setDynamicTooltip().onChange(v => this.later("fetchSeconds", 400, () => save({ fetchSeconds: v })));
     });
-    row(t("Git program"), t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.")).addText(x => {
-      x.inputEl.dataset.field = "git-binary";
-      x.setPlaceholder("git").setValue(loc.gitBinary).onChange(v => this.later("gitBinary", 800, () => save({ gitBinary: v.trim() })));
-    });
-    row(
+    textRow(t("Git program"), t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."), "git-binary", "git", loc.gitBinary, 800, gitBinary => save({ gitBinary }));
+    textRow(
       t("Synced branch"),
       t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."),
-    ).addText(x => {
-      x.inputEl.dataset.field = "branch";
-      x.setPlaceholder("collab").setValue(loc.branch || "").onChange(v => this.later("branch", 800, () => save({ branch: v.trim(), upstream: "" })));
-    });
-    row(
+      "branch", "collab", loc.branch || "", 800, branch => save({ branch, upstream: "" }),
+    );
+    toggleRow(
       t("Let Obsidian Git sync this device"),
       t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."),
-    ).addToggle(x => x.setValue(loc.letObsidianGit).onChange(v => save({ letObsidianGit: v })));
+      loc.letObsidianGit, v => save({ letObsidianGit: v }),
+    );
     const team = p.api?.teamSettings?.(p.manifest?.id || "orbit-sync") || { managed: false, editable: false };
     row(
       t("Ask GitHub before each check"),
@@ -921,7 +923,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const changing = new Set(await list()), open = new Map();
     for (const v of views) if (changing.has(v.file.path)) open.set(v.file.path, [...(open.get(v.file.path) || []), v]);
     if (!open.size) return null;
-    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [];
+    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [], heldReloaded = new WeakSet();
     let reloadHeld = false;
     for (const [p, items] of open) {
       for (const view of items) {
@@ -932,7 +934,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
         const wrapper = function (...args) {
           const sourceMode = typeof view.getMode !== "function" || view.getMode() === "source";
-          if (reloadHeld && view.editor?.cm && sourceMode && !(open.get(p) || []).some(o => o !== view && o.getViewData?.() === args[0])) return;
+          const mirrored = (open.get(p) || []).some(o => o !== view && !heldReloaded.has(o) && (typeof o.getMode !== "function" || o.getMode() === "source") && o.getViewData?.() === args[0]);
+          if (reloadHeld && view.editor?.cm && sourceMode && !mirrored) return;
+          if (reloadHeld && !sourceMode) heldReloaded.add(view);
           try {
             const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
             entry.reload = { at: saves.get(p).length, base: text };
@@ -1019,6 +1023,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (from !== null && (lf(current) !== from || views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
     let diskRaw = null;
     try { diskRaw = await this.app.vault.adapter.read(view.file.path); } catch {}
+    if (views.some(composingIn)) return "changed";
+    const fresh = editing ? editor.getValue() : view.getViewData();
+    if (fresh !== current || (from !== null && views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
     const encoded = restoreEncoding(text, diskRaw);
     if (current !== text && !editing) view.setViewData(encoded, false);
     else if (current !== text) {

@@ -101,6 +101,7 @@ class NoteCard {
     rail.observe(el);
   }
 
+  cls(k, on) { this.el.classList.toggle(k, Boolean(on)); }
   changeRange(e) { e?.stopPropagation?.(); void this.rail.plugin.run(async () => { this.rail.plugin.startRangeChange(this.id, this.rail.path); }); }
 
   ensureBar() {
@@ -154,12 +155,12 @@ class NoteCard {
     const label = deleted ? t("This comment was deleted") : labelOf(members, login), at = deleted ? "" : createdAt(head), state = conflicted(head) ? "conflict" : "";
     this.document = root?.values.anchor?.kind === "document";
     this.created = createdAt(root) || at;
-    this.el.classList.toggle("is-resolved", Boolean(topic.resolved));
-    this.el.classList.toggle("is-document", this.document);
+    this.cls("is-resolved", topic.resolved);
+    this.cls("is-document", this.document);
     this.topic = topic;
     this.pending = undo;
     this.ghost = Boolean(undo?.gone);
-    this.el.classList.toggle("is-ghost", this.ghost);
+    this.cls("is-ghost", this.ghost);
     if (this.ghost || this.failure) this.ensureUndo();
     if (this.language !== lang) {
       this.language = lang;
@@ -220,8 +221,8 @@ class NoteCard {
     if (pSig !== this.passageSignature) {
       this.passageSignature = pSig;
       sized = true;
-      this.el.classList.toggle("is-lost", Boolean(lost));
-      this.el.classList.toggle("is-reselecting", reattaching);
+      this.cls("is-lost", lost);
+      this.cls("is-reselecting", reattaching);
       this.passageState = { lost, reattaching, able };
       this.syncPassage();
     }
@@ -238,7 +239,7 @@ class NoteCard {
   expand(open, { focus = false } = {}) {
     if (open === this.expanded || (open && !this.rail.alive)) return;
     this.expanded = open;
-    this.el.classList.toggle("is-expanded", open);
+    this.cls("is-expanded", open);
     this.el.setAttribute("aria-expanded", String(open));
     this.rail.invalidateHeight?.(this.id);
     if (!open) { const c = this.discussion; this.discussion = null; c?.(); return; }
@@ -369,6 +370,7 @@ class MarginRail {
     plugin.rails?.add(this);
   }
 
+  cls(k, on) { this.el.classList.toggle(k, Boolean(on)); }
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
   get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
   get isFolded() { return this.foldable && !this.unfolded; }
@@ -623,7 +625,7 @@ class MarginRail {
     this.mode = mode;
     this.modeKey = key;
     this.reserve(mode === "reserve", width);
-    this.el.classList.toggle("is-compact", mode === "compact");
+    this.cls("is-compact", mode === "compact");
     if (mode === "compact") {
       this.collapseCards();
       this.unfolded = false;
@@ -689,8 +691,8 @@ class MarginRail {
     if (!this.alive) return;
     if (!this.foldable) { this.cursorTopic = ""; this.clear("hot"); this.clear("fold"); }
     const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
-    this.el.classList.toggle("is-foldable", foldable);
-    this.el.classList.toggle("is-folded", folded);
+    this.cls("is-foldable", foldable);
+    this.cls("is-folded", folded);
     writeAttr(this.chip, "aria-expanded", String(foldable && !folded));
     this.chip.hidden = this.changes.hidden = !this.markersShown;
     if (!this.barAvailable) this.setHeader(false);
@@ -724,7 +726,7 @@ class MarginRail {
       if (this.unfolded) { this.unfolded = false; this.clear("hot"); this.clear("fold"); this.setHeader(false); this.collapseCards(); }
     }
     this.handedOff = on;
-    this.el.classList.toggle("is-handed-off", on);
+    this.cls("is-handed-off", on);
     if (this.mode === "reserve") this.reserve(true, this.plugin.settings?.marginWidth || 280);
     if (!on && this.reopenAfterHandOff && this.foldable && this.shown) {
       this.reopenAfterHandOff = false;

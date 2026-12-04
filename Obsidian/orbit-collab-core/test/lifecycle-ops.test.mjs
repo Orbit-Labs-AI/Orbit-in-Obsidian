@@ -125,3 +125,120 @@ describe("partial restores and reused paths", () => {
     assert.equal(facts.tombstones.size, 0);
   });
 });
+
+describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-file guards", () => {
+  const { LifecycleService, createOperation, withState } = require("../lifecycle-service.js");
+  const ID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+
+  function makeSvc({ files = new Map(), folders = new Set(), follow = () => "", failOn = new Set() } = {}) {
+    const trashed = [], finalized = [];
+    const getAbstract = p => {
+      if (files.has(p)) return { path: p };
+      if (folders.has(p)) return { path: p, children: [...files.keys()].filter(k => k.startsWith(p + "/") && !k.slice(p.length + 1).includes("/") && !k.split("/").at(-1).startsWith(".")).map(k => ({ path: k })) };
+      return null;
+    };
+    const app = {
+      vault: {
+        getAbstractFileByPath: getAbstract,
+        createFolder: async d => { folders.add(d); },
+        rename: async (f, to) => {
+          if (failOn.has(f.path)) throw new Error("fail:" + f.path);
+          const v = files.get(f.path);
+          files.delete(f.path);
+          files.set(to, v);
+          f.path = to;
+        },
+        trash: async f => {
+          if (failOn.has(f.path)) throw new Error("fail:" + f.path);
+          trashed.push(f.path);
+          files.delete(f.path);
+          folders.delete(f.path);
+        },
+        adapter: {
+          exists: async p => files.has(p) || folders.has(p),
+          mkdir: async d => { folders.add(d); },
+          list: async d => ({
+            files: [...files.keys()].filter(k => k.startsWith(d + "/")),
+            folders: [...folders].filter(k => k.startsWith(d + "/")),
+          }),
+          write: async (p, c) => { files.set(p, c); },
+          read: async p => files.get(p) || "",
+        },
+      },
+      metadataCache: { resolvedLinks: {} },
+      plugins: { plugins: {} },
+    };
+    const plugin = {
+      app,
+      getActor: () => "alice",
+      workspaceService: { assertWrite: () => {}, ensureFolder: async () => {}, documents: new Map() },
+      moves: { resolve: follow },
+      api: { version: 1 },
+      lifecycleMonitor: { finalize: async (op, opts) => { finalized.push({ op, opts }); } },
+    };
+    const svc = new LifecycleService(plugin);
+    svc.loaded = true;
+    svc.device = () => "dev-1";
+    svc.can = () => true;
+    svc.monitorValue = plugin.lifecycleMonitor;
+    svc.graph = async () => ({ docs: new Map(), nodes: new Map(), downstream: new Map(), usersOf: new Map() });
+    svc.writeOp = async op => { svc.records.set(op.id, op); svc.fC = null; };
+    return { svc, files, folders, trashed, finalized };
+  }
+
+  it("SL-P1-6: restore follows renamed ancestor folders, rejects target collision, passes actual path to finalize, and rolls back files if undo throws", async () => {
+    const op = withState(createOperation({
+      id: ID(10), action: "archive", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Docs/Sub/note.md", to: "Archive/b/Docs/Sub/note.md" }],
+    }), "applied");
+    const files = new Map([["Archive/b/Docs/Sub/note.md", "hi"]]);
+    const folders = new Set(["Guides"]);
+    const { svc, finalized } = makeSvc({ files, folders, follow: p => (p === "Docs" ? "Guides" : "") });
+    svc.records.set(op.id, op);
+    const dry = await svc.restore({ operation: op.id, dryRun: true });
+    assert.equal(dry.moves[0].to, "Guides/Sub/note.md");
+
+    files.set("Guides/Sub/note.md", "occupied");
+    await assert.rejects(svc.restore({ operation: op.id, dryRun: true }), /taken by another document/);
+    files.delete("Guides/Sub/note.md");
+
+    const origUndo = svc.undo.bind(svc);
+    svc.undo = async () => { throw new Error("undo-boom"); };
+    await assert.rejects(svc.restore({ operation: op.id }), /undo-boom/);
+    assert.equal(files.has("Archive/b/Docs/Sub/note.md"), true);
+    assert.equal(files.has("Guides/Sub/note.md"), false);
+
+    svc.undo = origUndo;
+    await svc.restore({ operation: op.id });
+    assert.equal(files.has("Guides/Sub/note.md"), true);
+    assert.deepEqual(finalized[0].opts.parse, ["Guides/Sub/note.md"]);
+  });
+
+  it("SL-P1-7: run keeps folders that still hold hidden files and leaves failed live doc attachments untouched", async () => {
+    const files = new Map([["Dir/a.md", "a"], ["Dir/.gitattributes", "* text\n"], ["Dir/b.md", "b"], ["Attachments/keep.png", "k"], ["Attachments/gone.png", "g"]]);
+    const folders = new Set(["Dir"]);
+    const { svc, trashed } = makeSvc({ files, folders, failOn: new Set(["Dir/b.md"]) });
+    svc.app.metadataCache.resolvedLinks = { "Dir/b.md": { "Attachments/keep.png": 1 }, "Dir/a.md": { "Attachments/gone.png": 1 } };
+    const opSingle = createOperation({
+      id: ID(11), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Dir/a.md" }],
+    });
+    await svc.run(opSingle, { dirs: ["Dir"] });
+    assert.equal(trashed.includes("Dir"), false);
+    assert.equal(files.has("Dir/.gitattributes"), true);
+
+    files.set("Dir/a.md", "a");
+    const opPartial = createOperation({
+      id: ID(12), action: "delete", actor: "alice", device: "dev-1", at: "2026-12-01T00:00:00.000Z",
+      documents: [{ path: "Dir/a.md" }, { path: "Dir/b.md" }],
+      attachments: [
+        { path: "Attachments/keep.png", choice: "delete", done: false },
+        { path: "Attachments/gone.png", choice: "delete", done: false },
+      ],
+    });
+    const res = await svc.run(opPartial);
+    assert.equal(res.state, "partial");
+    assert.equal(files.has("Attachments/keep.png"), true);
+    assert.equal(files.has("Attachments/gone.png"), false);
+  });
+});

@@ -91,7 +91,7 @@ function lean(state) {
 function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = null } = {}) {
   const results = new Map(), queue = new Map(), points = new Map(), walks = new Map(), tries = new Map();
   let running = null, saveTimer = null, disposed = false, notifiedAt = 0, dirty = false, unsaved = false;
-  let activeId = "", activeKey = "", lastPath = "";
+  let activeId = "", activeKey = "", activePath = "", lastPath = "";
   try {
     const stored = app?.loadLocalStorage?.(STORE_KEY);
     if (stored?.v === STORE_VERSION && stored.items && typeof stored.items === "object") {
@@ -133,7 +133,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
   async function walk(id, { path, basis, key, anchor }) {
     const source = historySource(app);
     if (!source) return false;
-    const revision = revisionOf(source), probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
+    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
     let sliceStart = Date.now();
@@ -142,12 +142,14 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       const started = Date.now();
       let history = await fetchVersions(source, path, probe, { base: point?.base || "", after: point?.version || "", limit: CHUNK });
       if (disposed) return false;
-      if (!history) return unreadable(id, key, revision);
+      if (!history) return unreadable(id, key, revisionOf(source));
       if (point && !history.start) point = null;
       let state, text, version, blob = "";
-      if (point) { state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; blob = history.start.blob || ""; }
-      else {
-        if (typeof history.base?.text !== "string") return unreadable(id, key, revision);
+      if (point) {
+        if (history.start.text !== null && typeof history.start.text !== "string") return unreadable(id, key, revisionOf(source));
+        state = point.state; text = history.start.text === null ? null : normalized(history.start.text); version = history.start.id; blob = history.start.blob || "";
+      } else {
+        if (typeof history.base?.text !== "string") return unreadable(id, key, revisionOf(source));
         let baseText = normalized(history.base.text);
         const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
         let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
@@ -156,7 +158,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
           if (disposed) return false;
           if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
         }
-        if (!start) return unreadable(id, key, revision);
+        if (!start) return unreadable(id, key, revisionOf(source));
         state = trackAnchor({ base: { id: history.base.id, blob: history.base.blob || "", text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
         text = baseText; version = history.base.id; blob = history.base.blob || "";
         point = { key, base: history.base.id, baseAt: history.base.at ?? null, version, state: lean(state) };
@@ -183,7 +185,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
   }
 
   function enqueue(id, job) {
-    if (disposed || (activeId === id && activeKey === job.key)) return;
+    if (disposed || (activeId === id && activeKey === job.key && activePath === job.path)) return;
     queue.set(id, job);
     if (running) return;
     running = (async () => {
@@ -191,16 +193,16 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       while (queue.size && !disposed) {
         const [next, task] = pickNext();
         queue.delete(next);
-        activeId = next; activeKey = task.key; lastPath = task.path;
+        activeId = next; activeKey = task.key; activePath = task.path; lastPath = task.path;
         let moved = false;
         try { moved = await walk(next, task); } catch (error) { try { onError?.(error, { path: task.path }); } catch {} moved = unreadable(next, task.key, ""); }
-        activeId = ""; activeKey = "";
+        activeId = ""; activeKey = ""; activePath = "";
         walks.set(next, (walks.get(next) || 0) + 1);
         if (moved) dirty = true;
         notify(queue.size === 0);
         if (queue.size && Date.now() - burst >= SLICE_MS) { await yieldSlice(); burst = Date.now(); }
       }
-    })().finally(() => { running = null; activeId = ""; activeKey = ""; notify(true); });
+    })().finally(() => { running = null; activeId = ""; activeKey = ""; activePath = ""; notify(true); });
   }
 
   return {
@@ -231,7 +233,7 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       const current = normalized(raw), currentSig = hash || fastKey(current), resultKey = [root.id, key, point.version, revision, path, currentSig].join("\n"), known = results.get(resultKey);
       if (known) return known;
       const history = await fetchVersions(source, path, { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote }, { base: point.base, after: point.version, limit: 0 });
-      if (!history || !history.start) return retry();
+      if (!history || !history.start || (history.start.text !== null && typeof history.start.text !== "string")) return retry();
       if (history.more) { enqueue(root.id, job); return PENDING; }
       tries.delete(root.id);
       const startText = history.start.text === null ? null : normalized(history.start.text);

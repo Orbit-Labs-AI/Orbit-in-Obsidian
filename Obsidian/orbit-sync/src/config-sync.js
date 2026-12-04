@@ -112,9 +112,12 @@ class ConfigSync {
     if (key) this.fileCache.set(p, { key, value: val }); else this.fileCache.delete(p);
     return val;
   }
-  async _writeBytes(p, buf) {
-    const folder = p.slice(0, p.lastIndexOf("/"));
+  async _ensureDir(p) {
+    const slash = p.lastIndexOf("/"), folder = slash > 0 ? p.slice(0, slash) : "";
     if (folder && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+  }
+  async _writeBytes(p, buf) {
+    await this._ensureDir(p);
     if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     else await this.adapter.write(p, buf.toString("utf8"));
   }
@@ -140,6 +143,9 @@ class ConfigSync {
     return { file, cur, ours: cur !== null && cur.includes(HOOK_MARK), fs, nodePath };
   }
 
+  async _needTops() { if (!this.headTops) await this.refreshHeadTops(); }
+  _clearTrust() { this.trustContext = this.authorityMemo = null; }
+  _newCtx() { return { signatures: new Map() }; }
   async start() {
     if (this.running) return;
     this.running = true;
@@ -148,7 +154,7 @@ class ConfigSync {
       if (this.reloads.size && Date.now() - (this.reloadsSince || 0) >= RELOAD_LATE_MS) this.scheduleReloads(true);
     });
     await this.ensureState();
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     await this.serial(async () => {
       this.resolveRole();
       if (this.role === "unknown" && !this.identityActive()) await this.loginFromGit();
@@ -209,7 +215,7 @@ class ConfigSync {
     this.startupAbort?.abort();
     if (this.memoDirty) void this.saveTrustMemo();
     this.memo = trust.emptyMemo();
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.trustHeadOid = "";
     cancelRestoreLeaves(this.app);
   }
@@ -383,7 +389,7 @@ class ConfigSync {
     if (roster !== this.memo.roster) {
       if (trust.evictRoster(this.memo)) this.noteTrustMemo();
       this.memo.roster = roster;
-      this.authorityMemo = this.trustContext = null;
+      this._clearTrust();
     }
     if (caller?._syncedHead && this.trustContext) return this.trustContext;
     const headOid = caller?.headOid || await revParseHead(this.git);
@@ -400,18 +406,20 @@ class ConfigSync {
   }
   async advanceTrust(headOid) {
     const from = this.trustHeadOid || this.memo.head;
-    const changed = from ? await trust.changedPaths(this.git, from, headOid, trust.trustPrefixes(this.trustOptions())) : null;
+    const attrs = new Set([".gitattributes", ...(this.memo.who?.keys() || []), ...(this.memo.facts?.keys() || []), ...(this.memo.tracked?.keys() || [])].filter(policy.isGitattributes));
+    const prefixes = [...new Set([...trust.trustPrefixes(this.trustOptions()), ...attrs])].sort();
+    const changed = from ? await trust.changedPaths(this.git, from, headOid, prefixes) : null;
     if (changed === null) this.resetTrustMemo(headOid);
     else if (changed.size) this.evictTrust([...changed]);
     this.memo.head = this.trustHeadOid = headOid;
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.noteTrustMemo();
   }
   resetTrustMemo(headOid) {
     const { texts, disk, roster } = this.memo;
     this.memo = { ...trust.emptyMemo(), head: headOid, texts, disk, roster };
     this.trustHeadOid = headOid;
-    this.trustContext = this.authorityMemo = null;
+    this._clearTrust();
     this.noteTrustMemo();
   }
   async trustAuthority(ctx = null) {
@@ -573,12 +581,14 @@ class ConfigSync {
       }
       if (!sha) {
         if (!policy.isGitattributes(p)) return this.holdUntrusted(p, login);
-        await this.removeCommitted(p);
+        if (!await this.maskCommittedGitattributes(p)) return this.holdUntrusted(p, login);
       } else {
         const res = await this.git.run(["show", `${sha}:${p}`], { ok: [0, 128] });
         if (res.code === 0) await this._writeBytes(p, res.stdout);
         else if (!await this.absentAt(sha, p)) throw new Error((res.stderr || "").trim() || `git show ${sha.slice(0, 12)}:${p} failed`);
-        else if (!await this.removeCommitted(p)) return this.holdUntrusted(p, login);
+        else if (policy.isGitattributes(p)) {
+          if (!await this.maskCommittedGitattributes(p)) return this.holdUntrusted(p, login);
+        } else if (!await this.removeCommitted(p)) return this.holdUntrusted(p, login);
       }
       if (!sha || keepLocal || !this.deviceTrusted() || badManifest) this.rolledBack.add(p);
       this.trustCache.delete(p);
@@ -587,15 +597,29 @@ class ConfigSync {
     } catch (e) { this.problems.set(`restore-${p}`, t("Could not put back {path}: {error}", { path: p, error: msgOf(e) })); return false; }
   }
   async absentAt(sha, p) { try { return (await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", p], { ok: [0] })) === ""; } catch { return false; } }
-  async removeCommitted(p) {
-    if (!await this.adapter.exists(p)) return true;
-    const disk = await this.worktreeDigest(p);
+  async _unlinkSymlink(p) {
+    const root = this.git?.cwd;
+    if (!root) return false;
+    const fsp = require("node:fs").promises, full = require("node:path").join(root, ...p.split("/"));
+    try { if (!(await fsp.lstat(full)).isSymbolicLink()) return false; await fsp.unlink(full); return true; } catch { return false; }
+  }
+  async _matchesHead(p) {
+    const raw = await this._readBytes(p);
+    if (raw === null) return true;
     let head = "";
     try { head = (await this.git.text(["rev-parse", "--verify", "--quiet", `HEAD:${p}`], { ok: [0, 1, 128] })).trim().toLowerCase(); } catch { return false; }
-    if (!disk || disk.blob !== head) return false;
-    await this.adapter.remove(p);
+    if (!head) return false;
+    return trust.digestOf(raw)?.blob === head || trust.digestOf(Buffer.from(raw.toString("utf8").replace(/\r\n/g, "\n"), "utf8"))?.blob === head;
+  }
+  async _dropOrMask(p, mask) {
+    const unlinked = await this._unlinkSymlink(p);
+    if (!unlinked && await this.adapter.exists(p) && !await this._matchesHead(p)) return false;
+    if (mask) await this._writeBytes(p, Buffer.alloc(0));
+    else if (!unlinked && await this.adapter.exists(p)) await this.adapter.remove(p);
     return true;
   }
+  maskCommittedGitattributes(p) { return this._dropOrMask(p, true); }
+  removeCommitted(p) { return this._dropOrMask(p, false); }
   holdUntrusted(p, login) {
     this.rolledBack.add(p);
     const text = t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" });
@@ -635,7 +659,7 @@ class ConfigSync {
 
   async readSync() {
     await this.ensureState();
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
     const readText = async f => { who = this.git ? await this.authorship(f) : null; return this.trustedText(f); };
@@ -730,7 +754,7 @@ class ConfigSync {
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
     if (this.protectionRetryAt && Date.now() < this.protectionRetryAt) return READ_FAILED;
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(p); }
@@ -792,7 +816,7 @@ class ConfigSync {
   }
   async auditFile(knownWho = null) {
     if (!this.git) return null;
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("access.json");
     let who = knownWho, text;
     if (!who) { try { who = await this.authorship(p); } catch { return READ_FAILED; } }
@@ -809,7 +833,7 @@ class ConfigSync {
     return (this.memberRootCache = memberRootOf(isObj(shared) ? shared : null));
   }
   async accessFile() {
-    if (!this.headTops) await this.refreshHeadTops();
+    await this._needTops();
     const p = this.teamPath("access.json"), trusted = this.deviceTrusted();
     let stamp = trusted ? "trusted:" : "member";
     if (trusted) { try { const st = await this.adapter.stat(p); stamp += st ? `${st.mtime}:${st.size}` : "none"; } catch { stamp += "none"; } }
@@ -1019,10 +1043,10 @@ class ConfigSync {
     const isChecked = p => typeof p === "string" && (p.startsWith(`${this.configDir}/`) || policy.isGitattributes(p));
     if (!paths.some(isChecked)) return [];
     if (this.git && ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync"))) await this.readSync();
-    if (this.syncError?.error === "missing" && !paths.some(policy.isGitattributes)) return [];
+    if (this.syncError?.error === "missing") return [];
     const ctx = { signatures: new Map() }, rolled = [];
     for (const p of paths) {
-      if (!isChecked(p) || (this.syncError?.error === "missing" && !policy.isGitattributes(p))) continue;
+      if (!isChecked(p)) continue;
       const kind = policy.classify(p, this.configDir);
       if (kind?.kind === "build" && before && !this.buildBefore.has(kind.id)) this.buildBefore.set(kind.id, before);
       if ((kind?.kind === "config" && kind.name === "types.json") || (!kind && /\/plugins\/[^/]+\/data\.json$/i.test(p))) continue;
@@ -1212,7 +1236,7 @@ class ConfigSync {
   async applyPathsTimed(paths, { reverted, revertedPaths = null }) {
     let items = paths.map(p => ({ path: p, kind: policy.classify(p, this.configDir) })).filter(i => i.kind);
     if (!items.length) return;
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     if (this.git) {
       const kept = [];
       for (const item of items) {
@@ -1277,7 +1301,7 @@ class ConfigSync {
     const plugins = this.app.plugins;
     if (typeof plugins?.loadManifests !== "function") return;
     try { await plugins.loadManifests(); } catch { return; }
-    const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = { signatures: new Map() };
+    const started = Math.floor(globalThis.performance?.timeOrigin || 0), ctx = this._newCtx();
     for (const [id, inst] of Object.entries(plugins.plugins || {})) {
       let changed = Boolean(plugins.manifests?.[id]?.version && inst?.manifest?.version && plugins.manifests[id].version !== inst.manifest.version);
       if (!changed && id !== this.selfId && started && typeof this.adapter.stat === "function") {
@@ -1302,7 +1326,7 @@ class ConfigSync {
     }
   }
   async applyCommunity() {
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     const { ok, val: list } = await this._verifyConfig(`${this.configDir}/community-plugins.json`, "plugins-unverified", ctx, this.deviceTrusted(), true);
     if (!ok || !Array.isArray(list)) return [];
     const wanted = list.filter(id => typeof id === "string"), verified = new Set();
@@ -1325,11 +1349,11 @@ class ConfigSync {
     return res.enabled;
   }
   async applyCore() {
-    const { ok, val } = await this._verifyConfig(`${this.configDir}/core-plugins.json`, "core-unverified", { signatures: new Map() }, this.deviceTrusted(), true);
+    const { ok, val } = await this._verifyConfig(`${this.configDir}/core-plugins.json`, "core-unverified", this._newCtx(), this.deviceTrusted(), true);
     if (ok && val) await applyCorePlugins(this.app, val);
   }
   async applyApp() {
-    const ctx = { signatures: new Map() };
+    const ctx = this._newCtx();
     for (const name of ["app.json", "appearance.json"]) {
       const allowWt = this.deviceTrusted() || (this.keepsAppearance && name === "appearance.json");
       if (!(await this._verifyConfig(`${this.configDir}/${name}`, `app-unverified-${name}`, ctx, allowWt)).ok) return;
@@ -1624,8 +1648,7 @@ class ConfigSync {
   async writeJson(p, val) {
     const text = policy.formatJson(val, !p.startsWith(`${this.configDir}/`));
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
-    const folder = p.split("/").slice(0, -1).join("/");
-    if (folder && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+    await this._ensureDir(p);
     await this.adapter.write(p, text);
     if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
   }
