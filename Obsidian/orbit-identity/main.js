@@ -15571,7 +15571,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-core/comments/edition.js": (module, exports) => {
@@ -16870,6 +16870,8 @@ const DIGEST_DAYS = 7;
 const AWAY_MS = 172800000;
 const PRESENCE_EVERY_MS = 600000;
 const SELF_WRITE_MS = 5000;
+const RETRY_MS = 15000;
+const RETRY_MAX_MS = 120000;
 const BULK_PULL = 50;
 const PERSON_TYPES = Object.freeze(["leak", "partial-operation", "forked", "orphan-attachment", "unreadable-operation", "registry-missing", "registry-changed", "registry-unregistered", "registry-unreadable", "expired-batch", "cycle", "dangling-record"]);
 const ACTION_TEXT = Object.freeze({
@@ -16973,6 +16975,10 @@ class LifecycleMonitor {
     this.selfWrites = new Map();
     this.presenceCache = { at: 0, files: new Map(), seen: new Map() };
     this.runs = 0;
+    this.retryTimer = null;
+    this.retryMs = RETRY_MS;
+    this.retryStep = 0;
+    this.awaitingSync = false;
     this.started = false;
     this.disposed = false;
     this.refs = [];
@@ -16990,6 +16996,7 @@ class LifecycleMonitor {
         this.request("pull", PULL_PASS_MS, { trace: changed >= BULK_PULL });
       }));
       this.refs.push(workspace.on("orbit-moves:changed", () => this.request("moves", EVENT_PASS_MS)));
+      this.refs.push(workspace.on("orbit-sync:changed", () => { if (this.awaitingSync && this.syncState().ready) this.request("sync-ready", PULL_PASS_MS); }));
     }
     const host = globalThis.window;
     if (host && typeof this.plugin.registerDomEvent === "function") {
@@ -17055,7 +17062,7 @@ class LifecycleMonitor {
     const dirty = [...this.dirtyNotes];
     try {
       await this.service.load();
-      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting && this.syncReady(), parse: dirty });
+      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting, gate: this.syncState(), parse: dirty });
       for (const path of dirty) this.dirtyNotes.delete(path);
     } catch (error) { errors.push("registries: " + messageOf(error)); }
     if (trace || !this.lastTrace) {
@@ -17085,6 +17092,7 @@ class LifecycleMonitor {
     this.healthValue = health;
     this.logger()?.info?.("lifecycle.health", { state: health.state, findings: health.total, person: health.needPerson, took: health.took, acting: health.acting, reason, registries: registryReport.length });
     try { this.plugin.setIssue?.("lifecycle-monitor", errors.length ? new Error(t("The lifecycle check could not finish: {error}", { error: errors.join("; ") })) : null); } catch {}
+    this.scheduleRetry(election.acting && registryReport.some(entry => entry.state === "pending" && String(entry.reason || "").startsWith("sync-")));
     if (election.acting && !errors.length) await this.digest(findings).catch(error => this.logger()?.warn?.("lifecycle.digest-failed", { error: error?.name || "Error" }));
     this.app.workspace?.trigger?.("orbit-lifecycle:health", health);
     return health;
@@ -17131,13 +17139,28 @@ class LifecycleMonitor {
     return seen;
   }
 
-  syncReady() {
+  syncState() {
     const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    if (typeof sync?.status !== "function") return true;
+    const open = { ready: true, reason: "", conflicts: new Set() };
+    if (typeof sync?.status !== "function") return open;
     try {
       const status = sync.status() || {};
-      return !(Number(status.behind) > 0 || Number(status.conflicts) > 0 || (Array.isArray(status.waitingMerge) && status.waitingMerge.length > 0));
-    } catch { return true; }
+      let conflicts = [];
+      try { conflicts = Number(status.conflicts) > 0 && typeof sync.conflicts === "function" ? sync.conflicts() || [] : []; } catch { conflicts = []; }
+      const paths = new Set(conflicts.map(item => lower(item?.path || "")).filter(Boolean));
+      if (Number(status.behind) > 0) return { ready: false, reason: "sync-behind", conflicts: paths };
+      if (Array.isArray(status.waitingMerge) && status.waitingMerge.length > 0) return { ready: false, reason: "sync-waiting-merge", conflicts: paths };
+      return { ready: true, reason: "", conflicts: paths };
+    } catch { return open; }
+  }
+
+  scheduleRetry(pending) {
+    this.awaitingSync = pending;
+    if (!pending) { clearTimeout(this.retryTimer); this.retryTimer = null; this.retryStep = 0; return; }
+    if (this.disposed || this.retryTimer) return;
+    const delay = Math.min(this.retryMs * 2 ** this.retryStep, RETRY_MAX_MS);
+    this.retryStep++;
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; this.request("retry", 0); }, delay);
   }
 
   async declarations() {
@@ -17219,7 +17242,7 @@ class LifecycleMonitor {
     return parsed;
   }
 
-  async settleRegistries({ cause = "", write = false, extra = [], parse = [] } = {}) {
+  async settleRegistries({ cause = "", write = false, gate = { ready: true, reason: "", conflicts: new Set() }, extra = [], parse = [] } = {}) {
     const declared = await this.declarations();
     const report = [];
     for (const spec of declared.registries) {
@@ -17257,7 +17280,8 @@ class LifecycleMonitor {
         if (!planned.changed) continue;
         entry.changes = planned.changes.length;
         entry.removed = planned.dropped.length;
-        if (!write) { entry.state = "pending"; this.pending.set(spec.id, { cause, changes: entry.changes }); entry.findings = [...entry.findings, { type: "registry-pending", registry: spec.id, count: entry.changes + entry.removed, written: "derived" }]; continue; }
+        const blocked = !write ? "not-acting" : !gate.ready ? gate.reason : gate.conflicts?.has(lower(file.path)) ? "sync-conflict" : "";
+        if (blocked) { entry.state = "pending"; entry.reason = blocked; this.pending.set(spec.id, { cause, changes: entry.changes, reason: blocked }); entry.findings = [...entry.findings, { type: "registry-pending", registry: spec.id, count: entry.changes + entry.removed, written: "derived" }]; continue; }
         const current = await this.app.vault.adapter.read(file.path);
         if (current !== before) ({ before, manifest, planned } = await plan());
         if (!planned.changed) { entry.state = "current"; continue; }
@@ -17383,6 +17407,7 @@ class LifecycleMonitor {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.retryTimer);
     clearInterval(this.tick);
     for (const ref of this.refs) this.app?.workspace?.offref?.(ref);
     this.refs = [];
