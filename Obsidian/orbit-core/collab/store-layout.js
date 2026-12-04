@@ -8,48 +8,45 @@ const ROOT = "Collaboration";
 const LAYOUTS = Object.freeze([1, 2]);
 const lowerRoot = CANONICAL_ROOT;
 
-let rootName = ROOT;
+const STATE_KEY = Symbol.for("orbit.storeLayout.v1");
+const STATE = (globalThis[STATE_KEY] ||= { rootName: ROOT, active: 1 });
+
+function syncShared(app) {
+  const shared = app?.orbit?.shared;
+  if (!shared) return;
+  shared.storeLayout = { rootName: STATE.rootName, active: STATE.active };
+}
 
 function resolveStoreRoot(names) {
-  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
-  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
-  if (exact) return exact;
-  for (const name of list) {
-    if (name.toLowerCase() === lowerRoot) return name;
-  }
-  return ROOT;
+  const list = Array.isArray(names) ? names.filter(n => typeof n === "string") : [];
+  return list.find(n => n === ROOT) || list.find(n => n === CANONICAL_ROOT) || list.find(n => n.toLowerCase() === lowerRoot) || ROOT;
 }
 
 function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
-    throw new Error(`Invalid Orbit store root ${name}.`);
-  }
-  const changed = name !== rootName;
-  rootName = name;
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
+  const changed = name !== STATE.rootName;
+  STATE.rootName = name;
   return changed;
 }
 
-const storeRootName = () => rootName;
+const storeRootName = () => STATE.rootName;
 
-const childNames = (app) => {
+function childNames(app) {
   try {
     const children = app?.vault?.getRoot?.()?.children;
     if (!Array.isArray(children)) return [];
-    return children
-      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
-      .map(child => child.name)
-      .filter(name => typeof name === "string");
-  } catch {
-    return [];
-  }
-};
+    return children.filter(c => c && (Array.isArray(c.children) || (typeof c.name === "string" && !c.extension))).map(c => c.name).filter(n => typeof n === "string");
+  } catch { return []; }
+}
 
 function followRoot(app) {
   const names = childNames(app);
-  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+  const changed = names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+  syncShared(app);
+  return changed;
 }
 
-const markerPath = () => `${rootName}/store.json`;
+const markerPath = () => `${STATE.rootName}/store.json`;
 
 const PLACES = Object.freeze({
   readme: ["README.md", "README.md"],
@@ -58,6 +55,7 @@ const PLACES = Object.freeze({
   members: ["members.json", "team/members.json"],
   memberFolders: ["member-folders", "team/folders"],
   tasks: ["tasks", "records/tasks"],
+  tasksDb: ["tasks-db", "records/tasks-db"],
   tasksBase: ["tasks.base", "records/tasks.base"],
   decisions: ["decisions", "records/decisions"],
   canvases: ["canvases", "records/canvases"],
@@ -88,24 +86,20 @@ const PLACES = Object.freeze({
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses", "tasksDb"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;
   if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/");
-  const top = cut < 0 ? folder : folder.slice(0, cut);
+  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
   if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length);
-  const wanted = folder.slice(top.length);
+  const rest = path.slice(top.length), wanted = folder.slice(top.length);
   return rest === wanted || rest.startsWith(`${wanted}/`);
 }
 
 function canonicalPath(path) {
   if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
-    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
-    return path;
-  }
+    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
   return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
 }
 
@@ -113,13 +107,12 @@ function spelledLike(path, built) {
   if (typeof path !== "string" || typeof built !== "string") return built;
   const top = path.split("/")[0];
   return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
-    ? `${top}${built.slice(lowerRoot.length)}`
-    : built;
+    ? `${top}${built.slice(lowerRoot.length)}` : built;
 }
 
 function rootOf(layout) {
   if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
+  return layout === 2 ? STATE.rootName : LEGACY_ROOT;
 }
 
 function storePath(layout, key) {
@@ -128,9 +121,7 @@ function storePath(layout, key) {
   return `${rootOf(layout)}/${entry[layout - 1]}`;
 }
 
-function monthOf(at) {
-  return typeof at === "string" ? baseMonthOf(at) : "";
-}
+const monthOf = at => (typeof at === "string" ? baseMonthOf(at) : "");
 
 function recordPath(layout, key, id, at, extension = "json") {
   const base = storePath(layout, key);
@@ -145,9 +136,7 @@ function layoutOf(app) {
     followRoot(app);
     const file = app?.vault?.getAbstractFileByPath?.(markerPath());
     return file && file.extension === "json" ? 2 : 1;
-  } catch {
-    return 1;
-  }
+  } catch { return 1; }
 }
 
 async function layoutAt(adapter, names = null) {
@@ -162,32 +151,21 @@ async function layoutAt(adapter, names = null) {
         }
       } catch {}
     }
-    const candidates = [];
-    for (const candidate of folders) {
-      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
-    }
-    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const candidate of candidates) {
-      if (await adapter.exists(`${candidate}/store.json`)) {
-        setStoreRoot(candidate);
-        return 2;
-      }
+    const candidates = [...folders].filter(c => c.toLowerCase() === lowerRoot)
+      .sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+    for (const c of candidates) {
+      if (await adapter.exists(`${c}/store.json`)) { setStoreRoot(c); return 2; }
     }
     for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
-        setStoreRoot(fallback);
-        return 2;
-      }
+      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) { setStoreRoot(fallback); return 2; }
     }
     if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
     return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch {
-    return 1;
-  }
+  } catch { return 1; }
 }
 
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
+const inStore = path => within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT);
+const inLayout = (path, layout) => within(path, rootOf(layout));
 
 function placeOf(path) {
   if (typeof path !== "string") return null;
@@ -221,34 +199,29 @@ function migratedPath(legacyPath, at = "") {
   return `${base}/${entry.rest}`;
 }
 
-let active = 1;
-const currentLayout = () => active;
+const currentLayout = () => STATE.active;
 function setLayout(layout) {
   rootOf(layout);
-  const changed = layout !== active;
-  active = layout;
+  const changed = layout !== STATE.active;
+  STATE.active = layout;
   return changed;
 }
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+const storeRoot = () => rootOf(STATE.active);
+const place = key => storePath(STATE.active, key);
+const recordAt = (key, id, at, extension) => recordPath(STATE.active, key, id, at, extension);
 
 function recordName(key, path) {
   const base = place(key);
   if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1);
-  const parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+  const parts = path.slice(base.length + 1).split("/");
+  if (parts.length === 1) return STATE.active === 2 && MONTHLY.includes(key) ? "" : parts[0];
+  return parts.length === 2 && STATE.active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
 }
 
 function recordFile(app, key, id, extension = "json") {
   try {
-    const vault = app.vault;
-    const base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) {
-      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    }
+    const vault = app.vault, base = place(key);
+    if (STATE.active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
     for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
       if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
       const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
@@ -260,28 +233,36 @@ function recordFile(app, key, id, extension = "json") {
 
 function watchLayout(plugin, onSwitch = null) {
   const app = plugin.app;
-  let checking = Promise.resolve();
+  let checking = Promise.resolve(), disposed = false;
   const check = () => (checking = checking.then(async () => {
-    const before = rootName;
-    const names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try {
-      await onSwitch?.(active);
-    } catch (error) {
-      console.error("Orbit: switching the store layout", error);
-    }
+    if (disposed) return STATE.active;
+    const before = STATE.rootName, names = childNames(app);
+    const next = await layoutAt(app?.vault?.adapter, names.length ? names : null);
+    if (disposed) return STATE.active;
+    const layoutChanged = setLayout(next);
+    syncShared(app);
+    if (!layoutChanged && before === STATE.rootName) return STATE.active;
+    try { await onSwitch?.(STATE.active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+    return STATE.active;
   }));
   plugin.layoutCheck = check;
-  const relevant = path => typeof path === "string"
-    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
+  const relevant = p => typeof p === "string" && (p.toLowerCase() === `${lowerRoot}/store.json` || p.toLowerCase() === lowerRoot);
+  const refs = [];
+  if (typeof app?.vault?.on === "function") {
     for (const name of ["create", "delete", "rename"]) {
-      plugin.registerEvent(app.vault.on(name, (file, old) => {
-        if (relevant(file?.path) || relevant(old)) void check();
-      }));
+      const ref = app.vault.on(name, (file, old) => { if (!disposed && (relevant(file?.path) || relevant(old))) void check(); });
+      if (typeof plugin.registerEvent === "function") plugin.registerEvent(ref);
+      else refs.push(ref);
     }
   }
+  const cleanup = () => {
+    disposed = true;
+    if (plugin.layoutCheck === check) plugin.layoutCheck = null;
+    for (const ref of refs) try { app.vault.offref?.(ref); } catch {}
+    refs.length = 0;
+  };
+  if (typeof plugin.register === "function") plugin.register(cleanup);
+  check.dispose = cleanup;
   return check;
 }
 
@@ -289,51 +270,26 @@ async function initLayout(app) {
   setLayout(layoutOf(app));
   const names = childNames(app);
   setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
+  syncShared(app);
+  return STATE.active;
 }
 
-function followLayout(plugin, onSwitch = null) {
+async function followLayout(plugin, onSwitch = null) {
   const check = watchLayout(plugin, onSwitch);
   setLayout(layoutOf(plugin.app));
-  void check();
-  return Promise.resolve(active);
+  syncShared(plugin.app);
+  const ready = check();
+  plugin.layoutReady = () => ready;
+  STATE.ready = ready;
+  return STATE.active;
 }
 
+const layoutReady = () => STATE.ready || Promise.resolve(STATE.active);
+
 module.exports = {
-  LEGACY_ROOT,
-  ROOT,
-  LAYOUTS,
-  resolveStoreRoot,
-  setStoreRoot,
-  storeRootName,
-  followRoot,
-  markerPath,
-  canonicalPath,
-  spelledLike,
-  within,
-  PLACES,
-  GROUPS,
-  MONTHLY,
-  rootOf,
-  storePath,
-  monthOf,
-  recordPath,
-  monthFolder,
-  layoutOf,
-  layoutAt,
-  inStore,
-  inLayout,
-  placeOf,
-  migratedPath,
-  currentLayout,
-  setLayout,
-  storeRoot,
-  place,
-  recordAt,
-  recordName,
-  recordFile,
-  watchLayout,
-  initLayout,
-  followLayout,
+  LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath,
+  spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, monthOf, recordPath, monthFolder, layoutOf, layoutAt,
+  inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile,
+  watchLayout, initLayout, followLayout, layoutReady,
 };
 Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
