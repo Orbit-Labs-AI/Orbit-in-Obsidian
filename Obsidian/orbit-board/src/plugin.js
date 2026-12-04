@@ -160,8 +160,7 @@ class OrbitBoardView extends ItemView {
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.diagnosticErrors = undefined;
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
-    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
-    this.board = element(root, "div", "orbit-board-columns is-scroll");
+    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;    this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
     this.registerDomEvent(this.board, "compositionend", () => {
       if (this.renderDeferred) setTimeout(() => { if (this.renderDeferred) this.refreshSafely(); }, 60);
@@ -548,6 +547,20 @@ class OrbitBoardView extends ItemView {
       tab === "mentions" ? [...this.heldMentionPaths()].sort() : null, tab === "reviews" ? (this.reviewRequests?.("@me", "") || []).map(row => [row.id, row.title, row.reason]) : null]);
   }
 
+  showWaitingLine(more) {
+    const text = more > 0 ? t("{count} more wait for you; see them in the list", { count: more }) : "";
+    if ((this.waitingLineKey || "") === text && (!text || this.waitingLine?.isConnected)) return;
+    this.waitingLineKey = text;
+    this.waitingLine?.remove();
+    this.waitingLine = null;
+    if (!text || !this.board?.parentNode) return;
+    const line = this.waitingLine = this.board.ownerDocument.createElement("div");
+    line.className = "orbit-board-waiting-line";
+    this.board.before(line);
+    require("../../orbit-core/ui/controls").banner(line, { tone: "info", icon: "inbox", live: true, text,
+      actions: [{ label: t("List"), icon: "list", action: "waiting-list", onClick: () => this.setLayout("list") }] });
+  }
+
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
@@ -754,6 +767,7 @@ class OrbitBoardView extends ItemView {
 
   renderBody(snapshot, tasks) {
     this.drawnListing = this.notifyListing(this.mode, snapshot);
+    if (this.mode !== "tasks" || this.layout !== "board") { this.laneWaiting = null; this.showWaitingLine(0); }
     const mode = this.mode, board = this.board;
     const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
     if (snapshot.loading) return this.renderLoading(board);
