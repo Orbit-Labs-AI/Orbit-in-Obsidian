@@ -209,17 +209,17 @@ JSON 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一个收件�
 
 ## Agent 页面审阅
 
-Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`（从 0.1.0-dev.17 起，迁移之后为 `Author: [agent]` 和 `Reviewer: [<login>]`，状态保存在审阅决策中，并体现为提示框的颜色和钩子 `> [!<类型>|orbit-review-<决策 ID>]`）。Identity 的审阅服务把页面的审阅状态保存在其 front matter 和正文首行的红色横幅 `> [!danger] Agent 撰写 · …` 中，人和 Agent 读到的是同一个信号。横幅和决策中的文字固定为中文，与界面语言无关。
+Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` 和 `orbit_reviewers: [<login>]`（从 0.1.0-dev.17 起，迁移之后为 `Author: [agent]` 和 `Reviewer: [<login>]`，状态保存在审阅决策中，并体现为提示框的颜色和钩子 `> [!<类型>|orbit-review-<决策 ID>]`）。Identity 的审阅服务把页面的审阅状态保存在审阅决策和正文首行的横幅 `> [!danger] Agent 撰写 · …` 中，横幅颜色随状态变化，人和 Agent 读到的是同一个信号；下表的 front matter 一列只适用于 0.1.0-dev.17 迁移尚未处理的页面。横幅和决策中的文字固定为中文，与界面语言无关。
 
-| 状态 | front matter | “Agent 撰写 · ”之后的横幅文字 | 下一步 |
+| 状态 | 0.1.0-dev.17 迁移之前的 front matter | “Agent 撰写 · ”之后的横幅文字 | 下一步 |
 | --- | --- | --- | --- |
 | 待审阅 | `status: review` | `待 {reviewers} 审阅` | 审阅人：**通过**或**需修改**。 |
 | 需修改 | `status: review`、`orbit_review: changes-requested` | `{reviewer} 要求修改` | 页面作者及任何有权编辑该页面的人：**已修改**。审阅人仍可直接通过。 |
 | 已修改·待复审 | `status: review`、`orbit_review: revised`、下一轮的 `orbit_review_round` | `已修改，待 {reviewers} 复审` | 审阅人：**通过**或**需修改**。 |
 | 已通过 | 移除 `status`，`orbit_review: approved` | `{reviewer} 已审阅通过` | 审阅人可**重新审阅**，开始新的一轮。 |
 
-- 页面的审阅决策名为“审阅：{标题}”，选项为“通过”和“需修改”，只有审阅人可以投票，其 ID 记录在 `orbit_review_decision` 中；决策投票中时，每次审阅意见都是审阅人在其中的一张选票。它不提醒投票，因为页面自身的审阅提醒就是这次审阅唯一的待办（见[本地提醒](#本地提醒)）。请求审阅时（`review.request`，或 Notify 针对该页面的 `notify.review`）或第一次给出审阅意见时创建该决策；审阅决策被删除或归档后，会换成一项新的决策。
-- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)`、`ensureDecision(path)`，以及从 0.1.0-dev.6 起的 `request(path)`（请求审阅：确保审阅决策存在，并让已通过的页面回到“待审阅”、进入新的一轮；页面的审阅人和所有可以编辑该页面的人都可以使用）。从 0.1.0-dev.6 起，各行还带有 `requester` 和 `waiting`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策、front matter 和横幅，并触发 `orbit-reviews:changed`。
+- 页面的审阅决策名为“审阅：{标题}”，选项为“通过”和“需修改”，只有审阅人可以投票，其 ID 记录在横幅的钩子中（迁移之前记录在 `orbit_review_decision` 中）；决策投票中时，每次审阅意见都是审阅人在其中的一张选票。它不提醒投票，因为页面自身的审阅提醒就是这次审阅唯一的待办（见[本地提醒](#本地提醒)）。请求审阅时（`review.request`，或 Notify 针对该页面的 `notify.review`）或第一次给出审阅意见时创建该决策；审阅决策被删除或归档后，会换成一项新的决策。
+- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)`、`ensureDecision(path)`，以及从 0.1.0-dev.6 起的 `request(path)`（请求审阅：确保审阅决策存在，并让已通过的页面回到“待审阅”、进入新的一轮；页面的审阅人和所有可以编辑该页面的人都可以使用）。从 0.1.0-dev.6 起，各行还带有 `requester` 和 `waiting`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策和横幅（迁移尚未处理的页面还会更新 front matter），并触发 `orbit-reviews:changed`。
 - `timeline(path)` 汇集页面最近 80 次 Git 提交（带 `Assisted-by` 标记的提交表示有 Agent 协助）、每次提交留下的审阅状态、审阅决策的各个步骤、每次审阅意见以及页面上的文档评论。Git 只读不写。Board、Decisions 和 Notify 把它绘制为[审阅轨迹](../orbit-board/README.zh-CN.md#审阅)。
 - Agent 使用 `review.list`、`review.timeline`、`review.request`，并在改完“需修改”的页面后使用 `review.revised`。从 0.1.0-dev.6 起，Agent 修改已通过的页面后再次使用 `review.request`：页面回到“待审阅”并进入新的一轮。Agent 从不通过审阅或要求修改。
 

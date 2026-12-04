@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Orbit in Obsidian Team Agent Bridge Reference
@@ -60,7 +60,7 @@ Obsidian's `obsidian eval` IPC channel truncates or corrupts inline string paylo
 
 `agent.mjs` chooses the target plugin by the operation's prefix and calls `app.plugins.plugins[<id>].api.request(request)` with the whole request object:
 
-- `notify.*` -> `orbit-notify`; `projects.*` -> `orbit-projects`; `cards.*` -> `orbit-tweet-card` (from `0.1.0-dev.12`; see [section 12](#12-card-operations-cards); before that build the bridge sent `cards.*` to `orbit-identity`, which refused them).
+- `notify.*` -> `orbit-notify`; `projects.*` -> `orbit-projects`; `cards.*` -> `orbit-tweet-card` (from `0.1.0-dev.12`; see [Orbit Cards](#orbit-cards-orbit-tweet-card); before that build the bridge sent `cards.*` to `orbit-identity`, which refused them).
 - `decision.*` -> `orbit-decisions`; `sync.*` -> `orbit-sync`; every other operation -> `orbit-identity` (which hands `comment.*` to `orbit-comments` when that plugin is enabled).
 - `--mode personal` sends everything except `notify.*`, `projects.*` and `cards.*` to `orbit-personal`; in `auto` mode an operation whose suite plugin is not installed falls back to `orbit-personal`.
 - A target without `api.request` (not enabled, or an older build) fails with "Enable the current Orbit plugin version first."
@@ -218,3 +218,47 @@ Notes that hold for many operations:
 | `cards.switch` | `path`, `line`, `card` | `path`, `line`, `card` (`true` shows the link as a card, `false` as a link); returns `{changed}`, `false` when the line already shows that way |
 
 <!-- end of the generated operations -->
+
+## 4. Common Workflows
+
+The procedures below combine the operations of section 3 for the tasks that agents do most. Each request is a separate bridge call. Agents act with their operator's rights and only when their operator asked for the change.
+
+### 4.1 Read the Comments of a Note
+
+1. Send `comment.threads` with `path` (and `state`, `writer`, `since` or `limit` to narrow the list). Follow `next` as `cursor` until it is empty: the list is paged.
+2. For one thread, send `comment.thread` with the `id` of its root comment. The answer holds the passage as it is now (`anchor.quote`, `startLine`, `endLine`), the passage as it was written (`anchor.original`), the anchor `status` (`attached`, `moved`, `pending`, `detached`, `ambiguous`, `deleted` or `document`), the state of the note (`document.state`) and every comment with `authors`, `agent`, `createdAt`, `body` and `heads`.
+3. Use the thread's `path`: it is the note's current path, also after a rename.
+
+### 4.2 Comment, Reply and Resolve as an Agent
+
+1. Choose a selector: `{quote, prefix?, suffix?, occurrence?}`, `{start, end}` (two quotes), `{lines: {from, to}}`, `{heading: [titles]}`, `{block: {kind, heading?, occurrence?}}` or `{document: true}`.
+2. Send `comment.select` with `path` and the selector. It writes nothing; a selector that matches several places or none fails with up to ten candidates. Orbit guesses nothing.
+3. Send `comment.post` with `path`, `selector`, `text` and `agent: {harness, model}`. People see the tags `@<harness>/<model>`, `@Agent` and `@<operator>` on the comment.
+4. To answer, read the thread again (`comment.thread`) and send `comment.reply` with `threadId`, `text`, `agent` and the fresh `expectedHeads`.
+5. To resolve or reopen a thread, or delete or restore a comment, send `comment.state` with `id`, `resolved` or `deleted`, `agent` and `expectedHeads`. A `CONFLICT` means the thread changed: read it again before you decide.
+
+### 4.3 Ask for the Review of a Page
+
+1. Write the page with its properties, `agent` in `Author`, and the first body line `> [!danger] Agent 撰写 · 待 <login> 审阅`.
+2. Set the reviewers with `document.reviewers` (`path`, `set`: registered members, never `agent`).
+3. Send `review.request` with `path`. Orbit creates the review decision and puts the page in each reviewer's to-dos.
+4. Send one `notify.review` (`summary`, `paths`, `agent`) for the whole task.
+5. Read the state with `review.list` or `review.timeline`. After changes are requested and the page is revised, send `review.revised`. Agents never approve or request changes.
+
+### 4.4 Notices and the Operator's To-dos
+
+1. Send `notify.list` to read the operator's activity and to-do rows; each row names its `section` and, for a page, its lifecycle `state`.
+2. Send `notify.notice` with `agent` and `body` (and `to`, `title`, `paths`, `tasks`, `decisions`, `key`, `days`) to post a notice on the message board in the operator's name; `to` is `"*"` for everyone or a list of logins. A `key` makes a retry a duplicate instead of a second notice.
+3. Send `notify.withdraw` with `notice` to take back a notice that the operator sent.
+
+### 4.5 Archive, Delete and Restore a Document
+
+1. Send `lifecycle.impact` (`action`, `paths`) or the write itself (`document.archive` or `document.delete` with `paths` and `agent`) without `dryRun`: the answer is a dry run that lists every item that belongs to the documents, by kind.
+2. Give the impact to the person who decides. An agent MUST NOT choose `keep`, `archive` or `delete` for an item by itself.
+3. Send the write again with `dryRun: false` and the person's `choices`.
+4. To undo, send `document.restore` with `path` or `operationId`, first as a dry run. An operation that ended `partial` is completed with `lifecycle.retry` and its `operationId`.
+5. `lifecycle.scan` lists the findings of the store without a change; `lifecycle.settle` handles the records of pages that left without the lifecycle, with the same dry run and choices.
+
+### 4.6 Sync State
+
+`sync.status` gives the state of Orbit Sync, unpushed commits, conflicts and held changes. Pause with `sync.pause` before a manual commit or a bulk move and resume with `sync.resume`. `sync.signers` with `action: "status"` only reads whether signed maintainer commits are active; its `pin` action is a maintainer's decision.

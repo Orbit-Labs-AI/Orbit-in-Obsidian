@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-03
+updated: 2026-12-04
 origin: agent
 status: review
 ---
@@ -10,9 +10,9 @@ status: review
 [English](../../en-US/orbit-collab/index.md) | 简体中文 · [智能体规范（英文）](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 Orbit in Obsidian 团队协作版 0.1.0-dev.18 更新，待人工审阅确认。
 
-**Orbit in Obsidian 团队协作版**（`0.1.0-dev.12`）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。
+**Orbit in Obsidian 团队协作版**（0.1.0 开发构建）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。它的源码、发布版和安装程序位于 `Orbit-Labs-AI/Orbit-in-Obsidian` 仓库；2026-12-04 之前它们属于 `Orbit-Labs-AI/Orbit-Tools`，那之前发布的版本仍保留在那里。
 
 ## 为什么需要 Orbit in Obsidian 团队协作版
 
@@ -37,7 +37,7 @@ Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Ob
 
 ### 3. 启用套件插件
 
-一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。在 Orbit Sync 与团队共享的笔记库中，安装程序什么也不改，因为团队的插件由 Orbit Sync 带来。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
+一步安装程序会把十个插件装进笔记库。在 Orbit in Obsidian 团队协作版的发布页下载 `orbit-installer-macos-linux.zip`（macOS 和 Linux）或 `orbit-installer-windows.zip`（Windows），解压后双击 **Install-Orbit.command**（macOS）或 **Install-Orbit.cmd**（Windows），在 Linux 上运行 `./install.sh`。安装程序会列出 Obsidian 已知的笔记库并询问装到哪一个；写入任何文件之前，先用发布版的校验和核对每个下载的文件；保留插件原有的设置，不需要管理员权限，任何一步失败时都会让笔记库保持原样。请先退出 Obsidian，或让安装程序等到你退出。与团队共享的笔记库由 Orbit Sync 带来插件，所以安装程序会拒绝这样的笔记库，什么也不改；只有确实要替换团队构建的维护者才加上 `--team-vault`（Windows 上为 `-TeamVault`），而且安装程序从不在团队笔记库中卸载插件。命令行选项：`--vault`、`--version`、`--pre`、`--dry-run`、`--offline`、`--uninstall`、`--yes` 和 `--downgrade`（Windows 上为 `-Vault`、`-Version`、`-Pre`、`-DryRun`、`-Offline`、`-Uninstall`、`-Yes`、`-Downgrade`）；私有仓库需要 GitHub 令牌（`GITHUB_TOKEN` 或 `GH_TOKEN`）或已登录的 GitHub CLI。安装程序会把这些插件加入笔记库已启用的第三方插件；如果该笔记库还没有开启第三方插件，请在 **设置 → 第三方插件** 中开启。
 
 当十款插件安装至 `.obsidian/plugins/` 并在 Obsidian“第三方插件”面板启用后，工作区会自动就绪：
 
@@ -57,13 +57,13 @@ Orbit in Obsidian 团队协作版运行于 macOS、Linux 或 Windows 上的 **Ob
 
 | 插件名称 | 界面位置 | 核心协作能力 | 独立运行表现 |
 | --- | --- | --- | --- |
-| **Orbit Identity** | 设置面板、命令面板、后台服务 | 从 Git 配置解析 GitHub 登录名，维护成员花名册与目录权限规则，管理协作事件存储，并提供本地 Agent 桥接入口。 | 团队身份与共享协作存储的核心提供方。 |
+| **Orbit Identity** | 设置面板、命令面板、后台服务 | 从 Git 配置解析 GitHub 登录名，维护成员花名册与目录权限规则、人员属性（`Author`、`Owner`、`Reviewer`）以及新手指南和导览，连同关联内容一起归档、删除和恢复文档，管理协作事件存储，并提供本地 Agent 桥接入口。 | 团队身份与共享协作存储的核心提供方。 |
 | **Orbit Sync** | 状态栏、同步浮层、恢复弹窗 | 后台定时执行 Git 拉取、三路词级与结构化合并及推送，拦截批量误删与越权修改，并自动保持 `私有/` 目录仅留本机。 | 未启用花名册时仍可作为通用 Git 知识库同步引擎独立工作。 |
 | **Orbit Split View** | 左侧三栏文件资源管理器 | 分离常驻参考区、26 px 横向滚动业务图标栏与底部 Agent 区；提供待审阅与日志筛选开关及右键本栏选项。 | 可在任意知识库中按自定义分类规则独立使用。 |
-| **Orbit Board** | 独立看板标签页与侧边视图 | 将共享任务投射为列表、表格、看板与白板四种视图，支持阻塞依赖、到期提醒与个人看板投影。 | 当 Identity 未启用时平稳展示说明态，不产生异常报错。 |
-| **Orbit Comments** | 编辑器右侧讨论轨与批注浮层 | 在正文段落旁挂载便签式讨论串、表情回应、文稿审阅结论及 Git 行级增删改标记。 | 当 Identity 未启用时保留只读浏览或暂停写入操作。 |
+| **Orbit Board** | 独立看板标签页与侧边视图 | 将共享任务投射为列表、表格、看板与白板四种视图，支持阻塞依赖、到期提醒与个人看板投影；**与我相关**列出等你处理的事项，**留言板**收着团队的通知。 | 当 Identity 未启用时平稳展示说明态，不产生异常报错。 |
+| **Orbit Comments** | 页面按钮、编辑器页边、评论侧栏与修改记录 | 把讨论锚定到文字和整个结构（Mod+Shift+K），可跨段落和富格式内容；在评论侧栏中列出讨论；在修改记录中标出每条评论针对的版本；Agent 的评论带有它们的标签。 | 当 Identity 未启用时保留只读浏览或暂停写入操作。 |
 | **Orbit Decisions** | 决策中心视图与内嵌 `/投票` 卡片 | 支持单选与多选去中心化团队投票（格式二支持就地修订、决策关联与平票裁决），内置法定人数、截止时间与审阅变更轨迹。 | 可独立读取决策记录，并在投票时严格校验成员身份。 |
-| **Orbit Notify** | 右侧通知收件箱与统计标签页 | 将提及、指派、审阅与投票整合为待办清单，自动去重 Git 动态，并输出经校准的六维团队活跃度看板。 | 独立展示磁盘已有的本地通知与 Git 写作统计。 |
+| **Orbit Notify** | 右侧通知收件箱与统计标签页 | 将提及、指派、审阅与投票整合为与看板面板一一对应的待办清单，以卡片显示评论并接收留言板的通知，自动去重 Git 动态，并输出经校准的六维团队活跃度看板。 | 独立展示磁盘已有的本地通知与 Git 写作统计。 |
 | **Orbit Projects** | 项目工作区视图与文件夹右键菜单 | 将知识库目录绑定至 GitHub 仓库，先显示本设备保存的议题与拉取请求列表并在后台更新，提供一步操作，在 **Orbit Notify** 中提示审阅请求，并将脱敏后的文稿发布为拉取请求。 | 凭本机 GitHub 凭据浏览绑定仓库；涉及共享写入时严格校验权限。 |
 | **Diagrams** | 阅读视图与实时预览代码块 | 为 Obsidian 用 Mermaid（1.14 及更早）或 Pele（1.15 起）绘制的图表配色并调整尺寸，提供可缩放、拖动的全尺寸视图，只在笔记需要时加载渲染器，并支持知识库专属热力图与目录树块。 | 零网络依赖，可在任意 Obsidian 知识库中独立运行。 |
 | **Orbit Cards** | 阅读视图与实时预览嵌入块 | 将 X（Twitter）、GitHub 议题/拉取请求/仓库链接及常规网页转化为可拖拽调宽的本地缓存预览卡片。 | 可在任意 Obsidian 知识库中独立运行。 |
