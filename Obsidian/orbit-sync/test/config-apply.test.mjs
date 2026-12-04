@@ -215,3 +215,88 @@ test("a pulled change of the text cache's commit stays cached across pulls (the 
     config.stop();
   } finally { restore(); s.cleanup(); }
 });
+
+function startingObsidian(ids, { scriptMs = 20, failFirst = [] } = {}) {
+  const failing = new Set(failFirst), loads = [];
+  const manager = {
+    manifests: Object.fromEntries(ids.map(id => [id, { id, version: "1.0.0", dir: `.obsidian/plugins/${id}` }])),
+    plugins: {}, enabledPlugins: new Set(ids), loadingPluginId: null, loads,
+    isEnabled: () => true,
+    async loadManifests() {},
+    async loadPlugin(id) {
+      if (this.plugins[id]) return this.plugins[id];
+      loads.push(id);
+      await new Promise(resolve => setTimeout(resolve, scriptMs));
+      if (failing.delete(id)) throw new Error(`${id} failed to load`);
+      const plugin = { id, _loaded: false };
+      this.plugins[id] = plugin;
+      await new Promise(resolve => setTimeout(resolve, 1));
+      plugin._loaded = true;
+      return plugin;
+    },
+    async enablePlugin(id) {
+      if (!this.manifests[id]) return false;
+      try { this.loadingPluginId = id; await this.loadPlugin(id); this.loadingPluginId = null; }
+      catch { this.loadingPluginId = null; return false; }
+      return true;
+    },
+    async disablePlugin(id) { delete this.plugins[id]; },
+    async setEnable() { for (const id of Array.from(this.enabledPlugins)) await this.enablePlugin(id); },
+  };
+  return manager;
+}
+const appOf = plugins => ({ plugins, vault: { adapter: { stat: async () => null } } });
+const countsOf = list => list.reduce((counts, id) => ({ ...counts, [id]: (counts[id] || 0) + 1 }), {});
+async function whenRegistered(plugins, id) { while (!plugins.plugins[id]) await new Promise(resolve => setTimeout(resolve, 2)); }
+
+test("on the trust start, the team list is applied once Obsidian has loaded every plugin, so no plugin loads twice", async () => {
+  const restore = installWindow();
+  try {
+    const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card", "orbit-diagrams", "orbit-projects"];
+    const plugins = startingObsidian(ids);
+    const start = plugins.setEnable(true);
+    await whenRegistered(plugins, "orbit-sync");
+    const result = await applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 5000 });
+    await start;
+    assert.deepEqual(countsOf(plugins.loads), Object.fromEntries(ids.map(id => [id, 1])), "every plugin is loaded once, by Obsidian");
+    assert.deepEqual(result.enabled, []);
+    assert.deepEqual(result.failed, []);
+  } finally { restore(); }
+});
+
+test("a plugin whose load truly failed on the trust start gets its one retry once Obsidian is done, and a load that never settles is not started twice", async () => {
+  const restore = installWindow();
+  try {
+    const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card", "orbit-projects"];
+    const plugins = startingObsidian(ids, { failFirst: ["orbit-tweet-card"] });
+    const start = plugins.setEnable(true);
+    await whenRegistered(plugins, "orbit-sync");
+    const result = await applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 5000 });
+    await start;
+    assert.deepEqual(result.enabled, ["orbit-tweet-card"], "the failed plugin is tried once more");
+    assert.deepEqual(countsOf(plugins.loads), { "orbit-identity": 1, "orbit-sync": 1, "orbit-tweet-card": 2, "orbit-projects": 1 });
+    assert.ok(plugins.plugins["orbit-tweet-card"], "and runs");
+    const stuck = startingObsidian(["orbit-sync", "slow"]);
+    stuck.plugins["orbit-sync"] = { id: "orbit-sync", _loaded: true };
+    stuck.loadingPluginId = "slow";
+    const started = Date.now();
+    const late = await applyCommunityPlugins(appOf(stuck), ["orbit-sync", "slow"], { apiVersion: "1.15.1", self: "orbit-sync", settleMs: 300 });
+    assert.ok(Date.now() - started >= 250, "the wait is bounded, not skipped");
+    assert.deepEqual(stuck.loads, [], "a plugin Obsidian is still loading is not loaded a second time");
+    assert.deepEqual(late.enabled, []);
+  } finally { restore(); }
+});
+
+test("an ordinary start, where Obsidian has loaded every plugin, applies the team list at once", async () => {
+  const restore = installWindow();
+  try {
+    const ids = ["orbit-identity", "orbit-sync", "orbit-tweet-card"];
+    const plugins = startingObsidian(ids);
+    await plugins.setEnable(true);
+    const started = Date.now();
+    const result = await applyCommunityPlugins(appOf(plugins), ids, { apiVersion: "1.15.1", self: "orbit-sync" });
+    assert.ok(Date.now() - started < 50, "nothing waits");
+    assert.deepEqual(result.enabled, []);
+    assert.deepEqual(countsOf(plugins.loads), Object.fromEntries(ids.map(id => [id, 1])));
+  } finally { restore(); }
+});
