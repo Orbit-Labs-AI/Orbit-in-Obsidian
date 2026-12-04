@@ -1,24 +1,28 @@
 "use strict";
 const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-collab-core/stats");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { dayKeys, DAY_KEY } = require("./stats-records");
+const { dayKeys, DAY_KEY, mapGet } = require("./stats-records");
 const { abortReason } = require("./stats-lock");
 
 const STATS_GIT_WINDOW_MARGIN_MS = 86400000;
-const STATS_EMPTY_DAY_KEY = "0:";
-const STATS_INDEX_FROM_START = "0000-01-01";
+const EMPTY_KEY = "0:", FROM_START = "0000-01-01";
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const KEY = /^\d+:(?:[0-9a-f]{40}|[0-9a-f]{64})?$/;
-const countedPath = path => typeof path === "string" && /\.md$/i.test(path) && !inStore(path);
-const countedCommit = commit => (commit?.paths || []).some(e => countedPath(e?.path) || countedPath(e?.oldPath));
+const countedPath = p => typeof p === "string" && /\.md$/i.test(p) && !inStore(p);
+const countedCommit = c => (c?.paths || []).some(e => countedPath(e?.path) || countedPath(e?.oldPath));
 const checkAbort = signal => { if (signal?.aborted) throw abortReason(signal); };
+const dayWindow = (low, high, head) => ({
+  since: dayStart(low) - STATS_GIT_WINDOW_MARGIN_MS,
+  until: dayStart(addDays(high, 1)) + STATS_GIT_WINDOW_MARGIN_MS,
+  head,
+});
 
 function restoreIndex(val) {
   if (!val || typeof val !== "object" || !SHA.test(String(val.head || "")) || !DAY_KEY.test(String(val.from || ""))) return null;
   if (val.history !== "" && !DAY_KEY.test(String(val.history || ""))) return null;
   const days = new Map();
   for (const [day, key] of Object.entries(val.keys && typeof val.keys === "object" ? val.keys : {})) {
-    if (DAY_KEY.test(day) && typeof key === "string" && KEY.test(key) && key !== STATS_EMPTY_DAY_KEY) {
+    if (DAY_KEY.test(day) && typeof key === "string" && KEY.test(key) && key !== EMPTY_KEY) {
       days.set(day, { key, commits: Number(key.slice(0, key.indexOf(":"))), shas: null });
     }
   }
@@ -27,16 +31,14 @@ function restoreIndex(val) {
 
 function createDayIndex({ restored = null, now = () => Date.now() } = {}) {
   const kept = restoreIndex(restored);
-  let head = kept?.head || "", from = kept?.from || "", history = kept?.history || "", days = kept?.days || new Map(), revision = 0;
-  const inflight = new Map();
-  const source = { restored: Boolean(kept), walks: 0, appends: 0, fills: 0 };
+  let head = kept?.head || "", from = kept?.from || "", history = kept?.history || "";
+  let days = kept?.days || new Map(), revision = 0;
+  const inflight = new Map(), source = { restored: Boolean(kept), walks: 0, appends: 0, fills: 0 };
   const reset = () => { head = from = history = ""; days = new Map(); revision++; };
   const covers = (target, first) => Boolean(head && head === target && from && first >= from);
-  const once = (id, fn) => {
-    if (!inflight.has(id)) inflight.set(id, fn().finally(() => inflight.delete(id)));
-    return inflight.get(id);
-  };
-  const entry = day => (!head || !from || day < from ? null : (history && day < history ? { key: STATS_EMPTY_DAY_KEY, commits: 0, shas: [] } : days.get(day) || { key: STATS_EMPTY_DAY_KEY, commits: 0, shas: [] }));
+  const once = (id, fn) => mapGet(inflight, id, () => fn().finally(() => inflight.delete(id)));
+  const empty = () => ({ key: EMPTY_KEY, commits: 0, shas: [] });
+  const entry = day => (!head || !from || day < from ? null : (history && day < history ? empty() : days.get(day) || empty()));
   const setKeys = (list, keys) => {
     for (const day of list) {
       const found = keys.get(day);
@@ -54,29 +56,32 @@ function createDayIndex({ restored = null, now = () => Date.now() } = {}) {
     for (const c of [...commits].reverse()) {
       if (!SHA.test(String(c?.sha || "")) || !countedCommit(c) || !(c.at > 0)) continue;
       const day = dayKey(c.at);
-      if (day >= from) (fresh.get(day) || fresh.set(day, []).get(day)).push(c.sha);
+      if (day >= from) mapGet(fresh, day, () => []).push(c.sha);
     }
     for (const [day, shas] of fresh) {
       if (history && day < history) history = day;
-      const prev = days.get(day) || { key: STATS_EMPTY_DAY_KEY, commits: 0, shas: [] };
-      const commitsCount = prev.commits + shas.length;
+      const prev = days.get(day) || empty(), commitsCount = prev.commits + shas.length;
       days.set(day, { key: `${commitsCount}:${shas[0]}`, commits: commitsCount, shas: prev.shas ? [...shas, ...prev.shas] : null });
     }
-    head = target; revision++; source.appends++;
+    head = target;
+    revision++;
+    source.appends++;
   });
   const extend = (git, target, first) => {
-    const startHead = head, startFrom = from, walkTo = head === target && from ? addDays(from, -1) : dayKey(now());
+    const startHead = head, startFrom = from;
+    const walkTo = head === target && from ? addDays(from, -1) : dayKey(now());
     return once(`e\0${startHead}\0${startFrom}\0${target}\0${first}\0${walkTo}`, async () => {
       if (walkTo < first) return;
-      const entries = await git.dayIndex({ since: dayStart(first) - STATS_GIT_WINDOW_MARGIN_MS, until: dayStart(addDays(walkTo, 1)) + STATS_GIT_WINDOW_MARGIN_MS, head: target });
-      const oldest = entries.length ? dayKey(entries.reduce((min, item) => Math.min(min, item.at), Infinity)) : walkTo;
+      const entries = await git.dayIndex(dayWindow(first, walkTo, target));
+      const oldest = entries.length ? dayKey(entries.reduce((m, i) => Math.min(m, i.at), Infinity)) : walkTo;
       const startsInside = oldest > first && !(await git.commitBefore(target, dayStart(first)).catch(() => "unknown"));
       if (head !== startHead || from !== startFrom) return;
       if (!startHead || head !== target) days = new Map();
       setKeys(dayRange(first, walkTo), dayKeys(entries));
       head = target;
-      if (startsInside) { history = oldest; from = STATS_INDEX_FROM_START; } else from = first;
-      revision++; source.walks++;
+      if (startsInside) { history = oldest; from = FROM_START; } else from = first;
+      revision++;
+      source.walks++;
     });
   };
   async function cover(git, target, first, { signal = null } = {}) {
@@ -96,19 +101,24 @@ function createDayIndex({ restored = null, now = () => Date.now() } = {}) {
     if (!missing.length) return;
     const low = missing[0], high = missing.at(-1), startRev = revision;
     await once(`f\0${target}\0${low}\0${high}\0${startRev}`, async () => {
-      const entries = await git.dayIndex({ since: dayStart(low) - STATS_GIT_WINDOW_MARGIN_MS, until: dayStart(addDays(high, 1)) + STATS_GIT_WINDOW_MARGIN_MS, head: target });
+      const entries = await git.dayIndex(dayWindow(low, high, target));
       if (head !== target || revision !== startRev) return;
       setKeys(missing, dayKeys(entries));
-      revision++; source.fills++;
+      revision++;
+      source.fills++;
     });
     checkAbort(signal);
   }
   const snapshot = () => {
     if (!head || !from) return null;
     const keys = {};
-    for (const [day, item] of [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1))) if (item.key !== STATS_EMPTY_DAY_KEY) keys[day] = item.key;
+    for (const [day, item] of [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1))) if (item.key !== EMPTY_KEY) keys[day] = item.key;
     return { head, from, history, keys };
   };
-  return { cover, shasFor, entry, snapshot, reset, get head() { return head; }, get from() { return from; }, get history() { return history; }, get revision() { return revision; }, get source() { return { ...source }; } };
+  return {
+    cover, shasFor, entry, snapshot, reset,
+    get head() { return head; }, get from() { return from; }, get history() { return history; },
+    get revision() { return revision; }, get source() { return { ...source }; },
+  };
 }
 module.exports = { STATS_GIT_WINDOW_MARGIN_MS, createDayIndex };

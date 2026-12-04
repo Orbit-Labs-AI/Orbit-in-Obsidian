@@ -1,9 +1,12 @@
 "use strict";
 const STATS_PREEMPTED_CODE = "ORBIT_STATS_PREEMPTED";
 const STATS_STOPPED_CODE = "ORBIT_STATS_STOPPED";
-const abortReason = signal => (signal?.reason instanceof Error ? signal.reason : Object.assign(new Error("The statistics read was aborted."), { name: "AbortError" }));
-const preemptedError = () => Object.assign(new Error("A statistics read the member waits for took the Git reader."), { code: STATS_PREEMPTED_CODE });
-const stoppedError = () => Object.assign(new Error("Orbit Notify is unloading."), { code: STATS_STOPPED_CODE });
+const err = (msg, extra) => Object.assign(new Error(msg), extra);
+const abortReason = signal => (
+  signal?.reason instanceof Error ? signal.reason : err("The statistics read was aborted.", { name: "AbortError" })
+);
+const preemptedError = () => err("A statistics read the member waits for took the Git reader.", { code: STATS_PREEMPTED_CODE });
+const stoppedError = () => err("Orbit Notify is unloading.", { code: STATS_STOPPED_CODE });
 const isPreempted = error => error?.code === STATS_PREEMPTED_CODE;
 
 function createStatsLock() {
@@ -22,11 +25,11 @@ function createStatsLock() {
     const next = lanes.foreground.shift() || (reserved > 0 ? null : lanes.background.shift());
     if (!next) return;
     running = next;
-    let result;
-    try { result = next.task(next.controller.signal); } catch (error) { result = Promise.reject(error); }
-    Promise.resolve(result).then(
-      value => { settle(next); next.resolve(value); },
-      error => { settle(next); next.reject(next.controller.signal.aborted ? abortReason(next.controller.signal) : error); },
+    let res;
+    try { res = next.task(next.controller.signal); } catch (e) { res = Promise.reject(e); }
+    Promise.resolve(res).then(
+      val => { settle(next); next.resolve(val); },
+      e => { settle(next); next.reject(next.controller.signal.aborted ? abortReason(next.controller.signal) : e); },
     );
   }
   function run(task, { priority = "foreground", signal = null } = {}) {
@@ -52,16 +55,21 @@ function createStatsLock() {
   }
   function reserve() {
     if (disposed) return () => {};
-    reserved++; preempt();
+    reserved++;
+    preempt();
     let released = false;
     return () => { if (!released) { released = true; reserved--; drain(); } };
   }
   function dispose() {
     if (disposed) return;
     disposed = true;
-    for (const queue of Object.values(lanes)) for (const entry of queue.splice(0)) { entry.detach(); entry.reject(stoppedError()); }
+    for (const q of Object.values(lanes)) for (const e of q.splice(0)) { e.detach(); e.reject(stoppedError()); }
     if (running && !running.controller.signal.aborted) running.controller.abort(stoppedError());
   }
-  return { run, reserve, dispose, get running() { return running?.lane || null; }, get waiting() { return lanes.foreground.length + lanes.background.length; } };
+  return {
+    run, reserve, dispose,
+    get running() { return running?.lane || null; },
+    get waiting() { return lanes.foreground.length + lanes.background.length; },
+  };
 }
 module.exports = { STATS_PREEMPTED_CODE, STATS_STOPPED_CODE, createStatsLock, abortReason, stoppedError, isPreempted };

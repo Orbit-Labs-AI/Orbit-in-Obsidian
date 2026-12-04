@@ -48,11 +48,10 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { overflow: hidden
 .orbit-notify-phrase { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .orbit-notify-row.is-card .orbit-notify-phrase { flex: 0 1 auto; color: var(--text-muted); white-space: normal; }
 .orbit-notify-time, .orbit-notify-size, .orbit-notify-feed-stats { font-variant-numeric: tabular-nums; }
-.orbit-notify-time, .orbit-notify-more, .orbit-notify-crumb-folder, .orbit-notify-crumb-sep, .orbit-notify-gone, .orbit-notify-bulletin-chevron, .orbit-notify-bulletin-note, .orbit-notify-feed-stats { color: var(--text-faint); }
+.orbit-notify-time, .orbit-notify-more, .orbit-notify-crumb-folder, .orbit-notify-crumb-sep, .orbit-notify-gone, .orbit-notify-bulletin-note, .orbit-notify-feed-stats { color: var(--text-faint); }
 .orbit-notify-time.is-wrapped { color: inherit; }
-.orbit-notify-actor, .orbit-notify-item, .orbit-notify-feed-actor, .orbit-notify-feed-item, .orbit-notify-stats-rank-score, body button.orbit-notify-topic:hover, .orbit-notify-feed-row.is-sub:is(:hover, :focus-within) .orbit-notify-feed-item { color: var(--text-normal); }
+.orbit-notify-actor, .orbit-notify-feed-actor, .orbit-notify-feed-item, .orbit-notify-stats-rank-score, body button.orbit-notify-topic:hover, .orbit-notify-feed-row.is-sub:is(:hover, :focus-within) .orbit-notify-feed-item { color: var(--text-normal); }
 .orbit-notify-actor { font-weight: 650; }
-.orbit-notify-item { font-weight: 600; overflow-wrap: anywhere; }
 .orbit-notify-removed { margin: 4px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .orbit-notify-removed del { text-decoration-color: var(--color-red); }
 .orbit-notify-excerpt { --orbit-ui-clamp-height: 3.2em; margin-top: 2px; padding-inline-start: 10px; border-inline-start: 2px solid var(--background-modifier-border); color: var(--text-muted); font-size: 13px; line-height: 1.6; }
@@ -100,7 +99,6 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 .orbit-notify-bulletin-head { position: sticky; top: 0; z-index: 3; padding-block: 6px 4px; background: var(--background-primary); }
 .orbit-notify-bulletin-head .orbit-ui-toolbar-title { flex-shrink: 0; }
 .orbit-notify-bulletin-body { padding-block: 2px 48px; }
-.orbit-notify-bulletin-chevron { display: inline-flex; margin-inline-start: -2px; }
 .orbit-notify-bulletin-end { padding-top: 8px; }
 .orbit-notify-bulletin-note { margin: 8px 8px 0; font-size: 12px; }
 .orbit-notify-feed > .orbit-ui-group + .orbit-ui-group { margin-top: 10px; }
