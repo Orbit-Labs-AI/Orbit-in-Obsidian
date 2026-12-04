@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 172182,
-      "styles": 22647
+      "main": 118353,
+      "styles": 9097
     },
     "evaluation": {
       "ratio": 0.81,
@@ -17,18 +17,10 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 9
+      "modulesEvaluated": 1
     },
     "bootModules": [
-      "diagrams/src/color.js",
-      "diagrams/src/constants.js",
-      "diagrams/src/heatmap.js",
-      "diagrams/src/pele.js",
-      "diagrams/src/plugin.js",
-      "diagrams/src/settings-tab.js",
-      "diagrams/src/settings.js",
-      "diagrams/src/strings.js",
-      "diagrams/src/width.js"
+      "diagrams/src/plugin.js"
     ]
   },
   "resources": {

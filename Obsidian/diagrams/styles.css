@@ -4,29 +4,22 @@ body.orbit-diagrams {
   --dm: var(--text-muted);
   --dh: var(--background-modifier-hover);
   --df: hsla(var(--interactive-accent-hsl), .7);
-
-  .mermaid {
-    line-height: 1.5;
-  }
+  --de: color-mix(in srgb, var(--di) 9%, transparent);
+  --da: color-mix(in srgb, var(--di) 10%, transparent);
+  .mermaid { line-height: 1.5; }
 }
 
 body.orbit-diagrams-theme {
-  :is(.mermaid, .orbit-diagrams-stage) > svg {
-    filter: none;
-  }
-
+  :is(.mermaid, .orbit-diagrams-stage) > svg { filter: none; }
+  .cm-embed-block > .mermaid { margin: 0; }
   .markdown-rendered .mermaid {
     position: relative;
     box-sizing: border-box;
     margin: 1.25em 0;
     padding: 14px;
-    border: 1px solid color-mix(in srgb, var(--di) 9%, transparent);
+    border: 1px solid var(--de);
     border-radius: 12px;
     background: var(--db);
-  }
-
-  .cm-embed-block > .mermaid {
-    margin: 0;
   }
 }
 
@@ -54,18 +47,8 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn) {
   justify-content: center;
   margin: 0;
   cursor: pointer;
-
-  &:focus-visible {
-    outline: 2px solid var(--df);
-    outline-offset: 1px;
-    box-shadow: none;
-  }
-
-  &:disabled {
-    opacity: .5;
-    box-shadow: none;
-    cursor: not-allowed;
-  }
+  &:focus-visible { outline: 2px solid var(--df); outline-offset: 1px; box-shadow: none; }
+  &:disabled { opacity: .5; box-shadow: none; cursor: not-allowed; }
 }
 
 body button.orbit-diagrams-icon-btn {
@@ -77,30 +60,14 @@ body button.orbit-diagrams-icon-btn {
   background: transparent;
   box-shadow: none;
   color: var(--dm);
-
+  svg { width: 16px; height: 16px; }
   &.mod-small {
     width: 24px;
     height: 24px;
-
-    svg {
-      width: 14px;
-      height: 14px;
-    }
+    svg { width: 14px; height: 14px; }
   }
-
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  &:hover:not(:disabled) {
-    background: var(--dh);
-    color: var(--di);
-  }
-
-  &:active:not(:disabled) {
-    background: color-mix(in srgb, var(--di) 10%, transparent);
-  }
+  &:hover:not(:disabled) { background: var(--dh); color: var(--di); }
+  &:active:not(:disabled) { background: var(--da); }
 }
 
 body button.orbit-diagrams-btn {
@@ -112,16 +79,8 @@ body button.orbit-diagrams-btn {
   background: var(--db);
   color: var(--di);
   font: 500 13px/1 var(--font-interface);
-
-  &:hover:not(:disabled) {
-    border-color: var(--background-modifier-border-hover);
-    background: var(--dh);
-  }
-
-  &:active:not(:disabled) {
-    box-shadow: none;
-    transform: translateY(.5px);
-  }
+  &:hover:not(:disabled) { border-color: var(--background-modifier-border-hover); background: var(--dh); }
+  &:active:not(:disabled) { box-shadow: none; transform: translateY(.5px); }
 }
 
 .orbit-diagrams-tools,
@@ -130,29 +89,16 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
   display: flex;
   gap: 2px;
   padding: 2px;
-  border: 0;
   border-radius: 8px;
   opacity: 0;
   background: color-mix(in srgb, var(--db) 90%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--di) 9%, transparent), 0 1px 4px rgb(0 0 0 / .08);
-  transition: opacity .1s ease;
+  box-shadow: 0 0 0 1px var(--de), 0 1px 4px rgb(0 0 0 / .08);
+  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
-.orbit-diagrams-tools {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-}
-
-.mermaid:hover > .orbit-diagrams-tools,
-.orbit-diagrams-tools:focus-within,
-.is-mobile .orbit-diagrams-tools {
-  opacity: 1;
-}
-
-.cm-embed-block .orbit-diagrams-tools {
-  right: 38px;
-}
+.orbit-diagrams-tools { position: absolute; top: 6px; right: 6px; }
+.mermaid:is(:hover, :focus-within) > .orbit-diagrams-tools, .is-mobile .orbit-diagrams-tools { opacity: 1; }
+.cm-embed-block .orbit-diagrams-tools { right: 38px; }
 
 .modal.orbit-diagrams-modal {
   width: min(96vw, 1680px);
@@ -161,14 +107,7 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
   max-height: none;
   padding: 0;
   overflow: hidden;
-
-  .modal-content {
-    position: relative;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-  }
+  .modal-content { position: relative; height: 100%; margin: 0; padding: 0; overflow: hidden; }
 }
 
 .orbit-diagrams-stage {
@@ -178,39 +117,25 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
   cursor: grab;
   touch-action: none;
   background: var(--db);
-
-  &.is-dragging {
-    cursor: grabbing;
-  }
-
-  > svg {
-    position: absolute;
-    top: 0;
-    left: 0;
-    max-width: none;
-    transform-origin: 0 0;
-  }
+  &.is-dragging { cursor: grabbing; }
+  > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
 }
 
 .orbit-diagrams-zoombar {
   position: absolute;
   bottom: 16px;
   left: 50%;
+  transform: translateX(-50%);
   display: flex;
   gap: 2px;
   padding: 4px;
-  transform: translateX(-50%);
   border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));
   border-radius: 10px;
   background: var(--background-secondary);
   box-shadow: var(--shadow-s);
 }
 
-.orbit-diagrams-probe {
-  position: absolute;
-  visibility: hidden;
-  pointer-events: none;
-}
+.orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
 
 .orbit-diagrams-team {
   display: inline-flex;
@@ -233,19 +158,12 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
   border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
 }
 
-.orbit-diagrams-locked .setting-item-control {
-  opacity: .6;
-}
+.orbit-diagrams-locked .setting-item-control { opacity: .6; }
 
 body.orbit-diagrams-pele {
   &.orbit-diagrams-theme {
-    --tf: 12%;
-    --tb: 62%;
-    --ti: var(--di);
-    --ml: 50%;
-    --ms: 3.5%;
-    --ma: 2.2%;
-    --mb: 24%;
+    --tf: 12%; --tb: 62%; --ti: var(--di);
+    --ml: 50%; --ms: 3.5%; --ma: 2.2%; --mb: 24%;
     --mermaid-background: var(--db);
     --mermaid-text-color: var(--di);
     --mermaid-muted-color: var(--dm);
@@ -258,109 +176,49 @@ body.orbit-diagrams-pele {
     --mermaid-radius: 4px;
     --mermaid-title-weight: 600;
     --mermaid-heading-weight: 600;
-    --mermaid-color-1: #2a78d6;
-    --mermaid-color-2: #eb6834;
-    --mermaid-color-3: #1baf7a;
-    --mermaid-color-4: #eda100;
-    --mermaid-color-5: #e87ba4;
-    --mermaid-color-6: #008300;
-    --mermaid-color-7: #6250d6;
-    --mermaid-color-8: #e34948;
+    --mermaid-color-1: #2a78d6; --mermaid-color-2: #eb6834;
+    --mermaid-color-3: #1baf7a; --mermaid-color-4: #eda100;
+    --mermaid-color-5: #e87ba4; --mermaid-color-6: #008300;
+    --mermaid-color-7: #6250d6; --mermaid-color-8: #e34948;
 
     &.theme-dark {
-      --tf: 24%;
-      --tb: 70%;
-      --ti: #fff;
-      --ml: 55%;
-      --ms: 7.5%;
-      --ma: 3.5%;
-      --mb: 30%;
-      --mermaid-color-1: #3987e5;
-      --mermaid-color-2: #d95926;
-      --mermaid-color-3: #199e70;
-      --mermaid-color-4: #c98500;
-      --mermaid-color-5: #d55181;
-      --mermaid-color-6: #008300;
-      --mermaid-color-7: #9085e9;
+      --tf: 24%; --tb: 70%; --ti: #fff;
+      --ml: 55%; --ms: 7.5%; --ma: 3.5%; --mb: 30%;
+      --mermaid-color-1: #3987e5; --mermaid-color-2: #d95926;
+      --mermaid-color-3: #199e70; --mermaid-color-4: #c98500;
+      --mermaid-color-5: #d55181; --mermaid-color-7: #9085e9;
       --mermaid-color-8: #e66767;
     }
 
-    .markdown-rendered .mermaid {
-      overflow: clip;
-    }
+    .markdown-rendered .mermaid { overflow: clip; }
 
     svg.pele {
       .pele-cluster:not(.pele-section) {
         --_r: 10px;
-
-        > rect {
-          fill-opacity: 1;
-        }
+        > rect { fill-opacity: 1; }
       }
-
-      .pele-title {
-        font-size: 15px;
-      }
-
-      .accent,
-      .pele-activation {
-        --t: var(--color-accent);
-      }
-
-      .ok {
-        --t: #0ca30c;
-      }
-
-      .warn,
-      .pele-note {
-        --t: #fab219;
-      }
-
-      :is(.crit, .pele-task.pele-crit) {
-        --t: #d03b3b;
-      }
-
+      .pele-title { font-size: 15px; }
+      .accent, .pele-activation { --t: var(--color-accent); }
+      .ok { --t: #0ca30c; }
+      .warn, .pele-note { --t: #fab219; }
+      :is(.crit, .pele-task.pele-crit) { --t: #d03b3b; }
       :is(.accent, .ok, .warn, .crit, .pele-crit, .pele-activation, .pele-note) {
         --f: color-mix(in oklab, var(--t) var(--tf), var(--db));
         --s: color-mix(in oklab, var(--t) var(--tb), var(--db));
         --k: color-mix(in oklab, var(--t) 50%, var(--ti));
       }
-
       :is(.pele-node, .pele-cluster) {
         &:is(.accent, .ok, .warn, .crit) {
-          > :not(.pele-marker, text, g) {
-            fill: var(--f);
-            stroke: var(--s);
-          }
-
-          :is(.pele-label, .pele-cluster-label) {
-            fill: var(--k);
-          }
+          > :not(.pele-marker, text, g) { fill: var(--f); stroke: var(--s); }
+          :is(.pele-label, .pele-cluster-label) { fill: var(--k); }
         }
-
         &.muted {
-          > :not(.pele-marker, text, g) {
-            fill: var(--db);
-            stroke: var(--mermaid-border-color);
-            stroke-dasharray: 4 3;
-          }
-
-          :is(.pele-label, .pele-cluster-label) {
-            fill: var(--dm);
-          }
+          > :not(.pele-marker, text, g) { fill: var(--db); stroke: var(--mermaid-border-color); stroke-dasharray: 4 3; }
+          :is(.pele-label, .pele-cluster-label) { fill: var(--dm); }
         }
       }
-
-      .pele-activation,
-      .pele-note > :is(rect, path),
-      .pele-task.pele-crit > rect {
-        fill: var(--f);
-        stroke: var(--s);
-      }
-
-      .pele-note .pele-label {
-        fill: var(--di);
-      }
+      .pele-activation, .pele-note > :is(rect, path), .pele-task.pele-crit > rect { fill: var(--f); stroke: var(--s); }
+      .pele-note .pele-label { fill: var(--di); }
     }
   }
 
@@ -368,29 +226,15 @@ body.orbit-diagrams-pele {
     position: relative;
     --pele-zoom-top: 8px;
     --pele-zoom-right: 8px;
-
-    > svg.pele {
-      display: block;
-      margin-inline: auto;
-    }
-
-    > .orbit-diagrams-tools {
-      top: 8px;
-      right: 8px;
-    }
-
-    &:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
+    > svg.pele { display: block; margin-inline: auto; }
+    > .orbit-diagrams-tools { top: 8px; right: 8px; }
+    &:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) { opacity: 1; pointer-events: auto; }
     > :is(.pele-zoom, .orbit-diagrams-tools) {
       flex-direction: row;
       gap: 0;
       backdrop-filter: blur(4px);
       color: var(--dm);
       pointer-events: none;
-
       > button {
         width: 24px;
         height: 24px;
@@ -399,74 +243,31 @@ body.orbit-diagrams-pele {
         background: transparent;
         box-shadow: none;
         color: inherit;
-
-        &:not([disabled]):hover {
-          background: var(--dh);
-          color: var(--di);
-        }
-
-        &:not([disabled]):active {
-          background: color-mix(in srgb, var(--di) 10%, transparent);
-        }
-
-        &:focus-visible {
-          outline: 2px solid var(--df);
-          outline-offset: 1px;
-          box-shadow: none;
-        }
-
-        svg {
-          width: 14px;
-          height: 14px;
-        }
+        &:not([disabled]):hover { background: var(--dh); color: var(--di); }
+        &:not([disabled]):active { background: var(--da); }
+        &:focus-visible { outline: 2px solid var(--df); outline-offset: 1px; box-shadow: none; }
+        svg { width: 14px; height: 14px; }
       }
     }
   }
 
-  &.orbit-diagrams-full .mermaid {
-    --pele-zoom-right: 40px;
-  }
-
+  &.orbit-diagrams-full .mermaid { --pele-zoom-right: 40px; }
   .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
     --pele-zoom-right: 40px;
-
-    > .orbit-diagrams-tools {
-      right: 40px;
-    }
+    > .orbit-diagrams-tools { right: 40px; }
   }
-
-  &.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
-    --pele-zoom-right: 72px;
-  }
+  &.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid { --pele-zoom-right: 72px; }
 }
 
-.orbit-folder-map {
-  position: relative;
-}
-
-.orbit-folder-map-body.is-pending {
-  position: absolute;
-  inset: 0 0 auto 0;
-  visibility: hidden;
-  pointer-events: none;
-}
+.orbit-folder-map { position: relative; }
+.orbit-folder-map-body.is-pending { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
 
 @media (hover: none) {
-  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
-    opacity: .75;
-    pointer-events: auto;
-  }
+  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) { opacity: .75; pointer-events: auto; }
 }
-
 @media print {
-  .orbit-diagrams-tools,
-  body.orbit-diagrams-pele .mermaid > .pele-zoom {
-    display: none;
-  }
+  .orbit-diagrams-tools, body.orbit-diagrams-pele .mermaid > .pele-zoom { display: none; }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .orbit-diagrams-tools {
-    transition: none;
-  }
+  .orbit-diagrams-tools { transition: none; }
 }

@@ -1,19 +1,107 @@
 'use strict';
 
-const { Modal, setIcon } = require('obsidian');
-const { isolateIds, renameCopy } = require('./ids');
-const { validViewBox, peleResetCopySvg } = require('./pele');
+const { Modal } = require('obsidian');
 const { nextFrame } = require('../../orbit-core/runtime/frame');
 
+const HREF = /^(?:xlink:)?href$/;
+const URL_RE = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
+const ZOOM_STYLES = 'width height max-width margin display cursor user-select touch-action outline opacity'.split(' ');
 let copyCount = 0;
 
 const clamp = (scale) => (Number.isFinite(scale) && scale > 0 ? Math.min(8, Math.max(0.1, scale)) : 1);
+
+function subId(css, from, to) {
+  if (!css || !from || from === to) return css;
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return css.replace(new RegExp(`#${escaped}(?![\\w-])`, 'g'), `#${to}`);
+}
+
+function isolateIds(svg, tag) {
+  const all = [...svg.querySelectorAll('*')];
+  const map = new Map();
+  for (const el of all) {
+    for (const attr of el.attributes) {
+      const refs = HREF.test(attr.name) && attr.value[0] === '#'
+        ? [attr.value.slice(1)]
+        : [...attr.value.matchAll(URL_RE)].map((r) => r[1]);
+      for (const id of refs) {
+        if (map.has(id) || id.startsWith(tag)) continue;
+        const target = svg.querySelector(`[id="${CSS.escape(id)}"]`);
+        if (target && target !== svg) {
+          target.id = `${tag}-${id}`;
+          map.set(id, target.id);
+        }
+      }
+    }
+  }
+  if (!map.size) return;
+  for (const el of all) {
+    for (const attr of [...el.attributes]) {
+      const next = HREF.test(attr.name) && map.has(attr.value.slice(1))
+        ? `#${map.get(attr.value.slice(1))}`
+        : attr.value.includes('url(')
+          ? attr.value.replace(URL_RE, (m, id) => (map.has(id) ? `url(#${map.get(id)})` : m))
+          : attr.value;
+      if (next !== attr.value) el.setAttribute(attr.name, next);
+    }
+  }
+  for (const style of svg.querySelectorAll('style')) {
+    for (const [from, to] of map) style.textContent = subId(style.textContent, from, to);
+  }
+}
+
+function renameCopy(svg, suffix) {
+  const prefix = `${svg.id}${suffix}`;
+  const root = svg.id;
+  const names = new Map();
+  for (const el of [svg, ...svg.querySelectorAll('[id]')]) {
+    if (el.id && !el.id.startsWith(prefix)) {
+      names.set(el.id, `${el.id}${suffix}`);
+      el.id = names.get(el.id);
+    }
+  }
+  for (const el of [svg, ...svg.querySelectorAll('[aria-labelledby],[aria-describedby]')]) {
+    for (const attr of ['aria-labelledby', 'aria-describedby']) {
+      const val = el.getAttribute(attr);
+      if (val) el.setAttribute(attr, val.split(/\s+/).map((id) => names.get(id) || id).join(' '));
+    }
+  }
+  for (const style of svg.querySelectorAll('style')) style.textContent = subId(style.textContent, root, names.get(root));
+}
+
+function validViewBox(el) {
+  const n = el?.getAttribute?.('viewBox')?.trim().split(/[\s,]+/).map(Number);
+  if (n?.length === 4 && n.every(Number.isFinite) && n[2] > 0 && n[3] > 0) return { x: n[0], y: n[1], w: n[2], h: n[3] };
+  const vb = el?.viewBox?.baseVal;
+  return vb && Number.isFinite(vb.x) && Number.isFinite(vb.y) && vb.width > 0 && vb.height > 0
+    ? { x: vb.x, y: vb.y, w: vb.width, h: vb.height }
+    : null;
+}
+
+function peleResetCopySvg(svg, src) {
+  const vb = validViewBox(src);
+  const keep = vb && (vb.x !== 0 || vb.y !== 0);
+  const size = keep
+    ? { w: vb.w, h: vb.h }
+    : {
+      w: parseFloat(src.getAttribute('width')) || vb?.w || src.clientWidth,
+      h: parseFloat(src.getAttribute('height')) || vb?.h || src.clientHeight,
+    };
+  svg.setAttribute('viewBox', keep ? `${vb.x} ${vb.y} ${vb.w} ${vb.h}` : `0 0 ${size.w} ${size.h}`);
+  for (const prop of ZOOM_STYLES) svg.style.removeProperty(prop);
+  svg.removeAttribute('tabindex');
+  return size;
+}
 
 class FullView extends Modal {
   constructor(plugin, svg) {
     super(plugin.app);
     this.plugin = plugin;
     this.svg = svg;
+  }
+
+  rect() {
+    return this.stage.getBoundingClientRect();
   }
 
   onOpen() {
@@ -38,24 +126,16 @@ class FullView extends Modal {
     stage.appendChild(svg);
 
     const bar = this.contentEl.createDiv({ cls: 'orbit-diagrams-zoombar' });
-    const buttons = [
+    for (const [icon, label, action] of [
       ['zoom-out', t.zoomOut, () => this.zoom(0.8)],
       ['maximize', t.fit, () => this.fitView()],
       ['scan', t.actual, () => this.place(1)],
       ['zoom-in', t.zoomIn, () => this.zoom(1.25)],
-    ];
-    for (const [iconName, label, action] of buttons) {
-      const btn = bar.createEl('button', {
-        cls: 'orbit-diagrams-icon-btn',
-        attr: { type: 'button', 'aria-label': label },
-      });
-      setIcon(btn, iconName);
-      btn.addEventListener('click', action);
+    ]) {
+      this.plugin.iconBtn(bar, 'orbit-diagrams-icon-btn', icon, label, action);
     }
 
-    this.scale = 1;
-    this.x = 0;
-    this.y = 0;
+    Object.assign(this, { scale: 1, x: 0, y: 0 });
     const pts = new Map();
     const on = (event, fn, opts) => stage.addEventListener(event, fn, opts);
     let drag = null;
@@ -67,53 +147,45 @@ class FullView extends Modal {
       pinch = pts.size === 2 ? { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: this.scale } : null;
     };
 
-    on('wheel', (event) => {
-      event.preventDefault();
-      const rect = stage.getBoundingClientRect();
-      this.zoom(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0025)), event.clientX - rect.left, event.clientY - rect.top);
+    on('wheel', (e) => {
+      e.preventDefault();
+      const box = this.rect();
+      this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - box.left, e.clientY - box.top);
     }, { passive: false });
 
-    on('pointerdown', (event) => {
-      pts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    on('pointerdown', (e) => {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
-        stage.setPointerCapture?.(event.pointerId);
+        stage.setPointerCapture?.(e.pointerId);
       } catch {}
       stage.addClass('is-dragging');
       sync();
     });
 
-    on('pointermove', (event) => {
-      if (!pts.has(event.pointerId)) return;
-      pts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    on('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pts.size === 2) {
         const [a, b] = [...pts.values()];
-        const rect = stage.getBoundingClientRect();
+        const box = this.rect();
         const factor = (pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)) / this.scale;
-        this.zoom(factor, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
+        this.zoom(factor, (a.x + b.x) / 2 - box.left, (a.y + b.y) / 2 - box.top);
       } else if (drag) {
-        this.x = event.clientX - drag.x;
-        this.y = event.clientY - drag.y;
+        this.x = e.clientX - drag.x;
+        this.y = e.clientY - drag.y;
         this.apply();
       }
     });
 
-    const end = (event) => {
-      pts.delete(event.pointerId);
+    const end = (e) => {
+      pts.delete(e.pointerId);
       sync();
       if (!pts.size) stage.removeClass('is-dragging');
     };
-    on('pointerup', end);
-    on('pointercancel', end);
+    for (const ev of ['pointerup', 'pointercancel']) on(ev, end);
     on('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
 
-    const shortcuts = [
-      [[], '='],
-      [['Shift'], '='],
-      [[], '+'],
-      [[], '-', 0.8],
-      [[], '0', 0],
-    ];
-    for (const [mods, key, action] of shortcuts) {
+    for (const [mods, key, action] of [[[], '='], [['Shift'], '='], [[], '+'], [[], '-', 0.8], [[], '0', 0]]) {
       this.scope.register(mods, key, () => {
         if (action === 0) this.fitView();
         else this.zoom(action || 1.25);
@@ -128,27 +200,25 @@ class FullView extends Modal {
   }
 
   fitView() {
-    const rect = this.stage.getBoundingClientRect();
-    const w = rect.width - 32;
-    const h = rect.height - 32;
-    this.place(w > 0 && h > 0 ? Math.min(w / this.size.w, h / this.size.h, 2) : 1);
+    const { width, height } = this.rect();
+    this.place(width > 32 && height > 32 ? Math.min((width - 32) / this.size.w, (height - 32) / this.size.h, 2) : 1);
   }
 
   place(scale) {
-    const rect = this.stage.getBoundingClientRect();
+    const { width, height } = this.rect();
     this.scale = clamp(scale);
-    this.x = (rect.width - this.size.w * this.scale) / 2;
-    this.y = (rect.height - this.size.h * this.scale) / 2;
+    this.x = (width - this.size.w * this.scale) / 2;
+    this.y = (height - this.size.h * this.scale) / 2;
     this.apply();
   }
 
   zoom(factor, cx, cy) {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    const rect = this.stage.getBoundingClientRect();
+    const { width, height } = this.rect();
     const before = clamp(this.scale);
     const next = clamp(before * factor);
-    const ox = cx ?? rect.width / 2;
-    const oy = cy ?? rect.height / 2;
+    const ox = cx ?? width / 2;
+    const oy = cy ?? height / 2;
     this.x = ox - (ox - this.x) * (next / before);
     this.y = oy - (oy - this.y) * (next / before);
     this.scale = next;
@@ -166,4 +236,4 @@ class FullView extends Modal {
   }
 }
 
-module.exports = { FullView };
+module.exports = { isolateIds, FullView };

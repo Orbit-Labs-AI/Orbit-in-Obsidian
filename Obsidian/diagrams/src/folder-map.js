@@ -1,18 +1,14 @@
 'use strict';
 
 const { Component, MarkdownRenderChild, MarkdownRenderer } = require('obsidian');
-const C = require('./constants');
+const { C } = require('./plugin');
 const { agentFolderOf, isNeverMappedPath } = require('../../orbit-core/collab/vault-paths');
+const { fencedBlocks } = require('../../orbit-core/markdown/fences');
 
 let order = null;
 const collator = () => (order ||= new Intl.Collator('zh-CN', { numeric: true }));
-
-const mapLabel = (name) => String(name)
-  .replace(/"/g, "'")
-  .replace(/</g, '‹')
-  .replace(/>/g, '›')
-  .replace(/[\r\n]+/g, ' ');
-
+const mapLabel = (name) => String(name).replace(/"/g, "'").replace(/</g, '‹').replace(/>/g, '›').replace(/[\r\n]+/g, ' ');
+const firstLine = (err) => String(err?.message || err).split('\n')[0];
 const mappable = (folder) => Boolean(folder)
   && !folder.name.startsWith('.')
   && !(folder.parent?.isRoot?.() && isNeverMappedPath(folder.name))
@@ -30,10 +26,7 @@ function scanMapSource(src, strict, vault) {
     const line = raw.trim();
     if (!line || line[0] === '#' || line.startsWith('%%')) return;
     const match = /^([a-z]+)\s*:\s*(.*?)\s*$/i.exec(line);
-    if (!match) {
-      fail(lineNo, 'bad key');
-      return;
-    }
+    if (!match) return fail(lineNo, 'bad key');
     const key = match[1].toLowerCase();
     const val = match[2];
     if (key === 'root') {
@@ -48,40 +41,36 @@ function scanMapSource(src, strict, vault) {
       opts.root = path;
     } else if (key === 'depth') {
       const all = /^all$/i.test(val);
-      if (!all && (!/^\d+$/.test(val) || Number(val) < 1 || Number(val) > 20)) fail(lineNo, 'depth');
-      opts.depth = all ? Infinity : Math.max(1, Math.min(20, Number(val) || 1));
+      if (!all && (!/^\d+$/.test(val) || +val < 1 || +val > 20)) fail(lineNo, 'depth');
+      opts.depth = all ? Infinity : Math.max(1, Math.min(20, +val || 1));
     } else if (key === 'agent') {
-      if (!/^(top|none|all)$/i.test(val)) {
-        fail(lineNo, 'agent');
-        return;
-      }
+      if (!/^(top|none|all)$/i.test(val)) return fail(lineNo, 'agent');
       opts.agent = val.toLowerCase();
       if (opts.agent === 'none') noneLine = lineNo;
     } else {
       fail(lineNo, 'unknown');
     }
   });
-  if (rootFolder && noneLine && agentFolderOf(rootFolder.path) !== null) {
-    fail(noneLine, 'agent: none');
-  }
+  if (rootFolder && noneLine && agentFolderOf(rootFolder.path) !== null) fail(noneLine, 'agent: none');
   return opts;
 }
 
 const parseFolderMap = (src) => scanMapSource(src, false, null);
-const validateFolderMapSource = (src, vault) => {
-  scanMapSource(src, true, vault);
-};
+const validateFolderMapSource = (src, vault) => scanMapSource(src, true, vault);
 
 function folderByName(root, path) {
   let folder = root;
   for (const part of String(path || '').split('/').filter(Boolean)) {
-    const next = (folder?.children || []).find(
-      (child) => Array.isArray(child.children) && child.name.toLowerCase() === part.toLowerCase(),
-    );
+    const next = (folder?.children || []).find((c) => Array.isArray(c.children) && c.name.toLowerCase() === part.toLowerCase());
     if (!next) return null;
     folder = next;
   }
   return folder === root ? null : folder;
+}
+
+function vaultLookup(vault) {
+  const root = vault.getRoot?.();
+  return { root, name: vault.getName?.(), get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(root, path) };
 }
 
 function folderMapText(vault, opts, split, labels) {
@@ -92,14 +81,9 @@ function folderMapText(vault, opts, split, labels) {
   let seq = 0;
 
   const idOf = (folder) => {
-    let id = ids.get(folder.path);
-    if (!id) {
-      id = `f${seq++}`;
-      ids.set(folder.path, id);
-    }
-    return id;
+    if (!ids.has(folder.path)) ids.set(folder.path, `f${seq++}`);
+    return ids.get(folder.path);
   };
-
   const ask = (method, arg) => {
     try {
       return split?.[method]?.(arg) ?? null;
@@ -107,17 +91,13 @@ function folderMapText(vault, opts, split, labels) {
       return null;
     }
   };
-
   const isAgent = (folder) => {
     const section = split && ask('sectionOf', folder.path);
-    if (section === 'agent') return true;
-    if (section === 'human') return false;
-    return agentFolderOf(folder.path) !== null;
+    return section === 'agent' ? true : section === 'human' ? false : agentFolderOf(folder.path) !== null;
   };
-
   const cmp = collator();
   const subs = (folder) => (folder.children || [])
-    .filter((child) => Array.isArray(child.children) && mappable(child))
+    .filter((c) => Array.isArray(c.children) && mappable(c))
     .sort((a, b) => cmp.compare(a.name, b.name));
 
   const draw = (folder, level, indent, agent, limit) => {
@@ -142,60 +122,52 @@ function folderMapText(vault, opts, split, labels) {
   const rootNode = idOf(start);
   lines.push(`  ${rootNode}["${mapLabel(start === top ? vault.name : start.name)}"]`);
   const panes = start === top ? ask('paneFolders') : null;
-  const groups = [];
-  if (panes) {
-    const pick = (paths) => (paths || []).map((p) => vault.get(p)).filter((f) => f && mappable(f));
-    groups.push({ label: labels.upper, folders: pick(panes.upper) });
-    groups.push({ label: labels.middle, folders: pick(panes.middle) });
-    if (opts.agent !== 'none') groups.push({ label: labels.agent, folders: pick(panes.agent), agent: true });
-  } else if (start !== top && isAgent(start)) {
-    groups.push({
-      label: '',
-      folders: opts.agent === 'none' ? [] : subs(start),
-      agent: true,
-      limit: opts.agent === 'top' ? 1 : opts.depth,
-    });
-  } else {
-    const list = subs(start);
-    groups.push({
-      label: '',
-      folders: start === top && opts.agent === 'none' ? list.filter((f) => !isAgent(f)) : list,
-    });
-  }
+  const pick = (paths) => (paths || []).map((p) => vault.get(p)).filter((f) => f && mappable(f));
+  const groups = panes
+    ? [
+      { label: labels.upper, folders: pick(panes.upper) },
+      { label: labels.middle, folders: pick(panes.middle) },
+      ...(opts.agent !== 'none' ? [{ label: labels.agent, folders: pick(panes.agent), agent: true }] : []),
+    ]
+    : start !== top && isAgent(start)
+      ? [{ label: '', folders: opts.agent === 'none' ? [] : subs(start), agent: true, limit: opts.agent === 'top' ? 1 : opts.depth }]
+      : [{ label: '', folders: start === top && opts.agent === 'none' ? subs(start).filter((f) => !isAgent(f)) : subs(start) }];
 
   groups.forEach((group, idx) => {
     if (!group.folders.length) return;
     if (group.label) lines.push(`  subgraph g${idx}["${mapLabel(group.label)}"]`);
     for (const folder of group.folders) {
       const ag = Boolean(group.agent || (start === top && isAgent(folder)));
-      const lim = group.limit ?? (ag && opts.agent === 'top' ? 1 : opts.depth);
-      draw(folder, 1, group.label ? '    ' : '  ', ag, lim);
+      draw(folder, 1, group.label ? '    ' : '  ', ag, group.limit ?? (ag && opts.agent === 'top' ? 1 : opts.depth));
       edges.push(`  ${rootNode} --> ${idOf(folder)}`);
     }
     if (group.label) lines.push('  end');
   });
 
   lines.push(...edges);
-  if (kinds.length) {
-    lines.push('  classDef orbitKind stroke-dasharray: 4 3', `  class ${kinds.join(',')} orbitKind`);
-  }
+  if (kinds.length) lines.push('  classDef orbitKind stroke-dasharray: 4 3', `  class ${kinds.join(',')} orbitKind`);
   return lines.join('\n');
 }
 
-function twoFrames(win) {
-  const { nextFrame } = require('../../orbit-core/runtime/frame');
-  return new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
+function folderMapTextFor(plugin, src) {
+  const vault = plugin.app.vault;
+  const words = plugin.t();
+  const name = vault.getName();
+  const split = plugin.pluginApi('orbit-split-explorer');
+  const cached = plugin.folderTexts.get(src);
+  if (cached && cached.rev === plugin.folderRevision && cached.w === words && cached.split === split && cached.name === name) {
+    return cached.text;
+  }
+  const labels = { upper: words.mapUpper, middle: words.mapMiddle, agent: words.mapAgent };
+  const text = folderMapText(vaultLookup(vault), parseFolderMap(src), split, labels);
+  C.lruSet(plugin.folderTexts, src, { rev: plugin.folderRevision, w: words, split, name, text }, 64);
+  return text;
 }
 
 class FolderMap extends MarkdownRenderChild {
   constructor(plugin, containerEl, source, sourcePath) {
     super(containerEl);
-    this.plugin = plugin;
-    this.source = source;
-    this.sourcePath = sourcePath;
-    this.text = null;
-    this.version = 0;
-    this.stale = false;
+    Object.assign(this, { plugin, source, sourcePath, text: null, version: 0, stale: false });
   }
 
   onload() {
@@ -228,11 +200,6 @@ class FolderMap extends MarkdownRenderChild {
     if (this.containerEl.isConnected && this.visible !== false) this.draw();
   }
 
-  forget() {
-    this.text = null;
-    this.stale = true;
-  }
-
   async draw() {
     const plugin = this.plugin;
     const dead = () => this.unloaded || plugin.unloaded;
@@ -252,8 +219,7 @@ class FolderMap extends MarkdownRenderChild {
       } catch (err) {
         C.warn(plugin, 'folder-map-error', { name: err?.name });
       }
-      C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
-      return;
+      return C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
     }
     const next = host.createDiv({ cls: 'orbit-folder-map-body' });
     const comp = new Component();
@@ -270,22 +236,148 @@ class FolderMap extends MarkdownRenderChild {
       comp.unload();
       next.remove();
     };
+    const forget = () => {
+      this.text = null;
+      this.stale = true;
+    };
     if (dead() || ver !== this.version) return drop();
     if (!host.isConnected) {
       drop();
-      return this.forget();
+      return forget();
     }
-    if (old) await twoFrames(host.ownerDocument?.defaultView);
+    if (old) {
+      const { nextFrame } = require('../../orbit-core/runtime/frame');
+      const win = host.ownerDocument?.defaultView;
+      await new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
+    }
     if (dead() || ver !== this.version) return drop();
-    for (const child of [...host.children]) {
-      if (child !== next) child.remove();
-    }
+    for (const child of [...host.children]) if (child !== next) child.remove();
     next.removeClass('is-pending');
     this.drawn?.unload();
     this.drawn = comp;
-    if (failed) this.forget();
+    if (failed) forget();
     C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
   }
 }
 
-module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folderMapText, FolderMap };
+function peleErrorText(err) {
+  const lines = String(err?.message || err).split('\n').map((l) => l.trim()).filter(Boolean);
+  const expect = lines.slice(1).find((l) => /^Expecting\b/.test(l));
+  return expect ? `${lines[0]} ${expect}` : lines[0] || 'Error';
+}
+
+function toEntry(cached, line, count, isFile) {
+  if (cached.ok) return { line, ok: true, type: cached.type };
+  const entry = { line, ok: false, error: cached.error };
+  if (cached.rl > 0) {
+    entry.errorLine = (isFile ? line : 0) + Math.min(cached.rl, count);
+    if (cached.rc > 0 && cached.rl <= count) entry.errorColumn = cached.rc;
+  }
+  return entry;
+}
+
+async function validateChart(plugin, src, line, count, isFile) {
+  const cache = (plugin.checkCache ||= new Map());
+  const eng = plugin.peleMode ? plugin.peleOriginal : plugin.mermaid;
+  const prefix = plugin.peleMode ? `p:${plugin.styleVersion || 0}:${Number(Boolean(plugin.settings?.theme))}` : `m:${plugin.signature || ''}`;
+  const key = `${prefix}\0${src}`;
+  const hit = C.lruGet(cache, key);
+  if (hit?.eng === eng) return toEntry(hit, line, count, isFile);
+
+  let rec;
+  if (plugin.peleMode) {
+    try {
+      let type;
+      if (C.heatmapSource(src)) {
+        require('./heatmap').parseHeatmapSource(src);
+        type = 'heatmap';
+      } else {
+        const res = plugin.peleOriginal.render(src, plugin.mountOptions({}));
+        type = res.mermaidType || res.type;
+      }
+      rec = { eng, ok: true, type };
+    } catch (err) {
+      rec = {
+        eng,
+        ok: false,
+        error: peleErrorText(err),
+        rl: Number.isInteger(err?.line) ? err.line : 0,
+        rc: Number.isInteger(err?.column) ? err.column : 0,
+      };
+    }
+  } else {
+    const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
+    tmp.style.cssText = 'width:700px;visibility:hidden;position:absolute';
+    try {
+      const type = plugin.mermaid.detectType(src);
+      await plugin.mermaid.render(`mcheck${Math.random().toString(16).slice(2, 12)}`, src, tmp);
+      rec = { eng, ok: true, type };
+    } catch (err) {
+      rec = { eng, ok: false, error: String(err?.message || err).split('\n').slice(0, 3).join(' ') };
+    } finally {
+      tmp.remove();
+    }
+  }
+  C.lruSet(cache, key, rec, 256);
+  return toEntry(rec, line, count, isFile);
+}
+
+function runCheck(plugin, pathOrText) {
+  const input = String(pathOrText ?? '');
+  const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
+  const setReport = (val) => {
+    (typeof window !== 'undefined' ? window : globalThis).orbitDiagramsCheck = val;
+  };
+  setReport({ status: 'running', runId, path: input });
+  const finish = (result) => {
+    const full = { status: 'done', runId, ...result };
+    if (plugin.checkRunId === runId) setReport(full);
+    return full;
+  };
+  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+
+  const run = async () => {
+    const vault = plugin.app.vault;
+    const file = vault.getAbstractFileByPath(input);
+    if (file && !('extension' in file)) return fail('Folder, not a note.');
+    if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('Note not found.');
+    if (!(await plugin.loadRenderer())) return fail('Renderer unavailable.');
+    if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Vault not trusted.');
+    const blocks = file
+      ? fencedBlocks(await vault.cachedRead(file)).flatMap((b) => {
+        const lang = String(b.info || '').trim().split(/\s+/)[0].toLowerCase();
+        return lang === 'mermaid' || lang === C.FOLDER_MAP ? [{ line: b.line + 1, lang, src: b.body, n: b.body.split('\n').length }] : [];
+      })
+      : [{ line: 1, lang: 'mermaid', src: input, n: input.split('\n').length }];
+
+    const lookup = file ? vaultLookup(vault) : null;
+    const results = [];
+    for (const block of blocks) {
+      if (block.lang !== C.FOLDER_MAP) {
+        results.push(await validateChart(plugin, block.src, block.line, block.n, Boolean(file)));
+        continue;
+      }
+      try {
+        validateFolderMapSource(block.src, lookup);
+        const res = await validateChart(plugin, plugin.folderMapText(block.src), block.line, block.n, Boolean(file));
+        results.push(res.ok
+          ? { line: block.line, ok: true, type: C.FOLDER_MAP }
+          : { line: block.line, ok: false, type: C.FOLDER_MAP, error: res.error });
+      } catch (err) {
+        results.push({ line: block.line, ok: false, type: C.FOLDER_MAP, error: firstLine(err) });
+      }
+    }
+    return finish({
+      path: file ? file.path : null,
+      engine: plugin.peleMode ? 'pele' : 'mermaid',
+      blocks: results.length,
+      failed: results.filter((r) => !r.ok).length,
+      results,
+    });
+  };
+
+  const settled = () => run().catch((err) => fail(firstLine(err)));
+  return (plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled));
+}
+
+module.exports = { parseFolderMap, validateFolderMapSource, folderByName, folderMapText, folderMapTextFor, FolderMap, runCheck };
