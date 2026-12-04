@@ -2,26 +2,29 @@
 
 [English](./README.md) | 简体中文
 
-Orbit in Obsidian 个人效率版是给个人笔记库用的五个 Obsidian 插件：任务、对 Agent 所写页面的审阅、带到期横幅的待办、每篇笔记的历史、Agent 在你笔记上的评论、库内改动的动态、把你自己的笔记和 Agent 的文件分开显示的文件列表，以及与屏幕上的笔记外观一致的 PDF 导出。
+Orbit in Obsidian 个人效率版是给个人笔记库用的八个 Obsidian 插件（六个离线核心插件 + 两个可选网络插件）：带内联详情栏的结构化任务、个人选择记录（Choice Log）、对 Agent 所写页面的审阅、带到期横幅的待办、每篇笔记的历史、笔记评论、免 Git 的文档生命周期与附件自动登记、离线图表、把你自己的笔记和 Agent 的文件分开显示的文件列表、可独立运行的 PDF 导出，以及可选的个人项目面板和链接卡片。
 
-里面的每一项任务、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
+里面的每一项任务、选择记录、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
 
-**当前版本：0.0.9。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
+**当前版本：0.0.10。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
 
-| 插件 | 在 Obsidian 列表中的名称 | 功能 |
-| --- | --- | --- |
-| `orbit-personal` | Orbit in Obsidian 个人效率版 | 其他插件背后的记录服务：把你的任务、提醒、审阅和评论保存在库里，显示每篇笔记的历史，并应答 Agent 的请求。状态栏的正文宽度滑块和新手指南也由它提供。 |
-| `orbit-board` | Orbit Board | 以列表、表格、看板和白板布局显示你的任务，支持子任务、截止日期、优先级、项目和任务关系；你笔记里的复选框；等待你审阅的页面。 |
-| `orbit-notify` | Orbit Notify | 为即将到期或已逾期的任务、等待你审阅的页面生成待办，并弹出系统横幅；Agent 发来的通知；Agent 在你笔记上写的评论和回复；**个人动态**，列出库里发生的改动。 |
-| `orbit-split-explorer` | Orbit Split View | 把文件列表分成 Human 和 Agent 两部分（文件夹不变），提供顶层文件夹图标栏、拖放移动、归档和可撤销的改动历史。 |
-| `orbit-pdf` | Orbit PDF | 按笔记视图显示的样子把笔记导出为 PDF，保留中文，带实时预览、页码范围、书签、页眉和页脚。它取代 Obsidian 自带的 **导出为 PDF**。 |
+| 插件 | 在 Obsidian 列表中的名称 | 分层 | 功能 |
+| --- | --- | --- | --- |
+| `orbit-personal` | Orbit in Obsidian 个人效率版 | 离线核心 | 其他插件背后的记录服务：结构化任务库、选择记录、文档生命周期与附件自动登记、提醒、审阅、评论、笔记历史、Agent 请求桥、正文宽度滑块和新手指南。 |
+| `orbit-board` | Orbit Board | 离线核心 | 以列表、表格、看板和白板布局显示你的任务，带内联详情栏、笔记复选框、**选择记录** 标签页、**审阅** 标签页和 **评论** 标签页。 |
+| `orbit-notify` | Orbit Notify | 离线核心 | 为即将到期/逾期任务、待审阅页面和到期回看的选择记录生成待办并弹系统横幅；Agent 通知与评论；**个人动态** 与本地写作统计；支持插件扩展提供器。 |
+| `orbit-split-explorer` | Orbit Split View | 离线核心 | 把文件列表分成 Human 和 Agent 两部分（文件夹不变），提供顶层文件夹图标栏、拖放移动、归档、审阅列表和可撤销的改动历史。 |
+| `orbit-diagrams` | Orbit Diagrams | 离线核心 | 在阅读视图与实时预览中离线渲染 Mermaid 与 Pele 图表（零 UI Kit 样式体积）。 |
+| `orbit-pdf` | Orbit PDF | 离线核心 | 可独立运行的 PDF 导出（不启用个人效率版也能使用），保留中文，带实时预览、页码范围、书签、页眉和页脚。 |
+| `orbit-projects` | Orbit Projects | 可选（`--with-network`） | 基于 `Orbit/projects.json` 的个人项目工作区，查看 GitHub Issue/PR 与行内 diff、在 `Orbit/data/publications/` 保存脱敏发布记录并接入 Notify 提醒。 |
+| `orbit-tweet-card` | Orbit Cards | 可选（`--with-network`） | 把 X/Twitter 与网页链接渲染为本地缓存卡片，严格拦截内网与 Fake-IP 地址，零 UI Kit 样式体积。 |
 
 ## 要求
 
-- Obsidian 桌面版 1.14 或更新版本（插件只支持桌面版）。本版本在 macOS 的 Obsidian 1.15.0 上检查过；Windows 和 Linux 未检查。
-- 从本仓库构建和安装需要 Node.js 22.19 或更新版本。没有其他依赖，不访问网络。
-- 库里不能运行面向多人共用笔记库的 Orbit 套件（Orbit in Obsidian 团队协作版）。库里有 Orbit Sync、Orbit Decisions、Orbit Comments、Orbit Projects 或 Orbit Identity 时，安装脚本会拒绝安装。 Orbit in Obsidian 个人效率版有自己的评论，所以 Orbit in Obsidian 团队协作版的 Orbit Comments 仍会被拒绝。
-- Git：只有当你想在笔记的历史里看到 Git 保存的版本时才需要。
+- Obsidian 桌面版 1.14 或更新版本（插件只支持桌面版）。早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查；Windows 和 Linux 未检查。
+- 从本仓库构建和安装需要 Node.js 22.19 或更新版本。六个离线核心插件无其他依赖、不访问网络。
+- 库里不能运行面向多人共用笔记库的 Orbit 套件（Orbit in Obsidian 团队协作版）。库里有 Orbit Sync、Orbit Decisions、Orbit Comments 或 Orbit Identity 时，安装脚本会拒绝安装。个人效率版内置单人评论及可选个人项目插件。
+- Git：只有当你想在笔记的历史里看到 Git 保存的版本时才需要。`gh` CLI（或 GitHub 令牌）：只有启用可选插件 `orbit-projects` 时才需要。
 - 库的顶层不能有名为 `Orbit` 的文件夹，除非它是 Orbit in Obsidian 个人效率版创建的：插件把自己的文件放在那里。
 
 ## 安装
@@ -29,18 +32,21 @@ Orbit in Obsidian 个人效率版是给个人笔记库用的五个 Obsidian 插�
 在本仓库的克隆里：
 
 ```sh
-cd "Orbit Tools/Obsidian/orbit-personal"
+cd "Orbit-in-Obsidian/Obsidian/orbit-personal"
 node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.9)下载 `orbit-personal-0.0.9.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
+加上 `--with-network` 可同时安装并启用两个可选网络插件（`orbit-projects` 和 `orbit-tweet-card`）。
+
+也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.10)下载 `orbit-personal-0.0.10.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
 
 安装脚本把每个插件的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/<id>/`。它保留所有 `data.json`，不改动任何笔记。选项如下：
 
 | 选项 | 作用 | 默认值 |
 | --- | --- | --- |
-| `--enable` | 把五个插件加入 `community-plugins.json`；重启 Obsidian 后加载。不加这个选项时，请在 **设置 → 第三方插件** 里启用，先启用 Orbit in Obsidian 个人效率版。 | 关 |
+| `--enable` | 把已安装的插件加入 `community-plugins.json`；重启 Obsidian 后加载。不加这个选项时，请在 **设置 → 第三方插件** 里启用，先启用 Orbit in Obsidian 个人效率版。 | 关 |
+| `--with-network` | 额外安装（配合 `--enable` 一并启用）两个可选网络插件：`orbit-projects` 和 `orbit-tweet-card`。 | 关（默认只装六个离线核心插件） |
 | `--projects <文件夹>` | Board 把这个文件夹的子文件夹作为任务的可选项目。 | 所有顶层文件夹都可选 |
 | `--exclude <文件夹>` | 不读取这个文件夹里笔记的复选框；可重复使用。之后可以在 Board 的 **扫描范围…** 里修改。 | 无 |
 | `--from <文件夹>` | 已构建插件的位置。 | `dist/` |
@@ -68,8 +74,8 @@ Orbit in Obsidian 个人效率版第一次在库里启动时，会显示一份�
 ### 任务
 
 - 从左侧功能区或用命令 **打开看板** 打开 Board。**新建任务** 可以填写标题、描述、状态、截止日期、优先级、标签、项目、重复周期、父任务、相关任务和前置任务。
-- 你的任务保存在 Orbit 维护的一篇笔记里：`Orbit/任务.md`。请在 Board 里编辑任务，不要直接改这篇笔记。已关闭的任务会转到 `Orbit/已完成任务 <年份> Q<n>.md`。任务清单可以移动或改名，Orbit 按它的属性 `orbit_kind: tasks` 找到它。
-- Board 有四种布局（列表、表格、看板、白板），支持分组、排序、筛选和搜索。你的视图选择保存在当前设备上。
+- 你的任务按设备保存在结构化 JSONL 文件 `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` 中，多设备同步不会冲突；旧版 `Orbit/任务.md` 会在启动时自动无损迁移一次。
+- Board 有四种布局（列表、表格、看板、白板）及内联详情栏，支持分组、排序、筛选和搜索，并提供 **选择记录**、**审阅** 和 **评论** 标签页。你的视图选择保存在当前设备上。
 - 打开 **笔记中的复选框** 开关后，扫描范围内笔记里的每个复选框（`- [ ]`）也会列出。复选框只有标题和状态；在 Board 里勾选，笔记里也随之勾选。在 Board 里改名会替换那一行的文字；超过 300 个字符的复选框只能在笔记里改，这样不会截掉任何内容。
 
 ### 审阅
@@ -175,7 +181,18 @@ Orbit PDF 把笔记导出为与屏幕上外观一致的 PDF。笔记菜单、“
 - **多篇笔记。** 一个文件夹或一组选中的笔记可以合并为一个 PDF，也可以每篇笔记一个 PDF。
 - **脚本。** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` 不经过对话框直接导出。
 
-Orbit PDF 不在你的库里写入任何内容：PDF 保存在你选择的位置，上次使用的选项保存在插件的 `data.json` 里。它的对话框自带界面组件，界面语言取自记录服务，所以需要启用 Orbit in Obsidian 个人效率版。
+Orbit PDF 不在你的库里写入任何内容：PDF 保存在你选择的位置，上次使用的选项保存在插件的 `data.json` 里。它的对话框自带界面组件，即使未启用 Orbit in Obsidian 个人效率版也能独立运行（启用时跟随个人效率版语言，否则自动跟随 Obsidian 界面语言）。
+
+### 选择记录与文档生命周期
+
+- **选择记录（Choice Log）**：在 `Orbit/data/choices/<uuid>.json` 中记录个人选项、利弊权衡、结论与可选回看提醒，支持通过 ` ```orbit-choice ` 代码块嵌入笔记，并在 Board 的 **选择记录** 标签页与 Notify 中跟进。
+- **文档生命周期与附件自动登记**：归档或恢复笔记前自动预览反向链接、关联任务、选择记录和引用附件的影响（无需 Git），并自动维护 `Orbit/data/attachments.json` 与孤立附件检测。
+
+### 图表、项目与链接卡片
+
+- **Orbit Diagrams**（离线核心）：在阅读视图与实时预览中离线渲染 Mermaid 与 Pele 图表，不携带任何 UI Kit 样式。
+- **Orbit Projects**（可选 `--with-network`）：将个人项目工作区保存在 `Orbit/projects.json`，查看 GitHub Issue/PR 与行内 diff，在 `Orbit/data/publications/` 生成脱敏发布记录，并接入 Notify 提醒。
+- **Orbit Cards**（可选 `--with-network`）：将 X/Twitter 和网页链接渲染为本地缓存卡片，严格拦截内网、回环及 Fake-IP（`198.18.0.0/15`）地址。
 
 ### Agent
 
@@ -196,7 +213,9 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 | `review.list`、`review.get`、`review.request`、`review.revised`、`review.approve`、`review.changes` | 审阅：Agent 用 `review.request` 送审，用 `review.revised` 报告已修改 |
 | `notify.review`、`notify.list`、`notify.read` | 通知：Agent 告诉你它做了什么，以及要看哪些页面或任务 |
 | `notify.stats` | 近 7、30、90 或 365 天的统计，与面板显示的相同，包括关键词（`"keywords": false` 时不返回） |
-| `comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply`、`comment.state` | 评论：一篇笔记或整个库的评论、不写入地查找一段内容、在上面评论、回复，以及解决、重新打开或删除 |
+| `choice.list`、`choice.get`、`choice.create`、`choice.update`、`choice.conclude`、`choice.archive`、`choice.delete`、`choice.restore` | 选择记录：个人选项、权衡结论与回看日期 |
+| `lifecycle.impact`、`lifecycle.archive`、`lifecycle.restore`、`document.health`、`document.attachments` | 文档生命周期影响分析、归档/恢复与附件登记 |
+| `comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply`、`comment.state`、`comment.query`、`comment.capture`、`comment.add`、`comment.edit`、`comment.resolve`、`comment.reattach`、`comment.open` | 评论：查询、查找、新建、回复、编辑、解决、重挂与打开 |
 | `diagnostics.recent`、`diagnostics.stats`、`diagnostics.flush`、`maintenance.rebuild` | 诊断和修复 |
 
 请求里不带任何人名：没有别人可以指名。
@@ -213,18 +232,22 @@ Orbit 在库里保存的内容都在顶层的一个文件夹里：`Orbit/`。你
 
 ```text
 Orbit/
-  store.json                          标明这个文件夹属于 Orbit
-  README.md                           说明这个文件夹里有什么
-  任务.md                              你的任务清单
-  已完成任务 <年份> Q<n>.md             一个季度里关闭的任务
-  画布/                                从 Board 导出的画布（第一次导出时创建）
+  store.json                              标明这个文件夹属于 Orbit
+  README.md                               说明这个文件夹里有什么
+  projects.json                           可选的 Orbit Projects 工作区配置
+  画布/                                    从 Board 导出的画布（第一次导出时创建）
   data/
-    comments/<YYYY-MM>/<id>.json      每条评论及其每次改动各一个文件
-    scope.json                        读取复选框的文件夹（改过默认设置后才有）
-    history/<YYYY-MM>/<设备>.jsonl     任务的改动记录
-    explorer/<YYYY-MM>/<设备>.jsonl    Split View 的改动历史
-    state/<名称>--<设备>.json          在你的其他设备上也要用到的状态：提醒回执、已读标记、稍后提醒、
-                                      上次查看动态的时间、白板位置
+    tasks/<YYYY-MM>/local--<设备>.jsonl    结构化任务库（按设备写入）
+    choices/<uuid>.json                   个人选择记录
+    comments/<YYYY-MM>/<id>.json          每条评论及其每次改动各一个文件
+    publications/<uuid>.json              可选的 Orbit Projects 脱敏发布快照
+    attachments.json                      附件自动登记清单
+    doc-meta.json                         文档生命周期元数据
+    scope.json                            读取复选框的文件夹（改过默认设置后才有）
+    history/<YYYY-MM>/<设备>.jsonl         任务的改动记录
+    explorer/<YYYY-MM>/<设备>.jsonl        Split View 的改动历史
+    state/<名称>--<设备>.json              在你的其他设备上也要用到的状态：提醒回执、已读标记、稍后提醒、
+                                          上次查看动态的时间、白板位置
 ```
 
 - 每台设备只写带有自己设备 ID 的文件，或每次评论改动各自新生成 ID 的文件，所以你的两台设备不会写同一个文件，同步工具也就没有需要合并的内容。
@@ -233,7 +256,7 @@ Orbit/
 - 库根目录下的 **`.split-explorer`**：你为 Agent 部分设置的规则，保存分区时写入。它是 Orbit 唯一放在 `Orbit/` 之外的文件，这样每台设备显示相同的分区。
 - 任务改动记录和 Split View 的历史保留 24 个月；每台设备只删除自己的旧文件。
 
-插件写入的任何文件都不含人名或账号；Agent 写的评论会记下 Agent 程序（它的 harness 和模型）。插件不发起网络请求。它们唯一启动的程序是 `git`：Orbit in Obsidian 个人效率版通过一个模块运行它来读取笔记的历史；构建时会拒绝其他任何提到 Node `child_process` 模块的模块。
+插件写入的任何文件都不含人名或账号；Agent 写的评论会记下 Agent 程序（它的 harness 和模型）。六个离线核心插件不发起网络请求。构建仅允许两处受控子进程：`orbit-personal` 读取笔记历史的只读 `git` 调用，以及可选插件 `orbit-projects` 中用于认证的 `gh` CLI；构建会拒绝其他任何提到 Node `child_process` 的模块。
 
 ## 设置
 
@@ -266,7 +289,7 @@ Orbit/
 ## 检查
 
 ```sh
-cd "Orbit Tools/Obsidian/orbit-personal"
+cd "Orbit-in-Obsidian/Obsidian/orbit-personal"
 npm run check
 npm test
 ```

@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 export const TOOLS = {
-  // The Personal edition (orbit-personal): five Obsidian plugins for one person's vault, with their own sources (core/
+  // The Personal edition (orbit-personal): eight Obsidian plugins (six offline core + two optional network add-ons) for one person's vault, with their own sources (core/
   // and plugins/). It has one version, in its package, in suite.json and in each plugin's manifest.
   'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0',
-    manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json'] },
+    manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json', 'plugins/orbit-diagrams/manifest.json', 'plugins/orbit-tweet-card/manifest.json', 'plugins/orbit-projects/manifest.json'] },
   // The Team edition (orbit-collab), one suite: ten Obsidian plugins released together (eight bundled by the shared
   // core's build.mjs: the six core plugins, Orbit Projects and, from suite 0.1.0, Orbit Cards in the
   // tweet-card folder; plus Split Explorer and Diagrams, whose main.js is their source). The suite version lives in suite.json,

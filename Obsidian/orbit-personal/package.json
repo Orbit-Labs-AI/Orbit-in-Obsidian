@@ -1,8 +1,8 @@
 {
   "name": "@orbit-labs-ai/orbit-personal",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
-  "description": "Orbit in Obsidian Personal: tasks, to-dos, a split file explorer and an export to PDF for one person's Obsidian vault",
+  "description": "Orbit in Obsidian Personal: tasks, choice log, reviews, comments, history, diagrams, PDF export and optional projects/cards for one person's Obsidian vault",
   "license": "MIT",
   "repository": {
     "type": "git",

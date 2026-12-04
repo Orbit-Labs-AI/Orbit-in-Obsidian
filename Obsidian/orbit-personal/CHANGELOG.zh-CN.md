@@ -6,6 +6,32 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 更早的版本：[0.0.1 至 0.0.8](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
 
+## 0.0.10 — 2026-12-04
+
+Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插件 + 两个可选网络插件），同时将自身源码体积缩减超过一半：引入结构化 JSONL 任务库与内联详情栏、单人选择记录（Choice Log）、免 Git 的文档生命周期与附件自动登记、离线图表、可独立运行的 Orbit PDF，以及可选的个人项目面板与链接卡片——所有数据仍统一保存在单个 `Orbit/` 目录中，不包含任何账号或多人概念。
+
+### 亮点
+
+- **结构化任务库与主从详情看板**：新任务按设备写入 `Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl`（旧版 `Orbit/任务.md` 自动无损迁移一次）；Board 新增任务内联详情栏、**选择记录** 标签页、**评论** 标签页及跨插件路由跳转。
+- **选择记录（Choice Log）**：在 `Orbit/data/choices/<uuid>.json` 记录个人选型、备选方案、权衡结论与回看提醒日期，支持通过 ` ```orbit-choice ` 代码块嵌入笔记，并在 Board 与 Notify 中跟踪到期回看。
+- **文档生命周期与附件自动登记**：归档或恢复笔记前预览反向链接、关联任务与附件影响（不依赖 Git），自动维护 `Orbit/data/attachments.json` 并支持孤立附件清理。
+- **六个离线核心 + 两个可选网络插件**：离线核心新增 `orbit-diagrams`（Pele 与 Obsidian 内置 Mermaid 渲染，零 UI Kit 样式开销）；可选网络插件 `orbit-projects`（基于 `Orbit/projects.json` 与 `Orbit/data/publications/` 的 GitHub Issue/PR 管理与脱敏发布）和 `orbit-tweet-card`（链接卡片，保留 Fake-IP `198.18.0.0/15` 防护与零 UI Kit 样式开销）可通过 `install.mjs --with-network` 按需安装。
+- **独立运行的 Orbit PDF**：即使未启用 Orbit in Obsidian 个人效率版，Orbit PDF 也可独立导出 PDF，自动跟随 Obsidian 界面语言。
+
+### 新增
+
+- **Orbit in Obsidian 个人效率版**：结构化任务库（`Orbit/data/tasks/`）、选择记录（`Orbit/data/choices/`）、文档生命周期与附件自动登记（`Orbit/data/attachments.json`、`Orbit/data/doc-meta.json`）、共享路由 `OrbitRouter`（`app[Symbol.for("orbit.shared.v1")].router`），以及扩展的 Agent 请求操作（`choice.*`、`lifecycle.*`、`document.*`、`comment.query`、`comment.capture`、`comment.add`、`comment.edit`、`comment.resolve`、`comment.reattach`、`comment.open`）。
+- **Orbit Diagrams**（`orbit-diagrams`）：在阅读视图与实时预览中离线渲染 Mermaid 与 Pele 图表，不携带任何 UI Kit 样式。
+- **Orbit Projects**（`orbit-projects`，可选 `--with-network`）：个人项目工作区，配置保存在 `Orbit/projects.json`，支持查看 GitHub Issue/PR 与行内 diff、在 `Orbit/data/publications/` 生成脱敏发布记录，并接入 Notify 收件箱。
+- **Orbit Cards**（`orbit-tweet-card`，可选 `--with-network`）：将 X/Twitter 与网页链接渲染为本地缓存卡片，严格拦截内网与 Fake-IP 地址，零 UI Kit 样式开销。
+- **Orbit Notify**：提供 `registerProvider` / `ProvidedRows` 扩展接口（接入选择记录回看提醒与可选项目提醒）、异步缓冲的活动日志与统计写入、行签名差异更新及按标签页惰性加载。
+
+### 修复
+
+- **历史与评论**：隔离不同笔记共享提交 SHA 时的历史文本缓存键（`path\0id`，`BUG-280`）；修复 `GitSource.follow()` 在仓库定位完成前跳过 HEAD 监听的问题（`BUG-281`）；打通 `CommentInterface` 刷新与跳转的历史跟踪锚点（`BUG-282`）；修复文件恢复的 UTF-8 字节上限判断与 Obsidian Sync 循环 `relatedpath` 终止条件（`BUG-300`）；消除切换语言时重复注册 `file-menu` 与重复触发 `orbit-personal:loaded`（`BUG-283`、`BUG-297`）。
+- **任务、审阅与 Markdown**：修复本地时区日期计算与 `YYYY-MM-DD` 截止日期严格校验（`BUG-295`）；串行化 `WorkspaceService` 写入与销毁清理（`BUG-293`）；审阅状态先写属性再发提醒（`BUG-294`）；消除 `safe-markdown.js` 重复 HTML 转义（`BUG-301`）；修复个人库中 `Private/` 与 `Archive/` 路径误拦截（`BUG-101`、`BUG-291`）；补全 `Orbit/README.md` 目录说明（`BUG-296`）。
+- **Board、Notify、Split View 与 PDF**：消除 Notify 异常 HTML 解析的 ReDoS 风险（`BUG-279`）；修复统计待审阅计数过期（`BUG-285`）、Board 审阅列表移除残留（`BUG-284`）、Notify 评论跳转成功后再标已读（`BUG-290`）、`reveal.js` 与 `reviews-panel.js` 定时器/样式泄漏（`BUG-299`）、PDF 开放页码范围 `"3-"`（`BUG-286`）、PDF 样式缓存失效（`BUG-287`）、PDF `/tmp` 预览关闭竞态（`BUG-288`）、PDF 弹出窗口 DOM 与语言同步（`BUG-298`）、OC-25 独立运行 PDF（`BUG-302`）、Split View 审阅/就绪/布局/命令修复（`BUG-292`）、惰性多语言词库加载（`BUG-289`）、`ensureFolder`/`plainTitle` 去重（`BUG-304`）、`install.mjs` 允许个人版 `orbit-projects`（`BUG-305`）以及 README 仓库克隆路径（`BUG-303`）。
+
 ## 0.0.9 — 2026-12-04
 
 你的笔记有了评论和历史：你和你的 Agent 可以在任意段落上评论，每篇笔记都在评论栏中显示它的评论，并有一个按钮打开它的历史；历史页面列出 Git、Obsidian Sync 和文件恢复保存的每个版本。新库会打开一次简短的新手指南。

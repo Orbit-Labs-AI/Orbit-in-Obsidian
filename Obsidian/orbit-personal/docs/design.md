@@ -15,15 +15,18 @@ The code keeps no identity, with one exception: comment records name their write
 
 ## Plugins
 
-| ID | Name | Holds |
-| --- | --- | --- |
-| `orbit-personal` | Orbit in Obsidian Personal | The record service: the store, the vault scan, tasks, reminders, reviews, comments, settings, the agent requests, the text width slider, the history page of a note and the getting started guide |
-| `orbit-board` | Orbit Board | Tasks (list, table, board, whiteboard) and the Reviews tab |
-| `orbit-notify` | Orbit Notify | To-dos, notices from agents, system banners, the activity view with its change log |
-| `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section |
-| `orbit-pdf` | Orbit PDF | The export of notes to PDF: the hidden print window, the export dialog with its preview, and the replacement of Obsidian's own export |
+| ID | Name | Tier | Holds |
+| --- | --- | --- | --- |
+| `orbit-personal` | Orbit in Obsidian Personal | Offline core | The record service: the store, structured Task DB, Choice Log, document lifecycle & attachment registry, vault scan, reminders, reviews, comments, shared router, settings, agent bridge, text width slider, note history and getting started guide |
+| `orbit-board` | Orbit Board | Offline core | Tasks (list, table, board, whiteboard) with inline detail pane, Choices tab, Reviews tab and Comments tab |
+| `orbit-notify` | Orbit Notify | Offline core | To-dos, Choice Log revisits, notices from agents, comments, extensible `registerProvider` sections, system banners, the activity view with async change log and local statistics |
+| `orbit-split-explorer` | Orbit Split View | Offline core | The file explorer in a Human and an Agent section |
+| `orbit-diagrams` | Orbit Diagrams | Offline core | Offline Mermaid and Pele diagram renderer (zero UI Kit CSS) |
+| `orbit-pdf` | Orbit PDF | Offline core | Standalone PDF export: hidden print window, preview dialog, Obsidian export replacement (works without `orbit-personal`) |
+| `orbit-projects` | Orbit Projects | Optional (`--with-network`) | Personal repository workspace (`Orbit/projects.json`), GitHub Issue/PR status & inline diffs, sanitized publications (`Orbit/data/publications/`), Notify provider |
+| `orbit-tweet-card` | Orbit Cards | Optional (`--with-network`) | Cached X/Twitter and web link cards with private/Fake-IP refusal (zero UI Kit CSS) |
 
-Board, Notify and Split View reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use. Orbit PDF takes only the interface language from it; the interface kit that its dialog is drawn with comes in its own bundle.
+Board, Notify, Split View and Projects reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use and share the cross-plugin router on `app[Symbol.for("orbit.shared.v1")].router`. Orbit PDF runs standalone even without `orbit-personal` enabled, falling back to Obsidian's UI language and reading its own bundled kit. Orbit Diagrams and Orbit Cards carry zero UI Kit stylesheet rules.
 
 The record service's state is `api.status()`: `{ state, message }` with `state` one of `starting`, `ready`, `failed` (the start stopped; `message` says why, and a refresh tries again) or `stopped` (the plugin was turned off). `api.ready()` stays true only for `ready`. `orbit-personal:changed` fires as soon as the first scan is in, before the reminder state of the person's devices has loaded. `api.settle()` runs a scan that is due at once (a vault event is followed by a scan 900 ms later) and otherwise reads nothing; Board calls it before an action. `api.refresh()` reads the vault again and serves an explicit refresh only.
 
@@ -64,10 +67,16 @@ Orbit/
 | `root` | `Orbit` |
 | `marker` | `Orbit/store.json` |
 | `readme` | `Orbit/README.md` |
-| `tasks` | `Orbit/任务.md` (default place of a new task list) |
+| `tasks` | `Orbit/任务.md` (legacy task list path, migrated once into `tasksDb`) |
+| `projects` | `Orbit/projects.json` (optional Orbit Projects workspace config) |
 | `canvases` | `Orbit/画布` |
 | `data` | `Orbit/data` |
 | `scope` | `Orbit/data/scope.json` |
+| `docMeta` | `Orbit/data/doc-meta.json` |
+| `attachments` | `Orbit/data/attachments.json` |
+| `tasksDb` | `Orbit/data/tasks` (`<YYYY-MM>/local--<device>.jsonl`) |
+| `choices` | `Orbit/data/choices` (`<uuid>.json`) |
+| `publications` | `Orbit/data/publications` (`<uuid>.json`) |
 | `history` | `Orbit/data/history` |
 | `explorer` | `Orbit/data/explorer` |
 | `state` | `Orbit/data/state` |
@@ -193,7 +202,7 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 ## Code rules
 
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
-- No module starts a process or makes a network request, with one exception: the history page reads Git through `orbit-core/node/git-history.js`, the only module that may name `child_process`, and only in the bundle of `orbit-personal` (`PROCESS_MODULES` in `build.mjs`, which refuses any other module or bundle that names it). It runs `git` with read commands only. Obsidian Sync's versions are read through the Sync core plugin, which asks Obsidian's servers itself; Orbit opens no connection. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web.
+- The six offline core plugins make no network request. The build allows `child_process` only in `PROCESS_MODULES`: `orbit-core/node/git-history.js` inside `orbit-personal` (read-only `git` commands for note history) and the optional `gh` CLI authentication helper inside opt-in `orbit-projects`; `build.mjs` refuses any other module or bundle that names `child_process`. Obsidian Sync's versions are read through the Sync core plugin, which asks Obsidian's servers itself; Orbit opens no connection. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web. Optional `orbit-tweet-card` refuses loopback, RFC1918, link-local and Fake-IP (`198.18.0.0/15`) targets before any fetch.
 - No file the plugins write holds a field that names a person.
 - No comments in code, tests or stylesheets, apart from a hashbang: names say what a thing is, a rule is a test, and rationale goes to the commit message or to these documents (`test/comment-policy.test.mjs`).
 - A plugin's `styles.css` holds its own rules only. The kit's layers come from `orbit-core/ui/kit-styles.js`, once per window for all plugins; each plugin calls `closeOverlays(this)` and `releaseKitStyles(this)` when it unloads, so turning the plugins off removes the kit's styles.
