@@ -64,6 +64,7 @@ const PLACES = Object.freeze({
   releases: ["releases", "records/releases"],
   publications: ["publications", "records/publications"],
   notices: ["notices", "records/notices"],
+  noticeAddresses: ["notice-addresses", "records/notice-addresses"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
   packs: ["packs", "log/packs/events"],
@@ -87,7 +88,7 @@ const PLACES = Object.freeze({
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices", "noticeAddresses"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;

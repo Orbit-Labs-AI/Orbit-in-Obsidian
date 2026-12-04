@@ -12,6 +12,10 @@ const NOTIFY_REQUEST_FIELDS = Object.freeze({
   "notify.read": field(["ids", "read"]),
   "notify.archive": field(["ids"]),
   "notify.restore": field(["ids"]),
+  "notify.board": field(["agent", "scope", "kind", "unread", "path", "thread", "order", "limit", "cursor"]),
+  "notify.get": field(["agent", "id"]),
+  "notify.ack": field(["agent", "ids", "read"]),
+  "notify.identities": field(["agent"]),
 });
 
 module.exports = { NOTIFY_REQUEST_FIELDS };

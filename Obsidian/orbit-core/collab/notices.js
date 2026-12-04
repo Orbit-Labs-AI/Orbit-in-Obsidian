@@ -3,6 +3,7 @@
 const { validLogin } = require("../runtime/login");
 const { AGENT_AUTHOR, normalizeAgent, validateAgent } = require("./agent-identity");
 const { safePath } = require("../storage/vault-paths");
+const { parseIdentity, identityId, storedIdentity, serializeIdentity, identityOfAuthors, memberIdentity, addressedTo: identitiesInclude } = require("./identities");
 
 const NOTICE_SCHEMA = 1;
 const EVERYONE = "*";
@@ -110,8 +111,63 @@ const sentBy = (notice, login) => notice.by === login;
 const notifies = (notice, login) => addressedTo(notice, login) && (!sentBy(notice, login) || (fromAgent(notice) && notice.to.includes(login)));
 const prunable = (notice, login, now) => sentBy(notice, login) && now - shownUntil(notice) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
 
+const ADDRESSES_SCHEMA = 1;
+const ADDRESSES_KEYS = Object.freeze(["schema", "id", "at", "by", "to"]);
+const EVERYONE_IDENTITY = parseIdentity(EVERYONE);
+
+function validAddresses(value, fileName = "") {
+  if (!plain(value) || Object.keys(value).some(key => !ADDRESSES_KEYS.includes(key)) || ADDRESSES_KEYS.some(key => !Object.hasOwn(value, key)) || value.schema !== ADDRESSES_SCHEMA) return null;
+  if (typeof value.id !== "string" || !NOTICE_ID.test(value.id) || (fileName && fileName !== `${value.id}.json`)) return null;
+  if (!isoTime(value.at) || !validLogin(value.by) || !Array.isArray(value.to) || !value.to.length || value.to.length > NOTICE_RECIPIENTS_MAX) return null;
+  const to = [], seen = new Set();
+  for (const item of value.to) {
+    const identity = storedIdentity(item), id = identity ? identityId(identity) : "";
+    if (!identity || seen.has(id)) return null;
+    seen.add(id); to.push(identity);
+  }
+  return Object.freeze({ schema: ADDRESSES_SCHEMA, id: value.id, at: value.at, by: value.by, to: Object.freeze(to) });
+}
+
+const needsAddresses = identities => Array.isArray(identities) && identities.some(identity => identity.agent !== null);
+function loginsOf(identities) {
+  if (identities.some(identity => identity.login === EVERYONE)) return [EVERYONE];
+  return [...new Set(identities.map(identity => identity.login))];
+}
+
+function createAddresses({ id, at, by, to }) {
+  const record = { schema: ADDRESSES_SCHEMA, id, at, by, to: to.map(serializeIdentity) };
+  const valid = validAddresses(record, `${id}.json`);
+  if (!valid) throw invalidNotice("The recipients of the notice are invalid.");
+  return { record, valid };
+}
+
+const noticeSender = notice => identityOfAuthors(notice.authors, notice.agent || null, notice.by);
+const projectedRecipients = notice => Object.freeze(forEveryone(notice) ? [EVERYONE_IDENTITY] : notice.to.map(memberIdentity).filter(Boolean));
+function consistentAddresses(notice, addresses) {
+  return Boolean(addresses) && addresses.id === notice.id && addresses.by === notice.by
+    && addresses.to.every(identity => (identity.login === EVERYONE ? forEveryone(notice) : forEveryone(notice) || notice.to.includes(identity.login)));
+}
+const noticeRecipients = (notice, addresses = null) => (consistentAddresses(notice, addresses) ? addresses.to : projectedRecipients(notice));
+
+function notifiesMember(notice, recipients, login) {
+  const me = memberIdentity(login);
+  if (!me || !identitiesInclude(recipients, me)) return false;
+  return notice.by !== login || (fromAgent(notice) && recipients.some(identity => identity.login === login && identity.agent === null));
+}
+
+function notifiesIdentity(notice, recipients, identity) {
+  if (!identity) return false;
+  if (identity.agent === null) return notifiesMember(notice, recipients, identity.login);
+  return identitiesInclude(recipients, identity) && identityId(noticeSender(notice)) !== identityId(identity);
+}
+
+const toAgentsOf = (recipients, login) => recipients.some(identity => (identity.login === login || identity.login === EVERYONE) && identity.agent !== null);
+const sentByIdentity = (notice, identity) => Boolean(identity) && identityId(noticeSender(notice)) === identityId(identity);
+
 module.exports = {
   NOTICE_SCHEMA, EVERYONE, AGENT_AUTHOR, NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_RECIPIENTS_MAX, NOTICE_REFERENCES_MAX, NOTICE_BYTES_MAX,
   NOTICE_SHOWN_DAYS, NOTICE_SHOWN_MAX_DAYS, NOTICE_PRUNE_AFTER_DAYS, NOTICE_KEYS,
   authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
+  ADDRESSES_SCHEMA, ADDRESSES_KEYS, validAddresses, needsAddresses, loginsOf, createAddresses, noticeSender, projectedRecipients, consistentAddresses, noticeRecipients,
+  notifiesMember, notifiesIdentity, toAgentsOf, sentByIdentity,
 };
