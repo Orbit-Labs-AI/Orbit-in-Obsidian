@@ -48,7 +48,17 @@ export default {
     await waitSynced(bob);
     const dialogs = await closeDialogs(bob);
     if (dialogs) ctx.note(`${dialogs} dialog(s) still open after closing the first-run guide`);
-    ctx.defer(() => bob.cdp.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => null));
+    const notices = await bob.eval(async () => {
+      const seen = [];
+      for (let round = 0; round < 20; round++) {
+        const shown = [...document.querySelectorAll('.notice-container .notice')];
+        if (!shown.length) break;
+        for (const notice of shown) { seen.push(notice.textContent.trim().slice(0, 80)); notice.click(); }
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return [...new Set(seen)];
+    });
+    if (notices.length) ctx.note(`dismissed the notices over the inbox header: ${JSON.stringify(notices)}`);    ctx.defer(() => bob.cdp.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => null));
     await bob.eval(() => { window.app.plugins.plugins['orbit-notify'].setTab('activity'); return true; });
     await bob.eval(async () => Boolean(await window.app.plugins.plugins['orbit-notify'].api.open()));
     const now = Date.now();
