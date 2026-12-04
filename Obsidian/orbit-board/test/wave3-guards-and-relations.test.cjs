@@ -502,7 +502,7 @@ test("S4-03: bilateral related removal clears both editable sides and disables/e
   f.view.state.filters.assignee = "";
   f.bumpRevision();
 
-  const removed = await f.uiModule.removeRelation(f.plugin, "related", "t-a", "t-b");
+  const removed = await f.modalsModule.removeRelation(f.plugin, "related", "t-a", "t-b");
   assert.equal(removed, true);
   assert.deepEqual(tAlice.values.related, []);
   assert.deepEqual(tBoth.values.related, []);
@@ -564,7 +564,7 @@ test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales whil
   for (const unused of ["decisions", "identity", "store", "notify", "notify-sections", "projects", "stats", "storage", "sync"]) {
     assert.equal(new RegExp(`locales/collab/${unused}["']`).test(pluginSource), false, `plugin.js must not register unused catalog ${unused}`);
   }
-  for (const notifFile of ["plugin.js", "posts-panel.js", "task-activity.js", "task-modals.js", "tasks-panel.js"]) {
+  for (const notifFile of ["plugin.js", "panels.js", "task-modals.js", "tasks-panel.js"]) {
     const content = fs.readFileSync(path.join(srcDir, notifFile), "utf8");
     assert.match(content, /orbit-core\/collab\/notification-links/, `${notifFile} uses orbit-core/collab/notification-links`);
     assert.equal(/orbit-(?:collab-)?core\/(?:collab\/)?notifications["']/.test(content), false, `${notifFile} must not import notifications.js`);

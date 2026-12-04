@@ -2,8 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createBoardFixture } = require("./helpers/board-test-env.cjs");
-const days = require("../src/notice-groups.js");
+const { createBoardFixture, createHost, loadBoard } = require("./helpers/board-test-env.cjs");
+const days = loadBoard(createHost()).decisionsModule;
 
 const HOUR = 3600000, DAY = 86400000;
 const tick = () => new Promise(resolve => setImmediate(resolve));
