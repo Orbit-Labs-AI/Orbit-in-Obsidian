@@ -2,7 +2,6 @@
 
 const { PluginSettingTab, Setting, setTooltip } = require('obsidian');
 const { STRINGS, lang } = require('./strings');
-const { emptyPost, renderPost } = require('./providers/x');
 
 const DEFAULTS = Object.freeze({
   livePreview: true, readingView: true, namedLinks: false, skipArchive: true, pasteLinks: true,
@@ -20,15 +19,31 @@ const CHOICES = {
   language: ['auto', 'en', 'zh'],
   dateStyle: ['datetime', 'date'],
 };
-const SAMPLE_IMG = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/><stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
+const SAMPLE_IMG = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'><defs><linearGradient id='g' x2='1' y2='1'><stop stop-color='%231d9bf0'/><stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='16' height='9' fill='url(%23g)'/></svg>";
+
+const LAYOUT = [
+  ['h', 'display'],
+  ['t', 'livePreview'], ['t', 'readingView'], ['t', 'namedLinks'], ['t', 'skipArchive'], ['t', 'pasteLinks', 'data'],
+  ['s', 'width', 10, 'style'], ['s', 'mediaHeight', 20, 'style'],
+  ['d', 'align', ['alignLeft', 'alignCenter'], 'style'],
+  ['d', 'scheme', ['schemeAuto', 'schemeLight', 'schemeDark'], 'style'],
+  ['d', 'density', ['comfortable', 'compact'], 'style'],
+  ['lang'],
+  ['d', 'dateStyle', ['dateTime', 'dateOnly']],
+  ['h', 'content'],
+  ['t', 'showMedia'], ['t', 'playInline'], ['t', 'blurSensitive'], ['t', 'showQuotes'],
+  ['t', 'showPreviews'], ['t', 'showNotes'], ['t', 'showReplyTo'], ['t', 'showMetrics'],
+  ['h', 'data'],
+  ['s', 'refreshHours', 1, 'data'], ['s', 'cacheSize', 50, 'data'],
+];
 
 function sanitizeSettings(saved) {
   const out = { ...DEFAULTS };
-  for (const key in DEFAULTS) {
-    const val = saved?.[key];
-    if (typeof DEFAULTS[key] === 'boolean' && typeof val === 'boolean') out[key] = val;
-    else if (LIMITS[key] && Number.isFinite(val)) out[key] = Math.round(Math.min(Math.max(val, LIMITS[key][0]), LIMITS[key][1]));
-    else if (CHOICES[key]?.includes(val)) out[key] = val;
+  for (const k in DEFAULTS) {
+    const v = saved?.[k];
+    if (typeof DEFAULTS[k] === 'boolean' && typeof v === 'boolean') out[k] = v;
+    else if (LIMITS[k] && Number.isFinite(v)) out[k] = Math.round(Math.min(Math.max(v, LIMITS[k][0]), LIMITS[k][1]));
+    else if (CHOICES[k]?.includes(v)) out[k] = v;
   }
   return out;
 }
@@ -54,7 +69,6 @@ class TweetCardSettingTab extends PluginSettingTab {
     const top = el.scrollTop;
     el.empty();
     el.addClass('tweet-card-settings');
-
     if (team) {
       const who = team.maintainers.map((l) => `@${l}`).join(T === STRINGS.zh ? '、' : ', ') || T.team;
       el.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? T.teamMaintainer : T.teamIntro(who) });
@@ -71,66 +85,47 @@ class TweetCardSettingTab extends PluginSettingTab {
       }
       return setting;
     };
-    const heading = (name) => new Setting(el).setName(name).setHeading();
-    const toggle = (k, name, desc, action) => mark(
-      new Setting(el).setName(name).setDesc(desc || '').addToggle((c) => c.setValue(s[k]).onChange((v) => this.change(k, v, action))),
-      k,
-    );
-    const slider = (k, name, desc, step, action) => mark(
-      new Setting(el).setName(name).setDesc(desc(DEFAULTS[k]))
-        .addSlider((c) => c.setLimits(LIMITS[k][0], LIMITS[k][1], step).setValue(s[k]).setDynamicTooltip().onChange((v) => this.change(k, v, action))),
-      k,
-    );
-    const dropdown = (k, name, labels, action) => mark(
-      new Setting(el).setName(name)
-        .addDropdown((c) => c.addOptions(Object.fromEntries(CHOICES[k].map((val, i) => [val, labels[i]]))).setValue(s[k]).onChange((v) => this.change(k, v, action))),
-      k,
-    );
-
-    heading(T.display);
-    for (const [k, d, a] of [
-      ['livePreview', T.livePreviewDesc],
-      ['readingView', T.readingViewDesc],
-      ['namedLinks', T.namedLinksDesc],
-      ['skipArchive', T.skipArchiveDesc],
-      ['pasteLinks', T.pasteLinksDesc, 'data'],
-    ]) toggle(k, T[k], d, a);
-    slider('width', T.width, T.widthDesc, 10, 'style');
-    slider('mediaHeight', T.mediaHeight, T.mediaHeightDesc, 20, 'style');
-    dropdown('align', T.align, [T.alignLeft, T.alignCenter], 'style');
-    dropdown('scheme', T.scheme, [T.schemeAuto, T.schemeLight, T.schemeDark], 'style');
-    dropdown('density', T.density, [T.comfortable, T.compact], 'style');
-    const suite = plugin.identityLanguage();
-    const names = { auto: T.languageAuto, en: 'English', zh: '简体中文' };
-    const langSetting = new Setting(el).setName(T.language).setDesc(suite ? T.languageSuite(names[suite]) : T.languageDesc)
-      .addDropdown((c) => c.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite)).onChange((v) => this.change('language', v)));
-    if (!suite) mark(langSetting, 'language');
-    dropdown('dateStyle', T.dateStyle, [T.dateTime, T.dateOnly]);
-
-    heading(T.content);
-    for (const [k, d] of [
-      ['showMedia'], ['playInline', T.playInlineDesc], ['blurSensitive'], ['showQuotes'],
-      ['showPreviews'], ['showNotes'], ['showReplyTo', T.showReplyToDesc], ['showMetrics'],
-    ]) toggle(k, T[k], d);
-
-    heading(T.data);
-    slider('refreshHours', T.refreshHours, T.refreshHoursDesc, 1, 'data');
-    slider('cacheSize', T.cacheSize, T.cacheSizeDesc, 50, 'data');
-    if (typeof plugin.app.loadLocalStorage === 'function') {
-      new Setting(el).setName(T.offline).setDesc(T.offlineDesc).addToggle((c) => c.setValue(plugin.offline).onChange((v) => plugin.setOffline(v)));
+    const row = (k, desc) => new Setting(el).setName(T[k]).setDesc(desc || '');
+    for (const [kind, k, arg, act] of LAYOUT) {
+      if (kind === 'h') new Setting(el).setName(T[k]).setHeading();
+      else if (kind === 't') mark(row(k, T[`${k}Desc`]).addToggle((c) => c.setValue(s[k]).onChange((v) => this.change(k, v, arg))), k);
+      else if (kind === 's') {
+        mark(
+          row(k, T[`${k}Desc`](DEFAULTS[k])).addSlider((c) => c
+            .setLimits(LIMITS[k][0], LIMITS[k][1], arg)
+            .setValue(s[k])
+            .setDynamicTooltip()
+            .onChange((v) => this.change(k, v, act))),
+          k,
+        );
+      } else if (kind === 'd') {
+        const opts = Object.fromEntries(CHOICES[k].map((val, i) => [val, T[arg[i]]]));
+        mark(new Setting(el).setName(T[k]).addDropdown((c) => c.addOptions(opts).setValue(s[k]).onChange((v) => this.change(k, v, act))), k);
+      } else {
+        const suite = plugin.identityLanguage();
+        const names = { auto: T.languageAuto, en: 'English', zh: '简体中文' };
+        const set = row('language', suite ? T.languageSuite(names[suite]) : T.languageDesc).addDropdown((c) => c
+          .addOptions(names)
+          .setValue(suite ?? s.language)
+          .setDisabled(Boolean(suite))
+          .onChange((v) => this.change('language', v)));
+        if (!suite) mark(set, 'language');
+      }
     }
-    new Setting(el).setName(T.cached(plugin.store.entries.size)).setDesc(T.cachedDesc).addButton((btn) => btn.setButtonText(T.clear).onClick(() => {
-      plugin.store.clear();
-      this.display();
-    }));
-    mark(
-      new Setting(el).setName(T.reset).setDesc(T.resetDesc).addButton((btn) => btn.setButtonText(T.resetButton).setWarning().onClick(() => {
-        plugin.settings = { ...DEFAULTS };
-        plugin.applySettings();
-        plugin.restyle();
-        plugin.refreshViews('detect');
-        plugin.saveSettings();
+    if (typeof plugin.app.loadLocalStorage === 'function') {
+      row('offline', T.offlineDesc).addToggle((c) => c.setValue(plugin.offline).onChange((v) => plugin.setOffline(v)));
+    }
+    new Setting(el).setName(T.cached(plugin.store.entries.size)).setDesc(T.cachedDesc).addButton((b) => b
+      .setButtonText(T.clear)
+      .onClick(() => {
+        plugin.store.clear();
         this.display();
+      }));
+    mark(
+      row('reset', T.resetDesc).addButton((b) => b.setButtonText(T.resetButton).setWarning().onClick(() => {
+        plugin.settings = { ...DEFAULTS };
+        plugin.syncUi('detect');
+        plugin.saveSettings();
       })),
       ...Object.keys(DEFAULTS),
     );
@@ -139,6 +134,7 @@ class TweetCardSettingTab extends PluginSettingTab {
 
   drawPreview() {
     this.previewEl.empty();
+    const { emptyPost, renderPost } = require('./providers/x');
     const post = Object.assign(emptyPost('0', 'https://x.com'), {
       created: new Date().toISOString(),
       user: { name: lang.T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' },

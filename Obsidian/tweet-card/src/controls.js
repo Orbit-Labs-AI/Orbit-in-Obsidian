@@ -1,82 +1,278 @@
 'use strict';
 
-const { Notice, setIcon } = require('obsidian');
-const { lang } = require('./strings');
-const { setCardWidth, widthRange } = require('./render');
-const { resizable, refusal, resizeCard, openMenu } = require('./menu');
+const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
+const { STRINGS, lang } = require('./strings');
+const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
+const STEP = 80;
 const DEAD_ZONE = 3;
+const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
 
+const lf = (s) => String(s).replace(/\r\n?/g, '\n');
+const applyChange = (line, c) => line.slice(0, c.from) + c.insert + line.slice(c.to);
 const own = (host, cls) => Array.from(host.children || []).filter((el) => el.classList?.contains(cls));
+const shortUrl = (url) => require('./registry').shortText(url);
+const noteFile = (plugin, path) => {
+  const f = plugin.app.vault.getAbstractFileByPath(path || '');
+  return f && 'extension' in f ? f : null;
+};
+const stop = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+};
 
-function stop(event) {
-  event.preventDefault();
-  event.stopPropagation();
+function managedMarkers() {
+  const { AGENT_FOLDERS, TEAM_CONFIG } = require('../../orbit-core/collab/vault-paths');
+  return [
+    ...AGENT_FOLDERS.tools.flatMap((t) => [`${t}/${TEAM_CONFIG}/access.json`, `${t}/${TEAM_CONFIG}/sync.json`]),
+    ...AGENT_FOLDERS.store.map((s) => `${s}/team.json`),
+  ];
+}
+
+function isManagedVault(plugin) {
+  if (plugin?._managedVault) return true;
+  const app = plugin?.app;
+  const ps = app?.plugins;
+  if (app?.orbit?.isCollab?.()) return true;
+  if (['orbit-identity', 'orbit-sync'].some((id) => ps?.enabledPlugins?.has?.(id) || ps?.plugins?.[id])) return true;
+  const vault = app?.vault;
+  return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers().some((p) => vault.getAbstractFileByPath(p)));
+}
+
+const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
+
+function notePath(host) {
+  const w = host.orbitCard?.where;
+  if (!w) return '';
+  if (w.view) return tryGet(() => w.view.state.field(editorInfoField, false)?.file?.path) || '';
+  return w.sourcePath || '';
+}
+
+function refusalOf(plugin, path) {
+  if (!path) return null;
+  const access = pluginApi(plugin?.app, 'orbit-identity')?.access;
+  let refused;
+  if (typeof access?.editRefusal === 'function') {
+    try {
+      const v = access.editRefusal(path);
+      if (v === null || (v && typeof v === 'object' && typeof v.pending === 'boolean')) refused = v;
+    } catch {}
+  }
+  if (refused === undefined) {
+    try {
+      const { editRefusal } = require('../../orbit-core/collab/edit-refusal');
+      refused = editRefusal(tryGet(() => access?.can?.('edit', path)), { managed: isManagedVault(plugin) });
+    } catch {
+      refused = UNREADABLE;
+    }
+  }
+  if (!refused) return null;
+  if (refused.pending) return refused.reason === 'unknown' ? lang.T.accountUnknown : lang.T.rulesLoading;
+  const sep = lang.T === STRINGS.zh ? '、' : ', ';
+  const list = (Array.isArray(refused.owners) ? refused.owners : []).map((l) => `@${l}`).join(sep);
+  return lang.T.noEditRight(list);
+}
+
+const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
+
+async function editLine(plugin, host, accept, edit) {
+  const { ref, where } = host.orbitCard || {};
+  if (!ref || !host.isConnected) return false;
+  const denied = refusal(plugin, host);
+  if (denied) {
+    new Notice(denied);
+    return false;
+  }
+  let change = null;
+  let stale = false;
+  if (where?.view) {
+    const { view } = where;
+    const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
+    const link = line && parseLinkLine(line.text);
+    if (link && sameUrl(link.url, ref.url) && accept(link) && (change = edit(line.text))) {
+      view.dispatch({
+        changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
+        userEvent: 'input',
+      });
+    }
+  } else {
+    const file = noteFile(plugin, where?.sourcePath);
+    const sec = where?.section;
+    if (file) {
+      await plugin.app.vault.process(file, (text) => {
+        const cur = Boolean(sec) && sectionDigest(lf(text)) === sec.digest;
+        stale = Boolean(sec) && !cur;
+        const lines = text.split('\n');
+        const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
+        const found = [];
+        for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
+          const link = parseLinkLine(lines[i]);
+          if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
+        }
+        change = found.length === 1 ? edit(lines[found[0]]) : null;
+        if (!change) return text;
+        lines[found[0]] = applyChange(lines[found[0]], change);
+        const next = lines.join('\n');
+        if (sec && cur) sec.digest = sectionDigest(lf(next));
+        return next;
+      }).catch(() => {
+        change = null;
+      });
+    }
+  }
+  if (!change) new Notice(stale ? lang.T.noteChanged : lang.T.lineNotFound);
+  return Boolean(change);
+}
+
+async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
+  const file = noteFile(plugin, path);
+  if (!file) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  const denied = refusalOf(plugin, path);
+  if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
+  let found = false;
+  let change = null;
+  await plugin.app.vault.process(file, (text) => {
+    const lines = text.split('\n');
+    const line = lines[lineNo - 1];
+    const link = typeof line === 'string' ? parseLinkLine(line) : null;
+    found = Boolean(link);
+    change = link && accept(link) ? edit(line) : null;
+    if (!change) return text;
+    lines[lineNo - 1] = applyChange(line, change);
+    return lines.join('\n');
+  });
+  if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
+  return Boolean(change);
+}
+
+const switchOp = (named, on) => [
+  (l) => isCard(l, named) !== on,
+  (t) => switchLink(t, on, named, shortUrl),
+];
+
+const switchNoteLine = (plugin, path, lineNo, on) => rewriteNoteLine(
+  plugin, path, lineNo, ...switchOp(plugin.settings.namedLinks, on),
+);
+
+const resizeNoteLine = (plugin, path, lineNo, width) => {
+  const named = plugin.settings.namedLinks;
+  return rewriteNoteLine(
+    plugin, path, lineNo,
+    (l) => isCard(l, named) && l.width !== width,
+    (t) => resizeLink(t, width, shortUrl),
+  );
+};
+
+const switchCard = (plugin, host, on) => editLine(
+  plugin, host, ...switchOp(plugin.settings.namedLinks, on),
+);
+
+async function resizeCard(plugin, host, width) {
+  const card = host.orbitCard;
+  if (!card) return false;
+  const val = width === null ? null : Math.round(width);
+  const named = plugin.settings.namedLinks;
+  const changed = val !== card.width && await editLine(
+    plugin, host,
+    (l) => isCard(l, named) && (Boolean(card.where?.view) || l.width === card.width),
+    (t) => resizeLink(t, val, shortUrl),
+  );
+  if (changed) card.width = val;
+  setCardWidth(host, card.width, card.ref.provider.minWidth);
+  return changed;
+}
+
+function openMenu(plugin, host, event) {
+  const card = host.orbitCard;
+  if (!card) return;
+  const T = lang.T;
+  const href = safeUrl(card.ref.url);
+  const menu = new Menu();
+  const denied = refusal(plugin, host);
+  const lock = Boolean(denied);
+  const items = [
+    denied && [denied, 'lock', null, true],
+    [T.showAsLink, 'link', () => switchCard(plugin, host, false), lock],
+  ];
+  if (resizable(host)) {
+    const { min, max, now } = widthRange(host);
+    items.push(
+      'sep',
+      [T.wider, 'chevrons-left-right', () => resizeCard(plugin, host, Math.min(now + STEP, max)), lock || now >= max],
+      [T.narrower, 'chevrons-right-left', () => resizeCard(plugin, host, Math.max(now - STEP, min)), lock || now <= min],
+      [T.defaultWidth, 'rotate-ccw', () => resizeCard(plugin, host, null), lock || card.width === null],
+      'sep',
+    );
+  }
+  items.push(
+    [T.copyLink, 'copy', () => navigator.clipboard?.writeText(card.ref.url)],
+    href && [T.openInBrowser, 'external-link', () => window.open(href, '_blank')],
+  );
+  for (const row of items) {
+    if (!row) continue;
+    if (row === 'sep') {
+      menu.addSeparator();
+      continue;
+    }
+    const [title, iconName, fn, disabled] = row;
+    menu.addItem((item) => {
+      item.setTitle(title).setIcon(iconName);
+      if (disabled) item.setDisabled(true);
+      if (fn) item.onClick(fn);
+    });
+  }
+  if (event && (event.type === 'contextmenu' || event.detail)) return menu.showAtMouseEvent(event);
+  const rect = (host.querySelector('.tweet-card-menu') || host).getBoundingClientRect();
+  menu.showAtPosition({ x: rect.left, y: rect.bottom }, host.ownerDocument);
+}
+
+function lineMenu(plugin, checking, editor) {
+  const view = editor.cm;
+  const lineNo = editor.getCursor().line + 1;
+  const host = view && [...view.contentDOM.querySelectorAll('.tweet-card-host')].find(
+    (el) => el.orbitCard && tryGet(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === lineNo,
+  );
+  if (!host) return false;
+  if (!checking) openMenu(plugin, host, null);
+  return true;
+}
+
+function toggleLine(plugin, checking, editor, info) {
+  const lineNo = editor.getCursor().line;
+  const text = editor.getLine(lineNo);
+  const link = parseLinkLine(text);
+  if (!link) return false;
+  if (checking) return true;
+  const denied = refusalOf(plugin, info?.file?.path);
+  if (denied) {
+    new Notice(denied);
+    return true;
+  }
+  const named = plugin.settings.namedLinks;
+  const change = switchLink(text, !isCard(link, named), named, shortUrl);
+  editor.replaceRange(change.insert, { line: lineNo, ch: change.from }, { line: lineNo, ch: change.to });
+  return true;
 }
 
 function addControls(plugin, host) {
   if (!own(host, 'tweet-card-menu').length) {
-    const button = host.createEl('button', {
+    const btn = makeButton(host, {
       cls: 'tweet-card-menu clickable-icon',
       attr: { type: 'button', 'aria-label': lang.T.cardMenu },
     });
-    setIcon(button, 'more-horizontal');
+    setIcon(btn, 'more-horizontal');
   }
   const handles = own(host, 'tweet-card-resize');
   if (!resizable(host) || refusal(plugin, host)) {
-    for (const handle of handles) handle.remove();
+    for (const h of handles) h.remove();
     return;
   }
   if (!handles.length) {
     for (const edge of ['start', 'end']) {
-      host.createDiv({
-        cls: `tweet-card-resize mod-${edge}`,
-        attr: { 'aria-hidden': 'true' },
-      });
+      host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
     }
   }
-}
-
-function listen(plugin, doc) {
-  if (plugin.listening.has(doc)) return;
-  const added = [];
-  const on = (type, fn) => {
-    const listener = (event) => {
-      const host = typeof event.target?.closest === 'function' ? event.target.closest('.tweet-card-host') : null;
-      if (host?.orbitCard) fn(event, host);
-    };
-    doc.addEventListener(type, listener, { capture: true });
-    added.push([type, listener]);
-  };
-  plugin.listening.set(doc, () => {
-    for (const [type, listener] of added) doc.removeEventListener(type, listener, { capture: true });
-  });
-  on('pointerdown', (event, host) => {
-    const handle = event.target.closest('.tweet-card-resize');
-    if (handle) startResize(plugin, event, host, handle);
-  });
-  on('dblclick', (event, host) => {
-    if (!event.target.closest('.tweet-card-resize')) return;
-    stop(event);
-    resizeCard(plugin, host, null);
-  });
-  on('click', (event, host) => {
-    if (!event.target.closest('.tweet-card-menu')) return;
-    stop(event);
-    openMenu(plugin, host, event);
-  });
-  on('contextmenu', (event, host) => {
-    stop(event);
-    openMenu(plugin, host, event);
-  });
-  on('mousedown', (event, host) => {
-    const view = host.orbitCard.where?.view;
-    if (!view || event.button !== 0 || !host.isConnected) return;
-    if (event.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
-    event.preventDefault();
-    view.dispatch({ selection: { anchor: view.state.doc.lineAt(view.posAtDOM(host)).to } });
-    view.focus();
-  });
 }
 
 function startResize(plugin, event, host, handle) {
@@ -91,16 +287,15 @@ function startResize(plugin, event, host, handle) {
   const win = doc.defaultView;
   const card = host.orbitCard;
   const { min, max, now } = widthRange(host);
-  const sign = (handle.classList.contains('mod-start') ? -1 : 1) * (doc.body.classList.contains('tweet-card-centered') ? 2 : 1);
+  const centered = doc.body.classList.contains('tweet-card-centered') ? 2 : 1;
+  const sign = (handle.classList.contains('mod-start') ? -1 : 1) * centered;
   let width = now;
   let moved = false;
   let frame = 0;
-
   const draw = () => {
     frame = 0;
     host.style.setProperty('--tweet-card-width', `${width}px`);
   };
-
   const move = (next) => {
     if (next.pointerId !== event.pointerId) return;
     if (!moved && Math.abs(next.clientX - event.clientX) < DEAD_ZONE) return;
@@ -108,11 +303,10 @@ function startResize(plugin, event, host, handle) {
     width = Math.round(Math.min(Math.max(now + (next.clientX - event.clientX) * sign, min), max));
     if (!frame) frame = win.requestAnimationFrame(draw);
   };
-
   const finish = (next) => {
     if (next.type === 'keydown' ? next.key !== 'Escape' : next.pointerId !== event.pointerId) return;
     if (next.type === 'keydown') stop(next);
-    for (const [type, listener] of listeners) doc.removeEventListener(type, listener, true);
+    for (const [t, fn] of listeners) doc.removeEventListener(t, fn, true);
     if (frame) win.cancelAnimationFrame(frame);
     host.removeClass('is-resizing');
     doc.body.removeClass('tweet-card-resizing');
@@ -123,14 +317,13 @@ function startResize(plugin, event, host, handle) {
       setCardWidth(host, card.width, card.ref.provider.minWidth);
     }
   };
-
   const listeners = [
     ['pointermove', move],
     ['pointerup', finish],
     ['pointercancel', finish],
     ['keydown', finish],
   ];
-  for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
+  for (const [t, fn] of listeners) doc.addEventListener(t, fn, true);
   try {
     handle.setPointerCapture(event.pointerId);
   } catch {}
@@ -138,4 +331,50 @@ function startResize(plugin, event, host, handle) {
   doc.body.addClass('tweet-card-resizing');
 }
 
-module.exports = { DEAD_ZONE, addControls, listen };
+function listen(plugin, doc) {
+  if (plugin.listening.has(doc)) return;
+  const handlers = [
+    ['pointerdown', (e, h) => {
+      const rh = e.target.closest('.tweet-card-resize');
+      if (rh) startResize(plugin, e, h, rh);
+    }],
+    ['dblclick', (e, h) => {
+      if (!e.target.closest('.tweet-card-resize')) return;
+      stop(e);
+      resizeCard(plugin, h, null);
+    }],
+    ['click', (e, h) => {
+      if (!e.target.closest('.tweet-card-menu')) return;
+      stop(e);
+      openMenu(plugin, h, e);
+    }],
+    ['contextmenu', (e, h) => {
+      stop(e);
+      openMenu(plugin, h, e);
+    }],
+    ['mousedown', (e, h) => {
+      const view = h.orbitCard.where?.view;
+      if (!view || e.button !== 0 || !h.isConnected) return;
+      if (e.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.state.doc.lineAt(view.posAtDOM(h)).to } });
+      view.focus();
+    }],
+  ];
+  const added = handlers.map(([type, fn]) => {
+    const listener = (e) => {
+      const host = typeof e.target?.closest === 'function' ? e.target.closest('.tweet-card-host') : null;
+      if (host?.orbitCard) fn(e, host);
+    };
+    doc.addEventListener(type, listener, { capture: true });
+    return [type, listener];
+  });
+  plugin.listening.set(doc, () => {
+    for (const [t, fn] of added) doc.removeEventListener(t, fn, { capture: true });
+  });
+}
+
+module.exports = {
+  managedMarkers, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
+  openMenu, lineMenu, toggleLine, addControls, listen,
+};

@@ -13,6 +13,25 @@ const ICONS = {
   people: 'M9 3a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM2 20v-1.5C2 15.5 5 13 9 13s7 2.5 7 5.5V20zM17 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6zm.5 8c2.6.3 4.5 2.4 4.5 5V20h-4v-1.5c0-2-.8-3.9-2.2-5.2.5-.2 1.1-.3 1.7-.3z',
 };
 
+const tryGet = (fn) => {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
+};
+const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api;
+const makeButton = (parent, opts) => parent.createEl('button', opts);
+const markBusy = (el) => el.setAttr('aria-busy', 'true');
+
+function retryButton(parent, retry) {
+  if (!retry) return;
+  makeButton(parent, { cls: 'tweet-card__retry', text: lang.T.retry }).addEventListener('click', (e) => {
+    e.preventDefault();
+    retry();
+  });
+}
+
 function icon(parent, name, cls, label) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   const path = document.createElementNS(SVG_NS, 'path');
@@ -39,48 +58,36 @@ const link = (parent, href, cls, text) => parent.createEl('a', {
 
 const image = (parent, src, alt, cls) => parent.createEl('img', {
   cls,
-  attr: {
-    src,
-    alt: alt || '',
-    loading: 'lazy',
-    decoding: 'async',
-    referrerpolicy: 'no-referrer',
-    draggable: 'false',
-  },
+  attr: { src, alt: alt || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', draggable: 'false' },
 });
 
 const DAY = { year: 'numeric', month: 'short', day: 'numeric' };
 const FMTS = {
-  count: (locale) => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
-  number: (locale) => new Intl.NumberFormat(locale),
-  cal: (locale) => new Intl.DateTimeFormat(locale, { ...DAY, timeZone: 'UTC' }),
-  day: (locale) => new Intl.DateTimeFormat(locale, DAY),
-  dt: (locale) => new Intl.DateTimeFormat(locale, { ...DAY, hour: 'numeric', minute: '2-digit' }),
+  count: (l) => new Intl.NumberFormat(l, { notation: 'compact', maximumFractionDigits: 1 }),
+  number: (l) => new Intl.NumberFormat(l),
+  cal: (l) => new Intl.DateTimeFormat(l, { ...DAY, timeZone: 'UTC' }),
+  day: (l) => new Intl.DateTimeFormat(l, DAY),
+  dt: (l) => new Intl.DateTimeFormat(l, { ...DAY, hour: 'numeric', minute: '2-digit' }),
 };
 const fmts = new Map();
 
 function fmt(kind) {
   const key = `${lang.locale}\0${kind}`;
-  let formatter = fmts.get(key);
-  if (!formatter) {
-    try {
-      formatter = FMTS[kind](lang.locale);
-    } catch {
-      formatter = FMTS[kind]('en');
-    }
-    fmts.set(key, formatter);
+  let f = fmts.get(key);
+  if (!f) {
+    f = tryGet(() => FMTS[kind](lang.locale)) || FMTS[kind]('en');
+    fmts.set(key, f);
   }
-  return formatter;
+  return f;
 }
 
-const formatCount = (value) => fmt('count').format(value);
-const formatNumber = (value) => fmt('number').format(value);
+const formatCount = (v) => fmt('count').format(v);
+const formatNumber = (v) => fmt('number').format(v);
 
 function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
-  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'cal' : dateOnly ? 'day' : 'dt';
-  return fmt(kind).format(date);
+  return fmt(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'cal' : dateOnly ? 'day' : 'dt').format(date);
 }
 
 function cleanText(value, max) {
@@ -92,54 +99,51 @@ function cleanText(value, max) {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : str;
 }
 
+function skeletonLines(parent) {
+  for (const extra of ['', ' is-short']) {
+    parent.createDiv({ cls: `tweet-card__skeleton is-line${extra}` });
+  }
+}
+
 function linkCardBox(host, card, extra) {
   host.empty();
-  const box = host.createEl('article', {
-    cls: `tweet-card link-card link-card--${card.provider}${extra ? ` ${extra}` : ''}`,
-  });
-  const site = box.createDiv({ cls: 'link-card__site' });
-  setIcon(site.createSpan({ cls: 'link-card__site-icon' }), card.icon || 'globe');
-  site.createSpan({ cls: 'link-card__site-name', text: card.site });
+  const box = host.createEl('article', { cls: `tweet-card link-card${extra ? ` ${extra}` : ''}` });
+  const site = box.createEl('header');
+  setIcon(site.createSpan(), card.icon || 'globe');
+  site.createSpan({ text: card.site });
   return box;
 }
 
 function renderLinkCard(host, card) {
   const box = linkCardBox(host, card);
-  link(box, card.url, 'link-card__title', card.title);
-  if (card.text) box.createDiv({ cls: 'link-card__text', text: card.text, attr: { dir: 'auto' } });
+  link(box, card.url, '', card.title);
+  if (card.text) box.createEl('p', { text: card.text, attr: { dir: 'auto' } });
   const meta = (card.meta || []).filter(Boolean);
   if (!card.state && !meta.length) return;
-  const row = box.createDiv({ cls: 'link-card__meta' });
+  const row = box.createDiv();
   if (card.state) row.createSpan({ cls: `link-card__state is-${card.state.kind}`, text: card.state.label });
   for (const item of meta) row.createSpan({ text: item });
 }
 
 function renderLinkLoading(host, card) {
   const box = linkCardBox(host, card, 'tweet-card--loading');
-  box.setAttr('aria-busy', 'true');
-  box.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line' });
-  box.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
+  markBusy(box);
+  skeletonLines(box);
 }
 
 function renderLinkStatus(host, state, card, retry) {
   const box = linkCardBox(host, card, `link-card--status is-${state}`);
   const T = lang.T;
-  link(box, card.url, 'link-card__title', card.title);
-  const row = box.createDiv({ cls: 'link-card__meta' });
+  link(box, card.url, '', card.title);
+  const row = box.createDiv();
   const labels = {
     gone: T.linkUnavailable,
     offline: T.offlineCard,
     connect: T.connectGitHub,
     refused: T.linkRefused,
   };
-  row.createSpan({ cls: 'link-card__status-text', text: labels[state] || T.linkFailed });
-  if (retry) {
-    const button = row.createEl('button', { cls: 'tweet-card__retry', text: T.retry });
-    button.addEventListener('click', (event) => {
-      event.preventDefault();
-      retry();
-    });
-  }
+  row.createSpan({ text: labels[state] || T.linkFailed });
+  retryButton(row, retry);
 }
 
 function setCardWidth(host, width, min) {
@@ -151,10 +155,9 @@ function widthRange(host) {
   const minW = host.orbitCard?.ref?.provider?.minWidth || 240;
   const parent = host.parentElement;
   const win = host.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
-  const style = parent && win?.getComputedStyle ? win.getComputedStyle(parent) : null;
-  const raw = parent
-    ? Math.floor((parent.clientWidth || 0) - (parseFloat(style?.paddingLeft) || 0) - (parseFloat(style?.paddingRight) || 0))
-    : 0;
+  const st = parent && win?.getComputedStyle ? win.getComputedStyle(parent) : null;
+  const pad = (parseFloat(st?.paddingLeft) || 0) + (parseFloat(st?.paddingRight) || 0);
+  const raw = parent ? Math.floor((parent.clientWidth || 0) - pad) : 0;
   const now = Math.round(host.getBoundingClientRect?.().width || 0) || host.orbitCard?.width || minW;
   const max = raw > 0 ? raw : Math.max(minW, now);
   return { min: Math.min(minW, max), max, now };
@@ -162,35 +165,22 @@ function widthRange(host) {
 
 function applyStyle(doc, settings) {
   const body = doc.body;
-  const vars = [
-    ['--tweet-card-width', settings && `${settings.width}px`],
-    ['--tweet-card-media-height', settings && `${settings.mediaHeight}px`],
-  ];
-  for (const [key, value] of vars) {
-    if (settings) body.style.setProperty(key, value);
-    else body.style.removeProperty(key);
+  for (const [k, v] of [['--tweet-card-width', settings?.width], ['--tweet-card-media-height', settings?.mediaHeight]]) {
+    if (settings) body.style.setProperty(k, `${v}px`);
+    else body.style.removeProperty(k);
   }
-  const classes = [
+  for (const [cls, on] of [
     ['tweet-card-centered', settings?.align === 'center'],
     ['tweet-card-compact', settings?.density === 'compact'],
     ['tweet-card-light', settings?.scheme === 'light'],
     ['tweet-card-dark', settings?.scheme === 'dark'],
-  ];
-  for (const [cls, on] of classes) body.classList.toggle(cls, Boolean(on));
+  ]) {
+    body.classList.toggle(cls, on);
+  }
 }
 
 module.exports = {
-  icon,
-  link,
-  image,
-  formatCount,
-  formatNumber,
-  formatTime,
-  cleanText,
-  renderLinkCard,
-  renderLinkLoading,
-  renderLinkStatus,
-  setCardWidth,
-  widthRange,
-  applyStyle,
+  tryGet, pluginApi, makeButton, markBusy, retryButton, icon, link, image,
+  formatCount, formatNumber, formatTime, cleanText, skeletonLines,
+  renderLinkCard, renderLinkLoading, renderLinkStatus, setCardWidth, widthRange, applyStyle,
 };

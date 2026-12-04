@@ -98,21 +98,6 @@ test("a cache write before hydration never replaces the saved cache with an empt
   }
 });
 
-test("the old cache in data.json moves to cache.json once, and data.json keeps only the settings", async () => {
-  const restore = installGlobals();
-  try {
-    const app = makeApp({ data: { settings: { width: 500 }, cache: { "7": { post: post("7", 5).data, fetched: 5, used: 5 } } } });
-    const plugin = new OrbitCardsPlugin(app, { ...MANIFEST });
-    plugin.onload();
-    await plugin.ready;
-    await settle();
-    assert.deepEqual(Object.keys(JSON.parse(app.vault.adapter.files.get(CACHE_PATH)).entries), ["x:7"]);
-    assert.deepEqual(app.pluginData, { settings: { width: 500 } });
-  } finally {
-    restore();
-  }
-});
-
 test("settings saved before hydration wait for it, so they never overwrite data.json with defaults", async () => {
   const restore = installGlobals();
   try {

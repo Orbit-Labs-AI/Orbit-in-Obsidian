@@ -9,8 +9,8 @@ export const network = { handler: async () => ({ status: 500 }) };
 
 const entry = fileURLToPath(new URL("../src/plugin.js", import.meta.url));
 const MODULES = [
-  "strings", "links", "policy", "fetch", "render", "providers/x", "providers/github", "providers/web", "registry", "store",
-  "settings", "live-preview", "reading-view", "paste", "menu",
+  "strings", "links", "fetch", "render", "providers/x", "registry", "store",
+  "settings", "live-preview", "controls",
 ];
 
 function stubs(locale) {
@@ -71,7 +71,7 @@ export function loadPlugin(names, { locale = "en", overrides: extraOverrides = {
   const { host, overrides } = stubs(locale);
   Object.assign(host, extraHost);
   Object.assign(overrides, extraOverrides);
-  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ OrbitCardsPlugin: __pluginExport, githubProvider: require("./providers/github").provider, webProvider: require("./providers/web").provider, xProvider: require("./providers/x").provider }, ${MODULES.map((name) => `require("./${name}")`).join(", ")});`;
+  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ OrbitCardsPlugin: __pluginExport, xProvider: require("./providers/x").provider }, ${MODULES.map((name) => `require("./${name}")`).join(", ")});`;
   const internals = loadLocal(entry, host, { overrides, append }).__internals;
   const picked = {};
   for (const name of names) {
