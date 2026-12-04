@@ -3,81 +3,79 @@
 const { archivedPath } = require("./markdown");
 
 const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
-const BATCH_MS = 5000;
 
 function installIntercept(app, { intercept, disposed = () => false } = {}) {
-  const fm = app?.fileManager;
-  const undo = [], originals = {}, passing = new Set();
-  const remove = () => { for (const step of undo.splice(0)) { try { step(); } catch {} } };
-  remove.originals = originals;
-  if (!fm || typeof intercept !== "function") return remove;
-  const wrap = (name, build) => {
-    const original = fm[name];
-    if (typeof original !== "function") return;
-    originals[name] = original;
-    const state = { inert: false };
-    const wrapper = build(original, state);
-    fm[name] = wrapper;
-    undo.push(() => { if (fm[name] === wrapper) fm[name] = original; else state.inert = true; });
+  const fm = app?.fileManager, undo = [], originals = {}, pass = new Map();
+  let batch = null, tm = null, ctx = { app, intercept, disposed };
+  const drop = c => { if (!c || batch === c) { batch = null; clearTimeout(tm); tm = null; } };
+  const rm = () => { drop(); pass.clear(); ctx = null; undo.splice(0).forEach(f => { try { f(); } catch {} }); };
+  rm.originals = originals;
+  if (!fm || typeof intercept !== "function") return rm;
+  const okP = p => { const e = pass.get(p); if (!e || Date.now() > e) { pass.delete(p); return false; } return true; };
+  const thru = async (p, fn, ttl = 0) => {
+    pass.set(p, Date.now() + (ttl || 3e4));
+    try { return await fn(); } finally { if (!ttl) pass.delete(p); }
   };
-  const ask = async (action, files, options) => {
-    try { return await intercept(action, files, options); } catch { return "native"; }
+  const ask = async (a, fs, o) => { try { return await ctx.intercept(a, fs, o); } catch { return "native"; } };
+  const wrap = (n, fn) => {
+    const o = fm[n];
+    if (typeof o !== "function") return;
+    originals[n] = o;
+    const s = { off: false }, w = fn(o, s);
+    fm[n] = w;
+    undo.push(() => { if (fm[n] === w) fm[n] = o; else s.off = true; });
   };
-  const through = async (path, run) => {
-    passing.add(path);
-    try { return await run(); } finally { passing.delete(path); }
-  };
-  const selectionOf = file => {
-    let found = null;
+  const sel = f => {
+    let hit = null;
     try {
-      app.workspace?.iterateAllLeaves?.(leaf => {
-        const doms = leaf?.view?.tree?.selectedDoms;
-        if (found || !doms || doms.size < 2) return;
-        const files = [...doms].map(dom => dom?.file).filter(entry => entry && typeof entry.path === "string");
-        if (files.length > 1 && files.some(entry => entry.path === file.path)) found = files;
+      const ws = ctx.app.workspace, act = globalThis.document?.activeElement || null;
+      ws?.iterateAllLeaves?.(l => {
+        const ds = l?.view?.tree?.selectedDoms, c = l?.view?.containerEl;
+        if (hit || !ds || ds.size < 2 || (act && c?.contains && !c.contains(act) && l !== ws.activeLeaf)) return;
+        const fs = [...ds].map(d => d?.file).filter(e => typeof e?.path === "string");
+        if (fs.length > 1 && fs.some(e => e.path === f.path)) hit = fs;
       });
     } catch {}
-    return found;
+    return hit;
   };
-  let batch = null;
-  for (const name of PROMPTS) {
-    wrap(name, (original, state) => async function prompt(file, ...rest) {
-      const path = file?.path;
-      if (state.inert || disposed() || typeof path !== "string" || passing.has(path)) return original.call(this, file, ...rest);
-      let outcome;
-      if (batch?.paths.has(path)) {
-        batch.paths.delete(path);
-        outcome = await batch.outcome;
+  for (const n of PROMPTS) {
+    wrap(n, (o, s) => async function (f, ...r) {
+      const p = f?.path;
+      if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || okP(p)) return o.call(this, f, ...r);
+      let out;
+      if (batch?.ps.has(p)) {
+        batch.ps.delete(p);
+        out = await batch.out;
       } else {
-        const group = selectionOf(file);
-        if (group) {
-          const current = { paths: new Set(group.map(entry => entry.path).filter(entry => entry !== path)), outcome: ask("delete", group, {}) };
-          batch = current;
-          outcome = await current.outcome;
-          setTimeout(() => { if (batch === current) batch = null; }, BATCH_MS);
-        } else outcome = await ask("delete", [file], {});
+        const g = sel(f);
+        if (g) {
+          const c = { ps: new Set(g.map(e => e.path).filter(x => x !== p)), out: ask("delete", g, {}) };
+          batch = c;
+          out = await c.out;
+          if (out === "applied" || out === "native") { clearTimeout(tm); tm = setTimeout(() => drop(c), 5000); }
+          else drop(c);
+        } else {
+          out = await ask("delete", [f], {});
+        }
       }
-      if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
-      return outcome === "applied";
+      return out === "native" ? thru(p, () => o.call(this, f, ...r), 3e4) : out === "applied";
     });
   }
-  wrap("trashFile", (original, state) => async function trashFile(file, ...rest) {
-    const path = file?.path;
-    if (state.inert || disposed() || typeof path !== "string" || passing.has(path) || archivedPath(path, app)) return original.call(this, file, ...rest);
-    const outcome = await ask("delete", [file], { quiet: true });
-    if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
-    return undefined;
+  wrap("trashFile", (o, s) => async function (f, ...r) {
+    const p = f?.path;
+    if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || archivedPath(p, ctx.app)) return o.call(this, f, ...r);
+    if (okP(p)) { pass.delete(p); return o.call(this, f, ...r); }
+    return (await ask("delete", [f], { quiet: true })) === "native" ? thru(p, () => o.call(this, f, ...r)) : undefined;
   });
-  wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
-    if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
-    const from = file?.path;
-    if (typeof from === "string" && typeof newPath === "string" && !passing.has(from) && !archivedPath(from, app) && archivedPath(newPath, app)) {
-      const outcome = await ask("archive", [file], { to: newPath });
-      if (outcome !== "native") return undefined;
+  wrap("renameFile", (o, s) => async function (f, to, ...r) {
+    const p = f?.path;
+    if (!s.off && ctx && !ctx.disposed() && typeof p === "string" && typeof to === "string" && !okP(p)
+      && !archivedPath(p, ctx.app) && archivedPath(to, ctx.app) && await ask("archive", [f], { to }) !== "native") {
+      return undefined;
     }
-    return original.call(this, file, newPath, ...rest);
+    return o.call(this, f, to, ...r);
   });
-  return remove;
+  return rm;
 }
 
 module.exports = { installIntercept, PROMPTS };

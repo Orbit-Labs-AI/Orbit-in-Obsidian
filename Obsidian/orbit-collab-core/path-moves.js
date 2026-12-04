@@ -1,266 +1,227 @@
 "use strict";
+
 const { GitHistory, gitBinary, watchHead, movesOf } = require("./git-history");
 const { hiddenPath } = require("./markdown");
 
-const MAX_STEPS = 64;
-const SESSION_SLOTS = 1e6;
-const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
-const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
-const spellings = path => [...new Set([path, path.normalize("NFC"), path.normalize("NFD")])];
-const TEMPORARY = /\.tmp$/i;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const MOVES_INDEX_PLUGIN = "orbit-identity";
-const MOVES_INDEX_NAME = "moves-index";
-const MOVES_INDEX_VERSION = 1;
-const MOVES_INDEX_MAX_BYTES = 33554432;
-const MOVES_INDEX_SAVE_COMMITS = 500;
-const MOVE_INFERRED = 1;
-const MOVE_FOLDER = 2;
+const SL = 1e6, SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MOVES_INDEX_VERSION = 1, MOVES_INDEX_MAX_BYTES = 33554432, MOVES_INDEX_SAVE_COMMITS = 500;
+const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
+const sub = (p, f) => p === f || p.startsWith(f + "/");
+const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+const at = (app, p) => {
+  const v = app?.vault;
+  if (typeof p !== "string" || !p || !v?.getAbstractFileByPath) return null;
+  try { return v.getAbstractFileByPath(p) || v.getAbstractFileByPath(p.normalize("NFC")) || v.getAbstractFileByPath(p.normalize("NFD")) || null; } catch { return null; }
+};
+const has = (app, p) => Boolean(at(app, p));
 
-function indexEncoder() {
-  const paths = [], commits = [], pathIndex = new Map(), commitIndex = new Map();
+const encIdx = () => {
+  const paths = [], commits = [], pm = new Map(), cm = new Map();
+  const put = (m, a, k, v) => { let i = m.get(k); if (i === undefined) { i = a.length; a.push(v); m.set(k, i); } return i; };
   return {
-    path(path) {
-      let index = pathIndex.get(path);
-      if (index === undefined) { index = paths.length; paths.push(path); pathIndex.set(path, index); }
-      return index;
-    },
-    commit({ sha, login, email, at }) {
-      let index = commitIndex.get(sha);
-      if (index === undefined) { index = commits.length; commits.push([sha, login || "", email || "", Number.isFinite(at) ? at : 0]); commitIndex.set(sha, index); }
-      return index;
-    },
+    path: p => put(pm, paths, p, p),
+    commit: c => put(cm, commits, c.sha, [c.sha, c.login || "", c.email || "", Number.isFinite(c.at) ? c.at : 0]),
     tables: () => ({ paths, commits }),
   };
-}
+};
 
-function indexDecoder({ paths, commits }) {
-  if (!Array.isArray(paths) || !paths.every(path => typeof path === "string") || !Array.isArray(commits)) return null;
-  const decoded = [];
-  for (const row of commits) {
-    if (!Array.isArray(row) || row.length !== 4 || !SHA.test(row[0]) || typeof row[1] !== "string" || typeof row[2] !== "string" || !Number.isFinite(row[3])) return null;
-    decoded.push({ sha: row[0], login: row[1] || null, email: row[2], at: row[3] });
+const decIdx = ({ paths, commits }) => {
+  if (!Array.isArray(paths) || !paths.every(p => typeof p === "string") || !Array.isArray(commits)) return null;
+  const cs = [];
+  for (const r of commits) {
+    if (!Array.isArray(r) || r.length !== 4 || !SHA.test(r[0]) || typeof r[1] !== "string" || typeof r[2] !== "string" || !Number.isFinite(r[3])) return null;
+    cs.push({ sha: r[0], login: r[1] || null, email: r[2], at: r[3] });
   }
-  const valid = (list, index) => Number.isInteger(index) && index >= 0 && index < list.length;
-  return {
-    path(index) { if (!valid(paths, index)) throw new RangeError("Unknown path in the moves index."); return paths[index]; },
-    commit(index) { if (!valid(decoded, index)) throw new RangeError("Unknown commit in the moves index."); return decoded[index]; },
-  };
-}
-
-function decodedMoves(rows, decoder) {
-  return rows.map(row => {
-    if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[3])) throw new TypeError("Invalid move in the moves index.");
-    const commit = decoder.commit(row[0]), move = { sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: decoder.path(row[1]), to: decoder.path(row[2]) };
-    if (row[3] & MOVE_INFERRED) move.inferred = true;
-    if (row[3] & MOVE_FOLDER) move.folder = true;
-    return move;
-  });
-}
-
-function readerOf(reader) {
-  if (typeof reader === "function") return { ingest: reader };
-  return reader && typeof reader.ingest === "function" ? reader : null;
-}
+  const get = (a, i) => { if (!Number.isInteger(i) || i < 0 || i >= a.length) throw 0; return a[i]; };
+  return { path: i => get(paths, i), commit: i => get(cs, i) };
+};
 
 class PathMoves {
   constructor({ app, actor = () => null, onChange = () => {}, git = null, index } = {}) {
-    this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
-    this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
-    this.gitCount = 0; this.sessionCount = 0;
-    this.readers = new Set();
-    this.indexOption = index; this.indexStore = undefined; this.unsavedCommits = 0; this.delivered = false; this.gitReady = false;
+    Object.assign(this, { app, actor, onChange, git, iOpt: index, iSt: undefined, moves: [], ks: new Set(), head: null, dead: false });
+    Object.assign(this, { run: null, ag: false, gc: 0, sc: 0, rds: new Set(), uns: 0, deliv: false, rdy: false, pathIndex: null, sav: null });
   }
-  watch(reader) {
-    const entry = readerOf(reader);
-    if (!entry) return () => {};
-    this.readers.add(entry);
-    return () => this.readers.delete(entry);
+  watch(r) {
+    const e = typeof r === "function" ? { ingest: r } : typeof r?.ingest === "function" ? r : null;
+    if (!e) return () => {};
+    this.rds.add(e);
+    return () => this.rds.delete(e);
   }
   async start() {
-    const root = this.app?.vault?.adapter?.getBasePath?.();
-    if (!this.git && typeof root === "string" && root) this.git = new GitHistory({ root, gitPath: await gitBinary(this.app), remember: true });
-    if (typeof this.app?.vault?.on === "function") {
-      this.ref = this.app.vault.on("rename", (file, oldPath) => this.noteRename(oldPath, file?.path, Array.isArray(file?.children)));
-    }
+    const r = this.app?.vault?.adapter?.getBasePath?.();
+    if (!this.git && typeof r === "string" && r) this.git = new GitHistory({ root: r, gitPath: await gitBinary(this.app), remember: true });
+    if (typeof this.app?.vault?.on === "function") this.ref = this.app.vault.on("rename", (f, o) => this.noteRename(o, f?.path, Array.isArray(f?.children)));
     await this.restoreIndex();
-    if (this.disposed) return;
-    if (root && this.git) this.stopWatch = watchHead({ root, app: this.app, onChange: () => this.refresh() });
+    if (this.dead) return;
+    if (r && this.git) this.stopW = watchHead({ root: r, app: this.app, onChange: () => this.refresh() });
     await this.refresh();
   }
-  add(move) {
-    const key = `${move.from}\0${move.to}\0${move.sha || ""}`, sessionKey = `${move.from}\0${move.to}\0`;
-    if (this.keys.has(key) || (move.sha && this.keys.has(sessionKey) && this.moves.some(item => !item.sha && item.from === move.from && item.to === move.to && Math.abs(item.at - move.at) < 6 * 3600000))) return false;
-    move.seq = move.sha ? ++this.gitCount * SESSION_SLOTS : this.gitCount * SESSION_SLOTS + (++this.sessionCount % SESSION_SLOTS || 1);
-    this.keys.add(key); this.moves.push(move); return true;
+  add(m) {
+    const k = `${m.from}\0${m.to}\0${m.sha || ""}`, sk = `${m.from}\0${m.to}\0`;
+    if (this.ks.has(k)) return false;
+    if (m.sha && this.ks.has(sk)) {
+      const h = this.moves.find(x => !x.sha && x.from === m.from && x.to === m.to && Math.abs(x.at - m.at) < 216e5);
+      if (h) {
+        const fl = Boolean(h.folder) !== Boolean(m.folder);
+        Object.assign(h, m, { seq: ++this.gc * SL });
+        if (!this.moves.some(x => !x.sha && x.from === m.from && x.to === m.to)) this.ks.delete(sk);
+        this.ks.add(k);
+        if (fl) this.pathIndex = null;
+        return true;
+      }
+    }
+    m.seq = m.sha ? ++this.gc * SL : this.gc * SL + (++this.sc % SL || 1);
+    this.ks.add(k);
+    this.moves.push(m);
+    return true;
   }
-  noteRename(from, to, folder = false) {
-    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to)) || TEMPORARY.test(from)) return;
-    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from, to, folder })) this.changed();
+  noteRename(f, t, dir = false) {
+    if (this.dead || typeof f !== "string" || typeof t !== "string" || !f || !t || f === t || (hiddenPath(f) && hiddenPath(t)) || /\.tmp$/i.test(f)) return;
+    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from: f, to: t, folder: dir })) this.chg();
   }
-  changed() { try { this.onChange(); } catch {} }
-  async gitAvailable() {
-    if (!this.gitReady) this.gitReady = await this.git.available();
-    return this.gitReady;
-  }
+  chg() { try { this.onChange(); } catch {} }
   refresh() {
-    if (this.disposed || !this.git) return Promise.resolve(false);
-    if (this.running) { this.again = true; return this.running; }
-    this.running = (async () => {
-      let added = false;
+    if (this.dead || !this.git) return Promise.resolve(false);
+    if (this.run) { this.ag = true; return this.run; }
+    return (this.run = (async () => {
+      let ch = false;
       do {
-        this.again = false;
+        this.ag = false;
         try {
-          if (!(await this.gitAvailable())) break;
-          const head = await this.git.head();
-          if (!head || (head === this.head && this.delivered)) continue;
-          const base = this.head && (this.head === head || await this.git.isAncestor(this.head, head)) ? this.head : null;
-          const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
-          if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
-          const commits = base === head ? [] : await this.git.changes(base, head);
-          const found = movesOf(commits);
-          for (const move of found) added = this.add(move) || added;
-          if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
-          this.head = head; this.delivered = true;
-          for (const reader of [...this.readers]) { try { reader.ingest(commits, { full: !base, base, head, git: this.git, moves: found }); } catch {} }
-          this.noteRead(!base, commits.length);
-        } catch { this.gitReady = false; break; }
-      } while (this.again && !this.disposed);
-      if (added && !this.disposed) this.changed();
-      return added;
-    })().finally(() => { this.running = null; });
-    return this.running;
+          if (!this.rdy && !(this.rdy = await this.git.available())) break;
+          const h = await this.git.head();
+          if (!h || (h === this.head && this.deliv)) continue;
+          const b = this.head && (this.head === h || await this.git.isAncestor(this.head, h)) ? this.head : null;
+          const ss = b ? null : this.moves.filter(m => !m.sha).sort((x, y) => x.seq - y.seq);
+          if (!b) { this.moves = [...ss]; this.ks = new Set(ss.map(m => `${m.from}\0${m.to}\0`)); this.gc = 0; this.pathIndex = null; }
+          const cs = b === h ? [] : await this.git.changes(b, h, { firstParent: true, merges: true }), fm = movesOf(cs);
+          for (const m of fm) ch = this.add(m) || ch;
+          if (ss) ss.forEach((m, i) => { if (!m.sha) m.seq = this.gc * SL + i + 1; });
+          this.head = h; this.deliv = true;
+          for (const r of [...this.rds]) try { r.ingest(cs, { full: !b, base: b, head: h, git: this.git, moves: fm }); } catch {}
+          this.uns += cs.length;
+          if (!b || this.uns >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
+        } catch { this.rdy = false; break; }
+      } while (this.ag && !this.dead);
+      if (ch && !this.dead) this.chg();
+      return ch;
+    })().finally(() => { this.run = null; }));
   }
   indexSnapshot() {
-    if (this.indexStore !== undefined) return this.indexStore;
-    if (this.indexOption !== undefined) return (this.indexStore = this.indexOption);
+    if (this.iSt !== undefined) return this.iSt;
+    if (this.iOpt !== undefined) return (this.iSt = this.iOpt);
     try {
       const { fileSnapshot } = require("../orbit-core/storage/view-snapshot"), { deviceIdOf } = require("./account-state");
-      this.indexStore = fileSnapshot(this.app, { plugin: MOVES_INDEX_PLUGIN, name: MOVES_INDEX_NAME, version: MOVES_INDEX_VERSION, device: deviceIdOf(this.app), maxBytes: MOVES_INDEX_MAX_BYTES });
-    } catch { this.indexStore = null; }
-    return this.indexStore;
+      return (this.iSt = fileSnapshot(this.app, { plugin: "orbit-identity", name: "moves-index", version: MOVES_INDEX_VERSION, device: deviceIdOf(this.app), maxBytes: MOVES_INDEX_MAX_BYTES }));
+    } catch { return (this.iSt = null); }
   }
   async restoreIndex() {
-    const store = this.indexSnapshot();
-    if (!store) return false;
-    let saved = null;
-    try { saved = await store.read(); } catch { saved = null; }
-    const model = saved?.model;
-    if (this.disposed || !model || typeof model !== "object" || !SHA.test(model.head || "") || !Array.isArray(model.moves)) return false;
+    const st = this.indexSnapshot();
+    if (!st) return false;
+    let s = null;
+    try { s = await st.read(); } catch {}
+    const m = s?.model;
+    if (this.dead || !m || typeof m !== "object" || Array.isArray(m) || !SHA.test(m.head || "") || !Array.isArray(m.moves)) return false;
     try {
-      const decoder = indexDecoder(model);
-      if (!decoder) return false;
-      const moves = decodedMoves(model.moves, decoder);
-      const parts = model.readers && typeof model.readers === "object" ? model.readers : {};
-      const appliers = [];
-      for (const reader of this.readers) {
-        if (!reader.key || typeof reader.restore !== "function") continue;
-        const apply = reader.restore(parts[reader.key], decoder, { head: model.head });
-        if (typeof apply !== "function") return false;
-        appliers.push(apply);
+      const dec = decIdx(m);
+      if (!dec) return false;
+      const ms = m.moves.map(r => {
+        if (!Array.isArray(r) || r.length !== 4 || !Number.isInteger(r[3])) throw 0;
+        return { ...dec.commit(r[0]), from: dec.path(r[1]), to: dec.path(r[2]), ...(r[3] & 1 ? { inferred: true } : {}), ...(r[3] & 2 ? { folder: true } : {}) };
+      });
+      const ps = m.readers && typeof m.readers === "object" ? m.readers : {}, aps = [];
+      for (const r of this.rds) {
+        if (!r.key || typeof r.restore !== "function") continue;
+        const fn = r.restore(ps[r.key], dec, { head: m.head });
+        if (typeof fn !== "function") return false;
+        aps.push(fn);
       }
-      const session = this.moves.filter(move => !move.sha);
-      this.moves = []; this.keys = new Set(); this.gitCount = 0; this.pathIndex = null;
-      for (const move of moves) this.add(move);
-      for (const move of session) { this.keys.add(`${move.from}\0${move.to}\0`); this.moves.push(move); }
-      session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
-      this.head = model.head;
-      for (const apply of appliers) apply();
-      this.changed();
+      const ss = this.moves.filter(x => !x.sha);
+      this.moves = []; this.ks = new Set(); this.gc = 0; this.pathIndex = null;
+      ms.forEach(x => this.add(x));
+      ss.forEach((x, i) => { this.ks.add(`${x.from}\0${x.to}\0`); x.seq = this.gc * SL + i + 1; this.moves.push(x); });
+      this.head = m.head; aps.forEach(f => f()); this.chg();
       return true;
     } catch { return false; }
-  }
-  noteRead(full, commits) {
-    this.unsavedCommits += commits;
-    if (full || this.unsavedCommits >= MOVES_INDEX_SAVE_COMMITS) this.saveIndex();
   }
   saveIndex() {
-    const store = this.indexSnapshot();
-    if (!store || !this.head || this.disposed) return false;
+    const st = this.indexSnapshot();
+    if (!st || !this.head || this.dead) return false;
     try {
-      const encoder = indexEncoder();
-      const moves = this.moves.filter(move => move.sha).sort((a, b) => a.seq - b.seq)
-        .map(move => [encoder.commit(move), encoder.path(move.from), encoder.path(move.to), (move.inferred ? MOVE_INFERRED : 0) | (move.folder ? MOVE_FOLDER : 0)]);
-      const readers = {};
-      for (const reader of this.readers) if (reader.key && typeof reader.snapshot === "function") readers[reader.key] = reader.snapshot(encoder);
-      store.write({ head: this.head, ...encoder.tables(), moves, readers });
-      this.unsavedCommits = 0;
+      const enc = encIdx(), readers = {};
+      const moves = this.moves.filter(m => m.sha).sort((a, b) => a.seq - b.seq)
+        .map(m => [enc.commit(m), enc.path(m.from), enc.path(m.to), (m.inferred ? 1 : 0) | (m.folder ? 2 : 0)]);
+      for (const r of this.rds) if (r.key && typeof r.snapshot === "function") readers[r.key] = r.snapshot(enc);
+      this.sav = Promise.resolve(st.write({ head: this.head, ...enc.tables(), moves, readers })).catch(() => {});
+      this.uns = 0;
       return true;
     } catch { return false; }
   }
-  clearIndex() {
-    this.unsavedCommits = 0;
-    return Promise.resolve(this.indexSnapshot()?.clear?.());
+  clearIndex() { this.uns = 0; return Promise.resolve(this.indexSnapshot()?.clear?.()); }
+  sp(p) { const f = at(this.app, p); return typeof f?.path === "string" ? f.path : p; }
+  departures(p, { after = null, since = null } = {}) {
+    const np = nfc(p);
+    return this.candidates("from", p)
+      .filter(m => (after === null || m.seq > after) && (since === null || m.at >= since))
+      .sort((a, b) => (after === null ? b.seq - a.seq : a.seq - b.seq))
+      .map(m => ({ ...m, target: nfc(m.from) === np ? m.to : m.to + np.slice(nfc(m.from).length) }));
   }
-  fileAt(path) {
-    if (typeof path !== "string" || !path) return null;
-    for (const spelled of spellings(path)) {
-      const file = this.app?.vault?.getAbstractFileByPath?.(spelled);
-      if (file) return file;
-    }
-    return null;
-  }
-  exists(path) { return Boolean(this.fileAt(path)); }
-  spelled(path) { const file = this.fileAt(path); return typeof file?.path === "string" ? file.path : path; }
-  departures(path, { after = null, since = null } = {}) {
-    return this.candidates("from", path)
-      .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
-      .map(move => ({ ...move, target: nfc(move.from) === nfc(path) ? move.to : `${move.to}${nfc(path).slice(nfc(move.from).length)}` }));
-  }
-  resolve(path, { since = null } = {}) {
-    if (typeof path !== "string" || !path) return null;
-    if (this.exists(path)) return this.spelled(path);
-    const seen = new Set([nfc(path)]);
-    const follow = (current, after, depth) => {
-      if (depth >= MAX_STEPS) return null;
-      for (const move of this.departures(current, depth ? { after } : { since })) {
-        if (seen.has(nfc(move.target))) continue;
-        if (this.exists(move.target)) return this.spelled(move.target);
-        seen.add(nfc(move.target));
-        const found = follow(move.target, move.seq, depth + 1);
-        if (found) return found;
+  resolve(p, { since = null } = {}) {
+    if (typeof p !== "string" || !p) return null;
+    if (has(this.app, p)) return this.sp(p);
+    const seen = new Set([nfc(p)]);
+    const go = (c, a, d) => {
+      if (d >= 64) return null;
+      for (const m of this.departures(c, d ? { after: a } : { since })) {
+        const nt = nfc(m.target);
+        if (seen.has(nt)) continue;
+        if (has(this.app, m.target)) return this.sp(m.target);
+        seen.add(nt);
+        const f = go(m.target, m.seq, d + 1);
+        if (f) return f;
       }
       return null;
     };
-    return follow(path, null, 0);
+    return go(p, null, 0);
   }
-  history(path) {
-    const chain = [], seen = new Set();
-    let current = path, before = Infinity;
-    for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
-      seen.add(current);
-      const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
-      if (!move) break;
-      before = move.seq;
-      const from = nfc(move.to) === nfc(current) ? move.from : `${move.from}${nfc(current).slice(nfc(move.to).length)}`;
-      chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
-      current = from;
+  history(p) {
+    const o = [], seen = new Set();
+    let c = p, bef = Infinity;
+    for (let s = 0; s < 64 && typeof c === "string" && !seen.has(nfc(c)); s++) {
+      const nc = nfc(c);
+      seen.add(nc);
+      const m = this.candidates("to", c).filter(i => i.seq < bef).sort((a, b) => b.seq - a.seq)[0];
+      if (!m) break;
+      bef = m.seq;
+      const from = nfc(m.to) === nc ? m.from : m.from + nc.slice(nfc(m.to).length);
+      o.unshift({ from, to: c, at: m.at, login: m.login || null, sha: m.sha || null });
+      c = from;
     }
-    return chain;
+    return o;
   }
-  candidates(side, path) {
-    const moves = this.moves;
-    if (this.pathIndex?.moves !== moves || this.pathIndex.length > moves.length) {
-      this.pathIndex = { moves, length: 0, from: new Map(), to: new Map(), folders: [], position: new Map() };
+  candidates(side, p) {
+    const ms = this.moves;
+    if (this.pathIndex?.ms !== ms || this.pathIndex.length > ms.length) {
+      this.pathIndex = { ms, length: 0, from: new Map(), to: new Map(), ds: [], pos: new Map() };
     }
-    const index = this.pathIndex;
-    for (; index.length < moves.length; index.length++) {
-      const move = moves[index.length];
-      index.position.set(move, index.length);
-      if (move.folder) { index.folders.push(move); continue; }
-      for (const key of ["from", "to"]) { const name = nfc(move[key]), list = index[key].get(name); if (list) list.push(move); else index[key].set(name, [move]); }
+    const x = this.pathIndex;
+    for (; x.length < ms.length; x.length++) {
+      const m = ms[x.length];
+      x.pos.set(m, x.length);
+      if (m.folder) x.ds.push(m); else { push(x.from, nfc(m.from), m); push(x.to, nfc(m.to), m); }
     }
-    const wanted = nfc(path), { position } = index, exact = index[side].get(wanted) || [];
-    const folders = index.folders.filter(move => nfc(move[side]) === wanted || within(wanted, nfc(move[side])));
-    return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
+    const w = nfc(p), ex = x[side].get(w) || [], ds = x.ds.filter(m => sub(w, nfc(m[side])));
+    return ds.length ? [...ex, ...ds].sort((a, b) => x.pos.get(a) - x.pos.get(b)) : ex;
   }
-  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _s, ...m }) => m); }
   dispose() {
-    if (!this.disposed && this.unsavedCommits > 0) this.saveIndex();
-    this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
+    if (!this.dead && this.uns > 0) this.saveIndex();
+    this.dead = true; this.stopW?.(); this.stopW = null;
     if (this.ref) this.app?.vault?.offref?.(this.ref);
-    void this.indexStore?.dispose?.();
-    this.git?.dispose?.(); this.moves = []; this.pathIndex = null; this.keys.clear(); this.readers.clear();
+    const st = this.iSt, p = this.sav;
+    this.sav = null;
+    if (st?.dispose) void (p ? p.finally(() => st.dispose()) : st.dispose());
+    this.git?.dispose?.(); this.moves = []; this.pathIndex = null; this.ks.clear(); this.rds.clear();
   }
 }
 

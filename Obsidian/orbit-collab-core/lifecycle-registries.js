@@ -1,346 +1,279 @@
 "use strict";
 
-const DECLARATION_VERSION = 1;
-const DECLARATION_FILE = "registries.json";
-const FORMATS = Object.freeze({
-  "teamhub-attachments": Object.freeze({ rows: "assets", path: "path", names: "original_names", notes: "related_notes", bytes: "bytes" }),
-});
+const { _ } = require("./lifecycle-ops");
+
+const DECLARATION_VERSION = 1, DECLARATION_FILE = "registries.json", RETENTION_DAYS = 30;
+const FORMATS = Object.freeze({ "teamhub-attachments": Object.freeze({ rows: "assets", path: "path", names: "original_names", notes: "related_notes", bytes: "bytes" }) });
 const DEFAULT_EXCLUDED = Object.freeze(["Archive", "私有", "系统/私有"]);
-const RETENTION_DAYS = 30;
-const MAX_REGISTRIES = 8;
-const MAX_ROWS = 100000;
-const MAX_TEXT = 33554432;
-const MAX_STEPS = 32;
-const FINDING_SAMPLE = 5;
-const ID = /^[a-z][a-z0-9-]{0,31}$/;
-const CONTROL = /[\x00-\x1f\x7f]/;
-const PY_SPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
-const DESTINATION_START = new RegExp("\\]\\([" + PY_SPACE + "]*", "g");
-const ANGLE_DESTINATION = /<([^>\n]+)>/y;
-const ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~";
-const SCHEME_CHARS = /^[A-Za-z0-9+\-.]+$/;
-const URL_STRIP = /^[\x00-\x20]+/;
+const ID = /^[a-z][a-z0-9-]{0,31}$/, SCHEME = /^[A-Za-z][A-Za-z0-9+\-.]*:/;
+const SP = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+const DST = new RegExp("\\]\\([" + SP + "]*", "g"), ANG = /<([^>\n]+)>/y, WIKI_LINK = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
+const PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~";
 
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const isSpace = character => PY_SPACE.includes(character);
-const lower = value => String(value).toLowerCase();
-const nameOf = path => String(path).split("/").at(-1) || "";
-const parentOf = path => { const at = String(path).lastIndexOf("/"); return at < 0 ? "" : String(path).slice(0, at); };
-
-function safeRelative(path) {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && !CONTROL.test(path) && !path.startsWith("/")
-    && !path.includes("\\") && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith("."));
-}
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const a = lower(path), b = lower(folder);
-  return a === b || a.startsWith(b + "/");
-}
+const rel = p => _.st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
+const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && _.sub(_.norm(p), _.norm(f));
+const excludedPath = (p, s) => (s?.excluded || DEFAULT_EXCLUDED).some(f => within(p, f));
+const countedNote = (p, s, { exists = () => true, configDir = ".obsidian" } = {}) =>
+  typeof p === "string" && _.isMd(p) && !within(p, configDir) && !excludedPath(p, s) && !within(p, s.files) && exists(p);
+const serialize = m => JSON.stringify(m, null, 2) + "\n";
 
 function codePointCompare(a, b) {
-  const left = String(a), right = String(b);
+  const l = String(a), r = String(b);
   let i = 0, j = 0;
-  while (i < left.length && j < right.length) {
-    const x = left.codePointAt(i), y = right.codePointAt(j);
+  while (i < l.length && j < r.length) {
+    const x = l.codePointAt(i), y = r.codePointAt(j);
     if (x !== y) return x < y ? -1 : 1;
-    i += x > 0xffff ? 2 : 1;
-    j += y > 0xffff ? 2 : 1;
+    i += x > 0xffff ? 2 : 1; j += y > 0xffff ? 2 : 1;
   }
-  const restLeft = left.length - i, restRight = right.length - j;
-  return restLeft === restRight ? 0 : restLeft < restRight ? -1 : 1;
+  return Math.sign((l.length - i) - (r.length - j));
 }
 
 function compareParts(a, b) {
-  const left = String(a).split("/"), right = String(b).split("/");
-  for (let index = 0; index < Math.min(left.length, right.length); index++) {
-    const order = codePointCompare(left[index], right[index]);
-    if (order) return order;
+  const l = String(a).split("/"), r = String(b).split("/");
+  for (let i = 0; i < Math.min(l.length, r.length); i++) { const o = codePointCompare(l[i], r[i]); if (o) return o; }
+  return l.length - r.length;
+}
+
+function parseDeclarations(s) {
+  const o = { version: 1, registries: [], retentionDays: RETENTION_DAYS, errors: [] };
+  if (typeof s !== "string" || !s.trim()) return o;
+  let d;
+  try { d = JSON.parse(s); } catch { o.errors.push("not JSON"); return o; }
+  if (!_.O(d) || d.version !== 1) { o.errors.push("version"); return o; }
+  if (d.archive !== undefined) {
+    const n = _.O(d.archive) ? d.archive.retentionDays : 0;
+    if (Number.isInteger(n) && n >= 1 && n <= 3650) o.retentionDays = n; else o.errors.push("retentionDays");
   }
-  return left.length - right.length;
-}
-
-function parseDeclarations(text) {
-  const out = { version: DECLARATION_VERSION, registries: [], retentionDays: RETENTION_DAYS, errors: [] };
-  if (typeof text !== "string" || !text.trim()) return out;
-  let data = null;
-  try { data = JSON.parse(text); } catch { out.errors.push("not JSON"); return out; }
-  if (!plain(data) || data.version !== DECLARATION_VERSION) { out.errors.push("version is not 1"); return out; }
-  if (data.archive !== undefined) {
-    const days = plain(data.archive) ? data.archive.retentionDays : undefined;
-    if (Number.isInteger(days) && days >= 1 && days <= 3650) out.retentionDays = days;
-    else out.errors.push("archive.retentionDays is a whole number of days from 1 to 3650");
+  const ls = Array.isArray(d.registries) ? d.registries : (o.errors.push("registries"), []), ids = new Set();
+  for (const e of ls.slice(0, 8)) {
+    const dp = _.dir(e?.path), f = e?.files === undefined ? dp : e.files;
+    const bad = !_.O(e) || Object.keys(e).some(k => !["id", "path", "format", "files", "excluded"].includes(k))
+      || typeof e.id !== "string" || !ID.test(e.id) || ids.has(e.id) || !rel(e.path) || !/\.json$/i.test(e.path)
+      || !Object.hasOwn(FORMATS, e.format) || (e.files !== undefined && !rel(e.files)) || !dp || !within(e.path, f)
+      || (e.excluded !== undefined && (!Array.isArray(e.excluded) || e.excluded.length > 16 || e.excluded.some(x => !rel(x))));
+    if (bad) { o.errors.push(String(e?.id || "registry")); continue; }
+    ids.add(e.id);
+    o.registries.push({ id: e.id, path: e.path, format: e.format, files: f, excluded: [...(e.excluded || DEFAULT_EXCLUDED)] });
   }
-  const list = Array.isArray(data.registries) ? data.registries : [];
-  if (!Array.isArray(data.registries)) out.errors.push("registries is a list");
-  const ids = new Set();
-  for (const entry of list.slice(0, MAX_REGISTRIES)) {
-    const problem = registryProblem(entry, ids);
-    if (problem) { out.errors.push(problem); continue; }
-    ids.add(entry.id);
-    out.registries.push(Object.freeze({
-      id: entry.id, path: entry.path, format: entry.format, files: entry.files || parentOf(entry.path),
-      excluded: Object.freeze([...(entry.excluded || DEFAULT_EXCLUDED)]),
-    }));
-  }
-  if (list.length > MAX_REGISTRIES) out.errors.push("at most " + MAX_REGISTRIES + " registries");
-  return out;
+  if (ls.length > 8) o.errors.push("too many");
+  return o;
 }
 
-function registryProblem(entry, ids) {
-  if (!plain(entry)) return "a registry is an object";
-  const unknown = Object.keys(entry).filter(key => !["id", "path", "format", "files", "excluded"].includes(key));
-  if (unknown.length) return "unknown keys in a registry: " + unknown.join(", ");
-  if (typeof entry.id !== "string" || !ID.test(entry.id) || ids.has(entry.id)) return "a registry needs a unique id of lowercase letters, digits and dashes";
-  if (!safeRelative(entry.path) || !/\.json$/i.test(entry.path)) return entry.id + ": path is a vault path of a .json file outside hidden folders";
-  if (!Object.hasOwn(FORMATS, entry.format)) return entry.id + ": unknown format";
-  if (entry.files !== undefined && !safeRelative(entry.files)) return entry.id + ": files is a vault folder";
-  if (!parentOf(entry.path) || !within(entry.path, entry.files === undefined ? parentOf(entry.path) : entry.files)) return entry.id + ": the registry file lies inside the folder it covers";
-  if (entry.excluded !== undefined && (!Array.isArray(entry.excluded) || entry.excluded.length > 16 || entry.excluded.some(folder => !safeRelative(folder)))) return entry.id + ": excluded is a list of vault folders";
-  return "";
+function parseManifest(s, spec) {
+  _.chk(typeof s === "string" && s.length <= 33554432);
+  const d = JSON.parse(s), f = FORMATS[spec?.format];
+  _.chk(Boolean(f) && _.O(d) && Array.isArray(d[f.rows]) && d[f.rows].length <= 1e5);
+  return d;
 }
 
-function serialize(manifest) {
-  return JSON.stringify(manifest, null, 2) + "\n";
+function maskBackticks(s) {
+  const v = _.T(s);
+  if (!v.includes("`")) return v;
+  let fence = 0;
+  return v.split("\n").map(line => {
+    const m = /^[ \t]*(`{3,})/.exec(line);
+    if (!fence && m && !line.slice(m[0].length).includes("`")) { fence = m[1].length; return line.replace(/[^\r]/g, " "); }
+    if (fence) {
+      if (new RegExp(`^[ \\t]*\`{${fence},}[ \\t]*\\r?$`).test(line)) fence = 0;
+      return line.replace(/[^\r]/g, " ");
+    }
+    if (!line.includes("`")) return line;
+    let out = "", i = 0;
+    while (i < line.length) {
+      if (line[i] !== "`") { out += line[i++]; continue; }
+      let j = i;
+      while (line[j] === "`") j++;
+      const n = j - i;
+      let end = -1, k = j;
+      while ((k = line.indexOf("`", k)) >= 0) {
+        let e = k;
+        while (line[e] === "`") e++;
+        if (e - k === n) { end = e; break; }
+        k = e;
+      }
+      if (end < 0) { out += line.slice(i, j); i = j; }
+      else { out += " ".repeat(end - i); i = end; }
+    }
+    return out;
+  }).join("\n");
 }
 
-function parseManifest(text, spec) {
-  if (typeof text !== "string" || text.length > MAX_TEXT) throw new Error("the registry file is missing or too large");
-  const data = JSON.parse(text);
-  const format = FORMATS[spec?.format];
-  if (!format) throw new Error("unknown registry format");
-  if (!plain(data) || !Array.isArray(data[format.rows])) throw new Error("the registry has no " + format.rows + " list");
-  if (data[format.rows].length > MAX_ROWS) throw new Error("the registry has too many rows");
-  return data;
-}
-
-function excludedPath(path, spec) {
-  return (spec?.excluded || DEFAULT_EXCLUDED).some(folder => within(path, folder));
-}
-
-function countedNote(path, spec, { exists = () => true, configDir = ".obsidian" } = {}) {
-  return typeof path === "string" && path.endsWith(".md") && !within(path, configDir) && !excludedPath(path, spec) && !within(path, spec.files) && exists(path);
-}
-
-function bareDestination(text, start) {
-  const characters = [];
-  let depth = 0, index = start;
-  while (index < text.length) {
-    const character = text[index];
-    if (isSpace(character)) break;
-    if (character === "\\" && index + 1 < text.length && ASCII_PUNCTUATION.includes(text[index + 1])) { characters.push(text[index + 1]); index += 2; continue; }
-    if (character === "(") depth++;
-    else if (character === ")") { if (!depth) break; depth--; }
-    characters.push(character);
-    index++;
-  }
-  const closed = index < text.length && ") \t".includes(text[index]);
-  if (depth || (text.slice(start, index).includes("(") && !closed)) {
-    let end = start;
-    while (end < text.length && !isSpace(text[end]) && text[end] !== ")") end++;
-    return [text.slice(start, end), end];
-  }
-  return [characters.join(""), index];
-}
-
-function markdownTargets(text) {
-  const out = [];
-  const source = typeof text === "string" ? text : "";
-  const starts = new RegExp(DESTINATION_START.source, "g");
-  const angle = new RegExp(ANGLE_DESTINATION.source, "y");
-  let position = 0;
-  for (;;) {
-    starts.lastIndex = position;
-    const match = starts.exec(source);
-    if (!match) return out;
-    const after = match.index + match[0].length;
-    angle.lastIndex = after;
-    const found = angle.exec(source);
-    const [target, end] = found ? [found[1], angle.lastIndex] : bareDestination(source, after);
-    if (target) { out.push(target); position = end; }
-    else position = match.index + 1;
+function markdownTargets(s) {
+  const o = [], src = _.T(s), st = new RegExp(DST.source, "g"), ang = new RegExp(ANG.source, "y");
+  for (let pos = 0;;) {
+    st.lastIndex = pos;
+    const m = st.exec(src);
+    if (!m) return o;
+    const at = m.index + m[0].length;
+    ang.lastIndex = at;
+    const a = ang.exec(src);
+    let t, end;
+    if (a) { t = a[1]; end = ang.lastIndex; }
+    else {
+      const ch = [];
+      let d = 0, i = at;
+      while (i < src.length && !SP.includes(src[i])) {
+        const c = src[i];
+        if (c === "\\" && i + 1 < src.length && PUNCT.includes(src[i + 1])) { ch.push(src[i + 1]); i += 2; continue; }
+        if (c === "(") d++; else if (c === ")") { if (!d) break; d--; }
+        ch.push(c); i++;
+      }
+      if (d || (src.slice(at, i).includes("(") && !(i < src.length && ") \t".includes(src[i])))) {
+        for (end = at; end < src.length && !SP.includes(src[end]) && src[end] !== ")"; end++);
+        t = src.slice(at, end);
+      } else { t = ch.join(""); end = i; }
+    }
+    if (t) { o.push(t); pos = end; } else pos = m.index + 1;
   }
 }
 
-function unquote(text) {
-  if (!text.includes("%")) return text;
-  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => {
-    const bytes = new Uint8Array(run.length / 3);
-    for (let index = 0; index < bytes.length; index++) bytes[index] = parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
-    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+function localPath(t) {
+  if (typeof t !== "string" || t.includes("{{") || t.includes("<%")) return "";
+  let u = t.replace(/^[\x00-\x20]+/, "").replace(/[\t\r\n]/g, "");
+  if (SCHEME.test(u) || u.startsWith("//")) return "";
+  u = u.split("#")[0].split("?")[0];
+  if (!u || !u.includes("%")) return u;
+  return u.replace(/(?:%[0-9A-Fa-f]{2})+/g, r => {
+    const b = new Uint8Array(r.length / 3);
+    for (let i = 0; i < b.length; i++) b[i] = parseInt(r.slice(i * 3 + 1, i * 3 + 3), 16);
+    return new TextDecoder("utf-8", { fatal: false }).decode(b);
   });
 }
 
-function localPath(target) {
-  if (typeof target !== "string" || target.includes("{{") || target.includes("<%")) return "";
-  let url = target.replace(URL_STRIP, "").replace(/[\t\r\n]/g, "");
-  const colon = url.indexOf(":");
-  if (colon > 0 && /^[A-Za-z]$/.test(url[0]) && SCHEME_CHARS.test(url.slice(0, colon))) return "";
-  if (url.startsWith("//")) return "";
-  const hash = url.indexOf("#");
-  if (hash >= 0) url = url.slice(0, hash);
-  const query = url.indexOf("?");
-  if (query >= 0) url = url.slice(0, query);
-  return url ? unquote(url) : "";
-}
-
-function resolveFrom(note, path) {
-  if (typeof path !== "string" || !path || path.startsWith("/")) return "";
-  const parts = String(note).split("/").slice(0, -1);
-  for (const part of path.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") { if (!parts.length) return ""; parts.pop(); continue; }
-    parts.push(part);
+function resolveFrom(note, p) {
+  if (typeof p !== "string" || !p || p[0] === "/") return "";
+  const ps = String(note).split("/").slice(0, -1);
+  for (const s of p.split("/")) {
+    if (!s || s === ".") continue;
+    if (s === "..") { if (!ps.length) return ""; ps.pop(); } else ps.push(s);
   }
-  return parts.join("/");
+  return ps.join("/");
 }
 
-function noteTargets(note, text) {
-  const out = new Set();
-  for (const target of markdownTargets(text)) {
-    const path = localPath(target);
-    const resolved = path ? resolveFrom(note, path) : "";
-    if (resolved) out.add(lower(resolved));
+function noteTargets(note, s) {
+  const o = new Set(), mk = maskBackticks(s);
+  const addR = p => { const r = resolveFrom(note, p); if (r) o.add(_.norm(r)); };
+  for (const t of markdownTargets(mk)) addR(localPath(t));
+  WIKI_LINK.lastIndex = 0;
+  for (let m; (m = WIKI_LINK.exec(mk));) {
+    const p = localPath(m[1].trim());
+    if (p) { if (!p.startsWith("./") && !p.startsWith("../")) o.add(_.norm(p)); addR(p); }
   }
-  return out;
+  return o;
 }
 
-function sortedNotes(list) {
-  return [...new Set(list)].sort(codePointCompare);
-}
+const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
-function sameList(a, b) {
-  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-function planRegistry(manifest, spec, facts = {}) {
-  const format = FORMATS[spec.format];
-  const exists = typeof facts.exists === "function" ? facts.exists : () => false;
-  const size = typeof facts.size === "function" ? facts.size : () => null;
-  const forward = typeof facts.forward === "function" ? facts.forward : () => "";
-  const removed = typeof facts.removed === "function" ? facts.removed : () => false;
-  const counted = typeof facts.counted === "function" ? facts.counted : () => false;
-  const noteForward = typeof facts.noteForward === "function" ? facts.noteForward : () => "";
-  const parsed = facts.parsed instanceof Map ? facts.parsed : new Map();
-  const rows = manifest[format.rows];
-  const registered = new Set(rows.filter(row => plain(row) && typeof row[format.path] === "string").map(row => lower(row[format.path])));
-  const changes = [], dropped = [], findings = [], next = [];
-  const missing = [], history = [], sized = [];
-  for (const row of rows) {
-    if (!plain(row) || typeof row[format.path] !== "string") { next.push(row); continue; }
-    const before = row[format.path];
-    let path = before;
-    if (!exists(before)) {
-      const target = forward(before);
-      const free = Boolean(target) && !registered.has(lower(target));
-      const fits = free && exists(target) && (size(target) === null || !Number.isInteger(row[format.bytes]) || size(target) === row[format.bytes]);
-      if (fits) { path = target; registered.add(lower(target)); }
-      else if (removed(before)) { dropped.push(row); continue; }
-      else (excludedPath(before, spec) ? history : missing).push(before);
+function planRegistry(man, spec, facts = {}) {
+  const f = FORMATS[spec.format], fn = (k, d) => (typeof facts[k] === "function" ? facts[k] : d);
+  const ex = fn("exists", () => false), sz = fn("size", () => null), fwd = fn("forward", () => "");
+  const rm = fn("removed", () => false), cnt = fn("counted", () => false), nf = fn("noteForward", () => "");
+  const parsed = facts.parsed instanceof Map ? [...facts.parsed] : [], pN = new Set(parsed.map(([n]) => _.nfc(n)));
+  const rows = man[f.rows], reg = new Set(rows.filter(r => _.O(r) && typeof r[f.path] === "string").map(r => _.norm(r[f.path])));
+  const changes = [], dropped = [], findings = [], next = [], miss = [], hist = [], sized = [];
+  for (const r of rows) {
+    if (!_.O(r) || typeof r[f.path] !== "string") { next.push(r); continue; }
+    const bef = r[f.path];
+    let p = bef;
+    if (!ex(bef)) {
+      const tgt = fwd(bef), pr = Boolean(tgt) && !reg.has(_.norm(tgt)) && ex(tgt);
+      const ts = pr ? sz(tgt) : null, bad = pr && ts !== null && Number.isInteger(r[f.bytes]) && ts !== r[f.bytes];
+      if (pr && !bad) { p = tgt; reg.delete(_.norm(bef)); reg.add(_.norm(tgt)); }
+      else if (rm(bef)) { reg.delete(_.norm(bef)); dropped.push(r); continue; }
+      else { if (bad) sized.push(tgt); (excludedPath(bef, spec) ? hist : miss).push(bef); }
     } else {
-      const bytes = size(before);
-      if (bytes !== null && Number.isInteger(row[format.bytes]) && bytes !== row[format.bytes]) sized.push(before);
+      const b = sz(bef);
+      if (b !== null && Number.isInteger(r[f.bytes]) && b !== r[f.bytes]) sized.push(bef);
     }
-    const out = { ...row, [format.path]: path };
-    if (path !== before && Array.isArray(row[format.names])) {
-      const names = [...row[format.names]];
-      for (const name of [nameOf(before), nameOf(path)]) if (!names.includes(name)) names.push(name);
-      out[format.names] = names;
-    }
-    if (Array.isArray(row[format.notes])) {
-      const keep = [];
-      for (const note of row[format.notes]) {
-        if (typeof note !== "string" || parsed.has(note)) continue;
-        if (counted(note)) { keep.push(note); continue; }
-        const moved = noteForward(note);
-        if (moved && moved !== note && counted(moved) && !parsed.has(moved)) keep.push(moved);
+    const out = { ...r, [f.path]: p }, ch = {};
+    if (p !== bef) ch.path = [bef, p];
+    if (p !== bef && Array.isArray(r[f.names])) out[f.names] = [...new Set([...r[f.names], _.base(bef), _.base(p)])];
+    if (Array.isArray(r[f.notes])) {
+      const kp = [];
+      for (const n of r[f.notes]) if (typeof n === "string" && !pN.has(_.nfc(n))) {
+        if (cnt(n)) kp.push(n);
+        else { const mv = nf(n); if (mv && mv !== n && cnt(mv) && !pN.has(_.nfc(mv))) kp.push(mv); }
       }
-      const key = lower(path);
-      for (const [note, targets] of parsed) if (counted(note) && targets.has(key)) keep.push(note);
-      out[format.notes] = sortedNotes(keep);
+      const k = _.norm(p);
+      for (const [n, ts] of parsed) if (cnt(n) && ts.has(k)) kp.push(n);
+      out[f.notes] = [...new Set(kp)].sort(codePointCompare);
     }
-    const change = {};
-    if (path !== before) change.path = [before, path];
-    if (Array.isArray(row[format.names]) && !sameList(out[format.names], row[format.names])) change.names = [row[format.names], out[format.names]];
-    if (Array.isArray(row[format.notes]) && !sameList(out[format.notes], row[format.notes])) change.notes = [row[format.notes], out[format.notes]];
-    if (Object.keys(change).length) changes.push({ row: before, ...change });
+    if (Array.isArray(r[f.names]) && !same(out[f.names], r[f.names])) ch.names = [r[f.names], out[f.names]];
+    if (Array.isArray(r[f.notes]) && !same(out[f.notes], r[f.notes])) ch.notes = [r[f.notes], out[f.notes]];
+    if (Object.keys(ch).length) changes.push({ row: bef, ...ch });
     next.push(out);
   }
-  next.sort((a, b) => plain(a) && plain(b) && typeof a[format.path] === "string" && typeof b[format.path] === "string" ? compareParts(a[format.path], b[format.path]) : 0);
-  const kept = rows.filter(row => !dropped.includes(row));
-  const reordered = kept.length === next.length && !kept.every((row, index) => !plain(row) || !plain(next[index]) || row[format.path] === next[index][format.path] || changes.some(change => change.row === row[format.path]));
-  const unregistered = (Array.isArray(facts.files) ? facts.files : []).filter(path => !registered.has(lower(path)) && lower(path) !== lower(spec.path) && !path.endsWith(".md") && !path.split("/").some(part => part.startsWith(".")));
-  const sample = list => list.slice(0, FINDING_SAMPLE);
-  if (missing.length) findings.push({ type: "registry-missing", registry: spec.id, count: missing.length, paths: sample(missing), written: "person" });
-  if (sized.length) findings.push({ type: "registry-changed", registry: spec.id, count: sized.length, paths: sample(sized), written: "person" });
-  if (unregistered.length) findings.push({ type: "registry-unregistered", registry: spec.id, count: unregistered.length, paths: sample(unregistered), written: "person" });
-  if (history.length) findings.push({ type: "registry-history", registry: spec.id, count: history.length, paths: sample(history), written: "derived" });
-  const result = { ...manifest, [format.rows]: next };
-  return { manifest: result, changed: changes.length > 0 || dropped.length > 0 || reordered, changes, dropped, findings };
+  next.sort((a, b) => (_.O(a) && _.O(b) && typeof a[f.path] === "string" && typeof b[f.path] === "string" ? compareParts(a[f.path], b[f.path]) : 0));
+  const ds = new Set(dropped), cs = new Set(changes.map(c => c.row)), kp = rows.filter(r => !ds.has(r));
+  const reord = kp.length === next.length && !kp.every((r, i) => !_.O(r) || !_.O(next[i]) || r[f.path] === next[i][f.path] || cs.has(r[f.path]));
+  const unreg = _.A(facts.files).filter(p => !reg.has(_.norm(p)) && _.norm(p) !== _.norm(spec.path) && !_.isMd(p) && !p.split("/").some(s => s[0] === "."));
+  for (const [type, arr, written] of [["registry-missing", miss, "person"], ["registry-changed", sized, "person"], ["registry-unregistered", unreg, "person"], ["registry-history", hist, "derived"]]) {
+    if (arr.length) findings.push({ type, registry: spec.id, count: arr.length, paths: arr.slice(0, 5), written });
+  }
+  return { manifest: { ...man, [f.rows]: next }, changed: changes.length > 0 || dropped.length > 0 || reord, changes, dropped, findings };
 }
 
-function movesOfOperations(operations) {
-  const list = (Array.isArray(operations) ? operations : []).filter(op => op && (op.state === "applied" || op.state === "partial"))
-    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
-  const byId = new Map(list.map(op => [op.id, op]));
-  const moves = [];
-  for (const op of list) {
+function movesOfOperations(ops) {
+  const ls = _.A(ops).filter(_.live).slice().sort(_.byIso), byId = new Map(ls.map(o => [o.id, o])), o = [];
+  for (const op of ls) {
     if (op.action === "archive") {
-      for (const doc of op.documents || []) if (doc.to && doc.to !== doc.path) moves.push({ from: doc.path, to: doc.to, at: op.at, op: op.id });
-      for (const entry of op.attachments || []) if (entry.choice === "archive" && entry.done && entry.to) moves.push({ from: entry.path, to: entry.to, at: op.at, op: op.id });
+      for (const d of op.documents || []) if (d.to && d.to !== d.path) o.push({ from: d.path, to: d.to, at: op.at, op: op.id });
+      for (const a of op.attachments || []) if (a.choice === "archive" && a.done && a.to) o.push({ from: a.path, to: a.to, at: op.at, op: op.id });
     } else if (op.action === "restore") {
-      for (const id of op.restores || []) {
-        const origin = byId.get(id);
-        if (!origin) continue;
-        const back = new Set((op.documents || []).map(doc => doc.path));
-        for (const doc of origin.documents || []) if (doc.to && back.has(doc.path)) moves.push({ from: doc.to, to: doc.path, at: op.at, op: op.id });
-      }
-      for (const entry of op.attachments || []) if (entry.to && entry.done) moves.push({ from: entry.to, to: entry.path, at: op.at, op: op.id });
+      const bk = new Set((op.documents || []).map(d => _.nfc(d.path)));
+      for (const id of op.restores || []) for (const d of byId.get(id)?.documents || []) if (d.to && bk.has(_.nfc(d.path))) o.push({ from: d.to, to: d.path, at: op.at, op: op.id });
+      for (const a of op.attachments || []) if (a.to && a.done) o.push({ from: a.to, to: a.path, at: op.at, op: op.id });
     }
   }
-  return moves;
+  return o;
 }
 
-function removalsOfOperations(operations) {
-  const out = new Set();
-  for (const op of Array.isArray(operations) ? operations : []) {
-    if (!op || op.action !== "delete" || !(op.state === "applied" || op.state === "partial")) continue;
-    for (const entry of op.attachments || []) if (entry.choice === "delete" && entry.done) out.add(lower(entry.path));
-  }
-  return out;
+function removalsOfOperations(ops) {
+  const o = new Set();
+  for (const op of _.A(ops)) if (op?.action === "delete" && _.live(op)) for (const a of op.attachments || []) if (a.choice === "delete" && a.done) o.add(_.norm(a.path));
+  return o;
 }
 
 function forwarder(moves) {
-  const list = (Array.isArray(moves) ? moves : []).filter(entry => entry && typeof entry.from === "string" && typeof entry.to === "string" && entry.from && entry.to && lower(entry.from) !== lower(entry.to))
-    .slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const ls = _.A(moves).filter(e => e && typeof e.from === "string" && typeof e.to === "string" && e.from && e.to && _.norm(e.from) !== _.norm(e.to))
+    .slice().sort((a, b) => _.iso(a.at, b.at));
+  const by = new Map();
+  ls.forEach((m, i) => _.push(by, _.norm(m.from), i));
   return path => {
-    let current = path, index = 0, steps = 0;
-    while (index < list.length && steps < MAX_STEPS) {
-      const at = list.findIndex((entry, position) => position >= index && (lower(entry.from) === lower(current) || within(current, entry.from)));
-      if (at < 0) break;
-      const move = list[at];
-      current = lower(move.from) === lower(current) ? move.to : move.to + current.slice(move.from.length);
-      index = at + 1;
-      steps++;
+    let c = path, ix = 0;
+    for (let s = 0; ix < ls.length && s < 32; s++) {
+      let best = ls.length;
+      const nc = _.nfc(c), lc = _.norm(nc);
+      for (let e = lc.length;;) {
+        const b = by.get(lc.slice(0, e));
+        if (b) for (const p of b) if (p >= ix) { if (p < best) best = p; break; }
+        const sl = lc.lastIndexOf("/", e - 1);
+        if (sl <= 0) break;
+        e = sl;
+      }
+      if (best >= ls.length) break;
+      const m = ls[best], nf = _.nfc(m.from);
+      c = _.norm(nf) === lc ? m.to : m.to + nc.slice(nf.length);
+      ix = best + 1;
     }
-    return current === path ? "" : current;
+    return c === path ? "" : c;
   };
 }
 
-function expiredBatches(operations, { now = Date.now(), retentionDays = RETENTION_DAYS, exists = () => false, reverted = new Set() } = {}) {
-  const out = [];
-  for (const op of Array.isArray(operations) ? operations : []) {
-    if (!op || op.action !== "archive" || reverted.has(op.id) || !(op.state === "applied" || op.state === "partial")) continue;
+function expiredBatches(ops, { now = Date.now(), retentionDays = RETENTION_DAYS, exists = () => false, reverted = new Set() } = {}) {
+  const o = [];
+  for (const op of _.A(ops)) {
+    if (!op || op.action !== "archive" || reverted.has(op.id) || !_.live(op)) continue;
     const age = now - Date.parse(op.at);
-    if (!(age > retentionDays * 86400000)) continue;
-    const left = (op.documents || []).filter(doc => doc.to && exists(doc.to)).map(doc => doc.to);
-    if (left.length) out.push({ operation: op.id, at: op.at, actor: op.actor, days: Math.floor(age / 86400000), paths: left.slice(0, FINDING_SAMPLE), count: left.length });
+    if (!(age > retentionDays * 864e5)) continue;
+    const left = (op.documents || []).filter(d => d.to && exists(d.to)).map(d => d.to);
+    if (left.length) o.push({ operation: op.id, at: op.at, actor: op.actor, days: Math.floor(age / 864e5), paths: left.slice(0, 5), count: left.length });
   }
-  return out;
+  return o;
 }
 
 module.exports = {
-  DECLARATION_VERSION, DECLARATION_FILE, FORMATS, DEFAULT_EXCLUDED, RETENTION_DAYS,
-  parseDeclarations, parseManifest, serialize, planRegistry, countedNote, excludedPath, noteTargets, markdownTargets, localPath, resolveFrom,
-  codePointCompare, compareParts, movesOfOperations, removalsOfOperations, forwarder, expiredBatches, within,
+  DECLARATION_VERSION, DECLARATION_FILE, FORMATS, DEFAULT_EXCLUDED, RETENTION_DAYS, parseDeclarations, parseManifest,
+  serialize, planRegistry, countedNote, excludedPath, noteTargets, markdownTargets, localPath, resolveFrom,
+  codePointCompare, compareParts, movesOfOperations, removalsOfOperations, forwarder, expiredBatches, within, maskBackticks, WIKI_LINK,
 };

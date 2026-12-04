@@ -2,132 +2,114 @@
 
 const { t } = require("../orbit-core/runtime/i18n");
 const { chip } = require("../orbit-core/ui/controls");
-const { DOCUMENT_STATE_LOOKS } = require("../orbit-core/collab/document-state");
+const { DOCUMENT_STATE_LOOKS: DL } = require("../orbit-core/collab/document-state");
 
-const CHIP_CLASS = "orbit-link-state";
-const LOOKS = Object.freeze({ archived: DOCUMENT_STATE_LOOKS.archived, deleted: DOCUMENT_STATE_LOOKS.deleted });
-const WIKI_LINK = /(!?)\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
-const MARKDOWN_LINK = /(!?)\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
-const LITERAL_NODE = /code|math|comment|frontmatter|yaml|html|hashtag/i;
-const EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
+const CHIP_CLASS = "orbit-link-state", LOOKS = { archived: DL.archived, deleted: DL.deleted };
+const RE = /!?\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]|!?\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
+const LIT = /code|math|comment|frontmatter|yaml|html|hashtag/i, EXT = /^[a-z][a-z0-9+.-]*:/i;
+const dec = v => {
+  let s = String(v || "");
+  if (s[0] === "<" && s.at(-1) === ">") s = s.slice(1, -1);
+  try { return decodeURIComponent(s); } catch { return s; }
+};
 
-function linkTarget(node) {
-  return node.getAttribute?.("data-href") || node.getAttribute?.("src") || node.getAttribute?.("href") || "";
+function mk(p, st) {
+  const l = LOOKS[st], a = st === "archived";
+  const el = chip(p, { text: t(l.text), tone: l.tone, icon: l.icon, size: "s", title: t(a ? "This note is archived" : "This note was deleted") });
+  el.classList.add(CHIP_CLASS); el.dataset.linkState = st; el.setAttribute("aria-label", t(a ? "Linked note archived" : "Linked note deleted"));
+  return el;
 }
 
-function chipFor(parent, state) {
-  const look = LOOKS[state];
-  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size: "s", title: state === "archived" ? t("This note is archived") : t("This note was deleted") });
-  element.classList.add(CHIP_CLASS);
-  element.dataset.linkState = state;
-  element.setAttribute("aria-label", state === "archived" ? t("Linked note archived") : t("Linked note deleted"));
-  return element;
-}
-
-function decorateRendered(root, sourcePath, stateOf) {
+function decorateRendered(root, src, stateOf) {
   if (!root?.querySelectorAll) return 0;
-  for (const old of root.querySelectorAll("." + CHIP_CLASS)) old.remove();
-  let count = 0;
-  for (const node of root.querySelectorAll("a.internal-link, .internal-embed")) {
-    const target = linkTarget(node);
-    if (!target || EXTERNAL.test(target)) continue;
-    let state = "live";
-    try { state = stateOf(decodeTarget(target), sourcePath); } catch { state = "live"; }
-    if (!LOOKS[state] || !node.parentElement) continue;
-    const element = chipFor(node.parentElement, state);
-    node.after(element);
-    count++;
+  root.querySelectorAll("." + CHIP_CLASS).forEach(n => n.remove());
+  let n = 0;
+  for (const el of root.querySelectorAll("a.internal-link, .internal-embed")) {
+    const tgt = el.getAttribute?.("data-href") || el.getAttribute?.("src") || el.getAttribute?.("href") || "";
+    if (!tgt || EXT.test(tgt) || !el.parentElement) continue;
+    let st = "live";
+    try { st = stateOf(dec(tgt), src); } catch {}
+    if (LOOKS[st]) { el.after(mk(el.parentElement, st)); n++; }
   }
-  return count;
-}
-
-function decodeTarget(target) {
-  let value = String(target || "");
-  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1);
-  try { value = decodeURIComponent(value); } catch {}
-  return value;
+  return n;
 }
 
 function refreshRendered(app, stateOf) {
-  let count = 0;
-  for (const leaf of app?.workspace?.getLeavesOfType?.("markdown") || []) {
-    const view = leaf.view, path = view?.file?.path;
-    const root = view?.previewMode?.containerEl;
-    if (!path || !root) continue;
-    count += decorateRendered(root, path, stateOf);
+  let n = 0;
+  for (const l of app?.workspace?.getLeavesOfType?.("markdown") || []) {
+    const p = l.view?.file?.path, r = l.view?.previewMode?.containerEl;
+    if (p && r) n += decorateRendered(r, p, stateOf);
   }
-  return count;
+  return n;
 }
 
-function linksInLine(text) {
-  const found = [];
-  for (const pattern of [WIKI_LINK, MARKDOWN_LINK]) {
-    pattern.lastIndex = 0;
-    for (let match; (match = pattern.exec(text));) {
-      const target = decodeTarget(match[2]).trim();
-      if (!target || EXTERNAL.test(target)) continue;
-      found.push({ from: match.index, to: match.index + match[0].length, target });
-    }
+function linksInLine(s) {
+  const o = [];
+  RE.lastIndex = 0;
+  for (let m; (m = RE.exec(s));) {
+    const tgt = dec(m[1] ?? m[2]).trim();
+    if (tgt && !EXT.test(tgt)) o.push({ from: m.index, to: m.index + m[0].length, target: tgt });
   }
-  return found.sort((a, b) => a.to - b.to);
+  return o;
 }
 
 function liveLinkExtension(host) {
-  let ViewPlugin, Decoration, WidgetType, StateEffect, syntaxTree, editorLivePreviewField, editorInfoField;
+  let VP, Dec, WT, SE, trOf, lp, info;
   try {
-    ({ ViewPlugin, Decoration, WidgetType } = require("@codemirror/view"));
-    ({ StateEffect } = require("@codemirror/state"));
-    ({ syntaxTree } = require("@codemirror/language"));
-    ({ editorLivePreviewField, editorInfoField } = require("obsidian"));
+    ({ ViewPlugin: VP, Decoration: Dec, WidgetType: WT } = require("@codemirror/view"));
+    ({ StateEffect: SE } = require("@codemirror/state"));
+    ({ syntaxTree: trOf } = require("@codemirror/language"));
+    ({ editorLivePreviewField: lp, editorInfoField: info } = require("obsidian"));
   } catch { return null; }
-  if (!ViewPlugin || !Decoration || !WidgetType || !StateEffect || !syntaxTree || !editorInfoField) return null;
-  const refresh = StateEffect.define();
-  const views = new Set();
-  class StateChip extends WidgetType {
-    constructor(state) { super(); this.state = state; }
-    eq(other) { return other.state === this.state; }
-    toDOM(view) {
-      const holder = view.dom.ownerDocument.createElement("span");
-      const element = chipFor(holder, this.state);
-      element.remove();
-      return element;
-    }
+  if (!VP || !Dec || !WT || !SE || !trOf || !info) return null;
+  const ref = SE.define(), views = new Set();
+  class W extends WT {
+    constructor(s) { super(); this.s = s; }
+    eq(o) { return o.s === this.s; }
+    toDOM(v) { const el = mk(v.dom.ownerDocument.createElement("span"), this.s); el.remove(); return el; }
     ignoreEvent() { return false; }
   }
-  const build = view => {
-    const state = view.state;
-    if (editorLivePreviewField && state.field(editorLivePreviewField, false) === false) return Decoration.none;
-    const source = state.field(editorInfoField, false)?.file?.path || "";
-    if (!source) return Decoration.none;
-    const tree = syntaxTree(state), ranges = [];
-    for (const { from, to } of view.visibleRanges) {
-      for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
-        for (const link of linksInLine(line.text)) {
-          const at = line.from + link.from;
-          let literal = false;
-          try { literal = LITERAL_NODE.test(tree.resolveInner(at + 1, 1).name); } catch { literal = false; }
-          if (literal) continue;
-          let status = "live";
-          try { status = host.stateOf(link.target, source); } catch { status = "live"; }
-          if (LOOKS[status]) ranges.push(Decoration.widget({ widget: new StateChip(status), side: 1 }).range(line.from + link.to));
-        }
-        if (line.to >= to || line.number >= state.doc.lines) break;
+  const srcOf = st => (lp && st.field(lp, false) === false ? "" : st.field(info, false)?.file?.path || "");
+  const scan = (st, tr, src, a, b, o) => {
+    for (let ln = st.doc.lineAt(a); ; ln = st.doc.line(ln.number + 1)) {
+      for (const l of linksInLine(ln.text)) {
+        try { if (LIT.test(tr.resolveInner(ln.from + l.from + 1, 1).name)) continue; } catch {}
+        let s = "live";
+        try { s = host.stateOf(l.target, src); } catch {}
+        if (LOOKS[s]) o.push(Dec.widget({ widget: new W(s), side: 1 }).range(ln.from + l.to));
       }
+      if (ln.to >= b || ln.number >= st.doc.lines) break;
     }
-    return Decoration.set(ranges, true);
   };
-  const plugin = ViewPlugin.fromClass(class {
-    constructor(view) { this.view = view; views.add(view); this.decorations = build(view); }
-    update(update) {
-      if (update.docChanged || update.viewportChanged || update.transactions.some(tr => tr.effects.some(effect => effect.is(refresh)))) this.decorations = build(update.view);
+  const build = v => {
+    const st = v.state, src = srcOf(st);
+    if (!src) return Dec.none;
+    const tr = trOf(st), o = [];
+    for (const r of v.visibleRanges) scan(st, tr, src, r.from, r.to, o);
+    return Dec.set(o, true);
+  };
+  const extension = VP.fromClass(class {
+    constructor(v) { this.view = v; views.add(v); this.decorations = build(v); }
+    update(u) {
+      if (u.viewportChanged || u.transactions.some(tr => tr.effects.some(e => e.is(ref)))) { this.decorations = build(u.view); return; }
+      if (!u.docChanged) return;
+      const st = u.state, src = srcOf(st), vis = u.view.visibleRanges;
+      if (!src || !vis.length) { this.decorations = Dec.none; return; }
+      const vf = vis[0].from, vt = vis.at(-1).to, sp = [];
+      u.changes.iterChangedRanges((_a, _b, f, t2) => {
+        if (t2 < vf || f > vt) return;
+        const a = st.doc.lineAt(Math.max(f, vf)).from, b = st.doc.lineAt(Math.min(t2, vt)).to;
+        if (sp.length && a <= sp.at(-1)[1] + 1) sp.at(-1)[1] = Math.max(sp.at(-1)[1], b); else sp.push([a, b]);
+      });
+      const mp = this.decorations.map(u.changes);
+      if (!sp.length) { this.decorations = mp; return; }
+      const tr = trOf(st), add = [];
+      sp.forEach(([a, b]) => scan(st, tr, src, a, b, add));
+      this.decorations = mp.update({ filter: (f, t2) => !sp.some(([a, b]) => t2 >= a && f <= b), add, sort: true });
     }
     destroy() { views.delete(this.view); }
-  }, { decorations: value => value.decorations });
-  return {
-    extension: plugin,
-    refresh() { for (const view of views) { try { view.dispatch({ effects: refresh.of(null) }); } catch {} } },
-    views,
-  };
+  }, { decorations: v => v.decorations });
+  return { extension, refresh() { views.forEach(v => { try { v.dispatch({ effects: ref.of(null) }); } catch {} }); }, views };
 }
 
 module.exports = { decorateRendered, refreshRendered, liveLinkExtension, linksInLine, CHIP_CLASS };

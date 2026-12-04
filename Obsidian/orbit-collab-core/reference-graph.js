@@ -3,360 +3,216 @@
 const CATEGORIES = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
 const DOCUMENT_STATES = Object.freeze(["live", "archived", "deleted", "missing"]);
 const RECORD_STATES = Object.freeze(["active", "archived", "hidden"]);
-const CHOICES = Object.freeze(["keep", "archive", "delete"]);
-const WRITTEN = Object.freeze(["person", "derived"]);
-const MAX_RECORDS = 500000;
+const CHOICES = Object.freeze(["keep", "archive", "delete"]), WR = ["person", "derived"];
 
-const keyOf = (kind, id) => kind + ":" + id;
-const pathKey = path => typeof path === "string" ? path.normalize("NFC") : "";
-const within = (path, folder) => path === folder || path.startsWith(folder + "/");
-
-function add(map, key, value) {
-  const set = map.get(key);
-  if (set) set.add(value); else map.set(key, new Set([value]));
-}
-
-function uniqueKeys(list, normalize) {
-  const out = [];
-  const seen = new Set();
-  for (const item of Array.isArray(list) ? list : []) {
-    const key = normalize(item);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(key);
-  }
-  return out;
-}
-
-function documentNode(doc) {
-  const key = pathKey(doc?.path);
-  if (!key) return null;
-  return Object.freeze({
-    key, path: doc.path, state: DOCUMENT_STATES.includes(doc.state) ? doc.state : "missing",
-    attachment: doc.attachment === true, title: typeof doc.title === "string" ? doc.title : "",
-    owner: typeof doc.owner === "string" ? doc.owner : "", managed: doc.managed === true,
-  });
-}
-
-function recordNode(record) {
-  if (!record || typeof record.kind !== "string" || !record.kind || typeof record.id !== "string" || !record.id) return null;
-  const key = keyOf(record.kind, record.id);
-  const home = record.home && pathKey(record.home.path) ? Object.freeze({ key: pathKey(record.home.path), path: record.home.path, subject: record.home.subject !== false }) : null;
-  const refs = uniqueKeys(record.refs, pathKey).filter(ref => !home || ref !== home.key || !home.subject);
-  const chain = uniqueKeys(record.chain, item => typeof item === "string" ? item : item && item.kind && item.id ? keyOf(item.kind, item.id) : "").filter(item => item !== key);
-  const of = typeof record.of === "string" ? record.of : record.of && record.of.kind && record.of.id ? keyOf(record.of.kind, record.of.id) : "";
-  return Object.freeze({
-    key, kind: record.kind, id: record.id,
-    category: CATEGORIES.includes(record.category) ? record.category : "background",
-    title: typeof record.title === "string" ? record.title : "",
-    owner: typeof record.owner === "string" ? record.owner : "",
-    people: Object.freeze(uniqueKeys(record.people, item => typeof item === "string" ? item : "")),
-    state: RECORD_STATES.includes(record.state) ? record.state : "active",
-    status: typeof record.status === "string" ? record.status : "",
-    written: WRITTEN.includes(record.written) ? record.written : "person",
-    home, refs: Object.freeze(refs), chain: Object.freeze(chain), of: of && of !== key ? of : "",
-    pinned: record.pinned === true,
-    may: Object.freeze({
-      keep: record.may?.keep !== false, archive: record.may?.archive !== false, delete: record.may?.delete === true,
-      rescue: record.may?.rescue === true,
-    }),
-    incharge: typeof record.incharge === "string" ? record.incharge : "",
-    detail: record.detail && typeof record.detail === "object" ? Object.freeze({ ...record.detail }) : null,
-  });
-}
+const keyOf = (k, id) => k + ":" + id, pathKey = p => (typeof p === "string" ? p.normalize("NFC") : "");
+const add = (m, k, v) => { const s = m.get(k); if (s) s.add(v); else m.set(k, new Set([v])); };
+const str = v => (typeof v === "string" ? v : ""), ref = v => (typeof v === "string" ? v : v?.kind && v.id ? keyOf(v.kind, v.id) : "");
+const uniq = (l, fn) => [...new Set((Array.isArray(l) ? l : []).map(fn).filter(Boolean))];
+const pointersOf = n => (n.home?.subject ? [n.home.key, ...n.refs] : n.refs);
+const attUsers = (g, k, live) => [...(g.usersOf.get(k) || [])].filter(live).length;
+const allow = (n, c) => (c === "keep" ? n.may.keep || n.may.rescue : c === "delete" ? n.may.delete : n.may.archive);
 
 function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
-  const docs = new Map();
-  for (const doc of documents) {
-    const node = documentNode(doc);
-    if (node) docs.set(node.key, node);
+  const docs = new Map(), nodes = new Map();
+  for (const d of documents) {
+    const k = pathKey(d?.path);
+    if (k) docs.set(k, { key: k, path: d.path, state: DOCUMENT_STATES.includes(d.state) ? d.state : "missing", attachment: d.attachment === true, title: str(d.title), owner: str(d.owner), managed: d.managed === true });
   }
-  const nodes = new Map();
-  for (const record of records) {
-    if (nodes.size >= MAX_RECORDS) break;
-    const node = recordNode(record);
-    if (node && !nodes.has(node.key)) nodes.set(node.key, node);
+  for (const r of records) {
+    if (nodes.size >= 5e5 || !r || !str(r.kind) || !str(r.id)) continue;
+    const key = keyOf(r.kind, r.id);
+    if (nodes.has(key)) continue;
+    const hp = pathKey(r.home?.path), home = hp ? { key: hp, path: r.home.path, subject: r.home.subject !== false } : null, of = ref(r.of);
+    nodes.set(key, {
+      key, kind: r.kind, id: r.id, category: CATEGORIES.includes(r.category) ? r.category : "background", title: str(r.title), owner: str(r.owner),
+      people: uniq(r.people, str), state: RECORD_STATES.includes(r.state) ? r.state : "active", status: str(r.status), written: WR.includes(r.written) ? r.written : "person",
+      home, refs: uniq(r.refs, pathKey).filter(x => !home?.subject || x !== home.key), chain: uniq(r.chain, ref).filter(x => x !== key),
+      of: of && of !== key ? of : "", pinned: r.pinned === true,
+      may: { keep: r.may?.keep !== false, archive: r.may?.archive !== false, delete: r.may?.delete === true, rescue: r.may?.rescue === true },
+      incharge: str(r.incharge), detail: r.detail && typeof r.detail === "object" ? { ...r.detail } : null,
+    });
   }
   const pointersTo = new Map(), homesOf = new Map(), downstream = new Map(), upstream = new Map(), dependents = new Map();
-  for (const node of nodes.values()) {
-    if (node.home) add(homesOf, node.home.key, node.key);
-    for (const ref of pointersOf(node)) add(pointersTo, ref, node.key);
-    for (const next of node.chain) {
-      add(downstream, node.key, next);
-      add(upstream, next, node.key);
-    }
-    if (node.of) add(dependents, node.of, node.key);
+  const linksIn = new Map(), linksOut = new Map(), usersOf = new Map(), usesOf = new Map();
+  for (const n of nodes.values()) {
+    if (n.home) add(homesOf, n.home.key, n.key);
+    for (const x of pointersOf(n)) add(pointersTo, x, n.key);
+    for (const x of n.chain) { add(downstream, n.key, x); add(upstream, x, n.key); }
+    if (n.of) add(dependents, n.of, n.key);
   }
-  const linksIn = new Map(), linksOut = new Map();
-  for (const link of links) {
-    const from = pathKey(link?.from), to = pathKey(link?.to);
-    if (!from || !to || from === to) continue;
-    add(linksIn, to, from);
-    add(linksOut, from, to);
+  for (const [l, rev, fwd] of [[links, linksIn, linksOut], [uses, usersOf, usesOf]]) for (const e of l) {
+    const a = pathKey(e?.from), b = pathKey(e?.to);
+    if (a && b && a !== b) { add(rev, b, a); add(fwd, a, b); }
   }
-  const usersOf = new Map(), usesOf = new Map();
-  for (const use of uses) {
-    const from = pathKey(use?.from), to = pathKey(use?.to);
-    if (!from || !to || from === to) continue;
-    add(usersOf, to, from);
-    add(usesOf, from, to);
-  }
-  return Object.freeze({ docs, nodes, pointersTo, homesOf, downstream, upstream, dependents, linksIn, linksOut, usersOf, usesOf });
+  return { docs, nodes, pointersTo, homesOf, downstream, upstream, dependents, linksIn, linksOut, usersOf, usesOf };
 }
 
-function pointersOf(node) {
-  return node.home && node.home.subject ? [node.home.key, ...node.refs] : node.refs;
-}
-
-function expandPaths(graph, paths) {
-  const wanted = uniqueKeys(paths, pathKey);
+function expandPaths(g, ps) {
   const out = new Set();
-  for (const target of wanted) {
-    if (graph.docs.has(target)) { out.add(target); continue; }
-    for (const key of graph.docs.keys()) if (within(key, target)) out.add(key);
+  for (const t of uniq(ps, pathKey)) {
+    if (g.docs.has(t)) out.add(t);
+    else for (const k of g.docs.keys()) if (k === t || k.startsWith(t + "/")) out.add(k);
   }
   return out;
 }
 
-function evaluate(graph, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
-  const docLive = key => !removed.has(key) && graph.docs.get(key)?.state === "live";
-  const live = new Map(), dead = new Map(), free = new Set();
-  const linked = key => [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])].filter(next => graph.nodes.has(next) && !graph.nodes.get(next).of);
-  for (const node of graph.nodes.values()) {
-    if (node.state !== "active" || archived.has(node.key)) { dead.set(node.key, "inactive"); continue; }
-    if (node.home && !docLive(node.home.key)) { dead.set(node.key, "home"); continue; }
-    if (node.of) continue;
-    if (node.pinned || pins.has(node.key)) { live.set(node.key, "pinned"); continue; }
-    const pointers = pointersOf(node);
-    if (pointers.length) { if (pointers.some(docLive)) live.set(node.key, "document"); else dead.set(node.key, "documents"); continue; }
-    if (!linked(node.key).length) { live.set(node.key, "independent"); continue; }
-    free.add(node.key);
+function evaluate(g, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
+  const docLive = k => !removed.has(k) && g.docs.get(k)?.state === "live";
+  const live = new Map(), dead = new Map(), free = new Set(), adj = new Map();
+  const nbrs = k => {
+    let l = adj.get(k);
+    if (!l) {
+      l = [];
+      for (const s of [g.downstream.get(k), g.upstream.get(k)]) if (s) for (const x of s) if (g.nodes.has(x) && !g.nodes.get(x).of) l.push(x);
+      adj.set(k, l);
+    }
+    return l;
+  };
+  for (const n of g.nodes.values()) {
+    if (n.state !== "active" || archived.has(n.key)) { dead.set(n.key, "inactive"); continue; }
+    if (n.home && !docLive(n.home.key)) { dead.set(n.key, "home"); continue; }
+    if (n.of) continue;
+    if (n.pinned || pins.has(n.key)) { live.set(n.key, "pinned"); continue; }
+    const ps = pointersOf(n);
+    if (ps.length) { const ok = ps.some(docLive); (ok ? live : dead).set(n.key, ok ? "document" : "documents"); continue; }
+    if (!nbrs(n.key).length) live.set(n.key, "independent"); else free.add(n.key);
   }
   const done = new Set();
-  for (const start of free) {
-    if (done.has(start)) continue;
-    const family = [], anchors = new Set(), queue = [start];
-    done.add(start);
-    while (queue.length) {
-      const key = queue.pop();
-      family.push(key);
-      for (const next of linked(key)) {
-        if (free.has(next)) { if (!done.has(next)) { done.add(next); queue.push(next); } }
-        else anchors.add(next);
-      }
+  for (const s of free) {
+    if (done.has(s)) continue;
+    const fam = [], anc = new Set(), q = [s];
+    done.add(s);
+    while (q.length) {
+      const k = q.pop();
+      fam.push(k);
+      for (const x of nbrs(k)) if (free.has(x)) { if (!done.has(x)) { done.add(x); q.push(x); } } else anc.add(x);
     }
-    const reason = !anchors.size ? "independent" : [...anchors].some(key => live.has(key)) ? "downstream" : "";
-    for (const key of family) if (reason) live.set(key, reason); else dead.set(key, "chain");
+    const r = !anc.size ? "independent" : [...anc].some(k => live.has(k)) ? "downstream" : "";
+    for (const k of fam) (r ? live : dead).set(k, r || "chain");
   }
-  const owners = [...graph.nodes.values()].filter(node => !node.of).map(node => node.key);
-  const seen = new Set();
-  for (let at = 0; at < owners.length; at++) {
-    const owner = owners[at];
-    for (const child of graph.dependents.get(owner) || []) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      owners.push(child);
-      if (dead.has(child)) continue;
-      if (live.has(owner)) live.set(child, "owner"); else dead.set(child, "owner");
+  const q = [...g.nodes.values()].filter(n => !n.of).map(n => n.key), seen = new Set();
+  for (let i = 0; i < q.length; i++) for (const c of g.dependents.get(q[i]) || []) {
+    if (seen.has(c)) continue;
+    seen.add(c); q.push(c);
+    if (!dead.has(c)) (live.has(q[i]) ? live : dead).set(c, "owner");
+  }
+  for (const n of g.nodes.values()) if (!live.has(n.key) && !dead.has(n.key)) dead.set(n.key, "owner");
+  return { live, dead, docLive, livePointers: n => pointersOf(n).filter(docLive).length };
+}
+
+function plan(g, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
+  const rem = expandPaths(g, paths), exp = choices instanceof Map ? choices : new Map(Object.entries(choices || {}));
+  const p0 = new Set(facts.kept || []), a0 = new Set(facts.archived || []);
+  const bef = evaluate(g, { pins: p0, archived: a0 }), base = evaluate(g, { removed: rem, pins: p0, archived: a0 });
+  const lost = new Set([...bef.live.keys()].filter(k => !base.live.has(k))), pins = new Set(p0), arch = new Set(a0);
+  for (const k of lost) {
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", v = exp.get(k);
+    if (r === "owner" || (r === "home" && !n.may.rescue)) continue;
+    if (v === "keep" && n.may.keep) pins.add(k);
+    else if ((v === "archive" || v === "delete") && allow(n, v)) arch.add(k);
+    else if (!n.may.archive) pins.add(k);
+  }
+  const aft = evaluate(g, { removed: rem, pins, archived: arch }), dp = r => g.docs.get(r)?.path || r;
+  const items = [], shared = [], links = [], attachments = { collected: [], shared: [] };
+  for (const k of lost) {
+    const n = g.nodes.get(k), r = base.dead.get(k) || "owner", locked = !n.may.archive && r !== "home" && r !== "owner", v = exp.get(k), kept = aft.live.has(k);
+    const choice = r === "owner" ? (kept ? "keep" : "archive")
+      : r === "home" && !n.may.rescue ? "archive" : CHOICES.includes(v) && allow(n, v) ? v : kept || !n.may.archive ? "keep" : "archive";
+    const pick = r === "owner" ? false : r === "home" ? n.may.rescue : n.may.keep || n.may.delete;
+    const via = r === "chain" || r === "documents" ? [...new Set([...(g.downstream.get(k) || []), ...(g.upstream.get(k) || [])].filter(x => lost.has(x)))] : [];
+    items.push({
+      key: k, kind: n.kind, id: n.id, category: r === "chain" ? "chain" : n.category, reason: r, of: n.of,
+      before: bef.livePointers(n), after: base.livePointers(n), via, documents: pointersOf(n).filter(x => rem.has(x)).map(dp),
+      choice, kept, fixed: locked || !pick, locked, incharge: locked ? n.incharge || n.owner : "",
+    });
+  }
+  for (const k of bef.live.keys()) if (!lost.has(k)) {
+    const n = g.nodes.get(k), h = pointersOf(n).filter(x => rem.has(x) && bef.docLive(x));
+    if (h.length && base.livePointers(n)) shared.push({ key: k, kind: n.kind, id: n.id, category: n.category, before: bef.livePointers(n), after: base.livePointers(n), documents: h.map(dp) });
+  }
+  const tAtt = new Set();
+  for (const d of rem) {
+    for (const x of g.usesOf.get(d) || []) tAtt.add(x);
+    for (const f of g.linksIn.get(d) || []) if (!rem.has(f) && bef.docLive(f)) links.push({ from: dp(f), to: dp(d) });
+  }
+  for (const k of tAtt) {
+    const n = g.docs.get(k);
+    if (!n || n.state !== "live" || rem.has(k)) continue;
+    const ub = attUsers(g, k, bef.docLive), ua = attUsers(g, k, base.docLive);
+    if (!ub) continue;
+    const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
+    if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
+    else {
+      const v = exp.get("attachment:" + k);
+      attachments.collected.push({ key: k, path: n.path, before: ub, after: 0, users, choice: v === "keep" || v === "archive" || (v === "delete" && action === "delete") ? v : "archive" });
     }
   }
-  for (const node of graph.nodes.values()) if (!live.has(node.key) && !dead.has(node.key)) dead.set(node.key, "owner");
-  return { live, dead, docLive, livePointers: node => pointersOf(node).filter(docLive).length };
+  const counts = Object.fromEntries(CATEGORIES.map(c => [c, { items: 0, keep: 0, archive: 0, delete: 0 }]));
+  for (const i of items) if (!i.of) { counts[i.category].items++; counts[i.category][i.choice]++; }
+  for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
+  return {
+    action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(n => ({ path: n.path, state: n.state })),
+    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.length > 0,
+  };
 }
 
-function attachmentUsers(graph, key, docLive) {
-  let count = 0;
-  for (const user of graph.usersOf.get(key) || []) if (docLive(user)) count++;
-  return count;
-}
-
-function followers(graph, key, collected) {
-  const out = [];
-  for (const next of [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])]) if (collected.has(next) && !out.includes(next)) out.push(next);
-  return out;
-}
-
-function choiceMap(choices) {
-  return choices instanceof Map ? choices : new Map(Object.entries(choices || {}));
-}
-
-function plan(graph, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
-  const removed = expandPaths(graph, paths);
-  const explicit = choiceMap(choices);
-  const pinsBefore = new Set(facts.kept || []), archivedBefore = new Set(facts.archived || []);
-  const before = evaluate(graph, { pins: pinsBefore, archived: archivedBefore });
-  const baseline = evaluate(graph, { removed, pins: pinsBefore, archived: archivedBefore });
-  const lost = new Set();
-  for (const key of before.live.keys()) if (!baseline.live.has(key)) lost.add(key);
-  const pins = new Set(pinsBefore), archivedNow = new Set(archivedBefore);
-  for (const key of lost) {
-    const node = graph.nodes.get(key), reason = baseline.dead.get(key) || "owner", value = explicit.get(key);
-    if (reason === "owner" || (reason === "home" && !node.may.rescue)) continue;
-    if (value === "keep" && node.may.keep) pins.add(key);
-    else if ((value === "archive" || value === "delete") && allowed(node, value)) archivedNow.add(key);
-    else if (!node.may.archive) pins.add(key);
-  }
-  const after = evaluate(graph, { removed, pins, archived: archivedNow });
-  const items = [], shared = [];
-  for (const key of lost) {
-    const node = graph.nodes.get(key);
-    const reason = baseline.dead.get(key) || "owner";
-    const locked = !node.may.archive && reason !== "home" && reason !== "owner";
-    items.push(Object.freeze({
-      key, kind: node.kind, id: node.id, category: categoryOf(node, reason), reason, of: node.of,
-      before: before.livePointers(node), after: baseline.livePointers(node),
-      via: reason === "chain" || reason === "documents" ? followers(graph, key, lost) : [],
-      documents: pointersOf(node).filter(ref => removed.has(ref)).map(ref => graph.docs.get(ref)?.path || ref),
-      choice: chosen(node, reason, explicit.get(key), after.live.has(key)),
-      kept: after.live.has(key), fixed: locked || !choosable(node, reason), locked, incharge: locked ? node.incharge || node.owner : "",
-    }));
-  }
-  for (const key of before.live.keys()) {
-    if (lost.has(key)) continue;
-    const node = graph.nodes.get(key);
-    const touched = pointersOf(node).filter(ref => removed.has(ref) && before.docLive(ref));
-    if (!touched.length || !baseline.livePointers(node)) continue;
-    shared.push(Object.freeze({ key, kind: node.kind, id: node.id, category: node.category, before: before.livePointers(node), after: baseline.livePointers(node), documents: touched.map(ref => graph.docs.get(ref)?.path || ref) }));
-  }
-  const attachments = { collected: [], shared: [] };
-  const touchedAttachments = new Set();
-  for (const doc of removed) for (const target of graph.usesOf.get(doc) || []) touchedAttachments.add(target);
-  for (const key of touchedAttachments) {
-    const node = graph.docs.get(key);
-    if (!node || node.state !== "live" || removed.has(key)) continue;
-    const usersBefore = attachmentUsers(graph, key, before.docLive), usersAfter = attachmentUsers(graph, key, baseline.docLive);
-    if (!usersBefore) continue;
-    const users = [...(graph.usersOf.get(key) || [])].filter(user => removed.has(user)).map(user => graph.docs.get(user)?.path || user);
-    if (usersAfter) attachments.shared.push(Object.freeze({ key, path: node.path, before: usersBefore, after: usersAfter, users }));
-    else attachments.collected.push(Object.freeze({ key, path: node.path, before: usersBefore, after: 0, users, choice: attachmentChoice(explicit, key, action) }));
-  }
-  const links = [];
-  for (const doc of removed) for (const from of graph.linksIn.get(doc) || []) {
-    if (removed.has(from) || !before.docLive(from)) continue;
-    links.push(Object.freeze({ from: graph.docs.get(from)?.path || from, to: graph.docs.get(doc)?.path || doc }));
-  }
-  const documents = [...removed].map(key => graph.docs.get(key)).filter(Boolean).map(node => Object.freeze({ path: node.path, state: node.state }));
-  return summarize({ action, documents, items, shared, attachments, links });
-}
-
-function chosen(node, reason, value, keptNow) {
-  if (reason === "owner") return keptNow ? "keep" : "archive";
-  if (reason === "home" && !node.may.rescue) return "archive";
-  if (CHOICES.includes(value) && allowed(node, value)) return value;
-  if (keptNow || !node.may.archive) return "keep";
-  return "archive";
-}
-
-function allowed(node, choice) {
-  if (choice === "keep") return node.may.keep || node.may.rescue;
-  if (choice === "delete") return node.may.delete;
-  return node.may.archive;
-}
-
-function choosable(node, reason) {
-  if (reason === "owner") return false;
-  if (reason === "home") return node.may.rescue;
-  return node.may.keep || node.may.delete;
-}
-
-function categoryOf(node, reason) {
-  if (reason === "chain") return "chain";
-  return node.category;
-}
-
-function attachmentChoice(explicit, key, action) {
-  const value = explicit.get("attachment:" + key);
-  if (value === "keep" || value === "archive" || (value === "delete" && action === "delete")) return value;
-  return "archive";
-}
-
-function summarize(result) {
-  const counts = {};
-  for (const category of CATEGORIES) counts[category] = { items: 0, keep: 0, archive: 0, delete: 0 };
-  for (const item of result.items) {
-    if (item.of) continue;
-    const entry = counts[item.category];
-    entry.items++;
-    entry[item.choice]++;
-  }
-  for (const item of result.attachments.collected) {
-    counts.attachments.items++;
-    counts.attachments[item.choice]++;
-  }
-  const affected = result.items.length > 0 || result.attachments.collected.length > 0;
-  return Object.freeze({ ...result, counts, affected });
-}
-
-function stronglyConnected(graph, keys) {
-  const index = new Map(), low = new Map(), stack = [], onStack = new Set(), out = [];
-  let counter = 0;
-  for (const root of keys) {
-    if (index.has(root)) continue;
-    const work = [[root, 0]];
-    index.set(root, counter); low.set(root, counter); counter++;
-    stack.push(root); onStack.add(root);
-    while (work.length) {
-      const frame = work[work.length - 1];
-      const [node] = frame;
-      const next = [...(graph.downstream.get(node) || [])].filter(item => keys.has(item));
-      if (frame[1] < next.length) {
-        const child = next[frame[1]++];
-        if (!index.has(child)) {
-          index.set(child, counter); low.set(child, counter); counter++;
-          stack.push(child); onStack.add(child);
-          work.push([child, 0]);
-        } else if (onStack.has(child)) low.set(node, Math.min(low.get(node), index.get(child)));
+function stronglyConnected(g, keys) {
+  const adj = new Map([...keys].map(k => [k, [...(g.downstream.get(k) || [])].filter(x => keys.has(x))]));
+  const idx = new Map(), low = new Map(), st = [], on = new Set(), out = [];
+  let c = 0;
+  for (const r of keys) if (!idx.has(r)) {
+    const wk = [[r, 0]];
+    idx.set(r, c); low.set(r, c++); st.push(r); on.add(r);
+    while (wk.length) {
+      const fr = wk.at(-1), nd = fr[0], nx = adj.get(nd) || [];
+      if (fr[1] < nx.length) {
+        const ch = nx[fr[1]++];
+        if (!idx.has(ch)) { idx.set(ch, c); low.set(ch, c++); st.push(ch); on.add(ch); wk.push([ch, 0]); }
+        else if (on.has(ch)) low.set(nd, Math.min(low.get(nd), idx.get(ch)));
         continue;
       }
-      work.pop();
-      if (work.length) {
-        const parent = work[work.length - 1][0];
-        low.set(parent, Math.min(low.get(parent), low.get(node)));
-      }
-      if (low.get(node) === index.get(node)) {
-        const component = [];
-        let item;
-        do { item = stack.pop(); onStack.delete(item); component.push(item); } while (item !== node);
-        if (component.length > 1 || (graph.downstream.get(node) || new Set()).has(node)) out.push(component.sort());
+      wk.pop();
+      if (wk.length) low.set(wk.at(-1)[0], Math.min(low.get(wk.at(-1)[0]), low.get(nd)));
+      if (low.get(nd) === idx.get(nd)) {
+        const comp = [];
+        let it;
+        do { it = st.pop(); on.delete(it); comp.push(it); } while (it !== nd);
+        if (comp.length > 1 || g.downstream.get(nd)?.has(nd)) out.push(comp.sort());
       }
     }
   }
   return out;
 }
 
-function scan(graph, { facts = {} } = {}) {
-  const state = evaluate(graph, { pins: new Set(facts.kept || []), archived: new Set(facts.archived || []) });
-  const findings = [];
-  for (const node of graph.nodes.values()) {
-    if (node.state !== "active") continue;
-    for (const ref of pointersOf(node).concat(node.home && !node.home.subject ? [node.home.key] : [])) {
-      const doc = graph.docs.get(ref);
-      if (!doc || doc.state === "missing") findings.push(Object.freeze({ type: "dangling", key: node.key, kind: node.kind, id: node.id, path: doc?.path || ref, written: node.written }));
+function scan(g, { facts = {} } = {}) {
+  const st = evaluate(g, { pins: new Set(facts.kept || []), archived: new Set(facts.archived || []) }), out = [], cyc = new Set();
+  for (const n of g.nodes.values()) if (n.state === "active") {
+    for (const r of pointersOf(n).concat(n.home && !n.home.subject ? [n.home.key] : [])) {
+      const d = g.docs.get(r);
+      if (!d || d.state === "missing") out.push({ type: "dangling", key: n.key, kind: n.kind, id: n.id, path: d?.path || r, written: n.written });
     }
-    if (node.of && !graph.nodes.has(node.of)) findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
-    else if (node.of && graph.nodes.get(node.of).state !== "active" && node.written === "derived") findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
-    for (const next of node.chain) if (!graph.nodes.has(next)) findings.push(Object.freeze({ type: "dangling-record", key: node.key, kind: node.kind, id: node.id, target: next, written: node.written }));
+    if (n.of && (!g.nodes.has(n.of) || (g.nodes.get(n.of).state !== "active" && n.written === "derived"))) {
+      out.push({ type: "orphan", key: n.key, kind: n.kind, id: n.id, owner: n.of, written: n.written });
+    }
+    for (const x of n.chain) if (!g.nodes.has(x)) out.push({ type: "dangling-record", key: n.key, kind: n.kind, id: n.id, target: x, written: n.written });
+    if (!n.of && !pointersOf(n).length && n.chain.length && (!st.live.has(n.key) || st.live.get(n.key) === "independent")) cyc.add(n.key);
   }
-  const dependentOnChain = new Set();
-  for (const node of graph.nodes.values()) if (node.state === "active" && !node.of && !pointersOf(node).length && node.chain.length && !state.live.has(node.key)) dependentOnChain.add(node.key);
-  for (const component of stronglyConnected(graph, dependentOnChain)) findings.push(Object.freeze({ type: "cycle", keys: Object.freeze(component) }));
-  for (const [key, reason] of state.dead) {
-    const node = graph.nodes.get(key);
-    if (!node || node.state !== "active" || reason === "inactive" || reason === "owner" || reason === "home") continue;
-    const refs = pointersOf(node);
-    if (refs.length && refs.every(ref => !graph.docs.has(ref) || graph.docs.get(ref).state === "missing")) continue;
-    findings.push(Object.freeze({ type: "leak", key, kind: node.kind, id: node.id, reason, written: node.written, owner: node.owner || node.incharge }));
+  for (const comp of stronglyConnected(g, cyc)) out.push({ type: "cycle", keys: comp });
+  for (const [k, r] of st.dead) {
+    const n = g.nodes.get(k);
+    if (!n || n.state !== "active" || r === "inactive" || r === "owner" || r === "home") continue;
+    const ps = pointersOf(n);
+    if (!ps.length || !ps.every(x => !g.docs.has(x) || g.docs.get(x).state === "missing")) {
+      out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
+    }
   }
-  for (const doc of graph.docs.values()) {
-    if (!doc.attachment || doc.state !== "live" || doc.managed) continue;
-    if (!attachmentUsers(graph, doc.key, state.docLive)) findings.push(Object.freeze({ type: "orphan-attachment", path: doc.path, users: [...(graph.usersOf.get(doc.key) || [])].map(user => graph.docs.get(user)?.path || user) }));
+  for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+    out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
   }
-  return findings;
+  return out;
 }
 
-function linkState(graph, path) {
-  const node = graph.docs.get(pathKey(path));
-  return node ? node.state : "missing";
-}
+const linkState = (g, p) => g.docs.get(pathKey(p))?.state || "missing";
 
 module.exports = { CATEGORIES, DOCUMENT_STATES, RECORD_STATES, CHOICES, keyOf, pathKey, buildGraph, evaluate, plan, scan, stronglyConnected, expandPaths, pointersOf, linkState };

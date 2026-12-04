@@ -1,285 +1,259 @@
 "use strict";
+
+const fs = require("node:fs");
+const nodePath = require("node:path");
 const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = require("./store-layout");
 const { generatedPage, prose } = require("./store-pages");
 const { assertPhysicalPath } = require("./markdown");
-const fs = require("node:fs");
-const nodePath = require("node:path");
 
-const isPage = place => Boolean(place?.key) && (place.key === "readme" || place.key === "tasksBase" || place.rest === "README.md");
-const PER_DEVICE = new Set(["accounts", "devices", "anchors"]);
-const DERIVED = new Set(["index", "members", "memberFolders"]);
-const IGNORED = new Set([".DS_Store", "Thumbs.db"]);
-const FOLLOW_LINKS = /\.(?:md|canvas|base)$/i;
-const MAX_JSON = 8 * 1048576;
+const PDEV = new Set(["accounts", "devices", "anchors"]), DER = new Set(["index", "members", "memberFolders"]), IGN = new Set([".DS_Store", "Thumbs.db"]);
+const MD_L = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g, WK_L = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g, NO_R = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
+const base = p => p.split("/").at(-1) || "", dir = p => { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };
+const isPg = pl => Boolean(pl?.key) && (pl.key === "readme" || pl.key === "tasksBase" || pl.rest === "README.md");
+const rTxt = async (ad, p) => { try { return await ad.read(p); } catch { return null; } };
+const retgt = s => s.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+const isGen = (p, t, s) => typeof s === "string" && (generatedPage(1, p, s) || generatedPage(2, t, s));
 
-const parentOf = path => path.slice(0, path.lastIndexOf("/"));
-const checkPlace = (base, path) => assertPhysicalPath(base, parentOf(path));
-const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
+async function mkdir(ad, d) {
+  let c = "";
+  for (const s of d.split("/").filter(Boolean)) {
+    c = c ? `${c}/${s}` : s;
+    if (!await ad.exists(c)) {
+      try { await ad.mkdir(c); } catch (e) { if (!await ad.exists(c)) throw e; }
+    }
+  }
+}
 
-async function walk(adapter, root) {
+async function walk(ad, root) {
   const files = [], folders = [];
-  if (!await adapter.exists(root)) return { files, folders };
-  const queue = [root];
-  while (queue.length) {
-    const folder = queue.shift(), listing = await adapter.list(folder);
-    folders.push(folder);
-    files.push(...listing.files);
-    queue.push(...listing.folders);
+  if (!await ad.exists(root)) return { files, folders };
+  for (const q = [root]; q.length;) {
+    const d = q.shift(), l = await ad.list(d);
+    folders.push(d);
+    files.push(...l.files);
+    q.push(...l.folders);
   }
   return { files: files.sort(), folders: folders.sort((a, b) => b.length - a.length) };
 }
 
-async function recordTime(adapter, path) {
-  const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
-  if (stat && stat.size > MAX_JSON) return "";
-  try { const value = JSON.parse(await adapter.read(path)); return monthOf(value?.at) ? value.at : ""; } catch { return ""; }
+async function targetOf(ad, p) {
+  const pl = placeOf(p);
+  if (!pl || pl.layout !== 1) return { problem: "outside" };
+  let at = "";
+  if (MONTHLY.includes(pl.key) && /^[^/]+\.json$/.test(pl.rest)) {
+    const st = typeof ad.stat === "function" ? await ad.stat(p) : null;
+    if (!st || st.size <= 8388608) {
+      try { const v = JSON.parse(await ad.read(p)); if (monthOf(v?.at)) at = v.at; } catch {}
+    }
+    if (!at) return { key: pl.key, problem: "time" };
+  }
+  try { return { key: pl.key, rest: pl.rest, target: migratedPath(p, at) }; } catch { return { key: pl.key, problem: "time" }; }
 }
 
-async function targetOf(adapter, path) {
-  const place = placeOf(path);
-  if (!place || place.layout !== 1) return { problem: "outside" };
-  const monthly = MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest);
-  const at = monthly ? await recordTime(adapter, path) : "";
-  if (monthly && !at) return { key: place.key, problem: "time" };
-  try { return { key: place.key, rest: place.rest, target: migratedPath(path, at) }; }
-  catch { return { key: place.key, problem: "time" }; }
-}
-
-async function same(adapter, a, b) {
+async function same(ad, a, b) {
   try {
-    if (typeof adapter.readBinary === "function") {
-      const [x, y] = await Promise.all([adapter.readBinary(a), adapter.readBinary(b)]);
+    if (typeof ad.readBinary === "function") {
+      const [x, y] = await Promise.all([ad.readBinary(a), ad.readBinary(b)]);
       return Buffer.from(x).equals(Buffer.from(y));
     }
-    return await adapter.read(a) === await adapter.read(b);
+    return await ad.read(a) === await ad.read(b);
   } catch { return false; }
 }
 
-async function readText(adapter, path) { try { return await adapter.read(path); } catch { return null; } }
-const retargeted = text => text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
-const written = (path, target, text) => typeof text === "string" && (generatedPage(1, path, text) || generatedPage(2, target, text));
-async function pageClash(adapter, path, target, key) {
-  const [text, other] = await Promise.all([readText(adapter, path), readText(adapter, target)]);
-  if (typeof text !== "string") return "keep";
-  if (written(path, target, text) || (typeof other === "string" && prose(key === "tasksBase" ? retargeted(text) : text) === prose(other))) return "remove";
-  return written(path, target, other) ? "replace" : "keep";
+async function mvF(app, fr, to) {
+  const ad = app.vault.adapter, b = ad.getBasePath?.();
+  assertPhysicalPath(b, dir(fr));
+  assertPhysicalPath(b, dir(to));
+  await mkdir(ad, dir(to));
+  const f = /\.(?:md|canvas|base)$/i.test(fr) ? app.vault.getAbstractFileByPath(fr) : null;
+  if (f && !Array.isArray(f.children) && typeof app.fileManager?.renameFile === "function") await app.fileManager.renameFile(f, to);
+  else await ad.rename(fr, to);
 }
 
-async function newerThan(adapter, a, b) {
-  try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
+async function rmF(app, p) {
+  const ad = app.vault.adapter;
+  assertPhysicalPath(ad.getBasePath?.(), dir(p));
+  const f = app.vault.getAbstractFileByPath(p);
+  if (f && !Array.isArray(f.children) && typeof app.fileManager?.trashFile === "function") await app.fileManager.trashFile(f);
+  else await ad.remove(p);
 }
 
-async function ensureFolder(adapter, folder) {
-  const parts = folder.split("/");
-  for (let index = 1; index <= parts.length; index++) {
-    const path = parts.slice(0, index).join("/");
-    if (await adapter.exists(path)) continue;
-    try { await adapter.mkdir(path); } catch (error) { if (!await adapter.exists(path)) throw error; }
-  }
-}
-
-async function moveFile(app, from, to) {
-  const adapter = app.vault.adapter, base = adapter.getBasePath?.();
-  checkPlace(base, from); checkPlace(base, to);
-  await ensureFolder(adapter, parentOf(to));
-  const file = FOLLOW_LINKS.test(from) ? app.vault.getAbstractFileByPath(from) : null;
-  if (file && !Array.isArray(file.children) && typeof app.fileManager?.renameFile === "function") await app.fileManager.renameFile(file, to);
-  else await adapter.rename(from, to);
-}
-
-async function removeFile(app, path) {
-  const adapter = app.vault.adapter;
-  checkPlace(adapter.getBasePath?.(), path);
-  const file = app.vault.getAbstractFileByPath(path);
-  if (file && !Array.isArray(file.children) && typeof app.fileManager?.trashFile === "function") await app.fileManager.trashFile(file);
-  else await adapter.remove(path);
-}
-
-async function removeEmpty(app, folders) {
-  const adapter = app.vault.adapter, base = adapter.getBasePath?.();
-  let current = [];
-  try { current = (await walk(adapter, LEGACY_ROOT)).folders; } catch { current = []; }
-  const all = [...new Set([...folders, ...current])].sort((a, b) => b.length - a.length);
-  for (const folder of [...all, ...(await adapter.exists("Agent") ? ["Agent"] : [])]) {
+async function rmEmpty(app, dirs) {
+  const ad = app.vault.adapter, b = ad.getBasePath?.(), top = dir(LEGACY_ROOT);
+  let cur = [];
+  try { cur = (await walk(ad, LEGACY_ROOT)).folders; } catch {}
+  const list = [...new Set([...dirs, ...cur])].sort((a, x) => x.length - a.length);
+  if (top && await ad.exists(top)) list.push(top);
+  for (const d of list) {
     try {
-      if (!await adapter.exists(folder)) continue;
-      const listing = await adapter.list(folder);
-      if (listing.folders.some(path => !path.split("/").pop().startsWith(".")) || listing.files.some(path => !IGNORED.has(nameOf(path)))) continue;
-      for (const path of listing.files) await adapter.remove(path);
-      if (base) await fs.promises.rmdir(nodePath.join(base, ...folder.split("/")));
-      else await adapter.rmdir(folder, false);
+      if (!await ad.exists(d)) continue;
+      const l = await ad.list(d);
+      if (l.folders.some(p => base(p)[0] !== ".") || l.files.some(p => !IGN.has(base(p)))) continue;
+      for (const p of l.files) await ad.remove(p);
+      if (b) await fs.promises.rmdir(nodePath.join(b, ...d.split("/")));
+      else await ad.rmdir(d, false);
     } catch {}
   }
 }
 
-async function retargetBase(adapter, path) {
-  try {
-    const text = await adapter.read(path), next = retargeted(text);
-    if (next !== text) await adapter.write(path, next);
-  } catch {}
-}
-
-const MARKDOWN_LINK = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
-const WIKILINK = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g;
-const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
-
-function linksOf(text) {
-  const masked = text.replace(/(`+)[\s\S]*?\1/g, code => code.replace(/[^\n]/g, " ")), links = [];
-  const add = (at, written, wiki, angle) => {
-    const folder = written.endsWith("/"), raw = folder ? written.slice(0, -1) : written;
-    let path = raw;
-    if (!wiki) { try { path = raw.split("/").map(decodeURIComponent).join("/"); } catch { path = raw; } }
-    if (path) links.push({ at, length: written.length, written, path, folder, wiki, angle, bare: !folder && !/\.[^/.]+$/.test(path) });
-  };
-  for (const match of masked.matchAll(MARKDOWN_LINK)) {
-    const angle = match[1].startsWith("<"), destination = angle ? match[1].slice(1, -1) : match[1];
-    if (destination && !NOT_RELATIVE.test(destination)) add(match.index + 2 + (angle ? 1 : 0), destination.split("#")[0], false, angle);
-  }
-  for (const match of masked.matchAll(WIKILINK)) add(match.index + 2, match[1].trimEnd(), true, false);
-  return links;
-}
-function resolveLink(folder, link) {
-  const parts = folder ? folder.split("/") : [];
-  for (const part of link.split("/")) {
-    if (part === "..") { if (!parts.length) return ""; parts.pop(); }
-    else if (part && part !== ".") parts.push(part);
-  }
-  return parts.join("/");
-}
-function linkFrom(folder, path) {
-  const from = folder ? folder.split("/") : [], to = path.split("/");
-  let common = 0;
-  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
-  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/");
-}
-async function exists(adapter, path) { try { return Boolean(path) && await adapter.exists(path); } catch { return false; } }
-const namesOf = (link, path) => (!path ? [] : link.bare ? [`${path}.md`, path] : [path]);
-async function resolves(adapter, folder, link) {
-  for (const name of namesOf(link, resolveLink(folder, link.path))) if (await exists(adapter, name)) return true;
-  return false;
-}
-async function whereNow(adapter, link, from, to, planned) {
-  const now = resolveLink(parentOf(to), link.path), before = resolveLink(parentOf(from), link.path);
-  for (const path of [now, before]) {
-    for (const name of namesOf(link, path)) {
-      if (planned.has(name)) return planned.get(name);
-      if (inLayout(name, 1)) {
-        let next = "";
-        try { next = migratedPath(name); } catch { next = ""; }
-        if (await exists(adapter, next)) return next;
-      } else if (path === before && await exists(adapter, name)) return name;
-    }
-  }
-  return "";
-}
-function linkText(link, folder, path) {
-  const value = linkFrom(folder, link.bare && /\.md$/i.test(path) ? path.slice(0, -".md".length) : path) + (link.folder ? "/" : "");
-  if (link.wiki) return value.startsWith("../") ? value : `./${value}`;
-  return link.angle ? value : value.replace(/[ ()]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-async function writeNote(app, path, text, next) {
-  const file = app.vault.getAbstractFileByPath(path);
-  if (file && !Array.isArray(file.children) && typeof app.vault.process === "function") {
-    let changed = false;
-    await app.vault.process(file, current => {
-      if (current !== text) return current;
-      changed = true;
-      return next;
-    });
-    return changed;
-  }
-  if (await app.vault.adapter.read(path) !== text) return false;
-  await app.vault.adapter.write(path, next);
-  return true;
-}
 async function relink(app, moves, planned) {
-  const adapter = app.vault.adapter, result = { relinked: 0, unresolved: [] };
+  const { maskBackticks, resolveFrom } = require("./lifecycle-registries");
+  const ad = app.vault.adapter, res = { relinked: 0, unresolved: [] };
+  const has = async p => { try { return Boolean(p) && await ad.exists(p); } catch { return false; } };
+  const rel = (d, p) => {
+    const a = d ? d.split("/") : [], b = p.split("/");
+    let c = 0;
+    while (c < a.length && c < b.length - 1 && a[c] === b[c]) c++;
+    return [...a.slice(c).map(() => ".."), ...b.slice(c)].join("/");
+  };
   for (const { from, to } of moves) {
     try {
-      const text = await adapter.read(to), folder = parentOf(to), edits = [];
-      for (const link of linksOf(text)) {
-        if (await resolves(adapter, folder, link)) continue;
-        const target = await whereNow(adapter, link, from, to, planned), value = target ? linkText(link, folder, target) : "";
-        if (!target) result.unresolved.push({ path: to, link: link.written });
-        else if (value !== link.written) edits.push({ ...link, value });
+      const s = await ad.read(to), mk = maskBackticks(s), d = dir(to), ls = [], ed = [];
+      const add = (at, w, wk, ag) => {
+        const fd = w.endsWith("/"), raw = fd ? w.slice(0, -1) : w;
+        let p = raw;
+        if (!wk) try { p = raw.split("/").map(decodeURIComponent).join("/"); } catch {}
+        if (p) ls.push({ at, len: w.length, w, p, fd, wk, ag, bare: !fd && !/\.[^/.]+$/.test(p) });
+      };
+      for (const m of mk.matchAll(MD_L)) {
+        const ag = m[1][0] === "<", dst = ag ? m[1].slice(1, -1) : m[1];
+        if (dst && !NO_R.test(dst)) add(m.index + 2 + (ag ? 1 : 0), dst.split("#")[0], false, ag);
       }
-      if (!edits.length) continue;
-      const next = edits.sort((a, b) => b.at - a.at).reduce((current, edit) => current.slice(0, edit.at) + edit.value + current.slice(edit.at + edit.length), text);
-      if (await writeNote(app, to, text, next)) result.relinked += edits.length;
+      for (const m of mk.matchAll(WK_L)) add(m.index + 2, m[1].trimEnd(), true, false);
+      for (const l of ls) {
+        const ns = p => (!p ? [] : l.bare ? [p + ".md", p] : [p]), now = resolveFrom(to, l.p), bef = resolveFrom(from, l.p);
+        if ((await Promise.all(ns(now).map(has))).some(Boolean)) continue;
+        let t = "";
+        for (const p of [now, bef]) {
+          for (const n of ns(p)) {
+            if (t) break;
+            if (planned.has(n)) t = planned.get(n);
+            else if (inLayout(n, 1)) { let nx = ""; try { nx = migratedPath(n); } catch {} if (await has(nx)) t = nx; }
+            else if (p === bef && await has(n)) t = n;
+          }
+        }
+        if (!t) { res.unresolved.push({ path: to, link: l.w }); continue; }
+        const v = rel(d, l.bare && /\.md$/i.test(t) ? t.slice(0, -3) : t) + (l.fd ? "/" : "");
+        const val = l.wk ? (v.startsWith("../") ? v : "./" + v) : l.ag ? v : v.replace(/[ ()]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase());
+        if (val !== l.w) ed.push({ ...l, val });
+      }
+      if (!ed.length) continue;
+      const nx = ed.sort((a, b) => b.at - a.at).reduce((c, e) => c.slice(0, e.at) + e.val + c.slice(e.at + e.len), s);
+      const f = app.vault.getAbstractFileByPath(to);
+      let ok = false;
+      if (f && !Array.isArray(f.children) && typeof app.vault.process === "function") await app.vault.process(f, c => (c === s ? (ok = true, nx) : c));
+      else if (await ad.read(to) === s) { await ad.write(to, nx); ok = true; }
+      if (ok) res.relinked += ed.length;
     } catch {}
   }
-  return result;
+  return res;
 }
 
-async function moveStore(app, { actor, at = new Date().toISOString(), progress = () => {} } = {}) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], relinked: 0, unresolved: [], marker: false };
-  const { files, folders } = await walk(adapter, LEGACY_ROOT);
-  const work = files.filter(path => !IGNORED.has(nameOf(path))), moves = [];
-  const places = new Map();
-  for (const path of work) {
-    const place = await targetOf(adapter, path);
-    if (!place.problem) { try { checkPlace(adapter.getBasePath?.(), path); checkPlace(adapter.getBasePath?.(), place.target); } catch (error) { place.problem = error.message; } }
-    if (place.problem) result.failed.push({ path, reason: place.problem }); else places.set(path, place);
+async function rollback(app, ops) {
+  const ad = app.vault.adapter;
+  for (const op of [...ops].reverse()) {
+    try {
+      if (typeof op.orig === "string" && await ad.exists(op.to)) await ad.write(op.to, op.orig).catch(() => {});
+      if (await ad.exists(op.to)) await mvF(app, op.to, op.from);
+      if (op.bak && await ad.exists(op.bak) && !await ad.exists(op.to)) await ad.rename(op.bak, op.to);
+    } catch {}
   }
-  if (result.failed.length) return result;
+}
+
+async function migrate(app, { tidy = false, actor, at = new Date().toISOString(), progress = () => {} } = {}) {
+  const ad = app.vault.adapter;
+  const res = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [], ...(tidy ? {} : { failed: [], marker: false }) };
+  if (tidy && !await ad.exists(markerPath())) return res;
+  const { files, folders } = await walk(ad, LEGACY_ROOT), work = files.filter(p => !IGN.has(base(p)));
+  const plM = new Map(), mvs = [], doneOps = [], toRm = [], baks = [];
+  if (!tidy) {
+    for (const p of work) {
+      const pl = await targetOf(ad, p);
+      if (!pl.problem) {
+        try { assertPhysicalPath(ad.getBasePath?.(), dir(p)); assertPhysicalPath(ad.getBasePath?.(), dir(pl.target)); }
+        catch (e) { pl.problem = e.message; }
+      }
+      if (pl.problem) res.failed.push({ path: p, reason: pl.problem });
+      else plM.set(p, pl);
+    }
+    if (res.failed.length) return res;
+  }
   let done = 0;
-  for (const path of work) {
-    progress({ done, total: work.length, path });
-    done++;
+  for (const p of work) {
+    if (!tidy) progress({ done: done++, total: work.length, path: p });
     try {
-      const place = places.get(path), page = isPage(placeOf(path));
-      if ((path === storePath(1, "readme") || place.key === "tasksBase") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
-      if (await adapter.exists(place.target)) {
-        const outcome = await same(adapter, path, place.target) ? "remove" : page ? await pageClash(adapter, path, place.target, place.key) : "keep";
-        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
-        if (outcome === "keep") { result.kept.push({ path, target: place.target, reason: "clash" }); continue; }
-        await removeFile(app, place.target);
+      const fd = tidy ? await targetOf(ad, p) : plM.get(p);
+      if (fd.problem) { res.kept.push({ path: p, target: "", reason: fd.problem }); continue; }
+      if (tidy) plM.set(p, fd);
+      const pl = placeOf(p), k = fd.key || pl?.key || "", pg = isPg(pl);
+      if ((tidy ? pg : p === storePath(1, "readme") || k === "tasksBase") && isGen(p, fd.target, await rTxt(ad, p))) {
+        if (tidy) { await rmF(app, p); res.removed++; } else toRm.push(p);
+        continue;
       }
-      await moveFile(app, path, place.target);
-      if (place.key === "tasksBase") await retargetBase(adapter, place.target);
-      if (/\.md$/i.test(path)) moves.push({ from: path, to: place.target });
-      result.moved++;
-    } catch (error) { result.failed.push({ path, reason: error?.message || String(error) }); }
+      let bak = "";
+      if (await ad.exists(fd.target)) {
+        let out = await same(ad, p, fd.target) ? "remove" : "keep";
+        if (out === "keep" && pg) {
+          const [s, o] = await Promise.all([rTxt(ad, p), rTxt(ad, fd.target)]);
+          const sameProse = typeof o === "string" && prose(k === "tasksBase" ? retgt(s) : s) === prose(o);
+          out = typeof s !== "string" ? "keep" : isGen(p, fd.target, s) || sameProse ? "remove" : isGen(p, fd.target, o) ? "replace" : "keep";
+        } else if (tidy && out === "keep") {
+          let nw = false;
+          if (PDEV.has(k)) try { const [x, y] = await Promise.all([ad.stat(p), ad.stat(fd.target)]); nw = Number(x?.mtime) > Number(y?.mtime); } catch {}
+          out = DER.has(k) || (PDEV.has(k) && !nw) ? "remove" : PDEV.has(k) ? "replace" : "keep";
+        }
+        if (out === "remove") { if (tidy) { await rmF(app, p); res.removed++; } else toRm.push(p); continue; }
+        if (out === "keep") { res.kept.push({ path: p, target: fd.target, reason: "clash" }); continue; }
+        bak = fd.target + ".orbit-bak";
+        let bk = false;
+        try {
+          if (await ad.exists(bak)) await ad.remove(bak);
+          await ad.rename(fd.target, bak);
+          bk = true;
+          await mvF(app, p, fd.target);
+          if (tidy) await ad.remove(bak).catch(() => {}); else baks.push(bak);
+        } catch (e) {
+          if (bk && !await ad.exists(fd.target) && await ad.exists(bak)) await ad.rename(bak, fd.target).catch(() => {});
+          throw e;
+        }
+      } else {
+        await mvF(app, p, fd.target);
+      }
+      let orig = null;
+      if (k === "tasksBase") {
+        try { const s = await ad.read(fd.target), nx = retgt(s); if (nx !== s) { orig = s; await ad.write(fd.target, nx); } } catch {}
+      }
+      if (!tidy) doneOps.push({ from: p, to: fd.target, bak, orig });
+      if (/\.md$/i.test(p)) mvs.push({ from: p, to: fd.target });
+      res.moved++;
+    } catch (e) {
+      const msg = String(e?.message || e || "Error");
+      if (tidy) res.kept.push({ path: p, target: "", reason: msg });
+      else { res.failed.push({ path: p, reason: msg }); break; }
+    }
   }
-  progress({ done, total: work.length, path: "" });
-  Object.assign(result, await relink(app, moves, new Map([...places].map(([path, place]) => [path, place.target]))));
-  if (!result.failed.length) {
-    await ensureFolder(adapter, rootOf(2));
-    await adapter.write(markerPath(), `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
-    result.marker = true;
-    await removeEmpty(app, folders);
+  if (!tidy) progress({ done, total: work.length, path: "" });
+  if (!tidy && res.failed.length) {
+    await rollback(app, doneOps);
+    res.moved = 0;
+    return res;
   }
-  return result;
+  if (!tidy) {
+    for (const bk of baks) await ad.remove(bk).catch(() => {});
+    for (const p of toRm) {
+      try { await rmF(app, p); res.removed++; } catch (e) { res.kept.push({ path: p, target: "", reason: String(e?.message || e || "Error") }); }
+    }
+  }
+  Object.assign(res, await relink(app, mvs, new Map([...plM].map(([p, pl]) => [p, pl.target]))));
+  if (tidy) {
+    await rmEmpty(app, folders);
+  } else {
+    await mkdir(ad, rootOf(2));
+    await ad.write(markerPath(), JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2) + "\n");
+    res.marker = true;
+    await rmEmpty(app, folders);
+  }
+  return res;
 }
 
-async function tidyLegacy(app) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [] };
-  if (!await adapter.exists(markerPath())) return result;
-  const { files, folders } = await walk(adapter, LEGACY_ROOT), moves = [], planned = new Map();
-  for (const path of files) {
-    if (IGNORED.has(nameOf(path))) continue;
-    try {
-      const place = placeOf(path), key = place?.key || "", page = isPage(place);
-      const found = await targetOf(adapter, path);
-      if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
-      planned.set(path, found.target);
-      if (page && written(path, found.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
-      if (await adapter.exists(found.target)) {
-        const outcome = await same(adapter, path, found.target) ? "remove" : page ? await pageClash(adapter, path, found.target, key)
-          : DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target)) ? "remove" : PER_DEVICE.has(key) ? "replace" : "keep";
-        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
-        if (outcome === "keep") { result.kept.push({ path, target: found.target, reason: "clash" }); continue; }
-        await removeFile(app, found.target);
-      }
-      await moveFile(app, path, found.target);
-      if (found.key === "tasksBase") await retargetBase(adapter, found.target);
-      if (/\.md$/i.test(path)) moves.push({ from: path, to: found.target });
-      result.moved++;
-    } catch (error) { result.kept.push({ path, target: "", reason: error?.message || String(error) }); }
-  }
-  Object.assign(result, await relink(app, moves, planned));
-  await removeEmpty(app, folders);
-  return result;
-}
-
-module.exports = { moveStore, tidyLegacy, walk };
+module.exports = { moveStore: (app, o) => migrate(app, { ...o, tidy: false }), tidyLegacy: app => migrate(app, { tidy: true }), walk };
