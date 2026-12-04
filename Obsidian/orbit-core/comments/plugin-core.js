@@ -105,6 +105,7 @@ class CommentsCorePlugin extends Plugin {
       edit: (id, patch, options) => comments().edit(id, patch, options),
       remove: (id, options) => comments().remove(id, options),
       reveal: request => { this.ensureProvider(); return this.reveal(request); },
+      openThread: request => { this.ensureProvider(); return this.openThread(request); },
       displayQuote: topicId => comments().displayQuote(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
@@ -120,6 +121,7 @@ class CommentsCorePlugin extends Plugin {
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after: this.startAfter(), label: "orbit-comments:views", waitMs: VIEWS_START_WAIT_MS, signal }).catch(() => {});
     void this.startup.schedule(() => this.watchChanges(), { priority: "idle", label: "orbit-comments:changes", signal }).catch(() => {});
     this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
+    this.registerEvent(this.app.workspace.on("orbit-comments:open-thread", request => { if (request && typeof request === "object") void this.run(() => this.openThread(request)); }));
     const [, data] = await Promise.all([
       Promise.resolve().then(() => this.followStore()).catch(() => null),
       Promise.resolve().then(() => this.readSettings()).catch(() => undefined),
@@ -299,13 +301,19 @@ class CommentsCorePlugin extends Plugin {
     await require("../collab/reveal").revealInNote(this.app, { path, flash: false }, { focus });
     return { ok: true, status: "attached" };
   }
+  async openThread(request = {}) {
+    const { topicId = "", path = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    if (typeof topicId !== "string" || !topicId) throw new Error("Document thread is unavailable.");
+    return this.reveal({ topicId, commentId: typeof commentId === "string" ? commentId : "", leaf, path: typeof path === "string" ? path : "", sidebar: true });
+  }
   async reveal(request = {}) {
     if (!this.active) throw new Error("Orbit Comments is disabled.");
-    const { topicId: given = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    const { topicId: given = "", commentId = "", leaf = "", path: hint = "", sidebar = false } = typeof request === "string" ? { topicId: request } : request || {};
     if (leaf && !LEAVES.includes(leaf)) throw new Error("Choose where to open the note: tab, split, window or current.");
     const api = this.requireProvider();
     const topicId = given || api.get("comment", commentId)?.values.documentId || "";
-    const root = topicId ? api.get("comment", topicId) : null;
+    let root = topicId ? api.get("comment", topicId) : null;
+    if (!root && topicId && hint) { await api.comments.refresh({ scan: true }); root = api.get("comment", topicId); }
     if (!root || root.values.documentId !== topicId || root.values.parentId) throw new Error("Document thread is unavailable.");
     let location = api.comments.location(topicId);
     if (location.status === "attached") void Promise.resolve().then(() => api.comments.refresh()).catch(() => {});
@@ -314,14 +322,15 @@ class CommentsCorePlugin extends Plugin {
       location = api.comments.location(topicId);
       if (location.status === "pending") { await api.comments.refresh({ scan: true }); location = api.comments.location(topicId); }
     }
-    const anchor = root.values.anchor, whole = anchor.kind === "document", path = location.path || anchor.path;
+    const anchor = root.values.anchor, whole = anchor.kind === "document", known = location.path || anchor.path;
+    const path = !this.app.vault.getAbstractFileByPath?.(known) && hint && this.app.vault.getAbstractFileByPath?.(hint) ? hint : known;
     const attached = !whole && location.status === "attached";
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
     await this.openAt(target, leaf);
-    await this.focusThread(topicId, { path, commentId, flash: attached });
-    return { ok: true, status };
+    await this.focusThread(topicId, { path, commentId, flash: attached, sidebar });
+    return sidebar ? { ok: true, status, topicId, path } : { ok: true, status };
   }
   async openAt(target, leaf) {
     if (leaf === "split" || leaf === "window") {
@@ -338,7 +347,13 @@ class CommentsCorePlugin extends Plugin {
     }
     await require("../collab/reveal").revealInNote(this.app, target, { focus: true, newLeaf: leaf === "tab" });
   }
-  async focusThread(topicId, { path = "", commentId = "", flash = true } = {}) {
+  async focusThread(topicId, { path = "", commentId = "", flash = true, sidebar = false } = {}) {
+    if (sidebar) {
+      if (flash) this.flashThread(topicId);
+      const view = await this.showSidebar({ path, topicId, focus: false });
+      view?.revealThread?.(topicId, { commentId });
+      return;
+    }
     const rail = await this.railFor(path);
     if (!this.active) return;
     if (flash) this.flashThread(topicId);
@@ -478,7 +493,16 @@ class CommentsCorePlugin extends Plugin {
     if (reattachId) return api.comments.changeRange(reattachId, capture.anchor);
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
-  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
+  composeEnded(capture) {
+    if (typeof capture?.onEnd !== "function") return;
+    setTimeout(() => {
+      if (typeof capture.onEnd !== "function" || this.popoverInstance?.current?.capture === capture) return;
+      for (const rail of this.rails || []) if (rail.alive && rail.draft?.capture === capture) return;
+      const end = capture.onEnd; capture.onEnd = null;
+      try { end(); } catch {}
+    }, 0);
+  }
+  async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null, onEnd = null } = {}) {
     const reattach = this.reattaching, file = view?.file || this.app.vault.getAbstractFileByPath?.(anchor.path) || null;
     if (reattach && reattach.path === anchor.path) {
       if (anchor.kind !== "range") throw new Error("Select the new passage first.");
@@ -487,17 +511,21 @@ class CommentsCorePlugin extends Plugin {
       finally { this.rangeChanged(); }
       this.forgetCommentRange?.(reattach.id);
       await api.comments.refresh();
-      return this.reveal({ topicId: reattach.id });
+      try { return await this.reveal({ topicId: reattach.id }); }
+      finally { if (typeof onEnd === "function") { try { onEnd(); } catch {} } }
     }
+    const capture = { anchor, api, actor, file, ...(typeof onEnd === "function" ? { onEnd } : {}) };
     for (const rail of this.rails || []) {
       if (!rail.shown || rail.handedOff || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
-      if (rail.compose({ anchor, api, actor, file }, ref)) return rail;
+      if (rail.compose(capture, ref)) return rail;
     }
-    return this.popover.compose({ anchor, api, actor, file }, geometry || element || view?.contentEl || null);
+    return this.popover.compose(capture, geometry || element || view?.contentEl || null);
   }
   startStructureMode(view = this.activeMarkdown()) {
     if (!view?.file) throw new Error("Open a Markdown note first.");
     this.structureMode?.exit();
+    const open = this.popoverInstance?.current;
+    if (open && !String(open.editor?.getValue?.() ?? "").trim()) this.popoverInstance.close();
     const { StructureMode } = require("./structure-mode");
     this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
     return this.structureMode;
@@ -551,7 +579,7 @@ class CommentsCorePlugin extends Plugin {
     const normalizedOffset = offset => normalized(raw.slice(0, offset)).length;
     return this.captureOffsets(view, raw, normalizedOffset(from), normalizedOffset(to), rect);
   }
-  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text") {
+  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text", { onEnd = null } = {}) {
     const editor = view.editor, { file, path } = expected, api = this.requireProvider(), actor = api.getActor();
     const same = () => Boolean(file) && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file;
     const current = () => same() && editor?.getValue?.() === raw && this.provider() === api && api.getActor() === actor && this.active;
@@ -570,7 +598,7 @@ class CommentsCorePlugin extends Plugin {
     if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
     const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to, mode });
     if (!current()) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
+    await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry, onEnd });
   }
   async captureActive(selection = true) {
     const view = this.activeMarkdown();
@@ -584,11 +612,11 @@ class CommentsCorePlugin extends Plugin {
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
-  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text") {
+  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text", { onEnd = null } = {}) {
     const api = this.requireProvider(), actor = api.getActor();
     const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to, mode });
     if (this.provider() !== api || api.getActor() !== actor || this.app.vault.getAbstractFileByPath(path) !== snapshot.file) throw new Error(CHANGED);
-    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry });
+    await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry, onEnd });
   }
   async capturePassage(path, info, geometry = null, expectedFile = null) {
     const api = this.requireProvider(), actor = api.getActor();
@@ -806,7 +834,7 @@ class CommentsCorePlugin extends Plugin {
     return false;
   }
   onunload() {
-    this.api = undefined; this.active = false; this.popoverInstance?.close(); this.cancelViewsFrame(); clearTimeout(this.flashTimer);
+    this.api = undefined; this.active = false; this.structureMode?.exit(); this.structureMode = null; this.popoverInstance?.close(); this.cancelViewsFrame(); clearTimeout(this.flashTimer);
     const placeFrame = this.placeFrame; this.placeFrame = null; if (typeof placeFrame === "function") placeFrame();
     this.startupAbort?.abort();
     this.draftKeeper?.dispose();
