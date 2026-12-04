@@ -8,9 +8,9 @@ const { closeOverlays } = require("../../../../orbit-core/ui/floating");
 const P = require("./print-document");
 
 registerCatalogs([
-  require("../../../../orbit-core/locales/personal/common"),
-  require("../../../../orbit-core/locales/personal/ui-dialogs"),
-  require("../../../../orbit-core/locales/personal/pdf"),
+  () => require("../../../../orbit-core/locales/personal/common"),
+  () => require("../../../../orbit-core/locales/personal/ui-dialogs"),
+  () => require("../../../../orbit-core/locales/personal/pdf"),
 ]);
 
 const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
