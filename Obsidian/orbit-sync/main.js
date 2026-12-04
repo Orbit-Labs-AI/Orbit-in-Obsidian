@@ -22513,6 +22513,7 @@ module.exports = {
 
 const TAKEOVER = Object.freeze({ autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false });
 const SELF = "orbit-sync", GIT = "obsidian-git";
+const configApply = () => __orbitUse("orbit-sync/src/config-apply.js");
 
 const devicePath = app => `${app.vault.configDir}/plugins/${SELF}/device.json`;
 const gitDataPath = app => `${app.vault.configDir}/plugins/${GIT}/data.json`;
@@ -22529,7 +22530,7 @@ async function applyValues(app, values) {
   if (plugin?.settings && typeof plugin.saveSettings === "function") {
     Object.assign(plugin.settings, values); await plugin.saveSettings();
     if (typeof plugin.automaticsManager?.reload === "function") plugin.automaticsManager.reload("commit", "push", "pull");
-    else if (app.plugins.enabledPlugins?.has(GIT)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
+    else if (app.plugins.enabledPlugins?.has(GIT) && await configApply().pluginsSettled(app.plugins)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
     return true;
   }
   const data = await readJson(app, gitDataPath(app));
@@ -22570,6 +22571,14 @@ const { compareVersions } = __orbitUse("orbit-sync/src/config-policy.js");
 const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
 const has = (object, name) => typeof object?.[name] === "function";
 const APP_CONFIG_RELOAD_WAIT_MS = 800;
+const PLUGIN_SETTLE_WAIT_MS = 60000;
+const PLUGIN_SETTLE_POLL_MS = 100;
+
+async function pluginsSettled(plugins, waitMs = PLUGIN_SETTLE_WAIT_MS) {
+  const until = Date.now() + waitMs;
+  while (plugins?.loadingPluginId && Date.now() < until) await wait(PLUGIN_SETTLE_POLL_MS);
+  return !plugins?.loadingPluginId;
+}
 
 async function readJson(adapter, path) {
   try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
@@ -22581,18 +22590,19 @@ async function buildKey(app, manifest) {
   return `${manifest.version || ""}:${stamp}`;
 }
 
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null }) {
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS }) {
   const result = { enabled: [], disabled: [], skipped: [], failed: [] };
   const plugins = app.plugins;
   if (!Array.isArray(list) || !plugins || !has(plugins, "enablePlugin")) return result;
   if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result;
+  const settled = await pluginsSettled(plugins, settleMs), loading = settled ? "" : plugins.loadingPluginId;
   const wanted = list.filter(id => typeof id === "string");
   const set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
-  const absent = wanted.filter(id => !plugins.plugins?.[id]);
+  const absent = wanted.filter(id => !plugins.plugins?.[id] && id !== loading);
   const unverified = verified ? absent.filter(id => !verified.has(id)) : [];
   const missing = absent.filter(id => !unverified.includes(id));
   for (const id of unverified) result.skipped.push({ id, reason: "unverified" });
-  const extra = set ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
+  const extra = set && settled ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
   if (!missing.length && !extra.length && !unverified.length) return result;
   if (missing.length && has(plugins, "loadManifests")) await plugins.loadManifests();
   for (const id of extra) {
@@ -22671,9 +22681,11 @@ function sideOf(app, leaf) {
 const attached = (app, leaf) => allLeaves(app).includes(leaf);
 const registered = (app, type) => !!app.viewRegistry?.getViewCreatorByType?.(type) || !!app.viewRegistry?.viewByType?.[type];
 
-async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
+async function reloadPlugin(app, id, between = null, { rollback = null, settleMs = PLUGIN_SETTLE_WAIT_MS } = {}) {
   const plugins = app.plugins;
   if (!plugins?.plugins?.[id]) return { reloaded: false };
+  if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
+  if (!plugins.plugins?.[id]) return { reloaded: false };
   const before = snapshotLeaves(app);
   await plugins.disablePlugin(id);
   let betweenError = "", lost = [], ok = false, rolledBack = false;
@@ -22784,7 +22796,7 @@ async function runStartup(app, steps) {
   return done;
 }
 
-module.exports = { APP_CONFIG_RELOAD_WAIT_MS, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, restoreLeaves, restoringLeaves, cancelRestoreLeaves };
+module.exports = { APP_CONFIG_RELOAD_WAIT_MS, pluginsSettled, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, restoreLeaves, restoringLeaves, cancelRestoreLeaves };
 
 },
 "orbit-sync/src/trust-memo.js": (module, exports) => {
