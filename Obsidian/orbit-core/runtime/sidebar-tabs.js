@@ -6,6 +6,8 @@ const CLOSED_BY_DEFAULT = Object.freeze(["backlink", "outgoing-link", "outline",
 const DEFAULT_RIGHT_TABS = Object.freeze(["orbit-notify-inbox", "orbit-comments-sidebar"]);
 const DEVICE_TABS = Object.freeze([...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS]);
 const REGISTRY_KEY = Symbol.for("orbit.sidebarTabs.v1");
+const SETTLE_STEP_MS = 50;
+const SETTLE_LIMIT_MS = 1000;
 
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const names = value => (Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item))] : []);
@@ -49,6 +51,11 @@ function keptAfterLayout(record, rightTypes) {
 function seedDecision(type, record, presentTypes) {
   if (names(record?.seeded).includes(type)) return "done";
   return presentTypes.includes(type) ? "mark" : "add";
+}
+
+function defaultTabPlan(type, record, rightTypes, otherTypes = []) {
+  const found = rightTypes.flatMap((item, index) => (item === type ? [index] : []));
+  return { close: found.slice(1), seed: seedDecision(type, record, [...rightTypes, ...otherTypes]) };
 }
 
 function leafType(node) {
@@ -170,18 +177,39 @@ function settleStartup(app) {
   return true;
 }
 
+function pauseFor(timing, ms, signal) {
+  return new Promise(resolve => {
+    if (signal?.aborted) { resolve(false); return; }
+    const stop = () => { cancel(); resolve(false); };
+    const cancel = timing.later(() => { signal?.removeEventListener?.("abort", stop); resolve(true); }, ms);
+    signal?.addEventListener?.("abort", stop, { once: true });
+  });
+}
+
+async function viewsRestored(app, { signal = null, limitMs = SETTLE_LIMIT_MS } = {}) {
+  const timing = require("./frame").windowTiming(null);
+  const pending = rightLeaves(app).filter(leaf => typeOfLeaf(leaf) === "empty");
+  if (!(await pauseFor(timing, 0, signal))) return false;
+  for (let waited = 0; waited < limitMs && pending.some(leaf => typeOfLeaf(leaf) === "empty" && inRight(app, leaf)); waited += SETTLE_STEP_MS) {
+    if (!(await pauseFor(timing, SETTLE_STEP_MS, signal))) return false;
+  }
+  return true;
+}
+
 async function seedDefaultTab(app, type) {
   const ws = app?.workspace;
   if (!ws || !type) return false;
-  const decision = seedDecision(type, readRecord(app), rightLeaves(app).map(typeOfLeaf).concat((ws.getLeavesOfType?.(type) || []).map(() => type)));
-  if (decision === "done") return false;
-  if (decision === "add") {
+  const leaves = rightLeaves(app);
+  const plan = defaultTabPlan(type, readRecord(app), leaves.map(typeOfLeaf), (ws.getLeavesOfType?.(type) || []).map(() => type));
+  for (const index of plan.close) { try { leaves[index].detach(); } catch { continue; } }
+  if (plan.seed === "done") return false;
+  if (plan.seed === "add") {
     if (typeof ws.ensureSideLeaf === "function") await ws.ensureSideLeaf(type, "right", { reveal: false, active: false });
     else await ws.getRightLeaf?.(false)?.setViewState?.({ type, active: false });
   }
   const latest = readRecord(app);
   writeRecord(app, { ...latest, seeded: [...latest.seeded, type] });
-  return decision === "add";
+  return plan.seed === "add";
 }
 
 function noteActiveLeaf(app, leaf) {
@@ -224,9 +252,12 @@ function useSidebarTabs(plugin, { defaultTab = "" } = {}) {
   }
   const lifetime = new AbortController();
   plugin.register?.(() => { lifetime.abort(); releaseGuard(app); });
-  const ready = () => { settleStartup(app); if (defaultTab) void seedDefaultTab(app, defaultTab).catch(() => false); };
+  const ready = async () => {
+    settleStartup(app);
+    if (defaultTab && await viewsRestored(app, { signal: lifetime.signal })) await seedDefaultTab(app, defaultTab);
+  };
   const { startupScheduler } = require("./startup");
-  void startupScheduler(app).when("layout", { signal: lifetime.signal }).then(reached => { if (reached && !lifetime.signal.aborted) ready(); });
+  void startupScheduler(app).when("layout", { signal: lifetime.signal }).then(reached => (reached && !lifetime.signal.aborted ? ready() : false)).catch(() => false);
   return true;
 }
 
@@ -240,6 +271,6 @@ async function revealSideView(app, view) {
 
 module.exports = {
   SIDEBAR_TABS_KEY, SIDEBAR_TABS_FORMAT, CLOSED_BY_DEFAULT, DEFAULT_RIGHT_TABS, DEVICE_TABS,
-  readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, withoutTabs, withDeviceTabs,
-  guardStartup, releaseGuard, settleStartup, closeReAdded, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
+  readRecord, writeRecord, closedTypes, refusesSideLeaf, keptAfterActive, keptAfterLayout, seedDecision, defaultTabPlan, withoutTabs, withDeviceTabs,
+  guardStartup, releaseGuard, settleStartup, closeReAdded, viewsRestored, seedDefaultTab, noteActiveLeaf, noteLayout, applyDefaults, useSidebarTabs, revealSideView,
 };
