@@ -88,7 +88,7 @@ function growSpan(structure, span) {
     const extent = extentOf(block);
     if (extent.from > span.from || extent.to < span.to || (extent.from === span.from && extent.to === span.to)) continue;
     const length = extent.to - extent.from;
-    if (length < size) { best = block; size = length; }
+    if (length <= size) { best = block; size = length; }
   }
   return best ? spanOf(best, best, best) : null;
 }

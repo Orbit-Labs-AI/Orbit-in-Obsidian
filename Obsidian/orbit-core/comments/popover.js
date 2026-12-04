@@ -132,6 +132,7 @@ class CommentPopover {
       if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
       else void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } }, () => {});
     }
+    if (!plugin.app.vault.getAbstractFileByPath?.(path)) node(content, "p", "orbit-comments-popover-gone", "The note of this comment no longer exists.").setAttribute("role", "status");
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");
