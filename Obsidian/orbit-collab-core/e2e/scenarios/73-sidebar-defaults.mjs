@@ -22,6 +22,33 @@ const ribbonOf = (host, id) => host.eval(id => {
   return { listed: true, shown: true, label: button.getAttribute('aria-label') || '', icon: Boolean(button.querySelector('svg')), x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 }, id);
 
+const traceReload = (host, ids, { settleMs = 3000 } = {}) => host.eval(async (ids, settleMs) => {
+  const ws = window.app.workspace, plugins = window.app.plugins, t0 = performance.now(), log = [], calls = [];
+  const leaves = () => { const out = []; const walk = item => { if (!item) return; if (typeof item.getViewState === 'function' && !Array.isArray(item.children)) { out.push({ id: item.id, type: item.getViewState().type, view: item.view?.getViewType?.() || '', deferred: Boolean(item.isDeferred) }); return; } for (const child of item.children || []) walk(child); }; walk(ws.rightSplit); return out; };
+  const snap = label => log.push({ t: Math.round(performance.now() - t0), label, leaves: leaves() });
+  const own = Object.hasOwn(ws, 'ensureSideLeaf'), original = ws.ensureSideLeaf;
+  ws.ensureSideLeaf = function (...args) { calls.push({ t: Math.round(performance.now() - t0), type: args[0], side: args[1], options: JSON.stringify(args[2] || {}), seen: leaves().map(item => item.type) }); return original.apply(this, args); };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    snap('before');
+    for (const id of ids) {
+      await plugins.disablePlugin(id); snap(id + ' disabled');
+      try { await plugins.loadManifests?.(); } catch {}
+      await plugins.enablePlugin(id); snap(id + ' enabled');
+      await pause(0); snap(id + ' +0 ms');
+      await pause(100); snap(id + ' +100 ms');
+      await pause(900); snap(id + ' +1000 ms');
+    }
+    await pause(settleMs); snap('settled');
+  } finally { if (own) ws.ensureSideLeaf = original; else delete ws.ensureSideLeaf; }
+  let record = null;
+  try { record = window.app.loadLocalStorage('orbit-sidebar-tabs'); } catch { record = null; }
+  return { log, calls, record };
+}, ids, settleMs);
+
+const rightOf = (trace, label = 'settled') => trace.log.find(entry => entry.label === label)?.leaves || [];
+const idsOf = (leaves, type) => leaves.filter(item => item.type === type).map(item => item.id);
+
 async function closeDialogs(host) {
   for (let press = 0; press < 4 && await host.eval(() => Boolean(document.querySelector('.modal-container'))); press += 1) { await host.key('Escape', 'Escape', 27); await sleep(300); }
 }
@@ -92,6 +119,55 @@ export default {
       const afterNotify = await sidebar(bob);
       ctx.check('the Notify ribbon button opens the Notify tab and focuses it', !afterNotify.collapsed && afterNotify.active === NOTIFY, afterNotify);
       await ctx.shot(bob, 'ribbon-notify');
+    });
+    await ctx.step('reload in a running app on a device that comes from 0.1.0-dev.18', async () => {
+      await bob.eval(type => { const leaf = window.app.workspace.getLeavesOfType(type)[0]; if (leaf) window.app.workspace.setActiveLeaf(leaf, { focus: false }); return true; }, NOTIFY);
+      await sleep(600);
+      await bob.relaunch();
+      await sleep(SETTLE_MS);
+      await closeDialogs(bob);
+      await bob.eval(() => { window.app.saveLocalStorage('orbit-sidebar-tabs', null); return true; });
+      const loaded = await bob.eval(async type => { const leaf = window.app.workspace.getLeavesOfType(type)[0]; await leaf?.loadIfDeferred?.(); return Boolean(leaf && !leaf.isDeferred); }, COMMENTS);
+      ctx.check('before the reload the Comments tab is loaded in the background and the Notify tab is the active tab, as on the maintainer\'s device', loaded);
+      const trace = await traceReload(bob, ['orbit-comments', 'orbit-notify']);
+      ctx.note('reload trace: ' + JSON.stringify(trace.log.map(entry => [entry.t, entry.label, entry.leaves.map(item => [item.type, item.view, item.deferred ? 'deferred' : 'loaded', item.id.slice(0, 6)])])));
+      ctx.note('ensureSideLeaf calls: ' + JSON.stringify(trace.calls));
+      const before = rightOf(trace, 'before'), after = rightOf(trace);
+      ctx.check('after the reload the right sidebar holds exactly one Notify and one Comments tab', idsOf(after, NOTIFY).length === 1 && idsOf(after, COMMENTS).length === 1, { before: before.map(item => item.type), after: after.map(item => item.type) });
+      ctx.check('the old tabs stay, in their places', JSON.stringify(after.map(item => item.id)) === JSON.stringify(before.map(item => item.id)), { before: before.map(item => item.id), after: after.map(item => item.id) });
+      ctx.check('the device marks both default tabs as seeded', [NOTIFY, COMMENTS].every(type => trace.record?.seeded?.includes(type)), trace.record);
+      ctx.check('no default tab is added during the reload', !trace.calls.some(call => [NOTIFY, COMMENTS].includes(call.type)), trace.calls);
+    });
+    await ctx.step('reload after the member closed Comments', async () => {
+      await bob.eval(type => { for (const leaf of window.app.workspace.getLeavesOfType(type)) leaf.detach(); return true; }, COMMENTS);
+      await sleep(600);
+      const trace = await traceReload(bob, ['orbit-comments'], { settleMs: 1500 });
+      ctx.check('a reload adds no Comments tab that the member closed', idsOf(rightOf(trace), COMMENTS).length === 0 && !trace.calls.some(call => call.type === COMMENTS), { after: rightOf(trace).map(item => item.type), calls: trace.calls });
+    });
+    await ctx.step('reload with no record and no tab', async () => {
+      await bob.eval(() => { window.app.saveLocalStorage('orbit-sidebar-tabs', null); return true; });
+      const trace = await traceReload(bob, ['orbit-comments'], { settleMs: 1500 });
+      ctx.check('a reload with no record and no Comments tab adds exactly one', idsOf(rightOf(trace), COMMENTS).length === 1 && trace.record?.seeded?.includes(COMMENTS), { after: rightOf(trace).map(item => item.type), record: trace.record });
+    });
+    await ctx.step('repair of surplus default tabs at the next plugin start', async () => {
+      await bob.eval(closed => { const types = []; const walk = item => { if (!item) return; if (typeof item.getViewState === 'function' && !Array.isArray(item.children)) { types.push(item.getViewState().type); return; } for (const child of item.children || []) walk(child); }; walk(window.app.workspace.rightSplit); window.app.saveLocalStorage('orbit-sidebar-tabs', { v: 1, seeded: ['orbit-notify-inbox', 'orbit-comments-sidebar'], kept: closed.filter(type => types.includes(type)) }); return true; }, CLOSED);
+      await bob.eval(async types => { for (const type of types) await window.app.workspace.getRightLeaf(false).setViewState({ type, active: false }); return true; }, [NOTIFY, COMMENTS]);
+      await sleep(600);
+      const trace = await traceReload(bob, ['orbit-notify'], { settleMs: 2500 });
+      const before = rightOf(trace, 'before'), after = rightOf(trace);
+      const without = (leaves, type) => leaves.filter(item => item.type !== type).map(item => item.id);
+      ctx.check('a reload of Orbit Notify with two Notify tabs closes the surplus and keeps the earliest', idsOf(before, NOTIFY).length === 2 && JSON.stringify(idsOf(after, NOTIFY)) === JSON.stringify(idsOf(before, NOTIFY).slice(0, 1)), { before: before.map(item => [item.type, item.id.slice(0, 6)]), after: after.map(item => [item.type, item.id.slice(0, 6)]) });
+      ctx.check('that reload closes no tab of another type, not even the second Comments tab', JSON.stringify(without(after, NOTIFY)) === JSON.stringify(without(before, NOTIFY)) && idsOf(after, COMMENTS).length === 2, { before: before.map(item => item.type), after: after.map(item => item.type) });
+      await sleep(1500);
+      const cold = await sidebar(bob);
+      await bob.relaunch();
+      await sleep(SETTLE_MS);
+      await closeDialogs(bob);
+      const restarted = await sidebar(bob);
+      const firstComments = cold.types.indexOf(COMMENTS);
+      ctx.check('after a restart with two Comments tabs in the saved layout, one Comments tab remains', restarted.types.filter(type => type === COMMENTS).length === 1, { before: cold.types, after: restarted.types });
+      ctx.check('the restart keeps every other tab and the order of the right sidebar', JSON.stringify(restarted.types) === JSON.stringify(cold.types.filter((type, index) => type !== COMMENTS || index === firstComments)), { before: cold.types, after: restarted.types });
+      await ctx.shot(bob, 'after-repair');
     });
     const errors = await ctx.consoleErrors(bob, /sidebar|ensureSideLeaf|orbit/i);
     ctx.check('no console error from the sidebar defaults', !errors.length, errors);
