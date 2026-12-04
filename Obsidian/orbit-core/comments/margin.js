@@ -246,7 +246,11 @@ class DraftCard {
     el.style.setProperty("--orbit-person-hue", String(personColor(capture.actor)));
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
     if (this.document) node(quote, "span", "").textContent = t("Whole document");
-    else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
+    else {
+      const render = node(quote, "div", "orbit-comments-quote-render"), fold = require("./quote-fold").foldQuote(render);
+      this.owner.register(() => fold?.dispose());
+      void Promise.resolve(liveMarkdown(rail.app, this.owner, render, path).update(rail.plugin.passageMarkdown(capture.anchor))).then(() => { fold?.refresh(); rail.invalidateHeight?.(DRAFT); }, () => {});
+    }
     this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
@@ -298,6 +302,7 @@ class DraftCard {
   destroy() {
     if (this.settling?.timer != null) this.rail.win?.clearTimeout?.(this.settling.timer);
     this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove();
+    this.rail.plugin?.composeEnded?.(this.capture);
   }
 }
 

@@ -16,4 +16,12 @@ module.exports = {
   "Written by the agent {agent}": "由智能体 {agent} 写下",
   "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 写下",
   "Written by an agent for @{login}": "由智能体代 @{login} 写下",
+  "Everyone": "所有人",
+  "Yourself": "你",
+  "Every {agent}": "所有 {agent}",
+  "Every agent": "所有智能体",
+  "All your agents": "你的所有智能体",
+  "Every agent of @{login}": "@{login} 的所有智能体",
+  "Your agent {agent}": "你的智能体 {agent}",
+  "{agent} of @{login}": "@{login} 的 {agent}",
 };

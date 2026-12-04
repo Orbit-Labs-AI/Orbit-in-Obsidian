@@ -65,7 +65,9 @@ class CommentPopover {
   quote(parent, current, markdown, path, whole = false) {
     const box = node(parent, "div", `orbit-comments-popover-quote${whole ? " is-document" : ""}`);
     if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : "The commented text was changed or removed."); return box; }
-    void liveMarkdown(this.plugin.app, current.owner, box, path).update(markdown);
+    const fold = require("./quote-fold").foldQuote(box);
+    current.owner.register(() => fold?.dispose());
+    void Promise.resolve(liveMarkdown(this.plugin.app, current.owner, box, path).update(markdown)).then(() => fold?.refresh(), () => {});
     return box;
   }
   compose(capture, anchor) {
@@ -165,6 +167,7 @@ class CommentPopover {
     current.probe.remove();
     this.plugin.removeChild(current.owner);
     if (focusInside && current.returnFocus?.isConnected) current.returnFocus.focus?.({ preventScroll: true });
+    if (current.capture) this.plugin.composeEnded?.(current.capture);
   }
 }
 module.exports = { CommentPopover, POPOVER_WIDTH_PX };
