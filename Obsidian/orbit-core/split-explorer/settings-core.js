@@ -1,127 +1,85 @@
 'use strict';
 
-const { AGENT, SECTIONS, LAYOUTS } = require('./constants');
+const { AGENT, HUMAN } = require('./constants');
 
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CORE_DEFAULTS = Object.freeze({
-  property: 'workspace',
-  language: 'zh',
-  rules: Object.freeze(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']),
-  labels: true,
-  position: 'below',
-  moves: 'vault',
-  showHidden: true,
-  hiddenSection: AGENT,
-  hidden: Object.freeze([]),
-  history: true,
-  archive: 'Archive',
-  layout: 'panes',
-  switcher: '',
-  newestFirst: true,
-  hiddenExtensions: Object.freeze([]),
+  property: 'workspace', language: 'zh', rules: Object.freeze(['AGENTS.md']), labels: true, position: 'below',
+  moves: 'vault', showHidden: true, hiddenSection: AGENT, hidden: Object.freeze([]), history: true,
+  archive: 'Archive', layout: 'panes', switcher: '', newestFirst: true, hiddenExtensions: Object.freeze([]),
+});
+const CORE_SWITCHER_EXAMPLES = Object.freeze([]);
+const VAULT_EXAMPLES = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+const DEVICE_EXAMPLES = Object.freeze([0, 2, 6, 8, 10]);
+
+const cleanLines = (ls) => (Array.isArray(ls) ? ls.filter((l) => typeof l === 'string').map((l) => l.trim()).filter(Boolean) : []);
+const sameLines = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+const isHiddenPath = (p) => /(?:^|\/)\./.test(p);
+const safeVaultPath = (p) => typeof p === 'string' && Boolean(p) && !/[\\\x00-\x1f]/.test(p) && p.split('/').every((x) => x && x !== '.' && x !== '..');
+const safePropertyKey = (v) => { const n = typeof v === 'string' ? v.trim() : ''; return Boolean(n) && !RESERVED_KEYS.has(n.toLowerCase()); };
+const cleanPropertyName = (v, fb = CORE_DEFAULTS.property) => (safePropertyKey(v) ? v.trim() : fb);
+const parseExtensions = (v) => [...new Set((Array.isArray(v) ? v : typeof v === 'string' ? [v] : []).filter((s) => typeof s === 'string').flatMap((s) => s.split(/[\s,;]+/)).map((s) => s.trim().replace(/^\.+/, '').toLowerCase()).filter((s) => /^[a-z0-9][a-z0-9._+-]*$/.test(s)))];
+const cleanSwitcher = (v) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).join('\n').replace(/^\n+|\n+$/g, '') : '');
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const errorInfo = (e) => ({ name: String(e?.name ?? 'Error').slice(0, 60), message: String(e?.message ?? e ?? '').slice(0, 300) });
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const setDomFlag = (el, key, cls, val, attr = null) => {
+  if (!el || el[key] === val) return;
+  el[key] = val;
+  el.toggleClass?.(cls, val);
+  if (attr) el.setAttribute?.(attr, String(val));
+};
+const setDomTip = (el, tip, setTooltip, placement) => {
+  if (!el || el.dataset?.tip === tip) return false;
+  if (el.dataset) el.dataset.tip = tip;
+  el.setAttribute?.('aria-label', tip);
+  setTooltip?.(el, tip, placement ? { placement } : undefined);
+  return true;
+};
+const addMenuItem = (menu, title, icon, onClick, { sec, own, checked } = {}) => menu.addItem((i) => {
+  if (own) i.splitExplorerOwn = true;
+  if (sec) i.setSection?.(sec);
+  i.setTitle(title);
+  if (icon) i.setIcon?.(icon);
+  if (checked !== undefined) i.setChecked?.(checked);
+  return i.onClick(onClick);
 });
 
-const POSITIONS = Object.freeze(['below', 'above']);
-const MOVE_TARGETS = Object.freeze(['vault', 'device']);
-const VAULT_EXAMPLES = Object.freeze([2, 6, 4, 1, 8, 9, 10]);
-const DEVICE_EXAMPLES = Object.freeze([0, 5, 3, 7]);
-const CORE_SWITCHER_EXAMPLES = Object.freeze([
-  ['Notes = book-open\nProjects = folder-kanban\n\nReference = library', 'Workspace panes · 工作区面板'],
-]);
-
-function safeVaultPath(path) {
-  return typeof path === 'string' && path.length > 0 && !/[\\\x00-\x1f]/.test(path)
-    && path.split('/').every((part) => part && part !== '.' && part !== '..');
-}
-
-function safePropertyKey(key) {
-  return typeof key === 'string' && Boolean(key.trim())
-    && !['__proto__', 'constructor', 'prototype'].includes(key.trim().toLowerCase());
-}
-
-function isHiddenPath(path) {
-  return String(path).split('/').some((name) => name.startsWith('.'));
-}
-
-function parseExtensions(text) {
-  const seen = new Set();
-  for (const part of String(text ?? '').split(/[\s,;]+/)) {
-    const extension = part.trim().replace(/^\.+/, '').toLowerCase();
-    if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(extension)) seen.add(extension);
-  }
-  return [...seen];
-}
-
-function cleanLines(lines) {
-  return lines.map((line) => line.trim()).filter(Boolean);
-}
-
-function sameLines(a, b) {
-  return a.length === b.length && a.every((line, index) => line === b[index]);
-}
-
 function sameValue(a, b) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
 }
 
-function localDate(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function errorInfo(error) {
-  return { name: String(error?.name ?? 'Error').slice(0, 60), message: String(error?.message ?? error ?? '').slice(0, 300) };
-}
-
-function sanitizeCoreSettings(saved, extraDefaults = null, extraSanitizer = null) {
-  const base = extraDefaults ? { ...CORE_DEFAULTS, ...extraDefaults } : CORE_DEFAULTS;
-  const settings = {
-    ...base,
-    rules: [...CORE_DEFAULTS.rules],
-    hidden: [...CORE_DEFAULTS.hidden],
-    hiddenExtensions: [...CORE_DEFAULTS.hiddenExtensions],
+function sanitizeCoreSettings(saved, defaults = CORE_DEFAULTS, extend = null) {
+  const s = saved && typeof saved === 'object' ? saved : {};
+  const arch = typeof s.archive === 'string' ? s.archive.trim().replace(/^\/+|\/+$/g, '') : null;
+  const out = {
+    ...defaults,
+    property: cleanPropertyName(s.property, defaults.property),
+    language: ['zh', 'en', 'auto'].includes(s.language) ? s.language : defaults.language,
+    rules: Array.isArray(s.rules) ? cleanLines(s.rules) : [...defaults.rules],
+    labels: typeof s.labels === 'boolean' ? s.labels : defaults.labels,
+    position: s.position === 'above' || s.position === 'below' ? s.position : defaults.position,
+    moves: s.moves === 'device' || s.moves === 'vault' ? s.moves : defaults.moves,
+    showHidden: typeof s.showHidden === 'boolean' ? s.showHidden : defaults.showHidden,
+    hiddenSection: s.hiddenSection === AGENT || s.hiddenSection === HUMAN ? s.hiddenSection : defaults.hiddenSection,
+    hidden: Array.isArray(s.hidden) ? cleanLines(s.hidden) : [...defaults.hidden],
+    history: typeof s.history === 'boolean' ? s.history : defaults.history,
+    archive: arch === '' || (arch && safeVaultPath(arch)) ? arch : defaults.archive,
+    layout: s.layout === 'lists' ? 'lists' : s.layout === 'panes' || s.layout === 'switch' ? 'panes' : defaults.layout,
+    switcher: typeof s.switcher === 'string' ? cleanSwitcher(s.switcher) : defaults.switcher,
+    newestFirst: typeof s.newestFirst === 'boolean' ? s.newestFirst : defaults.newestFirst,
+    hiddenExtensions: Array.isArray(s.hiddenExtensions) ? parseExtensions(s.hiddenExtensions) : [...defaults.hiddenExtensions],
   };
-  if (safePropertyKey(saved?.property)) settings.property = saved.property.trim();
-  if (['zh', 'en', 'auto'].includes(saved?.language)) settings.language = saved.language;
-  if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
-  if (typeof saved?.labels === 'boolean') settings.labels = saved.labels;
-  if (POSITIONS.includes(saved?.position)) settings.position = saved.position;
-  if (MOVE_TARGETS.includes(saved?.moves)) settings.moves = saved.moves;
-  if (typeof saved?.showHidden === 'boolean') settings.showHidden = saved.showHidden;
-  if (SECTIONS.includes(saved?.hiddenSection)) settings.hiddenSection = saved.hiddenSection;
-  if (Array.isArray(saved?.hidden)) settings.hidden = cleanLines(saved.hidden.filter((line) => typeof line === 'string'));
-  if (typeof saved?.history === 'boolean') settings.history = saved.history;
-  if (typeof saved?.archive === 'string') {
-    const archive = saved.archive.trim().replace(/^\/+|\/+$/g, '');
-    if (!archive || (safeVaultPath(archive) && !isHiddenPath(archive))) settings.archive = archive;
-  }
-  if (LAYOUTS.includes(saved?.layout)) settings.layout = saved.layout;
-  else if (saved?.layout === 'switch') settings.layout = 'panes';
-  if (typeof saved?.newestFirst === 'boolean') settings.newestFirst = saved.newestFirst;
-  if (Array.isArray(saved?.hiddenExtensions)) {
-    settings.hiddenExtensions = parseExtensions(saved.hiddenExtensions.filter((item) => typeof item === 'string').join(' '));
-  }
-  if (typeof saved?.switcher === 'string') {
-    settings.switcher = saved.switcher.replace(/\r\n/g, '\n').replace(/\s+$/, '').slice(0, 4000);
-  }
-  if (typeof extraSanitizer === 'function') extraSanitizer(settings, saved);
-  return settings;
+  if (typeof extend === 'function') extend(out, s);
+  return out;
 }
 
 module.exports = {
-  CORE_DEFAULTS,
-  POSITIONS,
-  MOVE_TARGETS,
-  VAULT_EXAMPLES,
-  DEVICE_EXAMPLES,
-  CORE_SWITCHER_EXAMPLES,
-  safeVaultPath,
-  safePropertyKey,
-  isHiddenPath,
-  parseExtensions,
-  cleanLines,
-  sameLines,
-  sameValue,
-  localDate,
-  errorInfo,
-  sanitizeCoreSettings,
+  CORE_DEFAULTS, CORE_SWITCHER_EXAMPLES, DEVICE_EXAMPLES, RESERVED_KEYS, VAULT_EXAMPLES,
+  addMenuItem, cleanLines, cleanPropertyName, cleanSwitcher, errorInfo, isHiddenPath, localDate, nowMs,
+  parseExtensions, safePropertyKey, safeVaultPath, sameLines, sameValue, sanitizeCoreSettings, setDomFlag, setDomTip,
 };

@@ -42,93 +42,30 @@ const { registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 const { SplitExplorerSettingTab } = __orbitUse("orbit-core/split-explorer/settings-tab.js");
 const { SplitExplorerCorePlugin } = __orbitUse("orbit-core/split-explorer/explorer-core.js");
 const { releaseKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
-const collab = __orbitUse("split-explorer/src/collab/index.js");
+__orbitUse("split-explorer/src/collab/strings.js");
+const collabConstants = __orbitUse("split-explorer/src/collab/constants.js");
+const policy = __orbitUse("split-explorer/src/collab/policy.js");
+const reviews = __orbitUse("split-explorer/src/collab/reviews.js");
+const suite = __orbitUse("split-explorer/src/collab/suite.js");
 
-registerCatalogs([() => __orbitUse("orbit-core/locales/shared/loading.js"), () => __orbitUse("orbit-core/locales/shared/common.js")]);
+registerCatalogs([
+  () => __orbitUse("orbit-core/locales/shared/loading.js"),
+  () => __orbitUse("orbit-core/locales/shared/common.js"),
+  () => __orbitUse("orbit-core/locales/shared/keyed-list.js"),
+]);
 
 class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   constructor(...args) {
     super(...args);
     this.login = null;
-    this.suite = new collab.CollabSuite(this);
+    this.suite = new suite.CollabSuite(this);
   }
-
-  defaults() {
-    return collab.DEFAULTS;
-  }
-
-  sanitize(saved) {
-    return collab.sanitizeSettings(saved);
-  }
-
-  refreshLogin() {
-    return this.suite.policy.refreshLogin();
-  }
-
-  showMemberFolders() {
-    return this.suite.expandOwnFolders();
-  }
-
-  get reviewLists() {
-    return this.suite.reviews.reviewLists;
-  }
-
-  reviewer() {
-    return this.suite.reviews.reviewer();
-  }
-
-  reviewable(view) {
-    return this.suite.reviews.reviewable(view);
-  }
-
-  loadReviews(options) {
-    return this.suite.reviews.loadReviews(options);
-  }
-
-  noteReview(file) {
-    return this.suite.reviews.noteReview(file);
-  }
-
-  markReview(files) {
-    return this.suite.reviews.markReview(files);
-  }
-
-  reviewPages(pane) {
-    return this.suite.reviews.reviewPages(pane);
-  }
-
-  reviewCount(view) {
-    return this.suite.reviews.reviewCount(view);
-  }
-
-  setReview(view, on) {
-    return this.suite.reviews.setReview(view, on);
-  }
-
-  moreReviewRows(view, state, count) {
-    return this.suite.reviews.moreReviewRows(view, state, count);
-  }
-
-  reviewRow(list, item, active) {
-    return this.suite.reviews.reviewRow(list, item, active);
-  }
-
-  reviewListKey(view, event, state) {
-    return this.suite.reviews.reviewListKey(view, event, state);
-  }
-
-  moveHistory() {
-    return this.suite.moveHistory();
-  }
-
-  teamSettings() {
-    return this.suite.policy.teamSettings();
-  }
-
-  propertyOrder() {
-    return this.suite.propertyOrder();
-  }
-
+  defaults() { return policy.DEFAULTS; }
+  sanitize(saved) { return policy.sanitizeSettings(saved); }
+  get reviewLists() { return this.suite.reviews.reviewLists; }
+  showMemberFolders() { return this.suite.expandOwnFolders(); }
+  moveHistory() { return this.suite.moveHistory(); }
+  propertyOrder() { return this.suite.propertyOrder(); }
   onunload() {
     super.onunload();
     __orbitUse("orbit-core/ui/floating.js").closeOverlays(this);
@@ -136,30 +73,18 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   }
 }
 
+for (const m of ['refreshLogin', 'teamSettings']) SplitExplorerPlugin.prototype[m] = function (...a) { return this.suite.policy[m](...a); };
+for (const m of ['reviewer', 'reviewable', 'loadReviews', 'noteReview', 'markReview', 'reviewPages', 'reviewCount', 'setReview', 'moreReviewRows', 'reviewRow', 'reviewListKey']) {
+  SplitExplorerPlugin.prototype[m] = function (...a) { return this.suite.reviews[m](...a); };
+}
+
 const exportBag = {
-  ...constants,
-  ...settingsCore,
-  ...stringsCore,
-  ...rules,
-  ...hidden,
-  ...diskMove,
-  ...history,
-  ...classifier,
-  ...obsidianHooks,
-  ...modals,
-  ...collab,
-  SplitExplorerSettingTab,
-  SplitExplorerCorePlugin,
-  SplitExplorerPlugin,
+  ...constants, ...settingsCore, ...stringsCore, ...rules, ...hidden, ...diskMove, ...history, ...classifier,
+  ...obsidianHooks, ...modals, ...collabConstants, ...policy, ...reviews, ...suite,
+  SplitExplorerSettingTab, SplitExplorerCorePlugin, SplitExplorerPlugin,
 };
-Object.defineProperty(exportBag, 'T', {
-  enumerable: true,
-  get: () => stringsCore.getT(),
-});
-Object.defineProperty(exportBag, 'sections', {
-  enumerable: true,
-  get: () => __orbitUse("orbit-core/split-explorer/sections.js"),
-});
+Object.defineProperty(exportBag, 'T', { enumerable: true, get: () => stringsCore.getT() });
+Object.defineProperty(exportBag, 'sections', { enumerable: true, get: () => __orbitUse("orbit-core/split-explorer/sections.js") });
 SplitExplorerPlugin.__exports = Object.freeze(exportBag);
 
 module.exports = SplitExplorerPlugin;
@@ -170,783 +95,389 @@ module.exports = SplitExplorerPlugin;
 
 const { AGENT, CORE_VIEW, MIDDLE_VIEW, AGENT_VIEW, FOLDED_ROW_HEIGHT, AGENT_FOLD_KEY, AGENT_HEIGHT_KEY } = __orbitUse("orbit-core/split-explorer/constants.js");
 
-const SECTION_KEYS = Object.freeze(['upper', 'middle', AGENT]);
-const VIEW_SECTIONS = Object.freeze([[CORE_VIEW, 'upper'], [MIDDLE_VIEW, 'middle'], [AGENT_VIEW, AGENT]]);
-const SECTIONS_KEY = 'split-explorer-sections';
-const SECTIONS_ACCOUNT_KEY = 'split-explorer-sections-account';
+const KEYS = Object.freeze(['upper', 'middle', AGENT]);
+const VIEWS = Object.freeze([[CORE_VIEW, 'upper'], [MIDDLE_VIEW, 'middle'], [AGENT_VIEW, AGENT]]);
+const SECTIONS_KEY = 'split-explorer-sections', SECTIONS_ACCOUNT_KEY = 'split-explorer-sections-account';
 const ACCOUNT = /^[a-z\d](?:[a-z\d-]{0,38})$/;
-const SECTIONS_VERSION = 1;
-const MIN_SECTION_PX = 200;
-const KEY_STEP_PX = 16;
-const KEY_PAGE_PX = 96;
-const SIZE_TOLERANCE = 0.05;
-const MIN_HEAD_PX = 20;
-const HEAD_BORDER_PX = 2;
-const ANNOUNCE_MS = 500;
-const MAX_DIMENSION = 99.99;
-const MIN_DIMENSION = 0.01;
+const SEP_KEYS = Object.freeze([[[], 'ArrowUp'], [[], 'ArrowDown'], [['Shift'], 'ArrowUp'], [['Shift'], 'ArrowDown'], [[], 'PageUp'], [[], 'PageDown'], [[], 'Home'], [[], 'End']]);
+const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
+const OVERLAYS = ['modal-container', 'menu', 'suggestion-container', 'orbit-ui-overlay'];
+const LAYERS = OVERLAYS.map((c) => `:scope > .${c}`).join(', ');
+const BEHIND = '.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark';
+const SEP_ATTRS = 'tabindex role aria-orientation aria-label aria-valuemin aria-valuemax aria-valuenow aria-valuetext data-action'.split(' ');
 
-const SEPARATOR_KEYS = Object.freeze([[[], 'ArrowUp'], [[], 'ArrowDown'], [['Shift'], 'ArrowUp'], [['Shift'], 'ArrowDown'], [[], 'PageUp'], [[], 'PageDown'], [[], 'Home'], [[], 'End']]);
+const sum = (vs) => vs.reduce((a, b) => a + b, 0);
+const growOf = (d) => (Number.isFinite(d) && d > 0 && d < 100 ? d : 1);
+const unfolded = (g, tot) => { const a = sum(g); return g.map((v) => (a > 0 ? (tot * v) / a : 0)); };
+const toDims = (sz) => { const a = sum(sz); return a > 0 ? sz.map((v) => Math.min(99.99, Math.max(0.01, (100 * v) / a))) : null; };
+const rectOf = (el) => { try { const r = el?.getBoundingClientRect?.(); return r && Number.isFinite(r.top) && Number.isFinite(r.height) ? r : null; } catch { return null; } };
+const shown = (el) => { try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; } catch { return false; } };
 
-const sum = (values) => values.reduce((total, value) => total + value, 0);
-const growOf = (dimension) => (Number.isFinite(dimension) && dimension > 0 && dimension < 100 ? dimension : 1);
-
-function receiverOf(index, folded) {
-  for (let at = index + 1; at < folded.length; at += 1) if (!folded[at]) return at;
-  for (let at = index - 1; at >= 0; at -= 1) if (!folded[at]) return at;
-  return -1;
+function neighbors(f, idx) {
+  const ord = [];
+  for (let i = idx + 1; i < f.length; i++) if (!f[i]) ord.push(i);
+  for (let i = idx - 1; i >= 0; i--) if (!f[i]) ord.push(i);
+  return ord;
 }
 
-function unfoldedSizes(grows, total) {
-  const all = sum(grows);
-  return grows.map((grow) => (all > 0 ? (total * grow) / all : 0));
-}
+const receiverOf = (idx, f) => neighbors(f, idx)[0] ?? -1;
 
 function visibleSizes({ grows, folded, heads, total }) {
-  const unfolded = unfoldedSizes(grows, total);
-  const sizes = unfolded.slice();
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    sizes[at] = heads[at];
-    const receiver = receiverOf(at, folded);
-    if (receiver >= 0) sizes[receiver] += unfolded[at] - heads[at];
-  }
-  return sizes;
+  const u = unfolded(grows, total), sz = u.slice();
+  folded.forEach((fd, i) => { if (fd) { sz[i] = heads[i]; const r = receiverOf(i, folded); if (r >= 0) sz[r] += u[i] - heads[i]; } });
+  return sz;
 }
 
 function receiverGrows({ grows, folded, heads, total }) {
-  const out = grows.map(() => null);
+  const out = grows.map(() => null), all = sum(grows);
   if (!(total > 0)) return out;
-  const all = sum(grows);
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    const receiver = receiverOf(at, folded);
-    if (receiver < 0) continue;
-    out[receiver] = (out[receiver] ?? grows[receiver]) + grows[at] - (heads[at] * all) / total;
-  }
-  return out.map((grow) => (grow === null ? null : Math.max(0, grow)));
+  folded.forEach((fd, i) => { const r = fd ? receiverOf(i, folded) : -1; if (r >= 0) out[r] = (out[r] ?? grows[r]) + grows[i] - (heads[i] * all) / total; });
+  return out.map((g) => (g === null ? null : Math.max(0, g)));
 }
 
-function moveBoundary({ sizes, folded, index, delta, min = MIN_SECTION_PX }) {
-  const next = sizes.slice();
-  const before = [];
-  const after = [];
-  for (let at = index; at >= 0; at -= 1) if (!folded[at]) before.push(at);
-  for (let at = index + 1; at < sizes.length; at += 1) if (!folded[at]) after.push(at);
-  if (!before.length || !after.length || !delta) return next;
-  const shrinking = delta > 0 ? after : before;
-  const growing = delta > 0 ? before[0] : after[0];
-  let left = Math.abs(delta);
-  let moved = 0;
-  for (const at of shrinking) {
-    if (left <= 0) break;
-    const take = Math.min(left, Math.max(0, next[at] - min));
-    next[at] -= take;
-    left -= take;
-    moved += take;
-  }
-  next[growing] += moved;
+function takeFrom(sz, order, need, min) {
+  let left = need, moved = 0;
+  for (const i of order) { if (left <= 0) break; const t = Math.min(left, Math.max(0, sz[i] - min)); sz[i] -= t; left -= t; moved += t; }
+  return moved;
+}
+
+function moveBoundary({ sizes, folded, index, delta, min = 200 }) {
+  const next = sizes.slice(), bef = [], aft = [];
+  for (let i = index; i >= 0; i--) if (!folded[i]) bef.push(i);
+  for (let i = index + 1; i < sizes.length; i++) if (!folded[i]) aft.push(i);
+  if (bef.length && aft.length && delta) next[delta > 0 ? bef[0] : aft[0]] += takeFrom(next, delta > 0 ? aft : bef, Math.abs(delta), min);
   return next;
 }
 
-function toDimensions(sizes) {
-  const all = sum(sizes);
-  if (!(all > 0)) return null;
-  return sizes.map((size) => Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, (100 * size) / all)));
-}
-
 function dimensionsFromVisible({ visible, folded, heads, grows, total }) {
-  const remembered = unfoldedSizes(grows, total);
-  const sizes = visible.slice();
-  const held = new Map();
-  for (let at = 0; at < folded.length; at += 1) {
-    if (!folded[at]) continue;
-    sizes[at] = remembered[at];
-    const receiver = receiverOf(at, folded);
-    if (receiver < 0) continue;
-    sizes[receiver] -= remembered[at] - heads[at];
-    held.set(receiver, [...(held.get(receiver) ?? []), at]);
+  const mem = unfolded(grows, total), sz = visible.slice(), held = new Map();
+  folded.forEach((fd, i) => {
+    if (!fd) return;
+    sz[i] = mem[i];
+    const r = receiverOf(i, folded);
+    if (r >= 0) { sz[r] -= mem[i] - heads[i]; (held.get(r) ?? (held.set(r, []), held.get(r))).push(i); }
+  });
+  for (const [r, srcs] of held) {
+    let sh = heads[r] - sz[r];
+    if (sh <= 0) continue;
+    sz[r] = heads[r];
+    for (const i of srcs.sort((a, b) => Math.abs(a - r) - Math.abs(b - r))) { const t = Math.min(sh, Math.max(0, sz[i] - heads[i])); sz[i] -= t; if ((sh -= t) <= 0) break; }
   }
-  for (const [receiver, sources] of held) {
-    let short = heads[receiver] - sizes[receiver];
-    if (short <= 0) continue;
-    sizes[receiver] = heads[receiver];
-    for (const at of sources.sort((a, b) => Math.abs(a - receiver) - Math.abs(b - receiver))) {
-      const take = Math.min(short, Math.max(0, sizes[at] - heads[at]));
-      sizes[at] -= take;
-      short -= take;
-      if (short <= 0) break;
-    }
-  }
-  return toDimensions(sizes);
+  return toDims(sz);
 }
 
-function unfoldDimensions({ grows, folded, index, total, head = 0, min = MIN_SECTION_PX }) {
+function unfoldDimensions({ grows, folded, index, total, head = 0, min = 200 }) {
   if (!(total > 0) || folded[index]) return null;
-  const sizes = unfoldedSizes(grows, total);
-  if (sizes[index] > head + 1) return null;
-  const target = Math.max(min, total / Math.max(1, sizes.length));
-  let left = target - sizes[index];
-  const order = [];
-  for (let at = index + 1; at < sizes.length; at += 1) if (!folded[at]) order.push(at);
-  for (let at = index - 1; at >= 0; at -= 1) if (!folded[at]) order.push(at);
-  let gained = 0;
-  for (const at of order) {
-    if (left <= 0) break;
-    const take = Math.min(left, Math.max(0, sizes[at] - min));
-    sizes[at] -= take;
-    left -= take;
-    gained += take;
-  }
-  if (gained <= 0) return null;
-  sizes[index] += gained;
-  return toDimensions(sizes);
+  const sz = unfolded(grows, total);
+  if (sz[index] > head + 1) return null;
+  const g = takeFrom(sz, neighbors(folded, index), Math.max(min, total / Math.max(1, sz.length)) - sz[index], min);
+  return g > 0 ? (sz[index] += g, toDims(sz)) : null;
 }
 
 function sharesOf(keys, grows) {
-  const shares = {};
-  let total = 0;
-  keys.forEach((key, at) => {
-    if (!key) return;
-    shares[key] = grows[at];
-    total += grows[at];
-  });
-  if (!(total > 0) || Object.keys(shares).length < 2) return null;
-  for (const key of Object.keys(shares)) shares[key] = Math.round((10000 * shares[key]) / total) / 100;
-  return shares;
+  const out = {};
+  let tot = 0;
+  keys.forEach((k, i) => { if (k) { out[k] = grows[i]; tot += grows[i]; } });
+  if (!(tot > 0) || Object.keys(out).length < 2) return null;
+  for (const k of Object.keys(out)) out[k] = Math.round((10000 * out[k]) / tot) / 100;
+  return out;
 }
 
 function restoreDimensions({ keys, grows, stored }) {
   if (!stored) return null;
-  const known = [];
-  keys.forEach((key, at) => {
-    if (key && Number.isFinite(stored[key]) && stored[key] > 0) known.push(at);
-  });
-  if (known.length < 2) return null;
-  const all = sum(grows);
-  const knownShare = sum(known.map((at) => grows[at])) / all;
-  const storedTotal = sum(known.map((at) => stored[keys[at]]));
-  const sizes = grows.map((grow) => (100 * grow) / all);
-  for (const at of known) sizes[at] = (100 * knownShare * stored[keys[at]]) / storedTotal;
-  return toDimensions(sizes);
+  const kn = [];
+  keys.forEach((k, i) => { if (k && Number.isFinite(stored[k]) && stored[k] > 0) kn.push(i); });
+  if (kn.length < 2) return null;
+  const all = sum(grows), ks = sum(kn.map((i) => grows[i])) / all, st = sum(kn.map((i) => stored[keys[i]])), sz = grows.map((g) => (100 * g) / all);
+  for (const i of kn) sz[i] = (100 * ks * stored[keys[i]]) / st;
+  return toDims(sz);
 }
 
-function sameDimensions(left, right, tolerance = SIZE_TOLERANCE) {
-  if (!left || !right || left.length !== right.length) return false;
-  const a = toDimensions(left);
-  const b = toDimensions(right);
-  return Boolean(a && b) && a.every((value, at) => Math.abs(value - b[at]) <= tolerance);
-}
+const sameDimensions = (l, r, tol = 0.05) => { if (!l || !r || l.length !== r.length) return false; const a = toDims(l), b = toDims(r); return Boolean(a && b) && a.every((v, i) => Math.abs(v - b[i]) <= tol); };
 
 function readRecord(raw) {
-  let value = raw;
-  if (typeof value === 'string') {
-    try { value = JSON.parse(value); } catch { return null; }
-  }
-  if (!value || typeof value !== 'object' || value.v !== SECTIONS_VERSION) return null;
+  let v = raw;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return null; } }
+  if (!v || typeof v !== 'object' || v.v !== 1) return null;
   const sizes = {};
-  for (const key of SECTION_KEYS) {
-    const size = value.sizes?.[key];
-    if (Number.isFinite(size) && size > 0 && size <= 100) sizes[key] = size;
-  }
-  const folded = new Set((Array.isArray(value.folded) ? value.folded : []).filter((key) => SECTION_KEYS.includes(key)));
-  return { sizes: Object.keys(sizes).length >= 2 ? sizes : null, folded };
+  for (const k of KEYS) { const s = v.sizes?.[k]; if (Number.isFinite(s) && s > 0 && s <= 100) sizes[k] = s; }
+  return { sizes: Object.keys(sizes).length >= 2 ? sizes : null, folded: new Set((Array.isArray(v.folded) ? v.folded : []).filter((k) => KEYS.includes(k))) };
 }
 
-function legacyAgentFolded(load) {
-  const folded = load(AGENT_FOLD_KEY);
-  return folded === '1' || (folded == null && load(AGENT_HEIGHT_KEY) == null);
+const legacyAgentFolded = (load) => { const f = load(AGENT_FOLD_KEY); return f === '1' || (f == null && load(AGENT_HEIGHT_KEY) == null); };
+
+function mergeShares(stored, cur) {
+  if (!cur || !stored) return cur ?? stored;
+  const kept = Object.keys(stored).filter((k) => !(k in cur)), room = 100 - sum(kept.map((k) => stored[k]));
+  if (!kept.length || room <= 0) return cur;
+  const out = {};
+  for (const k of KEYS) if (k in cur) out[k] = Math.round(cur[k] * room) / 100; else if (k in stored) out[k] = stored[k];
+  return out;
 }
 
-function mergeShares(stored, current) {
-  if (!current) return stored;
-  if (!stored) return current;
-  const present = Object.keys(current);
-  const kept = Object.keys(stored).filter((key) => !present.includes(key));
-  const room = 100 - sum(kept.map((key) => stored[key]));
-  if (!kept.length || room <= 0) return current;
-  const merged = {};
-  for (const key of SECTION_KEYS) {
-    if (key in current) merged[key] = Math.round(current[key] * room) / 100;
-    else if (key in stored) merged[key] = stored[key];
-  }
-  return merged;
+const sameShares = (c, s) => Boolean(c && s) && ((ks) => sameDimensions(ks.map((k) => c[k]), ks.map((k) => s[k] ?? 0)))(KEYS.filter((k) => k in c));
+
+function keyScope(app, el, keys = SEP_KEYS) {
+  let Scope; try { ({ Scope } = require('obsidian')); } catch {}
+  const km = app?.keymap;
+  if (typeof Scope !== 'function' || typeof km?.pushScope !== 'function' || !app.scope) return () => {};
+  const sc = new Scope(app.scope);
+  for (const [m, k] of keys) sc.register(m, k, () => true);
+  let on = false;
+  const push = () => { if (!on) try { km.pushScope(sc); on = true; } catch { on = false; } };
+  const pop = () => { if (on) { on = false; try { km.popScope(sc); } catch {} } };
+  el.addEventListener('focusin', push); el.addEventListener('focusout', pop);
+  return () => { pop(); el.removeEventListener('focusin', push); el.removeEventListener('focusout', pop); };
 }
 
-function sameShares(current, stored) {
-  if (!current || !stored) return false;
-  const keys = SECTION_KEYS.filter((key) => key in current);
-  return sameDimensions(keys.map((key) => current[key]), keys.map((key) => stored[key] ?? 0));
-}
-
-function rectOf(el) {
-  try {
-    const rect = el?.getBoundingClientRect?.();
-    return rect && Number.isFinite(rect.top) && Number.isFinite(rect.height) ? rect : null;
-  } catch {
-    return null;
-  }
-}
-
-function shown(el) {
-  try { return Boolean(el?.isConnected) && (el.getClientRects?.().length ?? 0) > 0; } catch { return false; }
-}
-
-function keyScope(app, el, keys = SEPARATOR_KEYS) {
-  let Scope = null;
-  try { ({ Scope } = require('obsidian')); } catch { Scope = null; }
-  const keymap = app?.keymap;
-  if (typeof Scope !== 'function' || typeof keymap?.pushScope !== 'function' || !app.scope) return () => {};
-  const scope = new Scope(app.scope);
-  for (const [modifiers, key] of keys) scope.register(modifiers, key, () => true);
-  let pushed = false;
-  const push = () => {
-    if (pushed) return;
-    try { keymap.pushScope(scope); pushed = true; } catch { pushed = false; }
-  };
-  const pop = () => {
-    if (!pushed) return;
-    pushed = false;
-    try { keymap.popScope(scope); } catch { pushed = false; }
-  };
-  el.addEventListener('focusin', push);
-  el.addEventListener('focusout', pop);
-  return () => {
-    pop();
-    el.removeEventListener('focusin', push);
-    el.removeEventListener('focusout', pop);
-  };
-}
-
-const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
-const LAYERS = ':scope > .modal-container, :scope > .menu, :scope > .suggestion-container, :scope > .orbit-ui-overlay';
-const BEHIND = '.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark';
-
-function layerOpen(doc) {
-  try { return Boolean(doc?.body?.querySelector?.(LAYERS)); } catch { return false; }
-}
-
+const markKeyScope = (app, el) => keyScope(app, el, MARK_KEYS);
 function followLayers(doc, nodes = doc?.querySelectorAll?.(BEHIND) ?? []) {
-  const behind = layerOpen(doc);
-  for (const node of nodes) if (node.inert !== behind) node.inert = behind;
+  let behind = false; try { behind = Boolean(doc?.body?.querySelector?.(LAYERS)); } catch {}
+  for (const n of nodes) if (n.inert !== behind) n.inert = behind;
   return behind;
 }
 
-function markKeyScope(app, el) {
-  return keyScope(app, el, MARK_KEYS);
-}
+const hasOverlay = (ms) => !Array.isArray(ms) || !ms.length || ms.some((m) => [...(m.addedNodes ?? []), ...(m.removedNodes ?? [])].some((n) => n?.classList && OVERLAYS.some((c) => n.classList.contains(c))));
 
 class SectionLayout {
   constructor(plugin, { strings } = {}) {
-    this.plugin = plugin;
-    this.strings = strings;
-    this.folded = new Set();
-    this.sizes = null;
-    this.key = null;
-    this.lastAccount = '';
-    this.seen = null;
-    this.painted = new Set();
-    this.separators = new Map();
-    this.split = null;
-    this.watchAbort = null;
-    this.observer = null;
-    this.drag = null;
-    this.cancelFrame = null;
-    this.live = null;
-    this.announceTimer = null;
-    this.disposed = false;
+    this.plugin = plugin; this.strings = strings;
+    this.folded = new Set(); this.painted = new Set(); this.separators = new Map();
+    this.sizes = this.key = this.seen = this.split = this.watchAbort = this.observer = this.drag = this.cancelFrame = this.live = this.announceTimer = this.announceWin = this.layers = null;
+    this.lastAccount = ''; this.disposed = false;
   }
 
-  get app() {
-    return this.plugin.app;
-  }
-
-  login() {
-    const login = typeof this.plugin.login === 'string' ? this.plugin.login.toLowerCase() : '';
-    return ACCOUNT.test(login) ? login : '';
-  }
-
-  storageKey() {
-    const account = this.login() || this.lastAccount;
-    return account ? `${SECTIONS_KEY}:${account}` : SECTIONS_KEY;
-  }
+  get app() { return this.plugin.app; }
+  login() { const l = typeof this.plugin.login === 'string' ? this.plugin.login.toLowerCase() : ''; return ACCOUNT.test(l) ? l : ''; }
+  storageKey() { const a = this.login() || this.lastAccount; return a ? `${SECTIONS_KEY}:${a}` : SECTIONS_KEY; }
+  isFolded(k) { return this.folded.has(k); }
+  foldedKeys() { return [...this.folded].sort(); }
+  active() { return !this.disposed && !this.plugin.unloading && Boolean(this.plugin.splitActive) && !this.plugin.isUnified?.(); }
+  foldable(g, k) { return Boolean(k && this.plugin.isPanes?.()) && (k === 'upper' || (g?.children?.length ?? 1) === 1); }
+  nameOf(k) { return this.strings?.()?.sectionName?.[k] ?? k ?? ''; }
 
   load() {
-    const load = (name) => this.app.loadLocalStorage?.(name) ?? null;
-    const last = load(SECTIONS_ACCOUNT_KEY);
+    const get = (n) => this.app.loadLocalStorage?.(n) ?? null, last = get(SECTIONS_ACCOUNT_KEY);
     this.lastAccount = typeof last === 'string' && ACCOUNT.test(last) ? last : '';
-    const key = this.storageKey();
-    this.key = key;
-    const record = readRecord(load(key)) ?? (key !== SECTIONS_KEY ? readRecord(load(SECTIONS_KEY)) : null);
-    if (record) {
-      this.sizes = record.sizes;
-      this.folded = record.folded;
-      return;
-    }
-    this.sizes = null;
-    this.folded = new Set(legacyAgentFolded(load) ? [AGENT] : []);
+    this.key = this.storageKey();
+    const rec = readRecord(get(this.key)) ?? (this.key !== SECTIONS_KEY ? readRecord(get(SECTIONS_KEY)) : null);
+    this.sizes = rec ? rec.sizes : null;
+    this.folded = rec ? rec.folded : new Set(legacyAgentFolded(get) ? [AGENT] : []);
   }
 
   save() {
     if (this.disposed) return;
-    const record = { v: SECTIONS_VERSION, folded: [...this.folded].sort() };
-    if (this.sizes) record.sizes = { ...this.sizes };
-    const login = this.login();
-    if (login && login !== this.lastAccount) {
-      this.lastAccount = login;
-      this.app.saveLocalStorage?.(SECTIONS_ACCOUNT_KEY, login);
-    }
-    this.key = this.storageKey();
-    this.app.saveLocalStorage?.(this.key, record);
-  }
-
-  isFolded(key) {
-    return this.folded.has(key);
-  }
-
-  foldedKeys() {
-    return [...this.folded].sort();
-  }
-
-  active() {
-    const plugin = this.plugin;
-    return !this.disposed && !plugin.unloading && Boolean(plugin.splitActive) && !plugin.isUnified?.();
-  }
-
-  foldable(group, key) {
-    if (!key || !this.plugin.isPanes?.()) return false;
-    return key === 'upper' || (group?.children?.length ?? 1) === 1;
-  }
-
-  sectionGroups() {
-    const workspace = this.app.workspace;
-    const groups = new Map();
-    for (const [type, key] of VIEW_SECTIONS) {
-      for (const leaf of workspace?.getLeavesOfType?.(type) ?? []) {
-        const group = leaf?.parent;
-        if (group && !groups.has(group)) groups.set(group, key);
-      }
-    }
-    return groups;
-  }
-
-  findSplit(groups) {
-    for (const type of [AGENT, 'middle', 'upper']) {
-      for (const [group, key] of groups) {
-        if (key !== type) continue;
-        const split = group.parent;
-        if (Array.isArray(split?.children) && split.children.includes(group)) return split;
-      }
-    }
-    return null;
+    const rec = { v: 1, folded: this.foldedKeys(), ...(this.sizes ? { sizes: { ...this.sizes } } : {}) }, l = this.login();
+    if (l && l !== this.lastAccount) { this.lastAccount = l; this.app.saveLocalStorage?.(SECTIONS_ACCOUNT_KEY, l); }
+    this.app.saveLocalStorage?.((this.key = this.storageKey()), rec);
   }
 
   read() {
-    const groups = this.sectionGroups();
-    const split = this.findSplit(groups);
-    const children = Array.isArray(split?.children) ? split.children.slice() : [];
-    if (children.length < 2) return null;
-    const seen = new Set();
-    const keys = children.map((group) => {
-      const key = groups.get(group) ?? null;
-      if (!key || seen.has(key)) return null;
-      seen.add(key);
-      return key;
-    });
-    if (keys.filter(Boolean).length < 2) return null;
-    const grows = children.map((group) => growOf(group.dimension));
-    const folded = children.map((group, at) => this.foldable(group, keys[at]) && this.folded.has(keys[at]));
-    return { split, children, keys, grows, folded };
+    const ws = this.app.workspace, groups = new Map();
+    for (const [type, k] of VIEWS) for (const l of ws?.getLeavesOfType?.(type) ?? []) if (l?.parent && !groups.has(l.parent)) groups.set(l.parent, k);
+    let split = null;
+    for (const tgt of [AGENT, 'middle', 'upper']) { for (const [g, k] of groups) if (k === tgt && Array.isArray(g.parent?.children) && g.parent.children.includes(g)) { split = g.parent; break; } if (split) break; }
+    const ch = Array.isArray(split?.children) ? split.children.slice() : [];
+    if (ch.length < 2) return null;
+    const seen = new Set(), keys = ch.map((g) => { const k = groups.get(g) ?? null; return !k || seen.has(k) ? null : (seen.add(k), k); });
+    return keys.filter(Boolean).length < 2 ? null : { split, children: ch, keys, grows: ch.map((g) => growOf(g.dimension)), folded: ch.map((g, i) => this.foldable(g, keys[i]) && this.folded.has(keys[i])) };
   }
 
-  headOf(group) {
-    const top = rectOf(group?.containerEl)?.top;
+  headOf(g) {
+    const top = rectOf(g?.containerEl)?.top;
     if (!Number.isFinite(top)) return FOLDED_ROW_HEIGHT;
-    const current = group.children?.[group.currentTab ?? 0] ?? group.children?.[0];
-    const row = current?.view ? this.plugin.rows?.get?.(current.view) : null;
-    let bottom = null;
-    if (row && shown(row)) bottom = rectOf(row)?.bottom ?? null;
-    if (bottom === null && shown(group.tabHeaderContainerEl)) bottom = rectOf(group.tabHeaderContainerEl)?.bottom ?? null;
-    const height = bottom === null ? 0 : Math.ceil(bottom - top);
-    return height >= MIN_HEAD_PX ? height + HEAD_BORDER_PX : FOLDED_ROW_HEIGHT;
+    const cur = g.children?.[g.currentTab ?? 0] ?? g.children?.[0], row = cur?.view ? this.plugin.rows?.get?.(cur.view) : null;
+    const bot = (row && shown(row) ? rectOf(row)?.bottom : null) ?? (shown(g.tabHeaderContainerEl) ? rectOf(g.tabHeaderContainerEl)?.bottom : null);
+    const h = bot == null ? 0 : Math.ceil(bot - top);
+    return h >= 20 ? h + 2 : FOLDED_ROW_HEIGHT;
   }
 
-  measure(layout) {
-    const heads = layout.children.map((group) => this.headOf(group));
-    const heights = layout.children.map((group) => rectOf(group.containerEl)?.height ?? 0);
-    const total = layout.folded.every(Boolean) ? 0 : Math.round(sum(heights) * 100) / 100;
-    return { heads, total };
-  }
+  measure(l) { return { heads: l.children.map((g) => this.headOf(g)), total: l.folded.every(Boolean) ? 0 : Math.round(sum(l.children.map((g) => rectOf(g.containerEl)?.height ?? 0)) * 100) / 100 }; }
 
   apply() {
-    if (!this.active()) {
-      this.clear();
-      return;
+    if (!this.active()) { this.clear(); return; }
+    if (this.key !== null && this.key !== this.storageKey()) { this.load(); this.seen = null; }
+    const l = this.read();
+    if (!l) { this.clear(); return; }
+    this.watch(l.split);
+    if (!this.drag) {
+      const same = this.seen?.length === l.children.length && this.seen.every((g, i) => g === l.children[i]);
+      this.seen = l.children.slice();
+      const cur = sharesOf(l.keys, l.grows);
+      if (!this.sizes) { if (cur) { this.sizes = cur; this.save(); } }
+      else if (same) { if (cur && !sameShares(cur, this.sizes)) { this.sizes = mergeShares(this.sizes, cur); this.save(); } }
+      else { const nx = restoreDimensions({ keys: l.keys, grows: l.grows, stored: this.sizes }); if (nx && !sameDimensions(l.grows, nx)) this.setDimensions(l, nx); }
     }
-    if (this.key !== null && this.key !== this.storageKey()) {
-      this.load();
-      this.seen = null;
-    }
-    const layout = this.read();
-    if (!layout) {
-      this.clear();
-      return;
-    }
-    this.watch(layout.split);
-    if (!this.drag) this.settle(layout);
-    this.paint(this.read() ?? layout);
+    this.paint(this.read() ?? l);
   }
 
-  settle(layout) {
-    const same = this.seen && this.seen.length === layout.children.length && this.seen.every((group, at) => group === layout.children[at]);
-    this.seen = layout.children.slice();
-    const current = sharesOf(layout.keys, layout.grows);
-    if (!this.sizes) {
-      if (current) {
-        this.sizes = current;
-        this.save();
-      }
-      return;
-    }
-    if (same) {
-      if (current && !sameShares(current, this.sizes)) {
-        this.sizes = mergeShares(this.sizes, current);
-        this.save();
-      }
-      return;
-    }
-    const next = restoreDimensions({ keys: layout.keys, grows: layout.grows, stored: this.sizes });
-    if (next && !sameDimensions(layout.grows, next)) this.setDimensions(layout, next);
-  }
+  setDimensions(l, dims) { l.children.forEach((g, i) => (typeof g.setDimension === 'function' ? g.setDimension(dims[i]) : (g.dimension = dims[i]))); l.grows = l.children.map((g) => growOf(g.dimension)); this.app.workspace?.requestSaveLayout?.(); }
+  remember(l) { const sh = sharesOf(l.keys, l.grows); if (sh) { this.sizes = mergeShares(this.sizes, sh); this.save(); } }
 
-  setDimensions(layout, dimensions) {
-    layout.children.forEach((group, at) => {
-      if (typeof group.setDimension === 'function') group.setDimension(dimensions[at]);
-      else group.dimension = dimensions[at];
-    });
-    layout.grows = layout.children.map((group) => growOf(group.dimension));
-    this.app.workspace?.requestSaveLayout?.();
-  }
-
-  remember(layout) {
-    const shares = sharesOf(layout.keys, layout.grows);
-    if (!shares) return;
-    this.sizes = mergeShares(this.sizes, shares);
-    this.save();
-  }
-
-  paint(layout) {
-    const { heads, total } = this.measure(layout);
-    const grows = receiverGrows({ grows: layout.grows, folded: layout.folded, heads, total });
-    const visible = total > 0 ? visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total }) : null;
-    const live = new Set();
-    layout.children.forEach((group, at) => {
-      const el = group.containerEl;
+  paint(l) {
+    const { heads, total } = this.measure(l), grows = receiverGrows({ grows: l.grows, folded: l.folded, heads, total });
+    const vis = total > 0 ? visibleSizes({ grows: l.grows, folded: l.folded, heads, total }) : null, live = new Set();
+    l.children.forEach((g, i) => {
+      const el = g.containerEl;
       if (!el) return;
-      live.add(el);
-      this.painted.add(el);
-      const key = layout.keys[at];
-      if (el.dataset && key) el.dataset.splitSection = key;
-      else if (el.dataset) delete el.dataset.splitSection;
-      const folded = layout.folded[at];
-      el.toggleClass?.('split-explorer-pane-folded', folded);
-      if (folded) el.style?.setProperty?.('--split-explorer-folded-height', `${heads[at]}px`);
-      else el.style?.removeProperty?.('--split-explorer-folded-height');
-      const grow = grows[at];
-      el.toggleClass?.('split-explorer-pane-receiver', grow !== null);
-      if (grow !== null) el.style?.setProperty?.('--split-explorer-receiver-grow', String(Math.round(grow * 10000) / 10000));
-      else el.style?.removeProperty?.('--split-explorer-receiver-grow');
+      live.add(el); this.painted.add(el);
+      if (el.dataset) { if (l.keys[i]) el.dataset.splitSection = l.keys[i]; else delete el.dataset.splitSection; }
+      const f = l.folded[i], gr = grows[i];
+      el.toggleClass?.('split-explorer-pane-folded', f);
+      if (f) el.style?.setProperty?.('--split-explorer-folded-height', `${heads[i]}px`); else el.style?.removeProperty?.('--split-explorer-folded-height');
+      el.toggleClass?.('split-explorer-pane-receiver', gr !== null);
+      if (gr !== null) el.style?.setProperty?.('--split-explorer-receiver-grow', String(Math.round(gr * 10000) / 10000)); else el.style?.removeProperty?.('--split-explorer-receiver-grow');
     });
-    for (const el of [...this.painted]) {
-      if (live.has(el)) continue;
-      this.strip(el);
-      this.painted.delete(el);
-    }
-    this.paintSeparators(layout, visible);
+    for (const el of [...this.painted]) if (!live.has(el)) { this.strip(el); this.painted.delete(el); }
+    this.paintSeparators(l, vis);
   }
 
-  strip(el) {
-    el.removeClass?.('split-explorer-pane-folded', 'split-explorer-pane-receiver');
-    el.style?.removeProperty?.('--split-explorer-folded-height');
-    el.style?.removeProperty?.('--split-explorer-receiver-grow');
-    if (el.dataset) delete el.dataset.splitSection;
-  }
-
-  nameOf(key) {
-    return this.strings?.()?.sectionName?.[key] ?? key ?? '';
-  }
+  strip(el) { el.removeClass?.('split-explorer-pane-folded', 'split-explorer-pane-receiver'); el.style?.removeProperty?.('--split-explorer-folded-height'); el.style?.removeProperty?.('--split-explorer-receiver-grow'); if (el.dataset) delete el.dataset.splitSection; }
 
   watchLayers() {
     if (this.layers || this.disposed) return;
-    const doc = globalThis.document, Observer = globalThis.MutationObserver;
-    if (!doc?.body || typeof Observer !== 'function') return;
-    this.layers = new Observer(() => followLayers(doc));
+    const doc = globalThis.document, Obs = globalThis.MutationObserver;
+    if (!doc?.body || typeof Obs !== 'function') return;
+    const sync = () => followLayers(doc, (this.split?.isConnected ? this.split : doc).querySelectorAll?.(BEHIND) ?? []);
+    this.layers = new Obs((ms) => { if (hasOverlay(ms)) sync(); });
     this.layers.observe(doc.body, { childList: true });
-    followLayers(doc);
+    sync();
   }
 
-  paintSeparators(layout, visible) {
+  paintSeparators(l, vis) {
     this.watchLayers();
-    const live = new Set();
-    for (let at = 0; at < layout.children.length - 1; at += 1) {
-      const handle = layout.children[at].resizeHandleEl;
-      if (!handle) continue;
-      if (layout.folded[at] || layout.folded[at + 1]) continue;
-      live.add(handle);
-      if (!this.separators.has(handle)) {
-        const onKey = (event) => this.onSeparatorKey(event, handle);
-        handle.addEventListener('keydown', onKey);
-        this.separators.set(handle, { onKey, release: keyScope(this.app, handle) });
-        handle.setAttribute('tabindex', '0');
-        handle.setAttribute('role', 'separator');
-        handle.setAttribute('aria-orientation', 'horizontal');
-        handle.setAttribute('data-action', 'resize-sections');
-        followLayers(handle.ownerDocument, [handle]);
+    const live = new Set(), t = this.strings?.();
+    for (let i = 0; i < l.children.length - 1; i++) {
+      const h = l.children[i].resizeHandleEl;
+      if (!h || l.folded[i] || l.folded[i + 1]) continue;
+      live.add(h);
+      if (!this.separators.has(h)) {
+        const onKey = (e) => this.onSeparatorKey(e, h);
+        h.addEventListener('keydown', onKey);
+        this.separators.set(h, { onKey, release: keyScope(this.app, h) });
+        for (const [k, v] of [['tabindex', '0'], ['role', 'separator'], ['aria-orientation', 'horizontal'], ['data-action', 'resize-sections'], ['aria-valuemin', '0'], ['aria-valuemax', '100']]) h.setAttribute(k, v);
+        followLayers(h.ownerDocument, [h]);
       }
-      const t = this.strings?.();
-      const above = this.nameOf(layout.keys[at]) || t?.sectionOther || '';
-      const below = this.nameOf(layout.keys[at + 1]) || t?.sectionOther || '';
-      handle.setAttribute('aria-label', t?.sectionResize?.(above, below) ?? `${above} / ${below}`);
-      handle.setAttribute('aria-valuemin', '0');
-      handle.setAttribute('aria-valuemax', '100');
-      if (visible) {
-        const all = sum(visible);
-        const position = all > 0 ? Math.round((100 * sum(visible.slice(0, at + 1))) / all) : 0;
-        handle.setAttribute('aria-valuenow', String(position));
-        const text = t?.sectionSizes?.(above, Math.round(visible[at]), below, Math.round(visible[at + 1]));
-        if (text) handle.setAttribute('aria-valuetext', text);
+      const a = this.nameOf(l.keys[i]) || t?.sectionOther || '', b = this.nameOf(l.keys[i + 1]) || t?.sectionOther || '';
+      h.setAttribute('aria-label', t?.sectionResize?.(a, b) ?? `${a} / ${b}`);
+      if (vis) {
+        const all = sum(vis), txt = t?.sectionSizes?.(a, Math.round(vis[i]), b, Math.round(vis[i + 1]));
+        h.setAttribute('aria-valuenow', String(all > 0 ? Math.round((100 * sum(vis.slice(0, i + 1))) / all) : 0));
+        if (txt) h.setAttribute('aria-valuetext', txt);
       }
-      handle.dataset.splitBoundary = String(at);
+      h.dataset.splitBoundary = String(i);
     }
-    for (const [handle, entry] of [...this.separators]) {
-      if (live.has(handle)) continue;
-      this.releaseSeparator(handle, entry);
-    }
+    for (const [h, e] of [...this.separators]) if (!live.has(h)) this.releaseSeparator(h, e);
   }
 
-  releaseSeparator(handle, { onKey, release }) {
-    handle.removeEventListener('keydown', onKey);
-    release();
-    handle.inert = false;
-    for (const name of ['tabindex', 'role', 'aria-orientation', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'data-action']) handle.removeAttribute?.(name);
-    if (handle.dataset) delete handle.dataset.splitBoundary;
-    this.separators.delete(handle);
+  releaseSeparator(h, { onKey, release }) { h.removeEventListener('keydown', onKey); release(); h.inert = false; for (const a of SEP_ATTRS) h.removeAttribute?.(a); if (h.dataset) delete h.dataset.splitBoundary; this.separators.delete(h); }
+
+  onSeparatorKey(e, h) {
+    if (!this.active() || e.altKey || e.ctrlKey || e.metaKey) return;
+    const l = this.read(), idx = l ? l.children.findIndex((g) => g.resizeHandleEl === h) : -1;
+    const step = e.shiftKey ? 96 : 16, d = { ArrowUp: -step, ArrowDown: step, PageUp: -96, PageDown: 96, Home: -1e5, End: 1e5 }[e.key];
+    if (idx < 0 || d === undefined) return;
+    e.preventDefault(); e.stopPropagation();
+    const { heads, total } = this.measure(l);
+    if (!(total > 0) || idx >= l.children.length - 1) return;
+    const dims = dimensionsFromVisible({ visible: moveBoundary({ sizes: visibleSizes({ grows: l.grows, folded: l.folded, heads, total }), folded: l.folded, index: idx, delta: d }), folded: l.folded, heads, grows: l.grows, total });
+    if (!dims || sameDimensions(l.grows, dims, 0.001)) return;
+    this.setDimensions(l, dims);
+    const nx = this.read() ?? l;
+    this.remember(nx); this.paint(nx);
+    const txt = h.getAttribute?.('aria-valuetext');
+    if (txt) this.announce(txt);
   }
 
-  boundaryOf(layout, handle) {
-    return layout.children.findIndex((group) => group.resizeHandleEl === handle);
-  }
-
-  resizeBy(layout, index, delta) {
-    const { heads, total } = this.measure(layout);
-    if (!(total > 0) || index < 0 || index >= layout.children.length - 1) return false;
-    const visible = visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total });
-    const moved = moveBoundary({ sizes: visible, folded: layout.folded, index, delta });
-    const dimensions = dimensionsFromVisible({ visible: moved, folded: layout.folded, heads, grows: layout.grows, total });
-    if (!dimensions || sameDimensions(layout.grows, dimensions, 0.001)) return false;
-    this.setDimensions(layout, dimensions);
-    return true;
-  }
-
-  onSeparatorKey(event, handle) {
-    if (!this.active() || event.altKey || event.ctrlKey || event.metaKey) return;
-    const layout = this.read();
-    if (!layout) return;
-    const index = this.boundaryOf(layout, handle);
-    if (index < 0) return;
-    const step = event.shiftKey ? KEY_PAGE_PX : KEY_STEP_PX;
-    const far = 100000;
-    const delta = { ArrowUp: -step, ArrowDown: step, PageUp: -KEY_PAGE_PX, PageDown: KEY_PAGE_PX, Home: -far, End: far }[event.key];
-    if (delta === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!this.resizeBy(layout, index, delta)) return;
-    this.remember(this.read() ?? layout);
-    this.paint(this.read() ?? layout);
-    const text = handle.getAttribute?.('aria-valuetext');
-    if (text) this.announce(text);
-  }
-
-  onPointerDown(event) {
-    if (event.button !== 0 || this.drag || !this.active()) return;
-    const layout = this.read();
-    if (!layout) return;
-    const handle = event.target;
-    const index = this.boundaryOf(layout, handle);
-    if (index < 0 || index >= layout.children.length - 1) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation?.();
-    if (layout.folded[index] || layout.folded[index + 1]) return;
-    const { heads, total } = this.measure(layout);
+  onPointerDown(e) {
+    if (e.button !== 0 || this.drag || !this.active()) return;
+    const l = this.read(), h = e.target, idx = l ? l.children.findIndex((g) => g.resizeHandleEl === h) : -1;
+    if (idx < 0 || idx >= l.children.length - 1) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+    if (l.folded[idx] || l.folded[idx + 1]) return;
+    const { heads, total } = this.measure(l);
     if (!(total > 0)) return;
-    const visible = visibleSizes({ grows: layout.grows, folded: layout.folded, heads, total });
-    const doc = handle.ownerDocument ?? globalThis.document;
-    const win = doc?.defaultView ?? globalThis;
-    const controller = new AbortController();
-    const drag = { controller, layout, index, heads, total, visible, startY: event.clientY, lastY: event.clientY, grows: layout.grows.slice() };
-    this.drag = drag;
-    try { handle.setPointerCapture?.(event.pointerId); } catch { drag.captured = false; }
-    handle.addClass?.('is-active');
-    doc?.body?.addClass?.('is-grabbing');
+    const vis = visibleSizes({ grows: l.grows, folded: l.folded, heads, total }), doc = h.ownerDocument ?? globalThis.document, win = doc?.defaultView ?? globalThis;
+    const ctrl = new AbortController(), drag = (this.drag = { ctrl, startY: e.clientY, lastY: e.clientY, grows: l.grows.slice() });
+    try { h.setPointerCapture?.(e.pointerId); } catch {}
+    h.addClass?.('is-active'); doc?.body?.addClass?.('is-grabbing');
     const step = () => {
       this.cancelFrame = null;
       if (this.drag !== drag) return;
-      const moved = moveBoundary({ sizes: visible, folded: layout.folded, index, delta: drag.lastY - drag.startY });
-      const dimensions = dimensionsFromVisible({ visible: moved, folded: layout.folded, heads, grows: drag.grows, total });
-      if (!dimensions) return;
-      layout.children.forEach((group, at) => group.setDimension?.(dimensions[at]));
-      layout.grows = layout.children.map((group) => growOf(group.dimension));
-      this.paint(layout);
+      const dims = dimensionsFromVisible({ visible: moveBoundary({ sizes: vis, folded: l.folded, index: idx, delta: drag.lastY - drag.startY }), folded: l.folded, heads, grows: drag.grows, total });
+      if (!dims) return;
+      l.children.forEach((g, i) => g.setDimension?.(dims[i]));
+      l.grows = l.children.map((g) => growOf(g.dimension)); this.paint(l);
     };
-    const { frameScheduler } = __orbitUse("orbit-core/runtime/frame.js");
-    const frames = frameScheduler(win);
-    const move = (moveEvent) => {
-      drag.lastY = moveEvent.clientY;
-      moveEvent.preventDefault?.();
-      if (!this.cancelFrame) this.cancelFrame = frames.write(step);
-    };
+    const frames = __orbitUse("orbit-core/runtime/frame.js").frameScheduler(win);
+    const move = (ev) => { drag.lastY = ev.clientY; ev.preventDefault?.(); if (!this.cancelFrame) this.cancelFrame = frames.write(step); };
     const end = () => {
-      controller.abort();
-      this.cancelFrame?.();
-      this.cancelFrame = null;
-      step();
-      handle.removeClass?.('is-active');
-      doc?.body?.removeClass?.('is-grabbing');
-      this.drag = null;
-      const settled = this.read() ?? layout;
-      this.seen = settled.children.slice();
-      this.remember(settled);
-      this.app.workspace?.requestSaveLayout?.();
-      this.paint(settled);
+      ctrl.abort(); this.cancelFrame?.(); this.cancelFrame = null; step();
+      h.removeClass?.('is-active'); doc?.body?.removeClass?.('is-grabbing'); this.drag = null;
+      const s = this.read() ?? l;
+      this.seen = s.children.slice(); this.remember(s); this.app.workspace?.requestSaveLayout?.(); this.paint(s);
     };
-    win.addEventListener('pointermove', move, { signal: controller.signal });
-    win.addEventListener('pointerup', end, { signal: controller.signal });
-    win.addEventListener('pointercancel', end, { signal: controller.signal });
+    for (const tp of ['pointermove', 'pointerup', 'pointercancel']) win.addEventListener(tp, tp === 'pointermove' ? move : end, { signal: ctrl.signal });
   }
 
   watch(split) {
     const el = split?.containerEl;
     if (!el || this.split === el) return;
-    this.unwatch();
-    this.split = el;
-    const controller = new AbortController();
-    this.watchAbort = controller;
-    el.addEventListener?.('pointerdown', (event) => this.onPointerDown(event), { capture: true, signal: controller.signal });
-    const Observer = (el.ownerDocument?.defaultView ?? globalThis).ResizeObserver;
-    if (typeof Observer === 'function') {
-      this.observer = new Observer(() => {
-        if (this.drag || !this.active()) return;
-        const layout = this.read();
-        if (layout) this.paint(layout);
-      });
-      this.observer.observe(el);
-    }
+    this.unwatch(); this.split = el;
+    const ctrl = (this.watchAbort = new AbortController()), Obs = (el.ownerDocument?.defaultView ?? globalThis).ResizeObserver;
+    el.addEventListener?.('pointerdown', (e) => this.onPointerDown(e), { capture: true, signal: ctrl.signal });
+    if (typeof Obs === 'function') { this.observer = new Obs(() => { if (!this.drag && this.active()) { const l = this.read(); if (l) this.paint(l); } }); this.observer.observe(el); }
   }
 
-  unwatch() {
-    this.watchAbort?.abort();
-    this.watchAbort = null;
-    this.observer?.disconnect();
-    this.observer = null;
-    this.split = null;
-  }
+  unwatch() { this.watchAbort?.abort(); this.observer?.disconnect(); this.watchAbort = this.observer = this.split = null; }
 
-  setFolded(key, folded) {
-    if (!SECTION_KEYS.includes(key)) return false;
-    const next = Boolean(folded);
-    if (this.folded.has(key) === next) {
-      this.apply();
-      return false;
+  setFolded(k, f) {
+    if (!KEYS.includes(k)) return false;
+    const nx = Boolean(f);
+    if (this.folded.has(k) === nx) { this.apply(); return false; }
+    if (nx) this.folded.add(k); else this.folded.delete(k);
+    const l = this.active() ? this.read() : null;
+    if (!nx && l) {
+      const i = l.keys.indexOf(k), { heads, total } = this.measure(l), dims = i >= 0 ? unfoldDimensions({ grows: l.grows, folded: l.folded, index: i, total, head: heads[i] }) : null;
+      if (dims) { this.setDimensions(l, dims); this.sizes = mergeShares(this.sizes, sharesOf(l.keys, l.grows)); }
     }
-    if (next) this.folded.add(key);
-    else this.folded.delete(key);
-    const layout = this.active() ? this.read() : null;
-    if (!next && layout) {
-      const index = layout.keys.indexOf(key);
-      const { heads, total } = this.measure(layout);
-      const dimensions = index >= 0 ? unfoldDimensions({ grows: layout.grows, folded: layout.folded, index, total, head: heads[index] }) : null;
-      if (dimensions) {
-        this.setDimensions(layout, dimensions);
-        this.sizes = mergeShares(this.sizes, sharesOf(layout.keys, layout.grows));
-      }
-    }
-    this.save();
-    this.apply();
-    const t = this.strings?.();
-    const text = t?.sectionFoldedNotice?.[next ? 'fold' : 'unfold']?.(this.nameOf(key));
-    if (text) this.announce(text);
+    this.save(); this.apply();
+    const txt = this.strings?.()?.sectionFoldedNotice?.[nx ? 'fold' : 'unfold']?.(this.nameOf(k));
+    if (txt) this.announce(txt);
     return true;
   }
 
-  announce(text) {
+  announce(txt) {
     const doc = this.split?.ownerDocument ?? globalThis.document;
     if (!doc?.body || typeof doc.createElement !== 'function') return;
-    if (!this.live || !this.live.isConnected) {
-      this.live = doc.createElement('div');
-      this.live.className = 'orbit-ui-sr split-explorer-sections-live';
-      this.live.setAttribute('aria-live', 'polite');
-      this.live.setAttribute('aria-atomic', 'true');
-      doc.body.appendChild(this.live);
+    if (!this.live?.isConnected) {
+      this.live = doc.createElement('div'); this.live.className = 'orbit-ui-sr split-explorer-sections-live';
+      this.live.setAttribute('aria-live', 'polite'); this.live.setAttribute('aria-atomic', 'true'); doc.body.appendChild(this.live);
     }
-    const live = this.live;
-    const win = doc.defaultView ?? globalThis;
-    win.clearTimeout?.(this.announceTimer);
-    this.announceTimer = win.setTimeout?.(() => {
-      this.announceTimer = null;
-      live.textContent = text;
-    }, ANNOUNCE_MS) ?? null;
+    const live = this.live, win = doc.defaultView ?? globalThis;
+    (this.announceWin ?? win).clearTimeout?.(this.announceTimer);
+    this.announceWin = win;
+    this.announceTimer = win.setTimeout?.(() => { this.announceTimer = null; live.textContent = txt; }, 500) ?? null;
   }
 
-  clear() {
-    for (const el of this.painted) this.strip(el);
-    this.painted.clear();
-    for (const [handle, entry] of [...this.separators]) this.releaseSeparator(handle, entry);
-    this.unwatch();
-    this.seen = null;
-  }
+  clear() { for (const el of this.painted) this.strip(el); this.painted.clear(); for (const [h, e] of [...this.separators]) this.releaseSeparator(h, e); this.unwatch(); this.seen = null; }
 
   dispose() {
-    this.drag?.controller?.abort();
-    this.drag = null;
-    this.cancelFrame?.();
-    this.cancelFrame = null;
+    this.drag?.ctrl?.abort(); this.cancelFrame?.(); this.drag = this.cancelFrame = null;
     this.clear();
-    const win = globalThis;
-    win.clearTimeout?.(this.announceTimer);
-    this.announceTimer = null;
-    this.live?.remove?.();
-    this.live = null;
-    this.layers?.disconnect?.();
-    this.layers = null;
-    for (const node of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) node.inert = false;
+    (this.announceWin ?? globalThis).clearTimeout?.(this.announceTimer);
+    this.announceTimer = this.announceWin = null;
+    this.live?.remove?.(); this.live = null;
+    this.layers?.disconnect?.(); this.layers = null;
+    for (const n of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) n.inert = false;
     this.disposed = true;
   }
 }
 
 module.exports = {
-  SECTION_KEYS,
-  SECTIONS_KEY,
-  SECTIONS_ACCOUNT_KEY,
-  SECTIONS_VERSION,
-  MIN_SECTION_PX,
-  KEY_STEP_PX,
-  KEY_PAGE_PX,
-  SectionLayout,
-  markKeyScope,
-  followLayers,
-  receiverOf,
-  visibleSizes,
-  receiverGrows,
-  moveBoundary,
-  dimensionsFromVisible,
-  unfoldDimensions,
-  restoreDimensions,
-  sameDimensions,
-  sharesOf,
-  mergeShares,
-  readRecord,
-  legacyAgentFolded,
+  SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, SectionLayout, markKeyScope, followLayers, receiverOf, visibleSizes,
+  receiverGrows, moveBoundary, dimensionsFromVisible, unfoldDimensions, restoreDimensions, sameDimensions,
+  sharesOf, mergeShares, readRecord, legacyAgentFolded,
 };
 
 },
@@ -1634,176 +1165,63 @@ module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hidde
 "orbit-core/split-explorer/constants.js": (module, exports) => {
 'use strict';
 
-const AGENT = 'agent';
-const HUMAN = 'human';
-const SECTIONS = Object.freeze([AGENT, HUMAN]);
-const BIT = Object.freeze({ [AGENT]: 1, [HUMAN]: 2 });
-const ICONS = Object.freeze({ [AGENT]: 'bot', [HUMAN]: 'user' });
+const AGENT = 'agent', HUMAN = 'human', CORE_VIEW = 'file-explorer';
+const scheduleTimeout = (fn, ms) => (typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout)(fn, ms);
+const cancelTimeout = (id) => { if (id != null) (typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout)(id); };
+const yieldToFrame = () => new Promise((r) => scheduleTimeout(r, 0));
 
-const CORE_VIEW = 'file-explorer';
-const AGENT_VIEW = 'split-explorer-agent';
-const MIDDLE_VIEW = 'split-explorer-middle';
-const SORT_ORDERS = Object.freeze([
-  'alphabetical',
-  'alphabeticalReverse',
-  'byModifiedTime',
-  'byModifiedTimeReverse',
-  'byCreatedTime',
-  'byCreatedTimeReverse',
-]);
-
-const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
-const SET_UP_KEY = 'split-explorer-set-up';
-const DEVICE_KEY = 'split-explorer-device';
-const VAULT_RULES_FILE = '.split-explorer';
-const HISTORY_DIR = '.split-explorer-history';
-const HISTORY_VERSION = 1;
-const GIT_ATTRIBUTES = '.gitattributes';
-const UNION_LINE = `${VAULT_RULES_FILE} merge=union`;
-const GIT_PLUGIN = 'obsidian-git';
-const EXPLORER_METHODS = Object.freeze(['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate']);
-const ADAPTER_METHODS = Object.freeze(['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath']);
-const NEVER_SHOWN = new Set(['.git', '.ds_store', 'thumbs.db']);
-const TRASH_DIR = '.trash';
-const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
-const PENDING_TIMEOUT = 10e3;
-const CORE_MENU_SOURCES = Object.freeze(['file-explorer-context-menu', 'file-explorer', 'more-options', 'tab-header']);
-const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
-const HISTORY_KEEP_MONTHS = 3;
-const PLUGIN_ID = 'orbit-split-explorer';
-const RECENT_CHANGES = 5;
-const HISTORY_PAGE = 50;
-const HISTORY_SKELETON_ROWS = 6;
-const PATH_SUGGESTION_LIMIT = 30;
-const VAULT_RULES_HEADER = '# Orbit Split View: Agent rules for this vault, written as in .gitignore';
-const KIND_LINE = /^(record|audit):\s*(.*)$/i;
-const KINDS = Object.freeze(['record', 'audit']);
-const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
-const LEGACY_RECORDS_KEY = 'split-explorer-records';
-const FOLDED_ROW_HEIGHT = 36;
-const AGENT_FOLD_KEY = 'split-explorer-agent-folded';
-const AGENT_HEIGHT_KEY = 'split-explorer-agent-height';
-const REVEALS_KEY = 'split-explorer-reveals';
-const SCOPE_KEY = 'split-explorer-scopes';
-const SPLIT_OFF_KEY = 'split-explorer-split-off';
-const LAYOUTS = Object.freeze(['panes', 'lists']);
-const UNIFIED_KEY = 'split-explorer-unified';
-const TAG_KINDS = Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]);
-const TYPE_KINDS = Object.freeze([['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'],
-  ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((type) => [type, 'none'])]);
-const DEFAULT_TYPES = Object.freeze({ record: 'Log', audit: 'Research' });
-const RELIST_MS = 120;
-const HOVER_OPEN_MS = 700;
-const YIELD_MS = 12;
-const BULK_CONCURRENCY = 8;
-const PULL_SUPPRESS_MS = 2500;
-const VAULT_EVENTS = new Set(['create', 'delete', 'rename', 'modify']);
-
-function yieldToFrame() {
-  return new Promise((resolve) => {
-    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') window.setTimeout(resolve, 0);
-    else setTimeout(resolve, 0);
-  });
+async function runBounded(items, limit, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const work = async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
+  return out;
 }
 
-function createDetachedDiv(opts, parent = null) {
-  if (typeof createDiv === 'function') return createDiv(opts);
-  if (parent && typeof parent.createDiv === 'function') {
-    const el = parent.createDiv(opts);
-    el.remove?.();
+function createDetachedDiv(opts = {}, host = null) {
+  const doc = host?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (typeof doc?.createElement === 'function') {
+    const el = doc.createElement('div');
+    if (opts.cls) el.className = opts.cls;
+    if (opts.text !== undefined) el.textContent = String(opts.text);
+    for (const [k, v] of Object.entries(opts.attr ?? {})) el.setAttribute(k, String(v));
     return el;
   }
+  if (typeof host?.createDiv === 'function') { const el = host.createDiv(opts); el?.remove?.(); return el; }
   return null;
 }
 
-function scheduleTimeout(fn, delay) {
-  return typeof window !== 'undefined' && typeof window.setTimeout === 'function'
-    ? window.setTimeout(fn, delay)
-    : setTimeout(fn, delay);
-}
-
-function cancelTimeout(timer) {
-  if (timer == null) return;
-  if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') window.clearTimeout(timer);
-  else clearTimeout(timer);
-}
-
-async function runBounded(items, limit, worker) {
-  const list = Array.from(items ?? []);
-  if (list.length === 0) return [];
-  const cap = Math.max(1, Math.min(limit || BULK_CONCURRENCY, list.length));
-  const results = new Array(list.length);
-  let next = 0;
-  const run = async () => {
-    while (next < list.length) {
-      const index = next++;
-      results[index] = await worker(list[index], index);
-    }
-  };
-  await Promise.all(Array.from({ length: cap }, run));
-  return results;
-}
-
 module.exports = {
-  AGENT,
-  HUMAN,
-  SECTIONS,
-  BIT,
-  ICONS,
-  CORE_VIEW,
-  AGENT_VIEW,
-  MIDDLE_VIEW,
-  SORT_ORDERS,
-  DATED_NAME,
-  SET_UP_KEY,
-  DEVICE_KEY,
-  VAULT_RULES_FILE,
-  HISTORY_DIR,
-  HISTORY_VERSION,
-  GIT_ATTRIBUTES,
-  UNION_LINE,
-  GIT_PLUGIN,
-  EXPLORER_METHODS,
-  ADAPTER_METHODS,
-  NEVER_SHOWN,
-  TRASH_DIR,
-  CONFLICT_MARKER,
-  PENDING_TIMEOUT,
-  CORE_MENU_SOURCES,
-  UNDOABLE,
-  HISTORY_KEEP_MONTHS,
-  PLUGIN_ID,
-  RECENT_CHANGES,
-  HISTORY_PAGE,
-  HISTORY_SKELETON_ROWS,
-  PATH_SUGGESTION_LIMIT,
-  VAULT_RULES_HEADER,
-  KIND_LINE,
-  KINDS,
-  KIND_ICONS,
-  LEGACY_RECORDS_KEY,
-  FOLDED_ROW_HEIGHT,
-  AGENT_FOLD_KEY,
-  AGENT_HEIGHT_KEY,
-  REVEALS_KEY,
-  SCOPE_KEY,
-  SPLIT_OFF_KEY,
-  LAYOUTS,
-  UNIFIED_KEY,
-  TAG_KINDS,
-  TYPE_KINDS,
-  DEFAULT_TYPES,
-  RELIST_MS,
-  HOVER_OPEN_MS,
-  YIELD_MS,
-  BULK_CONCURRENCY,
-  PULL_SUPPRESS_MS,
-  VAULT_EVENTS,
-  yieldToFrame,
-  createDetachedDiv,
-  runBounded,
-  scheduleTimeout,
-  cancelTimeout,
+  AGENT, HUMAN, SECTIONS: [AGENT, HUMAN], BIT: { [AGENT]: 1, [HUMAN]: 2 },
+  KINDS: ['record', 'audit'], KIND_TAGS: { record: 'orbit/log', audit: 'orbit/agent' },
+  KIND_ICONS: { record: 'scroll-text', audit: 'bot-message-square' },
+  CORE_VIEW, AGENT_VIEW: 'split-explorer-agent', MIDDLE_VIEW: 'split-explorer-middle',
+  VAULT_RULES_FILE: '.split-explorer', HISTORY_DIR: '.split-explorer-history', TRASH_DIR: '.trash',
+  GIT_PLUGIN: 'obsidian-git', GIT_ATTRIBUTES: '.gitattributes', UNION_LINE: '.split-explorer merge=union',
+  DEVICE_KEY: 'split-explorer-device', SET_UP_KEY: 'split-explorer-set-up', SCOPE_KEY: 'split-explorer-scope',
+  SPLIT_OFF_KEY: 'split-explorer-off', LEGACY_RECORDS_KEY: 'split-explorer-records', REVEALS_KEY: 'split-explorer-reveals',
+  UNIFIED_KEY: 'split-explorer-unified', AGENT_FOLD_KEY: 'split-explorer-agent-folded', AGENT_HEIGHT_KEY: 'split-explorer-agent-height',
+  FOLDED_ROW_HEIGHT: 36, HISTORY_VERSION: 1, HISTORY_PAGE: 50, HISTORY_SKELETON_ROWS: 5, RECENT_CHANGES: 5,
+  HISTORY_KEEP_MONTHS: 3, PENDING_TIMEOUT: 10e3, HOVER_OPEN_MS: 600, RELIST_MS: 120, YIELD_MS: 12,
+  BULK_CONCURRENCY: 8, PATH_SUGGESTION_LIMIT: 30, PLUGIN_ID: 'orbit-split-explorer',
+  ICONS: { [AGENT]: 'bot', [HUMAN]: 'user' },
+  CORE_MENU_SOURCES: Object.freeze(['file-explorer-context-menu', 'more-options', 'tab-header', 'link-context-menu']),
+  EXPLORER_METHODS: ['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate'],
+  ADAPTER_METHODS: ['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath'],
+  UNDOABLE: new Set(['move', 'drop', 'create', 'fold', 'rules', 'share', 'resolve', 'restore']),
+  SORT_ORDERS: ['alphabetical', 'alphabeticalReverse', 'byModifiedTime', 'byModifiedTimeReverse', 'byCreatedTime', 'byCreatedTimeReverse'],
+  VAULT_EVENTS: new Set(['create', 'delete', 'rename', 'modify']),
+  DATED_NAME: /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/,
+  NEVER_SHOWN: new Set(['.git', '.ds_store', 'thumbs.db']),
+  CONFLICT_MARKER: /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/,
+  VAULT_RULES_HEADER: '# Orbit Split View: Agent rules for this vault, written as in .gitignore',
+  KIND_LINE: /^(record|audit):\s*(.*)$/i,
+  LAYOUTS: Object.freeze(['panes', 'lists']),
+  TAG_KINDS: Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]),
+  TYPE_KINDS: Object.freeze([['Log', 'record'], ['Changelog', 'record'], ['Research', 'audit'], ['Summary', 'audit'], ...['Guide', 'Plan', 'Design', 'Meeting', 'Report', 'Content', 'Board', 'Note', 'State'].map((t) => [t, 'none'])]),
+  DEFAULT_TYPES: Object.freeze({ record: 'Log', audit: 'Research' }),
+  PULL_SUPPRESS_MS: 2500,
+  scheduleTimeout, cancelTimeout, yieldToFrame, runBounded, createDetachedDiv,
 };
 
 },
@@ -2778,6 +2196,14 @@ module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui
 "orbit-core/styles/tokens.css": (module, exports) => {
 module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
 },
+"orbit-core/locales/shared/keyed-list.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
+};
+
+},
 "orbit-core/locales/shared/common.js": (module, exports) => {
 "use strict";
 
@@ -2843,306 +2269,128 @@ module.exports = {
 };
 
 },
-"split-explorer/src/collab/index.js": (module, exports) => {
-'use strict';
-
-__orbitUse("split-explorer/src/collab/strings.js");
-const constants = __orbitUse("split-explorer/src/collab/constants.js");
-const properties = __orbitUse("split-explorer/src/collab/properties.js");
-const settings = __orbitUse("split-explorer/src/collab/settings.js");
-const policy = __orbitUse("split-explorer/src/collab/policy.js");
-const reviews = __orbitUse("split-explorer/src/collab/reviews.js");
-const suite = __orbitUse("split-explorer/src/collab/suite.js");
-
-module.exports = {
-  ...constants,
-  ...properties,
-  ...settings,
-  ...policy,
-  ...reviews,
-  ...suite,
-};
-
-},
 "split-explorer/src/collab/suite.js": (module, exports) => {
 'use strict';
 
 const { createLogger } = __orbitUse("orbit-core/runtime/diagnostics.js");
+const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
 const { layoutAt, layoutOf, storeRootName, within } = __orbitUse("orbit-core/collab/store-layout.js");
-const { HISTORY_DIR, HISTORY_VERSION, PLUGIN_ID } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { HISTORY_DIR, HISTORY_VERSION, PLUGIN_ID, cancelTimeout, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { splitText } = __orbitUse("orbit-core/split-explorer/rules.js");
 const { historyFile, historyFileInfo, isEntry, parseHistory } = __orbitUse("orbit-core/split-explorer/history.js");
 const { errorInfo } = __orbitUse("orbit-core/split-explorer/settings-core.js");
-const {
-  DEVICES_PLACE,
-  HISTORY_MOVE_BUILD,
-  HISTORY_MOVE_RECHECK_MS,
-  HISTORY_MOVED_DONE,
-  HISTORY_MOVED_KEY,
-  HISTORY_PLACE,
-  MENU_SOURCES,
-} = __orbitUse("split-explorer/src/collab/constants.js");
-const { resolvePropertyOrder } = __orbitUse("split-explorer/src/collab/properties.js");
+const { DEVICES_PLACE, HISTORY_MOVE_BUILD, HISTORY_MOVE_RECHECK_MS, HISTORY_MOVED_DONE, HISTORY_MOVED_KEY, HISTORY_PLACE, IDENTITY_PLUGIN, MENU_SOURCES } = __orbitUse("split-explorer/src/collab/constants.js");
 const { PolicyController } = __orbitUse("split-explorer/src/collab/policy.js");
 const { ReviewController } = __orbitUse("split-explorer/src/collab/reviews.js");
 
-const IGNORED_RMDIR_CODES = new Set(['ENOENT', 'ENOTEMPTY', 'EEXIST']);
+const IGNORED_RMDIR = new Set(['ENOENT', 'ENOTEMPTY', 'EEXIST']);
 
-function buildKey(build) {
-  const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?$/.exec(String(build ?? '').trim());
-  if (!match) return null;
-  const release = match[7] === undefined;
-  return [...match.slice(1, 7).map(Number), release ? 1 : 0, release ? 0 : Number(match[7])];
+function resolvePropertyOrder(app) {
+  const c = orbitOf(app).capability('identity')?.properties?.order;
+  if (Array.isArray(c) && c.length) return c;
+  const p = app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api?.properties?.order;
+  return Array.isArray(p) && p.length ? p : __orbitUse("orbit-core/collab/property-order.js").ORDER;
 }
 
-function buildAtLeast(build, minimum) {
-  const a = buildKey(build), b = buildKey(minimum);
+function buildAtLeast(build, min) {
+  const parse = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?$/.exec(String(s ?? '').trim()); return m ? [...m.slice(1, 7).map(Number), m[7] === undefined ? 1 : 0, m[7] === undefined ? 0 : Number(m[7])] : null; };
+  const a = parse(build), b = parse(min);
   if (!a || !b) return false;
-  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] > b[index];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return true;
-}
-
-function quietly(result) {
-  if (typeof result?.catch === 'function') result.catch(() => {});
-}
-
-function legacyLines(text, present) {
-  const lines = [];
-  let unreadable = 0;
-  for (const line of splitText(text)) {
-    if (!line.trim()) continue;
-    let entry = null;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      entry = null;
-    }
-    if (!isEntry(entry)) {
-      unreadable += 1;
-      continue;
-    }
-    if (entry.type === 'moved' || present.has(entry.id)) continue;
-    lines.push(line);
-  }
-  return { lines, unreadable };
 }
 
 class CollabSuite {
   constructor(plugin) {
     this.plugin = plugin;
-    this.movingHistory = false;
-    this.legacyHistoryGone = false;
-    this.awaitingDeviceBuilds = false;
-    this.historyMoveTimer = null;
-    this.providers = null;
-    this.logger = null;
-    this.policy = new PolicyController(plugin, {
-      onLoginResolved: async () => {
-        this.plugin.applySections?.();
-        this.reviews.loadReviews();
-        await this.policy.showMemberFolders();
-      },
-      report: (level, event, ms, data) => this.report(level, event, ms, data),
-    });
+    this.movingHistory = this.legacyHistoryGone = this.awaitingDeviceBuilds = false;
+    this.historyMoveTimer = this.providers = this.logger = null;
+    this.policy = new PolicyController(plugin, { onLoginResolved: async () => { this.plugin.applySections?.(); this.reviews.loadReviews(); await this.policy.showMemberFolders(); }, report: (lvl, ev, ms, d) => this.report(lvl, ev, ms, d) });
     this.reviews = new ReviewController(plugin, this.policy);
   }
 
-  get app() {
-    return this.plugin.app;
-  }
-
-  onLoad() {
-    this.logger = createLogger(this.app, {
-      plugin: PLUGIN_ID,
-      build: this.plugin.manifest?.version ?? '',
-    });
-  }
-
-  onStart() {
-    this.providers = this.policy.providers();
-    this.policy.loadConfigs();
-    this.refreshIdentity();
-    void this.moveHistoryWhenReady();
-  }
+  get app() { return this.plugin.app; }
+  onLoad() { this.logger = createLogger(this.app, { plugin: PLUGIN_ID, build: this.plugin.manifest?.version ?? '' }); }
+  onStart() { this.providers = this.policy.providers(); this.policy.loadConfigs(); this.refreshIdentity(); void this._moveWhenReady(); }
 
   onUnload() {
-    this.reviews.dispose();
-    this.policy.dispose();
-    clearTimeout(this.historyMoveTimer);
-    this.historyMoveTimer = null;
+    this.reviews.dispose(); this.policy.dispose();
+    cancelTimeout(this.historyMoveTimer); this.historyMoveTimer = null;
     const logger = this.logger;
     this.logger = null;
-    quietly(logger?.dispose?.());
+    logger?.dispose?.()?.catch?.(() => {});
   }
 
   onPluginEnabled() {
-    const providers = this.policy.providers();
-    if (this.providers && providers.every((provider, index) => provider === this.providers[index])) return;
-    this.providers = providers;
-    this.policy.forgetOwners();
-    this.policy.loadConfigs();
-    this.refreshIdentity();
-    void this.moveHistoryWhenReady();
+    const next = this.policy.providers();
+    if (this.providers && next.every((p, i) => p === this.providers[i])) return;
+    this.providers = next; this.policy.forgetOwners(); this.policy.loadConfigs(); this.refreshIdentity(); void this._moveWhenReady();
   }
 
-  refreshIdentity() {
-    this.policy.refreshLogin().catch((error) => this.report('warn', 'identity.refresh', undefined, { error: errorInfo(error) }));
-  }
-
-  followLanguage() {
-    this.policy.forgetOwners();
-    if (this.plugin.applyLanguage()) this.plugin.refresh();
-    this.plugin.redrawSettings();
-  }
-
-  onIdentityChanged() {
-    this.followLanguage();
-    this.refreshIdentity();
-    void this.moveHistory();
-  }
+  refreshIdentity() { this.policy.refreshLogin().catch((e) => this.report('warn', 'identity.refresh', undefined, { error: errorInfo(e) })); }
+  _followLang() { this.policy.forgetOwners(); if (this.plugin.applyLanguage()) this.plugin.refresh(); this.plugin.redrawSettings(); }
+  _onId() { this._followLang(); this.refreshIdentity(); void this.moveHistory(); }
 
   registerCommands() {
-    const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
-    const t = getT();
+    const t = __orbitUse("orbit-core/split-explorer/strings-core.js").getT();
     this.plugin.addCommand({
-      id: 'show-review',
-      name: t.reviewCommand,
-      checkCallback: (checking) => {
-        const view = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane)
-          ?? this.plugin.paneView('upper');
-        if (!view || !this.reviews.reviewable(view)) return false;
-        if (!checking) this.reviews.setReview(view, !this.plugin.modeOf(view).review);
-        return true;
+      id: 'show-review', name: t.reviewCommand,
+      checkCallback: (chk) => {
+        const v = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane) ?? this.plugin.paneView('upper');
+        return Boolean(v && this.reviews.reviewable(v)) && (!chk && this.reviews.setReview(v, !this.plugin.modeOf(v).review), true);
       },
     });
   }
 
   attachEvents() {
-    const { workspace } = this.app;
-    if (!workspace?.on) return;
-    const on = (name, callback) => this.plugin.registerEvent(workspace.on(name, callback));
-    on('orbit-identity:changed', () => this.onIdentityChanged());
-    on('orbit-identity:loaded', () => this.onIdentityChanged());
-    on('orbit-identity:preferences', () => this.followLanguage());
-    on('orbit-language:changed', () => this.followLanguage());
-    on('orbit-reviews:changed', (path) => this.reviews.onReviewEvent(path));
-    on('orbit-collab:changed', () => this.reviews.onCollabChanged());
-    on('orbit-access:changed', () => this.policy.forgetOwners());
-    on('orbit-sync:team-settings', () => {
-      this.policy.forgetOwners();
-      this.policy.loadConfigs();
-      this.plugin.redrawSettings();
-    });
-    on('orbit-store:changed', () => {
-      void this.followStore();
-    });
+    const ws = this.app.workspace;
+    if (!ws?.on) return;
+    for (const [ev, fn] of [
+      ['orbit-identity:changed', () => this._onId()], ['orbit-identity:loaded', () => this._onId()],
+      ['orbit-identity:preferences', () => this._followLang()], ['orbit-language:changed', () => this._followLang()],
+      ['orbit-reviews:changed', (p) => this.reviews.onReviewEvent(p)], ['orbit-collab:changed', () => this.reviews.onCollabChanged()],
+      ['orbit-access:changed', () => this.policy.forgetOwners()],
+      ['orbit-sync:team-settings', () => { this.policy.forgetOwners(); this.policy.loadConfigs(); this.plugin.redrawSettings(); }],
+      ['orbit-store:changed', () => void this._followStore()],
+    ]) this.plugin.registerEvent(ws.on(ev, fn));
   }
 
-  report(level, event, ms, data) {
-    const logger = this.logger;
-    if (!logger) return;
-    const name = String(event || '');
-    try {
-      if (level === 'perf') logger.perf(name, ms, data);
-      else if (level === 'warn') logger.warn(name, data);
-      else if (level === 'error') logger.error(name, data?.error, data);
-      else logger.info(name, data);
-    } catch {
-      return;
+  report(lvl, ev, ms, d) {
+    const l = this.logger;
+    if (!l) return;
+    const n = String(ev || '');
+    try { if (lvl === 'perf') l.perf(n, ms, d); else if (lvl === 'warn') l.warn(n, d); else if (lvl === 'error') l.error(n, d?.error, d); else l.info(n, d); } catch {}
+  }
+
+  menuSources() { return MENU_SOURCES; }
+  syncsGit() { return Boolean(this.policy.syncPlugin()); }
+  historyPlace() { return HISTORY_PLACE; }
+  propertyOrder() { return resolvePropertyOrder(this.app); }
+  pruneViews(vs) { for (const v of [...this.reviews.reviewLists.keys()]) if (!vs.includes(v)) this.reviews.closeReviewList(v); }
+  isHistoryPath(p) { const s = this.plugin.historyStore; return Boolean(s) && typeof p === 'string' && within(p, `${s}/${HISTORY_PLACE}`); }
+
+  onRawPath(p) {
+    if (typeof p !== 'string' || !p) return;
+    this.policy.onRawPath(p);
+    if (this.legacyHistoryGone && within(p, HISTORY_DIR)) this.legacyHistoryGone = false;
+    const s = this.plugin.historyStore;
+    if (this.awaitingDeviceBuilds && s && p.endsWith('.json') && within(p, `${s}/${DEVICES_PLACE}`) && this.historyMoveTimer === null && !this.plugin.unloading) {
+      this.historyMoveTimer = scheduleTimeout(() => { this.historyMoveTimer = null; void this.moveHistory(); }, HISTORY_MOVE_RECHECK_MS);
     }
   }
 
-  menuSources() {
-    return MENU_SOURCES;
-  }
+  async findStore() { try { return layoutOf(this.app) === 2 || (await layoutAt(this.app?.vault?.adapter)) === 2 ? storeRootName() : null; } catch (e) { this.report('warn', 'history.store', undefined, { error: errorInfo(e) }); return null; } }
 
-  syncsGit() {
-    return Boolean(this.policy.syncPlugin());
-  }
-
-  pruneViews(views) {
-    for (const view of [...this.reviews.reviewLists.keys()]) {
-      if (!views.includes(view)) this.reviews.closeReviewList(view);
-    }
-  }
-
-  onRawPath(path) {
-    if (typeof path !== 'string' || !path) return;
-    this.policy.onRawPath(path);
-    if (this.legacyHistoryGone && within(path, HISTORY_DIR)) this.legacyHistoryGone = false;
-    if (this.awaitingDeviceBuilds && this.isDeviceRecord(path)) this.scheduleHistoryMove();
-  }
-
-  isDeviceRecord(path) {
-    const store = this.plugin.historyStore;
-    return Boolean(store) && path.endsWith('.json') && within(path, `${store}/${DEVICES_PLACE}`);
-  }
-
-  async findStore() {
-    try {
-      if (layoutOf(this.app) === 2) return storeRootName();
-      return (await layoutAt(this.app?.vault?.adapter)) === 2 ? storeRootName() : null;
-    } catch (error) {
-      this.report('warn', 'history.store', undefined, { error: errorInfo(error) });
-      return null;
-    }
-  }
-
-  async followStore() {
+  async _followStore() {
     try {
       const store = await this.findStore();
       if (store === this.plugin.historyStore) return;
-      this.plugin.historyStore = store;
-      this.plugin.historyCache = null;
-      this.plugin.historyExists = await this.plugin.hasHistory();
-      this.legacyHistoryGone = false;
-      this.plugin.notifyHistoryViews?.();
-      await this.moveHistory();
-    } catch (error) {
-      this.report('warn', 'history.store', undefined, { error: errorInfo(error) });
-    }
+      this.plugin.historyStore = store; this.plugin.historyCache = null; this.plugin.historyExists = await this.plugin.hasHistory();
+      this.legacyHistoryGone = false; this.plugin.notifyHistoryViews?.(); await this.moveHistory();
+    } catch (e) { this.report('warn', 'history.store', undefined, { error: errorInfo(e) }); }
   }
 
-  historyPlace() {
-    return HISTORY_PLACE;
-  }
-
-  isHistoryPath(path) {
-    const store = this.plugin.historyStore;
-    if (!store || typeof path !== 'string') return false;
-    return within(path, `${store}/${HISTORY_PLACE}`);
-  }
-
-  async moveHistoryWhenReady() {
-    await this.plugin.tidying;
-    await this.policy.teamConfigReady;
-    await this.moveHistory();
-  }
-
-  scheduleHistoryMove() {
-    if (this.historyMoveTimer !== null || this.plugin.unloading) return;
-    this.historyMoveTimer = setTimeout(() => {
-      this.historyMoveTimer = null;
-      void this.moveHistory();
-    }, HISTORY_MOVE_RECHECK_MS);
-  }
-
-  async deviceBuildsReadStore(adapter, store) {
-    const devices = `${store}/${DEVICES_PLACE}`;
-    if (!(await adapter.exists(devices))) return false;
-    const records = ((await adapter.list(devices)).files ?? []).filter((path) => path.endsWith('.json'));
-    if (!records.length) return false;
-    for (const path of records) {
-      let build = null;
-      try {
-        build = JSON.parse(await adapter.read(path))?.build;
-      } catch {
-        return false;
-      }
-      if (!buildAtLeast(build, HISTORY_MOVE_BUILD)) return false;
-    }
-    return true;
-  }
+  async _moveWhenReady() { await this.plugin.tidying; await this.policy.teamConfigReady; await this.moveHistory(); }
 
   async moveHistory() {
     const store = this.plugin.historyStore;
@@ -3150,63 +2398,37 @@ class CollabSuite {
     this.movingHistory = true;
     try {
       const { adapter } = this.app.vault;
-      if (!(await adapter.exists(HISTORY_DIR))) {
-        this.legacyHistoryGone = true;
-        this.awaitingDeviceBuilds = false;
-        return false;
-      }
-      this.awaitingDeviceBuilds = !(await this.deviceBuildsReadStore(adapter, store));
-      if (this.awaitingDeviceBuilds) return false;
+      if (!(await adapter.exists(HISTORY_DIR))) { this.legacyHistoryGone = true; this.awaitingDeviceBuilds = false; return false; }
+      const ddir = `${store}/${DEVICES_PLACE}`, recs = (await adapter.exists(ddir)) ? ((await adapter.list(ddir)).files ?? []).filter((p) => p.endsWith('.json')) : [];
+      let ready = recs.length > 0;
+      for (const p of recs) { let b; try { b = JSON.parse(await adapter.read(p))?.build; } catch { ready = false; break; } if (!buildAtLeast(b, HISTORY_MOVE_BUILD)) { ready = false; break; } }
+      if ((this.awaitingDeviceBuilds = !ready)) return false;
       await this.plugin.historyWrite;
-      let files = 0;
-      let unreadable = 0;
-      for (const path of (await adapter.list(HISTORY_DIR)).files ?? []) {
-        const info = historyFileInfo(path);
-        if (!info || !path.endsWith('.jsonl')) continue;
+      let files = 0, unreadable = 0;
+      for (const p of (await adapter.list(HISTORY_DIR)).files ?? []) {
+        const info = historyFileInfo(p);
+        if (!info || !p.endsWith('.jsonl')) continue;
         if (this.plugin.unloading) return files > 0;
-        const target = historyFile({ time: `${info.month}-01T00:00:00.000Z`, device: info.device }, store, HISTORY_PLACE);
-        const present = (await adapter.exists(target))
-          ? new Set(parseHistory(await adapter.read(target)).map((entry) => entry.id))
-          : new Set();
-        const kept = legacyLines(await adapter.read(path), present);
-        unreadable += kept.unreadable;
-        if (kept.lines.length) await this.plugin.appendHistory(target, kept.lines);
-        await adapter.remove(path);
-        files += 1;
+        const tgt = historyFile({ time: `${info.month}-01T00:00:00.000Z`, device: info.device }, store, HISTORY_PLACE);
+        const present = (await adapter.exists(tgt)) ? new Set(parseHistory(await adapter.read(tgt)).map((e) => e.id)) : new Set(), lines = [];
+        for (const l of splitText(await adapter.read(p))) { if (!l.trim()) continue; let e = null; try { e = JSON.parse(l); } catch {} if (!isEntry(e)) unreadable++; else if (e.type !== 'moved' && !present.has(e.id)) lines.push(l); }
+        if (lines.length) await this.plugin.appendHistory(tgt, lines);
+        await adapter.remove(p); files++;
       }
-      await this.removeLegacyFolder(adapter);
-      if (files) {
-        this.plugin.historyCache = null;
-        this.plugin.historyExists = await this.plugin.hasHistory();
-        this.plugin.notifyHistoryViews?.();
+      const left = await adapter.list(HISTORY_DIR);
+      if (!left.files?.length && !left.folders?.length) {
+        try {
+          if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function' && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
+            await adapter.queue(async () => { await adapter.fsPromises.rmdir(adapter.getFullPath(HISTORY_DIR)); await adapter.reconcileInternalFile(HISTORY_DIR); });
+          } else await adapter.rmdir?.(HISTORY_DIR, false);
+          this.legacyHistoryGone = true;
+        } catch (err) { if (!IGNORED_RMDIR.has(err?.code)) throw err; }
       }
+      if (files) { this.plugin.historyCache = null; this.plugin.historyExists = await this.plugin.hasHistory(); this.plugin.notifyHistoryViews?.(); }
       this.report('info', 'history.moved', undefined, { files, unreadable });
       return files > 0;
-    } catch (error) {
-      this.report('warn', 'history.move', undefined, { error: errorInfo(error) });
-      return false;
-    } finally {
-      this.movingHistory = false;
-    }
-  }
-
-  async removeLegacyFolder(adapter) {
-    const left = await adapter.list(HISTORY_DIR);
-    if (left.files?.length || left.folders?.length) return;
-    try {
-      if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
-        && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
-        await adapter.queue(async () => {
-          await adapter.fsPromises.rmdir(adapter.getFullPath(HISTORY_DIR));
-          await adapter.reconcileInternalFile(HISTORY_DIR);
-        });
-      } else {
-        await adapter.rmdir?.(HISTORY_DIR, false);
-      }
-      this.legacyHistoryGone = true;
-    } catch (error) {
-      if (!IGNORED_RMDIR_CODES.has(error?.code)) throw error;
-    }
+    } catch (e) { this.report('warn', 'history.move', undefined, { error: errorInfo(e) }); return false; }
+    finally { this.movingHistory = false; }
   }
 
   async markMoved() {
@@ -3214,67 +2436,25 @@ class CollabSuite {
     if (!store || this.app.loadLocalStorage?.(HISTORY_MOVED_KEY) === HISTORY_MOVED_DONE) return;
     const { adapter } = this.app.vault;
     if (await adapter.exists(HISTORY_DIR)) {
-      const time = Date.now();
-      const device = this.plugin.deviceId;
-      const entry = {
-        v: HISTORY_VERSION + 1,
-        id: `${time.toString(36)}-${device}-moved`,
-        time: new Date(time).toISOString(),
-        device,
-        type: 'moved',
-        to: `${store}/${HISTORY_PLACE}`,
-      };
-      const own = ((await adapter.list(HISTORY_DIR)).files ?? [])
-        .filter((path) => historyFileInfo(path)?.device === device)
-        .sort();
-      await this.plugin.appendHistory(own.pop() ?? historyFile(entry), [JSON.stringify(entry)]);
+      const time = Date.now(), device = this.plugin.deviceId;
+      const e = { v: HISTORY_VERSION + 1, id: `${time.toString(36)}-${device}-moved`, time: new Date(time).toISOString(), device, type: 'moved', to: `${store}/${HISTORY_PLACE}` };
+      const own = ((await adapter.list(HISTORY_DIR)).files ?? []).filter((p) => historyFileInfo(p)?.device === device).sort();
+      await this.plugin.appendHistory(own.pop() ?? historyFile(e), [JSON.stringify(e)]);
     }
     this.app.saveLocalStorage?.(HISTORY_MOVED_KEY, HISTORY_MOVED_DONE);
   }
 
-  policyState() { return this.policy.policyState(); }
-  markSetting(setting, policy, ...keys) { return this.policy.markSetting(setting, policy, ...keys); }
-  renderStatusNote(card, policy) { this.policy.renderStatusNote(card, policy); }
-  switcherExamples() { return this.policy.switcherExamples(); }
-  renderSwitchExtras(add, mark, defer) { this.policy.renderSwitchExtras(add, mark, defer); }
-  renderHistoryActor(add, defer) { this.policy.renderHistoryActor(add, defer); }
-  renderLanguageSetting(footer, Setting, mark) { return this.policy.renderLanguageSetting(footer, Setting, mark); }
-  suiteLanguage() { return this.policy.identityLanguage(); }
-  historyActorField() { return this.policy.actorField(); }
-  entryActorName(entry) { return this.policy.entryActorName(entry); }
-  propertyOrder() { return resolvePropertyOrder(this.app); }
-  protects(path) { return this.policy.protects(path); }
-  moveRefusal(items, target, archive, options) { return this.policy.moveRefusal(items, target, archive, options); }
-  mayChange(op, from, to, options) { return this.policy.mayChange(op, from, to, options); }
-  refusalOf(op, items, toOf, options) { return this.policy.refusalOf(op, items, toOf, options); }
-  mayWriteRules() { return this.policy.mayWriteRules(); }
-  protectedText() { return this.policy.protectedText(); }
-  refusalText(reason) { return this.policy.refusalText(reason); }
-  noticeRefusal(reason) { this.policy.noticeRefusal(reason); }
-  allowRootTarget() { return this.policy.allowRootTarget(); }
-  topText() { return this.policy.topText(); }
-  fallbackFolder() { return this.policy.fallbackFolder(); }
-  guardMenu(menu, items) { this.policy.guardMenu(menu, items); }
-  addSingleItemMenus(menu, item, own) { this.policy.addSingleItemMenus(menu, item, own); }
-  paintRowMeta(row) { this.policy.paintRowMeta(row); }
-  onScopeChanged(view) { this.policy.onScopeChanged(view); }
-  expandOwnFolders() { return this.policy.showMemberFolders(); }
-
-  paintRowActions(view, right, action) { this.reviews.paintRowActions(view, action); }
-  updateRowActions(view, row) { this.reviews.updateRowActions(view, row); }
-  isSpecialListOpen(view) { return this.reviews.isOpen(view); }
-  closeSpecialList(view) { this.reviews.setReview(view, false); }
-  teardownSpecialList(view) { this.reviews.closeReviewList(view); }
-  syncSpecialList(view) { this.reviews.syncReviewList(view); }
-  onFileOpen(file) { this.reviews.onFileOpen(file); }
-  onNoteMetadata(file) { this.reviews.onNoteMetadata(file); }
-  onFileRenamed(file) { this.reviews.onFileRenamed(file); }
-  onFileDeleted(file) { this.reviews.onFileDeleted(file); }
+  paintRowActions(v, _r, action) { this.reviews.paintRowActions(v, action); }
+  closeSpecialList(v) { this.reviews.setReview(v, false); }
+  onFileRenamed(f) { this.policy.onFileRenamed(f); this.reviews.moveReview(f); }
+  onFileDeleted(f) { this.policy.onFileDeleted(f); this.reviews.forgetReview(f); }
 }
 
-module.exports = {
-  CollabSuite,
-};
+const bind = (prop, spec) => { for (const p of spec.split(' ')) { const [m, to = m] = p.split(':'); CollabSuite.prototype[m] = function (...a) { return this[prop][to](...a); }; } };
+bind('policy', 'policyState markSetting renderStatusNote switcherExamples renderSwitchExtras renderHistoryActor renderLanguageSetting suiteLanguage:identityLanguage historyActorField:actorField entryActorName protects moveRefusal mayChange refusalOf mayWriteRules protectedText refusalText noticeRefusal allowRootTarget topText fallbackFolder guardMenu addSingleItemMenus paintRowMeta onScopeChanged expandOwnFolders:showMemberFolders');
+bind('reviews', 'updateRowActions isSpecialListOpen:isOpen teardownSpecialList:closeReviewList syncSpecialList:syncReviewList onFileOpen:markReviewActive onNoteMetadata:noteReview');
+
+module.exports = { resolvePropertyOrder, CollabSuite };
 
 },
 "orbit-core/split-explorer/strings-core.js": (module, exports) => {
@@ -3283,662 +2463,231 @@ module.exports = {
 const { moment } = require('obsidian');
 const { AGENT, HUMAN } = __orbitUse("orbit-core/split-explorer/constants.js");
 
-const STRINGS = {
-  en: {
-    language: 'Language', languageDesc: 'Interface language. Restart to update command names.',
-    languageChoice: { zh: 'Simplified Chinese', en: 'English', auto: 'Follow Obsidian' },
-    section: { [AGENT]: 'Agent', [HUMAN]: 'Human' },
-    moveTo: { [AGENT]: 'Move to Agent section', [HUMAN]: 'Move to Human section' },
-    moveManyTo: {
-      [AGENT]: (n) => `Move ${n} ${n === 1 ? 'item' : 'items'} to Agent section`,
-      [HUMAN]: (n) => `Move ${n} ${n === 1 ? 'item' : 'items'} to Human section`,
-    },
-    moveActive: { [AGENT]: 'Move current file to Agent section', [HUMAN]: 'Move current file to Human section' },
-    showAgent: 'Show Agent section',
-    undoLast: 'Undo the last section change',
-    showHistory: 'Show the history of section changes',
-    saveSplit: 'Save the current split',
-    modeCommand: { record: 'Show logs', audit: 'Show agent docs' },
-    modeButton: { record: 'Logs', audit: 'Agent docs' },
-    showHere: { record: 'Show the logs here', audit: 'Show the agent docs here' },
-    hideHere: { record: 'Fold the logs here away', audit: 'Fold the agent docs here away' },
-    markMenu: { record: 'Set as log', audit: 'Set as agent doc' },
-    markManyMenu: {
-      record: (n) => `Set ${n} ${n === 1 ? 'item' : 'items'} as logs`,
-      audit: (n) => `Set ${n} ${n === 1 ? 'item' : 'items'} as agent docs`,
-    },
-    unmarkMenu: { record: 'No longer a log', audit: 'No longer an agent doc' },
-    unmarkManyMenu: {
-      record: (n) => `${n} ${n === 1 ? 'item is' : 'items are'} no longer logs`,
-      audit: (n) => `${n} ${n === 1 ? 'item is' : 'items are'} no longer agent docs`,
-    },
-    dropInto: (folder) => `Move into ${folder}`,
-    viewSwitch: { unified: 'Unified view', split: 'Split view' },
-    viewSwitchCommand: 'Switch between the split view and the unified view',
-    moveToMenu: 'Move to\u2026',
-    moveManyToMenu: (n) => `Move ${n} ${n === 1 ? 'item' : 'items'} to\u2026`,
-    moveToCommand: 'Move the current file to\u2026',
-    movePlaceholder: 'Choose the folder to move into\u2026',
-    moveRootName: 'Vault root',
-    dropSelf: 'A folder cannot move into itself or into a folder inside it',
-    dropHere: 'Already here',
-    dropOnFolder: 'Drop onto a folder',
-    paneMiddle: 'Folders',
-    sectionName: { upper: 'upper pane', middle: 'middle pane', [AGENT]: 'Agent pane' },
-    sectionOther: 'other pane',
-    sectionFold: { fold: (name) => `Fold the ${name}`, unfold: (name) => `Unfold the ${name}` },
-    sectionFoldedNotice: { fold: (name) => `The ${name} is folded`, unfold: (name) => `The ${name} is unfolded` },
-    sectionResize: (above, below) => `Height of the ${above} and the ${below}`,
-    sectionSizes: (above, aboveSize, below, belowSize) => `${above} ${aboveSize} px, ${below} ${belowSize} px`,
-    sectionCommand: { upper: 'Fold or unfold the upper pane', middle: 'Fold or unfold the middle pane', [AGENT]: 'Fold or unfold the Agent pane' },
-    switcherPrev: 'Scroll folders left',
-    switcherNext: 'Scroll folders right',
-    switcherPrevFolders: (names) => `Previous folders: ${names.join(', ')}`,
-    switcherHiddenFolders: (names) => `More folders: ${names.join(', ')}`,
-    showAllPane: 'Show all in this pane',
-    paneOptions: 'Pane options',
-    actionNew: 'New note (right-click: new folder)',
-    actionNewNote: 'New note',
-    actionNewFolder: 'New folder',
-    newNoteHere: 'New note here',
-    newFolderHere: 'New folder here',
-    createPlaceholder: 'Choose the folder to create in\u2026',
-    projectMenu: 'Open the project workspace',
-    sortOrder: {
-      alphabetical: 'File name (A to Z)', alphabeticalReverse: 'File name (Z to A)',
-      byModifiedTime: 'Modified time (new to old)', byModifiedTimeReverse: 'Modified time (old to new)',
-      byCreatedTime: 'Created time (new to old)', byCreatedTimeReverse: 'Created time (old to new)',
-    },
-    collapseAll: 'Collapse all',
-    expandAll: 'Expand all',
-    autoReveal: 'Auto-reveal current file',
-    emptySwitch: (property) => `Nothing here yet. Right-click files or folders and choose \u201cMove to Agent section\u201d, drop them here, or give a note the property ${property}: agent.`,
-    empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose \u201cMove to Agent section\u201d, or give a note the property ${property}: agent. Dropping them on a folder in this list moves them into that folder; dropping them on the empty area only changes their section.`,
-    archiveMenu: 'Archive (keep the folder path)',
-    archiveSuffix: 'archived',
-    vaultRoot: 'the vault root',
-    dropped: (n, folder) => `Moved ${n} ${n === 1 ? 'item' : 'items'} into ${folder}.`,
-    archivedDone: (n) => `Archived ${n} ${n === 1 ? 'item' : 'items'}, each under its original folder path in the archive.`,
-    notMoved: (list) => `Not moved, because an item with that name is already there or the target is inside it: ${list}`,
-    keptFolders: (list) => `These folders stay, because they still hold files that Obsidian does not list: ${list}`,
-    moveFailed: (path) => `Orbit Split View couldn't move ${path}. The moves before it are in the history and can be undone.`,
-    sectionFailed: "Orbit Split View couldn't change the section of the dropped items. Nothing was moved on disk.",
-    sectionOnly: (n, section) => `Moved ${n} ${n === 1 ? 'item' : 'items'} to the ${section} section; ${n === 1 ? 'it stays' : 'they stay'} where ${n === 1 ? 'it is' : 'they are'} on disk.`,
-    undoRefused: (list) => `Nothing was undone: ${list} changed since (moved, renamed, deleted or replaced), so moving the items back could overwrite or lose something.`,
-    writeFailed: (path) => `Orbit Split View couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
-    unsupported: 'Orbit Split View could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
-    coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
-    vaultWriteFailed: "Orbit Split View couldn't save .split-explorer at the vault root.",
-    historyWriteFailed: "Orbit Split View couldn't save its change history. The change may have applied without an undo record; check disk access and save a restore point after fixing it.",
-    settingsWriteFailed: "Orbit Split View couldn't save this device\u2019s settings. Check disk access and try again.",
-    historyBlocked: 'This history is unreadable, contains an incomplete or unsupported record, or uses a different note property. Nothing was restored.',
-    stalePlan: 'The split changed after the preview. Nothing from this preview was applied; open Restore again to review the current changes.',
-    staleDraft: 'This list changed while you were editing. Copy your draft if needed, then discard it to reload the current list before saving.',
-    draftHelp: 'Edits apply only when you press Save. Discard draft reloads the current values; Git pulls never overwrite your draft.',
-    discard: 'Discard draft',
-    conflictNotice: '.split-explorer has a Git merge conflict. Until it is resolved, Orbit Split View uses the lines from both sides; see Settings \u2192 Orbit Split View.',
-    nothingToUndo: 'This device has no section change left to undo.',
-    undid: (summary) => `Undid: ${summary}`,
-    alreadyThere: 'Nothing to change: the split is already like that.',
-    restored: 'Restored the split. The restore is in the history, so it can be undone too.',
-    skipped: (list) => `Left as they are, because they were renamed, deleted or changed since: ${list}`,
-    savedSplit: 'Saved the current split in the history.',
-    historyOff: 'The change history is off. Turn it on in Settings \u2192 Orbit Split View.',
-    intro: 'Orbit Split View splits Files into Human and Agent, without moving anything on disk, and switches between top-level folders. A note\u2019s property or an Agent rule decides where an item is listed.',
-    statusOn: (place) => `The split is on: the Agent section is ${place} Files.`,
-    statusSwitch: 'The split is on: three panes, upper and middle for the top-level Human folders and lower for Agent.',
-    statusOff: 'The split is off: Files lists every file.',
-    statAgent: 'files in Agent',
-    statHuman: 'files in Human',
-    statRecords: 'logs',
-    statAudits: 'agent docs',
-    statHidden: 'hidden items shown',
-    place: { below: 'below', above: 'above' },
-    groupCore: 'Core features',
-    split: 'Split the file explorer',
-    splitDesc: 'On: Files shows Human and Agent apart; off: Files lists every file again, as it does without the plugin.',
-    layout: 'Layout',
-    layoutDesc: 'Panes: three panes in the sidebar, upper and middle with their own top-level folder icons and lower for Agent, each with one row of icons and actions. Two lists: Human in Files and Agent in a list of its own.',
-    layoutChoice: { panes: 'Panes', lists: 'Two lists' },
-    groupSwitch: 'Panes',
-    switcher: 'Folders of the panes',
-    switcherDesc: 'One top-level folder per line, as folder = icon, with a Lucide icon name; a blank line starts the next group. The first group is the upper pane\u2019s, the others the middle pane\u2019s. Folders that do not exist are skipped; top-level Human folders not named here follow in the middle pane with the icon folder. Empty: every top-level Human folder in the upper pane. Click an icon to list that folder in its pane, click it again for all of the pane\u2019s folders.',
-    switcherExamples: [
-      ['Notes = book-open', 'The folder Notes with the Lucide icon book-open'],
-      ['(blank line)', 'Ends the upper pane\u2019s group; what follows is in the middle pane'],
-      ['Reference', 'Without an icon: the icon folder'],
-    ],
-    hiddenExtensions: 'Hidden file types',
-    hiddenExtensionsDesc: 'File extensions, without the dot and separated by spaces or commas, that no list shows, such as json. Search, the quick switcher and links still find these files. Empty: every file type Obsidian lists is shown.',
-    newestFirst: 'Newest first',
-    newestFirstDesc: 'On: among folders, and among files, names that begin with a date (2026-11-07, 20261107 or 2026-11, then a space or hyphen and more) are listed newest first; other names keep Obsidian\u2019s order. Off: Obsidian\u2019s order.',
-    showHidden: 'Show hidden items',
-    showHiddenDesc: 'On: every folder and file whose name starts with a dot, such as .claude, is listed in the section chosen here; off: only the hidden items you choose under Hidden items are.',
-    hiddenSectionChoice: { [AGENT]: 'In Agent', [HUMAN]: 'In Human' },
-    position: 'Agent section position',
-    positionDesc: 'Two lists only. Puts the Agent section below or above Files; an open Agent section moves at once.',
-    positionChoice: { below: 'Below Files', above: 'Above Files' },
-    labels: 'Section labels',
-    labelsDesc: 'Two lists only. On: \u201cHuman\u201d and \u201cAgent\u201d labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
-    groupClassify: 'Classification',
-    classifyIntro: 'Where an item is listed, in this order: a note\u2019s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Logs, such as iteration records and change logs, and agent docs, such as agent research, audits and analyses, keep their section and folder: a note\u2019s front matter tag orbit/log or orbit/agent names them first, and lines record: <pattern> and audit: <pattern> name untagged pages and whole folders. The lists leave them out, the Logs and Agent docs buttons above the list show them in place, and a folder\u2019s menu shows just its own. When both kinds of line match an item, the later line wins.',
-    defaultIs: 'Default: ',
-    defaultEmpty: 'empty',
-    defaultNoFile: 'empty, and no .split-explorer file',
-    examples: 'Examples',
-    property: 'Property',
-    propertyDesc: (property) => `A note with ${property}: agent is listed in Agent, ${property}: human in Human. Moving a note sets this property, or removes it when the note\u2019s folder already puts it there. Changing the property name does not migrate existing notes; use the same name on each device.`,
-    propertyExamples: (property) => [
-      [`${property}: agent`, 'Listed in Agent, wherever its folder is'],
-      [`${property}: human`, 'Listed in Human, even inside a folder that is in Agent'],
-      [`${property.charAt(0).toUpperCase()}${property.slice(1)}: Agent`, 'The same as agent: names and values ignore case'],
-    ],
-    patterns: [
-      ['AGENTS.md', 'Every item with this name, at any depth: a pattern without a slash matches names'],
-      ['*.prompt.md', 'Every name ending in .prompt.md'],
-      ['/00-System', 'This folder at the vault root and everything in it: a slash matches the path from the root'],
-      ['Projects/*/Specs', 'Specs one folder below Projects; * stays within one folder'],
-      ['Projects/**/Specs', 'Specs at any depth below Projects; ** crosses folders'],
-      ['Logs/', 'Only folders named Logs: a trailing slash limits a pattern to folders'],
-      ['!/00-System/Templates', 'Sends that folder back to Human'],
-      ['# note', 'A remark'],
-      ['record: Changelog/', 'Every folder named Changelog holds logs: they keep their section and folder and are listed in the Logs view'],
-      ['record: !/Changelog/Overview.md', 'Keeps this note an ordinary item, listed with the others'],
-      ['audit: AI Audits/', 'Every folder named AI Audits holds agent docs, listed in the Agent docs view'],
-    ],
-    moves: 'Save moves in',
-    movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git tracks across devices. On this device only, it stays in this device\u2019s rules.',
-    movesChoice: { vault: 'This vault (.split-explorer)', device: 'This device only' },
-    movesExamples: [
-      ['/Projects/Specs', 'Moving the folder Projects/Specs to Agent writes this line: in .split-explorer for This vault, in this device\u2019s rules for This device only'],
-      ['!/Projects/Specs/Drafts', 'Moving its subfolder Drafts back to Human writes this line in the same place'],
-      ['/board.canvas', 'A file that is not a note works the same way; moving it back removes the line'],
-    ],
-    archive: 'Archive folder',
-    archiveDesc: 'Items dropped into this folder or a folder inside it, or archived from their menu, keep their folder path: Projects/App/Notes.md goes to Archive/Projects/App/Notes.md, into folders that are already there or created as needed. A name that is taken gets the date added. Items already in the archive move where they are dropped. Empty: archiving is off.',
-    archiveExamples: [
-      ['Archive', 'Projects/App goes to Archive/Projects/App; an existing Archive/Projects/App takes its contents'],
-      ['Archive', 'Notes.md next to an archived Notes.md becomes Notes (archived 2026-10-23).md'],
-    ],
-    vaultRules: 'Agent rules for this vault',
-    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault across devices, for example through Git. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: or audit: name logs and agent docs that have no orbit/log or orbit/agent tag. While this box is empty, no file is created.',
-    vaultNone: 'There is no .split-explorer file yet.',
-    vaultCount: (n) => `.split-explorer holds ${n} ${n === 1 ? 'rule' : 'rules'}.`,
-    conflict: '.split-explorer has a Git merge conflict. Until it is resolved, the lines from both sides apply.',
-    resolve: 'Keep both sides',
-    rules: 'Agent rules on this device',
-    rulesDesc: 'The same patterns, kept in this device\u2019s plugin settings. They apply after this vault\u2019s rules, so a line here wins. Moves are saved here when Save moves in is set to This device only.',
-    shareName: 'Move this device\u2019s rules to vault',
-    share: 'Move to this vault\u2019s rules',
-    shareDesc: (n) => `${n} ${n === 1 ? 'line applies' : 'lines apply'} only on this device. Move them to .split-explorer so the vault keeps the same split.`,
-    check: 'Check an item',
-    checkDesc: 'Type the path of a file or folder to see its section and what decides it.',
-    checkPlaceholder: 'Projects/Specs',
-    explain: {
-      missing: 'There is no file or folder at this path.',
-      protected: 'Never shown: Orbit Split View keeps Git data, Obsidian\u2019s settings and trash, its history, .DS_Store and Thumbs.db out of the vault.',
-      hiddenOff: 'Hidden: Show hidden items is off on this device, and nothing under Hidden items shows this item.',
-      hiddenLine: (line) => `Hidden on this device by the line ${line} under Hidden items.`,
-      pending: (section) => `${section}: it is being moved there.`,
-      property: (section, property, value) => `${section}: its property ${property}: ${value}.`,
-      rule: (section, rule, where, line) => `${section}: the rule ${rule} in ${where}, line ${line}.`,
-      folder: (section, folder, rule, where, line) => `${section}, like its folder ${folder}: the rule ${rule} in ${where}, line ${line}.`,
-      hidden: (section) => `${section}: hidden items shown by default go to ${section} when no property or rule places them.`,
-      hiddenFolder: (section, folder) => `${section}, like its hidden folder ${folder}: hidden items shown by default go to ${section} when no property or rule places them.`,
-      listed: (section, item) => `${section}: a line under Hidden items lists ${item}, so it follows its folder instead of the default section of hidden items, and no property or rule places it.`,
-      default: 'Human: no property or rule places it or a folder above it.',
-      kind: (kind, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: the line ${rule} in ${where}, line ${line}.`,
-      kindFolder: (kind, folder, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
-      kindTag: (kind, tag) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: its front matter has the tag ${tag}.`,
-      kindType: (kind, type) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: its Types property says ${type}.`,
-      ordinaryType: (type) => `It is an ordinary item: its Types property says ${type}, so it stays in the main view.`,
-      ordinary: (rule, where, line) => `It is an ordinary item: the line ${rule} in ${where}, line ${line}.`,
-      ordinaryFolder: (folder, rule, where, line) => `It is an ordinary item, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
-      kindOnly: 'It holds only logs or agent docs, so it is listed only in their views.',
-    },
-    where: { vault: 'this vault\u2019s rules', device: 'this device\u2019s rules' },
-    groupHidden: 'Hidden items',
-    hiddenIntro: 'Exceptions for this device, on top of Show hidden items. Show in Agent or Show in Human keeps a folder listed in that section even with the switch off, Hidden leaves it out, and Default follows the switch.',
-    hiddenProtected: (config) => `Always hidden: .git, ${config}, .trash, .split-explorer-history, .DS_Store and Thumbs.db. They hold Git data, settings, deleted files, this history and system files that other plugins must not index or change.`,
-    hiddenNone: 'There are no hidden folders at the vault root.',
-    hiddenChoice: { hidden: 'Hidden', [AGENT]: 'Show in Agent', [HUMAN]: 'Show in Human' },
-    hiddenDefaultChoice: { [AGENT]: 'Default (Agent)', [HUMAN]: 'Default (Human)', hidden: 'Default (hidden)' },
-    hiddenGit: 'Git\u2019s own data. Never shown.',
-    hiddenConfig: 'Obsidian\u2019s settings folder. Never shown.',
-    hiddenHistory: 'Orbit Split View\u2019s change history. Never shown.',
-    hiddenTrash: 'Obsidian\u2019s trash for deleted files. Never shown.',
-    hiddenList: 'Hidden item patterns',
-    hiddenListDesc: 'One name or path per line, written like the Agent rules. A line starting with ! hides what it matches inside hidden items, with everything in it. A line without ! shows matches even with Show hidden items off; an item listed this way is placed by its rules and folder, as in earlier versions, not by the default section. The choices above add lines here.',
-    hiddenListExamples: [
-      ['!.venv', 'Hides every folder named .venv, at any depth'],
-      ['!node_modules', 'Hides dependency folders inside hidden folders, such as .pi/node_modules'],
-      ['/.github', 'Shows .github even when Show hidden items is off'],
-      ['!/Projects/App/.vscode', 'Hides only this one folder'],
-    ],
-    hiddenNote: 'Notes in shown folders appear in search, the graph and links like any other note. JSON, YAML and other files that Obsidian cannot open are listed only when Files and links \u2192 Detect all file extensions is on.',
-    hiddenUnsupported: 'This version of Obsidian does not let Orbit Split View show hidden items.',
-    groupHistory: 'History',
-    history: 'Keep a change history',
-    historyDesc: 'On: every move, rules edit, undo and restore is saved in the history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
-    historyIntro: 'Changes are recorded one file per device and month in .split-explorer-history at the vault root. Git tracks them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
-    historyOpen: 'Show the history',
-    historyOpenDesc: 'Every recorded change, across devices in this vault.',
-    recent: 'Recent changes',
-    recentNone: 'No changes have been recorded yet.',
-    saveSplitDesc: 'Saves both rule lists and the property of every note that has one. Notes without it, and notes created later, are left untouched when restoring.',
-    save: 'Save',
-    show: 'Show',
-    groupGit: 'Git',
-    gitOn: 'The Git plugin is on. Include .split-explorer, .split-explorer-history/ and the classified notes in Git; ignored files are not synced. Orbit Split View notifies its edit timer but never enables automatic sync or commits, pulls or pushes itself. Check the Git plugin\u2019s sync settings and changed-file list.',
-    gitOff: 'The Git plugin is installed but turned off. The files are saved in the vault anyway, for the Git plugin or any other Git tool to commit.',
-    gitMissing: 'The Git plugin is not installed. The files are saved in the vault anyway, for any Git tool to commit.',
-    union: 'Merge .split-explorer line by line',
-    unionDesc: 'When two devices change .split-explorer between syncs, Git reports a merge conflict. With the line .split-explorer merge=union in .gitattributes, Git keeps the lines from both sides instead.',
-    unionAdd: 'Add to .gitattributes',
-    unionDone: 'The line is in .gitattributes.',
-    unionFailed: "Orbit Split View couldn't update .gitattributes.",
-    modalTitle: 'History of section changes',
-    modalDesc: 'Undo reverts one change. Restore brings back the split as it was before a change, or a split that was saved.',
-    historyOffNote: 'The history is off: new changes are not recorded. Enable it to undo or restore, so those changes can be undone too.',
-    more: 'Show more',
-    undo: 'Undo',
-    redo: 'Redo',
-    restore: 'Restore\u2026',
-    undoTip: 'Revert this change; items changed since are left as they are.',
-    redoTip: 'Apply the undone change again.',
-    restoreTip: 'Bring back the split as it was before this change, undoing it and every later change.',
-    restoreSnapshotTip: 'Bring back this saved split.',
-    undone: 'undone',
-    thisDevice: 'this device',
-    device: (id) => `device ${id}`,
-    cancel: 'Cancel',
-    confirmTitle: 'Restore the split?',
-    confirmBefore: (time) => `This brings back the split as it was before the change of ${time}, undoing it and every later change.`,
-    confirmSnapshot: (time, name) => (name ? `This brings back the split \u201c${name}\u201d, saved on ${time}.` : `This brings back the split saved on ${time}.`),
-    confirmChanges: 'It changes:',
-    confirmVault: 'this vault\u2019s rules (.split-explorer)',
-    confirmDevice: 'this device\u2019s rules',
-    confirmNotes: (n) => `the property of ${n} ${n === 1 ? 'note' : 'notes'}`,
-    confirmPaths: (n) => `the place of ${n} moved ${n === 1 ? 'item' : 'items'} or created folders`,
-    confirmSkipped: (n) => `${n} ${n === 1 ? 'item was' : 'items were'} renamed or deleted since and ${n === 1 ? 'stays' : 'stay'} as ${n === 1 ? 'it is' : 'they are'}.`,
-    confirmUndo: 'The restore is recorded in the history, so it can be undone.',
-    snapshotTitle: 'Save the current split',
-    snapshotName: 'Name (optional)',
-    snapshotPlaceholder: 'Before reorganizing',
-    entry: {
-      move: (section, list) => `Moved to ${section}: ${list}`,
-      drop: (folder, list) => `Moved into ${folder}: ${list}`,
-      archive: (list) => `Archived: ${list}`,
-      create: (section, list) => `Created in ${section}: ${list}`,
-      fold: (list) => `Set as logs: ${list}`,
-      unfold: (list) => `No longer logs: ${list}`,
-      audit: (list) => `Set as agent docs: ${list}`,
-      unaudit: (list) => `No longer agent docs: ${list}`,
-      vaultRules: (added, removed) => `Edited this vault\u2019s rules (+${added} \u2212${removed})`,
-      deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device\u2019s rules (+${added} \u2212${removed})`,
-      share: 'Moved this device\u2019s rules to this vault\u2019s rules',
-      resolve: 'Resolved a Git merge conflict in .split-explorer',
-      undo: (summary) => (summary ? `Undid: ${summary}` : 'Undid a change'),
-      redo: (summary) => (summary ? `Redid: ${summary}` : 'Redid a change'),
-      restoreBefore: (time) => (time ? `Restored the split from before ${time}` : 'Restored an earlier split'),
-      restoreSnapshot: (name) => (name ? `Restored the saved split \u201c${name}\u201d` : 'Restored a saved split'),
-      snapshot: (name) => (name ? `Saved the split \u201c${name}\u201d` : 'Saved the split'),
-      first: 'The split before the first recorded change',
-      rename: (from, to) => `Renamed ${from} to ${to}`,
-      unknown: 'A change from a newer version of Orbit Split View',
-    },
-    list: (shown, more) => (more ? `${shown.join(', ')} and ${more} more` : shown.join(', ')),
+const pl = (n, a, b = `${a}s`) => `${n} ${n === 1 ? a : b}`;
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const ex = (...rows) => [rows.map(([k, e]) => [k, e]), rows.map(([k, , z, zk]) => [zk ?? k, z])];
+
+const P = {
+  language: ['Language', '\u8bed\u8a00'],
+  languageDesc: ['Interface language; restart for command names.', '\u754c\u9762\u8bed\u8a00\uff1b\u547d\u4ee4\u540d\u79f0\u91cd\u542f\u540e\u66f4\u65b0\u3002'],
+  languageChoice: { zh: ['Simplified Chinese', '\u7b80\u4f53\u4e2d\u6587'], en: ['English', 'English'], auto: ['Follow Obsidian', '\u8ddf\u968f Obsidian'] },
+  section: { [AGENT]: ['Agent', '\u667a\u80fd\u4f53'], [HUMAN]: ['Human', '\u4eba\u5de5'] },
+  moveTo: { [AGENT]: ['Move to Agent section', '\u79fb\u5230\u667a\u80fd\u4f53\u533a'], [HUMAN]: ['Move to Human section', '\u79fb\u5230\u4eba\u5de5\u533a'] },
+  moveManyTo: { [AGENT]: [(n) => `Move ${pl(n, 'item')} to Agent section`, (n) => `\u628a ${n} \u9879\u79fb\u5230\u667a\u80fd\u4f53\u533a`], [HUMAN]: [(n) => `Move ${pl(n, 'item')} to Human section`, (n) => `\u628a ${n} \u9879\u79fb\u5230\u4eba\u5de5\u533a`] },
+  moveActive: { [AGENT]: ['Move current file to Agent section', '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u5230\u667a\u80fd\u4f53\u533a'], [HUMAN]: ['Move current file to Human section', '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u5230\u4eba\u5de5\u533a'] },
+  showAgent: ['Show Agent section', '\u663e\u793a\u667a\u80fd\u4f53\u533a'],
+  undoLast: ['Undo the last section change', '\u64a4\u9500\u6700\u8fd1\u4e00\u6b21\u5206\u533a\u66f4\u6539'],
+  showHistory: ['Show the history of section changes', '\u67e5\u770b\u5206\u533a\u66f4\u6539\u5386\u53f2'],
+  saveSplit: ['Save the current split', '\u4fdd\u5b58\u5f53\u524d\u5206\u533a'],
+  modeCommand: { record: ['Show logs', '\u663e\u793a\u65e5\u5fd7'], audit: ['Show agent docs', '\u663e\u793a Agent \u6587\u6863'] },
+  modeButton: { record: ['Logs', '\u65e5\u5fd7'], audit: ['Agent docs', 'Agent \u6587\u6863'] },
+  showHere: { record: ['Show the logs here', '\u663e\u793a\u6b64\u5904\u7684\u65e5\u5fd7'], audit: ['Show the agent docs here', '\u663e\u793a\u6b64\u5904\u7684 Agent \u6587\u6863'] },
+  hideHere: { record: ['Fold the logs here away', '\u6536\u8d77\u6b64\u5904\u7684\u65e5\u5fd7'], audit: ['Fold the agent docs here away', '\u6536\u8d77\u6b64\u5904\u7684 Agent \u6587\u6863'] },
+  markMenu: { record: ['Set as log', '\u8bbe\u4e3a\u65e5\u5fd7'], audit: ['Set as agent doc', '\u8bbe\u4e3a Agent \u6587\u6863'] },
+  markManyMenu: { record: [(n) => `Set ${pl(n, 'item')} as logs`, (n) => `\u628a ${n} \u9879\u8bbe\u4e3a\u65e5\u5fd7`], audit: [(n) => `Set ${pl(n, 'item')} as agent docs`, (n) => `\u628a ${n} \u9879\u8bbe\u4e3a Agent \u6587\u6863`] },
+  unmarkMenu: { record: ['No longer a log', '\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7'], audit: ['No longer an agent doc', '\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863'] },
+  unmarkManyMenu: { record: [(n) => `${pl(n, 'item is', 'items are')} no longer logs`, (n) => `${n} \u9879\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7`], audit: [(n) => `${pl(n, 'item is', 'items are')} no longer agent docs`, (n) => `${n} \u9879\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863`] },
+  dropInto: [(f) => `Move into ${f}`, (f) => `\u79fb\u5230 ${f}`],
+  viewSwitch: { unified: ['Unified view', '\u5207\u6362\u4e3a\u7edf\u4e00\u89c6\u56fe'], split: ['Split view', '\u5207\u6362\u4e3a\u5206\u680f\u89c6\u56fe'] },
+  viewSwitchCommand: ['Switch between split and unified view', '\u5728\u5206\u680f\u89c6\u56fe\u4e0e\u7edf\u4e00\u89c6\u56fe\u4e4b\u95f4\u5207\u6362'],
+  moveToMenu: ['Move to\u2026', '\u79fb\u52a8\u5230\u2026'],
+  moveManyToMenu: [(n) => `Move ${pl(n, 'item')} to\u2026`, (n) => `\u628a ${n} \u9879\u79fb\u52a8\u5230\u2026`],
+  moveToCommand: ['Move the current file to\u2026', '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u52a8\u5230\u2026'],
+  movePlaceholder: ['Choose folder to move into\u2026', '\u9009\u62e9\u8981\u79fb\u5165\u7684\u6587\u4ef6\u5939\u2026'],
+  moveRootName: ['Vault root', '\u4ed3\u5e93\u6839\u76ee\u5f55'],
+  dropSelf: ['Cannot move folder into itself', '\u6587\u4ef6\u5939\u4e0d\u80fd\u79fb\u5165\u81ea\u8eab'],
+  dropHere: ['Already here', '\u5df2\u5728\u6b64\u5904'],
+  dropOnFolder: ['Drop onto a folder', '\u8bf7\u62d6\u5230\u6587\u4ef6\u5939\u4e0a'],
+  paneMiddle: ['Folders', '\u6587\u4ef6\u5939'],
+  sectionName: { upper: ['upper pane', '\u4e0a\u680f'], middle: ['middle pane', '\u4e2d\u680f'], [AGENT]: ['Agent pane', '\u667a\u80fd\u4f53\u680f'] },
+  sectionOther: ['other pane', '\u5176\u4ed6\u680f'],
+  sectionFold: { fold: [(n) => `Fold the ${n}`, (n) => `\u6536\u8d77${n}`], unfold: [(n) => `Unfold the ${n}`, (n) => `\u5c55\u5f00${n}`] },
+  sectionFoldedNotice: { fold: [(n) => `The ${n} is folded`, (n) => `${n}\u5df2\u6536\u8d77`], unfold: [(n) => `The ${n} is unfolded`, (n) => `${n}\u5df2\u5c55\u5f00`] },
+  sectionResize: [(a, b) => `Height of ${a} and ${b}`, (a, b) => `${a}\u4e0e${b}\u7684\u9ad8\u5ea6`],
+  sectionSizes: [(a, x, b, y) => `${a} ${x} px, ${b} ${y} px`, (a, x, b, y) => `${a} ${x} \u50cf\u7d20\uff0c${b} ${y} \u50cf\u7d20`],
+  sectionCommand: { upper: ['Fold/unfold upper pane', '\u6536\u8d77\u6216\u5c55\u5f00\u4e0a\u680f'], middle: ['Fold/unfold middle pane', '\u6536\u8d77\u6216\u5c55\u5f00\u4e2d\u680f'], [AGENT]: ['Fold/unfold Agent pane', '\u6536\u8d77\u6216\u5c55\u5f00\u667a\u80fd\u4f53\u680f'] },
+  switcherPrev: ['Scroll folders left', '\u5411\u5de6\u6eda\u52a8\u6587\u4ef6\u5939'],
+  switcherNext: ['Scroll folders right', '\u5411\u53f3\u6eda\u52a8\u6587\u4ef6\u5939'],
+  switcherPrevFolders: [(ns) => `Previous folders: ${ns.join(', ')}`, (ns) => `\u524d\u9762\u7684\u6587\u4ef6\u5939\uff1a${ns.join('\u3001')}`],
+  switcherHiddenFolders: [(ns) => `More folders: ${ns.join(', ')}`, (ns) => `\u66f4\u591a\u6587\u4ef6\u5939\uff1a${ns.join('\u3001')}`],
+  showAllPane: ['Show all in this pane', '\u663e\u793a\u672c\u680f\u5168\u90e8'],
+  paneOptions: ['Pane options', '\u672c\u680f\u9009\u9879'],
+  actionNew: ['New note (right-click: new folder)', '\u65b0\u5efa\u7b14\u8bb0\uff08\u53f3\u952e\uff1a\u65b0\u5efa\u6587\u4ef6\u5939\uff09'],
+  actionNewNote: ['New note', '\u65b0\u5efa\u7b14\u8bb0'],
+  actionNewFolder: ['New folder', '\u65b0\u5efa\u6587\u4ef6\u5939'],
+  newNoteHere: ['New note here', '\u5728\u6b64\u65b0\u5efa\u7b14\u8bb0'],
+  newFolderHere: ['New folder here', '\u5728\u6b64\u65b0\u5efa\u6587\u4ef6\u5939'],
+  createPlaceholder: ['Choose folder to create in\u2026', '\u9009\u62e9\u8981\u5728\u5176\u4e2d\u65b0\u5efa\u7684\u6587\u4ef6\u5939\u2026'],
+  projectMenu: ['Open the project workspace', '\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a'],
+  sortOrder: {
+    alphabetical: ['File name (A to Z)', '\u6587\u4ef6\u540d\uff08A \u5230 Z\uff09'], alphabeticalReverse: ['File name (Z to A)', '\u6587\u4ef6\u540d\uff08Z \u5230 A\uff09'],
+    byModifiedTime: ['Modified time (new to old)', '\u4fee\u6539\u65f6\u95f4\uff08\u4ece\u65b0\u5230\u65e7\uff09'], byModifiedTimeReverse: ['Modified time (old to new)', '\u4fee\u6539\u65f6\u95f4\uff08\u4ece\u65e7\u5230\u65b0\uff09'],
+    byCreatedTime: ['Created time (new to old)', '\u521b\u5efa\u65f6\u95f4\uff08\u4ece\u65b0\u5230\u65e7\uff09'], byCreatedTimeReverse: ['Created time (old to new)', '\u521b\u5efa\u65f6\u95f4\uff08\u4ece\u65e7\u5230\u65b0\uff09'],
   },
-  zh: {
-    language: '\u8bed\u8a00', languageDesc: '\u754c\u9762\u8bed\u8a00\uff1b\u547d\u4ee4\u540d\u79f0\u5c06\u5728\u91cd\u542f\u540e\u66f4\u65b0\u3002',
-    languageChoice: { zh: '\u7b80\u4f53\u4e2d\u6587', en: 'English', auto: '\u8ddf\u968f Obsidian' },
-    section: { [AGENT]: '\u667a\u80fd\u4f53', [HUMAN]: '\u4eba\u5de5' },
-    moveTo: { [AGENT]: '\u79fb\u5230\u667a\u80fd\u4f53\u533a', [HUMAN]: '\u79fb\u5230\u4eba\u5de5\u533a' },
-    moveManyTo: { [AGENT]: (n) => `\u628a ${n} \u9879\u79fb\u5230\u667a\u80fd\u4f53\u533a`, [HUMAN]: (n) => `\u628a ${n} \u9879\u79fb\u5230\u4eba\u5de5\u533a` },
-    moveActive: { [AGENT]: '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u5230\u667a\u80fd\u4f53\u533a', [HUMAN]: '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u5230\u4eba\u5de5\u533a' },
-    showAgent: '\u663e\u793a\u667a\u80fd\u4f53\u533a',
-    undoLast: '\u64a4\u9500\u6700\u8fd1\u4e00\u6b21\u5206\u533a\u66f4\u6539',
-    showHistory: '\u67e5\u770b\u5206\u533a\u66f4\u6539\u5386\u53f2',
-    saveSplit: '\u4fdd\u5b58\u5f53\u524d\u5206\u533a',
-    modeCommand: { record: '\u663e\u793a\u65e5\u5fd7', audit: '\u663e\u793a Agent \u6587\u6863' },
-    modeButton: { record: '\u65e5\u5fd7', audit: 'Agent \u6587\u6863' },
-    showHere: { record: '\u663e\u793a\u6b64\u5904\u7684\u65e5\u5fd7', audit: '\u663e\u793a\u6b64\u5904\u7684 Agent \u6587\u6863' },
-    hideHere: { record: '\u6536\u8d77\u6b64\u5904\u7684\u65e5\u5fd7', audit: '\u6536\u8d77\u6b64\u5904\u7684 Agent \u6587\u6863' },
-    markMenu: { record: '\u8bbe\u4e3a\u65e5\u5fd7', audit: '\u8bbe\u4e3a Agent \u6587\u6863' },
-    markManyMenu: { record: (n) => `\u628a ${n} \u9879\u8bbe\u4e3a\u65e5\u5fd7`, audit: (n) => `\u628a ${n} \u9879\u8bbe\u4e3a Agent \u6587\u6863` },
-    unmarkMenu: { record: '\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7', audit: '\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863' },
-    unmarkManyMenu: { record: (n) => `${n} \u9879\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7`, audit: (n) => `${n} \u9879\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863` },
-    dropInto: (folder) => `\u79fb\u5230 ${folder}`,
-    viewSwitch: { unified: '\u5207\u6362\u4e3a\u7edf\u4e00\u89c6\u56fe', split: '\u5207\u6362\u4e3a\u5206\u680f\u89c6\u56fe' },
-    viewSwitchCommand: '\u5728\u5206\u680f\u89c6\u56fe\u4e0e\u7edf\u4e00\u89c6\u56fe\u4e4b\u95f4\u5207\u6362',
-    moveToMenu: '\u79fb\u52a8\u5230\u2026',
-    moveManyToMenu: (n) => `\u628a ${n} \u9879\u79fb\u52a8\u5230\u2026`,
-    moveToCommand: '\u628a\u5f53\u524d\u6587\u4ef6\u79fb\u52a8\u5230\u2026',
-    movePlaceholder: '\u9009\u62e9\u8981\u79fb\u5165\u7684\u6587\u4ef6\u5939\u2026',
-    moveRootName: '\u4ed3\u5e93\u6839\u76ee\u5f55',
-    dropSelf: '\u6587\u4ef6\u5939\u4e0d\u80fd\u79fb\u5165\u81ea\u8eab\u6216\u5176\u4e2d\u7684\u6587\u4ef6\u5939',
-    dropHere: '\u5df2\u5728\u6b64\u5904',
-    dropOnFolder: '\u8bf7\u62d6\u5230\u4e00\u4e2a\u6587\u4ef6\u5939\u4e0a',
-    paneMiddle: '\u6587\u4ef6\u5939',
-    sectionName: { upper: '\u4e0a\u680f', middle: '\u4e2d\u680f', [AGENT]: '\u667a\u80fd\u4f53\u680f' },
-    sectionOther: '\u5176\u4ed6\u680f',
-    sectionFold: { fold: (name) => `\u6536\u8d77${name}`, unfold: (name) => `\u5c55\u5f00${name}` },
-    sectionFoldedNotice: { fold: (name) => `${name}\u5df2\u6536\u8d77`, unfold: (name) => `${name}\u5df2\u5c55\u5f00` },
-    sectionResize: (above, below) => `${above}\u4e0e${below}\u7684\u9ad8\u5ea6`,
-    sectionSizes: (above, aboveSize, below, belowSize) => `${above} ${aboveSize} \u50cf\u7d20\uff0c${below} ${belowSize} \u50cf\u7d20`,
-    sectionCommand: { upper: '\u6536\u8d77\u6216\u5c55\u5f00\u4e0a\u680f', middle: '\u6536\u8d77\u6216\u5c55\u5f00\u4e2d\u680f', [AGENT]: '\u6536\u8d77\u6216\u5c55\u5f00\u667a\u80fd\u4f53\u680f' },
-    switcherPrev: '\u5411\u5de6\u6eda\u52a8\u6587\u4ef6\u5939',
-    switcherNext: '\u5411\u53f3\u6eda\u52a8\u6587\u4ef6\u5939',
-    switcherPrevFolders: (names) => `\u524d\u9762\u7684\u6587\u4ef6\u5939\uff1a${names.join('\u3001')}`,
-    switcherHiddenFolders: (names) => `\u66f4\u591a\u6587\u4ef6\u5939\uff1a${names.join('\u3001')}`,
-    showAllPane: '\u663e\u793a\u672c\u680f\u5168\u90e8',
-    paneOptions: '\u672c\u680f\u9009\u9879',
-    actionNew: '\u65b0\u5efa\u7b14\u8bb0\uff08\u53f3\u952e\uff1a\u65b0\u5efa\u6587\u4ef6\u5939\uff09',
-    actionNewNote: '\u65b0\u5efa\u7b14\u8bb0',
-    actionNewFolder: '\u65b0\u5efa\u6587\u4ef6\u5939',
-    newNoteHere: '\u5728\u6b64\u65b0\u5efa\u7b14\u8bb0',
-    newFolderHere: '\u5728\u6b64\u65b0\u5efa\u6587\u4ef6\u5939',
-    createPlaceholder: '\u9009\u62e9\u8981\u5728\u5176\u4e2d\u65b0\u5efa\u7684\u6587\u4ef6\u5939\u2026',
-    projectMenu: '\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a',
-    sortOrder: {
-      alphabetical: '\u6587\u4ef6\u540d\uff08A \u5230 Z\uff09', alphabeticalReverse: '\u6587\u4ef6\u540d\uff08Z \u5230 A\uff09',
-      byModifiedTime: '\u4fee\u6539\u65f6\u95f4\uff08\u4ece\u65b0\u5230\u65e7\uff09', byModifiedTimeReverse: '\u4fee\u6539\u65f6\u95f4\uff08\u4ece\u65e7\u5230\u65b0\uff09',
-      byCreatedTime: '\u521b\u5efa\u65f6\u95f4\uff08\u4ece\u65b0\u5230\u65e7\uff09', byCreatedTimeReverse: '\u521b\u5efa\u65f6\u95f4\uff08\u4ece\u65e7\u5230\u65b0\uff09',
-    },
-    collapseAll: '\u5168\u90e8\u6298\u53e0',
-    expandAll: '\u5168\u90e8\u5c55\u5f00',
-    autoReveal: '\u81ea\u52a8\u5b9a\u4f4d\u5f53\u524d\u6587\u4ef6',
-    emptySwitch: (property) => `\u8fd9\u91cc\u8fd8\u6ca1\u6709\u5185\u5bb9\u3002\u53f3\u952e\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u9009\u62e9\u201c\u79fb\u5230\u667a\u80fd\u4f53\u533a\u201d\uff0c\u6216\u628a\u5b83\u4eec\u62d6\u5230\u8fd9\u91cc\uff0c\u4e5f\u53ef\u4ee5\u7ed9\u7b14\u8bb0\u52a0\u4e0a\u5c5e\u6027 ${property}: agent\u3002`,
-    empty: (property) => `\u8fd9\u91cc\u8fd8\u6ca1\u6709\u5185\u5bb9\u3002\u628a\u4eba\u5de5\u5217\u8868\u4e2d\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u62d6\u5230\u201c\u667a\u80fd\u4f53\u201d\u6807\u7b7e\u4e0a\uff0c\u6216\u8005\u53f3\u952e\u9009\u62e9\u201c\u79fb\u5230\u667a\u80fd\u4f53\u533a\u201d\uff0c\u4e5f\u53ef\u4ee5\u7ed9\u7b14\u8bb0\u52a0\u4e0a\u5c5e\u6027 ${property}: agent\u3002\u62d6\u5230\u8fd9\u4e2a\u5217\u8868\u4e2d\u7684\u6587\u4ef6\u5939\u4e0a\u65f6\uff0c\u9879\u76ee\u4f1a\u79fb\u8fdb\u8be5\u6587\u4ef6\u5939\uff1b\u62d6\u5230\u7a7a\u767d\u5904\u65f6\u53ea\u6539\u53d8\u5206\u533a\uff0c\u4e0d\u79fb\u52a8\u4f4d\u7f6e\u3002`,
-    archiveMenu: '\u5f52\u6863\uff08\u4fdd\u7559\u539f\u76ee\u5f55\u7ed3\u6784\uff09',
-    archiveSuffix: '\u5f52\u6863',
-    vaultRoot: '\u4ed3\u5e93\u6839\u76ee\u5f55',
-    dropped: (n, folder) => `\u5df2\u628a ${n} \u9879\u79fb\u5230 ${folder}\u3002`,
-    archivedDone: (n) => `\u5df2\u5f52\u6863 ${n} \u9879\uff0c\u5404\u81ea\u4fdd\u7559\u539f\u6765\u7684\u76ee\u5f55\u7ed3\u6784\u3002`,
-    notMoved: (list) => `\u4ee5\u4e0b\u9879\u76ee\u6ca1\u6709\u79fb\u52a8\uff0c\u56e0\u4e3a\u76ee\u6807\u4f4d\u7f6e\u5df2\u6709\u540c\u540d\u9879\u76ee\uff0c\u6216\u76ee\u6807\u4f4d\u4e8e\u5b83\u7684\u5185\u90e8\uff1a${list}`,
-    keptFolders: (list) => `\u4ee5\u4e0b\u6587\u4ef6\u5939\u4fdd\u7559\uff0c\u56e0\u4e3a\u5176\u4e2d\u8fd8\u6709 Obsidian \u4e0d\u663e\u793a\u7684\u6587\u4ef6\uff1a${list}`,
-    moveFailed: (path) => `Orbit Split View \u65e0\u6cd5\u79fb\u52a8 ${path}\u3002\u5728\u5b83\u4e4b\u524d\u5b8c\u6210\u7684\u79fb\u52a8\u5df2\u8bb0\u5165\u5386\u53f2\uff0c\u53ef\u4ee5\u64a4\u9500\u3002`,
-    sectionFailed: 'Orbit Split View \u65e0\u6cd5\u6539\u53d8\u62d6\u5165\u9879\u76ee\u6240\u5728\u7684\u533a\uff0c\u78c1\u76d8\u4e0a\u6ca1\u6709\u79fb\u52a8\u4efb\u4f55\u5185\u5bb9\u3002',
-    sectionOnly: (n, section) => `\u5df2\u628a ${n} \u9879\u79fb\u5230${section}\u533a\uff0c\u78c1\u76d8\u4e0a\u7684\u4f4d\u7f6e\u4e0d\u53d8\u3002`,
-    undoRefused: (list) => `\u672a\u64a4\u9500\u4efb\u4f55\u5185\u5bb9\uff1a${list} \u6b64\u540e\u88ab\u79fb\u52a8\u3001\u91cd\u547d\u540d\u3001\u5220\u9664\u6216\u66ff\u6362\u8fc7\uff0c\u628a\u9879\u76ee\u79fb\u56de\u539f\u5904\u53ef\u80fd\u8986\u76d6\u6216\u4e22\u5931\u5185\u5bb9\u3002`,
-    writeFailed: (path) => `Orbit Split View \u65e0\u6cd5\u66f4\u65b0 ${path} \u7684\u5c5e\u6027\uff0c\u8bf7\u68c0\u67e5\u5b83\u7684\u6587\u6863\u5c5e\u6027\u662f\u5426\u4e3a\u6709\u6548\u7684 YAML\u3002`,
-    unsupported: 'Orbit Split View \u5728\u5f53\u524d\u7248\u672c\u7684 Obsidian \u4e2d\u627e\u4e0d\u5230\u6240\u9700\u7684\u6587\u4ef6\u5217\u8868\u65b9\u6cd5\uff0c\u56e0\u6b64\u4fdd\u6301\u5173\u95ed\uff0c\u6587\u4ef6\u5217\u8868\u4e0d\u53d7\u5f71\u54cd\u3002',
-    coreDisabled: '\u8bf7\u5148\u542f\u7528\u6838\u5fc3\u63d2\u4ef6\u201c\u6587\u4ef6\u5217\u8868\u201d\uff0c\u624d\u80fd\u4f7f\u7528\u667a\u80fd\u4f53\u533a\u3002',
-    vaultWriteFailed: 'Orbit Split View \u65e0\u6cd5\u4fdd\u5b58\u4ed3\u5e93\u6839\u76ee\u5f55\u7684 .split-explorer\u3002',
-    historyWriteFailed: 'Orbit Split View \u65e0\u6cd5\u4fdd\u5b58\u66f4\u6539\u5386\u53f2\u3002\u66f4\u6539\u53ef\u80fd\u5df2\u751f\u6548\uff0c\u4f46\u6ca1\u6709\u64a4\u9500\u8bb0\u5f55\uff1b\u8bf7\u68c0\u67e5\u78c1\u76d8\u8bbf\u95ee\u8bbe\u7f6e\uff0c\u4fee\u590d\u540e\u4fdd\u5b58\u6062\u590d\u70b9\u3002',
-    settingsWriteFailed: 'Orbit Split View \u65e0\u6cd5\u4fdd\u5b58\u672c\u8bbe\u5907\u7684\u8bbe\u7f6e\u3002\u8bf7\u68c0\u67e5\u78c1\u76d8\u8bbe\u7f6e\u540e\u91cd\u8bd5\u3002',
-    historyBlocked: '\u5386\u53f2\u65e0\u6cd5\u8bfb\u53d6\u3001\u5305\u542b\u4e0d\u5b8c\u6574\u6216\u4e0d\u652f\u6301\u7684\u8bb0\u5f55\uff0c\u6216\u4f7f\u7528\u4e0d\u540c\u7684\u7b14\u8bb0\u5c5e\u6027\u3002\u672c\u6b21\u672a\u6062\u590d\u4efb\u4f55\u5185\u5bb9\u3002',
-    stalePlan: '\u9884\u89c8\u540e\u5206\u533a\u5df2\u53d1\u751f\u53d8\u5316\u3002\u672c\u6b21\u9884\u89c8\u672a\u5e94\u7528\u4efb\u4f55\u66f4\u6539\uff1b\u8bf7\u91cd\u65b0\u6253\u5f00\u201c\u6062\u590d\u201d\u67e5\u770b\u6700\u65b0\u53d8\u5316\u3002',
-    staleDraft: '\u7f16\u8f91\u671f\u95f4\u5217\u8868\u5df2\u53d8\u5316\u3002\u5982\u9700\u4fdd\u7559\u8349\u7a3f\uff0c\u8bf7\u5148\u590d\u5236\uff0c\u518d\u653e\u5f03\u8349\u7a3f\u4ee5\u8f7d\u5165\u6700\u65b0\u5217\u8868\u540e\u91cd\u65b0\u4fdd\u5b58\u3002',
-    draftHelp: '\u7f16\u8f91\u5185\u5bb9\u4ec5\u5728\u6309\u4e0b\u201c\u4fdd\u5b58\u201d\u540e\u751f\u6548\u3002\u201c\u653e\u5f03\u8349\u7a3f\u201d\u8f7d\u5165\u5f53\u524d\u503c\uff1bGit \u62c9\u53d6\u4e0d\u4f1a\u8986\u76d6\u8349\u7a3f\u3002',
-    discard: '\u653e\u5f03\u8349\u7a3f',
-    conflictNotice: '.split-explorer \u5b58\u5728 Git \u5408\u5e76\u51b2\u7a81\u3002\u89e3\u51b3\u4e4b\u524d\uff0cOrbit Split View \u540c\u65f6\u4f7f\u7528\u51b2\u7a81\u4e24\u4fa7\u7684\u884c\uff1b\u8be6\u89c1\u201c\u8bbe\u7f6e \u2192 Orbit Split View\u201d\u3002',
-    nothingToUndo: '\u672c\u8bbe\u5907\u6ca1\u6709\u53ef\u4ee5\u64a4\u9500\u7684\u5206\u533a\u66f4\u6539\u3002',
-    undid: (summary) => `\u5df2\u64a4\u9500\uff1a${summary}`,
-    alreadyThere: '\u65e0\u9700\u66f4\u6539\uff1a\u5206\u533a\u5df2\u7ecf\u662f\u8fd9\u6837\u3002',
-    restored: '\u5df2\u6062\u590d\u5206\u533a\u3002\u8fd9\u6b21\u6062\u590d\u4e5f\u8bb0\u5165\u4e86\u5386\u53f2\uff0c\u540c\u6837\u53ef\u4ee5\u64a4\u9500\u3002',
-    skipped: (list) => `\u4ee5\u4e0b\u9879\u76ee\u81ea\u90a3\u4ee5\u540e\u88ab\u91cd\u547d\u540d\u3001\u5220\u9664\u6216\u4fee\u6539\u8fc7\uff0c\u4fdd\u6301\u4e0d\u53d8\uff1a${list}`,
-    savedSplit: '\u5df2\u628a\u5f53\u524d\u5206\u533a\u4fdd\u5b58\u5230\u5386\u53f2\u4e2d\u3002',
-    historyOff: '\u66f4\u6539\u5386\u53f2\u5df2\u5173\u95ed\uff0c\u8bf7\u5728\u201c\u8bbe\u7f6e \u2192 Orbit Split View\u201d\u4e2d\u5f00\u542f\u3002',
-    intro: 'Orbit Split View \u628a\u6587\u4ef6\u5217\u8868\u5206\u6210\u4eba\u5de5\u548c\u667a\u80fd\u4f53\u4e24\u4e2a\u533a\uff0c\u4e0d\u79fb\u52a8\u78c1\u76d8\u4e0a\u7684\u4efb\u4f55\u6587\u4ef6\uff0c\u5e76\u53ef\u5728\u4e00\u7ea7\u6587\u4ef6\u5939\u4e4b\u95f4\u5207\u6362\uff1b\u7b14\u8bb0\u7684\u5c5e\u6027\u6216\u667a\u80fd\u4f53\u89c4\u5219\u51b3\u5b9a\u6bcf\u4e00\u9879\u5217\u5728\u54ea\u4e2a\u533a\u3002',
-    statusOn: (place) => `\u5206\u533a\u5df2\u5f00\u542f\uff1a\u667a\u80fd\u4f53\u533a\u4f4d\u4e8e\u6587\u4ef6\u5217\u8868${place}\u3002`,
-    statusSwitch: '\u5206\u533a\u5df2\u5f00\u542f\uff1a\u4e09\u4e2a\u7a97\u683c\uff0c\u4e0a\u680f\u548c\u4e2d\u680f\u653e\u4eba\u5de5\u533a\u7684\u4e00\u7ea7\u6587\u4ef6\u5939\uff0c\u4e0b\u680f\u662f\u667a\u80fd\u4f53\u533a\u3002',
-    statusOff: '\u5206\u533a\u5df2\u5173\u95ed\uff1a\u6587\u4ef6\u5217\u8868\u663e\u793a\u5168\u90e8\u6587\u4ef6\u3002',
-    statAgent: '\u667a\u80fd\u4f53\u533a\u7684\u6587\u4ef6',
-    statHuman: '\u4eba\u5de5\u533a\u7684\u6587\u4ef6',
-    statRecords: '\u65e5\u5fd7',
-    statAudits: 'Agent \u6587\u6863',
-    statHidden: '\u5df2\u663e\u793a\u7684\u9690\u85cf\u9879',
-    place: { below: '\u4e0b\u65b9', above: '\u4e0a\u65b9' },
-    groupCore: '\u6838\u5fc3\u529f\u80fd',
-    split: '\u62c6\u5206\u6587\u4ef6\u5217\u8868',
-    splitDesc: '\u5f00\u542f\uff1a\u6587\u4ef6\u5217\u8868\u628a\u4eba\u5de5\u548c\u667a\u80fd\u4f53\u5206\u5f00\u663e\u793a\uff1b\u5173\u95ed\uff1a\u6587\u4ef6\u5217\u8868\u91cd\u65b0\u663e\u793a\u5168\u90e8\u6587\u4ef6\uff0c\u4e0e\u672a\u4f7f\u7528\u63d2\u4ef6\u65f6\u76f8\u540c\u3002',
-    layout: '\u5e03\u5c40',
-    layoutDesc: '\u4e09\u680f\uff1a\u4fa7\u680f\u4e2d\u7684\u4e09\u4e2a\u7a97\u683c\uff0c\u4e0a\u680f\u548c\u4e2d\u680f\u5404\u6709\u81ea\u5df1\u7684\u4e00\u7ea7\u6587\u4ef6\u5939\u56fe\u6807\uff0c\u4e0b\u680f\u662f\u667a\u80fd\u4f53\u533a\uff0c\u6bcf\u680f\u53ea\u6709\u4e00\u884c\u56fe\u6807\u548c\u64cd\u4f5c\u6309\u94ae\u3002\u4e24\u4e2a\u5217\u8868\uff1a\u6587\u4ef6\u5217\u8868\u663e\u793a\u4eba\u5de5\u533a\uff0c\u667a\u80fd\u4f53\u533a\u5355\u72ec\u6210\u4e3a\u4e00\u4e2a\u5217\u8868\u3002',
-    layoutChoice: { panes: '\u4e09\u680f', lists: '\u4e24\u4e2a\u5217\u8868' },
-    groupSwitch: '\u4e09\u680f',
-    switcher: '\u5404\u680f\u7684\u6587\u4ef6\u5939',
-    switcherDesc: '\u6bcf\u884c\u4e00\u4e2a\u4e00\u7ea7\u6587\u4ef6\u5939\uff0c\u5199\u4f5c \u6587\u4ef6\u5939 = \u56fe\u6807\uff0c\u56fe\u6807\u4e3a Lucide \u56fe\u6807\u540d\uff1b\u7a7a\u884c\u5f00\u59cb\u4e0b\u4e00\u7ec4\u3002\u7b2c\u4e00\u7ec4\u5c5e\u4e8e\u4e0a\u680f\uff0c\u5176\u4f59\u5404\u7ec4\u5c5e\u4e8e\u4e2d\u680f\u3002\u4e0d\u5b58\u5728\u7684\u6587\u4ef6\u5939\u4f1a\u88ab\u8df3\u8fc7\uff1b\u8fd9\u91cc\u6ca1\u6709\u5217\u51fa\u7684\u4eba\u5de5\u533a\u4e00\u7ea7\u6587\u4ef6\u5939\u653e\u5728\u4e2d\u680f\uff0c\u56fe\u6807\u4e3a folder\u3002\u7559\u7a7a\uff1a\u6240\u6709\u4eba\u5de5\u533a\u4e00\u7ea7\u6587\u4ef6\u5939\u90fd\u5728\u4e0a\u680f\u3002\u70b9\u51fb\u56fe\u6807\u5728\u8be5\u680f\u4e2d\u53ea\u5217\u51fa\u8fd9\u4e2a\u6587\u4ef6\u5939\uff0c\u518d\u6b21\u70b9\u51fb\u5217\u51fa\u8be5\u680f\u7684\u5168\u90e8\u6587\u4ef6\u5939\u3002',
-    switcherExamples: [
-      ['Notes = book-open', '\u6587\u4ef6\u5939 Notes\uff0c\u4f7f\u7528 Lucide \u56fe\u6807 book-open'],
-      ['\uff08\u7a7a\u884c\uff09', '\u7ed3\u675f\u4e0a\u680f\u7684\u4e00\u7ec4\uff1b\u4e4b\u540e\u7684\u6587\u4ef6\u5939\u5c5e\u4e8e\u4e2d\u680f'],
-      ['Reference', '\u4e0d\u5199\u56fe\u6807\uff1a\u4f7f\u7528\u56fe\u6807 folder'],
-    ],
-    hiddenExtensions: '\u9690\u85cf\u7684\u6587\u4ef6\u7c7b\u578b',
-    hiddenExtensionsDesc: '\u4e0d\u5728\u4efb\u4f55\u5217\u8868\u4e2d\u663e\u793a\u7684\u6587\u4ef6\u6269\u5c55\u540d\uff0c\u4e0d\u5e26\u70b9\uff0c\u7528\u7a7a\u683c\u6216\u9017\u53f7\u5206\u9694\uff0c\u4f8b\u5982 json\u3002\u641c\u7d22\u3001\u5feb\u901f\u5207\u6362\u548c\u94fe\u63a5\u4ecd\u80fd\u627e\u5230\u8fd9\u4e9b\u6587\u4ef6\u3002\u7559\u7a7a\uff1a\u663e\u793a Obsidian \u5217\u51fa\u7684\u6240\u6709\u6587\u4ef6\u7c7b\u578b\u3002',
-    newestFirst: '\u65b0\u7684\u5728\u524d',
-    newestFirstDesc: '\u5f00\u542f\uff1a\u5728\u6587\u4ef6\u5939\u4e4b\u95f4\u3001\u4ee5\u53ca\u6587\u4ef6\u4e4b\u95f4\uff0c\u540d\u79f0\u4ee5\u65e5\u671f\u5f00\u5934\u7684\u9879\u76ee\uff082026-11-07\u300120261107 \u6216 2026-11\uff0c\u540e\u63a5\u7a7a\u683c\u6216\u8fde\u5b57\u7b26\u548c\u5176\u4ed6\u6587\u5b57\uff09\u6309\u4ece\u65b0\u5230\u65e7\u6392\u5217\uff1b\u5176\u4ed6\u540d\u79f0\u4fdd\u6301 Obsidian \u7684\u987a\u5e8f\u3002\u5173\u95ed\uff1a\u4f7f\u7528 Obsidian \u7684\u987a\u5e8f\u3002',
-    showHidden: '\u663e\u793a\u9690\u85cf\u9879',
-    showHiddenDesc: '\u5f00\u542f\uff1a\u540d\u79f0\u4ee5\u70b9\u5f00\u5934\u7684\u6587\u4ef6\u5939\u548c\u6587\u4ef6\uff08\u4f8b\u5982 .claude\uff09\u5168\u90e8\u5217\u5728\u8fd9\u91cc\u9009\u62e9\u7684\u5206\u533a\uff1b\u5173\u95ed\uff1a\u53ea\u663e\u793a\u4f60\u5728\u201c\u9690\u85cf\u9879\u201d\u4e2d\u9009\u62e9\u663e\u793a\u7684\u9879\u76ee\u3002',
-    hiddenSectionChoice: { [AGENT]: '\u653e\u5728\u667a\u80fd\u4f53\u533a', [HUMAN]: '\u653e\u5728\u4eba\u5de5\u533a' },
-    position: '\u667a\u80fd\u4f53\u533a\u7684\u4f4d\u7f6e',
-    positionDesc: '\u4ec5\u7528\u4e8e\u4e24\u4e2a\u5217\u8868\u3002\u628a\u667a\u80fd\u4f53\u533a\u653e\u5728\u6587\u4ef6\u5217\u8868\u4e0b\u65b9\u6216\u4e0a\u65b9\uff1b\u4fee\u6539\u540e\uff0c\u5df2\u6253\u5f00\u7684\u667a\u80fd\u4f53\u533a\u4f1a\u7acb\u5373\u79fb\u52a8\u3002',
-    positionChoice: { below: '\u6587\u4ef6\u5217\u8868\u4e0b\u65b9', above: '\u6587\u4ef6\u5217\u8868\u4e0a\u65b9' },
-    labels: '\u5206\u533a\u6807\u7b7e',
-    labelsDesc: '\u4ec5\u7528\u4e8e\u4e24\u4e2a\u5217\u8868\u3002\u5f00\u542f\uff1a\u4e24\u4e2a\u5217\u8868\u4e0a\u65b9\u663e\u793a\u201c\u4eba\u5de5\u201d\u548c\u201c\u667a\u80fd\u4f53\u201d\u6807\u7b7e\uff0c\u62d6\u5230\u6807\u7b7e\u4e0a\u7684\u9879\u76ee\u53ea\u6539\u5230\u8be5\u533a\uff0c\u4e0d\u5728\u78c1\u76d8\u4e0a\u79fb\u52a8\uff1b\u5173\u95ed\uff1a\u5217\u8868\u4e0a\u65b9\u4e0d\u663e\u793a\u6807\u7b7e\u3002',
-    groupClassify: '\u5206\u533a\u89c4\u5219',
-    classifyIntro: '\u4e00\u9879\u5217\u5728\u54ea\u4e2a\u533a\uff0c\u4f9d\u6b21\u7531\u4ee5\u4e0b\u51e0\u70b9\u51b3\u5b9a\uff1a\u7b14\u8bb0\u7684\u5c5e\u6027\uff1b\u667a\u80fd\u4f53\u89c4\u5219\uff0c\u591a\u884c\u5339\u914d\u65f6\u4ee5\u6700\u540e\u4e00\u884c\u4e3a\u51c6\uff0c\u4ee5 ! \u5f00\u5934\u7684\u884c\u628a\u5339\u914d\u9879\u9001\u56de\u4eba\u5de5\u533a\uff1b\u5bf9\u9ed8\u8ba4\u663e\u793a\u7684\u9690\u85cf\u9879\uff0c\u770b\u201c\u663e\u793a\u9690\u85cf\u9879\u201d\u4e2d\u9009\u62e9\u7684\u5206\u533a\uff1b\u6700\u540e\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939\u3002\u5176\u4f59\u90fd\u5728\u4eba\u5de5\u533a\u3002\u8fed\u4ee3\u8bb0\u5f55\u3001\u66f4\u65b0\u65e5\u5fd7\u7b49\u65e5\u5fd7\uff0c\u4ee5\u53ca Agent \u751f\u6210\u7684\u8c03\u7814\u3001\u5ba1\u8ba1\u3001\u5206\u6790\u7b49 Agent \u6587\u6863\uff0c\u4ecd\u5c5e\u4e8e\u539f\u6765\u7684\u533a\u548c\u6587\u4ef6\u5939\uff1a\u7b14\u8bb0\u5c5e\u6027\u4e2d\u7684\u6807\u7b7e orbit/log \u6216 orbit/agent \u4f18\u5148\u6807\u51fa\u5b83\u4eec\uff0c\u6ca1\u6709\u6807\u7b7e\u7684\u9875\u9762\u548c\u6574\u4e2a\u6587\u4ef6\u5939\u7531 record: <\u6a21\u5f0f> \u548c audit: <\u6a21\u5f0f> \u8fd9\u6837\u7684\u884c\u6807\u51fa\u3002\u5217\u8868\u4e0d\u663e\u793a\u5b83\u4eec\uff1b\u5217\u8868\u4e0a\u65b9\u7684\u201c\u65e5\u5fd7\u201d\u548c\u201cAgent \u6587\u6863\u201d\u6309\u94ae\u628a\u5b83\u4eec\u663e\u793a\u5728\u539f\u5904\uff0c\u6587\u4ef6\u5939\u7684\u53f3\u952e\u83dc\u5355\u53ea\u663e\u793a\u8be5\u6587\u4ef6\u5939\u4e2d\u7684\u3002\u4e24\u79cd\u884c\u90fd\u5339\u914d\u540c\u4e00\u9879\u65f6\uff0c\u4ee5\u540e\u9762\u7684\u4e00\u884c\u4e3a\u51c6\u3002',
-    defaultIs: '\u9ed8\u8ba4\u503c\uff1a',
-    defaultEmpty: '\u7a7a',
-    defaultNoFile: '\u7a7a\uff0c\u4e0d\u521b\u5efa .split-explorer \u6587\u4ef6',
-    examples: '\u793a\u4f8b',
-    property: '\u5c5e\u6027',
-    propertyDesc: (property) => `\u5c5e\u6027\u4e3a ${property}: agent \u7684\u7b14\u8bb0\u5217\u5728\u667a\u80fd\u4f53\u533a\uff0c${property}: human \u7684\u5217\u5728\u4eba\u5de5\u533a\u3002\u79fb\u52a8\u7b14\u8bb0\u65f6\u4f1a\u5199\u5165\u8fd9\u4e2a\u5c5e\u6027\uff1b\u5982\u679c\u7b14\u8bb0\u6240\u5728\u7684\u6587\u4ef6\u5939\u672c\u6765\u5c31\u5c5e\u4e8e\u76ee\u6807\u533a\uff0c\u5219\u5220\u9664\u8be5\u5c5e\u6027\u3002\u66f4\u6539\u5c5e\u6027\u540d\u4e0d\u4f1a\u8fc1\u79fb\u5df2\u6709\u7b14\u8bb0\uff1b\u5404\u8bbe\u5907\u5e94\u4f7f\u7528\u76f8\u540c\u540d\u79f0\u3002`,
-    propertyExamples: (property) => [
-      [`${property}: agent`, '\u5217\u5728\u667a\u80fd\u4f53\u533a\uff0c\u4e0d\u8bba\u5b83\u5728\u54ea\u4e2a\u6587\u4ef6\u5939'],
-      [`${property}: human`, '\u5217\u5728\u4eba\u5de5\u533a\uff0c\u5373\u4f7f\u6240\u5728\u6587\u4ef6\u5939\u5c5e\u4e8e\u667a\u80fd\u4f53\u533a'],
-      [`${property.charAt(0).toUpperCase()}${property.slice(1)}: Agent`, '\u4e0e agent \u76f8\u540c\uff1a\u5c5e\u6027\u540d\u548c\u503c\u90fd\u4e0d\u533a\u5206\u5927\u5c0f\u5199'],
-    ],
-    patterns: [
-      ['AGENTS.md', '\u4efb\u610f\u5c42\u7ea7\u4e2d\u540d\u4e3a AGENTS.md \u7684\u9879\uff1a\u4e0d\u542b\u659c\u6760\u7684\u6a21\u5f0f\u6309\u540d\u79f0\u5339\u914d'],
-      ['*.prompt.md', '\u540d\u79f0\u4ee5 .prompt.md \u7ed3\u5c3e\u7684\u9879'],
-      ['/00-System', '\u4ed3\u5e93\u6839\u76ee\u5f55\u4e0b\u7684\u8fd9\u4e2a\u6587\u4ef6\u5939\u53ca\u5176\u5168\u90e8\u5185\u5bb9\uff1a\u542b\u659c\u6760\u7684\u6a21\u5f0f\u4ece\u6839\u76ee\u5f55\u5339\u914d\u8def\u5f84'],
-      ['Projects/*/Specs', 'Projects \u4e0b\u4e00\u5c42\u4efb\u610f\u6587\u4ef6\u5939\u4e2d\u7684 Specs\uff1b* \u4e0d\u8de8\u6587\u4ef6\u5939'],
-      ['Projects/**/Specs', 'Projects \u4e0b\u4efb\u610f\u5c42\u7ea7\u7684 Specs\uff1b** \u53ef\u8de8\u6587\u4ef6\u5939'],
-      ['Logs/', '\u53ea\u5339\u914d\u540d\u4e3a Logs \u7684\u6587\u4ef6\u5939\uff1a\u672b\u5c3e\u7684\u659c\u6760\u8868\u793a\u53ea\u5339\u914d\u6587\u4ef6\u5939'],
-      ['!/00-System/Templates', '\u628a\u8fd9\u4e2a\u6587\u4ef6\u5939\u9001\u56de\u4eba\u5de5\u533a'],
-      ['# \u8bf4\u660e', '\u6ce8\u91ca'],
-      ['record: \u8fed\u4ee3\u8bb0\u5f55/', '\u6240\u6709\u540d\u4e3a \u8fed\u4ee3\u8bb0\u5f55 \u7684\u6587\u4ef6\u5939\u4e2d\u90fd\u662f\u65e5\u5fd7\uff1a\u5b83\u4eec\u4ecd\u5728\u539f\u6765\u7684\u533a\u548c\u6587\u4ef6\u5939\u4e2d\uff0c\u5728\u201c\u65e5\u5fd7\u201d\u89c6\u56fe\u4e2d\u5217\u51fa'],
-      ['record: !/\u8fed\u4ee3\u8bb0\u5f55/\u603b\u89c8.md', '\u8ba9\u8fd9\u7bc7\u7b14\u8bb0\u4f5c\u4e3a\u666e\u901a\u9879\u76ee\uff0c\u4e0e\u5176\u4ed6\u9879\u76ee\u4e00\u8d77\u5217\u51fa'],
-      ['audit: AI \u5ba1\u8ba1/', '\u6240\u6709\u540d\u4e3a AI \u5ba1\u8ba1 \u7684\u6587\u4ef6\u5939\u4e2d\u90fd\u662f Agent \u6587\u6863\uff0c\u5728\u201cAgent \u6587\u6863\u201d\u89c6\u56fe\u4e2d\u5217\u51fa'],
-    ],
-    moves: '\u79fb\u52a8\u540e\u4fdd\u5b58\u5230',
-    movesDesc: '\u79fb\u52a8\u6587\u4ef6\u5939\u6216\u975e\u7b14\u8bb0\u6587\u4ef6\u65f6\uff0c\u4f1a\u6dfb\u52a0\u6216\u5220\u9664\u4e00\u884c\u89c4\u5219\u3002\u9009\u201c\u672c\u4ed3\u5e93\u201d\u65f6\uff0c\u8fd9\u4e00\u884c\u5199\u5165\u4ed3\u5e93\u6839\u76ee\u5f55\u7684 .split-explorer\uff0c\u968f\u4ed3\u5e93\u901a\u8fc7 Git \u540c\u6b65\u5230\u5404\u53f0\u8bbe\u5907\uff1b\u9009\u201c\u4ec5\u672c\u8bbe\u5907\u201d\u65f6\uff0c\u5b83\u7559\u5728\u672c\u8bbe\u5907\u7684\u89c4\u5219\u4e2d\u3002',
-    movesChoice: { vault: '\u672c\u4ed3\u5e93\uff08.split-explorer\uff09', device: '\u4ec5\u672c\u8bbe\u5907' },
-    movesExamples: [
-      ['/Projects/Specs', '\u628a\u6587\u4ef6\u5939 Projects/Specs \u79fb\u5230\u667a\u80fd\u4f53\u533a\u65f6\u5199\u5165\u8fd9\u4e00\u884c\uff1a\u9009\u201c\u672c\u4ed3\u5e93\u201d\u5199\u5165 .split-explorer\uff0c\u9009\u201c\u4ec5\u672c\u8bbe\u5907\u201d\u5199\u5165\u672c\u8bbe\u5907\u7684\u89c4\u5219'],
-      ['!/Projects/Specs/Drafts', '\u628a\u5176\u4e2d\u7684\u5b50\u6587\u4ef6\u5939 Drafts \u79fb\u56de\u4eba\u5de5\u533a\u65f6\uff0c\u5728\u540c\u4e00\u5904\u5199\u5165\u8fd9\u4e00\u884c'],
-      ['/board.canvas', '\u975e\u7b14\u8bb0\u6587\u4ef6\u540c\u6837\u5982\u6b64\uff1b\u79fb\u56de\u539f\u6765\u7684\u533a\u65f6\u5220\u9664\u8fd9\u4e00\u884c'],
-    ],
-    archive: '\u5f52\u6863\u6587\u4ef6\u5939',
-    archiveDesc: '\u62d6\u8fdb\u8fd9\u4e2a\u6587\u4ef6\u5939\u6216\u5176\u4e2d\u7684\u6587\u4ef6\u5939\u3001\u6216\u4ece\u53f3\u952e\u83dc\u5355\u5f52\u6863\u7684\u9879\u76ee\uff0c\u4f1a\u4fdd\u7559\u539f\u6765\u7684\u76ee\u5f55\u7ed3\u6784\uff1aProjects/App/Notes.md \u79fb\u5230 Archive/Projects/App/Notes.md\uff0c\u5df2\u6709\u7684\u6587\u4ef6\u5939\u76f4\u63a5\u6cbf\u7528\uff0c\u7f3a\u5c11\u7684\u624d\u65b0\u5efa\u3002\u540d\u79f0\u5df2\u88ab\u5360\u7528\u65f6\u52a0\u4e0a\u65e5\u671f\u3002\u5df2\u5728\u5f52\u6863\u4e2d\u7684\u9879\u76ee\u62d6\u5230\u54ea\u91cc\u5c31\u79fb\u5230\u54ea\u91cc\u3002\u7559\u7a7a\u5219\u5173\u95ed\u5f52\u6863\u3002',
-    archiveExamples: [
-      ['Archive', 'Projects/App \u79fb\u5230 Archive/Projects/App\uff1b\u5df2\u6709\u7684 Archive/Projects/App \u4f1a\u63a5\u6536\u5b83\u7684\u5185\u5bb9'],
-      ['Archive', '\u5df2\u5f52\u6863\u8fc7 Notes.md \u65f6\uff0c\u65b0\u7684 Notes.md \u53d8\u4e3a Notes (\u5f52\u6863 2026-10-23).md'],
-    ],
-    vaultRules: '\u672c\u4ed3\u5e93\u7684\u667a\u80fd\u4f53\u89c4\u5219',
-    vaultRulesDesc: '\u4fdd\u5b58\u5728\u4ed3\u5e93\u6839\u76ee\u5f55\u7684 .split-explorer \u4e2d\uff0c\u968f\u4ed3\u5e93\u901a\u8fc7 Git \u540c\u6b65\u5230\u5404\u53f0\u8bbe\u5907\u3002Obsidian \u4f1a\u9690\u85cf\u8fd9\u4e2a\u6587\u4ef6\uff0c\u4f46\u4efb\u4f55\u7f16\u8f91\u5668\u6216\u667a\u80fd\u4f53\u90fd\u80fd\u6253\u5f00\u5b83\u3002\u4ee5 record: \u6216 audit: \u5f00\u5934\u7684\u884c\u6807\u51fa\u6ca1\u6709 orbit/log \u6216 orbit/agent \u6807\u7b7e\u7684\u65e5\u5fd7\u548c Agent \u6587\u6863\u3002\u6b64\u6846\u4e3a\u7a7a\u65f6\u4e0d\u4f1a\u521b\u5efa\u8be5\u6587\u4ef6\u3002',
-    vaultNone: '\u8fd8\u6ca1\u6709 .split-explorer \u6587\u4ef6\u3002',
-    vaultCount: (n) => `.split-explorer \u4e2d\u6709 ${n} \u6761\u89c4\u5219\u3002`,
-    conflict: '.split-explorer \u5b58\u5728 Git \u5408\u5e76\u51b2\u7a81\u3002\u89e3\u51b3\u4e4b\u524d\uff0c\u51b2\u7a81\u4e24\u4fa7\u7684\u884c\u90fd\u4f1a\u751f\u6548\u3002',
-    resolve: '\u4fdd\u7559\u4e24\u4fa7',
-    rules: '\u672c\u8bbe\u5907\u7684\u667a\u80fd\u4f53\u89c4\u5219',
-    rulesDesc: '\u5199\u6cd5\u76f8\u540c\uff0c\u4fdd\u5b58\u5728\u672c\u8bbe\u5907\u7684\u63d2\u4ef6\u8bbe\u7f6e\u4e2d\uff0c\u5728\u672c\u4ed3\u5e93\u7684\u89c4\u5219\u4e4b\u540e\u751f\u6548\uff0c\u6240\u4ee5\u8fd9\u91cc\u7684\u884c\u4f18\u5148\u3002\u201c\u79fb\u52a8\u540e\u4fdd\u5b58\u5230\u201d\u9009\u201c\u4ec5\u672c\u8bbe\u5907\u201d\u65f6\uff0c\u79fb\u52a8\u4f1a\u5199\u5728\u8fd9\u91cc\u3002',
-    shareName: '\u79fb\u5165\u672c\u4ed3\u5e93\u7684\u89c4\u5219',
-    share: '\u79fb\u5165\u672c\u4ed3\u5e93\u7684\u89c4\u5219',
-    shareDesc: (n) => `\u6709 ${n} \u884c\u89c4\u5219\u53ea\u5728\u672c\u8bbe\u5907\u751f\u6548\u3002\u628a\u5b83\u4eec\u79fb\u5165 .split-explorer \u540e\uff0c\u8fd9\u4e2a\u4ed3\u5e93\u5728\u6240\u6709\u8bbe\u5907\u4e0a\u90fd\u4f1a\u4f7f\u7528\u76f8\u540c\u7684\u5206\u533a\u3002`,
-    check: '\u68c0\u67e5\u67d0\u4e00\u9879',
-    checkDesc: '\u8f93\u5165\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u7684\u8def\u5f84\uff0c\u67e5\u770b\u5b83\u5728\u54ea\u4e2a\u533a\u3001\u7531\u4ec0\u4e48\u51b3\u5b9a\u3002',
-    checkPlaceholder: 'Projects/Specs',
-    explain: {
-      missing: '\u8fd9\u4e2a\u8def\u5f84\u4e0b\u6ca1\u6709\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002',
-      protected: '\u59cb\u7ec8\u9690\u85cf\uff1aOrbit Split View \u4e0d\u4f1a\u628a Git \u6570\u636e\u3001Obsidian \u7684\u8bbe\u7f6e\u548c\u56de\u6536\u7ad9\u3001\u5b83\u81ea\u5df1\u7684\u66f4\u6539\u5386\u53f2\u3001.DS_Store \u548c Thumbs.db \u6536\u5165\u4ed3\u5e93\u3002',
-      hiddenOff: '\u9690\u85cf\uff1a\u672c\u8bbe\u5907\u5173\u95ed\u4e86\u201c\u663e\u793a\u9690\u85cf\u9879\u201d\uff0c\u201c\u9690\u85cf\u9879\u201d\u4e2d\u4e5f\u6ca1\u6709\u9009\u62e9\u663e\u793a\u5b83\u3002',
-      hiddenLine: (line) => `\u9690\u85cf\uff1a\u672c\u8bbe\u5907\u201c\u9690\u85cf\u9879\u201d\u4e2d\u7684 ${line} \u8fd9\u4e00\u884c\u9690\u85cf\u4e86\u5b83\u3002`,
-      pending: (section) => `${section}\uff1a\u6b63\u5728\u79fb\u5230\u8fd9\u91cc\u3002`,
-      property: (section, property, value) => `${section}\uff1a\u5b83\u7684\u5c5e\u6027 ${property}: ${value}\u3002`,
-      rule: (section, rule, where, line) => `${section}\uff1a${where}\u7b2c ${line} \u884c\u7684\u89c4\u5219 ${rule}\u3002`,
-      folder: (section, folder, rule, where, line) => `${section}\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1a${where}\u7b2c ${line} \u884c\u7684\u89c4\u5219 ${rule}\u3002`,
-      hidden: (section) => `${section}\uff1a\u6ca1\u6709\u5c5e\u6027\u6216\u89c4\u5219\u6307\u5b9a\u65f6\uff0c\u9ed8\u8ba4\u663e\u793a\u7684\u9690\u85cf\u9879\u5217\u5728${section}\u533a\u3002`,
-      hiddenFolder: (section, folder) => `${section}\uff0c\u8ddf\u968f\u6240\u5728\u7684\u9690\u85cf\u6587\u4ef6\u5939 ${folder}\uff1a\u6ca1\u6709\u5c5e\u6027\u6216\u89c4\u5219\u6307\u5b9a\u65f6\uff0c\u9ed8\u8ba4\u663e\u793a\u7684\u9690\u85cf\u9879\u5217\u5728${section}\u533a\u3002`,
-      listed: (section, item) => `${section}\uff1a\u201c\u9690\u85cf\u9879\u201d\u4e2d\u7684\u4e00\u884c\u5217\u51fa\u4e86 ${item}\uff0c\u6240\u4ee5\u5b83\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939\uff0c\u800c\u4e0d\u4f7f\u7528\u9690\u85cf\u9879\u7684\u9ed8\u8ba4\u5206\u533a\uff1b\u4e5f\u6ca1\u6709\u5c5e\u6027\u6216\u89c4\u5219\u6307\u5b9a\u5b83\u3002`,
-      default: '\u4eba\u5de5\uff1a\u6ca1\u6709\u5c5e\u6027\u6216\u89c4\u5219\u6307\u5b9a\u5b83\u6216\u5b83\u4e0a\u5c42\u7684\u6587\u4ef6\u5939\u3002',
-      kind: (kind, rule, where, line) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
-      kindFolder: (kind, folder, rule, where, line) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
-      kindTag: (kind, tag) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a\u7b14\u8bb0\u5c5e\u6027\u4e2d\u6709\u6807\u7b7e ${tag}\u3002`,
-      kindType: (kind, type) => `\u5b83\u662f${kind === 'audit' ? ' Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff0c\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\uff1a\u7b14\u8bb0\u5c5e\u6027 Types \u4e3a ${type}\u3002`,
-      ordinaryType: (type) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff1a\u7b14\u8bb0\u5c5e\u6027 Types \u4e3a ${type}\uff0c\u6240\u4ee5\u7559\u5728\u4e3b\u89c6\u56fe\u4e2d\u3002`,
-      ordinary: (rule, where, line) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
-      ordinaryFolder: (folder, rule, where, line) => `\u5b83\u662f\u666e\u901a\u9879\u76ee\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1a${where}\u7b2c ${line} \u884c\u7684 ${rule}\u3002`,
-      kindOnly: '\u5b83\u53ea\u5305\u542b\u65e5\u5fd7\u6216 Agent \u6587\u6863\uff0c\u6240\u4ee5\u53ea\u5728\u5bf9\u5e94\u89c6\u56fe\u4e2d\u5217\u51fa\u3002',
-    },
-    where: { vault: '\u672c\u4ed3\u5e93\u89c4\u5219', device: '\u672c\u8bbe\u5907\u89c4\u5219' },
-    groupHidden: '\u9690\u85cf\u9879',
-    hiddenIntro: '\u5728\u201c\u663e\u793a\u9690\u85cf\u9879\u201d\u4e4b\u5916\u4e3a\u672c\u8bbe\u5907\u8bbe\u7f6e\u4f8b\u5916\u3002\u9009\u62e9\u201c\u663e\u793a\u5728\u667a\u80fd\u4f53\u533a\u201d\u6216\u201c\u663e\u793a\u5728\u4eba\u5de5\u533a\u201d\u540e\uff0c\u5373\u4f7f\u5173\u95ed\u5f00\u5173\uff0c\u8be5\u6587\u4ef6\u5939\u4e5f\u5217\u5728\u5bf9\u5e94\u7684\u533a\uff1b\u9009\u62e9\u201c\u9690\u85cf\u201d\u5219\u4e0d\u663e\u793a\uff1b\u201c\u9ed8\u8ba4\u201d\u8ddf\u968f\u5f00\u5173\u3002',
-    hiddenProtected: (config) => `\u59cb\u7ec8\u9690\u85cf\uff1a.git\u3001${config}\u3001.trash\u3001.split-explorer-history\u3001.DS_Store \u548c Thumbs.db\u3002\u5b83\u4eec\u5b58\u653e Git \u6570\u636e\u3001\u8bbe\u7f6e\u3001\u5df2\u5220\u9664\u7684\u6587\u4ef6\u3001\u66f4\u6539\u5386\u53f2\u548c\u7cfb\u7edf\u6587\u4ef6\uff0c\u4e0d\u5e94\u88ab\u5176\u4ed6\u63d2\u4ef6\u6536\u5f55\u6216\u4fee\u6539\u3002`,
-    hiddenNone: '\u4ed3\u5e93\u6839\u76ee\u5f55\u4e0b\u6ca1\u6709\u9690\u85cf\u6587\u4ef6\u5939\u3002',
-    hiddenChoice: { hidden: '\u9690\u85cf', [AGENT]: '\u663e\u793a\u5728\u667a\u80fd\u4f53\u533a', [HUMAN]: '\u663e\u793a\u5728\u4eba\u5de5\u533a' },
-    hiddenDefaultChoice: { [AGENT]: '\u9ed8\u8ba4\uff08\u667a\u80fd\u4f53\u533a\uff09', [HUMAN]: '\u9ed8\u8ba4\uff08\u4eba\u5de5\u533a\uff09', hidden: '\u9ed8\u8ba4\uff08\u9690\u85cf\uff09' },
-    hiddenGit: 'Git \u81ea\u8eab\u7684\u6570\u636e\uff0c\u59cb\u7ec8\u9690\u85cf\u3002',
-    hiddenConfig: 'Obsidian \u7684\u8bbe\u7f6e\u6587\u4ef6\u5939\uff0c\u59cb\u7ec8\u9690\u85cf\u3002',
-    hiddenHistory: 'Orbit Split View \u7684\u66f4\u6539\u5386\u53f2\uff0c\u59cb\u7ec8\u9690\u85cf\u3002',
-    hiddenTrash: 'Obsidian \u5b58\u653e\u5df2\u5220\u9664\u6587\u4ef6\u7684\u56de\u6536\u7ad9\uff0c\u59cb\u7ec8\u9690\u85cf\u3002',
-    hiddenList: '\u9690\u85cf\u9879\u6a21\u5f0f',
-    hiddenListDesc: '\u6bcf\u884c\u4e00\u4e2a\u540d\u79f0\u6216\u8def\u5f84\uff0c\u5199\u6cd5\u540c\u667a\u80fd\u4f53\u89c4\u5219\u3002\u4ee5 ! \u5f00\u5934\u7684\u884c\u8ba9\u9690\u85cf\u9879\u4e2d\u4e0e\u5b83\u5339\u914d\u7684\u9879\u76ee\u8fde\u540c\u5176\u4e2d\u7684\u5168\u90e8\u5185\u5bb9\u4e0d\u518d\u663e\u793a\uff1b\u4e0d\u5e26 ! \u7684\u884c\u5373\u4f7f\u5728\u5173\u95ed\u201c\u663e\u793a\u9690\u85cf\u9879\u201d\u65f6\u4e5f\u4f1a\u663e\u793a\u5339\u914d\u9879\uff0c\u8fd9\u6837\u5217\u51fa\u7684\u9879\u76ee\u50cf\u4ee5\u524d\u4e00\u6837\u7531\u89c4\u5219\u548c\u6240\u5728\u6587\u4ef6\u5939\u51b3\u5b9a\u5206\u533a\uff0c\u4e0d\u4f7f\u7528\u9ed8\u8ba4\u5206\u533a\u3002\u4e0a\u65b9\u7684\u9009\u62e9\u4e5f\u4f1a\u5728\u8fd9\u91cc\u6dfb\u52a0\u5bf9\u5e94\u7684\u884c\u3002',
-    hiddenListExamples: [
-      ['!.venv', '\u9690\u85cf\u4efb\u610f\u5c42\u7ea7\u4e2d\u6240\u6709\u540d\u4e3a .venv \u7684\u6587\u4ef6\u5939'],
-      ['!node_modules', '\u6392\u9664\u9690\u85cf\u6587\u4ef6\u5939\u91cc\u7684\u4f9d\u8d56\u6587\u4ef6\u5939\uff0c\u4f8b\u5982 .pi/node_modules'],
-      ['/.github', '\u5373\u4f7f\u5173\u95ed\u201c\u663e\u793a\u9690\u85cf\u9879\u201d\uff0c\u4e5f\u663e\u793a .github'],
-      ['!/Projects/App/.vscode', '\u53ea\u9690\u85cf\u8fd9\u4e00\u4e2a\u6587\u4ef6\u5939'],
-    ],
-    hiddenNote: '\u5df2\u663e\u793a\u6587\u4ef6\u5939\u4e2d\u7684\u7b14\u8bb0\u4f1a\u50cf\u5176\u4ed6\u7b14\u8bb0\u4e00\u6837\u51fa\u73b0\u5728\u641c\u7d22\u3001\u5173\u7cfb\u56fe\u8c31\u548c\u94fe\u63a5\u4e2d\u3002JSON\u3001YAML \u7b49 Obsidian \u65e0\u6cd5\u6253\u5f00\u7684\u6587\u4ef6\uff0c\u53ea\u6709\u5f00\u542f\u201c\u6587\u4ef6\u4e0e\u94fe\u63a5 \u2192 \u68c0\u6d4b\u6240\u6709\u7c7b\u578b\u6587\u4ef6\u201d\u540e\u624d\u4f1a\u5217\u51fa\u3002',
-    hiddenUnsupported: '\u5f53\u524d\u7248\u672c\u7684 Obsidian \u4e0d\u5141\u8bb8 Orbit Split View \u663e\u793a\u9690\u85cf\u9879\u3002',
-    groupHistory: '\u5386\u53f2',
-    history: '\u8bb0\u5f55\u66f4\u6539\u5386\u53f2',
-    historyDesc: '\u5f00\u542f\uff1a\u6bcf\u6b21\u79fb\u52a8\u3001\u89c4\u5219\u7f16\u8f91\u3001\u64a4\u9500\u548c\u6062\u590d\u90fd\u4fdd\u5b58\u5728\u5386\u53f2\u4e2d\uff0c\u4efb\u4f55\u8bbe\u5907\u90fd\u80fd\u64a4\u9500\uff1b\u5173\u95ed\uff1a\u4e0d\u518d\u8bb0\u5f55\u65b0\u7684\u66f4\u6539\uff0c\u4e5f\u65e0\u6cd5\u64a4\u9500\u6216\u6062\u590d\u3002',
-    historyIntro: '\u66f4\u6539\u6309\u8bbe\u5907\u548c\u6708\u4efd\u5404\u8bb0\u4e00\u4e2a\u6587\u4ef6\uff0c\u4fdd\u5b58\u5728\u4ed3\u5e93\u6839\u76ee\u5f55\u7684 .split-explorer-history\u3002Git \u4f1a\u50cf\u5bf9\u5f85\u5176\u4ed6\u6587\u4ef6\u4e00\u6837\u540c\u6b65\u5b83\u4eec\uff0c\u56e0\u6b64\u6bcf\u53f0\u8bbe\u5907\u90fd\u80fd\u64a4\u9500\u66f4\u6539\u6216\u6062\u590d\u4ee5\u524d\u7684\u5206\u533a\u3002\u6bcf\u53f0\u8bbe\u5907\u4f1a\u5220\u9664\u81ea\u5df1\u4e09\u4e2a\u6708\u524d\u7684\u6587\u4ef6\uff0c\u6709\u540d\u79f0\u7684\u5df2\u4fdd\u5b58\u5206\u533a\u4f1a\u4fdd\u7559\u3002',
-    historyOpen: '\u67e5\u770b\u5386\u53f2',
-    historyOpenDesc: '\u8fd9\u4e2a\u4ed3\u5e93\u4e2d\u5404\u8bbe\u5907\u8bb0\u5f55\u4e0b\u7684\u6bcf\u6b21\u66f4\u6539\u3002',
-    recent: '\u6700\u8fd1\u7684\u66f4\u6539',
-    recentNone: '\u8fd8\u6ca1\u6709\u8bb0\u5f55\u4efb\u4f55\u66f4\u6539\u3002',
-    saveSplitDesc: '\u4fdd\u5b58\u4e24\u4e2a\u89c4\u5219\u5217\u8868\u548c\u6bcf\u7bc7\u6709\u8be5\u5c5e\u6027\u7684\u7b14\u8bb0\u7684\u5c5e\u6027\u3002\u6062\u590d\u65f6\u4e0d\u4f1a\u6539\u52a8\u6ca1\u6709\u8be5\u5c5e\u6027\u7684\u7b14\u8bb0\u6216\u4e4b\u540e\u65b0\u5efa\u7684\u7b14\u8bb0\u3002',
-    save: '\u4fdd\u5b58',
-    show: '\u663e\u793a',
-    groupGit: 'Git',
-    gitOn: 'Git \u63d2\u4ef6\u5df2\u542f\u7528\u3002\u8bf7\u5c06 .split-explorer\u3001.split-explorer-history/ \u548c\u5df2\u5206\u7c7b\u7684\u7b14\u8bb0\u7eb3\u5165 Git\uff1b\u88ab\u5ffd\u7565\u7684\u6587\u4ef6\u4e0d\u4f1a\u540c\u6b65\u3002Orbit Split View \u53ea\u901a\u77e5\u7f16\u8f91\u8ba1\u65f6\u5668\uff0c\u4e0d\u4f1a\u542f\u7528\u81ea\u52a8\u540c\u6b65\uff0c\u4e5f\u4e0d\u4f1a\u81ea\u884c\u63d0\u4ea4\u3001\u62c9\u53d6\u6216\u63a8\u9001\u3002\u8bf7\u68c0\u67e5 Git \u63d2\u4ef6\u7684\u540c\u6b65\u8bbe\u7f6e\u548c\u66f4\u6539\u6587\u4ef6\u5217\u8868\u3002',
-    gitOff: 'Git \u63d2\u4ef6\u5df2\u5b89\u88c5\u4f46\u672a\u542f\u7528\u3002\u8fd9\u4e9b\u6587\u4ef6\u4ecd\u4fdd\u5b58\u5728\u4ed3\u5e93\u4e2d\uff0c\u53ef\u4ee5\u7531 Git \u63d2\u4ef6\u6216\u5176\u4ed6 Git \u5de5\u5177\u63d0\u4ea4\u3002',
-    gitMissing: '\u672a\u5b89\u88c5 Git \u63d2\u4ef6\u3002\u8fd9\u4e9b\u6587\u4ef6\u4ecd\u4fdd\u5b58\u5728\u4ed3\u5e93\u4e2d\uff0c\u53ef\u4ee5\u7528\u4efb\u4f55 Git \u5de5\u5177\u63d0\u4ea4\u3002',
-    union: '\u6309\u884c\u5408\u5e76 .split-explorer',
-    unionDesc: '\u4e24\u53f0\u8bbe\u5907\u5728\u4e24\u6b21\u540c\u6b65\u4e4b\u95f4\u90fd\u4fee\u6539\u4e86 .split-explorer \u65f6\uff0cGit \u4f1a\u62a5\u544a\u5408\u5e76\u51b2\u7a81\u3002\u5728 .gitattributes \u4e2d\u52a0\u5165 .split-explorer merge=union \u8fd9\u4e00\u884c\u540e\uff0cGit \u4f1a\u6539\u4e3a\u4fdd\u7559\u4e24\u4fa7\u7684\u884c\u3002',
-    unionAdd: '\u6dfb\u52a0\u5230 .gitattributes',
-    unionDone: '\u8fd9\u4e00\u884c\u5df2\u5728 .gitattributes \u4e2d\u3002',
-    unionFailed: 'Orbit Split View \u65e0\u6cd5\u66f4\u65b0 .gitattributes\u3002',
-    modalTitle: '\u5206\u533a\u66f4\u6539\u5386\u53f2',
-    modalDesc: '\u201c\u64a4\u9500\u201d\u53ea\u64a4\u56de\u4e00\u6b21\u66f4\u6539\uff1b\u201c\u6062\u590d\u201d\u628a\u5206\u533a\u8fd8\u539f\u5230\u67d0\u6b21\u66f4\u6539\u4e4b\u524d\uff0c\u6216\u8fd8\u539f\u4e3a\u4e00\u6b21\u4fdd\u5b58\u7684\u5206\u533a\u3002',
-    historyOffNote: '\u66f4\u6539\u5386\u53f2\u5df2\u5173\u95ed\uff1a\u65b0\u7684\u66f4\u6539\u4e0d\u4f1a\u88ab\u8bb0\u5f55\u3002\u8bf7\u5f00\u542f\u540e\u518d\u64a4\u9500\u6216\u6062\u590d\uff0c\u4ee5\u4fbf\u8fd9\u4e9b\u64cd\u4f5c\u672c\u8eab\u4e5f\u53ef\u4ee5\u64a4\u9500\u3002',
-    more: '\u663e\u793a\u66f4\u591a',
-    undo: '\u64a4\u9500',
-    redo: '\u91cd\u505a',
-    restore: '\u6062\u590d\u2026',
-    undoTip: '\u64a4\u56de\u8fd9\u6b21\u66f4\u6539\uff1b\u4e4b\u540e\u88ab\u4fee\u6539\u8fc7\u7684\u9879\u76ee\u4fdd\u6301\u4e0d\u53d8\u3002',
-    redoTip: '\u91cd\u65b0\u5e94\u7528\u88ab\u64a4\u9500\u7684\u66f4\u6539\u3002',
-    restoreTip: '\u628a\u5206\u533a\u8fd8\u539f\u5230\u8fd9\u6b21\u66f4\u6539\u4e4b\u524d\uff1a\u64a4\u9500\u5b83\u4ee5\u53ca\u4e4b\u540e\u7684\u6240\u6709\u66f4\u6539\u3002',
-    restoreSnapshotTip: '\u8fd8\u539f\u8fd9\u6b21\u4fdd\u5b58\u7684\u5206\u533a\u3002',
-    undone: '\u5df2\u64a4\u9500',
-    thisDevice: '\u672c\u8bbe\u5907',
-    device: (id) => `\u8bbe\u5907 ${id}`,
-    cancel: '\u53d6\u6d88',
-    confirmTitle: '\u6062\u590d\u5206\u533a\uff1f',
-    confirmBefore: (time) => `\u8fd9\u4f1a\u628a\u5206\u533a\u8fd8\u539f\u5230 ${time} \u90a3\u6b21\u66f4\u6539\u4e4b\u524d\uff0c\u64a4\u9500\u5b83\u4ee5\u53ca\u4e4b\u540e\u7684\u6240\u6709\u66f4\u6539\u3002`,
-    confirmSnapshot: (time, name) => (name ? `\u8fd9\u4f1a\u8fd8\u539f ${time} \u4fdd\u5b58\u7684\u5206\u533a\u201c${name}\u201d\u3002` : `\u8fd9\u4f1a\u8fd8\u539f ${time} \u4fdd\u5b58\u7684\u5206\u533a\u3002`),
-    confirmChanges: '\u5c06\u4f1a\u66f4\u6539\uff1a',
-    confirmVault: '\u672c\u4ed3\u5e93\u7684\u89c4\u5219\uff08.split-explorer\uff09',
-    confirmDevice: '\u672c\u8bbe\u5907\u7684\u89c4\u5219',
-    confirmNotes: (n) => `${n} \u7bc7\u7b14\u8bb0\u7684\u5c5e\u6027`,
-    confirmPaths: (n) => `${n} \u4e2a\u5df2\u79fb\u52a8\u9879\u76ee\u6216\u65b0\u5efa\u6587\u4ef6\u5939\u7684\u4f4d\u7f6e`,
-    confirmSkipped: (n) => `${n} \u4e2a\u9879\u76ee\u81ea\u90a3\u4ee5\u540e\u88ab\u91cd\u547d\u540d\u6216\u5220\u9664\uff0c\u4fdd\u6301\u4e0d\u53d8\u3002`,
-    confirmUndo: '\u8fd9\u6b21\u6062\u590d\u4f1a\u8bb0\u5165\u5386\u53f2\uff0c\u4e4b\u540e\u53ef\u4ee5\u64a4\u9500\u3002',
-    snapshotTitle: '\u4fdd\u5b58\u5f53\u524d\u5206\u533a',
-    snapshotName: '\u540d\u79f0\uff08\u53ef\u9009\uff09',
-    snapshotPlaceholder: '\u6574\u7406\u4e4b\u524d',
-    entry: {
-      move: (section, list) => `\u79fb\u5230 ${section} \u533a\uff1a${list}`,
-      drop: (folder, list) => `\u79fb\u5230 ${folder}\uff1a${list}`,
-      archive: (list) => `\u5f52\u6863\uff1a${list}`,
-      create: (section, list) => `\u5728 ${section} \u533a\u65b0\u5efa\uff1a${list}`,
-      fold: (list) => `\u8bbe\u4e3a\u65e5\u5fd7\uff1a${list}`,
-      unfold: (list) => `\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7\uff1a${list}`,
-      audit: (list) => `\u8bbe\u4e3a Agent \u6587\u6863\uff1a${list}`,
-      unaudit: (list) => `\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863\uff1a${list}`,
-      vaultRules: (added, removed) => `\u7f16\u8f91\u4e86\u672c\u4ed3\u5e93\u7684\u89c4\u5219\uff08+${added} \u2212${removed}\uff09`,
-      deviceRules: (own, added, removed) => `\u7f16\u8f91\u4e86${own ? '\u672c' : '\u8be5'}\u8bbe\u5907\u7684\u89c4\u5219\uff08+${added} \u2212${removed}\uff09`,
-      share: '\u628a\u672c\u8bbe\u5907\u7684\u89c4\u5219\u79fb\u5165\u4e86\u672c\u4ed3\u5e93\u7684\u89c4\u5219',
-      resolve: '\u89e3\u51b3\u4e86 .split-explorer \u4e2d\u7684 Git \u5408\u5e76\u51b2\u7a81',
-      undo: (summary) => (summary ? `\u64a4\u9500\uff1a${summary}` : '\u64a4\u9500\u4e86\u4e00\u6b21\u66f4\u6539'),
-      redo: (summary) => (summary ? `\u91cd\u505a\uff1a${summary}` : '\u91cd\u505a\u4e86\u4e00\u6b21\u66f4\u6539'),
-      restoreBefore: (time) => (time ? `\u628a\u5206\u533a\u6062\u590d\u5230 ${time} \u4e4b\u524d` : '\u6062\u590d\u4e86\u4ee5\u524d\u7684\u5206\u533a'),
-      restoreSnapshot: (name) => (name ? `\u6062\u590d\u4e86\u4fdd\u5b58\u7684\u5206\u533a\u201c${name}\u201d` : '\u6062\u590d\u4e86\u4e00\u6b21\u4fdd\u5b58\u7684\u5206\u533a'),
-      snapshot: (name) => (name ? `\u4fdd\u5b58\u4e86\u5206\u533a\u201c${name}\u201d` : '\u4fdd\u5b58\u4e86\u5206\u533a'),
-      first: '\u7b2c\u4e00\u6b21\u8bb0\u5f55\u66f4\u6539\u4e4b\u524d\u7684\u5206\u533a',
-      rename: (from, to) => `\u628a ${from} \u91cd\u547d\u540d\u4e3a ${to}`,
-      unknown: '\u6765\u81ea\u66f4\u65b0\u7248\u672c Orbit Split View \u7684\u66f4\u6539',
-    },
-    list: (shown, more) => (more ? `${shown.join('\u3001')} \u7b49 ${shown.length + more} \u9879` : shown.join('\u3001')),
+  collapseAll: ['Collapse all', '\u5168\u90e8\u6298\u53e0'], expandAll: ['Expand all', '\u5168\u90e8\u5c55\u5f00'], autoReveal: ['Auto-reveal current file', '\u81ea\u52a8\u5b9a\u4f4d\u5f53\u524d\u6587\u4ef6'],
+  emptySwitch: [(p) => `Empty. Drop items here, right-click to move, or set ${p}: agent.`, (p) => `\u6682\u65e0\u5185\u5bb9\u3002\u62d6\u653e\u3001\u53f3\u952e\u79fb\u52a8\u6216\u8bbe ${p}: agent\u3002`],
+  empty: [(p) => `Empty. Drop items here, right-click to move, or set ${p}: agent.`, (p) => `\u6682\u65e0\u5185\u5bb9\u3002\u62d6\u653e\u3001\u53f3\u952e\u79fb\u52a8\u6216\u8bbe ${p}: agent\u3002`],
+  archiveMenu: ['Archive (keep the folder path)', '\u5f52\u6863\uff08\u4fdd\u7559\u539f\u76ee\u5f55\u7ed3\u6784\uff09'], archiveSuffix: ['archived', '\u5f52\u6863'], vaultRoot: ['the vault root', '\u4ed3\u5e93\u6839\u76ee\u5f55'],
+  dropped: [(n, f) => `Moved ${pl(n, 'item')} into ${f}.`, (n, f) => `\u5df2\u79fb ${n} \u9879\u5230 ${f}\u3002`],
+  archivedDone: [(n) => `Archived ${pl(n, 'item')}.`, (n) => `\u5df2\u5f52\u6863 ${n} \u9879\u3002`],
+  notMoved: [(l) => `Not moved: ${l}`, (l) => `\u672a\u79fb\u52a8\uff1a${l}`], keptFolders: [(l) => `Kept non-empty folders: ${l}`, (l) => `\u4fdd\u7559\u975e\u7a7a\u6587\u4ef6\u5939\uff1a${l}`],
+  moveFailed: [(p) => `Could not move ${p}.`, (p) => `\u65e0\u6cd5\u79fb\u52a8 ${p}\u3002`], sectionFailed: ['Could not update section.', '\u65e0\u6cd5\u66f4\u65b0\u5206\u533a\u3002'],
+  sectionOnly: [(n, s) => `Moved ${pl(n, 'item')} to ${s} section.`, (n, s) => `\u5df2\u628a ${n} \u9879\u79fb\u5230${s}\u533a\u3002`],
+  undoRefused: [(l) => `Undo skipped (changed since): ${l}`, (l) => `\u672a\u64a4\u9500\uff08\u6b64\u540e\u5df2\u53d8\u52a8\uff09\uff1a${l}`],
+  writeFailed: [(p) => `Could not update YAML of ${p}.`, (p) => `\u65e0\u6cd5\u66f4\u65b0 ${p} \u7684\u5c5e\u6027\u3002`],
+  unsupported: ['Explorer hooks missing in this Obsidian version.', '\u5f53\u524d\u7248\u672c\u7f3a\u5c11\u6240\u9700\u6587\u4ef6\u5217\u8868\u65b9\u6cd5\u3002'],
+  coreDisabled: ['Enable core Files plugin.', '\u8bf7\u542f\u7528\u6838\u5fc3\u63d2\u4ef6\u201c\u6587\u4ef6\u5217\u8868\u201d\u3002'],
+  vaultWriteFailed: ['Could not save .split-explorer.', '\u65e0\u6cd5\u4fdd\u5b58 .split-explorer\u3002'],
+  historyWriteFailed: ['Could not save history; check disk access.', '\u65e0\u6cd5\u4fdd\u5b58\u5386\u53f2\uff0c\u8bf7\u68c0\u67e5\u78c1\u76d8\u8bbf\u95ee\u8bbe\u7f6e\u3002'],
+  settingsWriteFailed: ['Could not save settings; check disk access.', '\u65e0\u6cd5\u4fdd\u5b58\u8bbe\u7f6e\uff0c\u8bf7\u68c0\u67e5\u78c1\u76d8\u8bbe\u7f6e\u3002'],
+  historyBlocked: ['History unreadable or incompatible; nothing restored.', '\u5386\u53f2\u4e0d\u53ef\u8bfb\u6216\u4e0d\u517c\u5bb9\uff0c\u672a\u6062\u590d\u3002'],
+  stalePlan: ['Split changed after preview; open Restore again.', '\u9884\u89c8\u540e\u5206\u533a\u5df2\u53d8\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u6062\u590d\u3002'],
+  staleDraft: ['List changed; discard draft to reload.', '\u5217\u8868\u5df2\u53d8\uff0c\u8bf7\u653e\u5f03\u8349\u7a3f\u91cd\u8f7d\u3002'],
+  draftHelp: ['Press Save to apply; Discard reloads current values.', '\u6309\u201c\u4fdd\u5b58\u201d\u751f\u6548\uff0c\u201c\u653e\u5f03\u8349\u7a3f\u201d\u91cd\u8f7d\u3002'],
+  discard: ['Discard draft', '\u653e\u5f03\u8349\u7a3f'],
+  conflictNotice: ['.split-explorer has a Git conflict; both sides apply.', '.split-explorer \u5b58\u5728 Git \u51b2\u7a81\uff0c\u4e24\u4fa7\u751f\u6548\u3002'],
+  nothingToUndo: ['No section change left to undo.', '\u6ca1\u6709\u53ef\u64a4\u9500\u7684\u5206\u533a\u66f4\u6539\u3002'],
+  undid: [(s) => `Undid: ${s}`, (s) => `\u5df2\u64a4\u9500\uff1a${s}`], alreadyThere: ['Already in that state.', '\u5206\u533a\u5df2\u662f\u8be5\u72b6\u6001\u3002'],
+  restored: ['Restored the split.', '\u5df2\u6062\u590d\u5206\u533a\u3002'], skipped: [(l) => `Unchanged (modified since): ${l}`, (l) => `\u5df2\u8df3\u8fc7\uff08\u6b64\u540e\u53d8\u52a8\uff09\uff1a${l}`],
+  savedSplit: ['Saved current split.', '\u5df2\u4fdd\u5b58\u5f53\u524d\u5206\u533a\u3002'], historyOff: ['History is off.', '\u66f4\u6539\u5386\u53f2\u5df2\u5173\u95ed\u3002'],
+  intro: ['Splits Files into Human and Agent without moving files.', '\u4e0d\u79fb\u52a8\u6587\u4ef6\u5373\u53ef\u5c06\u5217\u8868\u5206\u4e3a\u4eba\u5de5\u548c\u667a\u80fd\u4f53\u533a\u3002'],
+  statusOn: [(p) => `Split on: Agent is ${p} Files.`, (p) => `\u5206\u533a\u5f00\u542f\uff1a\u667a\u80fd\u4f53\u533a\u5728\u5217\u8868${p}\u3002`],
+  statusSwitch: ['Split on: three panes.', '\u5206\u533a\u5f00\u542f\uff1a\u4e09\u680f\u5e03\u5c40\u3002'], statusOff: ['Split off: showing all files.', '\u5206\u533a\u5173\u95ed\uff1a\u663e\u793a\u5168\u90e8\u6587\u4ef6\u3002'],
+  statAgent: ['files in Agent', '\u667a\u80fd\u4f53\u533a'], statHuman: ['files in Human', '\u4eba\u5de5\u533a'], statRecords: ['logs', '\u65e5\u5fd7'], statAudits: ['agent docs', 'Agent \u6587\u6863'], statHidden: ['hidden shown', '\u5df2\u663e\u793a\u9690\u85cf\u9879'],
+  place: { below: ['below', '\u4e0b\u65b9'], above: ['above', '\u4e0a\u65b9'] },
+  groupCore: ['Core features', '\u6838\u5fc3\u529f\u80fd'], split: ['Split the file explorer', '\u62c6\u5206\u6587\u4ef6\u5217\u8868'], splitDesc: ['Separate Human and Agent files.', '\u5206\u533a\u663e\u793a\u4eba\u5de5\u4e0e\u667a\u80fd\u4f53\u6587\u4ef6\u3002'],
+  layout: ['Layout', '\u5e03\u5c40'], layoutDesc: ['Three sidebar panes or two lists.', '\u4e09\u680f\u6216\u53cc\u5217\u8868\u3002'], layoutChoice: { panes: ['Panes', '\u4e09\u680f'], lists: ['Two lists', '\u4e24\u4e2a\u5217\u8868'] },
+  groupSwitch: ['Panes', '\u4e09\u680f'], switcher: ['Folders of the panes', '\u5404\u680f\u7684\u6587\u4ef6\u5939'], switcherDesc: ['folder = icon per line; blank line splits upper/middle.', '\u6bcf\u884c\u201c\u6587\u4ef6\u5939 = \u56fe\u6807\u201d\uff0c\u7a7a\u884c\u5206\u4e0a\u4e2d\u680f\u3002'],
+  switcherExamples: ex(['Notes = book-open', 'Notes with icon', 'Notes \u4f7f\u7528\u56fe\u6807'], ['(blank line)', 'Starts middle pane', '\u5f00\u59cb\u4e2d\u680f', '\uff08\u7a7a\u884c\uff09'], ['Reference', 'Default folder icon', '\u9ed8\u8ba4\u56fe\u6807']),
+  hiddenExtensions: ['Hidden file types', '\u9690\u85cf\u7684\u6587\u4ef6\u7c7b\u578b'], hiddenExtensionsDesc: ['Extensions without dots hidden from lists.', '\u4e0d\u5e26\u70b9\u7684\u6269\u5c55\u540d\uff0c\u5217\u8868\u4e2d\u9690\u85cf\u3002'],
+  newestFirst: ['Newest first', '\u65b0\u7684\u5728\u524d'], newestFirstDesc: ['Sort date-prefixed names newest first.', '\u65e5\u671f\u524d\u7f00\u6309\u65b0\u5230\u65e7\u6392\u5e8f\u3002'],
+  showHidden: ['Show hidden items', '\u663e\u793a\u9690\u85cf\u9879'], showHiddenDesc: ['Show dot-prefixed items in chosen section.', '\u5728\u6240\u9009\u5206\u533a\u663e\u793a\u70b9\u5f00\u5934\u9879\u76ee\u3002'],
+  hiddenSectionChoice: { [AGENT]: ['In Agent', '\u653e\u5728\u667a\u80fd\u4f53\u533a'], [HUMAN]: ['In Human', '\u653e\u5728\u4eba\u5de5\u533a'] },
+  position: ['Agent section position', '\u667a\u80fd\u4f53\u533a\u4f4d\u7f6e'], positionDesc: ['Two lists: below or above Files.', '\u53cc\u5217\u8868\uff1a\u4e0b\u65b9\u6216\u4e0a\u65b9\u3002'],
+  positionChoice: { below: ['Below Files', '\u6587\u4ef6\u5217\u8868\u4e0b\u65b9'], above: ['Above Files', '\u6587\u4ef6\u5217\u8868\u4e0a\u65b9'] },
+  labels: ['Section labels', '\u5206\u533a\u6807\u7b7e'], labelsDesc: ['Two lists: show drop labels.', '\u53cc\u5217\u8868\uff1a\u663e\u793a\u62d6\u653e\u6807\u7b7e\u3002'],
+  groupClassify: ['Classification', '\u5206\u533a\u89c4\u5219'],
+  classifyIntro: ['Order: property, rules (! = Human), hidden default, folder. Logs/agent docs use tags or record:/audit:.', '\u987a\u5e8f\uff1a\u5c5e\u6027\u3001\u89c4\u5219\uff08! \u56de\u4eba\u5de5\uff09\u3001\u9690\u85cf\u9ed8\u8ba4\u3001\u6587\u4ef6\u5939\uff1b\u65e5\u5fd7/\u6587\u6863\u7531\u6807\u7b7e\u6216 record:/audit: \u5212\u5206\u3002'],
+  defaultIs: ['Default: ', '\u9ed8\u8ba4\u503c\uff1a'], defaultEmpty: ['empty', '\u7a7a'], defaultNoFile: ['empty, no .split-explorer', '\u7a7a\uff0c\u65e0 .split-explorer'], examples: ['Examples', '\u793a\u4f8b'],
+  property: ['Property', '\u5c5e\u6027'], propertyDesc: [(p) => `Writes ${p}: agent or human on moved notes.`, (p) => `\u79fb\u52a8\u7b14\u8bb0\u65f6\u5199 ${p}: agent \u6216 human\u3002`],
+  propertyExamples: [(p) => [[`${p}: agent`, 'In Agent'], [`${p}: human`, 'In Human'], [`${cap(p)}: Agent`, 'Case-insensitive']], (p) => [[`${p}: agent`, '\u667a\u80fd\u4f53\u533a'], [`${p}: human`, '\u4eba\u5de5\u533a'], [`${cap(p)}: Agent`, '\u5ffd\u7565\u5927\u5c0f\u5199']]],
+  patterns: ex(
+    ['AGENTS.md', 'Name at any depth', '\u4efb\u610f\u5c42\u7ea7\u540d\u79f0'], ['*.prompt.md', 'Suffix match', '\u540e\u7f00\u5339\u914d'], ['/00-System', 'Root path', '\u6839\u8def\u5f84'],
+    ['Projects/*/Specs', 'One folder level', '\u5355\u5c42\u5339\u914d'], ['Projects/**/Specs', 'Any depth', '\u4efb\u610f\u5c42\u7ea7'], ['Logs/', 'Folders only', '\u4ec5\u6587\u4ef6\u5939'],
+    ['!/00-System/Templates', 'Back to Human', '\u56de\u4eba\u5de5\u533a'], ['# note', 'A remark', '\u6ce8\u91ca', '# \u8bf4\u660e'],
+    ['record: Changelog/', 'Logs folder', '\u65e5\u5fd7\u6587\u4ef6\u5939', 'record: \u8fed\u4ee3\u8bb0\u5f55/'], ['record: !/Changelog/Overview.md', 'Ordinary note', '\u666e\u901a\u7b14\u8bb0', 'record: !/\u8fed\u4ee3\u8bb0\u5f55/\u603b\u89c8.md'],
+    ['audit: AI Audits/', 'Agent docs folder', 'Agent \u6587\u6863\u6587\u4ef6\u5939', 'audit: AI \u5ba1\u8ba1/'],
+  ),
+  moves: ['Save moves in', '\u79fb\u52a8\u540e\u4fdd\u5b58\u5230'], movesDesc: ['Save folder rules in .split-explorer or device.', '\u6587\u4ef6\u5939\u89c4\u5219\u5b58\u5165\u4ed3\u5e93\u6216\u672c\u8bbe\u5907\u3002'],
+  movesChoice: { vault: ['This vault (.split-explorer)', '\u672c\u4ed3\u5e93\uff08.split-explorer\uff09'], device: ['This device only', '\u4ec5\u672c\u8bbe\u5907'] },
+  movesExamples: ex(['/Projects/Specs', 'Move folder to Agent', '\u79fb\u5230\u667a\u80fd\u4f53\u533a'], ['!/Projects/Specs/Drafts', 'Move back to Human', '\u79fb\u56de\u4eba\u5de5\u533a'], ['/board.canvas', 'Non-note file', '\u975e\u7b14\u8bb0\u6587\u4ef6']),
+  archive: ['Archive folder', '\u5f52\u6863\u6587\u4ef6\u5939'], archiveDesc: ['Preserves paths and dates conflicts.', '\u4fdd\u7559\u76ee\u5f55\u7ed3\u6784\uff0c\u51b2\u7a81\u52a0\u65e5\u671f\u3002'],
+  archiveExamples: ex(['Archive', 'Keeps path under Archive', '\u4fdd\u7559\u8def\u5f84'], ['Archive', 'Adds date on conflict', '\u91cd\u540d\u52a0\u65e5\u671f']),
+  vaultRules: ['Agent rules for this vault', '\u672c\u4ed3\u5e93\u89c4\u5219'], vaultRulesDesc: ['Stored in .split-explorer for Git sync.', '\u5b58\u4e8e .split-explorer \u968f Git \u540c\u6b65\u3002'],
+  vaultNone: ['No .split-explorer file yet.', '\u8fd8\u6ca1\u6709 .split-explorer \u6587\u4ef6\u3002'], vaultCount: [(n) => `.split-explorer holds ${pl(n, 'rule')}.`, (n) => `.split-explorer \u6709 ${n} \u6761\u89c4\u5219\u3002`],
+  conflict: ['.split-explorer has a Git conflict.', '.split-explorer \u5b58\u5728 Git \u51b2\u7a81\u3002'], resolve: ['Keep both sides', '\u4fdd\u7559\u4e24\u4fa7'],
+  rules: ['Agent rules on this device', '\u672c\u8bbe\u5907\u89c4\u5219'], rulesDesc: ['Device-only rules overriding vault rules.', '\u4ec5\u672c\u8bbe\u5907\u751f\u6548\uff0c\u4f18\u5148\u4e8e\u4ed3\u5e93\u89c4\u5219\u3002'],
+  shareName: ['Move device rules to vault', '\u79fb\u5165\u672c\u4ed3\u5e93\u89c4\u5219'], share: ['Move to vault rules', '\u79fb\u5165\u672c\u4ed3\u5e93\u89c4\u5219'],
+  shareDesc: [(n) => `Move ${pl(n, 'line')} into .split-explorer.`, (n) => `\u628a ${n} \u884c\u79fb\u5165 .split-explorer\u3002`],
+  check: ['Check an item', '\u68c0\u67e5\u67d0\u4e00\u9879'], checkDesc: ['Enter path to inspect section.', '\u8f93\u5165\u8def\u5f84\u67e5\u770b\u5206\u533a\u4e0e\u89c4\u5219\u3002'], checkPlaceholder: ['Projects/Specs', 'Projects/Specs'],
+  explain: {
+    missing: ['No item at path.', '\u8def\u5f84\u4e0d\u5b58\u5728\u3002'], protected: ['Always hidden system/Git path.', '\u59cb\u7ec8\u9690\u85cf\u7684\u7cfb\u7edf\u6216 Git \u8def\u5f84\u3002'],
+    hiddenOff: ['Hidden (Show hidden off).', '\u5df2\u9690\u85cf\uff08\u5f00\u5173\u5173\u95ed\uff09\u3002'], hiddenLine: [(l) => `Hidden by ${l}.`, (l) => `\u7531 ${l} \u9690\u85cf\u3002`],
+    pending: [(s) => `${s}: moving.`, (s) => `${s}\uff1a\u79fb\u52a8\u4e2d\u3002`], property: [(s, p, v) => `${s}: ${p}: ${v}.`, (s, p, v) => `${s}\uff1a${p}: ${v}\u3002`],
+    rule: [(s, r, w, l) => `${s}: ${r} (${w}:${l}).`, (s, r, w, l) => `${s}\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    folder: [(s, f, r, w, l) => `${s} via ${f}: ${r} (${w}:${l}).`, (s, f, r, w, l) => `${s}\uff08${f}\uff09\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    hidden: [(s) => `${s}: hidden default.`, (s) => `${s}\uff1a\u9690\u85cf\u9ed8\u8ba4\u533a\u3002`], hiddenFolder: [(s, f) => `${s} via hidden ${f}.`, (s, f) => `${s}\uff08\u9690\u85cf\u76ee\u5f55 ${f}\uff09\u3002`],
+    listed: [(s, i) => `${s}: exception ${i}.`, (s, i) => `${s}\uff1a\u9690\u85cf\u4f8b\u5916 ${i}\u3002`], default: ['Human: default.', '\u4eba\u5de5\uff1a\u9ed8\u8ba4\u3002'],
+    kind: [(k, r, w, l) => `${k === 'audit' ? 'Agent doc' : 'Log'}: ${r} (${w}:${l}).`, (k, r, w, l) => `${k === 'audit' ? 'Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    kindFolder: [(k, f, r, w, l) => `${k === 'audit' ? 'Agent doc' : 'Log'} via ${f}: ${r} (${w}:${l}).`, (k, f, r, w, l) => `${k === 'audit' ? 'Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff08${f}\uff09\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    kindTag: [(k, tag) => `${k === 'audit' ? 'Agent doc' : 'Log'}: tag ${tag}.`, (k, tag) => `${k === 'audit' ? 'Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff1a\u6807\u7b7e ${tag}\u3002`],
+    kindType: [(k, tp) => `${k === 'audit' ? 'Agent doc' : 'Log'}: Types ${tp}.`, (k, tp) => `${k === 'audit' ? 'Agent \u6587\u6863' : '\u65e5\u5fd7'}\uff1aTypes ${tp}\u3002`],
+    ordinaryType: [(tp) => `Ordinary: Types ${tp}.`, (tp) => `\u666e\u901a\uff1aTypes ${tp}\u3002`],
+    ordinary: [(r, w, l) => `Ordinary: ${r} (${w}:${l}).`, (r, w, l) => `\u666e\u901a\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    ordinaryFolder: [(f, r, w, l) => `Ordinary via ${f}: ${r} (${w}:${l}).`, (f, r, w, l) => `\u666e\u901a\uff08${f}\uff09\uff1a${w}\u7b2c${l}\u884c ${r}\u3002`],
+    kindOnly: ['Only logs or agent docs.', '\u4ec5\u542b\u65e5\u5fd7\u6216 Agent \u6587\u6863\u3002'],
   },
+  where: { vault: ['this vault\u2019s rules', '\u672c\u4ed3\u5e93\u89c4\u5219'], device: ['this device\u2019s rules', '\u672c\u8bbe\u5907\u89c4\u5219'] },
+  groupHidden: ['Hidden items', '\u9690\u85cf\u9879'], hiddenIntro: ['Per-device hidden exceptions.', '\u672c\u8bbe\u5907\u9690\u85cf\u9879\u4f8b\u5916\u3002'],
+  hiddenProtected: [(c) => `Always hidden: .git, ${c}, .trash, .split-explorer-history.`, (c) => `\u59cb\u7ec8\u9690\u85cf\uff1a.git\u3001${c}\u3001.trash\u3001.split-explorer-history\u3002`],
+  hiddenNone: ['No hidden root folders.', '\u6839\u76ee\u5f55\u65e0\u9690\u85cf\u6587\u4ef6\u5939\u3002'],
+  hiddenChoice: { hidden: ['Hidden', '\u9690\u85cf'], [AGENT]: ['Show in Agent', '\u663e\u793a\u5728\u667a\u80fd\u4f53\u533a'], [HUMAN]: ['Show in Human', '\u663e\u793a\u5728\u4eba\u5de5\u533a'] },
+  hiddenDefaultChoice: { [AGENT]: ['Default (Agent)', '\u9ed8\u8ba4\uff08\u667a\u80fd\u4f53\u533a\uff09'], [HUMAN]: ['Default (Human)', '\u9ed8\u8ba4\uff08\u4eba\u5de5\u533a\uff09'], hidden: ['Default (hidden)', '\u9ed8\u8ba4\uff08\u9690\u85cf\uff09'] },
+  hiddenGit: ['Git data.', 'Git \u6570\u636e\u3002'], hiddenConfig: ['Obsidian settings.', 'Obsidian \u8bbe\u7f6e\u3002'], hiddenHistory: ['Change history.', '\u66f4\u6539\u5386\u53f2\u3002'], hiddenTrash: ['Obsidian trash.', '\u56de\u6536\u7ad9\u3002'],
+  hiddenList: ['Hidden item patterns', '\u9690\u85cf\u9879\u6a21\u5f0f'], hiddenListDesc: ['! hides; without ! shows.', '! \u9690\u85cf\uff0c\u5426\u5219\u663e\u793a\u3002'],
+  hiddenListExamples: ex(['!.venv', 'Hide .venv', '\u9690\u85cf .venv'], ['!node_modules', 'Hide dependencies', '\u9690\u85cf\u4f9d\u8d56'], ['/.github', 'Show .github', '\u663e\u793a .github'], ['!/Projects/App/.vscode', 'Hide this folder', '\u4ec5\u9690\u85cf\u6b64\u76ee\u5f55']),
+  hiddenNote: ['Shown notes appear in search and links.', '\u5df2\u663e\u793a\u7b14\u8bb0\u53c2\u4e0e\u641c\u7d22\u4e0e\u94fe\u63a5\u3002'], hiddenUnsupported: ['Hidden items unsupported here.', '\u5f53\u524d\u7248\u672c\u4e0d\u652f\u6301\u663e\u793a\u9690\u85cf\u9879\u3002'],
+  groupHistory: ['History', '\u5386\u53f2'], history: ['Keep a change history', '\u8bb0\u5f55\u66f4\u6539\u5386\u53f2'], historyDesc: ['Record changes for undo/restore.', '\u8bb0\u5f55\u66f4\u6539\u4ee5\u4f9b\u64a4\u9500\u548c\u6062\u590d\u3002'],
+  historyIntro: ['Stored monthly in .split-explorer-history (3-month retention).', '\u6309\u6708\u5b58\u4e8e .split-explorer-history\uff0c\u4fdd\u7559\u4e09\u4e2a\u6708\u3002'],
+  historyOpen: ['Show the history', '\u67e5\u770b\u5386\u53f2'], historyOpenDesc: ['All recorded changes.', '\u67e5\u770b\u6240\u6709\u66f4\u6539\u8bb0\u5f55\u3002'],
+  recent: ['Recent changes', '\u6700\u8fd1\u7684\u66f4\u6539'], recentNone: ['No changes yet.', '\u6682\u65e0\u66f4\u6539\u8bb0\u5f55\u3002'],
+  saveSplitDesc: ['Saves rule lists and note properties.', '\u4fdd\u5b58\u89c4\u5219\u5217\u8868\u548c\u7b14\u8bb0\u5c5e\u6027\u3002'], save: ['Save', '\u4fdd\u5b58'], show: ['Show', '\u663e\u793a'],
+  groupGit: ['Git', 'Git'], gitOn: ['Git plugin is on.', 'Git \u63d2\u4ef6\u5df2\u542f\u7528\u3002'], gitOff: ['Git plugin is disabled.', 'Git \u63d2\u4ef6\u672a\u542f\u7528\u3002'], gitMissing: ['Git plugin not installed.', '\u672a\u5b89\u88c5 Git \u63d2\u4ef6\u3002'],
+  union: ['Merge .split-explorer line by line', '\u6309\u884c\u5408\u5e76 .split-explorer'], unionDesc: ['Add merge=union to .gitattributes.', '\u5199\u5165 .gitattributes \u4fdd\u7559\u53cc\u8fb9\u884c\u3002'],
+  unionAdd: ['Add to .gitattributes', '\u6dfb\u52a0\u5230 .gitattributes'], unionDone: ['Already in .gitattributes.', '\u5df2\u5728 .gitattributes \u4e2d\u3002'], unionFailed: ['Could not update .gitattributes.', '\u65e0\u6cd5\u66f4\u65b0 .gitattributes\u3002'],
+  modalTitle: ['History of section changes', '\u5206\u533a\u66f4\u6539\u5386\u53f2'], modalDesc: ['Undo one change or restore an earlier split.', '\u64a4\u9500\u5355\u6b21\u66f4\u6539\u6216\u6062\u590d\u65e9\u671f\u5206\u533a\u3002'],
+  historyOffNote: ['History is off; enable to undo/restore.', '\u5386\u53f2\u5df2\u5173\u95ed\uff0c\u5f00\u542f\u540e\u53ef\u64a4\u9500\u6216\u6062\u590d\u3002'], more: ['Show more', '\u663e\u793a\u66f4\u591a'],
+  undo: ['Undo', '\u64a4\u9500'], redo: ['Redo', '\u91cd\u505a'], restore: ['Restore\u2026', '\u6062\u590d\u2026'],
+  undoTip: ['Revert this change.', '\u64a4\u56de\u6b64\u6b21\u66f4\u6539\u3002'], redoTip: ['Reapply undone change.', '\u91cd\u65b0\u5e94\u7528\u3002'],
+  restoreTip: ['Restore split before this change.', '\u8fd8\u539f\u5230\u6b64\u66f4\u6539\u524d\u3002'], restoreSnapshotTip: ['Restore saved split.', '\u8fd8\u539f\u6b64\u5feb\u7167\u3002'],
+  undone: ['undone', '\u5df2\u64a4\u9500'], thisDevice: ['this device', '\u672c\u8bbe\u5907'], device: [(id) => `device ${id}`, (id) => `\u8bbe\u5907 ${id}`], cancel: ['Cancel', '\u53d6\u6d88'],
+  confirmTitle: ['Restore the split?', '\u6062\u590d\u5206\u533a\uff1f'], confirmBefore: [(tm) => `Restores split before ${tm}.`, (tm) => `\u8fd8\u539f\u5230 ${tm} \u4e4b\u524d\u3002`],
+  confirmSnapshot: [(tm, n) => (n ? `Restores \u201c${n}\u201d (${tm}).` : `Restores split (${tm}).`), (tm, n) => (n ? `\u8fd8\u539f ${tm}\u201c${n}\u201d\u3002` : `\u8fd8\u539f ${tm} \u5feb\u7167\u3002`)],
+  confirmChanges: ['It changes:', '\u5c06\u4f1a\u66f4\u6539\uff1a'], confirmVault: ['vault rules (.split-explorer)', '\u4ed3\u5e93\u89c4\u5219\uff08.split-explorer\uff09'], confirmDevice: ['device rules', '\u8bbe\u5907\u89c4\u5219'],
+  confirmNotes: [(n) => `property of ${pl(n, 'note')}`, (n) => `${n} \u7bc7\u7b14\u8bb0\u7684\u5c5e\u6027`], confirmPaths: [(n) => `${pl(n, 'moved item')} or folders`, (n) => `${n} \u4e2a\u79fb\u52a8\u9879\u6216\u6587\u4ef6\u5939`],
+  confirmSkipped: [(n) => `${pl(n, 'item')} skipped (changed since).`, (n) => `${n} \u9879\u5df2\u8df3\u8fc7\uff08\u6b64\u540e\u53d8\u52a8\uff09\u3002`], confirmUndo: ['Recorded in history.', '\u672c\u6b21\u6062\u590d\u8bb0\u5165\u5386\u53f2\u3002'],
+  snapshotTitle: ['Save the current split', '\u4fdd\u5b58\u5f53\u524d\u5206\u533a'], snapshotName: ['Name (optional)', '\u540d\u79f0\uff08\u53ef\u9009\uff09'], snapshotPlaceholder: ['Before reorganizing', '\u6574\u7406\u4e4b\u524d'],
+  entry: {
+    move: [(s, l) => `Moved to ${s}: ${l}`, (s, l) => `\u79fb\u5230 ${s} \u533a\uff1a${l}`], drop: [(f, l) => `Moved into ${f}: ${l}`, (f, l) => `\u79fb\u5230 ${f}\uff1a${l}`],
+    archive: [(l) => `Archived: ${l}`, (l) => `\u5f52\u6863\uff1a${l}`], create: [(s, l) => `Created in ${s}: ${l}`, (s, l) => `\u5728 ${s} \u533a\u65b0\u5efa\uff1a${l}`],
+    fold: [(l) => `Set as logs: ${l}`, (l) => `\u8bbe\u4e3a\u65e5\u5fd7\uff1a${l}`], unfold: [(l) => `No longer logs: ${l}`, (l) => `\u4e0d\u518d\u8bbe\u4e3a\u65e5\u5fd7\uff1a${l}`],
+    audit: [(l) => `Set as agent docs: ${l}`, (l) => `\u8bbe\u4e3a Agent \u6587\u6863\uff1a${l}`], unaudit: [(l) => `No longer agent docs: ${l}`, (l) => `\u4e0d\u518d\u8bbe\u4e3a Agent \u6587\u6863\uff1a${l}`],
+    vaultRules: [(a, r) => `Edited this vault\u2019s rules (+${a} \u2212${r})`, (a, r) => `\u7f16\u8f91\u4e86\u672c\u4ed3\u5e93\u7684\u89c4\u5219\uff08+${a} \u2212${r}\uff09`],
+    deviceRules: [(own, a, r) => `Edited ${own ? 'this' : 'that'} device\u2019s rules (+${a} \u2212${r})`, (own, a, r) => `\u7f16\u8f91\u4e86${own ? '\u672c' : '\u8be5'}\u8bbe\u5907\u7684\u89c4\u5219\uff08+${a} \u2212${r}\uff09`],
+    share: ['Moved this device\u2019s rules to this vault\u2019s rules', '\u628a\u672c\u8bbe\u5907\u7684\u89c4\u5219\u79fb\u5165\u4e86\u672c\u4ed3\u5e93\u7684\u89c4\u5219'],
+    resolve: ['Resolved a Git merge conflict in .split-explorer', '\u89e3\u51b3\u4e86 .split-explorer \u4e2d\u7684 Git \u5408\u5e76\u51b2\u7a81'],
+    undo: [(s) => (s ? `Undid: ${s}` : 'Undid a change'), (s) => (s ? `\u64a4\u9500\uff1a${s}` : '\u64a4\u9500\u4e86\u4e00\u6b21\u66f4\u6539')],
+    redo: [(s) => (s ? `Redid: ${s}` : 'Redid a change'), (s) => (s ? `\u91cd\u505a\uff1a${s}` : '\u91cd\u505a\u4e86\u4e00\u6b21\u66f4\u6539')],
+    restoreBefore: [(tm) => (tm ? `Restored the split from before ${tm}` : 'Restored an earlier split'), (tm) => (tm ? `\u628a\u5206\u533a\u6062\u590d\u5230 ${tm} \u4e4b\u524d` : '\u6062\u590d\u4e86\u4ee5\u524d\u7684\u5206\u533a')],
+    restoreSnapshot: [(n) => (n ? `Restored the saved split \u201c${n}\u201d` : 'Restored a saved split'), (n) => (n ? `\u6062\u590d\u4e86\u4fdd\u5b58\u7684\u5206\u533a\u201c${n}\u201d` : '\u6062\u590d\u4e86\u4e00\u6b21\u4fdd\u5b58\u7684\u5206\u533a')],
+    snapshot: [(n) => (n ? `Saved the split \u201c${n}\u201d` : 'Saved the split'), (n) => (n ? `\u4fdd\u5b58\u4e86\u5206\u533a\u201c${n}\u201d` : '\u4fdd\u5b58\u4e86\u5206\u533a')],
+    first: ['The split before the first recorded change', '\u7b2c\u4e00\u6b21\u8bb0\u5f55\u66f4\u6539\u4e4b\u524d\u7684\u5206\u533a'],
+    rename: [(a, b) => `Renamed ${a} to ${b}`, (a, b) => `\u628a ${a} \u91cd\u547d\u540d\u4e3a ${b}`],
+    unknown: ['A change from a newer version of Orbit Split View', '\u6765\u81ea\u66f4\u65b0\u7248\u672c Orbit Split View \u7684\u66f4\u6539'],
+  },
+  list: [(s, m) => (m ? `${s.join(', ')} and ${m} more` : s.join(', ')), (s, m) => (m ? `${s.join('\u3001')} \u7b49 ${s.length + m} \u9879` : s.join('\u3001'))],
 };
 
-let T = STRINGS.en;
+const unpack = (node, i) => (Array.isArray(node) ? node[i] : Object.fromEntries(Object.entries(node).map(([k, v]) => [k, unpack(v, i)])));
+const STRINGS = { en: unpack(P, 0), zh: unpack(P, 1) };
 
-function setLanguage(locale) {
-  T = /^zh/i.test(locale || '') ? STRINGS.zh : STRINGS.en;
-  return T;
-}
-
-function getT() {
-  return T;
-}
-
-function isChinese() {
-  return T === STRINGS.zh;
-}
-
-let kitTextPrepared = false;
+let T = STRINGS.en, kitReady = false;
+const setLanguage = (loc) => (T = /^zh/i.test(loc || '') ? STRINGS.zh : STRINGS.en);
+const getT = () => T;
+const isChinese = () => T === STRINGS.zh;
 
 function prepareKitText() {
-  if (kitTextPrepared) return;
-  kitTextPrepared = true;
+  if (kitReady) return;
+  kitReady = true;
   const { configureI18n, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
   registerCatalogs([__orbitUse("orbit-core/locales/shared/loading.js"), __orbitUse("orbit-core/locales/shared/common.js")]);
   configureI18n(() => (isChinese() ? 'zh-CN' : 'en'));
 }
 
-function mergeInto(target, patch) {
-  for (const [key, value] of Object.entries(patch)) {
-    const existing = target[key];
-    if (value && typeof value === 'object' && !Array.isArray(value) && existing && typeof existing === 'object' && !Array.isArray(existing)) {
-      Object.assign(existing, value);
-    } else {
-      target[key] = value;
+function extendStrings(ext) {
+  for (const lang of ['en', 'zh']) {
+    if (!ext?.[lang]) continue;
+    for (const [k, v] of Object.entries(ext[lang])) {
+      const cur = STRINGS[lang][k];
+      if (v && typeof v === 'object' && !Array.isArray(v) && cur && typeof cur === 'object' && !Array.isArray(cur)) Object.assign(cur, v);
+      else STRINGS[lang][k] = v;
     }
   }
 }
 
-function extendStrings(extension) {
-  if (!extension) return;
-  if (extension.en) mergeInto(STRINGS.en, extension.en);
-  if (extension.zh) mergeInto(STRINGS.zh, extension.zh);
-}
-
 setLanguage(moment?.locale());
 
-module.exports = {
-  STRINGS,
-  setLanguage,
-  getT,
-  isChinese,
-  prepareKitText,
-  extendStrings,
-};
+module.exports = { STRINGS, setLanguage, getT, isChinese, prepareKitText, extendStrings };
 
 },
 "orbit-core/runtime/i18n.js": (module, exports) => {
@@ -4118,606 +2867,1191 @@ module.exports = {
 };
 
 },
+"orbit-core/collab/property-order.js": (module, exports) => {
+"use strict";
+
+const ORDER = Object.freeze([
+  "added", "updated", "created",
+  "Author", "Owner", "Agent", "Reviewer", "Types",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+  "orbit_related", "orbit_published",
+]);
+
+module.exports = { ORDER };
+
+},
 "split-explorer/src/collab/reviews.js": (module, exports) => {
 'use strict';
 
 const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { setDomFlag, setDomTip } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 const { isNote, treeOrder } = __orbitUse("orbit-core/split-explorer/classifier.js");
 const { inside } = __orbitUse("orbit-core/split-explorer/disk-move.js");
 const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
 const { wrapMethod } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
-const { CORE_VIEW, HUMAN, createDetachedDiv } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { CORE_VIEW, HUMAN, cancelTimeout, createDetachedDiv, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { REVIEW_ICON, REVIEW_MENU, REVIEW_MS, REVIEW_PAGE, IDENTITY_PLUGIN } = __orbitUse("split-explorer/src/collab/constants.js");
 
-function basenameFrom(path) {
-  const fileName = String(path ?? '').split('/').pop() ?? '';
-  return fileName.replace(/\.md$/i, '');
-}
-
-function rowDataPath(row) {
-  return row?.dataset?.path ?? row?.getAttribute?.('data-path') ?? '';
-}
-
-function setTimer(fn, delay) {
-  const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-  return schedule(fn, delay);
-}
-
-function clearTimerId(timer) {
-  if (timer === null || timer === undefined) return;
-  const cancel = typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout;
-  cancel(timer);
-}
+const basenameFrom = (p) => (String(p ?? '').split('/').pop() ?? '').replace(/\.md$/i, '');
+const rowPath = (r) => r?.dataset?.path ?? r?.getAttribute?.('data-path') ?? '';
+const itemPath = (i) => i.file?.path ?? i.path ?? '';
 
 function waitingFor(row, login) {
   if (!row || !login) return false;
   if (typeof row.waiting === 'boolean') return row.waiting;
-  const { waitsFor } = __orbitUse("orbit-core/collab/review-waits.js");
-  return waitsFor({
-    state: row.state,
-    reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
-    authors: Array.isArray(row.authors) ? row.authors : [],
-  }, login, typeof row.requester === 'string' ? row.requester : '');
+  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(
+    { state: row.state, reviewers: Array.isArray(row.reviewers) ? row.reviewers : [], authors: Array.isArray(row.authors) ? row.authors : [] },
+    login, typeof row.requester === 'string' ? row.requester : '',
+  );
 }
 
-function reviewWait(reviews, path, login) {
-  let row;
-  try {
-    row = reviews.get(path);
-  } catch {
-    return null;
-  }
-  if (!waitingFor(row, login)) return null;
-  return { state: row.state, round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1 };
+function reviewWait(reviews, p, login) {
+  let r; try { r = reviews.get(p); } catch { return null; }
+  return waitingFor(r, login) ? { state: r.state, round: Number.isSafeInteger(r.round) && r.round > 1 ? r.round : 1 } : null;
 }
 
-function namesReviewers(frontmatter) {
-  return Boolean(frontmatter) && typeof frontmatter === 'object' && (Object.hasOwn(frontmatter, 'orbit_reviewers') || Object.hasOwn(frontmatter, 'Reviewer'));
-}
-
-function reviewKey(frontmatter) {
-  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author } = frontmatter ?? {};
-  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author]);
-}
+const namesReviewers = (fm) => Boolean(fm) && typeof fm === 'object' && (Object.hasOwn(fm, 'orbit_reviewers') || Object.hasOwn(fm, 'Reviewer'));
+const reviewKey = (fm) => { const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author } = fm ?? {}; return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Reviewer, Author, orbit_author]); };
 
 class ReviewController {
   constructor(plugin, policy) {
-    this.plugin = plugin;
-    this.policy = policy;
-    this.reviewNotes = new Map();
-    this.reviewDirty = new Set();
-    this.reviewTimer = null;
-    this.reviewVersion = 0;
-    this.reviewLists = new Map();
-    this.reviewPagesCache = null;
-    this.reviewScopes = new WeakSet();
-    this.reviewsCollected = false;
-    this.reviewLogin = null;
-    this.reviewSource = null;
-    this.checkedRevision = null;
+    this.plugin = plugin; this.policy = policy;
+    this.reviewNotes = new Map(); this.waitingNotes = new Map(); this.notesByPath = new Map();
+    this.reviewDirty = new Set(); this.reviewLists = new Map(); this.reviewScopes = new WeakSet();
+    this.reviewTimer = this.reviewPagesCache = this.reviewLogin = this.reviewSource = this.checkedRevision = null;
+    this.reviewVersion = 0; this.reviewsCollected = false;
   }
 
-  get app() {
-    return this.plugin.app;
+  get app() { return this.plugin.app; }
+  reviewsApi() { return orbitOf(this.app).capability('identity')?.reviews ?? (this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN])?.api?.reviews ?? null; }
+  reviewer() { if (!this.reviewsApi()) return null; const l = this.policy.actorLogin(); return l ? l.toLowerCase() : null; }
+  reviewable(v) { return Boolean(v) && this.plugin.isPanes() && this.plugin.paneOf(v) !== 'agent' && this.plugin.viewSection(v) === HUMAN && Boolean(this.reviewer()); }
+  isOpen(v) { return Boolean(v) && this.reviewLists.has(v) && !this.plugin.unloading; }
+  dispose() { cancelTimeout(this.reviewTimer); this.reviewTimer = null; for (const v of [...this.reviewLists.keys()]) this.closeReviewList(v); }
+  journalRevision() { try { const r = this.policy.identityApi()?.journalRevision?.(); return typeof r === 'string' || typeof r === 'number' ? r : null; } catch { return null; } }
+
+  _set(f, e) {
+    const prev = this.reviewNotes.get(f);
+    if (prev && prev.path !== e.path && this.notesByPath.get(prev.path) === f) this.notesByPath.delete(prev.path);
+    this.reviewNotes.set(f, e); this.notesByPath.set(e.path, f);
+    if (e.wait) this.waitingNotes.set(f, e.wait); else this.waitingNotes.delete(f);
   }
 
-  reviewsApi() {
-    return orbitOf(this.app).capability('identity')?.reviews
-      ?? (this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN])?.api?.reviews
-      ?? null;
+  _del(f) {
+    const prev = this.reviewNotes.get(f);
+    if (!prev) return null;
+    this.reviewNotes.delete(f); this.waitingNotes.delete(f); this.reviewDirty.delete(f);
+    if (this.notesByPath.get(prev.path) === f) this.notesByPath.delete(prev.path);
+    return prev;
   }
 
-  reviewer() {
-    if (!this.reviewsApi()) return null;
-    const login = this.policy.actorLogin();
-    return login ? login.toLowerCase() : null;
-  }
-
-  reviewable(view) {
-    return Boolean(view)
-      && this.plugin.isPanes()
-      && this.plugin.paneOf(view) !== 'agent'
-      && this.plugin.viewSection(view) === HUMAN
-      && Boolean(this.reviewer());
-  }
-
-  clearTimer() {
-    clearTimerId(this.reviewTimer);
-    this.reviewTimer = null;
-  }
-
-  dispose() {
-    this.clearTimer();
-    for (const view of [...this.reviewLists.keys()]) this.closeReviewList(view);
-  }
-
-  isOpen(view) {
-    return Boolean(view) && this.reviewLists.has(view) && !this.plugin.unloading;
-  }
+  _mark(fs) { if (typeof this.plugin.markReview === 'function') this.plugin.markReview(fs); else this.markReview(fs); }
 
   loadReviews({ all = false } = {}) {
-    const login = this.reviewer();
-    const reviews = this.reviewsApi();
+    const login = this.reviewer(), reviews = this.reviewsApi();
     if (login && !this.reviewsCollected) {
       this.reviewsCollected = true;
-      for (const file of this.app.vault.getMarkdownFiles()) {
-        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-        if (namesReviewers(frontmatter)) {
-          this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait: null });
-        }
-      }
+      for (const f of this.app.vault.getMarkdownFiles()) { const fm = this.app.metadataCache.getFileCache(f)?.frontmatter; if (namesReviewers(fm)) this._set(f, { key: reviewKey(fm), path: f.path, wait: null }); }
     }
     if (!all && login === this.reviewLogin && reviews === this.reviewSource) return;
-    this.reviewLogin = login;
-    this.reviewSource = reviews;
-    this.checkedRevision = this.journalRevision();
-    for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
+    this.reviewLogin = login; this.reviewSource = reviews; this.checkedRevision = this.journalRevision();
+    for (const f of this.reviewNotes.keys()) this.reviewDirty.add(f);
     this.flushReviews({ always: true });
   }
 
-  noteReview(file) {
-    if (!isNote(file)) return;
-    if (!this.reviewsCollected) {
-      if (!this.reviewer()) return;
-      this.loadReviews();
-    }
-    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const entry = this.reviewNotes.get(file);
-    if (!namesReviewers(frontmatter)) {
-      if (entry) this.forgetReview(file);
-      return;
-    }
-    const key = reviewKey(frontmatter);
-    if (entry?.key === key) return;
-    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
-    this.scheduleReviewMark([file]);
+  noteReview(f) {
+    if (!isNote(f)) return;
+    if (!this.reviewsCollected) { if (!this.reviewer()) return; this.loadReviews(); }
+    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter, e = this.reviewNotes.get(f);
+    if (!namesReviewers(fm)) { if (e) this.forgetReview(f); return; }
+    const key = reviewKey(fm);
+    if (e?.key !== key) { this._set(f, { key, path: e?.path ?? f.path, wait: e?.wait ?? null }); this._mark([f]); }
   }
 
   onReviewEvent(target) {
-    const path = typeof target === 'string' ? target : typeof target?.path === 'string' ? target.path : '';
-    if (!path || !this.reviewsCollected || this.reviewer() !== this.reviewLogin || this.reviewsApi() !== this.reviewSource) {
-      this.loadReviews({ all: true });
-      return;
-    }
-    const file = this.app.vault?.getAbstractFileByPath?.(path) ?? null;
-    if (!isNote(file)) {
-      const stale = [...this.reviewNotes.keys()].find((each) => each.path === path);
-      if (stale) this.forgetReview(stale);
-      return;
-    }
-    const frontmatter = this.app.metadataCache?.getFileCache?.(file)?.frontmatter;
-    const entry = this.reviewNotes.get(file);
-    const reviews = this.reviewsApi();
-    const login = this.reviewLogin;
-    const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
-    if (!namesReviewers(frontmatter) && !wait) {
-      if (entry) this.forgetReview(file);
-      return;
-    }
-    this.reviewDirty.delete(file);
-    const changed = !entry || entry.path !== file.path || entry.wait?.state !== wait?.state || entry.wait?.round !== wait?.round;
-    this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait });
-    if (changed) this.reviewsChanged();
-  }
-
-  journalRevision() {
-    try {
-      const revision = this.policy.identityApi()?.journalRevision?.();
-      return typeof revision === 'string' || typeof revision === 'number' ? revision : null;
-    } catch {
-      return null;
-    }
+    const p = typeof target === 'string' ? target : typeof target?.path === 'string' ? target.path : '';
+    if (!p || !this.reviewsCollected || this.reviewer() !== this.reviewLogin || this.reviewsApi() !== this.reviewSource) { this.loadReviews({ all: true }); return; }
+    const f = this.app.vault?.getAbstractFileByPath?.(p) ?? null;
+    if (!isNote(f)) { const st = this.notesByPath.get(p); if (st) this.forgetReview(st); return; }
+    const fm = this.app.metadataCache?.getFileCache?.(f)?.frontmatter, e = this.reviewNotes.get(f);
+    const rv = this.reviewsApi(), l = this.reviewLogin, wait = l && rv ? reviewWait(rv, f.path, l) : null;
+    this.checkedRevision = this.journalRevision();
+    if (!namesReviewers(fm) && !wait) { if (e) this.forgetReview(f); return; }
+    this.reviewDirty.delete(f);
+    if (!this.reviewDirty.size) { cancelTimeout(this.reviewTimer); this.reviewTimer = null; }
+    const ch = !e || e.path !== f.path || e.wait?.state !== wait?.state || e.wait?.round !== wait?.round;
+    this._set(f, { key: reviewKey(fm), path: f.path, wait });
+    if (ch) this.reviewsChanged();
   }
 
   onCollabChanged() {
     if (!this.reviewsCollected || !this.reviewNotes.size) return;
-    const revision = this.journalRevision();
-    if (revision !== null && revision === this.checkedRevision) return;
-    this.checkedRevision = revision;
-    this.scheduleReviewMark([...this.reviewNotes.keys()]);
-  }
-
-  scheduleReviewMark(files) {
-    if (typeof this.plugin.markReview === 'function') this.plugin.markReview(files);
-    else this.markReview(files);
+    const rev = this.journalRevision();
+    if (rev !== null && rev === this.checkedRevision) return;
+    this.checkedRevision = rev;
+    this._mark([...this.reviewNotes.keys()]);
   }
 
   moveReview(item) {
     if (!this.reviewNotes.size) return;
-    if (item instanceof TFolder) {
-      const files = [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path));
-      if (files.length) this.scheduleReviewMark(files);
-    } else if (this.reviewNotes.has(item)) {
-      this.scheduleReviewMark([item]);
-    }
+    if (item instanceof TFolder) { const fs = [...this.reviewNotes.keys()].filter((f) => inside(f.path, item.path)); if (fs.length) this._mark(fs); }
+    else if (this.reviewNotes.has(item)) this._mark([item]);
   }
 
   forgetReview(item) {
     if (!this.reviewNotes.size) return;
-    const files = item instanceof TFolder
-      ? [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path))
-      : [item];
-    let changed = false;
-    for (const file of files) {
-      const entry = this.reviewNotes.get(file);
-      if (!entry) continue;
-      this.reviewNotes.delete(file);
-      this.reviewDirty.delete(file);
-      changed = changed || Boolean(entry.wait);
-    }
-    if (changed) this.reviewsChanged();
+    let ch = false;
+    for (const f of item instanceof TFolder ? [...this.reviewNotes.keys()].filter((x) => inside(x.path, item.path)) : [item]) if (this._del(f)?.wait) ch = true;
+    if (ch) this.reviewsChanged();
   }
 
-  markReview(files) {
-    for (const file of files) this.reviewDirty.add(file);
-    if (this.reviewTimer !== null || this.plugin.unloading) return;
-    this.reviewTimer = setTimer(() => this.flushReviews(), REVIEW_MS);
-  }
+  markReview(fs) { for (const f of fs) this.reviewDirty.add(f); if (this.reviewTimer === null && !this.plugin.unloading) this.reviewTimer = scheduleTimeout(() => this.flushReviews(), REVIEW_MS); }
 
   flushReviews({ always = false } = {}) {
-    this.clearTimer();
-    const files = [...this.reviewDirty];
-    this.reviewDirty.clear();
-    const reviews = this.reviewsApi();
-    const login = this.reviewLogin;
-    let changed = false;
-    if (files.length) {
+    cancelTimeout(this.reviewTimer); this.reviewTimer = null;
+    const fs = [...this.reviewDirty]; this.reviewDirty.clear();
+    const rv = this.reviewsApi(), l = this.reviewLogin;
+    let ch = false;
+    if (fs.length) {
       this.plugin.timed('review.check', () => {
-        for (const file of files) {
-          const entry = this.reviewNotes.get(file);
-          if (!entry) continue;
-          const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
-          if (entry.path === file.path && entry.wait?.state === wait?.state && entry.wait?.round === wait?.round) continue;
-          entry.path = file.path;
-          entry.wait = wait;
-          changed = true;
+        for (const f of fs) {
+          const e = this.reviewNotes.get(f), wait = e && l && rv ? reviewWait(rv, f.path, l) : null;
+          if (!e || (e.path === f.path && e.wait?.state === wait?.state && e.wait?.round === wait?.round)) continue;
+          this._set(f, { ...e, path: f.path, wait }); ch = true;
         }
-      }, () => ({ notes: files.length }));
+      }, () => ({ notes: fs.length }));
     }
-    if (changed || always) this.reviewsChanged();
+    this.checkedRevision = this.journalRevision();
+    if (ch || always) this.reviewsChanged();
   }
 
   reviewsChanged() {
-    this.reviewVersion += 1;
-    for (const view of this.plugin.explorerViews()) {
-      const wasOpen = this.reviewLists.has(view);
-      if (wasOpen || this.plugin.modes?.[this.plugin.modePane(view)]?.review) this.syncReviewList(view);
-      const row = this.plugin.rows.get(view);
-      if (!row) continue;
-      if (!row._refs || wasOpen !== this.reviewLists.has(view)) this.plugin.paintRow(view);
-      else this.updateRowActions(view, row);
+    this.reviewVersion++;
+    for (const v of this.plugin.explorerViews()) {
+      const was = this.reviewLists.has(v);
+      if (was || this.plugin.modes?.[this.plugin.modePane(v)]?.review) this.syncReviewList(v);
+      const row = this.plugin.rows.get(v);
+      if (row) { if (!row._refs || was !== this.reviewLists.has(v)) this.plugin.paintRow(v); else this.updateRowActions(v, row); }
     }
   }
 
   reviewPages(pane) {
-    const { newestFirst, switcher } = this.plugin.settings;
-    const extSig = this.plugin.settings?.hiddenExtensions?.length ? this.plugin.settings.hiddenExtensions.join(',') : '';
-    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}:${extSig}`;
+    const { newestFirst, switcher, hiddenExtensions } = this.plugin.settings;
+    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}:${hiddenExtensions?.join(',') ?? ''}`;
     if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
     if (!this.reviewPagesCache[pane]) {
-      const tops = this.plugin.paneTops(pane);
-      const checkSection = typeof this.plugin.classifier?.sectionOf === 'function';
-      const checkHiddenExt = typeof this.plugin.hidesExtension === 'function';
-      const pages = [];
-      for (const [file, { wait }] of this.reviewNotes) {
-        if (!wait) continue;
-        if (checkHiddenExt && this.plugin.hidesExtension(file)) continue;
-        if (checkSection && this.plugin.classifier.sectionOf(file) !== HUMAN) continue;
-        const slash = file.path.indexOf('/');
-        if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, ...wait });
+      const tops = this.plugin.paneTops(pane), chkS = typeof this.plugin.classifier?.sectionOf === 'function', chkE = typeof this.plugin.hidesExtension === 'function', pages = [];
+      for (const [file, wait] of this.waitingNotes) {
+        if ((chkE && this.plugin.hidesExtension(file)) || (chkS && this.plugin.classifier.sectionOf(file) !== HUMAN)) continue;
+        const sl = file.path.indexOf('/');
+        if (sl < 0 ? pane === 'upper' : tops.has(file.path.slice(0, sl))) pages.push({ file, ...wait });
       }
       this.reviewPagesCache[pane] = pages.sort((a, b) => treeOrder(a.file.path, b.file.path, newestFirst));
     }
     return this.reviewPagesCache[pane];
   }
 
-  reviewCount(view) {
-    return this.reviewable(view) ? this.reviewPages(this.plugin.paneOf(view)).length : 0;
-  }
+  reviewCount(v) { return this.reviewable(v) ? this.reviewPages(this.plugin.paneOf(v)).length : 0; }
+  setReview(v, on) { if (!v) return; const p = this.plugin.modePane(v); this.plugin.modes[p] = { ...this.plugin.modes[p], review: Boolean(on) && this.reviewable(v) }; this.syncReviewList(v); if (this.plugin.rows.has(v)) this.plugin.paintRow(v); }
+  syncReviewList(v) { if (!v) return; const p = this.plugin.modePane(v); if (this.plugin.modes[p]?.review && !this.reviewable(v)) this.plugin.modes[p] = { ...this.plugin.modes[p], review: false }; if (this.plugin.modes[p]?.review) this.openReviewList(v); else this.closeReviewList(v); }
 
-  setReview(view, on) {
-    if (!view) return;
-    const pane = this.plugin.modePane(view);
-    this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: Boolean(on) && this.reviewable(view) };
-    this.syncReviewList(view);
-    if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
-  }
-
-  syncReviewList(view) {
-    if (!view) return;
-    const pane = this.plugin.modePane(view);
-    if (this.plugin.modes[pane]?.review && !this.reviewable(view)) {
-      this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: false };
-    }
-    if (this.plugin.modes[pane]?.review) this.openReviewList(view);
-    else this.closeReviewList(view);
-  }
-
-  openReviewList(view) {
-    const container = this.plugin.containerOf(view);
-    const tree = view?.navFileContainerEl;
-    if (!container || !tree) return;
-    let state = this.reviewLists.get(view);
-    if (state?.el.parentElement !== container) {
-      state?.observer?.disconnect?.();
-      state?.el.remove?.();
-      const el = createDetachedDiv({
-        cls: 'split-explorer-review-list',
-        attr: { role: 'list', 'aria-label': getT().reviewList },
-      }, container);
+  openReviewList(v) {
+    const box = this.plugin.containerOf(v), tree = v?.navFileContainerEl;
+    if (!box || !tree) return;
+    let st = this.reviewLists.get(v);
+    if (st?.el.parentElement !== box) {
+      st?.observer?.disconnect?.(); st?.el.remove?.();
+      const el = createDetachedDiv({ cls: 'split-explorer-review-list', attr: { role: 'list', 'aria-label': getT().reviewList } }, box);
       if (!el) return;
-      container.insertBefore(el, tree.nextSibling);
-      state = {
-        el,
-        scroll: state?.scroll ?? tree.scrollTop ?? 0,
-        signature: null,
-        pages: [],
-        shown: 0,
-        observer: null,
-      };
-      this.reviewLists.set(view, state);
-      this.watchReviewList(view, el);
-      this.watchReviewKeys(view);
-      container.addClass?.('split-explorer-reviewing');
+      box.insertBefore(el, tree.nextSibling);
+      st = { el, scroll: st?.scroll ?? tree.scrollTop ?? 0, signature: null, pages: [], shown: 0, observer: null, keyed: null, rowMap: new Map(), emptyEl: null };
+      this.reviewLists.set(v, st); this.watchReviewList(v, el); this.watchReviewKeys(v);
+      box.addClass?.('split-explorer-reviewing');
     }
-    this.renderReviewList(view);
+    this.renderReviewList(v);
   }
 
-  closeReviewList(view) {
-    const state = view ? this.reviewLists.get(view) : null;
-    if (!state) return;
-    this.reviewLists.delete(view);
-    state.observer?.disconnect?.();
-    state.el.remove?.();
-    this.plugin.containerOf(view)?.removeClass?.('split-explorer-reviewing');
-    const tree = view.navFileContainerEl;
-    if (!tree) return;
-    tree.scrollTop = state.scroll;
-    view.tree?.infinityScroll?.compute?.();
+  closeReviewList(v) {
+    const st = v ? this.reviewLists.get(v) : null;
+    if (!st) return;
+    this.reviewLists.delete(v);
+    st.observer?.disconnect?.(); st.keyed?.clear?.(); st.rowMap?.clear?.(); st.el.remove?.();
+    this.plugin.containerOf(v)?.removeClass?.('split-explorer-reviewing');
+    if (v.navFileContainerEl) { v.navFileContainerEl.scrollTop = st.scroll; v.tree?.infinityScroll?.compute?.(); }
   }
 
-  renderReviewList(view) {
-    const state = this.reviewLists.get(view);
-    if (!state) return;
-    const t = getT();
-    const pages = this.reviewPages(this.plugin.paneOf(view));
-    const signature = JSON.stringify([t.reviewEmpty, pages.map(({ file, state: step, round }) => [file.path, step, round])]);
-    if (signature === state.signature) return;
-    state.signature = signature;
-    const { el } = state;
-    const top = el.scrollTop ?? 0;
-    const drawn = state.shown;
+  renderReviewList(v) {
+    const st = this.reviewLists.get(v);
+    if (!st) return;
+    const t = getT(), pages = this.reviewPages(this.plugin.paneOf(v));
+    let sig = t.reviewEmpty;
+    for (const p of pages) sig += `\0${p.file.path}|${p.state}|${p.round}`;
+    if (sig === st.signature) return;
+    st.signature = sig;
+    const { el } = st, top = el.scrollTop ?? 0, drawn = st.shown, focus = rowPath(el.querySelector?.('.split-explorer-review-row.has-focus'));
     el.setAttribute?.('aria-label', t.reviewList);
-    const focusEl = el.querySelector?.('.split-explorer-review-row.has-focus');
-    const focus = focusEl ? rowDataPath(focusEl) : '';
-    state.observer?.disconnect?.();
-    el.empty?.();
-    state.pages = pages;
-    state.shown = 0;
-    if (pages.length === 0) {
-      const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
-      setIcon?.(empty.createDiv(), REVIEW_ICON);
-      empty.createDiv({ text: t.reviewEmpty });
-      const back = empty.createEl('button', { cls: 'orbit-ui-btn mod-quiet mod-small', text: t.reviewBack });
-      back.addEventListener('click', () => this.setReview(view, false));
+    st.observer?.disconnect?.(); st.pages = pages;
+    if (!pages.length) {
+      st.shown = 0; st.keyed?.clear?.();
+      for (const r of st.rowMap.values()) r.remove?.();
+      st.rowMap.clear();
+      el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
+      if (!st.emptyEl || st.emptyEl.parentElement !== el) {
+        const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
+        setIcon?.(empty.createDiv(), REVIEW_ICON);
+        st.emptyMsg = empty.createDiv({ text: t.reviewEmpty });
+        st.emptyBack = empty.createEl('button', { cls: 'orbit-ui-btn mod-quiet mod-small', text: t.reviewBack });
+        st.emptyBack.addEventListener('click', () => this.setReview(v, false));
+        st.emptyEl = empty;
+      } else { st.emptyMsg?.setText?.(t.reviewEmpty); st.emptyBack?.setText?.(t.reviewBack); }
       return;
     }
-    do {
-      this.moreReviewRows(view, state);
-    } while (state.shown < Math.min(drawn, pages.length));
+    if (st.emptyEl) { st.emptyEl.remove?.(); st.emptyEl = null; }
+    st.shown = 0;
+    this.moreReviewRows(v, st, Math.min(pages.length, Math.max(REVIEW_PAGE, Math.min(drawn, pages.length))));
     el.scrollTop = top;
-    if (focus) {
-      const targetRow = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])]
-        .find((row) => rowDataPath(row) === focus);
-      targetRow?.addClass?.('has-focus');
-    }
+    if (focus) [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])].find((r) => rowPath(r) === focus)?.addClass?.('has-focus');
   }
 
-  moreReviewRows(view, state, count = REVIEW_PAGE) {
-    state.el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
-    const step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
-    const end = Math.min(state.pages.length, state.shown + step);
-    const active = this.app.workspace.getActiveFile();
-    for (let at = state.shown; at < end; at++) this.reviewRow(state.el, state.pages[at], active);
-    state.shown = end;
-    state.observer?.disconnect?.();
-    if (end >= state.pages.length) return;
-    if (typeof IntersectionObserver !== 'function') {
-      this.moreReviewRows(view, state, state.pages.length - end);
-      return;
-    }
-    const marker = state.el.createDiv({ cls: 'split-explorer-review-more' });
-    state.observer = state.observer ?? new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && this.reviewLists.get(view) === state) {
-        this.moreReviewRows(view, state);
+  moreReviewRows(v, st, count = REVIEW_PAGE) {
+    const { el } = st, step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
+    const slice = st.pages.slice(0, Math.min(st.pages.length, st.shown + step)), active = this.app.workspace.getActiveFile();
+    el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
+    if (el.nodeType === 1) {
+      st.keyed ??= __orbitUse("orbit-core/ui/keyed-list.js").keyedList(el, {
+        key: itemPath,
+        create: (item) => this.reviewRow(el, item, this.app.workspace.getActiveFile()),
+        update: (row, item) => this._updateRow(row, item, this.app.workspace.getActiveFile()),
+      });
+      st.keyed.update(slice);
+    } else {
+      const map = (st.rowMap ??= new Map()), keep = new Set();
+      for (const item of slice) {
+        const p = itemPath(item), cur = map.get(p); keep.add(p);
+        if (cur && cur.parentElement === el) this._updateRow(cur, item, active); else map.set(p, this.reviewRow(el, item, active));
       }
-    }, { root: state.el });
-    state.observer.observe(marker);
+      for (const [p, r] of [...map]) if (!keep.has(p)) { r.remove?.(); map.delete(p); }
+    }
+    st.shown = slice.length; st.observer?.disconnect?.();
+    if (st.shown >= st.pages.length) return;
+    if (typeof IntersectionObserver !== 'function') { this.moreReviewRows(v, st, st.pages.length - st.shown); return; }
+    const marker = el.createDiv({ cls: 'split-explorer-review-more' });
+    st.observer ??= new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && this.reviewLists.get(v) === st) this.moreReviewRows(v, st); }, { root: el });
+    st.observer.observe(marker);
+  }
+
+  _updateRow(row, item, active) {
+    const t = getT(), f = item.file ?? null, p = itemPath(item);
+    row.toggleClass('is-active', Boolean(active && (f ? f === active : p === active.path)));
+    const cd = item.state === 'changes-requested' ? [t.reviewChanges, 'orange'] : item.round > 1 ? [t.reviewRound(item.round), 'gray'] : null;
+    let chip = row._chip ?? row.querySelector?.('.split-explorer-review-chip');
+    if (cd) { if (!chip) chip = row._chip = row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: cd[0], attr: { 'data-tone': cd[1] } }); else { chip.setText?.(cd[0]); chip.setAttribute?.('data-tone', cd[1]); } }
+    else if (chip) { chip.remove?.(); row._chip = null; }
   }
 
   reviewRow(list, item, active) {
-    const t = getT();
-    const file = item.file ?? null;
-    const pagePath = file?.path ?? item.path ?? '';
-    const pageName = file?.basename ?? basenameFrom(pagePath);
-    const row = list.createDiv({
-      cls: 'tree-item-self is-clickable split-explorer-review-row',
-      attr: { role: 'listitem', 'data-path': pagePath },
-    });
-    row.toggleClass('is-active', Boolean(active && (file ? file === active : pagePath === active.path)));
+    const t = getT(), f = item.file ?? null, p = itemPath(item);
+    const row = list.createDiv({ cls: 'tree-item-self is-clickable split-explorer-review-row', attr: { role: 'listitem', 'data-path': p } });
     const text = row.createDiv({ cls: 'split-explorer-review-text' });
-    text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: pageName });
-    const folder = parentOf(pagePath);
-    const parts = folder ? folder.split('/') : [];
-    const where = text.createDiv({ cls: 'split-explorer-review-folder', text: parts.length ? parts.slice(-2).join(' \u203a ') : t.moveRootName });
-    if (parts.length > 2) setTooltip?.(where, folder, { placement: 'bottom' });
-    const chip = item.state === 'changes-requested'
-      ? [t.reviewChanges, 'orange']
-      : item.round > 1
-        ? [t.reviewRound(item.round), 'gray']
-        : null;
-    if (chip) row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
-    if (file) this.app.dragManager?.handleDrag?.(row, (event) => this.app.dragManager.dragFile(event, file));
+    text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: f?.basename ?? basenameFrom(p) });
+    const dir = parentOf(p), ps = dir ? dir.split('/') : [], where = text.createDiv({ cls: 'split-explorer-review-folder', text: ps.length ? ps.slice(-2).join(' \u203a ') : t.moveRootName });
+    if (ps.length > 2) setTooltip?.(where, dir, { placement: 'bottom' });
+    this._updateRow(row, item, active);
+    if (f) this.app.dragManager?.handleDrag?.(row, (e) => this.app.dragManager.dragFile(e, f));
     return row;
   }
 
-  watchReviewList(view, el) {
-    const hit = (event) => {
-      const row = event.target instanceof Element ? event.target.closest('.split-explorer-review-row') : null;
-      const file = row ? this.app.vault.getAbstractFileByPath(rowDataPath(row)) : null;
-      return file instanceof TFile ? { row, file } : null;
-    };
-    el.addEventListener('click', (event) => {
-      const target = hit(event);
-      if (!target) return;
-      el.querySelector('.split-explorer-review-row.has-focus')?.removeClass('has-focus');
-      void this.app.workspace.openLinkText(target.file.path, '', Boolean(Keymap?.isModEvent?.(event)));
-    });
-    el.addEventListener('mousedown', (event) => {
-      if (event.button === 1 && hit(event)) event.preventDefault();
-    });
-    el.addEventListener('auxclick', (event) => {
-      const target = event.button === 1 ? hit(event) : null;
-      if (target) void this.app.workspace.openLinkText(target.file.path, '', 'tab');
-    });
-    el.addEventListener('contextmenu', (event) => {
-      const target = hit(event);
-      if (!target) return;
-      event.preventDefault();
-      const menu = new Menu();
-      this.app.workspace.trigger('file-menu', menu, target.file, REVIEW_MENU, null);
-      menu.showAtMouseEvent(event);
-    });
-    el.addEventListener('mouseover', (event) => {
-      const target = hit(event);
-      if (target) this.app.workspace.trigger('hover-link', { event, source: CORE_VIEW, hoverParent: view, targetEl: target.row, linktext: target.file.path });
-    });
+  watchReviewList(v, el) {
+    const hit = (e) => { const row = e.target instanceof Element ? e.target.closest('.split-explorer-review-row') : null, file = row ? this.app.vault.getAbstractFileByPath(rowPath(row)) : null; return file instanceof TFile ? { row, file } : null; };
+    el.addEventListener('click', (e) => { const tg = hit(e); if (!tg) return; el.querySelector('.split-explorer-review-row.has-focus')?.removeClass('has-focus'); void this.app.workspace.openLinkText(tg.file.path, '', Boolean(Keymap?.isModEvent?.(e))); });
+    el.addEventListener('mousedown', (e) => { if (e.button === 1 && hit(e)) e.preventDefault(); });
+    el.addEventListener('auxclick', (e) => { const tg = e.button === 1 ? hit(e) : null; if (tg) void this.app.workspace.openLinkText(tg.file.path, '', 'tab'); });
+    el.addEventListener('contextmenu', (e) => { const tg = hit(e); if (!tg) return; e.preventDefault(); const m = new Menu(); this.app.workspace.trigger('file-menu', m, tg.file, REVIEW_MENU, null); m.showAtMouseEvent(e); });
+    el.addEventListener('mouseover', (e) => { const tg = hit(e); if (tg) this.app.workspace.trigger('hover-link', { event: e, source: CORE_VIEW, hoverParent: v, targetEl: tg.row, linktext: tg.file.path }); });
   }
 
-  watchReviewKeys(view) {
-    const scope = view?.scope;
-    if (typeof scope?.handleKey !== 'function' || this.reviewScopes.has(scope)) return;
-    this.reviewScopes.add(scope);
-    const controller = this;
-    this.plugin.register(wrapMethod(scope, 'handleKey', (original) => function (event, info) {
-      if (!controller.reviewLists.has(view)) return original.call(this, event, info);
-      return controller.reviewListKey(view, event) ? false : this.parent?.handleKey(event, info);
-    }));
+  watchReviewKeys(v) {
+    const sc = v?.scope;
+    if (typeof sc?.handleKey !== 'function' || this.reviewScopes.has(sc)) return;
+    this.reviewScopes.add(sc);
+    const ctrl = this;
+    this.plugin.register(wrapMethod(sc, 'handleKey', (orig) => function (e, info) { return ctrl.reviewLists.has(v) && ctrl.reviewListKey(v, e) ? false : orig.call(this, e, info); }));
   }
 
-  reviewListKey(view, event, explicitState = null) {
-    const state = explicitState ?? this.reviewLists.get(view);
-    const el = state?.el;
-    if (!state || !el) return false;
-    if (event.key === 'End') {
-      while (state.shown < state.pages.length) this.moreReviewRows(view, state);
-    }
-    const rows = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])];
-    const at = rows.findIndex((row) => row.hasClass?.('has-focus'));
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  reviewListKey(v, e, explicit = null) {
+    const st = explicit ?? this.reviewLists.get(v), el = st?.el;
+    if (!st || !el) return false;
+    if (e.key === 'End') while (st.shown < st.pages.length) this.moreReviewRows(v, st);
+    const rows = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])], at = rows.findIndex((r) => r.hasClass?.('has-focus'));
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
     if (to !== undefined) {
-      event.preventDefault?.();
-      const targetIndex = at < 0
-        ? (event.key === 'End' ? rows.length - 1 : 0)
-        : Math.max(0, Math.min(rows.length - 1, to));
-      const row = rows[targetIndex];
-      if (row) {
-        if (at >= 0) rows[at]?.removeClass?.('has-focus');
-        row.addClass?.('has-focus');
-        row.scrollIntoView?.({ block: 'nearest' });
-      }
+      e.preventDefault?.();
+      const row = rows[at < 0 ? (e.key === 'End' ? rows.length - 1 : 0) : Math.max(0, Math.min(rows.length - 1, to))];
+      if (row) { if (at >= 0) rows[at]?.removeClass?.('has-focus'); row.addClass?.('has-focus'); row.scrollIntoView?.({ block: 'nearest' }); }
       return true;
     }
-    if ((event.key === 'Enter' || event.key === ' ') && rows[at]) {
-      event.preventDefault?.();
-      const targetPath = rowDataPath(rows[at]);
-      if (targetPath) void this.app.workspace.openLinkText(targetPath, '', Boolean(Keymap?.isModEvent?.(event)));
-      return true;
-    }
+    if ((e.key === 'Enter' || e.key === ' ') && rows[at]) { e.preventDefault?.(); const p = rowPath(rows[at]); if (p) void this.app.workspace.openLinkText(p, '', Boolean(Keymap?.isModEvent?.(e))); return true; }
     return false;
   }
 
-  markReviewActive(file) {
-    for (const { el } of this.reviewLists.values()) {
-      for (const row of el.querySelectorAll?.('.split-explorer-review-row') ?? []) {
-        row.toggleClass('is-active', rowDataPath(row) === file?.path);
-      }
-    }
-  }
+  markReviewActive(f) { for (const { el } of this.reviewLists.values()) for (const r of el.querySelectorAll?.('.split-explorer-review-row') ?? []) r.toggleClass('is-active', rowPath(r) === f?.path); }
+  paintRowActions(v, action) { const el = action(REVIEW_ICON, getT().reviewButton(0), () => this.setReview(v, !this.plugin.modeOf(v).review), 'split-explorer-mode-button split-explorer-review-button'); if (el) el.dataset.kind = 'review'; }
 
-  onFileOpen(file) {
-    this.markReviewActive(file);
-  }
-
-  onNoteMetadata(file) {
-    this.noteReview(file);
-  }
-
-  onFileRenamed(file) {
-    this.moveReview(file);
-  }
-
-  onFileDeleted(file) {
-    this.forgetReview(file);
-  }
-
-  paintRowActions(view, action) {
-    const review = action(
-      REVIEW_ICON,
-      getT().reviewButton(0),
-      () => this.setReview(view, !this.plugin.modeOf(view).review),
-      'split-explorer-mode-button split-explorer-review-button',
-    );
-    if (review) review.dataset.kind = 'review';
-  }
-
-  updateRowActions(view, row) {
-    const refs = row?._refs;
-    const review = refs?.review ?? row?.querySelector?.('.split-explorer-review-button');
-    if (!review) return;
-    if (refs) refs.review = review;
-    const hidden = !this.reviewable(view);
-    if (review._orbitHidden !== hidden) {
-      review._orbitHidden = hidden;
-      review.toggleClass?.('split-explorer-hidden', hidden);
-    }
-    const active = !hidden && Boolean(this.plugin.modeOf(view)?.review);
-    if (review._orbitActive !== active) {
-      review._orbitActive = active;
-      review.toggleClass?.('is-active', active);
-      review.setAttribute?.('aria-pressed', String(active));
-    }
-    if (review._orbitOff !== false) {
-      review._orbitOff = false;
-      review.toggleClass?.('is-disabled', false);
-      review.setAttribute?.('aria-disabled', 'false');
-    }
-    const count = hidden ? 0 : this.reviewCount(view);
-    const text = count ? String(count > 99 ? '99+' : count) : '';
-    if (review.dataset.count !== text) review.dataset.count = text;
-    const empty = !count;
-    if (review._orbitEmpty !== empty) {
-      review._orbitEmpty = empty;
-      review.toggleClass?.('is-empty', empty);
-    }
-    const tip = getT().reviewButton(count);
-    if (review.dataset.tip !== tip) {
-      review.dataset.tip = tip;
-      review.setAttribute?.('aria-label', tip);
-      setTooltip?.(review, tip, { placement: 'bottom' });
-    }
+  updateRowActions(v, row) {
+    const refs = row?._refs, el = refs?.review ?? row?.querySelector?.('.split-explorer-review-button');
+    if (!el) return;
+    if (refs) refs.review = el;
+    const hide = !this.reviewable(v), act = !hide && Boolean(this.plugin.modeOf(v)?.review), cnt = hide ? 0 : this.reviewCount(v), txt = cnt ? String(cnt > 99 ? '99+' : cnt) : '';
+    setDomFlag(el, '_orbitHidden', 'split-explorer-hidden', hide);
+    setDomFlag(el, '_orbitActive', 'is-active', act, 'aria-pressed');
+    setDomFlag(el, '_orbitOff', 'is-disabled', false, 'aria-disabled');
+    if (el.dataset.count !== txt) el.dataset.count = txt;
+    setDomFlag(el, '_orbitEmpty', 'is-empty', !cnt);
+    setDomTip(el, getT().reviewButton(cnt), setTooltip, 'bottom');
   }
 }
 
+module.exports = { waitingFor, reviewWait, namesReviewers, reviewKey, ReviewController };
+
+},
+"orbit-core/ui/keyed-list.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { frameScheduler, sliceWork, reportUncaught, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { PAGE, MARGIN, nextCount, sentinel } = __orbitUse("orbit-core/ui/windowed-list.js");
+
+const KEYED_LIST_FIRST_PAINT_ROWS = 24;
+const KEYED_LIST_SLICE_MS = 6;
+const KEYED_LIST_KEEP_ROWS = 200;
+const KEYED_LIST_EXIT_MS = 100;
+const KEYED_LIST_EXIT_EASING = "cubic-bezier(.4, 0, 1, 1)";
+const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
+  Object.freeze({ opacity: 1, transform: "translateY(0)" }),
+  Object.freeze({ opacity: 0, transform: "translateY(4px)" }),
+]);
+const KEYED_LIST_LEAVING_CLASS = "is-leaving";
+const KEYED_LIST_SLIDE_PX = 24;
+const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_GLIDE_FRAME_MS = 1000 / 60, KEYED_LIST_GLIDE_STEP_PX = 40, KEYED_LIST_GLIDE_LONGEST_MS = 280, KEYED_LIST_GLIDE_SLOPE = 4.07;
+const KEYED_LIST_LEAVE_GRACE_MS = 120;
+const END_OF_LIST = Symbol("orbit.keyedList.end");
+
+function isElement(value) {
+  return Boolean(value) && typeof value === "object" && value.nodeType === 1;
+}
+
+function countOption(value, fallback) {
+  if (value === Infinity) return Infinity;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : fallback;
+}
+
+function longestIncreasingRun(values) {
+  const tails = [];
+  const previous = new Array(values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (values[tails[middle]] < values[index]) low = middle + 1;
+      else high = middle;
+    }
+    previous[index] = low > 0 ? tails[low - 1] : -1;
+    tails[low] = index;
+  }
+  const run = new Array(tails.length);
+  for (let position = tails.length - 1, index = tails[tails.length - 1]; position >= 0; position -= 1) {
+    run[position] = index;
+    index = previous[index];
+  }
+  return run;
+}
+
+function placeRow(parent, node, reference) {
+  const target = reference && reference.parentNode === parent ? reference : null;
+  if (node.parentNode === parent && node.nextSibling === target) return false;
+  if (node.parentNode === parent && node.isConnected && typeof parent.moveBefore === "function") {
+    try {
+      parent.moveBefore(node, target);
+      return true;
+    } catch {}
+  }
+  parent.insertBefore(node, target);
+  return true;
+}
+
+function focusedWithin(container) {
+  const doc = container.ownerDocument;
+  const active = doc?.activeElement;
+  if (!active || active === doc.body || active === container) return null;
+  return container.contains(active) ? active : null;
+}
+
+function refocus(container, held) {
+  if (!held) return;
+  const doc = container.ownerDocument;
+  if (doc.activeElement === held || !held.isConnected || !container.contains(held)) return;
+  try {
+    held.focus({ preventScroll: true });
+  } catch {}
+}
+
+function stampKey(node, key) {
+  if (node.dataset && node.dataset.key !== key) node.dataset.key = key;
+}
+
+function prefersReducedMotion(win) {
+  try {
+    return Boolean(win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function fadeOutRow(node, done) {
+  if (prefersReducedMotion(node.ownerDocument?.defaultView) || typeof node.animate !== "function") {
+    done();
+    return;
+  }
+  let animation = null;
+  try {
+    animation = node.animate(KEYED_LIST_EXIT_KEYFRAMES.map(frame => ({ ...frame })), { duration: KEYED_LIST_EXIT_MS, easing: KEYED_LIST_EXIT_EASING, fill: "forwards" });
+  } catch {
+    done();
+    return;
+  }
+  animation.onfinish = () => done();
+  animation.oncancel = () => done();
+}
+
+const KEYED_LIST_MOTION = Object.freeze({ leaveMs: KEYED_LIST_EXIT_MS, glideMs: KEYED_LIST_EXIT_MS, enterMs: KEYED_LIST_EXIT_MS, slide: KEYED_LIST_SLIDE_PX,
+  ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
+
+function glideTiming(distance) {
+  const span = Math.abs(Number(distance)) || 0, needed = Math.ceil(span * KEYED_LIST_GLIDE_SLOPE * KEYED_LIST_GLIDE_FRAME_MS / KEYED_LIST_GLIDE_STEP_PX);
+  if (needed <= KEYED_LIST_MOTION.glideMs) return { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING };
+  if (needed <= KEYED_LIST_GLIDE_LONGEST_MS) return { duration: needed, easing: KEYED_LIST_GLIDE_EASING };
+  return { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
+}
+
+function windowOptions(more) {
+  const options = more && typeof more === "object" ? more : {};
+  return {
+    root: options.root ?? null,
+    margin: options.margin ?? MARGIN,
+    page: Math.max(1, countOption(options.page, PAGE)),
+    label: typeof options.label === "function" ? options.label : left => t("Show {count} more", { count: left }),
+  };
+}
+
+function keyedList(container, options = {}) {
+  if (!isElement(container)) throw new TypeError("keyedList needs a container element");
+  const {
+    key: keyOf,
+    sig: sigOf = null,
+    create,
+    update = null,
+    discard = null,
+    anchor = null,
+    firstPaint = KEYED_LIST_FIRST_PAINT_ROWS,
+    budgetMs = KEYED_LIST_SLICE_MS,
+    keep = KEYED_LIST_KEEP_ROWS,
+    more = null,
+    exit = null,
+    motion = null,
+  } = options;
+  if (typeof keyOf !== "function" || typeof create !== "function") throw new TypeError("keyedList needs key and create functions");
+  const win = container.ownerDocument?.defaultView || null;
+  const firstPaintRows = countOption(firstPaint, KEYED_LIST_FIRST_PAINT_ROWS);
+  const keepRows = countOption(keep, KEYED_LIST_KEEP_ROWS);
+  const windowed = more ? windowOptions(more) : null;
+  const entries = new Map();
+  const detached = new Map();
+  const leaving = new Map();
+  const timing = windowTiming(win);
+  const followersOf = motion && typeof motion.followers === "function" ? motion.followers : () => [];
+  const glides = new Map();
+  let removals = null;
+  let order = [];
+  let target = windowed ? windowed.page : Infinity;
+  let generation = 0;
+  let pass = null;
+  let lastContext;
+  let disposed = false;
+  const end = windowed
+    ? sentinel(container, { root: windowed.root, margin: windowed.margin, label: windowed.label, more: () => grow() })
+    : null;
+
+  const report = error => reportUncaught(win, error);
+  const drawLimit = () => Math.min(order.length, target);
+  const endNode = () => {
+    if (isElement(anchor) && anchor.parentNode === container) return anchor;
+    if (end && end.el.parentNode === container) return end.el;
+    return null;
+  };
+  const referenceOf = ref => (ref === END_OF_LIST || !ref?.node ? endNode() : ref.node);
+  const contextOf = (entry, callContext) => ({ key: entry.key, index: entry.index, context: callContext });
+
+  function keyOfItem(item) {
+    try {
+      return String(keyOf(item));
+    } catch (error) {
+      report(error);
+      return null;
+    }
+  }
+
+  function sigOfItem(item) {
+    if (typeof sigOf !== "function") return item;
+    try {
+      return String(sigOf(item));
+    } catch (error) {
+      report(error);
+      return {};
+    }
+  }
+
+  function release(node, key) {
+    if (typeof discard !== "function") return;
+    try {
+      discard(node, key);
+    } catch (error) {
+      report(error);
+    }
+  }
+
+  function remember(key, node, drawn) {
+    if (keepRows <= 0) {
+      release(node, key);
+      return;
+    }
+    detached.delete(key);
+    detached.set(key, { node, drawn });
+    while (detached.size > keepRows) {
+      const [oldestKey, oldest] = detached.entries().next().value;
+      detached.delete(oldestKey);
+      release(oldest.node, oldestKey);
+    }
+  }
+
+  function detach(entry) {
+    const node = entry.node;
+    entry.node = null;
+    if (!node) return;
+    if (entry.attached) node.remove();
+    entry.attached = false;
+    remember(entry.key, node, entry.drawn);
+  }
+
+  function holdsFocus(node) {
+    const active = node.ownerDocument?.activeElement;
+    return Boolean(active) && (active === node || node.contains(active));
+  }
+
+  const timings = () => KEYED_LIST_MOTION;
+  const moving = () => Boolean(motion) && !prefersReducedMotion(win);
+
+  function watched() {
+    const nodes = [];
+    for (const child of container.children) if (!child.classList.contains(KEYED_LIST_LEAVING_CLASS)) nodes.push(child);
+    let followers = [];
+    try { followers = followersOf() || []; } catch (error) { report(error); }
+    for (const node of followers) if (isElement(node) && node.isConnected) nodes.push(node);
+    return nodes;
+  }
+
+  function measure(nodes) {
+    const tops = new Map();
+    for (const node of nodes) tops.set(node, node.getBoundingClientRect().top);
+    return tops;
+  }
+
+  function glideFrom(before) {
+    for (const node of before.keys()) glides.get(node)?.cancel();
+    const moves = [];
+    for (const [node, top] of before) {
+      if (!node.isConnected || node.classList.contains(KEYED_LIST_LEAVING_CLASS) || typeof node.animate !== "function") continue;
+      const delta = top - node.getBoundingClientRect().top;
+      if (Math.abs(delta) >= 0.5) moves.push([node, delta]);
+    }
+    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, delta]) => Math.abs(delta))));
+    let moved = 0;
+    for (const [node, delta] of moves) {
+      let animation = null;
+      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
+      glides.set(node, animation);
+      moved += 1;
+      const clear = () => { if (glides.get(node) === animation) glides.delete(node); };
+      animation.onfinish = clear;
+      animation.oncancel = clear;
+    }
+    return { moved, duration };
+  }
+
+  function enter(entries, delay) {
+    const { enterMs, slide, ease } = timings();
+    for (const entry of entries) {
+      const node = entry.node;
+      if (!node || !entry.attached || typeof node.animate !== "function") continue;
+      try {
+        node.animate([{ opacity: 0, transform: `translateX(${-slide}px)` }, { opacity: 1, transform: "translateX(0)" }],
+          { duration: enterMs, delay, easing: ease, fill: "backwards" });
+      } catch (error) { report(error); }
+    }
+  }
+
+  function settle(before, arrivals) {
+    if (disposed) return;
+    const { moved, duration } = glideFrom(before);
+    enter(arrivals, moved > 0 ? duration : 0);
+  }
+
+  function flushRemovals() {
+    const batch = removals ? [...removals].filter(record => !record.finished) : [];
+    removals = null;
+    if (disposed || !batch.length) return;
+    const before = moving() ? measure(watched()) : null;
+    for (const record of batch) finishLeaving(record);
+    if (before) glideFrom(before);
+  }
+
+  function removeAfterLeave(record) {
+    if (record.finished) return;
+    if (!removals) {
+      removals = new Set();
+      timing.nextFrame(flushRemovals);
+    }
+    removals.add(record);
+  }
+
+  function focusAway(node) {
+    if (!holdsFocus(node)) return;
+    const shown = item => isElement(item) && item.parentNode === container && !item.classList.contains(KEYED_LIST_LEAVING_CLASS);
+    let target = node.nextElementSibling;
+    while (target && !shown(target)) target = target.nextElementSibling;
+    if (!target) { target = node.previousElementSibling; while (target && !shown(target)) target = target.previousElementSibling; }
+    if (target && target.tabIndex < 0 && !target.hasAttribute("tabindex")) target = null;
+    try { (target || container).focus({ preventScroll: true }); } catch {}
+  }
+
+  function finishLeaving(record) {
+    if (record.finished) return;
+    record.finished = true;
+    record.cancelTimer?.();
+    record.cancelTimer = null;
+    if (leaving.get(record.key) === record) leaving.delete(record.key);
+    record.node.remove();
+    release(record.node, record.key);
+  }
+
+  function leave(entry) {
+    const node = entry.node;
+    entry.node = null;
+    entry.attached = false;
+    const record = { key: entry.key, node, finished: false, cancelTimer: null };
+    leaving.set(entry.key, record);
+    if (motion) focusAway(node);
+    node.classList.add(KEYED_LIST_LEAVING_CLASS);
+    node.inert = true;
+    node.setAttribute("aria-hidden", "true");
+    if (motion) {
+      const { leaveMs, slide, exitEase } = timings();
+      let animation = null;
+      if (typeof node.animate === "function") {
+        try {
+          animation = node.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${slide}px)` }], { duration: leaveMs, easing: exitEase, fill: "forwards" });
+        } catch (error) { report(error); }
+      }
+      if (!animation) { removeAfterLeave(record); return; }
+      animation.onfinish = () => removeAfterLeave(record);
+      animation.oncancel = () => removeAfterLeave(record);
+      record.cancelTimer = timing.later(() => removeAfterLeave(record), leaveMs + KEYED_LIST_LEAVE_GRACE_MS);
+      return;
+    }
+    record.cancelTimer = timing.later(() => finishLeaving(record), KEYED_LIST_EXIT_MS);
+    try {
+      exit(node, () => finishLeaving(record));
+    } catch (error) {
+      report(error);
+      finishLeaving(record);
+    }
+  }
+
+  function leavesAnimated(entry) {
+    if (!entry.attached || !isElement(entry.node) || entry.node.parentNode !== container) return false;
+    if (motion) return moving();
+    return typeof exit === "function" && !holdsFocus(entry.node);
+  }
+
+  function returning(key) {
+    const record = leaving.get(key);
+    if (record) finishLeaving(record);
+  }
+
+  function adopt(entry) {
+    const cached = detached.get(entry.key);
+    if (!cached) return;
+    detached.delete(entry.key);
+    entry.node = cached.node;
+    entry.drawn = cached.drawn;
+    entry.attached = false;
+  }
+
+  function build(entry, callContext) {
+    let node = null;
+    try {
+      node = create(entry.item, contextOf(entry, callContext));
+    } catch (error) {
+      report(error);
+      return false;
+    }
+    if (!isElement(node)) {
+      report(new TypeError(`keyedList create() returned no element for "${entry.key}"`));
+      return false;
+    }
+    stampKey(node, entry.key);
+    entry.node = node;
+    entry.attached = false;
+    entry.drawn = entry.sig;
+    return true;
+  }
+
+  function swap(entry, fresh) {
+    const old = entry.node;
+    stampKey(fresh, entry.key);
+    if (entry.attached && old.parentNode === container) {
+      container.insertBefore(fresh, old);
+      old.remove();
+    }
+    entry.node = fresh;
+    release(old, entry.key);
+  }
+
+  function refresh(entry, callContext) {
+    let fresh = null;
+    try {
+      fresh = typeof update === "function"
+        ? update(entry.node, entry.item, contextOf(entry, callContext))
+        : create(entry.item, contextOf(entry, callContext));
+    } catch (error) {
+      report(error);
+      return false;
+    }
+    if (typeof update !== "function" && !isElement(fresh)) {
+      report(new TypeError(`keyedList create() returned no element for "${entry.key}"`));
+      return false;
+    }
+    if (isElement(fresh) && fresh !== entry.node) swap(entry, fresh);
+    entry.drawn = entry.sig;
+    return true;
+  }
+
+  function openPass() {
+    const controller = new AbortController();
+    let resolve = null;
+    const promise = new Promise(done => { resolve = done; });
+    const current = { controller, queue: [], promise, resolve, unlinks: [], ended: false, scheduled: false };
+    const onAbort = () => closePass(current, true);
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+    current.unlinks.push(() => controller.signal.removeEventListener("abort", onAbort));
+    pass = current;
+    return current;
+  }
+
+  function link(current, signal) {
+    if (!signal || current.ended) return;
+    if (signal.aborted) {
+      closePass(current, true);
+      return;
+    }
+    const onAbort = () => closePass(current, true);
+    signal.addEventListener("abort", onAbort, { once: true });
+    current.unlinks.push(() => signal.removeEventListener("abort", onAbort));
+  }
+
+  function closePass(current, aborting) {
+    if (current.ended) return;
+    current.ended = true;
+    if (pass === current) pass = null;
+    for (const unlink of current.unlinks.splice(0)) unlink();
+    if (aborting && !current.controller.signal.aborted) current.controller.abort();
+    current.queue = [];
+    current.resolve();
+  }
+
+  function schedulePass(current) {
+    if (current.scheduled || current.ended || !current.queue.length) return;
+    current.scheduled = true;
+    frameScheduler(win).task(() => runPass(current), { signal: current.controller.signal });
+  }
+
+  function materialize(entry, callContext) {
+    if (!entry.node) adopt(entry);
+    if (entry.node) {
+      if (entry.drawn !== entry.sig) refresh(entry, callContext);
+      return true;
+    }
+    if (build(entry, callContext)) return true;
+    entry.failed = true;
+    return false;
+  }
+
+  function perform(current, work) {
+    if (current.ended || disposed) return;
+    const entry = work.entry;
+    if (entries.get(entry.key) !== entry) return;
+    if (work.create) {
+      if (entry.attached || entry.failed) return;
+      if (!materialize(entry, work.context)) return;
+      placeRow(container, entry.node, referenceOf(work.ref));
+      entry.attached = true;
+      return;
+    }
+    if (entry.node && entry.drawn !== entry.sig) refresh(entry, work.context);
+  }
+
+  async function runPass(current) {
+    current.scheduled = false;
+    if (current.ended) return;
+    const batch = current.queue;
+    current.queue = [];
+    let result = null;
+    try {
+      result = await sliceWork(batch, work => perform(current, work), { win, signal: current.controller.signal, budgetMs });
+    } catch (error) {
+      report(error);
+      closePass(current, true);
+      return;
+    }
+    if (current.ended || !result.done) return;
+    if (current.queue.length) schedulePass(current);
+    else closePass(current, false);
+  }
+
+  function startWork(queue, signal) {
+    const current = pass || openPass();
+    link(current, signal);
+    if (current.ended) return Promise.resolve();
+    current.queue.push(...queue);
+    schedulePass(current);
+    return current.promise;
+  }
+
+  function set(items, { signal = null, firstPaint: paintRows = firstPaintRows, context: callContext } = {}) {
+    if (disposed || signal?.aborted) return Promise.resolve();
+    if (pass) closePass(pass, true);
+    lastContext = callContext;
+    generation += 1;
+    const held = focusedWithin(container);
+    const shownBefore = motion ? order.filter(entry => entry.attached).map(entry => entry.key) : [];
+    let slot = 0;
+    for (const entry of order) entry.slot = entry.attached ? slot++ : -1;
+    const next = [];
+    for (const item of items ?? []) {
+      const key = keyOfItem(item);
+      if (key === null) continue;
+      let entry = entries.get(key);
+      if (entry && entry.generation === generation) continue;
+      if (!entry) {
+        returning(key);
+        entry = { key, node: null, attached: false, drawn: undefined, slot: -1 };
+        entries.set(key, entry);
+      }
+      entry.generation = generation;
+      entry.item = item;
+      entry.sig = sigOfItem(item);
+      entry.index = next.length;
+      entry.failed = false;
+      entry.deferred = false;
+      entry.stable = false;
+      entry.ref = END_OF_LIST;
+      next.push(entry);
+    }
+    let before = null, arrivals = [];
+    if (shownBefore.length && moving()) {
+      const known = new Set(order.map(entry => entry.key)), drawn = new Set(shownBefore), staying = new Set(next.map(entry => entry.key));
+      const shownLimit = Math.min(next.length, windowed ? Math.max(windowed.page, target) : Infinity);
+      arrivals = next.slice(0, shownLimit).filter(entry => !known.has(entry.key));
+      const kept = shownBefore.filter(key => staying.has(key)), now = next.filter(entry => drawn.has(entry.key)).map(entry => entry.key);
+      if (arrivals.length || JSON.stringify(kept) !== JSON.stringify(now)) before = measure(watched());
+    }
+    for (const entry of order) {
+      if (entry.generation === generation) continue;
+      if (leavesAnimated(entry)) leave(entry);
+      else detach(entry);
+      entries.delete(entry.key);
+    }
+    order = next;
+    if (windowed) target = Math.max(windowed.page, target);
+    const limit = drawLimit();
+    for (let index = limit; index < order.length; index += 1) detach(order[index]);
+    let budget = countOption(paintRows, firstPaintRows);
+    for (let index = 0; index < limit; index += 1) {
+      const entry = order[index];
+      if (!entry.node) adopt(entry);
+      if (entry.node && entry.drawn === entry.sig) continue;
+      if (budget <= 0) {
+        entry.deferred = true;
+        continue;
+      }
+      budget -= 1;
+      if (entry.node) refresh(entry, callContext);
+      else if (!build(entry, callContext)) entry.failed = true;
+    }
+    const placed = [];
+    for (let index = 0; index < limit; index += 1) {
+      const entry = order[index];
+      if (entry.attached && entry.node) placed.push(entry);
+    }
+    for (const position of longestIncreasingRun(placed.map(entry => entry.slot))) placed[position].stable = true;
+    let ref = END_OF_LIST;
+    for (let index = limit - 1; index >= 0; index -= 1) {
+      const entry = order[index];
+      if (!entry.node) {
+        entry.ref = ref;
+        continue;
+      }
+      if (!(entry.attached && entry.stable)) {
+        placeRow(container, entry.node, referenceOf(ref));
+        entry.attached = true;
+      }
+      ref = entry;
+    }
+    const queue = [];
+    for (let index = 0; index < limit; index += 1) {
+      const entry = order[index];
+      if (!entry.deferred) continue;
+      queue.push(entry.node
+        ? { entry, create: false, context: callContext }
+        : { entry, create: true, ref: entry.ref, context: callContext });
+    }
+    refocus(container, held);
+    if (before) {
+      const shown = arrivals.filter(entry => entry.attached);
+      queueMicrotask(() => settle(before, shown));
+    }
+    if (!queue.length) {
+      end?.update(order.length - limit);
+      return Promise.resolve();
+    }
+    const drawing = startWork(queue, signal);
+    end?.update(order.length - limit, { after: drawing });
+    return drawing;
+  }
+
+  function append(chunk, { signal = null, context: callContext } = {}) {
+    if (disposed || signal?.aborted) return Promise.resolve();
+    lastContext = callContext;
+    const added = [];
+    for (const item of chunk ?? []) {
+      const key = keyOfItem(item);
+      if (key === null || entries.has(key)) continue;
+      returning(key);
+      const entry = {
+        key, node: null, attached: false, drawn: undefined, slot: -1, generation, item, sig: sigOfItem(item),
+        index: order.length, failed: false, deferred: false, stable: false, ref: END_OF_LIST,
+      };
+      entries.set(key, entry);
+      order.push(entry);
+      added.push(entry);
+    }
+    const limit = drawLimit();
+    const pending = drawAppended(added.filter(entry => entry.index < limit), signal, callContext);
+    end?.update(order.length - limit, pending ? { after: pending } : undefined);
+    return pending ?? Promise.resolve();
+  }
+
+  function drawAppended(drawable, signal, callContext) {
+    if (!drawable.length) return pass ? pass.promise : null;
+    let drawnRows = 0;
+    for (const entry of order) if (entry.attached) drawnRows += 1;
+    let budget = Math.max(0, firstPaintRows - drawnRows);
+    const queue = [];
+    for (const entry of drawable) {
+      const work = { entry, create: true, ref: END_OF_LIST, context: callContext };
+      if (pass || queue.length) {
+        queue.push(work);
+        continue;
+      }
+      adopt(entry);
+      if (!entry.node || entry.drawn !== entry.sig) {
+        if (budget <= 0) {
+          queue.push(work);
+          continue;
+        }
+        budget -= 1;
+        if (!materialize(entry, callContext)) continue;
+      }
+      placeRow(container, entry.node, endNode());
+      entry.attached = true;
+    }
+    if (!queue.length) return pass ? pass.promise : null;
+    return startWork(queue, signal);
+  }
+
+  function widen(nextTarget) {
+    const before = drawLimit();
+    target = Math.max(target, nextTarget);
+    const limit = drawLimit();
+    const queue = [];
+    for (let index = before; index < limit; index += 1) {
+      const entry = order[index];
+      if (!entry.attached && !entry.failed) queue.push({ entry, create: true, ref: END_OF_LIST, context: lastContext });
+    }
+    const settle = () => {
+      if (!disposed) end?.update(order.length - drawLimit());
+    };
+    if (!queue.length) {
+      settle();
+      return pass ? pass.promise : Promise.resolve();
+    }
+    return startWork(queue, null).then(settle);
+  }
+
+  function grow() {
+    if (disposed || !windowed) return Promise.resolve();
+    return widen(nextCount(drawLimit(), order.length, windowed.page));
+  }
+
+  function reveal(key) {
+    const entry = disposed ? null : entries.get(String(key));
+    if (!entry) return Promise.resolve(null);
+    if (entry.attached) return Promise.resolve(entry.node);
+    const shown = entry.index < drawLimit() ? (pass ? pass.promise : Promise.resolve()) : widen(entry.index + 1);
+    return shown.then(() => nodeOf(entry.key));
+  }
+
+  function nodeOf(key) {
+    const entry = entries.get(String(key));
+    return entry && entry.attached ? entry.node : null;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (pass) closePass(pass, true);
+    end?.disconnect();
+    for (const animation of [...glides.values()]) animation.cancel();
+    glides.clear();
+    for (const record of [...leaving.values()]) finishLeaving(record);
+    for (const entry of order) {
+      const node = entry.node;
+      entry.node = null;
+      if (!node) continue;
+      if (entry.attached) node.remove();
+      entry.attached = false;
+      release(node, entry.key);
+    }
+    for (const [key, cached] of detached) release(cached.node, key);
+    detached.clear();
+    entries.clear();
+    order = [];
+  }
+
+  return {
+    set,
+    append,
+    nodeOf,
+    reveal,
+    dispose,
+    get size() {
+      return order.length;
+    },
+  };
+}
+
 module.exports = {
-  waitingFor,
-  reviewWait,
-  namesReviewers,
-  reviewKey,
-  ReviewController,
+  KEYED_LIST_FIRST_PAINT_ROWS,
+  KEYED_LIST_SLICE_MS,
+  KEYED_LIST_KEEP_ROWS,
+  KEYED_LIST_EXIT_MS,
+  KEYED_LIST_EXIT_EASING,
+  KEYED_LIST_EXIT_KEYFRAMES,
+  KEYED_LIST_LEAVING_CLASS,
+  KEYED_LIST_SLIDE_PX,
+  KEYED_LIST_GLIDE_EASING,
+  KEYED_LIST_MOTION,
+  KEYED_LIST_TALL_EASING,
+  KEYED_LIST_GLIDE_LONGEST_MS,
+  glideTiming,
+  keyedList,
+  fadeOutRow,
+  placeRow,
+  focusedWithin,
+  refocus,
 };
+
+},
+"orbit-core/ui/windowed-list.js": (module, exports) => {
+"use strict";
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+
+const PAGE = 30;
+const MARGIN = 600;
+
+function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, total | 0), Math.max(0, drawn | 0) + page); }
+
+function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
+  const doc = parent.ownerDocument, win = doc.defaultView;
+  ensureKitStyles(doc, "lists");
+  const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
+  const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
+  el.appendChild(button); parent.appendChild(el);
+  let left = 0, busy = false, gone = false, wanted = false, arming = 0;
+  const grow = async () => {
+    if (gone || left <= 0 || typeof more !== "function") return;
+    if (busy) { wanted = true; return; }
+    busy = true;
+    wanted = false;
+    try { await more(); } finally { busy = false; }
+    if (wanted && !gone && left > 0) {
+      wanted = false;
+      await grow();
+    }
+  };
+  button.addEventListener("click", event => { event.stopPropagation?.(); void grow(); });
+  const Observer = win?.IntersectionObserver;
+  const observer = typeof Observer === "function"
+    ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
+    : null;
+  const watch = turn => {
+    if (gone || turn !== arming || !left) return;
+    observer.observe(el);
+  };
+  return {
+    el,
+    update(count, { after = null } = {}) {
+      if (gone) return;
+      left = Math.max(0, count | 0);
+      el.hidden = left === 0;
+      button.textContent = left && typeof label === "function" ? String(label(left)) : "";
+      if (parent.lastElementChild !== el) parent.appendChild(el);
+      if (!observer) return;
+      observer.unobserve(el);
+      const turn = ++arming;
+      if (!left) return;
+      if (after && typeof after.then === "function") Promise.resolve(after).then(() => watch(turn), () => watch(turn));
+      else watch(turn);
+    },
+    disconnect() { gone = true; observer?.disconnect(); el.remove(); },
+  };
+}
+
+module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
 "orbit-core/collab/review-waits.js": (module, exports) => {
@@ -4738,52 +4072,29 @@ module.exports = { waitsFor };
 const { CORE_MENU_SOURCES } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { PLACES } = __orbitUse("orbit-core/collab/store-layout.js");
 
-const TEAM_CONFIG = Object.freeze(['obsidian', 'sync.json']);
-const PROTECTION_FILE = 'protection.json';
-const TEAM_CONFIG_RELOAD_MS = 300;
-
-const HISTORY_PLACE = PLACES.explorer[1];
-const DEVICES_PLACE = PLACES.devices[1];
-const HISTORY_MOVED_KEY = 'split-explorer-history-moved';
-const HISTORY_MOVED_DONE = '1';
-const HISTORY_MOVE_BUILD = '0.0.9+2026.11.11-dev.5';
-const HISTORY_MOVE_RECHECK_MS = 2000;
-const DEVICE_KEYS = ['author', 'history'];
-
-const REVIEW_ICON = 'inbox';
-const REVIEW_MS = 150;
-const REVIEW_PAGE = 30;
 const REVIEW_MENU = 'split-explorer-review';
-const MENU_SOURCES = new Set([...CORE_MENU_SOURCES, REVIEW_MENU]);
-
-const MEMBER_MARKER = 'orbit-member-folder.json';
-const ACCESS_NOTICE_MS = 5e3;
-
-const IDENTITY_PLUGIN = 'orbit-identity';
-const SYNC_PLUGIN = 'orbit-sync';
-const PROJECTS_PLUGIN = 'orbit-projects';
 
 module.exports = {
-  TEAM_CONFIG,
-  PROTECTION_FILE,
-  TEAM_CONFIG_RELOAD_MS,
-  HISTORY_PLACE,
-  DEVICES_PLACE,
-  HISTORY_MOVED_KEY,
-  HISTORY_MOVED_DONE,
-  HISTORY_MOVE_BUILD,
-  HISTORY_MOVE_RECHECK_MS,
-  DEVICE_KEYS,
-  REVIEW_ICON,
-  REVIEW_MS,
-  REVIEW_PAGE,
+  TEAM_CONFIG: Object.freeze(['obsidian', 'sync.json']),
+  PROTECTION_FILE: 'protection.json',
+  TEAM_CONFIG_RELOAD_MS: 300,
+  HISTORY_PLACE: PLACES.explorer[1],
+  DEVICES_PLACE: PLACES.devices[1],
+  HISTORY_MOVED_KEY: 'split-explorer-history-moved',
+  HISTORY_MOVED_DONE: '1',
+  HISTORY_MOVE_BUILD: '0.0.9+2026.11.11-dev.5',
+  HISTORY_MOVE_RECHECK_MS: 2000,
+  DEVICE_KEYS: ['author', 'history'],
+  REVIEW_ICON: 'inbox',
+  REVIEW_MS: 150,
+  REVIEW_PAGE: 30,
   REVIEW_MENU,
-  MENU_SOURCES,
-  MEMBER_MARKER,
-  ACCESS_NOTICE_MS,
-  IDENTITY_PLUGIN,
-  SYNC_PLUGIN,
-  PROJECTS_PLUGIN,
+  MENU_SOURCES: new Set([...CORE_MENU_SOURCES, REVIEW_MENU]),
+  MEMBER_MARKER: 'orbit-member-folder.json',
+  ACCESS_NOTICE_MS: 5e3,
+  IDENTITY_PLUGIN: 'orbit-identity',
+  SYNC_PLUGIN: 'orbit-sync',
+  PROJECTS_PLUGIN: 'orbit-projects',
 };
 
 },
@@ -5193,650 +4504,306 @@ module.exports = {
 "orbit-core/split-explorer/obsidian-hooks.js": (module, exports) => {
 'use strict';
 
-const {
-  FileSystemAdapter,
-  FuzzySuggestModal,
-  TFile,
-  TFolder,
-  debounce,
-  normalizePath,
-} = require('obsidian');
-const {
-  ADAPTER_METHODS,
-  AGENT,
-  CORE_VIEW,
-  EXPLORER_METHODS,
-  GIT_PLUGIN,
-  YIELD_MS,
-  yieldToFrame,
-} = __orbitUse("orbit-core/split-explorer/constants.js");
+const { FileSystemAdapter, FuzzySuggestModal, TFile, TFolder, debounce, normalizePath } = require('obsidian');
+const { ADAPTER_METHODS, AGENT, CORE_VIEW, EXPLORER_METHODS, GIT_PLUGIN, YIELD_MS, yieldToFrame } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { parentOf, revealHidden } = __orbitUse("orbit-core/split-explorer/hidden.js");
-const { errorInfo, isHiddenPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { errorInfo, isHiddenPath, nowMs } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
 
-const MODIFIED_TIME_ORDERS = new Set(['byModifiedTime', 'byModifiedTimeReverse']);
-const reportedHookFailures = new WeakMap();
+const TIME_ORDERS = new Set(['byModifiedTime', 'byModifiedTimeReverse', 'byCreatedTime', 'byCreatedTimeReverse']);
+const reported = new WeakMap();
 
-function reportHookFailure(plugin, hook, error) {
-  const reporter = plugin && typeof plugin === 'object' ? plugin : reportHookFailure;
-  let reported = reportedHookFailures.get(reporter);
-  if (!reported) reportedHookFailures.set(reporter, (reported = new Set()));
-  if (reported.has(hook)) return;
-  reported.add(hook);
-  console.error("Orbit Split View: a hook failed; Obsidian's own behaviour applies", hook, error);
-  try {
-    plugin?.report?.('error', 'hook.failed', undefined, { hook, error: errorInfo(error) });
-  } catch {}
+function reportFail(p, hook, err) {
+  const k = p && typeof p === 'object' ? p : reportFail, set = reported.get(k) ?? (reported.set(k, new Set()), reported.get(k));
+  if (set.has(hook)) return;
+  set.add(hook);
+  console.error("Orbit Split View: a hook failed; Obsidian's own behaviour applies", hook, err);
+  try { p?.report?.('error', 'hook.failed', undefined, { hook, error: errorInfo(err) }); } catch {}
 }
 
-function guarded(plugin, hook, decide, fallback) {
-  try {
-    return decide();
-  } catch (error) {
-    reportHookFailure(plugin, hook, error);
-    return fallback;
-  }
+const guarded = (p, hook, fn, fb) => { try { return fn(); } catch (e) { reportFail(p, hook, e); return fb; } };
+
+function wrapMethod(obj, name, factory) {
+  if (!obj || typeof obj[name] !== 'function') return () => {};
+  let ok = false;
+  for (let l = obj; l; l = Object.getPrototypeOf(l)) { const d = Object.getOwnPropertyDescriptor(l, name); if (d) { ok = 'value' in d && d.writable !== false && (l === obj || Object.isExtensible(obj)); break; } }
+  if (!ok) return () => {};
+  const orig = obj[name], had = Object.prototype.hasOwnProperty.call(obj, name), rep = factory(orig);
+  let on = true;
+  const w = function (...a) { return (on ? rep : orig).apply(this, a); };
+  try { obj[name] = w; } catch { return () => {}; }
+  if (obj[name] !== w) return () => {};
+  return () => { on = false; if (obj[name] === w) try { if (had) obj[name] = orig; else delete obj[name]; } catch {} };
 }
 
-function assignableMethod(object, name) {
-  for (let level = object; level; level = Object.getPrototypeOf(level)) {
-    const descriptor = Object.getOwnPropertyDescriptor(level, name);
-    if (!descriptor) continue;
-    if (!('value' in descriptor) || descriptor.writable === false) return false;
-    return level === object || Object.isExtensible(object);
-  }
-  return false;
-}
-
-function wrapMethod(object, name, factory) {
-  if (!object || typeof object[name] !== 'function' || !assignableMethod(object, name)) return () => {};
-  const original = object[name];
-  const hadOwn = Object.prototype.hasOwnProperty.call(object, name);
-  const replacement = factory(original);
-  let active = true;
-  const wrapper = function (...args) {
-    return (active ? replacement : original).apply(this, args);
-  };
-  try {
-    object[name] = wrapper;
-  } catch {
-    return () => {};
-  }
-  if (object[name] !== wrapper) return () => {};
-  return () => {
-    active = false;
-    if (object[name] !== wrapper) return;
-    try {
-      if (hadOwn) object[name] = original;
-      else delete object[name];
-    } catch {}
-  };
-}
-
-let FolderPicker = null;
-
+let Picker = null;
 function folderPicker() {
-  if (FolderPicker || typeof FuzzySuggestModal !== 'function') return FolderPicker;
-  FolderPicker = class extends FuzzySuggestModal {
-    constructor(app, options) {
-      super(app);
-      this.options = options;
-      this.limit = 400;
-      this.setPlaceholder?.(options.placeholder);
-    }
-
-    getItems() { return this.options.folders; }
-
-    getItemText(folder) { return this.options.text(folder); }
-
-    onChooseItem(folder) { this.options.choose(folder); }
-  };
-  return FolderPicker;
-}
-
-function adapterSupported(adapter) {
-  return typeof FileSystemAdapter === 'function'
-    && adapter instanceof FileSystemAdapter
-    && ADAPTER_METHODS.every((name) => typeof adapter[name] === 'function')
-    && typeof adapter.fsPromises?.readdir === 'function';
-}
-
-function installHiddenAdapter(adapter, showsHidden, onOriginal) {
-  if (!adapterSupported(adapter)) return () => {};
-  return wrapMethod(adapter, 'reconcileDeletion', (original) => {
-    onOriginal?.(original);
-    return revealHidden(original, showsHidden);
-  });
-}
-
-async function reconcileHiddenOnAdapter(plugin, originalReconcileDeletion) {
-  if (plugin.hiddenActive === false) return;
-  const { vault } = plugin.app;
-  const adapter = vault?.adapter;
-  if (!adapter || !adapterSupported(adapter) || !originalReconcileDeletion) return;
-
-  const stale = vault.getAllLoadedFiles()
-    .filter((item) => isHiddenPath(item.path) && !plugin.showsHidden(item.path))
-    .sort((a, b) => a.path.length - b.path.length);
-  for (const item of stale) {
-    if (vault.getAbstractFileByPath(item.path) !== item) continue;
-    await adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true));
+  if (!Picker && typeof FuzzySuggestModal === 'function') {
+    Picker = class extends FuzzySuggestModal {
+      constructor(app, o) { super(app); this.o = o; this.limit = 400; this.setPlaceholder?.(o.placeholder); }
+      getItems() { return this.o.folders; }
+      getItemText(f) { return this.o.text(f); }
+      onChooseItem(f) { this.o.choose(f); }
+    };
   }
-  if (!plugin.settings.showHidden && (plugin.showRules ?? []).length === 0) return;
+  return Picker;
+}
 
-  const deep = plugin.settings.showHidden
-    || (plugin.showRules ?? []).some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
-  const folders = vault.getAllLoadedFiles()
-    .filter((item) => item instanceof TFolder && (deep || isRoot(item) || isHiddenPath(item.path)));
-  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  for (const folder of folders) {
-    if (plugin.hiddenActive === false) return;
-    const insideHidden = !isRoot(folder) && isHiddenPath(folder.path);
-    let names;
-    try {
-      names = await adapter.fsPromises.readdir(adapter.getFullPath(folder.path));
-    } catch {
-      continue;
+const adapterSupported = (a) => typeof FileSystemAdapter === 'function' && a instanceof FileSystemAdapter && ADAPTER_METHODS.every((m) => typeof a[m] === 'function') && typeof a.fsPromises?.readdir === 'function';
+const installHiddenAdapter = (a, shows, onOrig) => (adapterSupported(a) ? wrapMethod(a, 'reconcileDeletion', (o) => { onOrig?.(o); return revealHidden(o, shows); }) : () => {});
+
+async function reconcileHiddenOnAdapter(p, origDel) {
+  const stop = () => p.unloading || p.hiddenActive === false, v = p.app.vault, a = v?.adapter;
+  if (stop() || !adapterSupported(a) || !origDel) return;
+  for (const i of v.getAllLoadedFiles().filter((x) => isHiddenPath(x.path) && !p.showsHidden(x.path)).sort((x, y) => x.path.length - y.path.length)) {
+    if (stop()) return;
+    if (v.getAbstractFileByPath(i.path) === i) await a.queue(() => origDel.call(a, a.getRealPath(i.path), i.path, true));
+  }
+  if (stop() || (!p.settings.showHidden && !(p.showRules ?? []).length)) return;
+  const deep = p.settings.showHidden || (p.showRules ?? []).some((r) => !r.anchored || r.text.replace(/^!?\s*\/*/, '').includes('/'));
+  let t0 = nowMs();
+  for (const f of v.getAllLoadedFiles().filter((i) => i instanceof TFolder && (deep || isRoot(i) || isHiddenPath(i.path)))) {
+    if (stop()) return;
+    const inH = !isRoot(f) && isHiddenPath(f.path);
+    let names; try { names = await a.fsPromises.readdir(a.getFullPath(f.path)); } catch { continue; }
+    for (const n of names) {
+      if (stop()) return;
+      if (!inH && n[0] !== '.') continue;
+      const ip = normalizePath(isRoot(f) ? n : `${f.path}/${n}`);
+      if (p.showsHidden(ip) && !p.vaultItem(ip)) await a.queue(() => a.reconcileInternalFile(ip));
     }
-    for (const name of names) {
-      if (!insideHidden && !name.startsWith('.')) continue;
-      const itemPath = normalizePath(isRoot(folder) ? name : `${folder.path}/${name}`);
-      if (!plugin.showsHidden(itemPath) || plugin.vaultItem(itemPath)) continue;
-      await adapter.queue(() => adapter.reconcileInternalFile(itemPath));
-    }
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - slice > YIELD_MS) {
-      await yieldToFrame();
-      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    }
+    if (nowMs() - t0 > YIELD_MS) { await yieldToFrame(); if (stop()) return; t0 = nowMs(); }
   }
 }
 
-function restoreHiddenOnUnload(app, originalReconcileDeletion) {
-  const adapter = app?.vault?.adapter;
-  if (!adapterSupported(adapter) || !originalReconcileDeletion) return;
-  const hidden = app.vault.getAllLoadedFiles()
-    .filter((item) => isHiddenPath(item.path) && !isHiddenPath(parentOf(item.path)));
-  for (const item of hidden) {
-    adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true))
-      .catch((error) => console.error('Orbit Split View: could not hide', item.path, error));
-  }
+function restoreHiddenOnUnload(app, origDel) {
+  const a = app?.vault?.adapter;
+  if (!adapterSupported(a) || !origDel) return;
+  for (const i of app.vault.getAllLoadedFiles()) if (isHiddenPath(i.path) && !isHiddenPath(parentOf(i.path))) a.queue(() => origDel.call(a, a.getRealPath(i.path), i.path, true)).catch((e) => console.error('Orbit Split View: could not hide', i.path, e));
 }
 
-function hasExplorerHooks(proto) {
-  return Boolean(proto) && EXPLORER_METHODS.every((name) => typeof proto[name] === 'function');
-}
+const hasExplorerHooks = (proto) => Boolean(proto) && EXPLORER_METHODS.every((m) => typeof proto[m] === 'function');
 
-function listingKey(plugin, view, section, scope, targetFolder) {
-  const { classifier, settings } = plugin;
-  const reveals = plugin.reveals?.size ? [...plugin.reveals].join('|') : '';
-  const mode = plugin.modeOf(view);
+function listingKey(p, v, s, scope, target) {
+  const { classifier: c, settings: cfg } = p, rev = p.reveals?.size ? [...p.reveals].join('|') : '', m = p.modeOf(v);
   return [
-    typeof classifier?.listingStamp === 'function' ? classifier.listingStamp(targetFolder) : classifier?.generation ?? 0,
-    reveals ? classifier?.generation ?? 0 : 0,
-    MODIFIED_TIME_ORDERS.has(view.sortOrder) ? plugin.sortVersion ?? 0 : 0,
-    section,
-    scope ? scope.path : '',
-    view.sortOrder ?? '',
-    (mode.record ? 1 : 0) | (mode.audit ? 2 : 0) | (mode.review ? 4 : 0),
-    Boolean(settings?.newestFirst),
-    reveals,
-    settings?.hiddenExtensions?.length ? settings.hiddenExtensions.join(',') : '',
-    settings?.switcher ?? '',
-    settings?.layout ?? '',
+    typeof c?.listingStamp === 'function' ? c.listingStamp(target) : c?.generation ?? 0, rev ? c?.generation ?? 0 : 0,
+    TIME_ORDERS.has(v.sortOrder) ? p.sortVersion ?? 0 : 0, s, scope ? scope.path : '', v.sortOrder ?? '',
+    (m.record ? 1 : 0) | (m.audit ? 2 : 0) | (m.review ? 4 : 0), Boolean(cfg?.newestFirst), rev,
+    cfg?.hiddenExtensions?.join(',') ?? '', cfg?.switcher ?? '', cfg?.layout ?? '',
   ];
 }
 
-function sameListingKey(a, b) {
-  if (!a || a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
-  return true;
-}
-
-function sortedFolderItems(plugin, view, folder, original, viewFolderCaches) {
-  const section = plugin.viewSection(view);
-  if (!section) {
-    const items = original.call(view, folder);
+function sortedFolderItems(p, v, folder, orig, caches) {
+  const s = p.viewSection(v);
+  if (!s) {
+    const items = orig.call(v, folder);
     if (!Array.isArray(items)) return items;
-    const kept = items.filter((item) => !plugin.hidesExtension(item.file));
-    return plugin.settings.newestFirst ? plugin.newestFirst(kept) : kept;
+    const kept = items.filter((i) => !p.hidesExtension(i.file));
+    return p.settings.newestFirst ? p.newestFirst(kept) : kept;
   }
-  const scope = plugin.scopeFolder(view);
-  if (scope && folder === scope) return [];
-  const root = isRoot(folder);
-  if (!root && !plugin.mayList(view, folder, section, scope)) return [];
-  const targetFolder = scope && root ? scope : folder;
-  const activeFilter = Boolean(view.tree?.filter);
-  const children = targetFolder?.children;
-  const canCache = !activeFilter && Array.isArray(children) && Boolean(view.fileItems);
-  let viewCache = null;
-  let stateKey = null;
-  if (canCache) {
-    viewCache = viewFolderCaches.get(view);
-    if (!viewCache) {
-      viewCache = new WeakMap();
-      viewFolderCaches.set(view, viewCache);
-    }
-    stateKey = listingKey(plugin, view, section, scope, targetFolder);
-    const hit = viewCache.get(folder);
-    const len = children.length;
-    if (hit
-      && sameListingKey(hit.key, stateKey)
-      && hit.target === targetFolder
-      && hit.fileItems === view.fileItems
-      && hit.len === len
-      && hit.first === (len ? children[0] : null)
-      && hit.last === (len ? children[len - 1] : null)) {
-      for (let i = 0; i < hit.shown.length; i++) plugin.markKind(hit.shown[i], section);
-      if (section === AGENT && root) markEmpty(plugin, view, hit.shown.length === 0);
-      if (root && plugin.rows.has(view)) plugin.paintRow(view);
-      return hit.sorted.slice();
-    }
-  }
-  const items = original.call(view, targetFolder);
-  if (!Array.isArray(items)) return items;
-  const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(view, item.file, section, scope));
-  for (let i = 0; i < shown.length; i++) plugin.markKind(shown[i], section);
-  if (section === AGENT && root) markEmpty(plugin, view, shown.length === 0 && !activeFilter);
-  if (root && plugin.rows.has(view)) plugin.paintRow(view);
-  const sorted = plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
-  if (canCache) {
-    const len = children.length;
-    viewCache.set(folder, {
-      key: stateKey,
-      target: targetFolder,
-      fileItems: view.fileItems,
-      len,
-      first: len ? children[0] : null,
-      last: len ? children[len - 1] : null,
-      shown,
-      sorted,
-    });
-  }
-  return canCache ? sorted.slice() : sorted;
-}
-
-function markEmpty(plugin, view, empty) {
-  const container = plugin.containerOf(view);
-  if (container && container._orbitEmpty !== empty) {
-    container._orbitEmpty = empty;
-    container.toggleClass?.('split-explorer-is-empty', empty);
-  }
-}
-
-function patchExplorerPrototype(plugin, proto) {
-  if (!hasExplorerHooks(proto)) {
-    const missing = proto ? EXPLORER_METHODS.filter((name) => typeof proto[name] !== 'function') : [...EXPLORER_METHODS];
-    reportHookFailure(plugin, 'explorer', new Error(`The file explorer lacks ${missing.join(', ')}.`));
-    return false;
-  }
-
-  const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
-  const viewFolderCaches = new WeakMap();
-
-  plugin.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
-    try {
-      return sortedFolderItems(plugin, this, folder, original, viewFolderCaches);
-    } catch (error) {
-      reportHookFailure(plugin, 'getSortedFolderItems', error);
-      return original.call(this, folder);
-    }
-  }));
-
-  plugin.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
-    return original.call(this, guarded(plugin, 'onFileOpen', () => (outside(this, file) ? null : file), file));
-  }));
-
-  const revealing = (original) => function (...args) {
-    const before = plugin.revealing;
-    plugin.revealing = true;
-    try {
-      return original.apply(this, args);
-    } finally {
-      plugin.revealing = before;
-    }
+  const scope = p.scopeFolder(v), root = isRoot(folder);
+  if ((scope && folder === scope) || (!root && !p.mayList(v, folder, s, scope))) return [];
+  const tgt = scope && root ? scope : folder, filt = Boolean(v.tree?.filter), ch = tgt?.children, can = !filt && Array.isArray(ch) && Boolean(v.fileItems);
+  const fin = (shown, sorted, empty) => {
+    for (const i of shown) p.markKind(i, s);
+    if (s === AGENT && root) { const el = p.containerOf(v); if (el && el._orbitEmpty !== empty) { el._orbitEmpty = empty; el.toggleClass?.('split-explorer-is-empty', empty); } }
+    if (root && p.rows.has(v)) p.paintRow(v);
+    return can ? sorted.slice() : sorted;
   };
+  let vc = null, key = null;
+  if (can) {
+    vc = caches.get(v) ?? (caches.set(v, new WeakMap()), caches.get(v)); key = listingKey(p, v, s, scope, tgt);
+    const h = vc.get(folder), len = ch.length;
+    if (h && h.key.length === key.length && h.key.every((x, i) => x === key[i]) && h.tgt === tgt && h.fi === v.fileItems && h.len === len && h.f === (len ? ch[0] : null) && h.l === (len ? ch[len - 1] : null)) return fin(h.shown, h.sorted, !h.shown.length);
+  }
+  const items = orig.call(v, tgt);
+  if (!Array.isArray(items)) return items;
+  const shown = items.filter((i) => !p.hidesExtension(i.file) && p.listed(v, i.file, s, scope)), sorted = p.settings.newestFirst ? p.newestFirst(shown) : shown;
+  if (can) vc.set(folder, { key, tgt, fi: v.fileItems, len: ch.length, f: ch[0] ?? null, l: ch[ch.length - 1] ?? null, shown, sorted });
+  return fin(shown, sorted, !shown.length && !filt);
+}
 
-  plugin.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
-    const skip = guarded(plugin, 'revealActiveFile', () => outside(this, this.activeDom?.file) || Boolean(plugin.isSpecialListOpen?.(this)), false);
-    if (skip) return undefined;
-    return revealing(original).call(this);
-  }));
+function patchExplorerPrototype(p, proto) {
+  if (!hasExplorerHooks(proto)) { reportFail(p, 'explorer', new Error(`The file explorer lacks ${(proto ? EXPLORER_METHODS.filter((m) => typeof proto[m] !== 'function') : EXPLORER_METHODS).join(', ')}.`)); return false; }
+  const out = (v, i) => Boolean(p.viewSection(v) && i && !p.listed(v, i)), caches = new WeakMap();
+  const rev = (o) => function (...a) { const prev = p.revealing; p.revealing = true; try { return o.apply(this, a); } finally { p.revealing = prev; } };
+  const reg = (m, fn) => { if (typeof proto[m] === 'function') p.register(wrapMethod(proto, m, fn)); };
 
-  plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) {
-      if (!plugin.routingReveal) {
-        plugin.routingReveal = true;
-        void revealInPane(plugin, file).then((revealed) => {
-          if (revealed) return;
-          const view = plugin.paneView('upper');
-          if (view && !outside(view, file)) revealing(original).call(view, file);
-        }).catch((error) => reportHookFailure(plugin, 'revealInFolder', error)).finally(() => { plugin.routingReveal = false; });
-      }
+  reg('getSortedFolderItems', (o) => function (f) { try { return sortedFolderItems(p, this, f, o, caches); } catch (e) { reportFail(p, 'getSortedFolderItems', e); return o.call(this, f); } });
+  reg('onFileOpen', (o) => function (f) { return o.call(this, guarded(p, 'onFileOpen', () => (out(this, f) ? null : f), f)); });
+  reg('revealActiveFile', (o) => function () { return guarded(p, 'revealActiveFile', () => out(this, this.activeDom?.file) || Boolean(p.isSpecialListOpen?.(this)), false) ? undefined : rev(o).call(this); });
+  reg('revealInFolder', (o) => function (f) {
+    if (guarded(p, 'revealInFolder', () => out(this, f), false)) {
+      if (!p.routingReveal) { p.routingReveal = true; void revealInPane(p, f).then((ok) => { const v = !ok && p.paneView('upper'); if (v && !out(v, f)) rev(o).call(v, f); }).catch((e) => reportFail(p, 'revealInFolder', e)).finally(() => { p.routingReveal = false; }); }
       return undefined;
     }
-    guarded(plugin, 'revealInFolder', () => {
-      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-    });
-    return revealing(original).call(this, file);
-  }));
-
-  plugin.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
-    const ownerNode = guarded(plugin, 'afterCreate', () => (file ? plugin.created.get(file) ?? null : null), null);
-    const redirect = guarded(plugin, 'afterCreate', () => Boolean(ownerNode && ownerNode !== this && plugin.explorerViews().includes(ownerNode)), false);
-    if (redirect) return ownerNode.afterCreate(file, newLeaf);
-    guarded(plugin, 'afterCreate', () => {
-      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-      const section = plugin.viewSection(this);
-      if (section && file) {
-        if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
-        plugin.uncover(this, file, section);
-      }
-    });
-    return original.call(this, file, newLeaf);
-  }));
-
-  if (typeof proto.startRenameFile === 'function') {
-    plugin.register(wrapMethod(proto, 'startRenameFile', (original) => function (file, ...rest) {
-      const refusal = plugin.splitActive && file ? plugin.mayChange('rename', file) : null;
-      if (refusal) {
-        plugin.noticeRefusal(refusal);
-        return Promise.resolve();
-      }
-      guarded(plugin, 'startRenameFile', () => {
-        if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-      });
-      return original.call(this, file, ...rest);
-    }));
-  }
-
-  if (typeof proto.saveRename === 'function') {
-    plugin.register(wrapMethod(proto, 'saveRename', (original) => async function (...args) {
-      const file = this.fileBeingRenamed;
-      const item = file ? this.fileItems?.[file.path] : null;
-      const name = item?.innerEl?.getText?.()?.trim?.();
-      if (plugin.splitActive && file && name && typeof file.getNewPathAfterRename === 'function') {
-        const to = file.getNewPathAfterRename(name);
-        const refusal = to === file.path ? null : plugin.mayChange('rename', file, to);
-        if (refusal) {
-          if (typeof this.displayError === 'function') this.displayError(plugin.refusalText(refusal), item);
-          else plugin.noticeRefusal(refusal);
-          return false;
-        }
-      }
-      return original.apply(this, args);
-    }));
-  }
-
-  if (typeof proto.createAbstractFile === 'function') {
-    plugin.register(wrapMethod(proto, 'createAbstractFile', (original) => function (kind, parent, ...rest) {
-      if (kind !== 'folder' && kind !== 'file') return original.call(this, kind, parent, ...rest);
-      const section = plugin.splitActive ? plugin.viewSection(this) : null;
-      const create = (folder) => {
-        const refusal = plugin.createRefusal(kind, folder, section);
-        if (refusal) {
-          plugin.noticeRefusal(refusal);
-          return Promise.resolve();
-        }
-        return original.call(this, kind, folder, ...rest);
-      };
-      if (!section) return create(parent);
-      const hostParent = parent;
-      if (plugin.headerClick === this || !parent || isRoot(parent)) {
-        parent = guarded(plugin, 'createAbstractFile', () => plugin.targetFolder(plugin.paneOf(this), { picked: true }), hostParent);
-      } else guarded(plugin, 'createAbstractFile', () => plugin.setTarget(this, parent));
-      if (parent) return create(parent);
-      plugin.choosePaneFolder(this, kind, create);
-      return Promise.resolve();
-    }));
-  }
-
-  return true;
-}
-
-async function revealInPane(plugin, file) {
-  if (!plugin.splitActive || plugin.isUnified() || !file) return false;
-  const section = plugin.classifier.revealSection(file);
-  const pane = section === AGENT ? AGENT : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
-  const view = plugin.paneView(pane);
-  if (!view) return false;
-  if (plugin.isPanes() && pane !== AGENT) plugin.scopeTo(view, file);
-  plugin.uncover(view, file, section);
-  if (pane === 'upper') {
-    view.sort?.();
-    return false;
-  }
-  await plugin.app.workspace.revealLeaf(view.leaf);
-  plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
-  view.sort?.();
-  view.revealInFolder?.(file);
-  return true;
-}
-
-function patchCoreRevealCommand(plugin) {
-  const instance = plugin.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
-  if (typeof instance?.revealInFolder !== 'function') return () => {};
-  return wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
-    let revealed = false;
-    try {
-      revealed = await revealInPane(plugin, file);
-    } catch (error) {
-      reportHookFailure(plugin, 'revealInFolder', error);
-    }
-    if (revealed) return undefined;
-    return original.call(this, file);
+    guarded(p, 'revealInFolder', () => { if (p.isSpecialListOpen?.(this)) p.closeSpecialList?.(this); });
+    return rev(o).call(this, f);
   });
+  reg('afterCreate', (o) => function (f, nl) {
+    const owner = guarded(p, 'afterCreate', () => (f ? p.created.get(f) ?? null : null), null);
+    if (guarded(p, 'afterCreate', () => Boolean(owner && owner !== this && p.explorerViews().includes(owner)), false)) return owner.afterCreate(f, nl);
+    guarded(p, 'afterCreate', () => {
+      if (p.isSpecialListOpen?.(this)) p.closeSpecialList?.(this);
+      const s = p.viewSection(this);
+      if (s && f) { if (p.isPanes() && p.paneOf(this) !== AGENT) p.scopeTo(this, f); p.uncover(this, f, s); }
+    });
+    return o.call(this, f, nl);
+  });
+  reg('startRenameFile', (o) => function (f, ...r) {
+    const ref = p.splitActive && f ? p.mayChange('rename', f) : null;
+    if (ref) { p.noticeRefusal(ref); return Promise.resolve(); }
+    guarded(p, 'startRenameFile', () => { if (p.isSpecialListOpen?.(this)) p.closeSpecialList?.(this); });
+    return o.call(this, f, ...r);
+  });
+  reg('saveRename', (o) => async function (...a) {
+    const f = this.fileBeingRenamed, item = f ? this.fileItems?.[f.path] : null, name = item?.innerEl?.getText?.()?.trim?.();
+    if (p.splitActive && f && name && typeof f.getNewPathAfterRename === 'function') {
+      const to = f.getNewPathAfterRename(name), ref = to === f.path ? null : p.mayChange('rename', f, to);
+      if (ref) { if (typeof this.displayError === 'function') this.displayError(p.refusalText(ref), item); else p.noticeRefusal(ref); return false; }
+    }
+    return o.apply(this, a);
+  });
+  reg('createAbstractFile', (o) => function (k, par, ...r) {
+    if (k !== 'folder' && k !== 'file') return o.call(this, k, par, ...r);
+    const s = p.splitActive ? p.viewSection(this) : null;
+    const make = (f) => { const ref = p.createRefusal(k, f, s); if (ref) { p.noticeRefusal(ref); return Promise.resolve(); } return o.call(this, k, f, ...r); };
+    if (!s) return make(par);
+    if (p.headerClick === this || !par || isRoot(par)) par = guarded(p, 'createAbstractFile', () => p.targetFolder(p.paneOf(this), { picked: true }), par);
+    else guarded(p, 'createAbstractFile', () => p.setTarget(this, par));
+    return par ? make(par) : (p.choosePaneFolder(this, k, make), Promise.resolve());
+  });
+  return true;
 }
 
-function watchFileManagerCreation(plugin) {
-  const manager = plugin.app?.fileManager;
-  if (!manager) return;
-  if (typeof manager.getNewFileParent === 'function') {
-    plugin.register(wrapMethod(manager, 'getNewFileParent', (original) => function (...args) {
-      const target = guarded(plugin, 'getNewFileParent', () => {
-        const pane = plugin.activePane();
-        return pane ? plugin.targetFolder(pane, { picked: true }) : null;
-      }, null);
-      return plugin.allowedParent(target || original.apply(this, args));
+async function revealInPane(p, f) {
+  if (!p.splitActive || p.isUnified() || !f) return false;
+  const s = p.classifier.revealSection(f), pane = s === AGENT ? AGENT : p.isPanes() ? p.paneOfPath(f.path) : 'upper', v = p.paneView(pane);
+  if (!v) return false;
+  if (p.isPanes() && pane !== AGENT) p.scopeTo(v, f);
+  p.uncover(v, f, s);
+  if (pane === 'upper') { v.sort?.(); return false; }
+  await p.app.workspace.revealLeaf(v.leaf); p.app.workspace.setActiveLeaf(v.leaf, { focus: true });
+  v.sort?.(); v.revealInFolder?.(f);
+  return true;
+}
+
+const patchCoreRevealCommand = (p) => {
+  const inst = p.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
+  return typeof inst?.revealInFolder === 'function' ? wrapMethod(inst, 'revealInFolder', (o) => async function (f) {
+    let ok = false; try { ok = await revealInPane(p, f); } catch (e) { reportFail(p, 'revealInFolder', e); }
+    return ok ? undefined : o.call(this, f);
+  }) : () => {};
+};
+
+function watchFileManagerCreation(p) {
+  const fm = p.app?.fileManager;
+  if (!fm) return;
+  if (typeof fm.getNewFileParent === 'function') {
+    p.register(wrapMethod(fm, 'getNewFileParent', (o) => function (...a) {
+      const t = guarded(p, 'getNewFileParent', () => { const pane = p.activePane(); return pane ? p.targetFolder(pane, { picked: true }) : null; }, null);
+      return p.allowedParent(t || o.apply(this, a));
     }));
   }
-  const watch = (name, kindOf) => {
-    if (typeof manager[name] !== 'function') return;
-    plugin.register(wrapMethod(manager, name, (original) => async function (parent, ...rest) {
-      const { pane, view, section } = guarded(plugin, name, () => {
-        const active = plugin.activePane();
-        const paneView = active ? plugin.paneView(active) : null;
-        return { pane: active, view: paneView, section: paneView ? plugin.viewSection(paneView) : null };
-      }, { pane: null, view: null, section: null });
-      const chosen = parent == null && Boolean(pane);
-      const target = parent ?? (pane ? guarded(plugin, name, () => plugin.targetFolder(pane, { picked: true }), null) : null);
-      const folder = plugin.allowedParent(target ?? null);
-      const refusal = plugin.createRefusal(kindOf(rest), folder, section);
-      if (refusal) {
-        plugin.noticeRefusal(refusal);
-        throw new Error(plugin.refusalText(refusal));
-      }
-      const item = await original.call(this, folder, ...rest);
-      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, chosen ? view : null, chosen ? section : null));
-      return item;
-    }));
-  };
-  watch('createNewFile', ([name, extension]) => String(extension || (String(name ?? '').includes('.') ? String(name).split('.').pop() : '') || 'md').toLowerCase());
+  const watch = (m, kindOf) => typeof fm[m] === 'function' && p.register(wrapMethod(fm, m, (o) => async function (par, ...r) {
+    const { pane, v, s } = guarded(p, m, () => { const act = p.activePane(), pv = act ? p.paneView(act) : null; return { pane: act, v: pv, s: pv ? p.viewSection(pv) : null }; }, {});
+    const chosen = par == null && Boolean(pane), f = p.allowedParent(par ?? (pane ? guarded(p, m, () => p.targetFolder(pane, { picked: true }), null) : null));
+    const ref = p.createRefusal(kindOf(r), f, s);
+    if (ref) { p.noticeRefusal(ref); throw new Error(p.refusalText(ref)); }
+    const item = await o.call(this, f, ...r);
+    if (item instanceof TFile || item instanceof TFolder) guarded(p, m, () => p.claimCreated(item, chosen ? v : null, chosen ? s : null));
+    return item;
+  }));
+  watch('createNewFile', ([n, e]) => String(e || (String(n ?? '').includes('.') ? String(n).split('.').pop() : '') || 'md').toLowerCase());
   watch('createNewFolder', () => 'folder');
 }
 
 async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
-  if (!preserveLinks && typeof app?.vault?.rename === 'function') {
-    return app.vault.rename(item, to);
-  }
-  if (typeof app?.fileManager?.renameFile === 'function') {
-    return app.fileManager.renameFile(item, to);
-  }
-  if (typeof app?.vault?.rename === 'function') {
-    return app.vault.rename(item, to);
-  }
+  if (!preserveLinks && typeof app?.vault?.rename === 'function') return app.vault.rename(item, to);
+  if (typeof app?.fileManager?.renameFile === 'function') return app.fileManager.renameFile(item, to);
+  if (typeof app?.vault?.rename === 'function') return app.vault.rename(item, to);
   throw new Error('No vault rename method is available.');
 }
 
-async function removeEmptyFolderOnDisk(app, folder, path) {
-  const { adapter } = app.vault;
+async function removeEmptyFolderOnDisk(app, f, p) {
+  const a = app.vault.adapter;
   try {
-    const listed = await adapter.list(path);
-    if (listed.files.length || listed.folders.length) return false;
-    if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
-      && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
-      await adapter.queue(async () => {
-        await adapter.fsPromises.rmdir(adapter.getFullPath(path));
-        await adapter.reconcileInternalFile(path);
-      });
-    } else {
-      await app.vault.delete(folder, true);
-    }
+    const l = await a.list(p);
+    if (l.files.length || l.folders.length) return false;
+    if (typeof a.fsPromises?.rmdir === 'function' && typeof a.getFullPath === 'function' && typeof a.queue === 'function' && typeof a.reconcileInternalFile === 'function') {
+      await a.queue(async () => { await a.fsPromises.rmdir(a.getFullPath(p)); await a.reconcileInternalFile(p); });
+    } else await app.vault.delete(f, true);
     return true;
-  } catch (error) {
-    if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', path, error);
-    return false;
-  }
+  } catch (e) { if (e?.code !== 'ENOTEMPTY' && e?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', p, e); return false; }
 }
 
-function watchTreeSearch(view, wrappedTrees, onToggle) {
-  const tree = view?.tree;
-  if (!tree || typeof tree.setSearchFilter !== 'function' || wrappedTrees.has(tree)) return () => {};
-  wrappedTrees.add(tree);
-  return wrapMethod(tree, 'setSearchFilter', (original) => function (...args) {
-    const prevFilter = this.filter;
-    const before = Boolean(prevFilter);
-    const result = original.apply(this, args);
-    const after = this.filter !== prevFilter ? Boolean(this.filter) : Boolean(args[0]);
-    if (before !== after) guarded(null, 'setSearchFilter', () => onToggle?.(view, after));
-    return result;
+function watchTreeSearch(v, wrapped, onToggle) {
+  const t = v?.tree;
+  if (!t || typeof t.setSearchFilter !== 'function' || wrapped.has(t)) return () => {};
+  wrapped.add(t);
+  return wrapMethod(t, 'setSearchFilter', (o) => function (...a) {
+    const prev = this.filter, res = o.apply(this, a);
+    if (Boolean(prev) !== (this.filter !== prev ? Boolean(this.filter) : Boolean(a[0]))) guarded(null, 'setSearchFilter', () => onToggle?.(v, Boolean(this.filter)));
+    return res;
   });
 }
 
-async function expandAllNonBlocking(view, collapsed, isCanceled = () => false) {
-  const tree = view?.tree;
-  if (!tree) return;
-  if (collapsed) {
-    tree.setCollapseAll?.(true);
-    return;
-  }
-  const fileItems = view.fileItems && typeof view.fileItems === 'object' ? Object.values(view.fileItems) : [];
-  const expandable = fileItems.filter((fi) => fi && typeof fi.setCollapsed === 'function' && fi.collapsed);
-  if (expandable.length === 0) {
-    tree.setCollapseAll?.(false);
-    return;
-  }
-  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  for (const fi of expandable) {
-    if (isCanceled()) return;
-    await fi.setCollapsed(false);
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - slice > YIELD_MS) {
-      await yieldToFrame();
-      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    }
-  }
+async function expandAllNonBlocking(v, col, canceled = () => false) {
+  const t = v?.tree;
+  if (!t) return;
+  if (col) { t.setCollapseAll?.(true); return; }
+  const ls = v.fileItems && typeof v.fileItems === 'object' ? Object.values(v.fileItems).filter((fi) => typeof fi?.setCollapsed === 'function' && fi.collapsed) : [];
+  if (!ls.length) { t.setCollapseAll?.(false); return; }
+  let t0 = nowMs();
+  for (const fi of ls) { if (canceled()) return; await fi.setCollapsed(false); if (nowMs() - t0 > YIELD_MS) { await yieldToFrame(); t0 = nowMs(); } }
 }
 
-function iconicApi(app) {
-  const plugin = app?.plugins?.getPlugin?.('iconic');
-  const manager = plugin?.fileIconManager;
-  if (typeof manager?.refreshChildIcons !== 'function' || typeof plugin?.getFileItems !== 'function') return null;
-  return { plugin, manager };
-}
+function iconicApi(app) { const plugin = app?.plugins?.getPlugin?.('iconic'), manager = plugin?.fileIconManager; return typeof manager?.refreshChildIcons === 'function' && typeof plugin?.getFileItems === 'function' ? { plugin, manager } : null; }
 
-function attachIconicPlugin(app, state, onRepaintAll) {
+function attachIconicPlugin(app, st, onAll) {
   const info = iconicApi(app);
   if (!info) return null;
-  const { plugin, manager } = info;
-  if (state.manager !== manager) {
-    state.unwrap?.();
-    state.unwrap = wrapMethod(manager, 'refreshIcons', (original) => function (...args) {
-      const result = original.apply(this, args);
-      guarded(null, 'refreshIcons', () => onRepaintAll({ plugin, manager }, args[0] === true));
-      return result;
-    });
-    state.manager = manager;
-  }
+  if (st.manager !== info.manager) { st.unwrap?.(); st.unwrap = wrapMethod(info.manager, 'refreshIcons', (o) => function (...a) { const r = o.apply(this, a); guarded(null, 'refreshIcons', () => onAll(info, a[0] === true)); return r; }); st.manager = info.manager; }
   return info;
 }
 
-function paintIconicView(view, iconic, unloading = false) {
-  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
-  if (!iconic || !root) return;
-  try {
-    const rows = Array.from(root.children).filter((el) => el.classList.contains('tree-item'));
-    iconic.manager.refreshChildIcons(iconic.plugin.getFileItems(unloading), rows, unloading);
-  } catch (error) {
-    console.error('Orbit Split View: could not draw Iconic icons', error);
-  }
+function paintIconicView(v, ic, unl = false) {
+  const root = v?.navFileContainerEl?.querySelector?.(':scope > div');
+  if (!ic || !root) return;
+  try { ic.manager.refreshChildIcons(ic.plugin.getFileItems(unl), Array.from(root.children).filter((e) => e.classList.contains('tree-item')), unl); }
+  catch (e) { console.error('Orbit Split View: could not draw Iconic icons', e); }
 }
 
-function observeIconicView(app, view, watches, onPaintNeeded) {
-  if (watches.has(view) || !iconicApi(app)) return;
-  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
+function observeIconicView(app, v, watches, onPaint) {
+  if (watches.has(v) || !iconicApi(app)) return;
+  const root = v?.navFileContainerEl?.querySelector?.(':scope > div');
   if (!root || typeof MutationObserver !== 'function') return;
-  const repaint = debounce(() => onPaintNeeded(view), 50, true);
-  const observer = new MutationObserver((mutations) => {
-    const relevant = mutations.some((mutation) => mutation.type === 'attributes'
-      || Array.from(mutation.addedNodes).some((node) => node instanceof HTMLElement && node.classList.contains('tree-item')));
-    if (relevant) repaint();
-  });
+  const repaint = debounce(() => onPaint(v), 50, true);
+  const observer = new MutationObserver((ms) => { if (ms.some((m) => m.type === 'attributes' || Array.from(m.addedNodes).some((n) => n instanceof HTMLElement && n.classList.contains('tree-item')))) repaint(); });
   observer.observe(root, { subtree: true, childList: true, attributeFilter: ['data-path'] });
-  watches.set(view, { observer, repaint });
-  onPaintNeeded(view);
+  watches.set(v, { observer, repaint }); onPaint(v);
 }
 
 function nudgeGitPlugin(app) {
   const git = app?.plugins?.getPlugin?.(GIT_PLUGIN);
   if (!git) return;
-  const debouncer = git.autoCommitDebouncer;
-  if (typeof debouncer === 'function') {
-    const previous = typeof window !== 'undefined' ? window.activeWindow : undefined;
-    try {
-      if (previous) window.activeWindow = window;
-      debouncer.cancel?.();
-      debouncer.call(git);
-    } catch (error) {
-      console.error('Orbit Split View: could not notify the Git plugin', error);
-    } finally {
-      if (previous) window.activeWindow = previous;
-    }
+  const deb = git.autoCommitDebouncer;
+  if (typeof deb === 'function') {
+    const prev = typeof window !== 'undefined' ? window.activeWindow : undefined;
+    try { if (prev) window.activeWindow = window; deb.cancel?.(); deb.call(git); } catch (e) { console.error('Orbit Split View: could not notify the Git plugin', e); }
+    finally { if (prev) window.activeWindow = prev; }
   }
   app?.workspace?.trigger?.('obsidian-git:refresh');
 }
 
-function watchPluginEnable(app, callback) {
-  const plugins = app?.plugins;
-  if (typeof plugins?.enablePlugin !== 'function') return () => {};
-  return wrapMethod(plugins, 'enablePlugin', (original) => async function (...args) {
-    const result = await original.apply(this, args);
-    guarded(null, 'enablePlugin', callback);
-    return result;
-  });
-}
+const watchPluginEnable = (app, cb) => (typeof app?.plugins?.enablePlugin === 'function' ? wrapMethod(app.plugins, 'enablePlugin', (o) => async function (...a) { const r = await o.apply(this, a); guarded(null, 'enablePlugin', cb); return r; }) : () => {});
 
 module.exports = {
-  wrapMethod,
-  folderPicker,
-  adapterSupported,
-  installHiddenAdapter,
-  reconcileHiddenOnAdapter,
-  restoreHiddenOnUnload,
-  hasExplorerHooks,
-  patchExplorerPrototype,
-  patchCoreRevealCommand,
-  watchFileManagerCreation,
-  moveVaultItem,
-  removeEmptyFolderOnDisk,
-  watchTreeSearch,
-  expandAllNonBlocking,
-  iconicApi,
-  attachIconicPlugin,
-  paintIconicView,
-  observeIconicView,
-  nudgeGitPlugin,
-  watchPluginEnable,
+  wrapMethod, folderPicker, adapterSupported, installHiddenAdapter, reconcileHiddenOnAdapter, restoreHiddenOnUnload,
+  hasExplorerHooks, patchExplorerPrototype, patchCoreRevealCommand, watchFileManagerCreation, moveVaultItem,
+  removeEmptyFolderOnDisk, watchTreeSearch, expandAllNonBlocking, iconicApi, attachIconicPlugin, paintIconicView,
+  observeIconicView, nudgeGitPlugin, watchPluginEnable,
 };
 
 },
@@ -5847,504 +4814,199 @@ const { TFile, TFolder } = require('obsidian');
 const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS, TYPE_KINDS, DEFAULT_TYPES } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("orbit-core/split-explorer/rules.js");
 
-const CORE_PROPERTY_ORDER = Object.freeze([
-  'added',
-  'updated',
-  'created',
-  'Author',
-  'Owner',
-  'Agent',
-  'Reviewer',
-  'Types',
-  'orbit_kind',
-  'status',
-  'workspace',
-  'aliases',
-  'tags',
-  'cssclasses',
-  'sources',
-  'editor-width',
-]);
+const CORE_PROPERTY_ORDER = Object.freeze('added updated created Author Owner Agent Reviewer Types orbit_kind status workspace aliases tags cssclasses sources editor-width'.split(' '));
+const DESC_CACHE = new WeakMap();
+const isRoot = (i) => i instanceof TFolder && (typeof i.isRoot === 'function' ? i.isRoot() : i.path === '/');
+const isNote = (i) => i instanceof TFile && i.extension === 'md';
+const kindOf = (i) => (isNote(i) ? 'note' : i instanceof TFolder ? 'folder' : 'file');
+const describe = (i) => ({ path: i.path, name: i.name, folder: i instanceof TFolder });
 
-function isRoot(item) {
-  return item instanceof TFolder && (typeof item.isRoot === 'function' ? item.isRoot() : item.path === '/');
-}
-
-function isNote(item) {
-  return item instanceof TFile && item.extension === 'md';
-}
-
-function kindOf(item) {
-  if (isNote(item)) return 'note';
-  return item instanceof TFolder ? 'folder' : 'file';
-}
-
-const ITEM_DESC_CACHE = new WeakMap();
-
-function describe(item) {
-  return { path: item.path, name: item.name, folder: item instanceof TFolder };
-}
-
-function buildDesc(item) {
-  const folder = item instanceof TFolder;
-  const p = String(item?.path ?? '');
-  const n = String(item?.name ?? '');
-  const lowerPath = p.toLowerCase();
-  const slash = p.indexOf('/');
-  return {
-    path: p,
-    name: n,
-    folder,
-    isNote: !folder && item instanceof TFile && item.extension === 'md',
-    isRoot: folder && (typeof item.isRoot === 'function' ? Boolean(item.isRoot()) : p === '/'),
-    lowerPath,
-    lowerPrefix: `${lowerPath}/`,
-    lowerName: n.toLowerCase(),
-    top: slash < 0 ? p : p.slice(0, slash),
-    slash,
+function describeFast(i) {
+  const mk = () => {
+    const folder = i instanceof TFolder, path = String(i?.path ?? ''), name = String(i?.name ?? ''), lp = path.toLowerCase(), slash = path.indexOf('/');
+    return { path, name, folder, isNote: !folder && i instanceof TFile && i.extension === 'md', isRoot: folder && (typeof i.isRoot === 'function' ? Boolean(i.isRoot()) : path === '/'), lowerPath: lp, lowerPrefix: `${lp}/`, lowerName: name.toLowerCase(), top: slash < 0 ? path : path.slice(0, slash), slash };
   };
+  if (!i || typeof i !== 'object') return mk();
+  let c = DESC_CACHE.get(i);
+  if (!c || c.path !== i.path || c.name !== i.name) DESC_CACHE.set(i, (c = mk()));
+  return c;
 }
 
-function describeFast(item) {
-  if (!item || typeof item !== 'object') return buildDesc(item);
-  let cached = ITEM_DESC_CACHE.get(item);
-  if (cached === undefined || cached.path !== item.path || cached.name !== item.name) {
-    cached = buildDesc(item);
-    ITEM_DESC_CACHE.set(item, cached);
-  }
-  return cached;
-}
-
-function propertyValue(frontmatter, key) {
-  if (!frontmatter || typeof frontmatter !== 'object') return undefined;
-  if (Object.hasOwn(frontmatter, key)) return frontmatter[key];
-  const wanted = key.toLowerCase();
-  if (wanted !== key && Object.hasOwn(frontmatter, wanted)) return frontmatter[wanted];
-  for (const name in frontmatter) {
-    if (Object.hasOwn(frontmatter, name) && name.toLowerCase() === wanted) return frontmatter[name];
-  }
-  return undefined;
-}
-
-function propertyEntry(frontmatter, key) {
-  if (!frontmatter) return null;
-  const wanted = key.toLowerCase();
-  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
-  return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
-}
-
-function placeProperty(frontmatter, key, value, order = null) {
-  if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
-  const entries = Object.entries(frontmatter);
-  const table = (order && order.length ? order : CORE_PROPERTY_ORDER).map((name) => String(name).toLowerCase());
-  const rank = (name) => {
-    const index = table.indexOf(name.toLowerCase());
-    return index < 0 ? table.length : index;
-  };
-  const keyRank = rank(key);
-  const before = keyRank === table.length ? () => true : (name) => rank(name) < keyRank;
-  let at = 0;
-  entries.forEach(([name], index) => { if (before(name)) at = index + 1; });
-  entries.splice(at, 0, [key, value]);
-  for (const [name] of entries) delete frontmatter[name];
-  for (const [name, item] of entries) frontmatter[name] = item;
-}
-
-function kindOfTag(value) {
-  if (typeof value !== 'string') return null;
-  const tag = value.trim().replace(/^#+/, '').toLowerCase();
-  for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
+function findKey(fm, key) {
+  if (!fm || typeof fm !== 'object') return null;
+  if (Object.hasOwn(fm, key)) return key;
+  const lo = key.toLowerCase();
+  if (lo !== key && Object.hasOwn(fm, lo)) return lo;
+  for (const n in fm) if (Object.hasOwn(fm, n) && n.toLowerCase() === lo) return n;
   return null;
 }
 
-function listValues(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string') return raw.split(/[,\s]+/).filter(Boolean);
-  return raw == null ? [] : [raw];
+const propertyValue = (fm, k) => { const a = findKey(fm, k); return a === null ? undefined : fm[a]; };
+const propertyEntry = (fm, k) => { const a = findKey(fm, k); return a === null ? null : { key: a, value: fm[a] }; };
+const listValues = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,\s]+/).filter(Boolean) : v == null ? [] : [v]);
+const normTag = (v) => (typeof v === 'string' ? v.trim().replace(/^#+/, '').toLowerCase() : null);
+const pageType = (v) => { const t = normTag(v); return t ? TYPE_KINDS.find(([n]) => n.toLowerCase() === t) ?? null : null; };
+const kindOfTag = (v) => { const t = normTag(v); return t ? TAG_KINDS.find(([n]) => t === n || t.startsWith(`${n}/`))?.[1] ?? null : null; };
+const toSection = (v) => { if (Array.isArray(v) && v.length === 1) v = v[0]; const s = typeof v === 'string' ? v.trim().toLowerCase() : ''; return SECTIONS.includes(s) ? s : null; };
+
+function placeProperty(fm, key, value, order = null) {
+  if (Object.hasOwn(fm, key)) { fm[key] = value; return; }
+  const es = Object.entries(fm), tbl = (order?.length ? order : CORE_PROPERTY_ORDER).map((n) => String(n).toLowerCase());
+  const rk = (n) => { const i = tbl.indexOf(n.toLowerCase()); return i < 0 ? tbl.length : i; }, kr = rk(key);
+  let at = 0;
+  es.forEach(([n], i) => { if (kr === tbl.length || rk(n) < kr) at = i + 1; });
+  es.splice(at, 0, [key, value]);
+  for (const [n] of es) delete fm[n];
+  for (const [n, v] of es) fm[n] = v;
 }
 
-function pageType(value) {
-  const name = typeof value === 'string' ? value.trim().replace(/^#+/, '').toLowerCase() : '';
-  return TYPE_KINDS.find(([type]) => type.toLowerCase() === name) || null;
-}
-
-function typesKey(frontmatter) {
-  return Object.keys(frontmatter).find((name) => name.toLowerCase() === 'types');
-}
-
-function typeOf(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const key = typesKey(frontmatter);
-  if (!key) return null;
+function typeOf(fm) {
+  const k = findKey(fm, 'Types');
+  if (!k) return null;
   let state = null;
-  for (const value of listValues(frontmatter[key])) {
-    const found = pageType(value);
-    if (found && found[1] !== 'none') return { kind: found[1], type: found[0] };
-    if (found) state = { kind: 'none', type: found[0] };
-  }
+  for (const v of listValues(fm[k])) { const f = pageType(v); if (f && f[1] !== 'none') return { kind: f[1], type: f[0] }; if (f) state = { kind: 'none', type: f[0] }; }
   return state;
 }
 
-function tagKindOf(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const typed = typeOf(frontmatter);
-  if (typed) return typed.kind;
-  let raw = Object.hasOwn(frontmatter, 'tags') ? frontmatter.tags : undefined;
-  if (raw === undefined) raw = Object.hasOwn(frontmatter, 'tag') ? frontmatter.tag : undefined;
-  if (raw === undefined) raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
-  if (raw == null) return null;
-  if (Array.isArray(raw)) {
-    for (let i = 0; i < raw.length; i++) {
-      const kind = kindOfTag(raw[i]);
-      if (kind) return kind;
-    }
-    return null;
-  }
-  if (typeof raw === 'string') {
-    if (!raw) return null;
-    const list = raw.split(/[,\s]+/);
-    for (let i = 0; i < list.length; i++) {
-      const kind = kindOfTag(list[i]);
-      if (kind) return kind;
-    }
-  }
-  return null;
+function tagKindOf(fm) {
+  if (!fm || typeof fm !== 'object') return null;
+  const tp = typeOf(fm);
+  if (tp) return tp.kind;
+  const raw = propertyValue(fm, 'tags') ?? propertyValue(fm, 'tag');
+  return raw == null || raw === '' ? null : listValues(raw).map(kindOfTag).find(Boolean) ?? null;
 }
 
-function dropKindTags(frontmatter, order) {
-  const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag');
-  if (!key) return;
-  const list = listValues(frontmatter[key]), kept = list.filter((value) => !kindOfTag(value));
-  if (kept.length === list.length) return;
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-}
-
-function setKindTag(frontmatter, kind, set, order = null) {
-  dropKindTags(frontmatter, order);
-  const key = typesKey(frontmatter) ?? 'Types';
-  const list = listValues(frontmatter[key]);
-  const kept = list.filter((value) => {
-    const own = pageType(value)?.[1];
-    if (!own) return true;
-    return set ? own === kind : own !== kind;
-  });
-  if (set && !kept.some((value) => pageType(value)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-  return frontmatter;
+function setKindTag(fm, kind, set, order = null) {
+  const tk = findKey(fm, 'tags') ?? findKey(fm, 'tag');
+  if (tk) { const ls = listValues(fm[tk]), kept = ls.filter((v) => !kindOfTag(v)); if (kept.length !== ls.length) { if (kept.length) placeProperty(fm, tk, kept, order); else delete fm[tk]; } }
+  const k = findKey(fm, 'Types') ?? 'Types', kept = listValues(fm[k]).filter((v) => { const own = pageType(v)?.[1]; return !own || (set ? own === kind : own !== kind); });
+  if (set && !kept.some((v) => pageType(v)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
+  if (kept.length) placeProperty(fm, k, kept, order); else delete fm[k];
+  return fm;
 }
 
 function treeOrder(a, b, newest = true) {
-  const left = String(a).split('/'), right = String(b).split('/');
-  for (let at = 0; at < Math.min(left.length, right.length); at++) {
-    if (left[at] === right[at]) continue;
-    const folder = at < left.length - 1, other = at < right.length - 1;
-    if (folder !== other) return folder ? -1 : 1;
-    const x = folder ? left[at] : left[at].replace(/\.md$/i, ''), y = other ? right[at] : right[at].replace(/\.md$/i, '');
+  const l = String(a).split('/'), r = String(b).split('/');
+  for (let i = 0; i < Math.min(l.length, r.length); i++) {
+    if (l[i] === r[i]) continue;
+    const lf = i < l.length - 1, rf = i < r.length - 1;
+    if (lf !== rf) return lf ? -1 : 1;
+    const x = lf ? l[i] : l[i].replace(/\.md$/i, ''), y = rf ? r[i] : r[i].replace(/\.md$/i, '');
     const dx = newest ? dateKey(x) : null, dy = newest ? dateKey(y) : null;
     if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
     return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) || (x < y ? -1 : 1);
   }
-  return left.length - right.length;
-}
-
-function toSection(value) {
-  if (Array.isArray(value) && value.length === 1) value = value[0];
-  if (typeof value !== 'string') return null;
-  const section = value.trim().toLowerCase();
-  return SECTIONS.includes(section) ? section : null;
+  return l.length - r.length;
 }
 
 class Classifier {
   constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, readType = () => null, isStoreRoot = () => false }) {
-    this._epoch = 1;
-    this._slots = new WeakMap();
-    this._listingClock = 0;
-    this._listingBase = 0;
-    this._listingStamps = new WeakMap();
-    this.readProperty = readProperty;
-    this.readTagKind = readTagKind;
-    this.readType = (file) => { try { return readType(file) ?? null; } catch { return null; } };
-    this.tagKinds = new WeakMap();
-    this.isDisplayable = isDisplayable;
-    this.hiddenDefault = hiddenDefault;
-    this.isStoreRoot = isStoreRoot;
-    this.rules = [];
-    this.kinds = [];
-    this.pending = new Map();
-    this.properties = new WeakMap();
-    this.kindMasks = new Map();
-    this.generation = 0;
+    this._epoch = 1; this._slots = new WeakMap(); this._stamps = new WeakMap(); this._clock = this._base = this.generation = 0;
+    Object.assign(this, { readProperty, isDisplayable, hiddenDefault, readTagKind, isStoreRoot });
+    this.readType = (f) => { try { return readType(f) ?? null; } catch { return null; } };
+    this.tagKinds = new WeakMap(); this.properties = new WeakMap(); this.pending = new Map(); this.kindMasks = new Map();
+    this.rules = []; this.kinds = [];
   }
 
-  _slot(item) {
-    let slot = this._slots.get(item);
-    if (slot === undefined) {
-      slot = { epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
-      this._slots.set(item, slot);
-    } else if (slot.epoch !== this._epoch) {
-      slot.epoch = this._epoch;
-      slot.section = null;
-      slot.kind = undefined;
-      slot.displayable = undefined;
-    }
-    return slot;
+  _slot(i) { let s = this._slots.get(i); if (!s || s.e !== this._epoch) this._slots.set(i, (s = { e: this._epoch, s: null, k: undefined, d: undefined })); return s; }
+  _dropDir(f, c) { this.kindMasks.delete(f); this._stamps.set(f, c); }
+  listingStamp(f) { const own = f ? this._stamps.get(f) : undefined; return own > this._base ? own : this._base; }
+  setRules(ls) { this.rules = parseRules(ls); this.kinds = parseKindRules(ls); this.invalidate(); }
+  invalidate() { this._epoch++; this.kindMasks.clear(); this._base = ++this._clock; this.generation++; }
+
+  _forgetBatch(items, extra = []) {
+    const clk = ++this._clock, seen = new Set();
+    const drop = (x) => { if (!x || seen.has(x)) return; seen.add(x); this._slots.delete(x); if (x instanceof TFolder) { this._dropDir(x, clk); for (const c of x.children) drop(c); } else this.kindMasks.delete(x); };
+    const up = (f) => { for (; f && (this._stamps.get(f) !== clk || this.kindMasks.has(f)); f = f.parent) this._dropDir(f, clk); };
+    for (const i of items) if (i) { drop(i); up(i.parent); }
+    for (const f of extra) up(f);
+    this.generation++;
   }
 
-  _forgetFolderListing(folder, clock) {
-    this.kindMasks.delete(folder);
-    this._listingStamps.set(folder, clock);
-  }
+  forget(i, fs = []) { this._forgetBatch(i ? [i] : [], fs); }
+  forgetMany(is) { if (is?.length) this._forgetBatch(is); }
+  propertySection(f) { const s = toSection(this.readProperty(f)); this.properties.set(f, s); return s; }
 
-  listingStamp(folder) {
-    const own = folder ? this._listingStamps.get(folder) : undefined;
-    return own !== undefined && own > this._listingBase ? own : this._listingBase;
-  }
-
-  setRules(lines) {
-    this.rules = parseRules(lines);
-    this.kinds = parseKindRules(lines);
-    this.invalidate();
-  }
-
-  invalidate() {
-    this._epoch += 1;
-    this.kindMasks.clear();
-    this._listingClock += 1;
-    this._listingBase = this._listingClock;
-    this.generation += 1;
-  }
-
-  forget(item, folders = []) {
-    const clock = ++this._listingClock;
-    const drop = (each) => {
-      this._slots.delete(each);
-      if (each instanceof TFolder) {
-        this._forgetFolderListing(each, clock);
-        for (const child of each.children) drop(child);
-      } else this.kindMasks.delete(each);
-    };
-    if (item) drop(item);
-    for (const start of [item?.parent, ...folders]) {
-      for (let folder = start; folder; folder = folder.parent) {
-        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
-        this._forgetFolderListing(folder, clock);
-      }
-    }
-    this.generation += 1;
-  }
-
-  forgetMany(items) {
-    if (!items || !items.length) return;
-    const clock = ++this._listingClock;
-    const dropped = new Set();
-    const drop = (each) => {
-      if (dropped.has(each)) return;
-      dropped.add(each);
-      this._slots.delete(each);
-      if (each instanceof TFolder) {
-        this._forgetFolderListing(each, clock);
-        for (const child of each.children) drop(child);
-      } else this.kindMasks.delete(each);
-    };
-    for (const item of items) {
-      if (!item) continue;
-      drop(item);
-      for (let folder = item.parent; folder; folder = folder.parent) {
-        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
-        this._forgetFolderListing(folder, clock);
-      }
-    }
-    this.generation += 1;
-  }
-
-  propertySection(file) {
-    const section = toSection(this.readProperty(file));
-    this.properties.set(file, section);
-    return section;
-  }
-
-  ownSection(item, { property = true, skipPath = null } = {}, desc = null) {
-    const d = desc ?? describeFast(item);
+  ownSection(i, { property = true, skipPath = null } = {}, d = describeFast(i)) {
     if (this.isStoreRoot(d.path)) return AGENT;
-    if (property) {
-      if (this.pending.size > 0) {
-        const pending = this.pending.get(item);
-        if (pending) return pending.section;
-      }
-      if (d.isNote) {
-        const section = this.propertySection(item);
-        if (section) return section;
-      }
-    }
+    if (property) { const p = this.pending.size ? this.pending.get(i) : null; if (p) return p.section; if (d.isNote) { const s = this.propertySection(i); if (s) return s; } }
     return ruleSection(this.rules, d, skipPath);
   }
 
-  parentSection(item) {
-    const parent = item.parent;
-    if (!parent) return HUMAN;
-    const pd = describeFast(parent);
-    return pd.isRoot ? HUMAN : this.sectionOf(parent);
-  }
+  parentSection(i) { return !i.parent || describeFast(i.parent).isRoot ? HUMAN : this.sectionOf(i.parent); }
+  fallbackSection(i) { return this.hiddenDefault(i) ?? this.parentSection(i); }
+  sectionOf(i) { const d = i && describeFast(i); return !d || d.isRoot ? HUMAN : (this._slot(i).s ??= this.ownSection(i, undefined, d) ?? this.fallbackSection(i)); }
+  inheritedSection(i) { return this.ownSection(i, { property: false }) ?? this.fallbackSection(i); }
 
-  fallbackSection(item) {
-    return this.hiddenDefault(item) ?? this.parentSection(item);
-  }
-
-  sectionOf(item) {
-    if (!item) return HUMAN;
-    const desc = describeFast(item);
-    if (desc.isRoot) return HUMAN;
-    const slot = this._slot(item);
-    let section = slot.section;
-    if (!section) {
-      section = this.ownSection(item, undefined, desc) ?? this.fallbackSection(item);
-      slot.section = section;
-    }
-    return section;
-  }
-
-  inheritedSection(item) {
-    return this.ownSection(item, { property: false }) ?? this.fallbackSection(item);
-  }
-
-  explain(item) {
-    const section = this.sectionOf(item);
-    if (this.pending.has(item)) return { section, by: 'pending' };
-    if (isNote(item)) {
-      const value = this.propertySection(item);
-      if (value) return { section, by: 'property', value };
-    }
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const folder = level === item ? null : level.path;
-      if (this.isStoreRoot(level.path)) return { section, by: 'store', folder };
-      const rule = ruleMatch(this.rules, describeFast(level));
-      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
-      if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
+  explain(i) {
+    const section = this.sectionOf(i);
+    if (this.pending.has(i)) return { section, by: 'pending' };
+    if (isNote(i)) { const value = this.propertySection(i); if (value) return { section, by: 'property', value }; }
+    for (let lv = i; lv && !isRoot(lv); lv = lv.parent) {
+      const folder = lv === i ? null : lv.path;
+      if (this.isStoreRoot(lv.path)) return { section, by: 'store', folder };
+      const rule = ruleMatch(this.rules, describeFast(lv));
+      if (rule) return { section, by: lv === i ? 'rule' : 'folder', rule, folder };
+      if (this.hiddenDefault(lv)) return { section, by: 'hidden', folder };
     }
     return { section, by: 'default' };
   }
 
-  maskOf(folder) {
-    const masks = this.masksOf(folder);
-    return masks.none | masks.record | masks.audit;
-  }
+  maskOf(f) { const m = this.masksOf(f); return m.none | m.record | m.audit; }
+  shows(i, s) { return Boolean(i) && (describeFast(i).folder ? (this.maskOf(i) & BIT[s]) !== 0 : this.sectionOf(i) === s); }
+  revealSection(i) { return !i || !describeFast(i).folder ? this.sectionOf(i) : this.shows(i, HUMAN) ? HUMAN : AGENT; }
 
-  shows(item, section) {
-    if (!item) return false;
-    return describeFast(item).folder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
-  }
-
-  revealSection(item) {
-    if (!item || !describeFast(item).folder) return this.sectionOf(item);
-    return this.shows(item, HUMAN) ? HUMAN : AGENT;
-  }
-
-  kindOf(item) {
-    if (!item) return null;
-    const desc = describeFast(item);
-    if (desc.isRoot) return null;
-    const slot = this._slot(item);
-    let kind = slot.kind;
-    if (kind === undefined) {
-      const tagged = desc.isNote ? this.tagKindOf(item) : null;
-      if (tagged === 'none') kind = null;
-      else if (tagged) kind = tagged;
-      else {
-        const own = ruleKind(this.kinds, desc);
-        kind = own === undefined ? this.kindOf(item.parent) : own;
-      }
-      slot.kind = kind;
+  kindOf(i) {
+    const d = i && describeFast(i);
+    if (!d || d.isRoot) return null;
+    const sl = this._slot(i);
+    if (sl.k === undefined) {
+      const tag = d.isNote ? this.tagKindOf(i) : null;
+      if (tag === 'none') sl.k = null;
+      else if (tag) sl.k = tag;
+      else { const o = ruleKind(this.kinds, d); sl.k = o === undefined ? this.kindOf(i.parent) : o; }
     }
-    return kind;
+    return sl.k;
   }
 
-  tagKindOf(file) {
-    let kind = null;
-    try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (kind !== 'record' && kind !== 'audit' && kind !== 'none') kind = null;
-    this.tagKinds.set(file, kind);
-    return kind;
+  tagKindOf(f) {
+    let k = null; try { k = this.readTagKind(f) ?? null; } catch {}
+    if (k !== 'record' && k !== 'audit' && k !== 'none') k = null;
+    this.tagKinds.set(f, k); return k;
   }
 
-  canDisplayFile(file) {
-    const slot = this._slot(file);
-    let shown = slot.displayable;
-    if (shown === undefined) {
-      shown = Boolean(this.isDisplayable(file));
-      slot.displayable = shown;
+  canDisplayFile(f) { return (this._slot(f).d ??= Boolean(this.isDisplayable(f))); }
+
+  masksOf(f) {
+    let m = this.kindMasks.get(f);
+    if (m) return m;
+    m = { none: 0, record: 0, audit: 0 };
+    for (const c of f.children) {
+      if (describeFast(c).folder) { const x = this.masksOf(c); m.none |= x.none; m.record |= x.record; m.audit |= x.audit; }
+      else if (this.canDisplayFile(c)) m[this.kindOf(c) ?? 'none'] |= BIT[this.sectionOf(c)];
     }
-    return shown;
+    if (!f.children.length) m[this.kindOf(f) ?? 'none'] = BIT[this.sectionOf(f)];
+    this.kindMasks.set(f, m); return m;
   }
 
-  masksOf(folder) {
-    let masks = this.kindMasks.get(folder);
-    if (masks === undefined) {
-      masks = { none: 0, record: 0, audit: 0 };
-      const children = folder.children;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (describeFast(child).folder) {
-          const inner = this.masksOf(child);
-          masks.none |= inner.none;
-          masks.record |= inner.record;
-          masks.audit |= inner.audit;
-        } else if (this.canDisplayFile(child)) {
-          masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
-        }
-      }
-      if (children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
-      this.kindMasks.set(folder, masks);
+  visible(i, s, mode = null) { return Boolean(i) && (describeFast(i).folder ? (this.masksOf(i)[mode ?? 'none'] & BIT[s]) !== 0 : this.sectionOf(i) === s && (this.kindOf(i) ?? null) === (mode ?? null)); }
+
+  explainKind(i) {
+    const kind = this.kindOf(i);
+    if (isNote(i)) {
+      const tag = this.tagKinds.get(i);
+      if (tag === 'none') return { kind: null, type: this.readType(i)?.type || 'State' };
+      if (kind && tag === kind) { const tp = this.readType(i); return tp ? { kind, type: tp.type } : { kind, tag: TAG_KINDS.find(([, e]) => e === kind)[0] }; }
     }
-    return masks;
-  }
-
-  visible(item, section, mode = null) {
-    if (!item) return false;
-    if (describeFast(item).folder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
-    return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
-  }
-
-  propertyReason(item, kind) {
-    const tagged = this.tagKinds.get(item);
-    if (tagged === 'none') return { kind: null, type: this.readType(item)?.type || 'State' };
-    if (!kind || tagged !== kind) return null;
-    const typed = this.readType(item);
-    return typed ? { kind, type: typed.type } : { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
-  }
-
-  explainKind(item) {
-    const kind = this.kindOf(item), own = isNote(item) ? this.propertyReason(item, kind) : null;
-    if (own) return own;
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const rule = ruleMatch(this.kinds, describeFast(level));
-      if (rule) return { kind, rule, folder: level === item ? null : level.path };
-    }
-    const section = this.revealSection(item);
-    if (item instanceof TFolder && this.shows(item, section) && !this.visible(item, section)) return { kind, only: true };
-    return { kind };
+    for (let lv = i; lv && !isRoot(lv); lv = lv.parent) { const rule = ruleMatch(this.kinds, describeFast(lv)); if (rule) return { kind, rule, folder: lv === i ? null : lv.path }; }
+    const s = this.revealSection(i);
+    return i instanceof TFolder && this.shows(i, s) && !this.visible(i, s) ? { kind, only: true } : { kind };
   }
 }
 
 module.exports = {
-  CORE_PROPERTY_ORDER,
-  isRoot,
-  isNote,
-  kindOf,
-  describe,
-  describeFast,
-  propertyValue,
-  propertyEntry,
-  placeProperty,
-  kindOfTag,
-  tagKindOf,
-  typeOf,
-  setKindTag,
-  treeOrder,
-  toSection,
-  Classifier,
+  CORE_PROPERTY_ORDER, isRoot, isNote, kindOf, describe, describeFast, propertyValue, propertyEntry,
+  placeProperty, kindOfTag, tagKindOf, typeOf, setKindTag, treeOrder, toSection, Classifier,
 };
 
 },
@@ -6354,711 +5016,645 @@ module.exports = {
 const { AGENT, HUMAN, KIND_LINE, VAULT_RULES_HEADER, CONFLICT_MARKER, DATED_NAME } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { cleanLines, sameLines } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 
-function globToRegExp(glob) {
-  let source = '';
-  for (let index = 0; index < glob.length; index++) {
-    const char = glob[index];
-    if (char === '*' && glob[index + 1] === '*') {
-      if (glob[index + 2] === '/') {
-        source += '(?:.*/)?';
-        index += 2;
-      } else {
-        source += '.*';
-        index += 1;
-      }
-    } else if (char === '*') source += '[^/]*';
-    else if (char === '?') source += '[^/]';
-    else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`^${source}$`, 'iu');
-}
+const SIMPLE = /^[\x00-\x7f\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]*$/, DATE_CACHE = new Map();
+const low = (v) => String(v ?? '').toLowerCase();
+const globToRegExp = (g) => new RegExp(`^${g.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (m === '**/' ? '(?:.*/)?' : m === '**' ? '.*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : `\\${m}`))}$`, 'iu');
+const splitText = (t) => { const ls = String(t ?? '').split(/\r?\n/); if (ls[ls.length - 1] === '') ls.pop(); return ls; };
+const joinText = (ls, like) => { const e = String(like ?? '').includes('\r\n') ? '\r\n' : '\n'; return ls.length ? `${ls.join(e)}${e}` : ''; };
+const hasConflict = (t) => splitText(t).some((l) => CONFLICT_MARKER.test(l.trim()));
+const withoutConflict = (t) => joinText(conflictSides(splitText(t)), t);
 
-const SIMPLE_CASE = /^[\x00-\x7f\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]*$/;
-const DATE_KEY_CACHE = new Map();
-const MAX_DATE_CACHE = 8192;
-
-function parsePattern(pattern) {
-  let text = pattern.trim();
-  const negated = text.startsWith('!');
-  if (negated) text = text.slice(1).trim();
-  const foldersOnly = text.endsWith('/');
-  text = text.replace(/\/+$/, '');
-  const anchored = text.includes('/');
-  text = text.replace(/^\/+/, '');
-  if (!text) return null;
-  const hasWildcard = /[*?]/.test(text);
-  const simple = SIMPLE_CASE.test(text);
-  const literal = anchored && !hasWildcard ? text.toLowerCase() : null;
-  let exactName = null;
-  let suffixName = null;
-  let prefixName = null;
-  if (!anchored && simple) {
-    if (!hasWildcard) exactName = text.toLowerCase();
-    else if (text.startsWith('*') && !/[*?]/.test(text.slice(1))) suffixName = text.slice(1).toLowerCase();
-    else if (text.endsWith('*') && !/[*?]/.test(text.slice(0, -1))) prefixName = text.slice(0, -1).toLowerCase();
-  }
+function parsePattern(pat) {
+  let s = pat.trim();
+  const negated = s[0] === '!'; if (negated) s = s.slice(1).trim();
+  const foldersOnly = s.endsWith('/'); s = s.replace(/\/+$/, '');
+  const anchored = s.includes('/'); s = s.replace(/^\/+/, '');
+  if (!s) return null;
+  const wild = /[*?]/.test(s), simple = SIMPLE.test(s), l = low(s), literal = anchored && !wild ? l : null;
   return {
-    negated,
-    anchored,
-    foldersOnly,
-    literal,
-    simpleLiteral: simple && literal !== null,
-    exactName,
-    suffixName,
-    prefixName,
-    regex: globToRegExp(text),
+    negated, anchored, foldersOnly, literal, simpleLiteral: simple && literal !== null,
+    exactName: !anchored && simple && !wild ? l : null,
+    suffixName: !anchored && simple && wild && s[0] === '*' && !/[*?]/.test(s.slice(1)) ? l.slice(1) : null,
+    prefixName: !anchored && simple && wild && s.endsWith('*') && !/[*?]/.test(s.slice(0, -1)) ? l.slice(0, -1) : null,
+    regex: globToRegExp(s),
   };
-}
-
-function splitText(text) {
-  const lines = String(text ?? '').split(/\r?\n/);
-  if (lines[lines.length - 1] === '') lines.pop();
-  return lines;
-}
-
-function joinText(lines, like) {
-  const eol = String(like ?? '').includes('\r\n') ? '\r\n' : '\n';
-  return lines.length ? `${lines.join(eol)}${eol}` : '';
-}
-
-function hasConflict(text) {
-  return splitText(text).some((line) => CONFLICT_MARKER.test(line.trim()));
 }
 
 function conflictSides(lines) {
-  let ancestor = false;
-  return lines.filter((line) => {
-    const text = String(typeof line === 'string' ? line : line?.text ?? '').trim();
-    if (CONFLICT_MARKER.test(text)) {
-      ancestor = text.startsWith('|||||||');
-      return false;
-    }
-    return !ancestor;
-  });
-}
-
-function withoutConflict(text) {
-  return joinText(conflictSides(splitText(text)), text);
+  let anc = false;
+  return lines.filter((l) => { const t = String(typeof l === 'string' ? l : l?.text ?? '').trim(); return CONFLICT_MARKER.test(t) ? ((anc = t.startsWith('|||||||')), false) : !anc; });
 }
 
 function compileRules(rules) {
-  const pathMap = new Map();
-  const nameMap = new Map();
-  const otherRules = [];
-  for (let i = 0; i < rules.length; i++) {
-    const rule = rules[i];
-    Object.defineProperty(rule, '_idx', { value: i, enumerable: false, configurable: true });
-    if (rule.simpleLiteral) {
-      let entry = pathMap.get(rule.literal);
-      if (!entry) {
-        entry = { fileHit: null, folderHit: null };
-        pathMap.set(rule.literal, entry);
-      }
-      entry.folderHit = rule;
-      if (!rule.foldersOnly) entry.fileHit = rule;
-    } else if (rule.exactName !== null && rule.exactName !== undefined) {
-      let entry = nameMap.get(rule.exactName);
-      if (!entry) {
-        entry = { fileHit: null, folderHit: null };
-        nameMap.set(rule.exactName, entry);
-      }
-      entry.folderHit = rule;
-      if (!rule.foldersOnly) entry.fileHit = rule;
-    } else {
-      otherRules.push(rule);
-    }
-  }
-  otherRules.reverse();
-  const compiled = { pathMap, nameMap, otherRules };
-  Object.defineProperty(rules, '_compiled', { value: compiled, enumerable: false, configurable: true });
-  return compiled;
+  const pathMap = new Map(), nameMap = new Map(), other = [];
+  const put = (m, k, r) => { const e = m.get(k) ?? (m.set(k, { f: null, d: null }), m.get(k)); e.d = r; if (!r.foldersOnly) e.f = r; };
+  rules.forEach((r, i) => { Object.defineProperty(r, '_i', { value: i, configurable: true }); if (r.simpleLiteral) put(pathMap, r.literal, r); else if (r.exactName != null) put(nameMap, r.exactName, r); else other.push(r); });
+  other.reverse();
+  const c = { pathMap, nameMap, other };
+  Object.defineProperty(rules, '_c', { value: c, configurable: true });
+  return c;
 }
 
-function parseRules(lines) {
-  const rules = [];
-  for (const entry of conflictSides(lines)) {
-    const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
-    const text = original.trim();
-    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text) || KIND_LINE.test(text)) continue;
-    const pattern = parsePattern(text);
-    if (!pattern) continue;
-    rules.push({
-      section: pattern.negated ? HUMAN : AGENT,
-      anchored: pattern.anchored,
-      foldersOnly: pattern.foldersOnly,
-      literal: pattern.literal,
-      simpleLiteral: pattern.simpleLiteral,
-      exactName: pattern.exactName,
-      suffixName: pattern.suffixName,
-      prefixName: pattern.prefixName,
-      regex: pattern.regex,
-      text,
-      source: typeof entry === 'string' ? null : entry?.source ?? null,
-      line: typeof entry === 'string' ? null : entry?.line ?? null,
-    });
+function parseRuleList(lines, isKind) {
+  const out = [];
+  for (const e of conflictSides(lines)) {
+    const text = String(typeof e === 'string' ? e : e?.text ?? '').trim();
+    if (!text || text[0] === '#' || CONFLICT_MARKER.test(text)) continue;
+    const m = KIND_LINE.exec(text);
+    if (isKind ? !m : Boolean(m)) continue;
+    const p = parsePattern(isKind ? m[2] : text);
+    if (!p) continue;
+    const meta = typeof e === 'string' ? { source: null, line: null } : { source: e?.source ?? null, line: e?.line ?? null };
+    out.push({ ...(isKind ? { kind: p.negated ? null : m[1].toLowerCase(), prefix: m[1].toLowerCase() } : { section: p.negated ? HUMAN : AGENT }), ...p, text, ...meta });
   }
-  compileRules(rules);
-  return rules;
+  compileRules(out);
+  return out;
 }
 
-function parseKindRules(lines) {
-  const rules = [];
-  for (const entry of conflictSides(lines)) {
-    const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
-    const text = original.trim();
-    const match = KIND_LINE.exec(text);
-    const pattern = match ? parsePattern(match[2]) : null;
-    if (!pattern) continue;
-    rules.push({
-      kind: pattern.negated ? null : match[1].toLowerCase(),
-      prefix: match[1].toLowerCase(),
-      anchored: pattern.anchored,
-      foldersOnly: pattern.foldersOnly,
-      literal: pattern.literal,
-      simpleLiteral: pattern.simpleLiteral,
-      exactName: pattern.exactName,
-      suffixName: pattern.suffixName,
-      prefixName: pattern.prefixName,
-      regex: pattern.regex,
-      text,
-      source: typeof entry === 'string' ? null : entry?.source ?? null,
-      line: typeof entry === 'string' ? null : entry?.line ?? null,
-    });
-  }
-  compileRules(rules);
-  return rules;
+const parseRules = (ls) => parseRuleList(ls, false), parseKindRules = (ls) => parseRuleList(ls, true);
+
+function matchRule(r, it, lo) {
+  if (r.foldersOnly && !it.folder) return false;
+  if (r.simpleLiteral) return (lo.p ??= low(it.path)) === r.literal;
+  if (r.exactName != null) return (lo.n ??= low(it.name)) === r.exactName;
+  if (r.suffixName != null) return (lo.n ??= low(it.name)).endsWith(r.suffixName);
+  if (r.prefixName != null) return (lo.n ??= low(it.name)).startsWith(r.prefixName);
+  return r.regex.test(r.anchored ? it.path : it.name);
 }
 
-function ruleMatch(rules, item, skipPath = null) {
-  const len = rules.length;
-  if (!len) return null;
-  let lowerPath = item.lowerPath;
-  let lowerName = item.lowerName;
-  if (skipPath === null || skipPath === undefined) {
-    const compiled = rules._compiled ?? compileRules(rules);
-    let best = null;
-    let bestIdx = -1;
-    if (compiled.pathMap.size > 0) {
-      if (lowerPath === undefined) lowerPath = String(item.path ?? '').toLowerCase();
-      const entry = compiled.pathMap.get(lowerPath);
-      if (entry) {
-        const hit = item.folder ? entry.folderHit : entry.fileHit;
-        if (hit) {
-          best = hit;
-          bestIdx = hit._idx;
-        }
-      }
-    }
-    if (compiled.nameMap.size > 0) {
-      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-      const entry = compiled.nameMap.get(lowerName);
-      if (entry) {
-        const hit = item.folder ? entry.folderHit : entry.fileHit;
-        if (hit && hit._idx > bestIdx) {
-          best = hit;
-          bestIdx = hit._idx;
-        }
-      }
-    }
-    const others = compiled.otherRules;
-    for (let i = 0; i < others.length; i++) {
-      const rule = others[i];
-      if (rule._idx <= bestIdx) break;
-      if (rule.foldersOnly && !item.folder) continue;
-      let hit = false;
-      if (rule.suffixName !== null && rule.suffixName !== undefined) {
-        if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-        hit = lowerName.endsWith(rule.suffixName);
-      } else if (rule.prefixName !== null && rule.prefixName !== undefined) {
-        if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-        hit = lowerName.startsWith(rule.prefixName);
-      } else {
-        hit = rule.regex.test(rule.anchored ? item.path : item.name);
-      }
-      if (hit) return rule;
-    }
+function ruleMatch(rules, it, skipPath = null) {
+  if (!rules.length) return null;
+  const lo = { p: it.lowerPath, n: it.lowerName };
+  if (skipPath == null) {
+    const { pathMap, nameMap, other } = rules._c ?? compileRules(rules);
+    let best = null, bi = -1;
+    const pick = (e) => { const h = e ? (it.folder ? e.d : e.f) : null; if (h && h._i > bi) { best = h; bi = h._i; } };
+    if (pathMap.size) pick(pathMap.get(lo.p ??= low(it.path)));
+    if (nameMap.size) pick(nameMap.get(lo.n ??= low(it.name)));
+    for (const r of other) { if (r._i <= bi) break; if (matchRule(r, it, lo)) return r; }
     return best;
   }
   const skip = skipPath.toLowerCase();
-  for (let i = len - 1; i >= 0; i--) {
-    const rule = rules[i];
-    if (rule.foldersOnly && !item.folder) continue;
-    if (rule.literal === skip) continue;
-    let hit = false;
-    if (rule.simpleLiteral) {
-      if (lowerPath === undefined) lowerPath = String(item.path ?? '').toLowerCase();
-      hit = lowerPath === rule.literal;
-    } else if (rule.exactName !== null && rule.exactName !== undefined) {
-      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-      hit = lowerName === rule.exactName;
-    } else if (rule.suffixName !== null && rule.suffixName !== undefined) {
-      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-      hit = lowerName.endsWith(rule.suffixName);
-    } else if (rule.prefixName !== null && rule.prefixName !== undefined) {
-      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
-      hit = lowerName.startsWith(rule.prefixName);
-    } else {
-      hit = rule.regex.test(rule.anchored ? item.path : item.name);
-    }
-    if (hit) return rule;
-  }
+  for (let i = rules.length - 1; i >= 0; i--) if (rules[i].literal !== skip && matchRule(rules[i], it, lo)) return rules[i];
   return null;
 }
 
-function ruleSection(rules, item, skipPath = null) {
-  return ruleMatch(rules, item, skipPath)?.section ?? null;
+const ruleSection = (r, it, skip = null) => ruleMatch(r, it, skip)?.section ?? null;
+const ruleKind = (r, it) => ruleMatch(r, it)?.kind;
+const isLiteralLineFor = (l, p) => parseRules([l])[0]?.literal === p.toLowerCase();
+const isLiteralKindLineFor = (l, p) => parseKindRules([l])[0]?.literal === p.toLowerCase();
+const lineFor = (p, s) => `${s === HUMAN ? '!' : ''}/${p}`;
+const kindLineFor = (p, k, set) => `${k}: ${set ? '' : '!'}/${p}`;
+const linesForMove = (ls, it, tgt, par, base = []) => { const kept = ls.filter((l) => !isLiteralLineFor(l, it.path)); return (ruleSection(parseRules([...base, ...kept]), it) ?? par) === tgt ? kept : [...kept, lineFor(it.path, tgt)]; };
+
+function editRules(text, dev, it, { match, state, want, line, target = 'vault' }) {
+  const ls = splitText(text), kept = ls.filter((l) => !match(l, it.path)), device = dev.filter((l) => !match(l, it.path)), cur = () => state([...kept, ...device]);
+  if (cur() !== want) { if (target === 'vault') { if (!cleanLines(kept).length && kept.length === ls.length) kept.unshift(VAULT_RULES_HEADER); kept.push(line); } else device.push(line); }
+  if (cur() !== want) device.push(line);
+  return { text: sameLines(kept, ls) ? text : joinText(kept, text), device };
 }
 
-function isLiteralLineFor(line, path) {
-  const [rule] = parseRules([line]);
-  return rule?.literal === path.toLowerCase();
-}
-
-function lineFor(path, section) {
-  return `${section === HUMAN ? '!' : ''}/${path}`;
-}
-
-function linesForMove(lines, item, target, parentSection, baseLines = []) {
-  const kept = lines.filter((line) => !isLiteralLineFor(line, item.path));
-  const natural = ruleSection(parseRules([...baseLines, ...kept]), item) ?? parentSection;
-  return natural === target ? kept : [...kept, lineFor(item.path, target)];
-}
-
-function vaultRulesForMove(text, deviceLines, item, target, parentSection) {
-  const lines = splitText(text);
-  const kept = lines.filter((line) => !isLiteralLineFor(line, item.path));
-  const device = deviceLines.filter((line) => !isLiteralLineFor(line, item.path));
-  const section = () => ruleSection(parseRules([...kept, ...device]), item) ?? parentSection;
-  if (section() !== target) {
-    if (cleanLines(kept).length === 0 && kept.length === lines.length) kept.unshift(VAULT_RULES_HEADER);
-    kept.push(lineFor(item.path, target));
-  }
-  if (section() !== target) device.push(lineFor(item.path, target));
-  return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
-}
-
-function isLiteralKindLineFor(line, path) {
-  const [rule] = parseKindRules([line]);
-  return rule?.literal === path.toLowerCase();
-}
-
-function kindLineFor(path, kind, set) {
-  return `${kind}: ${set ? '' : '!'}/${path}`;
-}
-
-function ruleKind(rules, item) {
-  const rule = ruleMatch(rules, item);
-  return rule ? rule.kind : undefined;
-}
-
-function kindRulesFor(text, deviceLines, item, kind, set, parentKind, target = 'vault') {
-  const want = set ? kind : null;
-  const lines = splitText(text);
-  const kept = lines.filter((line) => !isLiteralKindLineFor(line, item.path));
-  const device = deviceLines.filter((line) => !isLiteralKindLineFor(line, item.path));
-  const state = () => {
-    const own = ruleKind(parseKindRules([...kept, ...device]), item);
-    return own === undefined ? parentKind : own;
-  };
-  if (state() !== want) {
-    if (target === 'vault') {
-      if (cleanLines(kept).length === 0 && kept.length === lines.length) kept.unshift(VAULT_RULES_HEADER);
-      kept.push(kindLineFor(item.path, kind, set));
-    } else device.push(kindLineFor(item.path, kind, set));
-  }
-  if (state() !== want) device.push(kindLineFor(item.path, kind, set));
-  return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
-}
+const vaultRulesForMove = (t, d, it, tgt, par) => editRules(t, d, it, { match: isLiteralLineFor, state: (a) => ruleSection(parseRules(a), it) ?? par, want: tgt, line: lineFor(it.path, tgt) });
+const kindRulesFor = (t, d, it, k, set, par, target = 'vault') => editRules(t, d, it, { match: isLiteralKindLineFor, state: (a) => { const o = ruleKind(parseKindRules(a), it); return o === undefined ? par : o; }, want: set ? k : null, line: kindLineFor(it.path, k, set), target });
 
 function dateKey(name) {
-  const str = typeof name === 'string' ? name : String(name ?? '');
-  if (str.length < 7) return null;
-  const c0 = str.charCodeAt(0);
-  if (c0 < 48 || c0 > 57) return null;
-  let cached = DATE_KEY_CACHE.get(str);
-  if (cached !== undefined) return cached;
-  const match = DATED_NAME.exec(str);
-  if (!match) {
-    cached = null;
-  } else {
-    const [, year, m1, d1, m2, d2, m3] = match;
-    cached = `${year}${m1 ?? m2 ?? m3}${d1 ?? d2 ?? '00'}`;
-  }
-  if (DATE_KEY_CACHE.size >= MAX_DATE_CACHE) DATE_KEY_CACHE.clear();
-  DATE_KEY_CACHE.set(str, cached);
-  return cached;
-}
-
-function reorderDatedGroup(result, slots, keys) {
-  const count = slots.length;
-  const order = new Array(count);
-  for (let i = 0; i < count; i++) order[i] = i;
-  order.sort((a, b) => (keys[a] === keys[b] ? a - b : keys[a] < keys[b] ? 1 : -1));
-  const picked = new Array(count);
-  for (let i = 0; i < count; i++) picked[i] = result[slots[order[i]]];
-  for (let i = 0; i < count; i++) result[slots[i]] = picked[i];
+  const s = typeof name === 'string' ? name : String(name ?? '');
+  if (s.length < 7 || s.charCodeAt(0) < 48 || s.charCodeAt(0) > 57) return null;
+  let c = DATE_CACHE.get(s);
+  if (c !== undefined) return c;
+  const m = DATED_NAME.exec(s);
+  c = m ? `${m[1]}${m[2] ?? m[4] ?? m[6]}${m[3] ?? m[5] ?? '00'}` : null;
+  if (DATE_CACHE.size >= 8192) DATE_CACHE.clear();
+  DATE_CACHE.set(s, c);
+  return c;
 }
 
 function newestFirst(items, isFolder, nameOf) {
-  const len = items.length;
-  if (len < 2) return items.slice();
-  let folderSlots = null;
-  let folderKeys = null;
-  let foldersOrdered = true;
-  let fileSlots = null;
-  let fileKeys = null;
-  let filesOrdered = true;
-  for (let i = 0; i < len; i++) {
-    const item = items[i];
-    const folder = isFolder(item);
-    const key = dateKey(nameOf(item));
-    if (key === null) continue;
-    if (folder) {
-      if (!folderSlots) {
-        folderSlots = [i];
-        folderKeys = [key];
-      } else {
-        if (foldersOrdered && folderKeys[folderKeys.length - 1] < key) foldersOrdered = false;
-        folderSlots.push(i);
-        folderKeys.push(key);
-      }
-    } else if (!fileSlots) {
-      fileSlots = [i];
-      fileKeys = [key];
-    } else {
-      if (filesOrdered && fileKeys[fileKeys.length - 1] < key) filesOrdered = false;
-      fileSlots.push(i);
-      fileKeys.push(key);
-    }
-  }
-  const sortFolders = folderSlots !== null && folderSlots.length > 1 && !foldersOrdered;
-  const sortFiles = fileSlots !== null && fileSlots.length > 1 && !filesOrdered;
-  const result = items.slice();
-  if (sortFolders) reorderDatedGroup(result, folderSlots, folderKeys);
-  if (sortFiles) reorderDatedGroup(result, fileSlots, fileKeys);
-  return result;
+  if (items.length < 2) return items.slice();
+  const gs = [{ s: [], k: [], ok: true }, { s: [], k: [], ok: true }];
+  items.forEach((it, i) => { const k = dateKey(nameOf(it)); if (k === null) return; const g = gs[isFolder(it) ? 0 : 1]; if (g.ok && g.k.length && g.k[g.k.length - 1] < k) g.ok = false; g.s.push(i); g.k.push(k); });
+  const res = items.slice();
+  for (const { s, k, ok } of gs) { if (!ok && s.length >= 2) { const ord = s.map((_, i) => i).sort((a, b) => (k[a] === k[b] ? a - b : k[a] < k[b] ? 1 : -1)).map((i) => res[s[i]]); s.forEach((sl, i) => { res[sl] = ord[i]; }); } }
+  return res;
 }
 
 function parseSwitcher(text) {
   const groups = [];
-  let group = [];
+  let g = [];
   for (const raw of String(text ?? '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) {
-      if (group.length) groups.push(group);
-      group = [];
-      continue;
-    }
-    if (line.startsWith('#')) continue;
-    const at = line.lastIndexOf('=');
-    const folder = (at < 0 ? line : line.slice(0, at)).trim().replace(/^\/+|\/+$/g, '');
-    const icon = at < 0 ? '' : line.slice(at + 1).trim().replace(/^lucide-/i, '').toLowerCase();
-    if (folder) group.push({ folder, icon: /^[a-z0-9-]+$/.test(icon) ? icon : 'folder' });
+    const l = raw.trim();
+    if (!l) { if (g.length) { groups.push(g); g = []; } continue; }
+    if (l[0] === '#') continue;
+    const at = l.lastIndexOf('='), folder = (at < 0 ? l : l.slice(0, at)).trim().replace(/^\/+|\/+$/g, ''), icon = at < 0 ? '' : l.slice(at + 1).trim().replace(/^lucide-/i, '').toLowerCase();
+    if (folder) g.push({ folder, icon: /^[a-z0-9-]+$/.test(icon) ? icon : 'folder' });
   }
-  if (group.length) groups.push(group);
+  if (g.length) groups.push(g);
   return groups;
 }
 
 function renameInRules(lines, oldPath, newPath) {
   const from = oldPath.toLowerCase();
-  let changed = false;
-  const next = lines.map((line) => {
-    if (line.trimStart().startsWith('#')) return line;
-    const match = /^(\s*(?:(?:record|audit):\s*)?!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/i.exec(line);
-    if (!match) return line;
-    const [, bang, lead, body, trail, space] = match;
-    if (!lead && !body.includes('/')) return line;
-    const lower = body.toLowerCase();
-    let rest;
-    if (lower === from) rest = '';
-    else if (lower.startsWith(`${from}/`)) rest = body.slice(from.length);
-    else return line;
-    changed = true;
-    return `${bang}${lead}${newPath}${rest}${trail}${space}`;
+  let ch = false;
+  const next = lines.map((l) => {
+    if (l.trimStart()[0] === '#') return l;
+    const m = /^(\s*(?:(?:record|audit):\s*)?!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/i.exec(l);
+    if (!m || (!m[2] && !m[3].includes('/'))) return l;
+    const lo = m[3].toLowerCase(), rest = lo === from ? '' : lo.startsWith(`${from}/`) ? m[3].slice(from.length) : null;
+    return rest === null ? l : ((ch = true), `${m[1]}${m[2]}${newPath}${rest}${m[4]}${m[5]}`);
   });
-  return changed ? next : null;
+  return ch ? next : null;
 }
 
-function renameInRuleText(text, oldPath, newPath) {
-  const next = renameInRules(text.split(/\r?\n/), oldPath, newPath);
-  return next ? next.join(text.includes('\r\n') ? '\r\n' : '\n') : null;
-}
+const renameInRuleText = (t, o, n) => { const nx = renameInRules(t.split(/\r?\n/), o, n); return nx ? nx.join(t.includes('\r\n') ? '\r\n' : '\n') : null; };
+const ruleLinesOf = (t) => cleanLines(conflictSides(splitText(t)));
+const sourcedLines = (vt, dl) => [...splitText(vt).map((text, i) => ({ text, source: 'vault', line: i + 1 })), ...dl.map((text, i) => ({ text, source: 'device', line: i + 1 }))];
 
-function ruleLinesOf(text) {
-  return cleanLines(conflictSides(splitText(text)));
-}
-
-function sourcedLines(vaultText, deviceLines) {
-  return [
-    ...splitText(vaultText).map((text, index) => ({ text, source: 'vault', line: index + 1 })),
-    ...deviceLines.map((text, index) => ({ text, source: 'device', line: index + 1 })),
-  ];
-}
-
-function shareLines(text, deviceLines, items = []) {
-  const lines = splitText(text);
-  const present = new Set(lines.map((line) => line.trim()));
-  const all = joinText([...lines, ...deviceLines], text);
-  const fewer = joinText([...lines, ...deviceLines.filter((line) => !present.has(line.trim()))], text);
-  const before = parseRules([...lines, ...deviceLines]);
-  const after = parseRules(splitText(fewer));
-  return items.every((item) => ruleSection(before, item) === ruleSection(after, item)) ? fewer : all;
-}
-
-function diffLineHunks(base, target) {
-  let pre = 0;
-  const maxPre = Math.min(base.length, target.length);
-  while (pre < maxPre && base[pre] === target[pre]) pre++;
-  let suf = 0;
-  while (suf < base.length - pre && suf < target.length - pre
-    && base[base.length - 1 - suf] === target[target.length - 1 - suf]) {
-    suf++;
-  }
-  const midA = base.slice(pre, base.length - suf);
-  const midB = target.slice(pre, target.length - suf);
-  if (!midA.length && !midB.length) return [];
-  const m = midA.length, n = midB.length;
-  if (m * n > 250000) return [{ start: pre, end: base.length - suf, lines: midB }];
-  const cols = n + 1;
-  const dp = new Int32Array((m + 1) * cols);
-  for (let i = m - 1; i >= 0; i--) {
-    const row = i * cols, nextRow = (i + 1) * cols;
-    for (let j = n - 1; j >= 0; j--) {
-      if (midA[i] === midB[j]) dp[row + j] = dp[nextRow + j + 1] + 1;
-      else dp[row + j] = dp[nextRow + j] >= dp[row + j + 1] ? dp[nextRow + j] : dp[row + j + 1];
-    }
-  }
-  const hunks = [];
-  let i = 0, j = 0;
-  while (i < m || j < n) {
-    if (i < m && j < n && midA[i] === midB[j]) {
-      i++;
-      j++;
-      continue;
-    }
-    const startA = i, startB = j;
-    while (i < m || j < n) {
-      if (i < m && j < n && midA[i] === midB[j]) break;
-      const down = i < m ? dp[(i + 1) * cols + j] : -1;
-      const right = j < n ? dp[i * cols + j + 1] : -1;
-      if (i < m && (j >= n || down >= right)) i++;
-      else j++;
-    }
-    hunks.push({ start: pre + startA, end: pre + i, lines: midB.slice(startB, j) });
-  }
-  return hunks;
-}
-
-function sameHunk(a, b) {
-  return a.start === b.start && a.end === b.end && a.lines.length === b.lines.length
-    && a.lines.every((line, index) => line === b.lines[index]);
+function shareLines(text, dev, items = []) {
+  const ls = splitText(text), has = new Set(ls.map((l) => l.trim()));
+  const all = joinText([...ls, ...dev], text), fewer = joinText([...ls, ...dev.filter((l) => !has.has(l.trim()))], text);
+  const b = parseRules([...ls, ...dev]), a = parseRules(splitText(fewer));
+  return items.every((i) => ruleSection(b, i) === ruleSection(a, i)) ? fewer : all;
 }
 
 function mergeRuleText(base, ours, theirs) {
-  const b = base ?? '';
-  const o = ours ?? '';
-  const t = theirs ?? '';
-  if (o === t) return { text: o, conflict: false };
-  if (o === b) return { text: t, conflict: false };
+  const b = base ?? '', o = ours ?? '', t = theirs ?? '';
+  if (o === t || o === b) return { text: o === b ? t : o, conflict: false };
   if (t === b) return { text: o, conflict: false };
   if (hasConflict(o) || hasConflict(t)) return { text: null, conflict: true };
-  const baseLines = splitText(b);
-  const hunksO = diffLineHunks(baseLines, splitText(o)).map((h) => ({ ...h, side: 'ours' }));
-  const hunksT = diffLineHunks(baseLines, splitText(t)).map((h) => ({ ...h, side: 'theirs' }));
-  const all = [...hunksO, ...hunksT].sort((x, y) => x.start - y.start || x.end - y.end);
-  const out = [];
-  let cursor = 0;
-  for (let index = 0; index < all.length; index++) {
-    const current = all[index];
-    if (current.start < cursor) return { text: null, conflict: true };
-    while (cursor < current.start) out.push(baseLines[cursor++]);
-    const next = all[index + 1];
-    if (next && current.start < current.end && sameHunk(current, next)) {
-      out.push(...current.lines);
-      cursor = current.end;
-      index++;
-      continue;
-    }
-    if (next && next.start < current.end) return { text: null, conflict: true };
-    if (next && current.start === current.end && next.start === next.end && next.start === current.start) {
-      const first = current.side === 'theirs' ? current : next;
-      const second = current.side === 'theirs' ? next : current;
-      const seen = new Set();
-      for (const line of [...first.lines, ...second.lines]) {
-        if (seen.has(line)) continue;
-        if (line === VAULT_RULES_HEADER && out.includes(VAULT_RULES_HEADER)) continue;
-        seen.add(line);
-        out.push(line);
+  const { diffKeys } = __orbitUse("orbit-core/ui/diff.js"), bl = splitText(b), ol = splitText(o), tl = splitText(t);
+  const hunks = (arr, side) => diffKeys(bl, arr).map((h) => ({ s: h.a0, e: h.a1, ls: arr.slice(h.b0, h.b1), side }));
+  const all = [...hunks(ol, 0), ...hunks(tl, 1)].sort((x, y) => x.s - y.s || x.e - y.e), out = [];
+  let cur = 0;
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i], nx = all[i + 1];
+    if (a.s < cur) return { text: null, conflict: true };
+    while (cur < a.s) out.push(bl[cur++]);
+    if (nx && a.side !== nx.side) {
+      if (a.s === a.e && nx.s === nx.e && a.s === nx.s) {
+        const [f, s] = a.side ? [a, nx] : [nx, a], seen = new Set();
+        for (const l of [...f.ls, ...s.ls]) if (!seen.has(l) && !(l === VAULT_RULES_HEADER && out.includes(VAULT_RULES_HEADER))) { seen.add(l); out.push(l); }
+        i++; continue;
       }
-      index++;
-      continue;
+      if (a.s === nx.s && a.e === nx.e && sameLines(a.ls, nx.ls)) { out.push(...a.ls); cur = a.e; i++; continue; }
+      if (nx.s < a.e || (nx.s === a.s && (a.e > a.s || nx.e > nx.s))) return { text: null, conflict: true };
     }
-    out.push(...current.lines);
-    cursor = current.end;
+    out.push(...a.ls); cur = a.e;
   }
-  while (cursor < baseLines.length) out.push(baseLines[cursor++]);
+  while (cur < bl.length) out.push(bl[cur++]);
   return { text: joinText(out, o || t), conflict: false };
 }
 
 module.exports = {
-  globToRegExp,
-  parsePattern,
-  splitText,
-  joinText,
-  hasConflict,
-  conflictSides,
-  withoutConflict,
-  parseRules,
-  parseKindRules,
-  ruleMatch,
-  ruleSection,
-  isLiteralLineFor,
-  lineFor,
-  linesForMove,
-  vaultRulesForMove,
-  isLiteralKindLineFor,
-  kindLineFor,
-  ruleKind,
-  kindRulesFor,
-  dateKey,
-  newestFirst,
-  parseSwitcher,
-  renameInRules,
-  renameInRuleText,
-  ruleLinesOf,
-  sourcedLines,
-  shareLines,
-  mergeRuleText,
+  globToRegExp, parsePattern, splitText, joinText, hasConflict, conflictSides, withoutConflict,
+  parseRules, parseKindRules, ruleMatch, ruleSection, isLiteralLineFor, lineFor, linesForMove,
+  vaultRulesForMove, isLiteralKindLineFor, kindLineFor, ruleKind, kindRulesFor, dateKey, newestFirst,
+  parseSwitcher, renameInRules, renameInRuleText, ruleLinesOf, sourcedLines, shareLines, mergeRuleText,
 };
+
+},
+"orbit-core/ui/diff.js": (module, exports) => {
+"use strict";
+
+const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
+const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
+const SCRATCH_KEEP_LENGTH = 65536;
+const SCRATCH_DEFAULT_LENGTH = 256;
+
+let scratchA = new Int32Array(256);
+let scratchB = new Int32Array(256);
+let scratchVf = new Int32Array(512);
+let scratchVb = new Int32Array(512);
+const scratchSnake = new Int32Array(6);
+let scratchBusy = false;
+let nextDiffCacheId = 1;
+const lineDiffByKey = new Map();
+let lineDiffCacheChars = 0;
+
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
+}
+
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const len = str.length;
+  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len > 0) {
+    const tail = str.charCodeAt(len - 1);
+    h1 = Math.imul(h1 ^ tail, 0x01000193);
+  }
+  return `${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
+  const n = a1 - a0;
+  const m = b1 - b0;
+  const delta = n - m;
+  const odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
+
+  vf[offset + 1] = 0;
+  vb[offset + 1] = 0;
+
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const down = k === -d || (k !== d && vf[offset + k - 1] < vf[offset + k + 1]);
+      const xs0 = down ? vf[offset + k + 1] : vf[offset + k - 1] + 1;
+      const ys0 = xs0 - k;
+      let x = xs0;
+      let y = ys0;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) {
+        x++;
+        y++;
+      }
+      vf[offset + k] = x;
+
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
+          const total = 2 * d - 1;
+          if (total > budget) return false;
+          outSnake[0] = a0 + xs0;
+          outSnake[1] = b0 + ys0;
+          outSnake[2] = a0 + x;
+          outSnake[3] = b0 + y;
+          outSnake[4] = d;
+          outSnake[5] = d - 1;
+          return true;
+        }
+      }
+    }
+
+    if (2 * d > budget) continue;
+
+    for (let c = -d; c <= d; c += 2) {
+      const up = c === -d || (c !== d && vb[offset + c - 1] < vb[offset + c + 1]);
+      const us0 = up ? vb[offset + c + 1] : vb[offset + c - 1] + 1;
+      const vs0 = us0 - c;
+      let u = us0;
+      let v = vs0;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) {
+        u++;
+        v++;
+      }
+      vb[offset + c] = u;
+
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[offset + k] >= n - u) {
+          outSnake[0] = a0 + n - u;
+          outSnake[1] = b0 + m - v;
+          outSnake[2] = a0 + n - us0;
+          outSnake[3] = b0 + m - vs0;
+          outSnake[4] = d;
+          outSnake[5] = d;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.length ? out[out.length - 1] : null;
+  if (last && last.a1 === a0 && last.b1 === b0) {
+    last.a1 = a1;
+    last.b1 = b1;
+  } else {
+    out.push({ a0, a1, b0, b1 });
+  }
+}
+
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0;
+  const m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
+    return true;
+  }
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
+  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
+  const leftBudget = outSnake[4], rightBudget = outSnake[5];
+  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
+  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
+}
+
+function ensureInt32Capacity(buf, needed) {
+  if (buf.length >= needed) return buf;
+  let size = buf.length || 256;
+  while (size < needed) size *= 2;
+  return new Int32Array(size);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
+  let start = 0;
+  let endA = a.length;
+  let endB = b.length;
+  if (!keyOf) {
+    while (start < endA && start < endB && a[start] === b[start]) start++;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  } else {
+    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
+    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
+  }
+
+  const n = endA - start;
+  const m = endB - start;
+  if (!n && !m) return [];
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || maxEdits <= 0) return whole;
+
+  const limit = Math.min(n + m, maxEdits);
+  const half = Math.ceil(limit / 2);
+  const offset = half + 1;
+  const vLen = 2 * offset + 3;
+
+  const useScratch = !scratchBusy;
+  if (useScratch) scratchBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (useScratch) {
+      scratchA = ensureInt32Capacity(scratchA, n);
+      scratchB = ensureInt32Capacity(scratchB, m);
+      scratchVf = ensureInt32Capacity(scratchVf, vLen);
+      scratchVb = ensureInt32Capacity(scratchVb, vLen);
+      A = scratchA;
+      B = scratchB;
+      vf = scratchVf;
+      vb = scratchVb;
+      snake = scratchSnake;
+    } else {
+      A = new Int32Array(n);
+      B = new Int32Array(m);
+      vf = new Int32Array(vLen);
+      vb = new Int32Array(vLen);
+      snake = new Int32Array(6);
+    }
+
+    const ids = new Map();
+    let nextId = 0;
+    if (!keyOf) {
+      for (let i = 0; i < n; i++) {
+        const k = a[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = b[start + j];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const k = keyOf(a[start + i]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = keyOf(b[start + j]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    }
+
+    const out = [];
+    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
+    return out;
+  } finally {
+    if (useScratch) {
+      scratchBusy = false;
+      if (scratchA.length > SCRATCH_KEEP_LENGTH || scratchB.length > SCRATCH_KEEP_LENGTH || scratchVf.length > SCRATCH_KEEP_LENGTH) releaseScratch();
+    }
+  }
+}
+
+function releaseScratch() {
+  scratchA = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchB = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchVf = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+  scratchVb = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+}
+
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+
+function wordRanges(a, b, maxEdits = 400) {
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const sa = new Int32Array(left.length + 1);
+  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
+  const sb = new Int32Array(right.length + 1);
+  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+
+function hunkWords(diff, h) {
+  if (!diff || !h) return null;
+  if (h.words !== undefined && h.words !== null) return h.words;
+  const gone = h.a1 - h.a0;
+  const fresh = h.b1 - h.b0;
+  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
+  const pairs = [];
+  for (let i = 0; i < Math.min(gone, fresh); i++) {
+    pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
+  }
+  h.words = pairs;
+  return pairs;
+}
+
+function splitNormalizedLines(raw) {
+  const str = String(raw ?? "");
+  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
+}
+
+function forgetOldestDiff() {
+  const oldest = lineDiffByKey.keys().next().value;
+  if (oldest === undefined) return false;
+  lineDiffCacheChars -= lineDiffByKey.get(oldest).chars;
+  lineDiffByKey.delete(oldest);
+  return true;
+}
+
+function rememberDiff(cacheKey, entry) {
+  const previous = lineDiffByKey.get(cacheKey);
+  if (previous) {
+    lineDiffCacheChars -= previous.chars;
+    lineDiffByKey.delete(cacheKey);
+  }
+  lineDiffByKey.set(cacheKey, entry);
+  lineDiffCacheChars += entry.chars;
+  while (lineDiffByKey.size > 1 && (lineDiffByKey.size > LINE_DIFF_CACHE_MAX || lineDiffCacheChars > LINE_DIFF_CACHE_MAX_CHARS)) forgetOldestDiff();
+}
+
+function lineDiffCacheUsage() {
+  return { entries: lineDiffByKey.size, chars: lineDiffCacheChars };
+}
+
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? "");
+  const byBlob = Boolean(oidA && oidB);
+  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
+  const cacheKey = canCache
+    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (cacheKey) {
+    const hit = lineDiffByKey.get(cacheKey);
+    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
+      lineDiffByKey.delete(cacheKey);
+      lineDiffByKey.set(cacheKey, hit);
+      if (computeWords && !hit.wordsComputed) {
+        for (const h of hit.hunks) hunkWords(hit, h);
+        hit.wordsComputed = true;
+      }
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
+    }
+  }
+
+  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
+  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
+  for (const h of list) {
+    h.words = null;
+    if (computeWords) hunkWords(diff, h);
+  }
+
+  if (cacheKey) {
+    rememberDiff(cacheKey, {
+      rawA: byBlob ? "" : sA,
+      rawB: byBlob ? "" : sB,
+      a,
+      b,
+      hunks: list,
+      wordsComputed: Boolean(computeWords),
+      _cacheId: diff._cacheId,
+      chars: (sA.length + sB.length) * (byBlob ? 1 : 2),
+    });
+  }
+  return diff;
+}
+
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };
 
 },
 "orbit-core/split-explorer/settings-core.js": (module, exports) => {
 'use strict';
 
-const { AGENT, SECTIONS, LAYOUTS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { AGENT, HUMAN } = __orbitUse("orbit-core/split-explorer/constants.js");
 
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CORE_DEFAULTS = Object.freeze({
-  property: 'workspace',
-  language: 'zh',
-  rules: Object.freeze(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']),
-  labels: true,
-  position: 'below',
-  moves: 'vault',
-  showHidden: true,
-  hiddenSection: AGENT,
-  hidden: Object.freeze([]),
-  history: true,
-  archive: 'Archive',
-  layout: 'panes',
-  switcher: '',
-  newestFirst: true,
-  hiddenExtensions: Object.freeze([]),
+  property: 'workspace', language: 'zh', rules: Object.freeze(['AGENTS.md']), labels: true, position: 'below',
+  moves: 'vault', showHidden: true, hiddenSection: AGENT, hidden: Object.freeze([]), history: true,
+  archive: 'Archive', layout: 'panes', switcher: '', newestFirst: true, hiddenExtensions: Object.freeze([]),
+});
+const CORE_SWITCHER_EXAMPLES = Object.freeze([]);
+const VAULT_EXAMPLES = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+const DEVICE_EXAMPLES = Object.freeze([0, 2, 6, 8, 10]);
+
+const cleanLines = (ls) => (Array.isArray(ls) ? ls.filter((l) => typeof l === 'string').map((l) => l.trim()).filter(Boolean) : []);
+const sameLines = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+const isHiddenPath = (p) => /(?:^|\/)\./.test(p);
+const safeVaultPath = (p) => typeof p === 'string' && Boolean(p) && !/[\\\x00-\x1f]/.test(p) && p.split('/').every((x) => x && x !== '.' && x !== '..');
+const safePropertyKey = (v) => { const n = typeof v === 'string' ? v.trim() : ''; return Boolean(n) && !RESERVED_KEYS.has(n.toLowerCase()); };
+const cleanPropertyName = (v, fb = CORE_DEFAULTS.property) => (safePropertyKey(v) ? v.trim() : fb);
+const parseExtensions = (v) => [...new Set((Array.isArray(v) ? v : typeof v === 'string' ? [v] : []).filter((s) => typeof s === 'string').flatMap((s) => s.split(/[\s,;]+/)).map((s) => s.trim().replace(/^\.+/, '').toLowerCase()).filter((s) => /^[a-z0-9][a-z0-9._+-]*$/.test(s)))];
+const cleanSwitcher = (v) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).join('\n').replace(/^\n+|\n+$/g, '') : '');
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const errorInfo = (e) => ({ name: String(e?.name ?? 'Error').slice(0, 60), message: String(e?.message ?? e ?? '').slice(0, 300) });
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const setDomFlag = (el, key, cls, val, attr = null) => {
+  if (!el || el[key] === val) return;
+  el[key] = val;
+  el.toggleClass?.(cls, val);
+  if (attr) el.setAttribute?.(attr, String(val));
+};
+const setDomTip = (el, tip, setTooltip, placement) => {
+  if (!el || el.dataset?.tip === tip) return false;
+  if (el.dataset) el.dataset.tip = tip;
+  el.setAttribute?.('aria-label', tip);
+  setTooltip?.(el, tip, placement ? { placement } : undefined);
+  return true;
+};
+const addMenuItem = (menu, title, icon, onClick, { sec, own, checked } = {}) => menu.addItem((i) => {
+  if (own) i.splitExplorerOwn = true;
+  if (sec) i.setSection?.(sec);
+  i.setTitle(title);
+  if (icon) i.setIcon?.(icon);
+  if (checked !== undefined) i.setChecked?.(checked);
+  return i.onClick(onClick);
 });
 
-const POSITIONS = Object.freeze(['below', 'above']);
-const MOVE_TARGETS = Object.freeze(['vault', 'device']);
-const VAULT_EXAMPLES = Object.freeze([2, 6, 4, 1, 8, 9, 10]);
-const DEVICE_EXAMPLES = Object.freeze([0, 5, 3, 7]);
-const CORE_SWITCHER_EXAMPLES = Object.freeze([
-  ['Notes = book-open\nProjects = folder-kanban\n\nReference = library', 'Workspace panes \u00b7 \u5de5\u4f5c\u533a\u9762\u677f'],
-]);
-
-function safeVaultPath(path) {
-  return typeof path === 'string' && path.length > 0 && !/[\\\x00-\x1f]/.test(path)
-    && path.split('/').every((part) => part && part !== '.' && part !== '..');
-}
-
-function safePropertyKey(key) {
-  return typeof key === 'string' && Boolean(key.trim())
-    && !['__proto__', 'constructor', 'prototype'].includes(key.trim().toLowerCase());
-}
-
-function isHiddenPath(path) {
-  return String(path).split('/').some((name) => name.startsWith('.'));
-}
-
-function parseExtensions(text) {
-  const seen = new Set();
-  for (const part of String(text ?? '').split(/[\s,;]+/)) {
-    const extension = part.trim().replace(/^\.+/, '').toLowerCase();
-    if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(extension)) seen.add(extension);
-  }
-  return [...seen];
-}
-
-function cleanLines(lines) {
-  return lines.map((line) => line.trim()).filter(Boolean);
-}
-
-function sameLines(a, b) {
-  return a.length === b.length && a.every((line, index) => line === b[index]);
-}
-
 function sameValue(a, b) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
 }
 
-function localDate(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function errorInfo(error) {
-  return { name: String(error?.name ?? 'Error').slice(0, 60), message: String(error?.message ?? error ?? '').slice(0, 300) };
-}
-
-function sanitizeCoreSettings(saved, extraDefaults = null, extraSanitizer = null) {
-  const base = extraDefaults ? { ...CORE_DEFAULTS, ...extraDefaults } : CORE_DEFAULTS;
-  const settings = {
-    ...base,
-    rules: [...CORE_DEFAULTS.rules],
-    hidden: [...CORE_DEFAULTS.hidden],
-    hiddenExtensions: [...CORE_DEFAULTS.hiddenExtensions],
+function sanitizeCoreSettings(saved, defaults = CORE_DEFAULTS, extend = null) {
+  const s = saved && typeof saved === 'object' ? saved : {};
+  const arch = typeof s.archive === 'string' ? s.archive.trim().replace(/^\/+|\/+$/g, '') : null;
+  const out = {
+    ...defaults,
+    property: cleanPropertyName(s.property, defaults.property),
+    language: ['zh', 'en', 'auto'].includes(s.language) ? s.language : defaults.language,
+    rules: Array.isArray(s.rules) ? cleanLines(s.rules) : [...defaults.rules],
+    labels: typeof s.labels === 'boolean' ? s.labels : defaults.labels,
+    position: s.position === 'above' || s.position === 'below' ? s.position : defaults.position,
+    moves: s.moves === 'device' || s.moves === 'vault' ? s.moves : defaults.moves,
+    showHidden: typeof s.showHidden === 'boolean' ? s.showHidden : defaults.showHidden,
+    hiddenSection: s.hiddenSection === AGENT || s.hiddenSection === HUMAN ? s.hiddenSection : defaults.hiddenSection,
+    hidden: Array.isArray(s.hidden) ? cleanLines(s.hidden) : [...defaults.hidden],
+    history: typeof s.history === 'boolean' ? s.history : defaults.history,
+    archive: arch === '' || (arch && safeVaultPath(arch)) ? arch : defaults.archive,
+    layout: s.layout === 'lists' ? 'lists' : s.layout === 'panes' || s.layout === 'switch' ? 'panes' : defaults.layout,
+    switcher: typeof s.switcher === 'string' ? cleanSwitcher(s.switcher) : defaults.switcher,
+    newestFirst: typeof s.newestFirst === 'boolean' ? s.newestFirst : defaults.newestFirst,
+    hiddenExtensions: Array.isArray(s.hiddenExtensions) ? parseExtensions(s.hiddenExtensions) : [...defaults.hiddenExtensions],
   };
-  if (safePropertyKey(saved?.property)) settings.property = saved.property.trim();
-  if (['zh', 'en', 'auto'].includes(saved?.language)) settings.language = saved.language;
-  if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
-  if (typeof saved?.labels === 'boolean') settings.labels = saved.labels;
-  if (POSITIONS.includes(saved?.position)) settings.position = saved.position;
-  if (MOVE_TARGETS.includes(saved?.moves)) settings.moves = saved.moves;
-  if (typeof saved?.showHidden === 'boolean') settings.showHidden = saved.showHidden;
-  if (SECTIONS.includes(saved?.hiddenSection)) settings.hiddenSection = saved.hiddenSection;
-  if (Array.isArray(saved?.hidden)) settings.hidden = cleanLines(saved.hidden.filter((line) => typeof line === 'string'));
-  if (typeof saved?.history === 'boolean') settings.history = saved.history;
-  if (typeof saved?.archive === 'string') {
-    const archive = saved.archive.trim().replace(/^\/+|\/+$/g, '');
-    if (!archive || (safeVaultPath(archive) && !isHiddenPath(archive))) settings.archive = archive;
-  }
-  if (LAYOUTS.includes(saved?.layout)) settings.layout = saved.layout;
-  else if (saved?.layout === 'switch') settings.layout = 'panes';
-  if (typeof saved?.newestFirst === 'boolean') settings.newestFirst = saved.newestFirst;
-  if (Array.isArray(saved?.hiddenExtensions)) {
-    settings.hiddenExtensions = parseExtensions(saved.hiddenExtensions.filter((item) => typeof item === 'string').join(' '));
-  }
-  if (typeof saved?.switcher === 'string') {
-    settings.switcher = saved.switcher.replace(/\r\n/g, '\n').replace(/\s+$/, '').slice(0, 4000);
-  }
-  if (typeof extraSanitizer === 'function') extraSanitizer(settings, saved);
-  return settings;
+  if (typeof extend === 'function') extend(out, s);
+  return out;
 }
 
 module.exports = {
-  CORE_DEFAULTS,
-  POSITIONS,
-  MOVE_TARGETS,
-  VAULT_EXAMPLES,
-  DEVICE_EXAMPLES,
-  CORE_SWITCHER_EXAMPLES,
-  safeVaultPath,
-  safePropertyKey,
-  isHiddenPath,
-  parseExtensions,
-  cleanLines,
-  sameLines,
-  sameValue,
-  localDate,
-  errorInfo,
-  sanitizeCoreSettings,
+  CORE_DEFAULTS, CORE_SWITCHER_EXAMPLES, DEVICE_EXAMPLES, RESERVED_KEYS, VAULT_EXAMPLES,
+  addMenuItem, cleanLines, cleanPropertyName, cleanSwitcher, errorInfo, isHiddenPath, localDate, nowMs,
+  parseExtensions, safePropertyKey, safeVaultPath, sameLines, sameValue, sanitizeCoreSettings, setDomFlag, setDomTip,
 };
 
 },
@@ -7069,78 +5665,49 @@ const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = __orbitUse("orbit-
 const { safeVaultPath, isHiddenPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = __orbitUse("orbit-core/split-explorer/rules.js");
 
-function parentOf(path) {
-  const slash = String(path).lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
+const parentOf = (p) => { const s = String(p).lastIndexOf('/'); return s < 0 ? '' : p.slice(0, s); };
+const parseShowList = (ls) => parseRules(ls.map((l) => String(l).trim().replace(/\/+$/, '')));
+
+function protectedPath(p, cfg) {
+  const parts = String(p).split('/'), low = String(p).toLowerCase(), c = cfg?.toLowerCase().replace(/\/+$/, '');
+  if (parts.some((n) => NEVER_SHOWN.has(n.toLowerCase()))) return true;
+  if (c && (low === c || low.startsWith(`${c}/`))) return true;
+  const r = parts[0].toLowerCase();
+  return r === HISTORY_DIR || r === TRASH_DIR;
 }
 
-function parseShowList(lines) {
-  return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
-}
-
-function protectedPath(path, configDir) {
-  const names = String(path).split('/');
-  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return true;
-  const lower = String(path).toLowerCase();
-  const config = configDir?.toLowerCase().replace(/\/+$/, '');
-  if (config && (lower === config || lower.startsWith(`${config}/`))) return true;
-  const root = names[0].toLowerCase();
-  return root === HISTORY_DIR || root === TRASH_DIR;
-}
-
-function hiddenVisibility(path, rules, configDir, all = false) {
-  if (!safeVaultPath(path)) return { shown: false, by: 'unsafe' };
-  if (protectedPath(path, configDir)) return { shown: false, by: 'protected' };
-  const names = path.split('/');
-  const first = names.findIndex((name) => name.startsWith('.'));
+function hiddenVisibility(p, rules, cfg, all = false) {
+  if (!safeVaultPath(p)) return { shown: false, by: 'unsafe' };
+  if (protectedPath(p, cfg)) return { shown: false, by: 'protected' };
+  const parts = p.split('/'), first = parts.findIndex((n) => n.startsWith('.'));
   if (first < 0) return { shown: true, by: 'shown' };
-  for (let index = first; index < names.length; index++) {
-    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
-    const rule = ruleMatch(rules, item);
-    if (rule?.section === HUMAN) return { shown: false, by: 'line', rule };
-    if (!rule && !all && names[index].startsWith('.')) return { shown: false, by: 'off' };
+  for (let i = first; i < parts.length; i++) {
+    const r = ruleMatch(rules, { path: parts.slice(0, i + 1).join('/'), name: parts[i], folder: true });
+    if (r?.section === HUMAN) return { shown: false, by: 'line', rule: r };
+    if (!r && !all && parts[i].startsWith('.')) return { shown: false, by: 'off' };
   }
   return { shown: true, by: 'shown' };
 }
 
-function linesForShow(lines, path, show) {
-  const kept = lines.filter((line) => !isLiteralLineFor(line, path));
+function linesForShow(ls, p, show) {
+  const kept = ls.filter((l) => !isLiteralLineFor(l, p));
   if (show === null) return kept;
-  const item = { path, name: path.split('/').pop(), folder: true };
   const want = show ? AGENT : HUMAN;
-  return ruleSection(parseShowList(kept), item) === want ? kept : [...kept, `${show ? '' : '!'}/${path}`];
+  return ruleSection(parseShowList(kept), { path: p, name: p.split('/').pop(), folder: true }) === want ? kept : [...kept, `${show ? '' : '!'}/${p}`];
 }
 
 function revealHidden(original, shows) {
-  const accepts = (path) => {
-    try {
-      return Boolean(shows(path));
-    } catch (error) {
-      console.error('Orbit Split View: could not decide whether to show', path, error);
-      return false;
+  const ok = (p) => { try { return Boolean(shows(p)); } catch (e) { console.error('Orbit Split View: could not decide whether to show', p, e); return false; } };
+  return async function (real, p, ...rest) {
+    if (typeof p === 'string' && isHiddenPath(p) && ok(p)) {
+      try { const res = await this.reconcileFileInternal(real, p); if (ok(p)) return res; }
+      catch (e) { if (e?.code !== 'ENOENT') console.error('Orbit Split View: could not read', p, e); }
     }
-  };
-  return async function (realPath, path, ...rest) {
-    if (typeof path === 'string' && isHiddenPath(path) && accepts(path)) {
-      try {
-        const result = await this.reconcileFileInternal(realPath, path);
-        if (accepts(path)) return result;
-      } catch (error) {
-        if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
-      }
-    }
-    return original.call(this, realPath, path, ...rest);
+    return original.call(this, real, p, ...rest);
   };
 }
 
-module.exports = {
-  parentOf,
-  parseShowList,
-  protectedPath,
-  hiddenVisibility,
-  linesForShow,
-  revealHidden,
-};
+module.exports = { parentOf, parseShowList, protectedPath, hiddenVisibility, linesForShow, revealHidden };
 
 },
 "orbit-core/split-explorer/disk-move.js": (module, exports) => {
@@ -7151,416 +5718,319 @@ const { parseFenceOpen, isFenceClose, isMathFenceLine } = __orbitUse("orbit-core
 const { safeVaultPath, errorInfo } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
 
+const MANAGED_PAGE = /^(?:<!-- orbit-tasks:begin -->|> \[!info\] \u7531 Orbit \u81ea\u52a8\u7ef4\u62a4\uff0c\u8bf7\u5728\u770b\u677f\u4e2d\u7f16\u8f91\u4efb\u52a1\u3002)\r?$/m;
+const UNESCAPED_DOLLARS = /(?:^|[^\\])(?:\\\\)*\$\$/;
+const joinPath = (f, n) => (f ? `${f}/${n}` : n);
+
 function inside(path, folder) {
   if (folder === '') return true;
   const p = String(path), f = String(folder);
-  if (p === f) return true;
-  if (p.length > f.length && p.charCodeAt(f.length) === 47 && p.startsWith(f)) return true;
-  const lower = p.toLowerCase(), base = f.toLowerCase();
-  return lower === base || lower.startsWith(`${base}/`);
-}
-
-function joinPath(folder, name) {
-  return folder ? `${folder}/${name}` : name;
+  if (p === f || (p.length > f.length && p.charCodeAt(f.length) === 47 && p.startsWith(f))) return true;
+  const lp = p.toLowerCase(), lf = f.toLowerCase();
+  return lp === lf || lp.startsWith(`${lf}/`);
 }
 
 function traceOps(ops, path) {
-  let current = path;
-  for (let index = ops.length - 1; index >= 0; index--) {
-    const op = ops[index];
-    if (op.kind === 'path') {
-      if (inside(current, op.to)) current = op.from + current.slice(op.to.length);
-      else if (inside(current, op.from)) return { gone: true };
-    } else if (op.kind === 'mkdir') {
-      if (current.toLowerCase() === op.path.toLowerCase()) return { created: true };
-      if (inside(current, op.path)) return { gone: true };
-    } else if (op.kind === 'rmdir' && inside(current, op.path)) return { gone: true };
+  let cur = path;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const o = ops[i];
+    if (o.kind === 'path') { if (inside(cur, o.to)) cur = o.from + cur.slice(o.to.length); else if (inside(cur, o.from)) return { gone: true }; }
+    else if (o.kind === 'mkdir') { if (cur.toLowerCase() === o.path.toLowerCase()) return { created: true }; if (inside(cur, o.path)) return { gone: true }; }
+    else if (o.kind === 'rmdir' && inside(cur, o.path)) return { gone: true };
   }
-  return { path: current };
+  return { path: cur };
 }
 
-function kindAfter(ops, path, kind) {
-  if (path === '') return 'folder';
-  const traced = traceOps(ops, path);
-  if (traced.gone) return null;
-  if (traced.created) return 'folder';
-  return kind(traced.path) ?? null;
+const kindAfter = (ops, p, kind) => { if (p === '') return 'folder'; const t = traceOps(ops, p); return t.gone ? null : t.created ? 'folder' : kind(t.path) ?? null; };
+
+function checkOp(ops, o, kind) {
+  const at = (p) => kindAfter(ops, p, kind);
+  if (o.kind === 'path') {
+    if (!safeVaultPath(o.from) || !safeVaultPath(o.to)) return 'unsafe';
+    if (at(o.from) !== (o.folder ? 'folder' : 'file')) return 'missing';
+    if (o.folder && inside(o.to, o.from)) return 'inside';
+    return at(o.to) !== null ? 'exists' : at(parentOf(o.to)) === 'folder' ? null : 'missing';
+  }
+  if (o.kind === 'mkdir') {
+    if (!safeVaultPath(o.path)) return 'unsafe';
+    const cur = at(o.path);
+    return cur === 'folder' ? 'present' : cur ? 'exists' : at(parentOf(o.path)) === 'folder' ? null : 'missing';
+  }
+  return o.kind === 'rmdir' ? (!safeVaultPath(o.path) ? 'unsafe' : at(o.path) === 'folder' ? null : 'missing') : 'unsafe';
 }
 
-function checkOp(ops, op, kind) {
-  const at = (path) => kindAfter(ops, path, kind);
-  if (op.kind === 'path') {
-    if (!safeVaultPath(op.from) || !safeVaultPath(op.to)) return 'unsafe';
-    if (at(op.from) !== (op.folder ? 'folder' : 'file')) return 'missing';
-    if (op.folder && inside(op.to, op.from)) return 'inside';
-    if (at(op.to) !== null) return 'exists';
-    return at(parentOf(op.to)) === 'folder' ? null : 'missing';
-  }
-  if (op.kind === 'mkdir') {
-    if (!safeVaultPath(op.path)) return 'unsafe';
-    const there = at(op.path);
-    if (there === 'folder') return 'present';
-    if (there) return 'exists';
-    return at(parentOf(op.path)) === 'folder' ? null : 'missing';
-  }
-  if (op.kind === 'rmdir') return safeVaultPath(op.path) && at(op.path) === 'folder' ? null : 'missing';
-  return 'unsafe';
-}
-
-function hasFolderAbove(lowerPath, folders) {
-  if (folders.has('')) return true;
-  for (let slash = lowerPath.indexOf('/'); slash >= 0; slash = lowerPath.indexOf('/', slash + 1)) {
-    if (folders.has(lowerPath.slice(0, slash))) return true;
-  }
+function hasFolderAbove(lo, dirs) {
+  if (dirs.has('')) return true;
+  for (let s = lo.indexOf('/'); s >= 0; s = lo.indexOf('/', s + 1)) if (dirs.has(lo.slice(0, s))) return true;
   return false;
 }
 
 function outermost(items) {
-  const entries = items.map((item) => ({ item, lower: String(item.path).toLowerCase() }));
-  const folders = new Set(entries.filter(({ item }) => item.folder).map(({ lower }) => lower));
-  const seen = new Set();
-  return entries.filter(({ lower }) => {
-    if (seen.has(lower)) return false;
-    seen.add(lower);
-    return lower === '' || !hasFolderAbove(lower, folders);
-  }).map(({ item }) => item);
+  const es = items.map((i) => ({ i, lo: String(i.path).toLowerCase() })), dirs = new Set(es.filter(({ i }) => i.folder).map(({ lo }) => lo)), seen = new Set();
+  return es.filter(({ lo }) => !seen.has(lo) && seen.add(lo) && (lo === '' || !hasFolderAbove(lo, dirs))).map(({ i }) => i);
 }
 
 function outermostItems(items) {
-  const entries = [...new Set(items)].map((item) => ({ item, lower: String(item.path).toLowerCase() }));
-  const folderCounts = new Map();
-  for (const { item, lower } of entries) if (item instanceof TFolder) folderCounts.set(lower, (folderCounts.get(lower) ?? 0) + 1);
-  const folders = new Set(folderCounts.keys());
-  return entries.filter(({ item, lower }) => {
-    const sameNamed = (folderCounts.get(lower) ?? 0) - (item instanceof TFolder ? 1 : 0);
-    return sameNamed === 0 && (lower === '' || !hasFolderAbove(lower, folders));
-  }).map(({ item }) => item);
+  const es = [...new Set(items)].map((i) => ({ i, lo: String(i.path).toLowerCase() })), cnt = new Map();
+  for (const { i, lo } of es) if (i instanceof TFolder) cnt.set(lo, (cnt.get(lo) ?? 0) + 1);
+  const dirs = new Set(cnt.keys());
+  return es.filter(({ i, lo }) => (cnt.get(lo) ?? 0) - (i instanceof TFolder ? 1 : 0) === 0 && (lo === '' || !hasFolderAbove(lo, dirs))).map(({ i }) => i);
 }
 
 function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
-  const ops = [], skipped = [], placed = [];
-  const at = (path) => kindAfter(ops, path, kind);
-  const spell = (path) => {
-    let out = '';
-    for (const name of path.split('/')) {
-      const candidate = joinPath(out, name), lower = candidate.toLowerCase();
-      const made = ops.find((op) => op.kind === 'mkdir' && op.path.toLowerCase() === lower)?.path;
-      const real = at(candidate) ? realPath(candidate) : null;
-      out = made ?? (real && real.toLowerCase() === lower ? joinPath(out, real.slice(real.length - name.length)) : candidate);
-    }
-    return out;
-  };
-  const push = (op) => {
-    const reason = checkOp(ops, op, kind);
-    if (!reason) ops.push(op);
-    return reason === 'present' ? null : reason;
-  };
-  const ensureFolder = (path) => {
-    if (at(path) === 'folder') return true;
-    if (at(path) || !ensureFolder(parentOf(path))) return false;
-    return push({ kind: 'mkdir', path }) === null;
-  };
-  const available = (path, folder, suffix) => {
-    const parent = parentOf(path), name = parent ? path.slice(parent.length + 1) : path;
-    const dot = folder ? -1 : name.lastIndexOf('.');
+  const ops = [], skipped = [], placed = [], at = (p) => kindAfter(ops, p, kind);
+  const spell = (p) => p.split('/').reduce((out, n) => {
+    const c = joinPath(out, n), lo = c.toLowerCase(), made = ops.find((o) => o.kind === 'mkdir' && o.path.toLowerCase() === lo)?.path, real = at(c) ? realPath(c) : null;
+    return made ?? (real && real.toLowerCase() === lo ? joinPath(out, real.slice(real.length - n.length)) : c);
+  }, '');
+  const push = (o) => { const r = checkOp(ops, o, kind); if (!r) ops.push(o); return r === 'present' ? null : r; };
+  const ensure = (p) => at(p) === 'folder' || (!at(p) && ensure(parentOf(p)) && push({ kind: 'mkdir', path: p }) === null);
+  const free = (p, dir, sfx) => {
+    const par = parentOf(p), name = par ? p.slice(par.length + 1) : p, dot = dir ? -1 : name.lastIndexOf('.');
     const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-    for (let n = 1; n < 1000; n++) {
-      const candidate = joinPath(parent, `${base}${suffix(n)}${ext}`);
-      if (at(candidate) === null) return candidate;
-    }
+    for (let n = 1; n < 1000; n++) { const c = joinPath(par, `${base}${sfx(n)}${ext}`); if (at(c) === null) return c; }
     return null;
   };
-  const move = (item, to) => {
-    const reason = to === null ? 'exists' : !ensureFolder(parentOf(to)) ? 'missing'
-      : push({ kind: 'path', from: item.path, to, folder: item.folder });
-    if (reason) skipped.push({ path: item.path, reason });
-    else placed.push({ path: item.path, to, folder: item.folder });
+  const move = (it, to) => {
+    const r = to === null ? 'exists' : !ensure(parentOf(to)) ? 'missing' : push({ kind: 'path', from: it.path, to, folder: it.folder });
+    (r ? skipped : placed).push(r ? { path: it.path, reason: r } : { path: it.path, to, folder: it.folder });
   };
-  const toArchive = (item) => {
-    if (inside(archive, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
-    const to = spell(`${archive}/${item.path}`);
-    const there = at(to);
-    if (item.folder && there === 'folder') {
-      for (const child of children(item.path)) toArchive(child);
-      ops.push({ kind: 'rmdir', path: item.path, into: to });
-      return;
-    }
-    move(item, there ? available(to, item.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
+  const toArch = (it) => {
+    if (inside(archive, it.path)) { skipped.push({ path: it.path, reason: 'inside' }); return; }
+    const to = spell(`${archive}/${it.path}`), cur = at(to);
+    if (it.folder && cur === 'folder') { children(it.path).forEach(toArch); push({ kind: 'rmdir', path: it.path, into: to }); return; }
+    move(it, cur ? free(to, it.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
   };
-  const toFolder = (item) => {
-    if (item.folder && target.toLowerCase() === item.path.toLowerCase()) {
-      placed.push({ path: item.path, to: item.path, folder: true });
-      return;
-    }
-    if (item.folder && inside(target, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
-    if (parentOf(item.path).toLowerCase() === target.toLowerCase()) {
-      placed.push({ path: item.path, to: item.path, folder: item.folder });
-      return;
-    }
-    const to = joinPath(target, item.name);
-    if (at(to) === null) move(item, to);
-    else if (item.folder) skipped.push({ path: item.path, reason: 'exists' });
-    else move(item, available(to, false, (n) => ` ${n}`));
+  const toDir = (it) => {
+    if (it.folder && target.toLowerCase() === it.path.toLowerCase()) { placed.push({ path: it.path, to: it.path, folder: true }); return; }
+    if (it.folder && inside(target, it.path)) { skipped.push({ path: it.path, reason: 'inside' }); return; }
+    if (parentOf(it.path).toLowerCase() === target.toLowerCase()) { placed.push({ path: it.path, to: it.path, folder: it.folder }); return; }
+    const to = joinPath(target, it.name);
+    if (at(to) === null) move(it, to); else if (it.folder) skipped.push({ path: it.path, reason: 'exists' }); else move(it, free(to, false, (n) => ` ${n}`));
   };
-  for (const item of outermost(items)) {
-    if (archive && !inside(item.path, archive)) toArchive(item);
-    else toFolder(item);
-  }
+  for (const it of outermost(items)) (archive && !inside(it.path, archive) ? toArch : toDir)(it);
   return { ops, skipped, placed };
 }
 
-function movesOf(entries) {
-  const moves = [];
-  for (const entry of entries) {
-    if (entry.type === 'rename') moves.unshift(entry);
-    else if (Array.isArray(entry.changes)) moves.unshift(...entry.changes.filter((change) => change?.kind === 'path'));
-  }
-  return moves;
-}
+function movesOf(entries) { const m = []; for (const e of entries) if (e.type === 'rename') m.unshift(e); else if (Array.isArray(e.changes)) m.unshift(...e.changes.filter((c) => c?.kind === 'path')); return m; }
 
 function resolveLink(dir, href) {
-  const parts = dir ? dir.split('/') : [];
-  for (const name of href.split('/')) {
-    if (name === '..') { if (!parts.length) return null; parts.pop(); }
-    else if (name && name !== '.') parts.push(name);
-  }
-  return parts.length ? parts.join('/') : null;
+  const ps = dir ? dir.split('/') : [];
+  for (const n of href.split('/')) { if (n === '..') { if (!ps.length) return null; ps.pop(); } else if (n && n !== '.') ps.push(n); }
+  return ps.length ? ps.join('/') : null;
 }
 
-function relativeLink(dir, path) {
-  const from = dir ? dir.split('/') : [], to = path.split('/');
-  let same = 0;
-  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
-  return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
+function relativeLink(dir, p) {
+  const a = dir ? dir.split('/') : [], b = p.split('/');
+  let n = 0; while (n < a.length && n < b.length - 1 && a[n] === b[n]) n++;
+  return [...Array(a.length - n).fill('..'), ...b.slice(n)].join('/');
 }
 
-function findClosingBackticks(str, from, tickCount) {
-  let i = from;
-  while (i < str.length) {
-    if (str[i] === '`') {
-      let run = 0;
-      while (i + run < str.length && str[i + run] === '`') run++;
-      if (run === tickCount) return i;
-      i += run;
-      continue;
-    }
-    i++;
-  }
-  return -1;
+function skipTicks(s, i) {
+  let o = i; while (s[o] === '`') o++;
+  for (let j = o; j < s.length;) { if (s[j] !== '`') { j++; continue; } let e = j; while (s[e] === '`') e++; if (e - j === o - i) return e; j = e; }
+  return o;
 }
 
-function findClosingBracket(str, openBracket) {
-  let depth = 0;
-  let i = openBracket;
-  while (i < str.length) {
-    const ch = str[i];
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === '`') {
-      let ticks = 0;
-      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
-      const close = findClosingBackticks(str, i + ticks, ticks);
-      if (close >= 0) { i = close + ticks; continue; }
-      i += ticks;
-      continue;
-    }
-    if (ch === '[') depth++;
-    else if (ch === ']') {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
+function parseDest(s, open) {
+  let i = open + 1, ds, de;
+  const ws = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
+  ws();
+  if (i >= s.length || s[i] === ')') return null;
+  if (s[i] === '<') {
+    ds = i++;
+    while (i < s.length && s[i] !== '>') { if (s[i] === '<') return null; i += s[i] === '\\' ? 2 : 1; }
+    if (i >= s.length) return null;
+    de = ++i;
+  } else {
+    ds = i;
+    let d = 0;
+    while (i < s.length) { const c = s[i]; if (c === '\\') { i += 2; continue; } if (c === ' ' || c === '\t') break; if (c === '(') d++; else if (c === ')') { if (!d) break; d--; } i++; }
+    if (d || i === ds) return null;
+    de = i;
   }
-  return -1;
+  ws();
+  if (s[i] === '"' || s[i] === "'" || s[i] === '(') { const end = s[i++] === '(' ? ')' : s[i - 1]; while (i < s.length && s[i] !== end) i += s[i] === '\\' ? 2 : 1; if (i >= s.length) return null; i++; ws(); }
+  return s[i] === ')' ? [ds, de] : null;
 }
 
-function parseInlineDestination(str, openParen) {
-  let i = openParen + 1;
-  while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i++;
-  if (i >= str.length || str[i] === ')') return null;
-  if (str[i] === '<') {
-    const destStart = i;
-    i++;
-    while (i < str.length) {
-      if (str[i] === '\\') { i += 2; continue; }
-      if (str[i] === '<') return null;
-      if (str[i] === '>') {
-        const destEnd = i + 1;
-        let k = destEnd;
-        while (k < str.length && (str[k] === ' ' || str[k] === '\t')) k++;
-        if (k < str.length && (str[k] === ')' || str[k] === '"' || str[k] === "'" || str[k] === '(')) {
-          return { destStart, destEnd };
-        }
-        return null;
-      }
-      i++;
+function rewriteLine(line, fix, st) {
+  let out = '', i = 0;
+  while (i < line.length) {
+    if (st.rm) { const c = line.indexOf('-->', i); if (c < 0) return out + line.slice(i); out += line.slice(i, c + 3); i = c + 3; st.rm = false; continue; }
+    const ch = line[i];
+    if (ch === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
+    if (ch === '`') { const e = skipTicks(line, i); out += line.slice(i, e); i = e; continue; }
+    if (ch === '<' && line.startsWith('<!--', i)) { out += '<!--'; i += 4; st.rm = true; continue; }
+    const img = ch === '!' && line[i + 1] === '[';
+    if (img || ch === '[') {
+      const open = img ? i + 1 : i;
+      let d = 0, close = -1;
+      for (let j = open; j < line.length;) { const c = line[j]; if (c === '\\') { j += 2; continue; } if (c === '`') { j = skipTicks(line, j); continue; } if (c === '[') d++; else if (c === ']' && !--d) { close = j; break; } j++; }
+      const dest = close >= 0 && line[close + 1] === '(' ? parseDest(line, close + 1) : null;
+      if (dest) { const inner = line.slice(open + 1, close); out += `${img ? '!' : ''}[${inner.includes('![') ? rewriteLine(inner, fix, { rm: false }) : inner}${line.slice(close, dest[0])}${fix(line.slice(dest[0], dest[1]))}`; i = dest[1]; continue; }
     }
-    return null;
-  }
-  const destStart = i;
-  let parenDepth = 0;
-  while (i < str.length) {
-    const ch = str[i];
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === ' ' || ch === '\t') break;
-    if (ch === '(') parenDepth++;
-    else if (ch === ')') {
-      if (parenDepth === 0) break;
-      parenDepth--;
-    }
-    i++;
-  }
-  if (parenDepth !== 0 || i === destStart) return null;
-  return { destStart, destEnd: i };
-}
-
-function rewriteProseLinks(part, fix) {
-  let out = '';
-  let i = 0;
-  while (i < part.length) {
-    const ch = part[i];
-    if (ch === '\\') {
-      out += part.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-    if (ch === '`') {
-      let ticks = 0;
-      while (i + ticks < part.length && part[i + ticks] === '`') ticks++;
-      const close = findClosingBackticks(part, i + ticks, ticks);
-      if (close >= 0) {
-        out += part.slice(i, close + ticks);
-        i = close + ticks;
-      } else {
-        out += part.slice(i, i + ticks);
-        i += ticks;
-      }
-      continue;
-    }
-    const isImage = ch === '!' && part[i + 1] === '[';
-    if (isImage || ch === '[') {
-      const open = isImage ? i + 1 : i;
-      const close = findClosingBracket(part, open);
-      if (close >= 0 && part[close + 1] === '(') {
-        const dest = parseInlineDestination(part, close + 1);
-        if (dest) {
-          const inner = part.slice(open + 1, close);
-          const fixedInner = inner.includes('![') ? rewriteProseLinks(inner, fix) : inner;
-          const fixedRaw = fix(part.slice(dest.destStart, dest.destEnd));
-          out += `${isImage ? '!' : ''}[${fixedInner}${part.slice(close, dest.destStart)}${fixedRaw}`;
-          i = dest.destEnd;
-          continue;
-        }
-      }
-    }
-    out += ch;
-    i++;
+    out += ch; i++;
   }
   return out;
 }
 
-function stripBlockquotePrefix(line) {
-  const m = /^(?: {0,3}> ?)+/.exec(line);
-  if (!m) return { depth: 0, text: line };
-  const depth = (m[0].match(/>/g) ?? []).length;
-  return { depth, text: line.slice(m[0].length) };
-}
-
-const MANAGED_PAGE = /^(?:<!-- orbit-tasks:begin -->|> \[!info\] \u7531 Orbit \u81ea\u52a8\u7ef4\u62a4\uff0c\u8bf7\u5728\u770b\u677f\u4e2d\u7f16\u8f91\u4efb\u52a1\u3002)\r?$/m;
-
-function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
+function relinkMoved(text, from, to, { exists, moved = (p) => p }) {
   const oldDir = parentOf(from), newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
+  const { properties, prefix, body } = __orbitUse("orbit-core/markdown/frontmatter.js").splitFrontmatter(text);
+  if (/^(?:tasks|personal-(?:tasks|board))$/.test(String(properties.orbit_kind ?? '')) || MANAGED_PAGE.test(body)) return text;
   const fix = (raw) => {
-    const angle = raw.startsWith('<') && raw.endsWith('>');
-    const href = angle ? raw.slice(1, -1) : raw;
-    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('/')) return raw;
-    const hash = href.indexOf('#');
-    const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
-    let path = part;
-    try { path = decodeURIComponent(part); } catch {}
-    if (!path) return raw;
-    const before = resolveLink(oldDir, path);
-    const target = before && moved(before);
-    if (!target || !exists(target)) return raw;
-    const now = resolveLink(newDir, path);
-    if (now && now.toLowerCase() === target.toLowerCase()) return raw;
-    const link = relativeLink(newDir, target);
-    if (angle) return `<${link}${subpath}>`;
-    const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
-    return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
+    const ang = raw[0] === '<' && raw.endsWith('>'), href = ang ? raw.slice(1, -1) : raw;
+    if (!href || /^[a-z][a-z0-9+.-]*:|^[#?/]/i.test(href)) return raw;
+    const at = href.search(/[?#]/), part = at < 0 ? href : href.slice(0, at), sub = at < 0 ? '' : href.slice(at);
+    let p = part; try { p = decodeURIComponent(part); } catch {}
+    const bef = p && resolveLink(oldDir, p), tgt = bef && moved(bef);
+    if (!tgt || !exists(tgt)) return raw;
+    const now = resolveLink(newDir, p);
+    if (now && now.toLowerCase() === tgt.toLowerCase()) return raw;
+    const link = relativeLink(newDir, tgt);
+    if (ang) return `<${link}${sub}>`;
+    const enc = (/%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20')).replace(/#/g, '%23').replace(/\?/g, '%3F');
+    return /[()<>\s]/.test(enc) ? `<${link}${sub}>` : `${enc}${sub}`;
   };
-  const lines = text.split('\n');
-  const trimCr = (s) => (s.endsWith('\r') ? s.slice(0, -1) : s);
-  if (trimCr(lines[0]) === '---') {
-    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(trimCr(line)));
-    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?(?:tasks|personal-(?:tasks|board))["']?\s*$/.test(trimCr(line)))) return text;
-  }
-  if (MANAGED_PAGE.test(text)) return text;
-  let fence = null, fenceQuoteDepth = 0, front = trimCr(lines[0]) === '---', math = false, inRemark = false, indented = false, blank = true;
-  for (let index = 0; index < lines.length; index++) {
-    const rawLine = lines[index];
-    const cr = rawLine.endsWith('\r') ? '\r' : '';
-    const line = cr ? rawLine.slice(0, -1) : rawLine;
-    if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
-    const wasBlank = blank;
-    const { depth: quoteDepth, text: body } = stripBlockquotePrefix(line);
-    blank = !body.trim();
-    if (!inRemark) {
-      if (fence) {
-        if (quoteDepth < fenceQuoteDepth || isFenceClose(body, fence)) {
-          fence = null;
-          fenceQuoteDepth = 0;
-        }
-        continue;
-      }
-      const opened = parseFenceOpen(body);
-      if (opened) {
-        fence = opened;
-        fenceQuoteDepth = quoteDepth;
-        continue;
-      }
-      if (math) {
-        if (body.includes('$$')) math = false;
-        continue;
-      }
-      if (isMathFenceLine(body)) {
-        if ((body.match(/\$\$/g) ?? []).length % 2 === 1) math = true;
-        continue;
-      }
-      indented = /^( {4}|\t)/.test(body) && (indented || wasBlank) ? true : blank ? indented : false;
-      if (indented && !blank) continue;
+  const lines = body.split('\n'), st = { rm: false };
+  let fence = null, fq = 0, math = false, ind = false, blank = true;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i], cr = raw.endsWith('\r') ? '\r' : '', line = cr ? raw.slice(0, -1) : raw;
+    const qm = /^(?: {0,3}> ?)+/.exec(line), qd = qm ? (qm[0].match(/>/g) ?? []).length : 0, rest = qm ? line.slice(qm[0].length) : line, wasBlank = blank;
+    blank = !rest.trim();
+    if (!st.rm) {
+      if (fence) { if (qd < fq || isFenceClose(rest, fence)) { fence = null; fq = 0; } continue; }
+      const op = parseFenceOpen(rest);
+      if (op) { fence = op; fq = qd; continue; }
+      if (math) { if (UNESCAPED_DOLLARS.test(rest)) math = false; continue; }
+      if (isMathFenceLine(rest)) { if (!UNESCAPED_DOLLARS.test(rest.replace(/^ {0,3}\$\$/, ''))) math = true; continue; }
+      ind = /^( {4}|\t)/.test(rest) && (ind || wasBlank) ? true : blank ? ind : false;
+      if (ind && !blank) continue;
     }
-    let out = '', rest = line;
-    while (rest) {
-      if (inRemark) {
-        const close = rest.indexOf('-->');
-        if (close < 0) { out += rest; rest = ''; break; }
-        out += rest.slice(0, close + 3); rest = rest.slice(close + 3); inRemark = false;
-      } else {
-        const open = rest.indexOf('<!--');
-        if (open < 0) { out += rewriteProseLinks(rest, fix); rest = ''; break; }
-        out += rewriteProseLinks(rest.slice(0, open), fix) + '<!--'; rest = rest.slice(open + 4); inRemark = true;
-      }
-    }
-    lines[index] = out + cr;
+    lines[i] = rewriteLine(line, fix, st) + cr;
   }
-  return lines.join('\n');
+  return prefix + lines.join('\n');
 }
 
 module.exports = {
-  inside,
-  joinPath,
-  traceOps,
-  kindAfter,
-  checkOp,
-  outermost,
-  outermostItems,
-  planDrop,
-  movesOf,
-  resolveLink,
-  relativeLink,
-  relinkMoved,
-  errorInfo,
+  inside, joinPath, traceOps, kindAfter, checkOp, outermost, outermostItems,
+  planDrop, movesOf, resolveLink, relativeLink, relinkMoved, errorInfo,
+};
+
+},
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
+"use strict";
+
+const MAX_FRONTMATTER_LINE = 4096;
+
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
+  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const rawKey = text.slice(0, colon);
+  if (/^\s/.test(rawKey)) return null;
+  const key = rawKey.trim().replace(/^["']|["']$/g, "");
+  if (!key) return null;
+  const rest = text.slice(colon + 1).trim();
+  return { key, rest };
+}
+
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {};
+  const lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (const line of lines) {
+    if (line.length > MAX_FRONTMATTER_LINE) {
+      currentListKey = null;
+      continue;
+    }
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
+    if (item && currentListKey) {
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(val);
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) {
+      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
+      continue;
+    }
+    const { key, rest } = kv;
+    if (rest === "" || rest === "[]") {
+      result[key] = [];
+      currentListKey = rest === "" ? key : null;
+      continue;
+    }
+    currentListKey = null;
+    if (rest === "true") result[key] = true;
+    else if (rest === "false") result[key] = false;
+    else if (rest === "null" || rest === "~") result[key] = null;
+    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
+    else if (rest.startsWith("[") && rest.endsWith("]")) {
+      result[key] = rest
+        .slice(1, -1)
+        .split(",")
+        .map(part => part.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      result[key] = rest.replace(/^["']|["']$/g, "");
+    }
+  }
+  return result;
+}
+
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+  if (!match) {
+    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+    if (!emptyMatch) {
+      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
+    }
+    const body = source.slice(emptyMatch[0].length);
+    return {
+      properties: {},
+      frontmatter: "",
+      hasFrontmatter: true,
+      body,
+      prefix: emptyMatch[0],
+      offset: emptyMatch[0].split(/\r?\n/).length - 1,
+    };
+  }
+  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
+    throw new Error("Frontmatter must be an object.");
+  }
+  const body = source.slice(match[0].length);
+  return {
+    properties,
+    frontmatter: match[1],
+    hasFrontmatter: true,
+    body,
+    prefix: match[0],
+    offset: match[0].split(/\r?\n/).length - 1,
+  };
+}
+
+function bodyEquivalent(a, b, parseYaml = null) {
+  const extract = text => {
+    const { body } = splitFrontmatter(text, parseYaml);
+    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  };
+  return extract(a) === extract(b);
+}
+
+module.exports = {
+  MAX_FRONTMATTER_LINE,
+  parseYamlKeyLine,
+  parseSimpleFrontmatterYaml,
+  splitFrontmatter,
+  bodyEquivalent,
 };
 
 },
@@ -7908,813 +6378,371 @@ const { Notice, TFile, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { rootNames, teamConfigPath } = __orbitUse("orbit-core/collab/vault-paths.js");
-const { YIELD_MS, yieldToFrame } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { YIELD_MS, cancelTimeout, scheduleTimeout, yieldToFrame } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { inside } = __orbitUse("orbit-core/split-explorer/disk-move.js");
 const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
-const { errorInfo, safeVaultPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { CORE_DEFAULTS, errorInfo, safeVaultPath, sanitizeCoreSettings } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
-const {
-  ACCESS_NOTICE_MS,
-  IDENTITY_PLUGIN,
-  MEMBER_MARKER,
-  PROJECTS_PLUGIN,
-  PROTECTION_FILE,
-  SYNC_PLUGIN,
-  TEAM_CONFIG,
-  TEAM_CONFIG_RELOAD_MS,
-} = __orbitUse("split-explorer/src/collab/constants.js");
-const { switcherExamples, teamSharing } = __orbitUse("split-explorer/src/collab/settings.js");
+const { ACCESS_NOTICE_MS, DEVICE_KEYS, IDENTITY_PLUGIN, MEMBER_MARKER, PROJECTS_PLUGIN, PROTECTION_FILE, SYNC_PLUGIN, TEAM_CONFIG, TEAM_CONFIG_RELOAD_MS } = __orbitUse("split-explorer/src/collab/constants.js");
 
-const OBSIDIAN_MENU_OPERATIONS = Object.freeze([
-  Object.freeze({ section: 'danger', icon: 'lucide-trash-2', op: 'delete' }),
-  Object.freeze({ section: 'danger', icon: 'lucide-edit-3', op: 'rename' }),
-  Object.freeze({ section: 'action', icon: 'lucide-folder-tree', op: 'move' }),
-  Object.freeze({ section: 'action', icon: 'lucide-files', op: 'copy' }),
-  Object.freeze({ section: 'action-primary', icon: 'lucide-folder-plus', op: 'move' }),
-]);
+const DEFAULTS = Object.freeze({ ...CORE_DEFAULTS, author: '', memberRoot: '\u56e2\u961f' });
+const TEAM_SWITCHER = '\u516c\u53f8 = building-2\n\u56e2\u961f = users\n\u77e5\u8bc6\u4e0e\u6307\u5357 = library\n\n\u4ea7\u54c1\u4e0e\u7814\u53d1 = code\n\u5e02\u573a\u4e0e\u589e\u957f = trending-up\n\u5546\u52a1\u4e0e\u9500\u552e = handshake\n\u54c1\u724c\u4e0e\u8bbe\u8ba1 = palette\n\u5176\u4ed6\u804c\u80fd = briefcase';
+const MENU_OPS = [['danger', 'lucide-trash-2', 'delete'], ['danger', 'lucide-edit-3', 'rename'], ['action', 'lucide-folder-tree', 'move'], ['action', 'lucide-files', 'copy'], ['action-primary', 'lucide-folder-plus', 'move']];
+const switcherExamples = (t) => [[TEAM_SWITCHER, t.switcherTeamExample]];
+const memberLoginFromFolderName = (n) => /\(\s*@([^)\s/]+)\s*\)/.exec(String(n ?? ''))?.[1]?.toLowerCase() ?? null;
+const normLogin = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/^@/, '').toLowerCase() : null);
+const trimStrs = (l) => (Array.isArray(l) ? l.filter((e) => typeof e === 'string' && e.trim()).map((e) => e.trim()) : []);
+const inProtection = (p, prot, login = null) => { const c = prot && typeof p === 'string' ? p.replace(/^\/+|\/+$/g, '') : ''; return c ? __orbitUse("orbit-core/collab/access.js").protectedFor(prot, login || '', c) : false; };
+const parseProtection = (d) => (!d || typeof d !== 'object' || d.schema !== 1 || !Array.isArray(d.paths) ? null : { paths: trimStrs(d.paths), allow: trimStrs(d.allow) });
 
-function inProtection(path, protection, login = null) {
-  if (!protection || typeof path !== 'string') return false;
-  const clean = path.replace(/^\/+|\/+$/g, '');
-  if (!clean) return false;
-  const { protectedFor } = __orbitUse("orbit-core/collab/access.js");
-  return protectedFor(protection, login || '', clean);
+const sanitizeSettings = (saved) => sanitizeCoreSettings(saved, DEFAULTS, (out, raw) => {
+  if (typeof raw?.author === 'string') out.author = raw.author.trim().slice(0, 100);
+  if (typeof raw?.memberRoot === 'string') { const r = raw.memberRoot.trim().replace(/^\/+|\/+$/g, ''); if (!r || (safeVaultPath(r) && !r.includes('/'))) out.memberRoot = r; }
+});
+
+function teamSharing(info) {
+  if (!info || typeof info !== 'object' || !info.managed) return null;
+  const ls = (v) => (Array.isArray(v) ? v.filter((i) => typeof i === 'string') : null);
+  const local = ls(info.local) ?? DEVICE_KEYS, keys = info.policy === 'keys' ? ls(info.keys) ?? [] : Object.keys(DEFAULTS);
+  const shared = keys.filter((k) => Object.hasOwn(DEFAULTS, k) && !local.includes(k));
+  return shared.length ? { shared, editable: info.editable !== false, maintainers: ls(info.maintainers) ?? [] } : null;
 }
 
-function parseProtection(data) {
-  if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
-  const strings = (list) => (Array.isArray(list) ? list.filter((entry) => typeof entry === 'string' && entry.trim()).map((entry) => entry.trim()) : []);
-  return { paths: strings(data.paths), allow: strings(data.allow) };
-}
-
-function memberLoginFromFolderName(name) {
-  const match = /\(\s*@([^)\s/]+)\s*\)/.exec(String(name ?? ''));
-  return match ? match[1].toLowerCase() : null;
-}
-
-function normalLogin(value) {
-  return typeof value === 'string' && value.trim() ? value.trim().replace(/^@/, '').toLowerCase() : null;
-}
-
-function markerLogin(text) {
-  try {
-    return normalLogin(JSON.parse(text)?.login);
-  } catch {
-    return null;
-  }
-}
-
-function gitConfigUserEmail(configText) {
-  if (typeof configText !== 'string' || !configText) return null;
-  let inUser = false;
-  let email = null;
-  for (const rawLine of configText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    const sec = /^\[([^\]]+)\]/.exec(line);
-    if (sec) {
-      inUser = sec[1].trim().toLowerCase() === 'user';
-      continue;
-    }
-    if (!inUser) continue;
-    const eq = line.indexOf('=');
-    if (eq < 0) continue;
-    if (line.slice(0, eq).trim().toLowerCase() !== 'email') continue;
-    let value = line.slice(eq + 1).trim();
-    if (value.startsWith('"') && value.includes('"', 1)) {
-      value = value.slice(1, value.indexOf('"', 1));
-    } else if (value.startsWith("'") && value.includes("'", 1)) {
-      value = value.slice(1, value.indexOf("'", 1));
-    } else {
-      value = value.replace(/\s+[#;].*$/, '').trim();
-    }
-    if (value) email = value;
+function gitConfigUserEmail(text) {
+  if (typeof text !== 'string' || !text) return null;
+  let inU = false, email = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || l[0] === '#' || l[0] === ';') continue;
+    const sec = /^\[([^\]]+)\]/.exec(l);
+    if (sec) { inU = sec[1].trim().toLowerCase() === 'user'; continue; }
+    const eq = inU ? l.indexOf('=') : -1;
+    if (eq < 0 || l.slice(0, eq).trim().toLowerCase() !== 'email') continue;
+    let v = l.slice(eq + 1).trim();
+    v = (v[0] === '"' || v[0] === "'") && v.includes(v[0], 1) ? v.slice(1, v.indexOf(v[0], 1)) : v.replace(/\s+[#;].*$/, '').trim();
+    if (v) email = v;
   }
   return email;
 }
 
-function menuItemIcon(menuItem) {
-  const svg = menuItem?.iconEl?.querySelector?.('svg');
-  const names = svg?.classList ? [...svg.classList] : String(svg?.getAttribute?.('class') ?? '').split(/\s+/);
-  return names.find((name) => name.startsWith('lucide-')) ?? null;
-}
-
-function obsidianMenuOperation(menuItem) {
-  const icon = menuItemIcon(menuItem);
-  const known = OBSIDIAN_MENU_OPERATIONS.find((entry) => entry.section === menuItem?.section && entry.icon === icon);
-  if (known) return known.op;
-  return menuItem?.section === 'danger' ? 'delete' : null;
+function obsidianMenuOperation(mi) {
+  const svg = mi?.iconEl?.querySelector?.('svg');
+  const icon = (svg?.classList ? [...svg.classList] : String(svg?.getAttribute?.('class') ?? '').split(/\s+/)).find((n) => n.startsWith('lucide-')) ?? null;
+  return MENU_OPS.find(([s, ic]) => s === mi?.section && ic === icon)?.[2] ?? (mi?.section === 'danger' ? 'delete' : null);
 }
 
 class PolicyController {
   constructor(plugin, { onLoginResolved = null, report = null } = {}) {
-    this.plugin = plugin;
-    this.onLoginResolved = onLoginResolved;
-    this.reportTo = report;
-    this.maintainers = [];
-    this.maintainersExplicit = false;
-    this.protection = null;
-    this.login = null;
-    this.loginPromise = null;
-    this.teamConfigReady = Promise.resolve();
-    this.configTimer = null;
-    this.memberShownLogin = new WeakMap();
-    this.memberGeneration = 0;
-    this.ownFolders = new Map();
-    this.memberMarkers = new Map();
-    this.accessNotices = new Map();
+    this.plugin = plugin; this.onLoginResolved = onLoginResolved; this.reportTo = report;
+    this.maintainers = []; this.maintainersExplicit = false;
+    this.protection = this.login = this.loginPromise = this.configTimer = null;
+    this.teamConfigReady = Promise.resolve(); this.memberShownLogin = new WeakMap(); this.memberGeneration = 0;
+    this.ownFolders = new Map(); this.memberMarkers = new Map(); this.accessNotices = new Map(); this.ownerTips = new Map();
     this.owners = undefined;
-    this.ownerTips = new Map();
   }
 
-  get app() {
-    return this.plugin.app;
+  get app() { return this.plugin.app; }
+  report(l, e, ms, d) { this.reportTo?.(l, e, ms, d); }
+  dispose() { cancelTimeout(this.configTimer); this.configTimer = null; this.memberMarkers.clear(); this.accessNotices.clear(); this.ownerTips.clear(); this.ownFolders.clear(); }
+
+  _plg(id, reqOn = false) {
+    const en = this.app?.plugins?.enabledPlugins;
+    if (reqOn && typeof en?.has === 'function' && !en.has(id)) return null;
+    return this.app?.plugins?.getPlugin?.(id) ?? this.app?.plugins?.plugins?.[id] ?? null;
   }
 
-  report(level, event, ms, data) {
-    this.reportTo?.(level, event, ms, data);
-  }
-
-  dispose() {
-    clearTimeout(this.configTimer);
-    this.configTimer = null;
-  }
-
-  identityApi() {
-    const cap = orbitOf(this.app).capability('identity');
-    if (cap) return cap;
-    const enabled = this.app?.plugins?.enabledPlugins;
-    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
-    return (this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN])?.api ?? null;
-  }
-
-  identityPlugin() {
-    const enabled = this.app?.plugins?.enabledPlugins;
-    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
-    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN] ?? null;
-  }
-
-  syncPlugin() {
-    return this.app?.plugins?.getPlugin?.(SYNC_PLUGIN) ?? this.app?.plugins?.plugins?.[SYNC_PLUGIN] ?? null;
-  }
-
-  syncApi() {
-    return this.syncPlugin()?.api ?? null;
-  }
-
-  projectsApi() {
-    return orbitOf(this.app).capability('projects')
-      ?? (this.app?.plugins?.getPlugin?.(PROJECTS_PLUGIN) ?? this.app?.plugins?.plugins?.[PROJECTS_PLUGIN])?.api
-      ?? null;
-  }
-
-  providers() {
-    return [this.identityApi(), this.syncApi()];
-  }
-
-  identityActor() {
-    const source = this.identityApi() ?? this.identityPlugin();
-    if (!source) return undefined;
-    try {
-      return normalLogin(source.getActor?.());
-    } catch {
-      return null;
-    }
-  }
-
-  actorLogin() {
-    const actor = this.identityActor();
-    return actor === undefined ? this.login : actor;
-  }
+  identityApi() { return orbitOf(this.app).capability('identity') ?? this._plg(IDENTITY_PLUGIN, true)?.api ?? null; }
+  syncPlugin() { return this._plg(SYNC_PLUGIN); }
+  syncApi() { return this.syncPlugin()?.api ?? null; }
+  projectsApi() { return orbitOf(this.app).capability('projects') ?? this._plg(PROJECTS_PLUGIN)?.api ?? null; }
+  providers() { return [this.identityApi(), this.syncApi()]; }
+  _actor() { const s = this.identityApi() ?? this._plg(IDENTITY_PLUGIN, true); if (!s) return undefined; try { return normLogin(s.getActor?.()); } catch { return null; } }
+  actorLogin() { const a = this._actor(); return a === undefined ? this.login : a; }
 
   identityLanguage() {
-    let language = null;
-    try {
-      language = this.identityApi()?.preferences?.()?.language ?? null;
-    } catch {
-      language = null;
-    }
-    if (typeof language !== 'string' || !language) language = this.identityPlugin()?.settings?.language ?? null;
-    return typeof language === 'string' && language ? language : null;
-  }
-
-  async loginFromGitConfig() {
-    try {
-      const adapter = this.app?.vault?.adapter;
-      if (!adapter || typeof adapter.read !== 'function') return null;
-      if (typeof adapter.exists === 'function' && !(await adapter.exists('.git/config'))) return null;
-      const raw = await adapter.read('.git/config');
-      return loginFromEmail(gitConfigUserEmail(raw));
-    } catch {
-      return null;
-    }
+    let l = null; try { l = this.identityApi()?.preferences?.()?.language ?? null; } catch {}
+    if (typeof l !== 'string' || !l) l = this._plg(IDENTITY_PLUGIN, true)?.settings?.language ?? null;
+    return typeof l === 'string' && l ? l : null;
   }
 
   async refreshLogin() {
-    if (this.loginPromise) return this.loginPromise;
-    this.loginPromise = (async () => {
-      const actor = this.identityActor();
-      const login = actor === undefined ? normalLogin(await this.loginFromGitConfig()) : actor;
-      this.login = login;
-      this.plugin.login = login;
+    return (this.loginPromise ??= (async () => {
+      let login = this._actor();
+      if (login === undefined) {
+        login = null;
+        try {
+          const ad = this.app?.vault?.adapter;
+          if (typeof ad?.read === 'function' && (typeof ad.exists !== 'function' || await ad.exists('.git/config'))) login = normLogin(loginFromEmail(gitConfigUserEmail(await ad.read('.git/config'))));
+        } catch {}
+      }
+      this.login = this.plugin.login = login;
       await this.onLoginResolved?.(login);
       return login;
-    })().finally(() => {
-      this.loginPromise = null;
-    });
-    return this.loginPromise;
+    })().finally(() => { this.loginPromise = null; }));
   }
 
-  configPath(fileName) {
-    return teamConfigPath(rootNames(this.app), fileName);
-  }
+  _cfgPath(n) { return teamConfigPath(rootNames(this.app), n); }
+  loadConfigs() { this.teamConfigReady = this.loadTeamConfig(); void this._loadProtection(); return this.teamConfigReady; }
+  _dropMarkers(f) { if (!f?.path || !this.memberMarkers.size) return; if (f instanceof TFolder) { for (const p of [...this.memberMarkers.keys()]) if (inside(p, f.path)) this.memberMarkers.delete(p); } else if (f.path.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(f.path); }
+  onFileDeleted(f) { this._dropMarkers(f); }
+  onFileRenamed(f) { this._dropMarkers(f); }
 
-  loadConfigs() {
-    this.teamConfigReady = this.loadTeamConfig();
-    void this.loadProtection();
-    return this.teamConfigReady;
-  }
-
-  onRawPath(path) {
-    if (path.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(path);
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    if (name !== TEAM_CONFIG[1] && name !== PROTECTION_FILE) return;
-    if (path !== this.configPath(name)) return;
-    clearTimeout(this.configTimer);
-    this.configTimer = setTimeout(() => {
-      this.configTimer = null;
-      this.forgetOwners();
-      this.loadConfigs();
-    }, TEAM_CONFIG_RELOAD_MS);
+  onRawPath(p) {
+    if (p.endsWith(`/${MEMBER_MARKER}`)) this.memberMarkers.delete(p);
+    const n = p.slice(p.lastIndexOf('/') + 1);
+    if ((n !== TEAM_CONFIG[1] && n !== PROTECTION_FILE) || p !== this._cfgPath(n)) return;
+    cancelTimeout(this.configTimer);
+    this.configTimer = scheduleTimeout(() => { this.configTimer = null; this.forgetOwners(); this.loadConfigs(); }, TEAM_CONFIG_RELOAD_MS);
   }
 
   async loadTeamConfig() {
     this.maintainersExplicit = false;
-    const adapter = this.app?.vault?.adapter;
-    if (adapter && typeof adapter.read === 'function') {
-      const candidates = [this.configPath(TEAM_CONFIG[1])];
-      for (const root of ['Tools', 'tools']) {
-        const alt = `${root}/${TEAM_CONFIG[0]}/${TEAM_CONFIG[1]}`;
-        if (!candidates.includes(alt)) candidates.push(alt);
-      }
-      for (const path of candidates) {
+    const ad = this.app?.vault?.adapter;
+    if (typeof ad?.read === 'function') {
+      for (const p of new Set([this._cfgPath(TEAM_CONFIG[1]), ...['Tools', 'tools'].map((r) => `${r}/${TEAM_CONFIG[0]}/${TEAM_CONFIG[1]}`)])) {
         try {
-          if (typeof adapter.exists === 'function' && !(await adapter.exists(path))) continue;
-          const parsed = JSON.parse(await adapter.read(path));
-          if (Array.isArray(parsed?.maintainers)) {
-            this.maintainers = parsed.maintainers.map(normalLogin).filter(Boolean);
-            this.maintainersExplicit = true;
-            return;
-          }
-        } catch (error) {
-          this.report('warn', 'maintainers.read', undefined, { path, error: errorInfo(error) });
-        }
+          if (typeof ad.exists === 'function' && !(await ad.exists(p))) continue;
+          const d = JSON.parse(await ad.read(p));
+          if (Array.isArray(d?.maintainers)) { this.maintainers = d.maintainers.map(normLogin).filter(Boolean); this.maintainersExplicit = true; return; }
+        } catch (e) { this.report('warn', 'maintainers.read', undefined, { path: p, error: errorInfo(e) }); }
         break;
       }
     }
-    const team = this.teamSettings();
-    this.maintainers = team?.maintainers?.length ? [...team.maintainers] : [];
+    const t = this.teamSettings();
+    this.maintainers = t?.maintainers?.length ? [...t.maintainers] : [];
   }
 
-  async loadProtection() {
-    try {
-      const { adapter } = this.app.vault;
-      const path = this.configPath(PROTECTION_FILE);
-      if (await adapter.exists(path)) {
-        this.protection = parseProtection(JSON.parse(await adapter.read(path)));
-        return;
-      }
-    } catch (error) {
-      this.report('warn', 'protection.read', undefined, { error: errorInfo(error) });
-    }
+  async _loadProtection() {
+    try { const { adapter } = this.app.vault, p = this._cfgPath(PROTECTION_FILE); if (await adapter.exists(p)) { this.protection = parseProtection(JSON.parse(await adapter.read(p))); return; } }
+    catch (e) { this.report('warn', 'protection.read', undefined, { error: errorInfo(e) }); }
     this.protection = null;
   }
 
-  configuredMaintainers() {
-    if (this.maintainers.length) return this.maintainers;
-    if (!this.maintainersExplicit) {
-      const team = this.teamSettings();
-      if (team?.maintainers?.length) return team.maintainers;
-    }
-    return [];
+  _maintainers() { return this.maintainers.length ? this.maintainers : (!this.maintainersExplicit && this.teamSettings()?.maintainers?.length ? this.teamSettings().maintainers : []); }
+  isMaintainer() { const l = this.actorLogin(); return !l ? (!this.identityApi() && !this._plg(IDENTITY_PLUGIN, true) && !this.syncPlugin()) : this._maintainers().includes(l); }
+  teamSettings() { return teamSharing(this.syncApi()?.teamSettings?.('orbit-split-explorer')); }
+  policyState() { const team = this.teamSettings(); return { team, shared: new Set(team?.shared ?? []), locked: Boolean(team && !team.editable), maintainers: !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this._maintainers() }; }
+
+  markSetting(s, pol, ...keys) {
+    if (!pol?.team || !keys.some((k) => pol.shared.has(k))) return s;
+    const t = getT(), b = s.nameEl?.createSpan?.({ cls: 'flair split-explorer-team-badge', text: t.team });
+    if (b) setTooltip?.(b, t.teamTip);
+    if (pol.locked) s.setDisabled?.(true);
+    return s;
   }
 
-  isMaintainer() {
-    const login = this.actorLogin();
-    if (!login) return !this.identityApi() && !this.identityPlugin() && !this.syncPlugin();
-    return this.configuredMaintainers().includes(login);
-  }
-
-  teamSettings() {
-    return teamSharing(this.syncApi()?.teamSettings?.('orbit-split-explorer'));
-  }
-
-  policyState() {
-    const team = this.teamSettings();
-    const shared = new Set(team?.shared ?? []);
-    const locked = Boolean(team && !team.editable);
-    const maintainers = !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this.configuredMaintainers();
-    return { team, shared, locked, maintainers };
-  }
-
-  markSetting(setting, policy, ...keys) {
-    if (!policy?.team || !keys.some((key) => policy.shared.has(key))) return setting;
-    const t = getT();
-    const badge = setting.nameEl?.createSpan?.({ cls: 'flair split-explorer-team-badge', text: t.team });
-    if (badge) setTooltip?.(badge, t.teamTip);
-    if (policy.locked) setting.setDisabled?.(true);
-    return setting;
-  }
-
-  renderStatusNote(card, policy) {
-    if (!policy?.team) return;
-    const t = getT();
-    const note = card.createEl?.('p', { cls: 'split-explorer-team-note' });
-    if (!note) return;
-    const who = policy.maintainers.join(', ');
-    note.setText(policy.locked ? t.teamIntro(who) : t.teamMaintainer);
-  }
+  renderStatusNote(card, pol) { if (pol?.team) card.createEl?.('p', { cls: 'split-explorer-team-note' })?.setText(pol.locked ? getT().teamIntro(pol.maintainers.join(', ')) : getT().teamMaintainer); }
 
   renderLanguageSetting(footer, Setting, markShared) {
-    const language = this.identityLanguage();
-    if (!language) return false;
-    const t = getT();
-    const code = /^zh/i.test(language) ? 'zh' : 'en';
-    const setting = new Setting(footer)
-      .setName(t.language)
-      .setDesc(t.languageSuite(t.languageChoice?.[code] ?? language))
-      .addDropdown((dropdown) => dropdown.addOptions(t.languageChoice).setValue(code));
-    setting.setDisabled(true);
-    markShared(setting, 'language');
+    const lang = this.identityLanguage();
+    if (!lang) return false;
+    const t = getT(), code = /^zh/i.test(lang) ? 'zh' : 'en';
+    const s = new Setting(footer).setName(t.language).setDesc(t.languageSuite(t.languageChoice?.[code] ?? lang)).addDropdown((d) => d.addOptions(t.languageChoice).setValue(code));
+    s.setDisabled(true); markShared(s, 'language');
     return true;
   }
 
   renderHistoryActor(add, deferSave) {
-    const t = getT();
-    const { plugin } = this;
-    const login = this.actorLogin();
-    if (login) {
-      add((s) => s.setName(t.author).setDesc(t.authorIdentity(login)));
-      return;
-    }
-    add((s) => s
-      .setName(t.author)
-      .setDesc(t.authorDesc(plugin.deviceId))
-      .addText((text) => text
-        .setValue(plugin.settings.author)
-        .onChange((value) => {
-          plugin.settings.author = value.trim().slice(0, 100);
-          deferSave();
-        })));
+    const t = getT(), l = this.actorLogin();
+    if (l) { add((s) => s.setName(t.author).setDesc(t.authorIdentity(l))); return; }
+    add((s) => s.setName(t.author).setDesc(t.authorDesc(this.plugin.deviceId)).addText((x) => x.setValue(this.plugin.settings.author).onChange((v) => { this.plugin.settings.author = v.trim().slice(0, 100); deferSave(); })));
   }
 
-  switcherExamples() {
-    return switcherExamples(getT());
-  }
+  switcherExamples() { return switcherExamples(getT()); }
+  renderSwitchExtras(add, markShared, deferSave) { const t = getT(); add((s) => markShared(s.setName(t.memberRoot).setDesc(t.memberRootDesc).addText((x) => x.setValue(this.plugin.settings.memberRoot).onChange((v) => { if (this.setMemberRoot(v)) deferSave(); })), 'memberRoot')); }
 
-  renderSwitchExtras(add, markShared, deferSave) {
-    const t = getT();
-    const { plugin } = this;
-    add((s) => {
-      markShared(s, 'memberRoot');
-      return s
-        .setName(t.memberRoot)
-        .setDesc(t.memberRootDesc)
-        .addText((text) => text
-          .setValue(plugin.settings.memberRoot)
-          .onChange((value) => {
-            if (!this.setMemberRoot(value)) return;
-            deferSave();
-          }));
-    });
-  }
-
-  setMemberRoot(value) {
-    const root = String(value ?? '').trim().replace(/^\/+|\/+$/g, '');
-    if (root && !(safeVaultPath(root) && !root.includes('/'))) return false;
-    if (root === this.plugin.settings.memberRoot) return false;
-    this.plugin.settings.memberRoot = root;
-    this.memberShownLogin = new WeakMap();
-    void this.showMemberFolders().catch((error) => this.report('warn', 'member.folders', undefined, { error: errorInfo(error) }));
+  setMemberRoot(val) {
+    const r = String(val ?? '').trim().replace(/^\/+|\/+$/g, '');
+    if ((r && !(safeVaultPath(r) && !r.includes('/'))) || r === this.plugin.settings.memberRoot) return false;
+    this.plugin.settings.memberRoot = r; this.memberShownLogin = new WeakMap();
+    void this.showMemberFolders().catch((e) => this.report('warn', 'member.folders', undefined, { error: errorInfo(e) }));
     return true;
   }
 
-  protects(path) {
-    if (!path || this.isMaintainer()) return false;
-    return inProtection(path, this.protection, this.actorLogin());
-  }
+  protects(p) { return Boolean(p) && !this.isMaintainer() && inProtection(p, this.protection, this.actorLogin()); }
+  mayWriteRules() { return !this.protects('.split-explorer') && !this.policyState().locked; }
+  allowRootTarget() { return this.isMaintainer(); }
+  topText() { return getT().topOnly(this._maintainers().join(', ')); }
+  protectedText() { return getT().protectedOnly(this._maintainers().join(', ')); }
 
-  mayWriteRules() {
-    if (this.protects('.split-explorer')) return false;
-    return !this.policyState().locked;
-  }
-
-  allowRootTarget() {
-    return this.isMaintainer();
-  }
-
-  topText() {
-    const who = this.configuredMaintainers().join(', ');
-    return getT().topOnly(who);
-  }
-
-  protectedText() {
-    const who = this.configuredMaintainers().join(', ');
-    return getT().protectedOnly(who);
-  }
-
-  accessRefusal(action, from, to = null, { quiet = false } = {}) {
-    const access = this.identityApi()?.access;
-    if (typeof access?.can !== 'function') return null;
-    const path = typeof from === 'string' ? from : from?.path ?? '';
-    const target = typeof to === 'string' ? to : to?.path ?? null;
-    if (!path && !target) return null;
-    let verdict = null;
-    try {
-      verdict = access.can(action, path || target, target && path ? { to: target } : {});
-    } catch (error) {
-      this.report('warn', 'access.can', undefined, { action, path: path || target, error: errorInfo(error) });
-      return null;
-    }
-    if (!verdict || typeof verdict !== 'object') return null;
-    if (typeof verdict.then === 'function') {
-      verdict.then(null, () => {});
-      return null;
-    }
-    if (verdict.ok || verdict.reason === 'unknown' || verdict.reason === 'loading') return null;
-    if (verdict.reason === 'protected') return { kind: 'protected' };
-    const owners = Array.isArray(verdict.owners) && verdict.owners.length ? verdict.owners : this.configuredMaintainers();
-    const who = owners.join(', ');
-    if (verdict.enforced) return { kind: 'access', who, enforced: true };
-    if (!quiet) this.remindAccess(path || target, who);
-    return null;
-  }
-
-  remindAccess(path, who) {
-    const now = Date.now();
-    const prev = this.accessNotices.get(path) ?? 0;
-    if (now - prev < ACCESS_NOTICE_MS) return;
-    this.accessNotices.set(path, now);
-    new Notice(getT().accessNotice(who));
-  }
-
-  mayChange(op, from = null, to = null, options = {}) {
-    const fromPath = typeof from === 'string' ? from : from?.path ?? '';
-    const toPath = typeof to === 'string' ? to : to?.path ?? '';
-    if (fromPath && !fromPath.includes('/') && from instanceof TFolder && !this.isMaintainer()) {
-      return { kind: 'top' };
-    }
-    if ((fromPath && this.protects(fromPath)) || (toPath && this.protects(toPath))) {
-      return { kind: 'protected' };
-    }
-    if (op === 'create' && toPath === '' && !this.isMaintainer()) {
-      return { kind: 'top' };
-    }
-    const action = op === 'drop' || op === 'archive' ? 'move' : op;
-    return this.accessRefusal(action, fromPath, toPath || null, options);
-  }
-
-  refusalOf(op, items, toOf = () => null, options = {}) {
-    for (const item of items) {
-      const refusal = this.mayChange(op, item, toOf(item), options);
-      if (refusal) return refusal;
-    }
-    return null;
-  }
-
-  copyRefusal(items, options = {}) {
-    for (const item of items) {
-      const parent = item?.parent && !isRoot(item.parent) ? item.parent.path : '';
-      const refusal = this.mayChange('create', null, parent, options);
-      if (refusal) return refusal;
-    }
-    return null;
-  }
-
-  moveRefusal(items, target, archive = false, options = {}) {
-    const base = !target
-      ? ''
-      : typeof target === 'string'
-        ? (target === '/' ? '' : target)
-        : isRoot(target)
-          ? ''
-          : (target.path ?? '');
-    if (!base && !this.isMaintainer() && !archive) return { kind: 'top' };
-    const archiveRoot = archive
-      ? (typeof archive === 'string' ? archive : (this.plugin.archivePath?.() || this.plugin.settings?.archive || ''))
-      : '';
-    return this.refusalOf(archive ? 'archive' : 'drop', items, (item) => {
-      if (archiveRoot && !inside(item.path, archiveRoot)) return `${archiveRoot}/${item.path}`;
-      return base ? `${base}/${item.name}` : item.name;
-    }, options);
-  }
-
-  refusalText(reason) {
-    if (!reason) return '';
-    if (reason === 'top' || reason?.kind === 'top') return this.topText();
-    if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
-    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.configuredMaintainers().join(', '));
-    if (typeof reason === 'string' && reason.startsWith('access:')) {
-      const who = reason.slice('access:'.length).split(',').map((s) => s.trim()).filter(Boolean).join(', ');
-      return getT().accessOnly(who || this.configuredMaintainers().join(', '));
-    }
-    return String(reason);
-  }
-
-  noticeRefusal(reason) {
-    const text = this.refusalText(reason);
-    if (text) new Notice(text);
-  }
-
-  memberMarkerFile(folder) {
-    const file = this.app.vault?.getAbstractFileByPath?.(`${folder.path}/${MEMBER_MARKER}`);
-    return file instanceof TFile ? file : null;
-  }
-
-  cachedMarkerOwner(folder) {
-    const file = this.memberMarkerFile(folder);
-    if (!file) return null;
-    const cached = this.memberMarkers.get(file.path);
-    return cached && cached.mtime === (file.stat?.mtime ?? 0) ? cached.login : null;
-  }
-
-  async memberMarkerOwner(folder) {
-    const file = this.memberMarkerFile(folder);
-    if (!file) return null;
-    const mtime = file.stat?.mtime ?? 0;
-    const cached = this.memberMarkers.get(file.path);
-    if (cached && cached.mtime === mtime) return cached.login;
-    let text = '';
-    try {
-      text = typeof this.app.vault.cachedRead === 'function'
-        ? await this.app.vault.cachedRead(file)
-        : await this.app.vault.adapter.read(file.path);
-    } catch {
-      text = '';
-    }
-    const login = markerLogin(text);
-    this.memberMarkers.set(file.path, { mtime, login });
-    return login;
-  }
-
-  memberRootFolder() {
-    const rootName = this.plugin.settings.memberRoot;
-    if (!rootName) return null;
-    const exact = this.app.vault?.getAbstractFileByPath?.(rootName);
-    if (exact instanceof TFolder) return exact;
-    const lower = rootName.toLowerCase();
-    return (this.app.vault?.getRoot?.()?.children ?? []).find((child) => child instanceof TFolder && child.name.toLowerCase() === lower) ?? null;
-  }
-
-  async memberFolders(root, cancelled) {
-    const owned = new Map();
-    let sliceStart = performance.now();
-    const queue = [root];
-    while (queue.length) {
-      const folder = queue.shift();
-      for (const child of folder.children ?? []) {
-        if (!(child instanceof TFolder)) continue;
-        const owner = (await this.memberMarkerOwner(child)) ?? memberLoginFromFolderName(child.name);
-        if (owner) {
-          if (!owned.has(owner)) owned.set(owner, []);
-          owned.get(owner).push(child);
-        } else {
-          queue.push(child);
-        }
-        if (performance.now() - sliceStart >= YIELD_MS) {
-          await yieldToFrame();
-          sliceStart = performance.now();
-        }
-        if (cancelled()) return null;
+  mayChange(op, from = null, to = null, opts = {}) {
+    const fp = typeof from === 'string' ? from : from?.path ?? '', tp = typeof to === 'string' ? to : to?.path ?? '';
+    if ((fp && !fp.includes('/') && from instanceof TFolder && !this.isMaintainer()) || (op === 'create' && tp === '' && !this.isMaintainer())) return { kind: 'top' };
+    if ((fp && this.protects(fp)) || (tp && this.protects(tp))) return { kind: 'protected' };
+    const access = this.identityApi()?.access, target = tp || null, act = op === 'drop' || op === 'archive' ? 'move' : op;
+    if (typeof access?.can !== 'function' || (!fp && !target)) return null;
+    let v = null;
+    try { v = access.can(act, fp || target, target && fp ? { to: target } : {}); }
+    catch (e) { this.report('warn', 'access.can', undefined, { action: act, path: fp || target, error: errorInfo(e) }); return null; }
+    if (!v || typeof v !== 'object') return null;
+    if (typeof v.then === 'function') { v.then(null, () => {}); return null; }
+    if (v.ok || v.reason === 'unknown' || v.reason === 'loading') return null;
+    if (v.reason === 'protected') return { kind: 'protected' };
+    const who = (Array.isArray(v.owners) && v.owners.length ? v.owners : this._maintainers()).join(', ');
+    if (v.enforced) return { kind: 'access', who, enforced: true };
+    if (!opts.quiet) {
+      const p = fp || target, now = Date.now();
+      if (now - (this.accessNotices.get(p) ?? 0) >= ACCESS_NOTICE_MS) {
+        if (this.accessNotices.size > 64) for (const [k, ts] of this.accessNotices) if (now - ts >= ACCESS_NOTICE_MS) this.accessNotices.delete(k);
+        this.accessNotices.set(p, now); new Notice(getT().accessNotice(who));
       }
     }
-    return owned;
+    return null;
   }
 
+  refusalOf(op, items, toOf = () => null, opts = {}) { for (const i of items) { const r = this.mayChange(op, i, toOf(i), opts); if (r) return r; } return null; }
+
+  moveRefusal(items, target, archive = false, opts = {}) {
+    const base = !target ? '' : typeof target === 'string' ? (target === '/' ? '' : target) : isRoot(target) ? '' : (target.path ?? '');
+    if (!base && !this.isMaintainer() && !archive) return { kind: 'top' };
+    const arch = archive ? (typeof archive === 'string' ? archive : (this.plugin.archivePath?.() || this.plugin.settings?.archive || '')) : '';
+    return this.refusalOf(archive ? 'archive' : 'drop', items, (i) => (arch && !inside(i.path, arch) ? `${arch}/${i.path}` : base ? `${base}/${i.name}` : i.name), opts);
+  }
+
+  refusalText(r) {
+    if (!r) return '';
+    if (r === 'top' || r?.kind === 'top') return this.topText();
+    if (r === 'protected' || r?.kind === 'protected') return this.protectedText();
+    if (r?.kind === 'access') return getT().accessOnly(r.who || this._maintainers().join(', '));
+    if (typeof r === 'string' && r.startsWith('access:')) return getT().accessOnly(r.slice(7).split(',').map((s) => s.trim()).filter(Boolean).join(', ') || this._maintainers().join(', '));
+    return String(r);
+  }
+
+  noticeRefusal(r) { const tx = this.refusalText(r); if (tx) new Notice(tx); }
+  _markerFile(f) { const x = this.app.vault?.getAbstractFileByPath?.(`${f.path}/${MEMBER_MARKER}`); return x instanceof TFile ? x : null; }
+  _memberRoot() { const n = this.plugin.settings.memberRoot; if (!n) return null; const ex = this.app.vault?.getAbstractFileByPath?.(n); return ex instanceof TFolder ? ex : (this.app.vault?.getRoot?.()?.children ?? []).find((c) => c instanceof TFolder && c.name.toLowerCase() === n.toLowerCase()) ?? null; }
+
   fallbackFolder() {
-    const login = this.actorLogin();
-    const root = login ? this.memberRootFolder() : null;
+    const login = this.actorLogin(), root = login ? this._memberRoot() : null;
     if (!root) return null;
-    for (const path of this.ownFolders.get(login) ?? []) {
-      const folder = this.app.vault?.getAbstractFileByPath?.(path);
-      if (folder instanceof TFolder) return folder;
-    }
-    const queue = [root];
-    while (queue.length) {
-      const folder = queue.shift();
-      for (const child of folder.children ?? []) {
-        if (!(child instanceof TFolder)) continue;
-        const owner = this.cachedMarkerOwner(child) ?? memberLoginFromFolderName(child.name);
-        if (owner === login) return child;
-        if (!owner) queue.push(child);
+    for (const p of this.ownFolders.get(login) ?? []) { const f = this.app.vault?.getAbstractFileByPath?.(p); if (f instanceof TFolder) return f; }
+    for (const q = [root]; q.length;) {
+      for (const c of q.shift().children ?? []) {
+        if (!(c instanceof TFolder)) continue;
+        const mf = this._markerFile(c), cm = mf && this.memberMarkers.get(mf.path);
+        const owner = (cm && cm.mtime === (mf.stat?.mtime ?? 0) ? cm.login : null) ?? memberLoginFromFolderName(c.name);
+        if (owner === login) return c;
+        if (!owner) q.push(c);
       }
     }
     return null;
   }
 
   async showMemberFolders() {
-    const { plugin } = this;
-    const login = this.actorLogin();
-    const root = login && !plugin.unloading ? this.memberRootFolder() : null;
+    const { plugin } = this, login = this.actorLogin(), root = login && !plugin.unloading ? this._memberRoot() : null;
     if (!root) return;
-    const generation = ++this.memberGeneration;
-    const owned = await this.memberFolders(root, () => generation !== this.memberGeneration || plugin.unloading);
-    if (!owned) return;
-    const own = [...(owned.get(login) ?? [])].sort((a, b) => a.path.localeCompare(b.path));
-    this.ownFolders.set(login, own.map((folder) => folder.path));
-    if (!plugin.splitActive || !plugin.isPanes()) return;
-    for (const view of plugin.explorerViews()) {
-      if (plugin.paneOf(view) === 'agent') continue;
-      const scope = plugin.scopeFolder(view);
-      if (!scope || scope.path.toLowerCase() !== root.path.toLowerCase()) continue;
-      if (this.memberShownLogin.get(view) === login) continue;
-      const fileItems = view.fileItems && typeof view.fileItems === 'object' ? view.fileItems : {};
-      const rootItem = fileItems[scope.path];
-      if (rootItem?.collapsed) rootItem.setCollapsed?.(false);
-      for (const [owner, folders] of owned) {
-        if (owner === login) continue;
-        for (const folder of folders) fileItems[folder.path]?.setCollapsed?.(true);
-      }
-      for (const folder of own) {
-        for (let level = folder; level && level !== scope && !isRoot(level); level = level.parent) {
-          fileItems[level.path]?.setCollapsed?.(false);
+    const gen = ++this.memberGeneration, owned = new Map(), q = [root];
+    let slice = performance.now();
+    while (q.length) {
+      for (const c of q.shift().children ?? []) {
+        if (!(c instanceof TFolder)) continue;
+        let owner = null;
+        const mf = this._markerFile(c);
+        if (mf) {
+          const mt = mf.stat?.mtime ?? 0, cm = this.memberMarkers.get(mf.path);
+          if (cm && cm.mtime === mt) owner = cm.login;
+          else {
+            let tx = ''; try { tx = typeof this.app.vault.cachedRead === 'function' ? await this.app.vault.cachedRead(mf) : await this.app.vault.adapter.read(mf.path); } catch {}
+            try { owner = normLogin(JSON.parse(tx)?.login); } catch { owner = null; }
+            this.memberMarkers.set(mf.path, { mtime: mt, login: owner });
+          }
         }
+        owner ??= memberLoginFromFolderName(c.name);
+        if (owner) (owned.get(owner) ?? (owned.set(owner, []), owned.get(owner))).push(c); else q.push(c);
+        if (performance.now() - slice >= YIELD_MS) { await yieldToFrame(); slice = performance.now(); }
+        if (gen !== this.memberGeneration || plugin.unloading) return;
       }
-      this.memberShownLogin.set(view, login);
+    }
+    const own = [...(owned.get(login) ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+    this.ownFolders.set(login, own.map((f) => f.path));
+    if (!plugin.splitActive || !plugin.isPanes()) return;
+    for (const v of plugin.explorerViews()) {
+      if (plugin.paneOf(v) === 'agent') continue;
+      const sc = plugin.scopeFolder(v);
+      if (!sc || sc.path.toLowerCase() !== root.path.toLowerCase() || this.memberShownLogin.get(v) === login) continue;
+      const fi = v.fileItems && typeof v.fileItems === 'object' ? v.fileItems : {};
+      if (fi[sc.path]?.collapsed) fi[sc.path].setCollapsed?.(false);
+      for (const [ow, fs] of owned) if (ow !== login) for (const f of fs) fi[f.path]?.setCollapsed?.(true);
+      for (const f of own) for (let l = f; l && l !== sc && !isRoot(l); l = l.parent) fi[l.path]?.setCollapsed?.(false);
+      this.memberShownLogin.set(v, login);
     }
   }
 
-  onScopeChanged(view) {
-    if (view) this.memberShownLogin.delete(view);
-  }
+  onScopeChanged(v) { if (v) this.memberShownLogin.delete(v); }
+  handles(ls) { return ls.map((l) => `@${String(l).replace(/^@/, '')}`).join(getT().ownersSeparator === '\uff1b' ? '\u3001' : ', '); }
+  forgetOwners() { this.owners = undefined; this.ownerTips.clear(); }
 
-  handles(logins) {
-    const sep = getT().ownersSeparator === '\uff1b' ? '\u3001' : ', ';
-    return logins.map((login) => `@${String(login).replace(/^@/, '')}`).join(sep);
-  }
-
-  ownerRules() {
+  _ownerRules() {
     if (this.owners !== undefined) return this.owners;
     this.owners = null;
     try {
-      const rules = this.identityApi()?.access?.rules?.();
-      if (rules && typeof rules === 'object') {
+      const rs = this.identityApi()?.access?.rules?.();
+      if (rs && typeof rs === 'object') {
         this.owners = new Map();
-        for (const [key, rule] of Object.entries(rules)) {
-          if (!key.endsWith('/') || !rule || typeof rule !== 'object') continue;
-          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
-          const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
-          if (owners.length || duty) this.owners.set(key.slice(0, -1).toLowerCase(), { owners, duty });
+        for (const [k, r] of Object.entries(rs)) {
+          if (!k.endsWith('/') || !r || typeof r !== 'object') continue;
+          const owners = Array.isArray(r.owners) ? r.owners.filter((l) => typeof l === 'string' && l) : [], duty = typeof r.duty === 'string' ? r.duty.trim().slice(0, 200) : '';
+          if (owners.length || duty) this.owners.set(k.slice(0, -1).toLowerCase(), { owners, duty });
         }
       }
-    } catch (error) {
-      this.owners = null;
-      this.report('warn', 'access.rules', undefined, { error: errorInfo(error) });
-    }
+    } catch (e) { this.owners = null; this.report('warn', 'access.rules', undefined, { error: errorInfo(e) }); }
     return this.owners;
   }
 
-  ownerTip(folderPath) {
-    const key = String(folderPath).replace(/\/$/, '').toLowerCase();
+  _ownerTip(fp) {
+    const key = String(fp).replace(/\/$/, '').toLowerCase();
     if (this.ownerTips.has(key)) return this.ownerTips.get(key);
     let tip = '';
     try {
-      const api = this.identityApi()?.access;
-      const rule = typeof api?.effective === 'function' ? api.effective(folderPath) : null;
+      const api = this.identityApi()?.access, rule = typeof api?.effective === 'function' ? api.effective(fp) : null;
       if (rule) {
-        const t = getT();
-        const rules = this.ownerRules();
-        const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
-        if (rules) {
-          const named = new Set();
-          const groups = [];
-          for (const source of [...(rule.sources?.owners ?? [])].reverse()) {
-            const srcPath = String(source).replace(/\/$/, '');
-            const logins = (rules.get(srcPath.toLowerCase())?.owners ?? []).filter((login) => !named.has(login));
-            for (const login of logins) named.add(login);
-            if (logins.length) {
-              const who = this.handles(logins);
-              groups.push(srcPath.toLowerCase() === key ? who : t.ownersFrom(who, srcPath));
-            }
-          }
-          if (groups.length || duty) tip = t.ownersTip(groups.join(t.ownersSeparator), duty);
-        } else {
-          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
-          const ownerSource = String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, '');
-          const who = owners.length
-            ? (ownerSource && ownerSource.toLowerCase() !== key ? t.ownersFrom(this.handles(owners), ownerSource) : this.handles(owners))
-            : '';
-          if (who || duty) tip = t.ownersTip(who, duty);
+        const t = getT(), rs = this._ownerRules(), duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '', named = new Set(), groups = [];
+        const pairs = rs
+          ? [...(rule.sources?.owners ?? [])].reverse().map((s) => { const sp = String(s).replace(/\/$/, ''); return [sp, rs.get(sp.toLowerCase())?.owners ?? []]; })
+          : [[String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, ''), Array.isArray(rule.owners) ? rule.owners.filter((l) => typeof l === 'string' && l) : []]];
+        for (const [sp, ls] of pairs) {
+          const add = ls.filter((l) => !named.has(l));
+          for (const l of add) named.add(l);
+          if (add.length) { const who = this.handles(add); groups.push(sp && sp.toLowerCase() !== key ? t.ownersFrom(who, sp) : who); }
         }
+        if (groups.length || duty) tip = t.ownersTip(groups.join(t.ownersSeparator), duty);
       }
-    } catch (error) {
-      tip = '';
-      this.report('warn', 'access.effective', undefined, { path: String(folderPath), error: errorInfo(error) });
-    }
+    } catch (e) { tip = ''; this.report('warn', 'access.effective', undefined, { path: String(fp), error: errorInfo(e) }); }
     this.ownerTips.set(key, tip);
     return tip;
   }
 
-  forgetOwners() {
-    this.owners = undefined;
-    this.ownerTips.clear();
-  }
-
   paintRowMeta(row) {
-    const path = row?.dataset?.path;
-    if (!path) return;
-    const isFolder = typeof this.plugin.vaultItem === 'function' ? this.plugin.vaultItem(path) instanceof TFolder : true;
-    const tip = isFolder ? this.ownerTip(path) : '';
+    const p = row?.dataset?.path;
+    if (!p) return;
+    const tip = (typeof this.plugin.vaultItem === 'function' ? this.plugin.vaultItem(p) instanceof TFolder : true) ? this._ownerTip(p) : '';
     if ((row.dataset.orbitOwnersTip ?? '') === tip) return;
     row.dataset.orbitOwnersTip = tip;
-    if (tip) setTooltip?.(row, tip, { placement: 'right' });
-    else row.removeAttribute?.('aria-label');
+    if (tip) setTooltip?.(row, tip, { placement: 'right' }); else row.removeAttribute?.('aria-label');
   }
 
   addSingleItemMenus(menu, item, own) {
-    const t = getT();
-    const access = this.identityApi()?.access;
-    if (typeof access?.openDialog === 'function') {
-      menu.addItem((menuItem) => own(menuItem)
-        .setSection('action')
-        .setTitle(t.accessMenu)
-        .setIcon('shield')
-        .onClick(() => {
-          try {
-            const opened = access.openDialog(item.path);
-            if (typeof opened?.catch === 'function') opened.catch((error) => this.report('warn', 'access.dialog', undefined, { path: item.path, error: errorInfo(error) }));
-          } catch (error) {
-            this.report('warn', 'access.dialog', undefined, { path: item.path, error: errorInfo(error) });
-          }
-        }));
-    }
-    const projects = this.projectsApi();
-    if (item instanceof TFolder && typeof projects?.projectOf === 'function' && typeof projects?.open === 'function') {
-      let project = null;
-      try {
-        project = projects.projectOf(item.path);
-      } catch {
-        project = null;
-      }
-      const boundFolder = project && typeof project.folder === 'string'
-        ? project.folder.replace(/^\/+|\/+$/g, '')
-        : '';
-      if (boundFolder && boundFolder.toLowerCase() === item.path.toLowerCase()) {
-        menu.addItem((menuItem) => own(menuItem)
-          .setSection('action')
-          .setTitle(t.projectMenu)
-          .setIcon('folder-kanban')
-          .onClick(() => {
-            try {
-              const result = projects.open({ project: typeof project.id === 'string' ? project.id : project });
-              if (typeof result?.catch === 'function') {
-                result.catch((error) => this.report('warn', 'projects.open', undefined, { error: errorInfo(error) }));
-              }
-            } catch (error) {
-              this.report('warn', 'projects.open', undefined, { error: errorInfo(error) });
-            }
-          }));
-      }
-    }
+    const t = getT(), run = (tag, fn, data) => { try { fn()?.catch?.((e) => this.report('warn', tag, undefined, { ...data, error: errorInfo(e) })); } catch (e) { this.report('warn', tag, undefined, { ...data, error: errorInfo(e) }); } };
+    const access = this.identityApi()?.access, projApi = this.projectsApi();
+    if (typeof access?.openDialog === 'function') menu.addItem((mi) => own(mi).setSection('action').setTitle(t.accessMenu).setIcon('shield').onClick(() => run('access.dialog', () => access.openDialog(item.path), { path: item.path })));
+    const proj = item instanceof TFolder && typeof projApi?.projectOf === 'function' && typeof projApi?.open === 'function' ? (() => { try { return projApi.projectOf(item.path); } catch { return null; } })() : null;
+    const bound = typeof proj?.folder === 'string' ? proj.folder.replace(/^\/+|\/+$/g, '') : '';
+    if (bound && bound.toLowerCase() === item.path.toLowerCase()) menu.addItem((mi) => own(mi).setSection('action').setTitle(t.projectMenu).setIcon('folder-git-2').onClick(() => run('projects.open', () => projApi.open({ project: typeof proj.id === 'string' ? proj.id : proj }))));
   }
 
   guardMenu(menu, items) {
-    const list = menu?.items;
-    if (!Array.isArray(list) || !items?.length) return;
-    const refused = new Map();
-    const refuses = (op) => {
-      if (!refused.has(op)) {
-        const refusal = op === 'copy' ? this.copyRefusal(items, { quiet: true }) : this.refusalOf(op, items, undefined, { quiet: true });
-        refused.set(op, Boolean(refusal));
-      }
-      return refused.get(op);
-    };
-    for (const menuItem of list) {
-      if (menuItem.splitExplorerOwn) continue;
-      const op = obsidianMenuOperation(menuItem);
-      if (op && refuses(op)) menuItem.setDisabled?.(true);
-    }
+    if (!Array.isArray(menu?.items) || !items?.length) return;
+    const mem = new Map(), ref = (op) => mem.get(op) ?? (mem.set(op, Boolean(op === 'copy' ? items.some((i) => this.mayChange('create', null, i?.parent && !isRoot(i.parent) ? i.parent.path : '', { quiet: true })) : this.refusalOf(op, items, undefined, { quiet: true }))), mem.get(op));
+    for (const mi of menu.items) if (!mi.splitExplorerOwn) { const op = obsidianMenuOperation(mi); if (op && ref(op)) mi.setDisabled?.(true); }
   }
 
-  actorField() {
-    const login = this.actorLogin();
-    const configured = this.plugin.settings.author;
-    const value = login || configured;
-    return value ? { key: 'author', value } : null;
-  }
-
-  entryActorName(entry) {
-    return entry?.author || null;
-  }
+  actorField() { const v = this.actorLogin() || this.plugin.settings.author; return v ? { key: 'author', value: v } : null; }
+  entryActorName(e) { return e?.author || null; }
 }
 
 module.exports = {
-  gitConfigUserEmail,
-  inProtection,
-  parseProtection,
-  memberLoginFromFolderName,
-  obsidianMenuOperation,
-  PolicyController,
+  DEFAULTS, TEAM_SWITCHER, switcherExamples, sanitizeSettings, teamSharing,
+  gitConfigUserEmail, inProtection, parseProtection, memberLoginFromFolderName, obsidianMenuOperation, PolicyController,
 };
 
 },
@@ -9192,52 +7220,6 @@ module.exports = {
 };
 
 },
-"split-explorer/src/collab/settings.js": (module, exports) => {
-'use strict';
-
-const { CORE_DEFAULTS, sanitizeCoreSettings, safeVaultPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
-const { DEVICE_KEYS } = __orbitUse("split-explorer/src/collab/constants.js");
-
-const DEFAULTS = Object.freeze({
-  ...CORE_DEFAULTS,
-  author: '',
-  memberRoot: '\u56e2\u961f',
-});
-
-const TEAM_SWITCHER = '\u516c\u53f8 = building-2\n\u56e2\u961f = users\n\u77e5\u8bc6\u4e0e\u6307\u5357 = library\n\n\u4ea7\u54c1\u4e0e\u7814\u53d1 = code\n\u5e02\u573a\u4e0e\u589e\u957f = trending-up\n\u5546\u52a1\u4e0e\u9500\u552e = handshake\n\u54c1\u724c\u4e0e\u8bbe\u8ba1 = palette\n\u5176\u4ed6\u804c\u80fd = briefcase';
-
-function switcherExamples(t) {
-  return [[TEAM_SWITCHER, t.switcherTeamExample]];
-}
-
-function sanitizeSettings(saved) {
-  return sanitizeCoreSettings(saved, DEFAULTS, (out, raw) => {
-    if (typeof raw?.author === 'string') out.author = raw.author.trim().slice(0, 100);
-    if (typeof raw?.memberRoot === 'string') {
-      const root = raw.memberRoot.trim().replace(/^\/+|\/+$/g, '');
-      if (!root || (safeVaultPath(root) && !root.includes('/'))) out.memberRoot = root;
-    }
-  });
-}
-
-function teamSharing(info) {
-  if (!info || typeof info !== 'object' || !info.managed) return null;
-  const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : null);
-  const local = list(info.local) ?? DEVICE_KEYS;
-  const keys = info.policy === 'keys' ? list(info.keys) ?? [] : Object.keys(DEFAULTS);
-  const shared = keys.filter((key) => Object.hasOwn(DEFAULTS, key) && !local.includes(key));
-  return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) ?? [] } : null;
-}
-
-module.exports = {
-  DEFAULTS,
-  TEAM_SWITCHER,
-  switcherExamples,
-  sanitizeSettings,
-  teamSharing,
-};
-
-},
 "orbit-core/collab/vault-paths.js": (module, exports) => {
 "use strict";
 
@@ -9350,47 +7332,6 @@ module.exports = {
 };
 
 },
-"split-explorer/src/collab/properties.js": (module, exports) => {
-'use strict';
-
-const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
-const { IDENTITY_PLUGIN } = __orbitUse("split-explorer/src/collab/constants.js");
-
-function resolvePropertyOrder(app) {
-  const fromCap = orbitOf(app).capability('identity')?.properties?.order;
-  if (Array.isArray(fromCap) && fromCap.length) return fromCap;
-  const fromPlugin = app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api?.properties?.order;
-  if (Array.isArray(fromPlugin) && fromPlugin.length) return fromPlugin;
-  return __orbitUse("orbit-core/collab/property-order.js").ORDER;
-}
-
-module.exports = {
-  resolvePropertyOrder,
-};
-
-},
-"orbit-core/collab/property-order.js": (module, exports) => {
-"use strict";
-
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "Author", "Owner", "Agent", "Reviewer", "Types",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-  "orbit_related", "orbit_published",
-]);
-
-module.exports = { ORDER };
-
-},
 "orbit-core/split-explorer/history.js": (module, exports) => {
 'use strict';
 
@@ -9400,537 +7341,268 @@ const { splitText, joinText, renameInRules, renameInRuleText } = __orbitUse("orb
 const { traceOps, kindAfter, checkOp } = __orbitUse("orbit-core/split-explorer/disk-move.js");
 const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
-function historyFile(entry, store = null, historyPlace = 'log/explorer') {
-  const month = entry.time.slice(0, 7);
-  return store ? `${store}/${historyPlace}/${month}/${entry.device}.jsonl` : `${HISTORY_DIR}/${month}-${entry.device}.jsonl`;
-}
-
-function historyFileInfo(path) {
-  const match = /(?:^|\/)(?:(\d{4}-\d{2})-([0-9a-f]{6,16})|(\d{4}-\d{2})\/([0-9a-f]{6,16}))\.jsonl$/.exec(String(path));
-  return match ? { month: match[1] ?? match[3], device: match[2] ?? match[4] } : null;
-}
-
-function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
-}
-
-function addNamedPath(names, path) {
-  const lower = path.toLowerCase();
-  names.add(lower);
-  for (let slash = lower.indexOf('/'); slash >= 0; slash = lower.indexOf('/', slash + 1)) names.add(lower.slice(0, slash + 1));
-}
+const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to'.split(' '));
+const SORTED = new WeakMap();
+const arr = (v) => (Array.isArray(v) ? v : []);
+const strLines = (v) => Array.isArray(v) && v.every((l) => typeof l === 'string');
+const ruleTxt = (v) => v === null || typeof v === 'string';
+const propRec = (v) => v === null || (Boolean(v) && !Array.isArray(v) && safePropertyKey(v.key) && Object.hasOwn(v, 'value'));
+const historyFile = (e, store = null, place = 'log/explorer') => (store ? `${store}/${place}/${e.time.slice(0, 7)}/${e.device}.jsonl` : `${HISTORY_DIR}/${e.time.slice(0, 7)}-${e.device}.jsonl`);
+const historyFileInfo = (p) => { const m = /(?:^|\/)(?:(\d{4}-\d{2})-([0-9a-f]{6,16})|(\d{4}-\d{2})\/([0-9a-f]{6,16}))\.jsonl$/.exec(String(p)); return m ? { month: m[1] ?? m[3], device: m[2] ?? m[4] } : null; };
+const keptSince = (d = new Date(), m = HISTORY_KEEP_MONTHS) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - m, 1)).toISOString().slice(0, 7);
+const namesPath = (ns, p) => { const lo = String(p).toLowerCase(); return ns.has(lo) || ns.has(`${lo}/`); };
+const storedEntry = (e) => (e?.v !== HISTORY_VERSION ? { ...e } : Object.fromEntries(Object.entries(e).filter(([k]) => FIELDS.has(k))));
+const isEntry = (e) => Boolean(e) && typeof e === 'object' && Number.isInteger(e.v) && e.v >= 1 && typeof e.id === 'string' && Boolean(e.id)
+  && typeof e.time === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(e.time) && Number.isFinite(Date.parse(e.time))
+  && typeof e.type === 'string' && typeof e.device === 'string' && /^[0-9a-f]{6,16}$/.test(e.device);
+const parentIdsOf = (e) => [...arr(e?.refs), e?.undoes, e?.before, e?.snapshot].filter((id) => typeof id === 'string' && id && id !== e?.id);
+const markSorted = (l) => (SORTED.set(l, l.length), l);
+const sortedOnce = (es) => (SORTED.get(es) === es.length ? es : sortEntries(es));
+const compatibleProperty = (c, k) => !k || [c.before, c.after].every((v) => v === null || v.key.toLowerCase() === k.toLowerCase());
+const formatList = (ps, lim = 3) => getT().list(ps.slice(0, lim), Math.max(0, ps.length - lim));
 
 function namedPaths(entries, names = new Set()) {
-  const add = (path) => { if (typeof path === 'string' && path) addNamedPath(names, path); };
-  for (const entry of entries) {
-    add(entry?.from);
-    add(entry?.to);
-    for (const item of Array.isArray(entry?.items) ? entry.items : []) { add(item?.path); add(item?.to); }
-    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-      add(change?.path); add(change?.from); add(change?.to); add(change?.into);
-    }
-    const properties = entry?.state?.properties;
-    if (properties && typeof properties === 'object') {
-      for (const [path, value] of Object.entries(properties)) if (value !== null) add(path);
-    }
+  const add = (p) => {
+    if (typeof p !== 'string' || !p) return;
+    const lo = p.toLowerCase(); names.add(lo);
+    for (let s = lo.indexOf('/'); s >= 0; s = lo.indexOf('/', s + 1)) names.add(lo.slice(0, s + 1));
+  };
+  for (const e of entries) {
+    add(e?.from); add(e?.to);
+    for (const i of arr(e?.items)) { add(i?.path); add(i?.to); }
+    for (const c of arr(e?.changes)) { add(c?.path); add(c?.from); add(c?.to); add(c?.into); }
+    if (e?.state?.properties && typeof e.state.properties === 'object') for (const [p, v] of Object.entries(e.state.properties)) if (v !== null) add(p);
   }
   return names;
 }
 
-function namesPath(names, path) {
-  const lower = String(path).toLowerCase();
-  return names.has(lower) || names.has(`${lower}/`);
-}
-
-const STORED_ENTRY_FIELDS = new Set([
-  'v', 'id', 'time', 'sequence', 'clock', 'refs', 'device', 'type',
-  'section', 'items', 'changes', 'record', 'as', 'target', 'archive',
-  'undoes', 'before', 'snapshot', 'name', 'auto', 'state', 'from', 'to',
-]);
-
-function storedEntry(entry) {
-  if (entry?.v !== HISTORY_VERSION) return { ...entry };
-  const stored = {};
-  for (const [field, value] of Object.entries(entry)) if (STORED_ENTRY_FIELDS.has(field)) stored[field] = value;
-  return stored;
-}
-
-function isEntry(entry) {
-  return Boolean(entry) && typeof entry === 'object' && Number.isInteger(entry.v) && entry.v >= 1
-    && typeof entry.id === 'string' && Boolean(entry.id) && typeof entry.time === 'string'
-    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(entry.time)
-    && Number.isFinite(Date.parse(entry.time)) && typeof entry.type === 'string'
-    && typeof entry.device === 'string' && /^[0-9a-f]{6,16}$/.test(entry.device);
-}
-
-const stringLines = (value) => Array.isArray(value) && value.every((line) => typeof line === 'string');
-const ruleText = (value) => value === null || typeof value === 'string';
-const propertyRecord = (value) => value === null || (value && !Array.isArray(value)
-  && safePropertyKey(value.key) && Object.hasOwn(value, 'value'));
-
-function actionableEntry(entry) {
-  if (!isEntry(entry) || entry.v !== HISTORY_VERSION) return false;
-  if (entry.type === 'rename') return safeVaultPath(entry.from) && safeVaultPath(entry.to);
-  if (entry.type === 'snapshot') {
-    const state = entry.state;
-    return Boolean(state && ruleText(state.vault) && stringLines(state.device)
-      && state.properties && typeof state.properties === 'object' && !Array.isArray(state.properties)
-      && (state.property === undefined || safePropertyKey(state.property))
-      && Object.entries(state.properties).every(([path, value]) => safeVaultPath(path) && propertyRecord(value)));
+function actionableEntry(e) {
+  if (!isEntry(e) || e.v !== HISTORY_VERSION) return false;
+  if (e.type === 'rename') return safeVaultPath(e.from) && safeVaultPath(e.to);
+  if (e.type === 'snapshot') {
+    const s = e.state;
+    return Boolean(s && ruleTxt(s.vault) && strLines(s.device) && s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)
+      && (s.property === undefined || safePropertyKey(s.property)) && Object.entries(s.properties).every(([p, v]) => safeVaultPath(p) && propRec(v)));
   }
-  if (!UNDOABLE.has(entry.type) && entry.type !== 'undo') return false;
-  if (entry.type === 'undo' && (typeof entry.undoes !== 'string' || entry.undoes === entry.id)) return false;
-  return Array.isArray(entry.changes) && entry.changes.length > 0 && entry.changes.every((change) => {
-    if (!change || typeof change !== 'object') return false;
-    if (change.kind === 'vault') return ruleText(change.before) && ruleText(change.after);
-    if (change.kind === 'device') return stringLines(change.before) && stringLines(change.after);
-    if (change.kind === 'path') return safeVaultPath(change.from) && safeVaultPath(change.to) && typeof change.folder === 'boolean';
-    if (change.kind === 'mkdir' || change.kind === 'rmdir') return safeVaultPath(change.path);
-    return change.kind === 'property' && safeVaultPath(change.path)
-      && propertyRecord(change.before) && propertyRecord(change.after);
-  });
+  if ((!UNDOABLE.has(e.type) && e.type !== 'undo') || (e.type === 'undo' && (typeof e.undoes !== 'string' || e.undoes === e.id))) return false;
+  return Array.isArray(e.changes) && e.changes.length > 0 && e.changes.every((c) => c && typeof c === 'object' && (
+    c.kind === 'vault' ? ruleTxt(c.before) && ruleTxt(c.after) : c.kind === 'device' ? strLines(c.before) && strLines(c.after)
+      : c.kind === 'path' ? safeVaultPath(c.from) && safeVaultPath(c.to) && typeof c.folder === 'boolean'
+        : c.kind === 'mkdir' || c.kind === 'rmdir' ? safeVaultPath(c.path) : c.kind === 'property' && safeVaultPath(c.path) && propRec(c.before) && propRec(c.after)
+  ));
 }
 
 function parseHistory(text) {
-  const entries = [];
-  for (const line of String(text ?? '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const entry = JSON.parse(line);
-      if (isEntry(entry)) entries.push(entry);
-    } catch {
-    }
-  }
-  return entries;
-}
-
-function parentIdsOf(entry) {
-  const refs = [];
-  if (Array.isArray(entry?.refs)) {
-    for (const id of entry.refs) if (typeof id === 'string' && id && id !== entry.id) refs.push(id);
-  }
-  for (const field of ['undoes', 'before', 'snapshot']) {
-    const id = entry?.[field];
-    if (typeof id === 'string' && id && id !== entry.id) refs.push(id);
-  }
-  return refs;
+  const out = [];
+  for (const l of String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/)) { if (!l.trim()) continue; try { const e = JSON.parse(l); if (isEntry(e)) out.push(e); } catch {} }
+  return out;
 }
 
 function compareEntries(a, b) {
-  if (a.device === b.device && Number.isInteger(a.clock) && Number.isInteger(b.clock) && a.clock !== b.clock) {
-    return a.clock < b.clock ? -1 : 1;
-  }
+  if (a.device === b.device && Number.isInteger(a.clock) && Number.isInteger(b.clock) && a.clock !== b.clock) return a.clock < b.clock ? -1 : 1;
   if (a.time !== b.time) return a.time < b.time ? -1 : 1;
-  if (a.device === b.device) {
-    const sequence = (entry) => entry.sequence ?? Number.parseInt(entry.id.split('-').pop(), 36);
-    const difference = sequence(a) - sequence(b);
-    if (Number.isFinite(difference) && difference) return difference;
-  }
+  if (a.device === b.device) { const seq = (e) => e.sequence ?? Number.parseInt(e.id.split('-').pop(), 36), d = seq(a) - seq(b); if (Number.isFinite(d) && d) return d; }
   return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
-}
-
-const SORTED_LISTS = new WeakMap();
-
-function rememberSorted(list) {
-  SORTED_LISTS.set(list, list.length);
-  return list;
-}
-
-function sortedOnce(entries) {
-  return SORTED_LISTS.get(entries) === entries.length ? entries : sortEntries(entries);
-}
-
-function newestFirstHeap() {
-  const items = [];
-  const above = (index, other) => compareEntries(items[index], items[other]) > 0;
-  const swap = (index, other) => { [items[index], items[other]] = [items[other], items[index]]; };
-  return {
-    get size() { return items.length; },
-    push(entry) {
-      items.push(entry);
-      for (let index = items.length - 1; index > 0;) {
-        const parent = (index - 1) >> 1;
-        if (!above(index, parent)) break;
-        swap(index, parent);
-        index = parent;
-      }
-    },
-    pop() {
-      const top = items[0];
-      const last = items.pop();
-      if (items.length === 0) return top;
-      items[0] = last;
-      for (let index = 0; ;) {
-        const left = 2 * index + 1, right = left + 1;
-        let largest = index;
-        if (left < items.length && above(left, largest)) largest = left;
-        if (right < items.length && above(right, largest)) largest = right;
-        if (largest === index) break;
-        swap(index, largest);
-        index = largest;
-      }
-      return top;
-    },
-  };
 }
 
 function sortEntries(entries) {
   const byId = new Map();
-  for (const entry of entries) if (entry?.id) byId.set(entry.id, entry);
-  if (byId.size <= 1) return rememberSorted([...byId.values()]);
-  let hasEdges = false;
-  const parents = new Map();
-  const childCount = new Map();
-  for (const id of byId.keys()) childCount.set(id, 0);
-  for (const entry of byId.values()) {
-    const p = [];
-    const seen = new Set();
-    for (const ref of parentIdsOf(entry)) {
-      if (byId.has(ref) && !seen.has(ref)) {
-        seen.add(ref);
-        p.push(ref);
-        childCount.set(ref, childCount.get(ref) + 1);
-        hasEdges = true;
-      }
+  for (const e of entries) if (e?.id) byId.set(e.id, e);
+  if (byId.size <= 1) return markSorted([...byId.values()]);
+  let edges = false;
+  const pars = new Map(), deg = new Map([...byId.keys()].map((id) => [id, 0]));
+  for (const e of byId.values()) {
+    const p = [...new Set(parentIdsOf(e).filter((r) => byId.has(r)))];
+    for (const r of p) { deg.set(r, deg.get(r) + 1); edges = true; }
+    pars.set(e.id, p);
+  }
+  if (!edges) return markSorted([...byId.values()].sort((a, b) => compareEntries(b, a)));
+  const h = [], sw = (i, j) => { [h[i], h[j]] = [h[j], h[i]]; };
+  const push = (e) => { h.push(e); for (let i = h.length - 1, p; i > 0 && compareEntries(h[i], h[p = (i - 1) >> 1]) > 0; i = p) sw(i, p); };
+  const pop = () => {
+    const top = h[0], last = h.pop();
+    if (!h.length) return top;
+    h[0] = last;
+    for (let i = 0, m = 0;; i = m) {
+      const l = 2 * i + 1, r = l + 1;
+      if (l < h.length && compareEntries(h[l], h[m]) > 0) m = l;
+      if (r < h.length && compareEntries(h[r], h[m]) > 0) m = r;
+      if (m === i) return top;
+      sw(i, m);
     }
-    parents.set(entry.id, p);
+  };
+  for (const [id, c] of deg) if (!c) push(byId.get(id));
+  const out = [], done = new Set();
+  while (h.length) {
+    const top = pop();
+    if (done.has(top.id)) continue;
+    done.add(top.id); out.push(top);
+    for (const pid of pars.get(top.id) ?? []) { const n = deg.get(pid) - 1; deg.set(pid, n); if (!n && !done.has(pid)) push(byId.get(pid)); }
   }
-  if (!hasEdges) return rememberSorted([...byId.values()].sort((a, b) => compareEntries(b, a)));
-  const tips = newestFirstHeap();
-  for (const [id, count] of childCount) if (count === 0) tips.push(byId.get(id));
-  const out = [];
-  const emitted = new Set();
-  while (tips.size) {
-    const top = tips.pop();
-    if (emitted.has(top.id)) continue;
-    emitted.add(top.id);
-    out.push(top);
-    for (const pid of parents.get(top.id) ?? []) {
-      const next = childCount.get(pid) - 1;
-      childCount.set(pid, next);
-      if (next === 0 && !emitted.has(pid)) tips.push(byId.get(pid));
-    }
-  }
-  if (out.length < byId.size) {
-    out.push(...[...byId.values()].filter((e) => !emitted.has(e.id)).sort((a, b) => compareEntries(b, a)));
-  }
-  return rememberSorted(out);
+  if (out.length < byId.size) out.push(...[...byId.values()].filter((e) => !done.has(e.id)).sort((a, b) => compareEntries(b, a)));
+  return markSorted(out);
 }
 
-function insertSortedEntry(entries, entry) {
-  if (!Array.isArray(entries) || !entry?.id) return sortEntries(entry ? [entry] : []);
-  const withoutDup = entries.filter((e) => e.id !== entry.id);
-  const parents = new Set(parentIdsOf(entry));
-  if (withoutDup.length === 0 || (parents.has(withoutDup[0].id) || (!parentIdsOf(withoutDup[0]).includes(entry.id) && compareEntries(entry, withoutDup[0]) > 0))) {
-    return rememberSorted([entry, ...withoutDup]);
-  }
-  return sortEntries([entry, ...withoutDup]);
+function insertSortedEntry(entries, e) {
+  if (!Array.isArray(entries) || !e?.id) return sortEntries(e ? [e] : []);
+  const rest = entries.filter((x) => x.id !== e.id);
+  return !rest.length || parentIdsOf(e).includes(rest[0].id) || (!parentIdsOf(rest[0]).includes(e.id) && compareEntries(e, rest[0]) > 0) ? markSorted([e, ...rest]) : sortEntries([e, ...rest]);
 }
 
-function isDescendant(candidate, targetId, byId, memo = new Map(), visiting = new Set()) {
-  if (!candidate || candidate.id === targetId) return false;
-  if (memo.has(candidate.id)) return memo.get(candidate.id);
-  if (visiting.has(candidate.id)) return false;
-  visiting.add(candidate.id);
-  let hit = false;
-  for (const pid of parentIdsOf(candidate)) {
-    if (pid === targetId) { hit = true; break; }
-    const parent = byId?.get(pid);
-    if (parent && isDescendant(parent, targetId, byId, memo, visiting)) { hit = true; break; }
-  }
-  visiting.delete(candidate.id);
-  memo.set(candidate.id, hit);
+function isDesc(c, tid, byId, memo = new Map(), vis = new Set()) {
+  if (!c || c.id === tid || vis.has(c.id)) return false;
+  if (memo.has(c.id)) return memo.get(c.id);
+  vis.add(c.id);
+  const hit = parentIdsOf(c).some((p) => p === tid || isDesc(byId?.get(p), tid, byId, memo, vis));
+  vis.delete(c.id); memo.set(c.id, hit);
   return hit;
 }
 
 function entriesNewerThan(entries, than) {
   if (!than) return [];
-  const sorted = sortedOnce(entries);
-  const index = sorted.findIndex((e) => e.id === than.id);
-  if (index >= 0) return sorted.slice(0, index);
-  const byId = new Map(sorted.map((e) => [e.id, e]));
-  const memo = new Map();
-  return sorted.filter((entry) => isDescendant(entry, than.id, byId, memo) || (!isDescendant(than, entry.id, byId) && compareEntries(entry, than) > 0));
+  const s = sortedOnce(entries), i = s.findIndex((e) => e.id === than.id);
+  if (i >= 0) return s.slice(0, i);
+  const byId = new Map(s.map((e) => [e.id, e])), memo = new Map();
+  return s.filter((e) => isDesc(e, than.id, byId, memo) || (!isDesc(than, e.id, byId) && compareEntries(e, than) > 0));
 }
 
-function shouldSuppressPulledRename(entries, from, to, nowMs = Date.now(), windowMs = Math.max(PULL_SUPPRESS_MS * 10, 60e3)) {
+function shouldSuppressPulledRename(entries, from, to, now = Date.now(), win = Math.max(PULL_SUPPRESS_MS * 10, 60e3)) {
   if (!Array.isArray(entries) || !from || !to) return false;
-  const f = String(from).toLowerCase(), t = String(to).toLowerCase();
-  for (const entry of entries) {
-    if (!entry) continue;
-    const ms = Date.parse(entry.time);
-    if (Number.isFinite(ms) && nowMs - ms > windowMs) break;
-    if (entry.type === 'rename' && String(entry.from).toLowerCase() === f && String(entry.to).toLowerCase() === t) return true;
-    if (Array.isArray(entry.changes) && entry.changes.some((c) => c?.kind === 'path' && String(c.from).toLowerCase() === f && String(c.to).toLowerCase() === t)) return true;
+  const f = String(from).toLowerCase(), t = String(to).toLowerCase(), same = (x) => String(x?.from).toLowerCase() === f && String(x?.to).toLowerCase() === t;
+  for (const e of entries) {
+    if (!e) continue;
+    const ms = Date.parse(e.time);
+    if (Number.isFinite(ms) && now - ms > win) break;
+    if ((e.type === 'rename' && same(e)) || arr(e.changes).some((c) => c?.kind === 'path' && same(c))) return true;
   }
   return false;
 }
 
-function undoneIds(entries) {
-  const undone = new Set();
-  for (const entry of entries) {
-    if (entry.type === 'undo' && entry.undoes && !undone.has(entry.id)) undone.add(entry.undoes);
-  }
-  return undone;
+function undoneIds(entries) { const s = new Set(); for (const e of entries) if (e.type === 'undo' && e.undoes && !s.has(e.id)) s.add(e.undoes); return s; }
+
+function renamedPath(p, from, to) {
+  if (!from) return p;
+  if (p === from) return to;
+  if (p.length > from.length && p.charCodeAt(from.length) === 47 && p.startsWith(from)) return to + p.slice(from.length);
+  const lp = p.toLowerCase(), lf = from.toLowerCase();
+  return lp === lf ? to : lp.startsWith(`${lf}/`) ? to + p.slice(from.length) : p;
 }
 
-function renamedPath(path, from, to) {
-  if (path === from) return to;
-  if (path.startsWith(`${from}/`)) return to + path.slice(from.length);
-  return path;
+const laterNames = (rs) => ({
+  path: (p) => rs.reduce((c, { from, to }) => renamedPath(c, from, to), p),
+  text: (t) => rs.reduce((c, { from, to }) => renameInRuleText(c, from, to) ?? c, t ?? ''),
+  lines: (l) => rs.reduce((c, { from, to }) => renameInRules(c, from, to) ?? c, l ?? []),
+});
+
+function revertLines(cur, bef, aft) {
+  if (sameLines(cur, aft)) return [...bef];
+  if (sameLines(cur, bef)) return [...cur];
+  let s = 0, e = 0;
+  while (s < bef.length && s < aft.length && bef[s] === aft[s]) s++;
+  while (e < bef.length - s && e < aft.length - s && bef[bef.length - 1 - e] === aft[aft.length - 1 - e]) e++;
+  const rem = aft.slice(s, aft.length - e), ins = bef.slice(s, bef.length - e);
+  if (!rem.length && !ins.length) return [...cur];
+  const l = s ? aft[s - 1] : null, r = e ? aft[aft.length - e] : null, hit = [];
+  if (!rem.length && l === null && r === null) return null;
+  for (let i = 0; i <= cur.length - rem.length; i++) if ((l === null || cur[i - 1] === l) && (r === null || cur[i + rem.length] === r) && rem.every((x, o) => cur[i + o] === x)) hit.push(i);
+  if (hit.length !== 1) return null;
+  const out = [...cur]; out.splice(hit[0], rem.length, ...ins);
+  return out;
 }
 
-function laterNames(renames) {
-  return {
-    path: (path) => renames.reduce((current, { from, to }) => renamedPath(current, from, to), path),
-    text: (text) => renames.reduce((current, { from, to }) => renameInRuleText(current, from, to) ?? current, text ?? ''),
-    lines: (lines) => renames.reduce((current, { from, to }) => renameInRules(current, from, to) ?? current, lines ?? []),
-  };
+function revertText(cur, bef, aft) {
+  const now = cur ?? '';
+  if (now === (aft ?? '')) return bef ?? '';
+  const ls = revertLines(splitText(now), splitText(bef), splitText(aft));
+  return ls === null ? null : joinText(ls, now);
 }
 
-function extraLines(a, b) {
-  const counts = new Map();
-  for (const line of b) counts.set(line, (counts.get(line) ?? 0) + 1);
-  const extra = [];
-  for (const line of a) {
-    const count = counts.get(line) ?? 0;
-    if (count > 0) counts.set(line, count - 1);
-    else extra.push(line);
-  }
-  return extra;
+function diffState(cur, nxt) {
+  const ch = [];
+  if ((nxt.vault ?? '') !== (cur.vault ?? '')) ch.push({ kind: 'vault', before: cur.vault ?? null, after: nxt.vault ?? '' });
+  if (!sameLines(nxt.device, cur.device)) ch.push({ kind: 'device', before: [...cur.device], after: [...nxt.device] });
+  for (const [path, value] of nxt.properties) { const now = cur.property(path); if (now !== undefined && !sameValue(now, value)) ch.push({ kind: 'property', path, before: now, after: value }); }
+  return ch;
 }
 
-function revertLines(current, before, after) {
-  if (sameLines(current, after)) return [...before];
-  if (sameLines(current, before)) return [...current];
-  let start = 0, end = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  while (end < before.length - start && end < after.length - start
-    && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
-  const removed = after.slice(start, after.length - end);
-  const inserted = before.slice(start, before.length - end);
-  if (!removed.length && !inserted.length) return [...current];
-  const left = start ? after[start - 1] : null;
-  const right = end ? after[after.length - end] : null;
-  if (!removed.length && left === null && right === null) return null;
-  const matches = [];
-  for (let index = 0; index <= current.length - removed.length; index++) {
-    if (left !== null && current[index - 1] !== left) continue;
-    if (right !== null && current[index + removed.length] !== right) continue;
-    if (removed.every((line, offset) => current[index + offset] === line)) matches.push(index);
-  }
-  if (matches.length !== 1) return null;
-  const result = [...current];
-  result.splice(matches[0], removed.length, ...inserted);
-  return result;
-}
-
-function revertText(current, before, after) {
-  const now = current ?? '';
-  if (now === (after ?? '')) return before ?? '';
-  const lines = revertLines(splitText(now), splitText(before), splitText(after));
-  return lines === null ? null : joinText(lines, now);
-}
-
-function compatibleProperty(change, key) {
-  return !key || [change.before, change.after].every((value) => value === null
-    || value.key.toLowerCase() === key.toLowerCase());
-}
-
-function diffState(current, next) {
-  const changes = [];
-  if ((next.vault ?? '') !== (current.vault ?? '')) changes.push({ kind: 'vault', before: current.vault ?? null, after: next.vault ?? '' });
-  if (!sameLines(next.device, current.device)) changes.push({ kind: 'device', before: [...current.device], after: [...next.device] });
-  for (const [path, value] of next.properties) {
-    const now = current.property(path);
-    if (now !== undefined && !sameValue(now, value)) changes.push({ kind: 'property', path, before: now, after: value });
-  }
-  return changes;
-}
-
-function planRevert(entries, targets, current, { device = null, force = false } = {}) {
-  if (entries.some((entry) => !actionableEntry(entry))) {
-    return { changes: [], skipped: [], blocked: true };
-  }
-  const renames = [];
-  let vault = current.vault ?? '';
-  let lines = [...current.device];
-  const properties = new Map();
-  const skipped = new Map();
-  const ops = [], refused = [];
-  const kind = typeof current.kind === 'function' ? current.kind : () => null;
-  const real = (path) => traceOps(ops, path).path ?? null;
-  for (const entry of entries) {
-    if (entry.type === 'rename') {
-      if (typeof entry.from === 'string' && typeof entry.to === 'string') renames.unshift(entry);
-      continue;
+function planRevert(entries, targets, cur, { device = null, force = false } = {}) {
+  if (entries.some((e) => !actionableEntry(e))) return { changes: [], skipped: [], blocked: true };
+  const rs = [], props = new Map(), skip = new Map(), ops = [], refused = [], kind = typeof cur.kind === 'function' ? cur.kind : () => null;
+  let vault = cur.vault ?? '', lines = [...cur.device];
+  for (const e of entries) {
+    if (e.type === 'rename') { if (typeof e.from === 'string' && typeof e.to === 'string') rs.unshift(e); continue; }
+    const cs = arr(e.changes);
+    if (!targets.has(e.id)) { rs.unshift(...cs.filter((c) => c?.kind === 'path')); continue; }
+    const later = laterNames(rs), notes = [];
+    for (const c of [...cs].reverse()) {
+      if (c.kind === 'vault') { const n = force ? later.text(c.before) : revertText(vault, later.text(c.before), later.text(c.after)); if (n === null) notes.unshift({ p: VAULT_RULES_FILE, s: 'changed' }); else vault = n; }
+      else if (c.kind === 'device' && e.device === device) { const n = force ? later.lines(c.before) : revertLines(lines, later.lines(c.before), later.lines(c.after)); if (n === null) notes.unshift({ p: 'device rules', s: 'changed' }); else lines = n; }
+      else if (c.kind === 'property' && typeof c.path === 'string') {
+        const pl = later.path(c.path), p = traceOps(ops, pl).path ?? null, now = p === null ? undefined : props.has(p) ? props.get(p) : cur.property(p);
+        if (now === undefined) notes.unshift({ p: p ?? pl, s: 'missing' });
+        else if (!compatibleProperty(c, cur.key) || (!force && !sameValue(now, c.after))) notes.unshift({ p, s: 'changed' });
+        else notes.unshift({ p, v: c.before ?? null });
+      } else if (c.kind === 'path') { const op = { kind: 'path', from: later.path(c.to), to: later.path(c.from), folder: c.folder }, r = checkOp(ops, op, kind); if (r) refused.push({ path: op.from, reason: r }); else ops.push(op); }
+      else if (c.kind === 'mkdir') { const p = later.path(c.path); if (kindAfter(ops, p, kind) === 'folder') ops.push({ kind: 'rmdir', path: p }); }
+      else if (c.kind === 'rmdir') { const op = { kind: 'mkdir', path: later.path(c.path) }, r = checkOp(ops, op, kind); if (r && r !== 'present') refused.push({ path: op.path, reason: r }); else if (!r) ops.push(op); }
     }
-    const changes = Array.isArray(entry.changes) ? entry.changes : [];
-    if (!targets.has(entry.id)) {
-      renames.unshift(...changes.filter((change) => change?.kind === 'path'));
-      continue;
-    }
-    const later = laterNames(renames);
-    const notes = [];
-    for (const change of [...changes].reverse()) {
-      if (change.kind === 'vault') {
-        const next = force ? later.text(change.before) : revertText(vault, later.text(change.before), later.text(change.after));
-        if (next === null) notes.unshift({ path: VAULT_RULES_FILE, skip: 'changed' });
-        else vault = next;
-      } else if (change.kind === 'device') {
-        if (entry.device === device) {
-          const next = force ? later.lines(change.before) : revertLines(lines, later.lines(change.before), later.lines(change.after));
-          if (next === null) notes.unshift({ path: 'device rules', skip: 'changed' });
-          else lines = next;
-        }
-      } else if (change.kind === 'property' && typeof change.path === 'string') {
-        const planned = later.path(change.path);
-        const path = real(planned);
-        const now = path === null ? undefined : properties.has(path) ? properties.get(path) : current.property(path);
-        if (now === undefined) notes.unshift({ path: path ?? planned, skip: 'missing' });
-        else if (!compatibleProperty(change, current.key) || (!force && !sameValue(now, change.after))) notes.unshift({ path, skip: 'changed' });
-        else notes.unshift({ path, value: change.before ?? null });
-      } else if (change.kind === 'path') {
-        const op = { kind: 'path', from: later.path(change.to), to: later.path(change.from), folder: change.folder };
-        const reason = checkOp(ops, op, kind);
-        if (reason) refused.push({ path: op.from, reason });
-        else ops.push(op);
-      } else if (change.kind === 'mkdir') {
-        const path = later.path(change.path);
-        if (kindAfter(ops, path, kind) === 'folder') ops.push({ kind: 'rmdir', path });
-      } else if (change.kind === 'rmdir') {
-        const op = { kind: 'mkdir', path: later.path(change.path) };
-        const reason = checkOp(ops, op, kind);
-        if (reason && reason !== 'present') refused.push({ path: op.path, reason });
-        else if (!reason) ops.push(op);
-      }
-    }
-    for (const note of notes) {
-      if (note.skip) skipped.set(note.path, note.skip);
-      else if (note.path) {
-        properties.set(note.path, note.value);
-        skipped.delete(note.path);
-      }
-    }
+    for (const n of notes) { if (n.s) skip.set(n.p, n.s); else if (n.p) { props.set(n.p, n.v); skip.delete(n.p); } }
   }
-  if (refused.length) return { changes: [], skipped: [...skipped].map(([path, reason]) => ({ path, reason })), refused };
-  return {
-    changes: diffState(current, { vault, device: lines, properties }),
-    skipped: [...skipped].map(([path, reason]) => ({ path, reason })),
-    ...(ops.length ? { ops } : {}),
-  };
+  const skipped = [...skip].map(([path, reason]) => ({ path, reason }));
+  return refused.length ? { changes: [], skipped, refused } : { changes: diffState(cur, { vault, device: lines, properties: props }), skipped, ...(ops.length ? { ops } : {}) };
 }
 
-function planSnapshot(snapshot, renames, current, { device = null } = {}) {
-  const move = (entry) => (entry?.kind === 'path' ? safeVaultPath(entry.from) && safeVaultPath(entry.to) : actionableEntry(entry));
-  if (!actionableEntry(snapshot) || renames.some((entry) => !move(entry))) {
-    return { changes: [], skipped: [], blocked: true };
+function planSnapshot(snap, renames, cur, { device = null } = {}) {
+  const ok = (e) => (e?.kind === 'path' ? safeVaultPath(e.from) && safeVaultPath(e.to) : actionableEntry(e));
+  if (!actionableEntry(snap) || renames.some((e) => !ok(e))) return { changes: [], skipped: [], blocked: true };
+  const s = snap.state;
+  if (cur.key && s.property && cur.key.toLowerCase() !== s.property.toLowerCase()) return { changes: [], skipped: [], blocked: true };
+  const later = laterNames(renames), props = new Map(), skipped = [];
+  for (const [raw, v] of Object.entries(s.properties)) {
+    const p = later.path(raw);
+    if (cur.property(p) === undefined) skipped.push({ path: p, reason: 'missing' });
+    else if (!compatibleProperty({ before: v, after: null }, cur.key)) skipped.push({ path: p, reason: 'changed' });
+    else props.set(p, v);
   }
-  const later = laterNames(renames);
-  const state = snapshot.state;
-  if (current.key && state.property && current.key.toLowerCase() !== state.property.toLowerCase()) {
-    return { changes: [], skipped: [], blocked: true };
-  }
-  const properties = new Map();
-  const wanted = new Map(Object.entries(state.properties).map(([path, value]) => [later.path(path), value]));
-  const skipped = [];
-  for (const [path, value] of wanted) {
-    if (current.property(path) === undefined) skipped.push({ path, reason: 'missing' });
-    else if (!compatibleProperty({ before: value, after: null }, current.key)) skipped.push({ path, reason: 'changed' });
-    else properties.set(path, value);
-  }
-  const lines = snapshot.device === device && Array.isArray(state.device) ? later.lines(state.device) : [...current.device];
-  return { changes: diffState(current, { vault: later.text(state.vault), device: lines, properties }), skipped };
+  return { changes: diffState(cur, { vault: later.text(s.vault), device: snap.device === device && Array.isArray(s.device) ? later.lines(s.device) : [...cur.device], properties: props }), skipped };
 }
 
-function lineCounts(change) {
-  const lines = (value) => (Array.isArray(value) ? value : splitText(value)).filter((line) => typeof line === 'string' && line.trim());
-  if (!change) return [0, 0];
-  const before = lines(change.before), after = lines(change.after);
-  return [extraLines(after, before).length, extraLines(before, after).length];
+function lineCounts(ch) {
+  if (!ch) return [0, 0];
+  const of = (v) => (Array.isArray(v) ? v : splitText(v)).filter((l) => typeof l === 'string' && l.trim());
+  const ex = (a, b) => { const m = new Map(); for (const l of b) m.set(l, (m.get(l) ?? 0) + 1); return a.filter((l) => { const n = m.get(l) ?? 0; return n > 0 ? (m.set(l, n - 1), false) : true; }).length; };
+  const b = of(ch.before), a = of(ch.after);
+  return [ex(a, b), ex(b, a)];
 }
 
-function formatList(paths, limit = 3) {
-  const shown = paths.slice(0, limit);
-  return getT().list(shown, paths.length - shown.length);
-}
+function formatTime(iso) { const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? String(iso) : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
 
-function formatTime(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return String(iso);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function describeEntry(entry, byId = new Map(), device = null, seen = new Set()) {
-  const T = getT();
-  const text = T.entry;
-  if (seen.has(entry.id)) return text.unknown;
-  seen.add(entry.id);
-  const items = () => formatList((Array.isArray(entry.items) ? entry.items : []).filter((item) => typeof item?.path === 'string').map((item) => item.path));
-  if (entry.v > HISTORY_VERSION) return text.unknown;
-  switch (entry.type) {
-    case 'move': return text.move(T.section[entry.section] ?? entry.section, items());
-    case 'create': return text.create(T.section[entry.section] ?? entry.section, items());
-    case 'fold': {
-      if (entry.as === 'audit') return entry.record === false ? text.unaudit(items()) : text.audit(items());
-      return entry.record === false ? text.unfold(items()) : text.fold(items());
-    }
-    case 'drop': return entry.archive ? text.archive(items()) : text.drop(entry.target || T.vaultRoot, items());
-    case 'rules': {
-      const change = (Array.isArray(entry.changes) ? entry.changes : []).find((item) => item && (item.kind === 'vault' || item.kind === 'device'));
-      const [added, removed] = lineCounts(change);
-      return change?.kind === 'device' ? text.deviceRules(entry.device === device, added, removed) : text.vaultRules(added, removed);
-    }
-    case 'share': return text.share;
-    case 'resolve': return text.resolve;
-    case 'undo': {
-      const target = byId.get(entry.undoes);
-      if (target?.type === 'undo') {
-        const original = byId.get(target.undoes);
-        return text.redo(original ? describeEntry(original, byId, device, seen) : null);
-      }
-      return text.undo(target ? describeEntry(target, byId, device, seen) : null);
-    }
-    case 'restore': {
-      if (entry.snapshot) return text.restoreSnapshot(byId.get(entry.snapshot)?.name ?? null);
-      const target = byId.get(entry.before);
-      return text.restoreBefore(target ? formatTime(target.time) : null);
-    }
-    case 'snapshot': return entry.auto === 'first' ? text.first : text.snapshot(entry.name ?? null);
-    case 'rename': return text.rename(entry.from, entry.to);
-    default: return text.unknown;
+function describeEntry(e, byId = new Map(), device = null, seen = new Set()) {
+  const T = getT(), tx = T.entry;
+  if (seen.has(e.id) || e.v > HISTORY_VERSION) return tx.unknown;
+  seen.add(e.id);
+  const its = () => formatList(arr(e.items).filter((i) => typeof i?.path === 'string').map((i) => i.path));
+  switch (e.type) {
+    case 'move': return tx.move(T.section[e.section] ?? e.section, its());
+    case 'create': return tx.create(T.section[e.section] ?? e.section, its());
+    case 'fold': return (e.as === 'audit' ? (e.record === false ? tx.unaudit : tx.audit) : (e.record === false ? tx.unfold : tx.fold))(its());
+    case 'drop': return e.archive ? tx.archive(its()) : tx.drop(e.target || T.vaultRoot, its());
+    case 'rules': { const ch = arr(e.changes).find((i) => i && (i.kind === 'vault' || i.kind === 'device')), [a, r] = lineCounts(ch); return ch?.kind === 'device' ? tx.deviceRules(e.device === device, a, r) : tx.vaultRules(a, r); }
+    case 'share': return tx.share;
+    case 'resolve': return tx.resolve;
+    case 'undo': { const t = byId.get(e.undoes), o = t?.type === 'undo' ? byId.get(t.undoes) : t; return (t?.type === 'undo' ? tx.redo : tx.undo)(o ? describeEntry(o, byId, device, seen) : null); }
+    case 'restore': return e.snapshot ? tx.restoreSnapshot(byId.get(e.snapshot)?.name ?? null) : tx.restoreBefore(byId.get(e.before) ? formatTime(byId.get(e.before).time) : null);
+    case 'snapshot': return e.auto === 'first' ? tx.first : tx.snapshot(e.name ?? null);
+    case 'rename': return tx.rename(e.from, e.to);
+    default: return tx.unknown;
   }
 }
 
 module.exports = {
-  historyFile,
-  historyFileInfo,
-  keptSince,
-  namedPaths,
-  namesPath,
-  storedEntry,
-  isEntry,
-  actionableEntry,
-  parseHistory,
-  parentIdsOf,
-  compareEntries,
-  sortEntries,
-  insertSortedEntry,
-  entriesNewerThan,
-  shouldSuppressPulledRename,
-  undoneIds,
-  laterNames,
-  revertLines,
-  revertText,
-  planRevert,
-  planSnapshot,
-  lineCounts,
-  formatTime,
-  describeEntry,
-  renamedPath,
-  compatibleProperty,
-  formatList,
+  historyFile, historyFileInfo, keptSince, namedPaths, namesPath, storedEntry, isEntry, actionableEntry,
+  parseHistory, parentIdsOf, compareEntries, sortEntries, insertSortedEntry, entriesNewerThan,
+  shouldSuppressPulledRename, undoneIds, laterNames, revertLines, revertText, planRevert, planSnapshot,
+  lineCounts, formatTime, describeEntry, renamedPath, compatibleProperty, formatList,
 };
 
 },
@@ -10814,78 +8486,47 @@ module.exports = {
 
 const { STRINGS, extendStrings } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
-extendStrings({
-  en: {
-    topOnly: (who) => (who ? `Top-level folders are managed by the maintainers; please contact ${who}` : 'Top-level folders are managed by the maintainers.'),
-    protectedOnly: (who) => (who ? `This place is managed by the maintainers; please contact ${who}` : 'This place is managed by the maintainers.'),
-    memberRoot: 'Member root',
-    memberRootDesc: 'Choosing this top-level folder in its pane opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit in Obsidian Team, or named \u201calias (@login)\u201d), and closes the other members\u2019. Empty: nothing opens.',
-    reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
-    reviewCommand: 'Show the pages waiting for my review',
-    reviewList: 'Pages waiting for your review',
-    reviewEmpty: 'No page waits for your review.',
-    reviewBack: 'Back to the files',
-    reviewChanges: 'Changes requested',
-    reviewRound: (n) => `Round ${n}`,
-    accessOnly: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}` : 'Only folder owners may change this path.'),
-    accessNotice: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team\u2019s permissions only remind for now.` : 'The team\u2019s permissions only remind for now.'),
-    ownersTip: (who, duty) => `Owners: ${who}${duty ? ` \u00b7 ${duty}` : ''}`,
-    ownersFrom: (who, folder) => `${who} (inherited from ${folder})`,
-    ownersSeparator: '; ',
-    accessMenu: 'Owners and permissions\u2026',
-    team: 'Team',
-    teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => (maintainers
-      ? `Team settings \u00b7 managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`
-      : 'Team settings \u00b7 managed by the maintainers. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.'),
-    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync. Your name in the history and Keep a change history stay on this device.',
-    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity\u2019s settings.`,
-    authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
-    author: 'Your name in the history',
-    authorDesc: (id) => `Shown next to the changes made on this device, for example your GitHub account. Without a name, the history shows this device\u2019s ID, ${id}.`,
-    explain: {
-      store: (section) => `${section}: the Team edition of Orbit in Obsidian keeps its shared records in this folder, so it is always listed in ${section}, whatever the rules say.`,
-      storeFolder: (section, folder) => `${section}, like its folder ${folder}: the Team edition of Orbit in Obsidian keeps its shared records there, and that folder is always listed in ${section}.`,
-    },
-    switcherTeamExample: 'Orbit Labs today',
-    historyIntro: 'Changes are recorded one file per device and month: in the Orbit collaboration store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
-  },
-  zh: {
-    topOnly: (who) => (who ? `\u4e00\u7ea7\u6587\u4ef6\u5939\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\uff0c\u8bf7\u8054\u7cfb ${who}` : '\u4e00\u7ea7\u6587\u4ef6\u5939\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\u3002'),
-    protectedOnly: (who) => (who ? `\u8fd9\u91cc\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\uff0c\u8bf7\u8054\u7cfb ${who}` : '\u8fd9\u91cc\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\u3002'),
-    memberRoot: '\u6210\u5458\u6839\u76ee\u5f55',
-    memberRootDesc: '\u5728\u6240\u5728\u7684\u680f\u4e2d\u9009\u62e9\u8fd9\u4e2a\u4e00\u7ea7\u6587\u4ef6\u5939\u65f6\uff0c\u5c55\u5f00 Orbit Identity \u8bc6\u522b\u7684\u4f60\u81ea\u5df1\u7684\u6587\u4ef6\u5939\uff08Orbit in Obsidian \u56e2\u961f\u534f\u4f5c\u7248\u7ed1\u5b9a\u5230\u4f60\u7684 GitHub \u8d26\u53f7\u7684\u6587\u4ef6\u5939\uff0c\u6216\u540d\u4e3a\u201c\u522b\u540d (@\u8d26\u53f7)\u201d\u7684\u6587\u4ef6\u5939\uff09\uff0c\u5e76\u6536\u8d77\u5176\u4ed6\u6210\u5458\u7684\u6587\u4ef6\u5939\u3002\u7559\u7a7a\uff1a\u4e0d\u5c55\u5f00\u4efb\u4f55\u6587\u4ef6\u5939\u3002',
-    reviewButton: (n) => (n ? `\u5f85\u5ba1\u9605\uff1a${n} \u4e2a\u9875\u9762\u7b49\u4f60\u5ba1\u9605` : '\u5f85\u5ba1\u9605\uff1a\u6ca1\u6709\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762'),
-    reviewCommand: '\u663e\u793a\u5f85\u6211\u5ba1\u9605\u7684\u9875\u9762',
-    reviewList: '\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762',
-    reviewEmpty: '\u6ca1\u6709\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762\u3002',
-    reviewBack: '\u8fd4\u56de\u6587\u4ef6\u5217\u8868',
-    reviewChanges: '\u9700\u4fee\u6539',
-    reviewRound: (n) => `\u7b2c ${n} \u8f6e`,
-    accessOnly: (who) => (who ? `\u8fd9\u91cc\u7531 ${who} \u8d1f\u8d23\uff0c\u8bf7\u8054\u7cfb ${who}` : '\u4ec5\u6587\u4ef6\u5939\u8d1f\u8d23\u4eba\u53ef\u4fee\u6539\u6b64\u5904\u3002'),
-    accessNotice: (who) => (who ? `\u8fd9\u91cc\u7531 ${who} \u8d1f\u8d23\uff08\u5f53\u524d\u4ec5\u63d0\u793a\uff09\u3002` : '\u6b64\u5904\u6743\u9650\u4ec5\u63d0\u793a\u3002'),
-    ownersTip: (who, duty) => `\u8d1f\u8d23\u4eba\uff1a${who}${duty ? ` \u00b7 ${duty}` : ''}`,
-    ownersFrom: (who, folder) => `${who}\uff08\u7ee7\u627f\u81ea ${folder}\uff09`,
-    ownersSeparator: '\uff1b',
-    accessMenu: '\u8d1f\u8d23\u4eba\u4e0e\u6743\u9650\u2026',
-    team: '\u56e2\u961f',
-    teamTip: '\u8fd9\u662f\u56e2\u961f\u5171\u4eab\u7684\u8bbe\u7f6e\uff1a\u6bcf\u4f4d\u6210\u5458\u7684\u503c\u90fd\u76f8\u540c\u3002',
-    teamIntro: (maintainers) => (maintainers
-      ? `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531 ${maintainers} \u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002\u201c\u4f60\u5728\u5386\u53f2\u4e2d\u7684\u540d\u5b57\u201d\u548c\u201c\u8bb0\u5f55\u66f4\u6539\u5386\u53f2\u201d\u53ea\u5c5e\u4e8e\u672c\u8bbe\u5907\u3002`
-      : '\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531\u7ef4\u62a4\u8005\u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002\u201c\u4f60\u5728\u5386\u53f2\u4e2d\u7684\u540d\u5b57\u201d\u548c\u201c\u8bb0\u5f55\u66f4\u6539\u5386\u53f2\u201d\u53ea\u5c5e\u4e8e\u672c\u8bbe\u5907\u3002'),
-    teamMaintainer: '\u56e2\u961f\u8bbe\u7f6e\uff1a\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\u3002\u4f60\u662f\u7ef4\u62a4\u8005\uff0c\u4f60\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002\u201c\u4f60\u5728\u5386\u53f2\u4e2d\u7684\u540d\u5b57\u201d\u548c\u201c\u8bb0\u5f55\u66f4\u6539\u5386\u53f2\u201d\u53ea\u5c5e\u4e8e\u672c\u8bbe\u5907\u3002',
-    languageSuite: (name) => `\u8ddf\u968f Orbit Identity\uff1a${name}\u3002\u8bf7\u5728 Orbit Identity \u7684\u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`,
-    authorIdentity: (login) => `\u672c\u8bbe\u5907\u7684\u66f4\u6539\u8bb0\u4e3a ${login}\uff0c\u5373 Orbit Identity \u5728\u672c\u8bbe\u5907\u4e0a\u8bc6\u522b\u7684 GitHub \u8d26\u53f7\u3002\u53ea\u6709 Orbit Identity \u672a\u8fd0\u884c\u65f6\u624d\u4f7f\u7528\u4e0b\u9762\u7684\u540d\u5b57\u3002`,
-    author: '\u4f60\u5728\u5386\u53f2\u4e2d\u7684\u540d\u5b57',
-    authorDesc: (id) => `\u663e\u793a\u5728\u672c\u8bbe\u5907\u6240\u505a\u7684\u66f4\u6539\u65c1\uff0c\u4f8b\u5982\u4f60\u7684 GitHub \u8d26\u53f7\u3002\u4e0d\u586b\u5199\u65f6\uff0c\u5386\u53f2\u4e2d\u663e\u793a\u672c\u8bbe\u5907\u7684 ID\uff1a${id}\u3002`,
-    explain: {
-      store: (section) => `${section}\uff1aOrbit in Obsidian \u56e2\u961f\u534f\u4f5c\u7248\u5728\u8fd9\u4e2a\u6587\u4ef6\u5939\u4e2d\u4fdd\u5b58\u5171\u4eab\u8bb0\u5f55\uff0c\u6240\u4ee5\u65e0\u8bba\u89c4\u5219\u5982\u4f55\uff0c\u5b83\u603b\u662f\u5217\u5728${section}\u533a\u3002`,
-      storeFolder: (section, folder) => `${section}\uff0c\u8ddf\u968f\u6240\u5728\u6587\u4ef6\u5939 ${folder}\uff1aOrbit in Obsidian \u56e2\u961f\u534f\u4f5c\u7248\u5728\u90a3\u91cc\u4fdd\u5b58\u5171\u4eab\u8bb0\u5f55\uff0c\u8be5\u6587\u4ef6\u5939\u603b\u662f\u5217\u5728${section}\u533a\u3002`,
-    },
-    switcherTeamExample: '\u4eca\u5929\u7684 Orbit Labs',
-    historyIntro: '\u66f4\u6539\u6309\u8bbe\u5907\u548c\u6708\u4efd\u5404\u8bb0\u4e00\u4e2a\u6587\u4ef6\uff1a\u4ed3\u5e93\u6709 Orbit \u534f\u4f5c\u5b58\u50a8\u65f6\u8bb0\u5728\u5176\u4e2d\u7684 log/explorer\uff0c\u5426\u5219\u8bb0\u5728\u4ed3\u5e93\u6839\u76ee\u5f55\u7684 .split-explorer-history\u3002Git \u4f1a\u50cf\u5bf9\u5f85\u5176\u4ed6\u6587\u4ef6\u4e00\u6837\u540c\u6b65\u5b83\u4eec\uff0c\u56e0\u6b64\u6bcf\u53f0\u8bbe\u5907\u90fd\u80fd\u64a4\u9500\u66f4\u6539\u6216\u6062\u590d\u4ee5\u524d\u7684\u5206\u533a\u3002\u6bcf\u53f0\u8bbe\u5907\u4f1a\u5220\u9664\u81ea\u5df1\u4e09\u4e2a\u6708\u524d\u7684\u6587\u4ef6\uff0c\u6709\u540d\u79f0\u7684\u5df2\u4fdd\u5b58\u5206\u533a\u4f1a\u4fdd\u7559\u3002',
-  },
+const PAIRS = {
+  topOnly: [(w) => (w ? `Top-level folders are managed by the maintainers; please contact ${w}` : 'Top-level folders are managed by the maintainers.'), (w) => (w ? `\u4e00\u7ea7\u6587\u4ef6\u5939\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\uff0c\u8bf7\u8054\u7cfb ${w}` : '\u4e00\u7ea7\u6587\u4ef6\u5939\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\u3002')],
+  protectedOnly: [(w) => (w ? `This place is managed by the maintainers; please contact ${w}` : 'This place is managed by the maintainers.'), (w) => (w ? `\u8fd9\u91cc\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\uff0c\u8bf7\u8054\u7cfb ${w}` : '\u8fd9\u91cc\u7531\u7ef4\u62a4\u8005\u7ba1\u7406\u3002')],
+  memberRoot: ['Member root', '\u6210\u5458\u6839\u76ee\u5f55'],
+  memberRootDesc: ['Auto-expand your own member folders under this top-level folder and fold others.', '\u5728\u6b64\u4e00\u7ea7\u6587\u4ef6\u5939\u4e0b\u81ea\u52a8\u5c55\u5f00\u4f60\u7684\u4e2a\u4eba\u6587\u4ef6\u5939\u5e76\u6536\u8d77\u5176\u4ed6\u6210\u5458\u3002'],
+  reviewButton: [(n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'), (n) => (n ? `\u5f85\u5ba1\u9605\uff1a${n} \u4e2a\u9875\u9762\u7b49\u4f60\u5ba1\u9605` : '\u5f85\u5ba1\u9605\uff1a\u6ca1\u6709\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762')],
+  reviewCommand: ['Show the pages waiting for my review', '\u663e\u793a\u5f85\u6211\u5ba1\u9605\u7684\u9875\u9762'],
+  reviewList: ['Pages waiting for your review', '\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762'],
+  reviewEmpty: ['No page waits for your review.', '\u6ca1\u6709\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762\u3002'],
+  reviewBack: ['Back to the files', '\u8fd4\u56de\u6587\u4ef6\u5217\u8868'],
+  reviewChanges: ['Changes requested', '\u9700\u4fee\u6539'],
+  reviewRound: [(n) => `Round ${n}`, (n) => `\u7b2c ${n} \u8f6e`],
+  accessOnly: [(w) => (w ? `${w} ${w.includes(',') ? 'are' : 'is'} in charge here; please contact ${w}` : 'Only folder owners may change this path.'), (w) => (w ? `\u8fd9\u91cc\u7531 ${w} \u8d1f\u8d23\uff0c\u8bf7\u8054\u7cfb ${w}` : '\u4ec5\u6587\u4ef6\u5939\u8d1f\u8d23\u4eba\u53ef\u4fee\u6539\u6b64\u5904\u3002')],
+  accessNotice: [(w) => (w ? `${w} ${w.includes(',') ? 'are' : 'is'} in charge here. Team permissions are advisory.` : 'Team permissions are advisory.'), (w) => (w ? `\u8fd9\u91cc\u7531 ${w} \u8d1f\u8d23\uff08\u5f53\u524d\u4ec5\u63d0\u793a\uff09\u3002` : '\u6b64\u5904\u6743\u9650\u4ec5\u63d0\u793a\u3002')],
+  ownersTip: [(w, d) => `Owners: ${w}${d ? ` \u00b7 ${d}` : ''}`, (w, d) => `\u8d1f\u8d23\u4eba\uff1a${w}${d ? ` \u00b7 ${d}` : ''}`],
+  ownersFrom: [(w, f) => `${w} (inherited from ${f})`, (w, f) => `${w}\uff08\u7ee7\u627f\u81ea ${f}\uff09`],
+  ownersSeparator: ['; ', '\uff1b'],
+  accessMenu: ['Owners and permissions\u2026', '\u8d1f\u8d23\u4eba\u4e0e\u6743\u9650\u2026'],
+  team: ['Team', '\u56e2\u961f'],
+  teamTip: ['Shared team setting synced across members.', '\u56e2\u961f\u5171\u4eab\u8bbe\u7f6e\uff0c\u5404\u6210\u5458\u4fdd\u6301\u4e00\u81f4\u3002'],
+  teamIntro: [(m) => `Team settings \u00b7 managed by ${m || 'the maintainers'}. Marked settings sync via Orbit Sync.`, (m) => `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531${m || '\u7ef4\u62a4\u8005'}\u7ba1\u7406\uff0c\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u7ecf Orbit Sync \u540c\u6b65\u3002`],
+  teamMaintainer: ['Team settings: your changes to marked settings sync to everyone via Orbit Sync.', '\u56e2\u961f\u8bbe\u7f6e\uff1a\u4f60\u5bf9\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002'],
+  languageSuite: [(n) => `Follows Orbit Identity: ${n}. Change it in Orbit Identity\u2019s settings.`, (n) => `\u8ddf\u968f Orbit Identity\uff1a${n}\u3002\u8bf7\u5728 Orbit Identity \u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`],
+  authorIdentity: [(l) => `Recorded as ${l} from Orbit Identity; fallback below applies only when Identity is off.`, (l) => `\u66f4\u6539\u8bb0\u4e3a Orbit Identity \u7684 ${l}\uff1b\u4e0b\u65b9\u540d\u79f0\u4ec5\u5728\u672a\u542f\u7528\u65f6\u751f\u6548\u3002`],
+  author: ['Your name in the history', '\u4f60\u5728\u5386\u53f2\u4e2d\u7684\u540d\u5b57'],
+  authorDesc: [(id) => `Shown next to changes from this device (defaults to ${id}).`, (id) => `\u663e\u793a\u5728\u672c\u8bbe\u5907\u66f4\u6539\u65c1\uff08\u9ed8\u8ba4\u663e\u793a ${id}\uff09\u3002`],
+  switcherTeamExample: ['Orbit Labs today', '\u4eca\u5929\u7684 Orbit Labs'],
+  historyIntro: ['Stored per device and month in Collaboration/log/explorer (or .split-explorer-history); entries older than 3 months are pruned.', '\u6309\u8bbe\u5907\u548c\u6708\u4efd\u4fdd\u5b58\u5728\u534f\u4f5c\u5b58\u50a8\u6216 .split-explorer-history\uff0c\u4e09\u4e2a\u6708\u540e\u6e05\u7406\uff08\u547d\u540d\u5feb\u7167\u4fdd\u7559\uff09\u3002'],
+};
+
+const EXPLAIN = {
+  store: [(s) => `${s}: shared collaboration store, always listed in ${s}.`, (s) => `${s}\uff1a\u534f\u4f5c\u5b58\u50a8\u76ee\u5f55\uff0c\u59cb\u7ec8\u5217\u5728${s}\u533a\u3002`],
+  storeFolder: [(s, f) => `${s}, via folder ${f}: shared collaboration store.`, (s, f) => `${s}\uff08\u8ddf\u968f ${f}\uff09\uff1a\u534f\u4f5c\u5b58\u50a8\u76ee\u5f55\u3002`],
+};
+
+const pick = (i) => ({
+  ...Object.fromEntries(Object.entries(PAIRS).map(([k, v]) => [k, v[i]])),
+  explain: Object.fromEntries(Object.entries(EXPLAIN).map(([k, v]) => [k, v[i]])),
 });
+
+extendStrings({ en: pick(0), zh: pick(1) });
 
 module.exports = { STRINGS };
 
@@ -10893,2909 +8534,731 @@ module.exports = { STRINGS };
 "orbit-core/split-explorer/explorer-core.js": (module, exports) => {
 'use strict';
 
+const obsidian = require('obsidian');
+const { Notice, Plugin, TFile, TFolder, debounce, moment, normalizePath, setIcon, setTooltip } = obsidian;
 const {
-  Menu,
-  Notice,
-  Plugin,
-  TFile,
-  TFolder,
-  debounce,
-  moment,
-  normalizePath,
-  setIcon,
-  setTooltip,
-} = require('obsidian');
-const {
-  AGENT,
-  AGENT_VIEW,
-  BIT,
-  BULK_CONCURRENCY,
-  CORE_MENU_SOURCES,
-  CORE_VIEW,
-  DEVICE_KEY,
-  GIT_ATTRIBUTES,
-  GIT_PLUGIN,
-  HISTORY_DIR,
-  HISTORY_KEEP_MONTHS,
-  HISTORY_VERSION,
-  HOVER_OPEN_MS,
-  HUMAN,
-  ICONS,
-  KINDS,
-  KIND_ICONS,
-  LEGACY_RECORDS_KEY,
-  MIDDLE_VIEW,
-  PENDING_TIMEOUT,
-  PLUGIN_ID,
-  RELIST_MS,
-  REVEALS_KEY,
-  SCOPE_KEY,
-  SECTIONS,
-  SET_UP_KEY,
-  SORT_ORDERS,
-  SPLIT_OFF_KEY,
-  UNDOABLE,
-  UNIFIED_KEY,
-  UNION_LINE,
-  VAULT_EVENTS,
-  VAULT_RULES_FILE,
-  YIELD_MS,
-  cancelTimeout,
-  createDetachedDiv,
-  runBounded,
-  scheduleTimeout,
+  AGENT, AGENT_VIEW, BIT, CORE_MENU_SOURCES, CORE_VIEW, DEVICE_KEY, HISTORY_DIR, HUMAN, ICONS, KINDS, KIND_ICONS,
+  LEGACY_RECORDS_KEY, MIDDLE_VIEW, RELIST_MS, REVEALS_KEY, SCOPE_KEY, SECTIONS, SET_UP_KEY, SPLIT_OFF_KEY, UNIFIED_KEY,
+  VAULT_EVENTS, VAULT_RULES_FILE, cancelTimeout, createDetachedDiv, scheduleTimeout,
 } = __orbitUse("orbit-core/split-explorer/constants.js");
-const {
-  CORE_DEFAULTS,
-  cleanLines,
-  errorInfo,
-  isHiddenPath,
-  localDate,
-  sameLines,
-  sameValue,
-  sanitizeCoreSettings,
-} = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { CORE_DEFAULTS, errorInfo, isHiddenPath, nowMs, safeVaultPath, sameLines, sameValue, sanitizeCoreSettings, setDomFlag, setDomTip } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { getT, setLanguage } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { hasConflict, isLiteralLineFor, newestFirst, parseRules, renameInRuleText, renameInRules, ruleKind, ruleSection, sourcedLines, splitText } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { hiddenVisibility, linesForShow, parentOf, parseShowList } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { inside } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { namesPath, renamedPath, shouldSuppressPulledRename } = __orbitUse("orbit-core/split-explorer/history.js");
+const { CORE_PROPERTY_ORDER, Classifier, describe, describeFast, isNote, isRoot, propertyValue, tagKindOf, typeOf } = __orbitUse("orbit-core/split-explorer/classifier.js");
 const {
-  hasConflict,
-  isLiteralLineFor,
-  joinText,
-  kindRulesFor,
-  linesForMove,
-  mergeRuleText,
-  newestFirst,
-  parseRules,
-  parseSwitcher,
-  renameInRuleText,
-  renameInRules,
-  ruleKind,
-  ruleLinesOf,
-  ruleSection,
-  shareLines,
-  sourcedLines,
-  splitText,
-  vaultRulesForMove,
-  withoutConflict,
-} = __orbitUse("orbit-core/split-explorer/rules.js");
-const {
-  hiddenVisibility,
-  linesForShow,
-  parentOf,
-  parseShowList,
-} = __orbitUse("orbit-core/split-explorer/hidden.js");
-const {
-  inside,
-  movesOf,
-  outermostItems,
-  planDrop,
-  relinkMoved,
-  traceOps,
-} = __orbitUse("orbit-core/split-explorer/disk-move.js");
-const {
-  actionableEntry,
-  compatibleProperty,
-  describeEntry,
-  entriesNewerThan,
-  formatList,
-  formatTime,
-  historyFile,
-  historyFileInfo,
-  insertSortedEntry,
-  keptSince,
-  namedPaths,
-  namesPath,
-  parseHistory,
-  parentIdsOf,
-  planRevert,
-  planSnapshot,
-  renamedPath,
-  sortEntries,
-  shouldSuppressPulledRename,
-  undoneIds,
-} = __orbitUse("orbit-core/split-explorer/history.js");
-const {
-  CORE_PROPERTY_ORDER,
-  Classifier,
-  describe,
-  describeFast,
-  isNote,
-  isRoot,
-  kindOf,
-  placeProperty,
-  propertyEntry,
-  propertyValue,
-  setKindTag,
-  tagKindOf,
-  typeOf,
-  toSection,
-} = __orbitUse("orbit-core/split-explorer/classifier.js");
-const {
-  adapterSupported,
-  attachIconicPlugin,
-  expandAllNonBlocking,
-  folderPicker,
-  installHiddenAdapter,
-  moveVaultItem,
-  nudgeGitPlugin,
-  observeIconicView,
-  paintIconicView,
-  patchCoreRevealCommand,
-  patchExplorerPrototype,
-  reconcileHiddenOnAdapter,
-  removeEmptyFolderOnDisk,
-  restoreHiddenOnUnload,
-  watchFileManagerCreation,
-  watchPluginEnable,
-  watchTreeSearch,
-  wrapMethod,
+  adapterSupported, attachIconicPlugin, installHiddenAdapter, observeIconicView, paintIconicView,
+  patchCoreRevealCommand, patchExplorerPrototype, reconcileHiddenOnAdapter, restoreHiddenOnUnload,
+  watchFileManagerCreation, watchPluginEnable, watchTreeSearch, wrapMethod,
 } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
-const { ConfirmModal, HistoryModal, SnapshotModal, UnavailableView } = __orbitUse("orbit-core/split-explorer/modals.js");
+const { HistoryModal, UnavailableView } = __orbitUse("orbit-core/split-explorer/modals.js");
 const { SplitExplorerSettingTab } = __orbitUse("orbit-core/split-explorer/settings-tab.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
-const SLOW_TASK_REPORT_MS = 100;
-const PULL_ECHO_DRAIN_MS = 2000;
-const PULL_IN_FLIGHT_MAX_MS = 60e3;
-const SET_UP_PENDING = 'pending';
-const HISTORY_PRUNED_KEY = 'split-explorer-history-pruned';
-const OWN_HISTORY_WRITE_MS = 1500;
+const SLOW_TASK_REPORT_MS = 100, PULL_ECHO_DRAIN_MS = 2000, PULL_IN_FLIGHT_MAX_MS = 60e3, OWN_HISTORY_WRITE_MS = 1500;
+const refusalKind = (r) => (typeof r === 'string' ? r : r?.kind ?? null);
+const pulledPaths = (ls) => (Array.isArray(ls) ? new Set(ls.filter((e) => typeof e === 'string' && e).map((e) => e.toLowerCase())) : null);
+const cssEsc = (s) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'));
+const clampScroll = (el, dx) => Math.max(0, Math.min(Math.max(0, (Number(el.scrollWidth) || 0) - (Number(el.clientWidth) || 0)), (Number(el.scrollLeft) || 0) + dx));
 
-class StalePreviewError extends Error {
-  constructor(path) {
-    super(`The section property of ${path} changed after the preview.`);
-    this.name = 'StalePreviewError';
-  }
-}
-
-function refusalKind(refusal) {
-  if (typeof refusal === 'string') return refusal;
-  return refusal?.kind ?? null;
-}
-
-function pulledPaths(list) {
-  if (!Array.isArray(list)) return null;
-  const paths = new Set();
-  for (const entry of list) if (typeof entry === 'string' && entry) paths.add(entry.toLowerCase());
-  return paths;
-}
-
-function pullAppliesRename(pull, oldPath, newPath) {
-  if (!pull.deleted || !pull.added || typeof oldPath !== 'string' || typeof newPath !== 'string') return false;
-  const from = oldPath.toLowerCase();
-  const to = newPath.toLowerCase();
+function pullAppliesRename(pull, fromRaw, toRaw) {
+  if (!pull.deleted || !pull.added || typeof fromRaw !== 'string' || typeof toRaw !== 'string') return false;
+  const from = fromRaw.toLowerCase(), to = toRaw.toLowerCase();
   if (pull.deleted.has(from)) return pull.added.has(to);
-  const inside = `${from}/`;
-  let moved = 0;
-  for (const path of pull.deleted) {
-    if (!path.startsWith(inside)) continue;
-    if (!pull.added.has(`${to}/${path.slice(inside.length)}`)) return false;
-    moved += 1;
-  }
-  return moved > 0;
+  const pre = `${from}/`;
+  let n = 0;
+  for (const p of pull.deleted) if (p.startsWith(pre)) { if (!pull.added.has(`${to}/${p.slice(pre.length)}`)) return false; n++; }
+  return n > 0;
 }
 
-const textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
-
-function utf8Length(text) {
-  return textEncoder ? textEncoder.encode(text).length : String(text).length;
-}
-
-function targetElement(target) {
-  if (!target) return null;
-  if (typeof target.closest === 'function') return target;
-  if (typeof target.parentElement?.closest === 'function') return target.parentElement;
-  if (typeof Element !== 'undefined') {
-    if (target instanceof Element) return target;
-    return target.parentElement instanceof Element ? target.parentElement : null;
-  }
-  return null;
+function bindLazy(proto, load, names) {
+  let mod;
+  for (const n of names.split(' ')) proto[n] = function (...a) { return (mod ??= load())[n].apply(this, a); };
 }
 
 class SplitExplorerCorePlugin extends Plugin {
   constructor(app, manifest) {
     super(app, manifest);
-    this.suite = null;
-    this.settings = this.sanitize(undefined);
-    this.savedSettings = this.sanitize(undefined);
-    this.settingsWrite = Promise.resolve(true);
-    this.vaultText = null;
-    this.persistedVaultText = null;
-    this.vaultWrite = Promise.resolve(true);
-    this.writes = new Map();
-    this.ownMoves = new Set();
-    this.moveQueue = Promise.resolve();
-    this.historyCache = null;
-    this.historyNames = null;
-    this.historyTails = new Map();
-    this.ownHistoryWrites = new Map();
-    this.historyStore = null;
-    this.historyExists = null;
-    this.historyLoading = null;
-    this.historyGeneration = 0;
-    this.historyBasisFresh = false;
-    this.historyWrite = Promise.resolve();
-    this.historyViews = new Set();
-    this.historyClock = 0;
-    this.historyHeads = [];
-    this.sequence = 0;
-    this.historyTime = 0;
-    this.markedPaneGroups = new Set();
-    this.sectionLayout = null;
-    this.sortVersion = 0;
-    this._hiddenExtList = null;
-    this._hiddenExtSet = null;
-    this.agentViews = new WeakSet();
-    this.middleViews = new WeakSet();
-    this.viewHooks = new Map();
-    this.created = new WeakMap();
-    this.modes = { upper: {}, middle: {}, agent: {} };
-    this.targets = {};
-    this.scopes = {};
-    this.reveals = new Set();
-    this.rows = new Map();
-    this.modeButtons = new Map();
-    this.rowObservers = new Map();
-    this.contextView = null;
-    this.contextTimer = null;
-    this.iconicWatches = new Map();
-    this.switcherMeasures = new Map();
-    this.splitSignature = null;
-    this.middleOpen = true;
-    this.pulls = [];
-    this.localizedCommands = [];
-    this.dirtyFolders = new Map();
-    this.relisting = new Set();
-    this.carried = [];
-    this.lastPane = 'upper';
-    this.historyChanged = () => {};
-    this.notifyGit = () => {};
+    for (const k of 'suite vaultText persistedVaultText historyCache historyNames historyStore historyExists historyLoading sectionLayout contextView contextTimer splitSignature _hiddenExtList _hiddenExtSet'.split(' ')) this[k] = null;
+    for (const k of 'writes historyTails ownHistoryWrites viewHooks rows modeButtons rowObservers iconicWatches switcherMeasures dirtyFolders'.split(' ')) this[k] = new Map();
+    for (const k of 'ownMoves historyViews markedPaneGroups reveals relisting'.split(' ')) this[k] = new Set();
+    for (const k of 'historyHeads pulls localizedCommands carried'.split(' ')) this[k] = [];
+    this.agentViews = new WeakSet(); this.middleViews = new WeakSet(); this.created = new WeakMap();
+    this.settings = this.sanitize(undefined); this.savedSettings = this.sanitize(undefined);
+    this.settingsWrite = this.vaultWrite = Promise.resolve(true);
+    this.historyWrite = this.moveQueue = Promise.resolve();
+    this.historyGeneration = this.historyClock = this.sequence = this.historyTime = this.sortVersion = 0;
+    this.historyBasisFresh = false; this.middleOpen = true;
+    this.modes = { upper: {}, middle: {}, agent: {} }; this.targets = {}; this.scopes = {};
+    this.lastPane = 'upper'; this.historyChanged = this.notifyGit = () => {};
   }
 
-  defaults() {
-    return CORE_DEFAULTS;
-  }
-
-  sanitize(saved) {
-    return sanitizeCoreSettings(saved);
-  }
+  defaults() { return CORE_DEFAULTS; }
+  sanitize(saved) { return sanitizeCoreSettings(saved); }
+  fail(tag, msg, err, data, lvl = 'error') { console.error(`Orbit Split View: ${msg}`, err); this.report(lvl, tag, undefined, { ...data, error: errorInfo(err) }); }
 
   async onload() {
     this.lifetime = new AbortController();
     this.register(() => this.lifetime.abort());
-    this.firstRun = this.isNewDevice();
-    this.deviceId = this.loadDeviceId();
-    this.forgetLegacyRecords();
-    this.scopes = this.loadScopes();
-    this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';
-    this.reveals = this.loadReveals();
-    this.unified = this.app.loadLocalStorage(UNIFIED_KEY) === '1';
-    this.splitActive = false;
-    this.patched = false;
-    this.dragSection = null;
-    this.dropping = false;
-    this.headerClick = null;
-    this.relistTimer = null;
-    this.paneCache = null;
-    this.hover = null;
+    const ls = (k) => this.app.loadLocalStorage(k), ss = (k, v) => this.app.saveLocalStorage(k, v), su = ls(SET_UP_KEY);
+    this.firstRun = su === 'pending' || (su == null && ls(DEVICE_KEY) == null);
+    if (this.firstRun && su !== 'pending') ss(SET_UP_KEY, 'pending');
+    const savedId = ls(DEVICE_KEY);
+    if (typeof savedId === 'string' && /^[0-9a-f]{6,16}$/.test(savedId)) this.deviceId = savedId;
+    else { const bs = new Uint8Array(8); window.crypto.getRandomValues(bs); ss(DEVICE_KEY, (this.deviceId = Array.from(bs, (b) => b.toString(16).padStart(2, '0')).join(''))); }
+    if (ls(LEGACY_RECORDS_KEY) != null) ss(LEGACY_RECORDS_KEY, null);
+    const sc = ls(SCOPE_KEY), rv = ls(REVEALS_KEY);
+    this.scopes = {};
+    for (const p of ['upper', 'middle']) { const v = sc?.[p]; if (v === '' || (typeof v === 'string' && !v.includes('/') && safeVaultPath(v))) this.scopes[p] = v; }
+    this.splitOff = ls(SPLIT_OFF_KEY) === '1';
+    this.reveals = new Set(Array.isArray(rv) ? rv.filter((k) => typeof k === 'string' && /^(?:record|audit):/.test(k)) : []);
+    this.unified = ls(UNIFIED_KEY) === '1';
+    this.splitActive = this.patched = this.dropping = this.gitTimerAway = false;
+    this.dragSection = this.headerClick = this.relistTimer = this.paneCache = this.hover = null;
     this.classifier = this.createClassifier();
+    const walkApi = (raw, isSec) => {
+      if (typeof raw !== 'string') return null;
+      const clean = isSec ? raw.replace(/^\/+|\/+$/g, '') : normalizePath(raw.replace(/\/+$/, ''));
+      if (!clean) return isSec ? HUMAN : null;
+      if (!safeVaultPath(clean)) return null;
+      const item = this.vaultItem(clean);
+      if (item) return isSec ? this.classifier.sectionOf(item) : { kind: this.classifier.kindOf(item) };
+      const match = (p, folder) => (isSec ? ruleSection(this.classifier.rules, { path: p, name: p.split('/').pop(), folder }) : ruleKind(this.classifier.kinds, { path: p, name: p.split('/').pop(), folder }));
+      const own = match(clean, false);
+      if (isSec ? own : own !== undefined) return isSec ? own : { kind: own };
+      for (let f = parentOf(clean); f; f = parentOf(f)) {
+        const ex = this.vaultItem(f);
+        if (isSec ? ex instanceof TFolder : ex) return isSec ? this.classifier.sectionOf(ex) : { kind: this.classifier.kindOf(ex) };
+        const r = match(f, true);
+        if (isSec ? r : r !== undefined) return isSec ? r : { kind: r };
+      }
+      return isSec ? (this.hiddenDefaultSection(clean) ?? HUMAN) : { kind: null };
+    };
     this.api = Object.freeze({
       version: 3,
-      sectionOf: (path) => this.apiSection(path),
-      isRecord: (path) => {
-        const state = this.apiKind(path);
-        return state ? state.kind === 'record' : null;
-      },
-      kindOf: (path) => this.apiKind(path)?.kind ?? null,
-      paneFolders: () => this.apiPaneFolders(),
+      sectionOf: (p) => walkApi(p, true),
+      isRecord: (p) => { const s = walkApi(p, false); return s ? s.kind === 'record' : null; },
+      kindOf: (p) => walkApi(p, false)?.kind ?? null,
+      paneFolders: () => (!this.isPanes() || !this.splitActive ? null : {
+        upper: this.paneFolders('upper').map((e) => e.folder.path),
+        middle: this.paneFolders('middle').map((e) => e.folder.path),
+        agent: this.app.vault.getRoot().children.filter((i) => i instanceof TFolder && !isHiddenPath(i.path) && this.classifier.sectionOf(i) === AGENT).map((f) => f.path).sort((a, b) => a.localeCompare(b)),
+      }),
     });
     this.historyChanged = debounce(() => this.forgetHistory(), 200, true);
     this.notifyGit = debounce(() => this.nudgeGit(), 1000, true);
-    this.gitTimerAway = false;
     this.reloadVaultRules = debounce(() => this.loadVaultRules(), 100, true);
     this.applyLanguage();
-    this.registerView(AGENT_VIEW, (leaf) => this.createPaneView(leaf, AGENT));
-    this.registerView(MIDDLE_VIEW, (leaf) => this.createPaneView(leaf, 'middle'));
+    this.registerView(AGENT_VIEW, (l) => this.createPaneView(l, AGENT));
+    this.registerView(MIDDLE_VIEW, (l) => this.createPaneView(l, 'middle'));
     this.registerCommands();
     const [saved, vaultText, store] = await Promise.all([this.loadData(), this.readVaultRules(), this.findStore()]);
     if (this.unloading || this.lifetime.signal.aborted) return;
-    this.applyLoaded(saved, vaultText, store);
+    this.setUpAwaitsTeamSettings = Boolean(this.firstRun) && saved == null;
+    this.settings = this.sanitize(saved); this.savedSettings = this.sanitize(this.settings);
+    this.settingsWrite = this.vaultWrite = Promise.resolve(true);
+    this.applyLanguage();
+    this.vaultText = this.persistedVaultText = vaultText; this.vaultConflict = hasConflict(vaultText); this.historyStore = store;
+    this.classifier.setRules(this.allRules());
+    this.suite?.onLoad?.();
+    const adapter = this.app.vault.adapter;
+    this.showRules = parseShowList(this.settings.hidden); this.hiddenActive = true; this.hiddenSync = Promise.resolve();
+    this.hiddenSupported = adapterSupported(adapter);
+    if (this.hiddenSupported) this.register(installHiddenAdapter(adapter, (p) => this.showsHidden(p), (o) => { this.reconcileDeletion = o; }));
     this.settingTab = new SplitExplorerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
-    this.startup().schedule(({ signal }) => this.start({ signal }), {
-      priority: 'visible',
-      label: 'split-explorer:start',
-      signal: this.lifetime.signal,
-    });
+    this.startup().schedule(({ signal }) => this.start({ signal }), { priority: 'visible', label: 'split-explorer:start', signal: this.lifetime.signal });
   }
 
   createClassifier() {
+    const fmOf = (f) => this.app.metadataCache.getFileCache(f)?.frontmatter;
     return new Classifier({
-      readProperty: (file) => propertyValue(this.app.metadataCache.getFileCache(file)?.frontmatter, this.settings.property),
-      isDisplayable: (file) => !this.hidesExtension(file)
-        && (this.app.viewRegistry.isExtensionRegistered(file.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
-      hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
-      readTagKind: (file) => tagKindOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
-      readType: (file) => typeOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
-      isStoreRoot: (path) => {
-        if (this.suite?.isStoreRoot) return Boolean(this.suite.isStoreRoot(path));
-        const hs = this.historyStore;
-        return Boolean(hs) && path.length === hs.length && String(path).toLowerCase() === String(hs).toLowerCase();
-      },
+      readProperty: (f) => propertyValue(fmOf(f), this.settings.property),
+      isDisplayable: (f) => !this.hidesExtension(f) && (this.app.viewRegistry.isExtensionRegistered(f.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
+      hiddenDefault: (i) => this.hiddenDefaultSection(i.path),
+      readTagKind: (f) => tagKindOf(fmOf(f)),
+      readType: (f) => typeOf(fmOf(f)),
+      isStoreRoot: (p) => (this.suite?.isStoreRoot ? Boolean(this.suite.isStoreRoot(p)) : Boolean(this.historyStore) && p.length === this.historyStore.length && String(p).toLowerCase() === String(this.historyStore).toLowerCase()),
     });
   }
 
-  applyLoaded(saved, vaultText, store) {
-    this.setUpAwaitsTeamSettings = Boolean(this.firstRun) && (saved === null || saved === undefined);
-    this.settings = this.sanitize(saved);
-    this.savedSettings = this.sanitize(this.settings);
-    this.settingsWrite = Promise.resolve(true);
-    this.applyLanguage();
-    this.vaultText = vaultText;
-    this.persistedVaultText = vaultText;
-    this.vaultConflict = hasConflict(vaultText);
-    this.vaultWrite = Promise.resolve(true);
-    this.historyStore = store;
-    this.classifier.setRules(this.allRules());
-    this.suite?.onLoad?.();
-    this.installHidden();
-  }
-
-  startup() {
-    const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
-    return startupScheduler(this.app);
-  }
-
-  frameOf(target) {
-    const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-    return windowOf(target);
-  }
-
-  isNewDevice() {
-    const setUp = this.app.loadLocalStorage(SET_UP_KEY);
-    const fresh = setUp === SET_UP_PENDING || (setUp == null && this.app.loadLocalStorage(DEVICE_KEY) == null);
-    if (fresh && setUp !== SET_UP_PENDING) this.app.saveLocalStorage(SET_UP_KEY, SET_UP_PENDING);
-    return fresh;
-  }
-
-  forgetLegacyRecords() {
-    if (this.app.loadLocalStorage(LEGACY_RECORDS_KEY) != null) this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);
-  }
-
-  get sections() {
-    if (!this.sectionLayout) {
-      const { SectionLayout } = __orbitUse("orbit-core/split-explorer/sections.js");
-      this.sectionLayout = new SectionLayout(this, { strings: getT });
-    }
-    return this.sectionLayout;
-  }
-
-  get agentFolded() {
-    return this.sections.isFolded(AGENT);
-  }
-
-  set agentFolded(folded) {
-    if (folded) this.sections.folded.add(AGENT);
-    else this.sections.folded.delete(AGENT);
-  }
-
-  addLocalizedCommand({ name, ...command }) {
-    const label = name();
-    const added = this.addCommand({ ...command, name: label });
-    if (added && typeof added === 'object' && typeof added.name === 'string' && added.name.endsWith(label)) {
-      this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
-    }
-    return added;
-  }
-
-  relabelCommands() {
-    for (const { command, prefix, name } of this.localizedCommands) command.name = `${prefix}${name()}`;
-  }
+  startup() { return __orbitUse("orbit-core/runtime/startup.js").startupScheduler(this.app); }
+  frameOf(t) { return __orbitUse("orbit-core/runtime/visibility.js").windowOf(t); }
+  allRules() { return sourcedLines(this.vaultText, this.settings.rules); }
+  async readVaultRules(strict = false) { try { const a = this.app.vault.adapter; return (await a.exists(VAULT_RULES_FILE)) ? await a.read(VAULT_RULES_FILE) : null; } catch (e) { if (strict) throw e; console.error('Orbit Split View: could not read .split-explorer', e); return this.vaultText; } }
+  async findStore() { try { return (await this.suite?.findStore?.()) ?? null; } catch (e) { this.fail('history.store', 'could not find the store', e, undefined, 'warn'); return null; } }
+  get sections() { return (this.sectionLayout ??= new (__orbitUse("orbit-core/split-explorer/sections.js").SectionLayout)(this, { strings: getT })); }
+  get agentFolded() { return this.sections.isFolded(AGENT); }
+  set agentFolded(f) { if (f) this.sections.folded.add(AGENT); else this.sections.folded.delete(AGENT); }
 
   registerCommands() {
-    this.addLocalizedCommand({ id: 'show-agent-section', name: () => getT().showAgent, callback: () => this.showAgent() });
-    for (const section of SECTIONS) {
-      this.addLocalizedCommand({
-        id: `move-to-${section}`,
-        name: () => getT().moveActive[section],
-        checkCallback: (checking) => {
-          const file = this.app.workspace.getActiveFile();
-          if (!this.splitActive || !file || this.classifier.sectionOf(file) === section) return false;
-          if (!checking) this.moveItems([file], section);
-          return true;
-        },
-      });
-    }
-    for (const kind of KINDS) {
-      this.addLocalizedCommand({
-        id: kind === 'record' ? 'show-records' : 'show-audits',
-        name: () => getT().modeCommand[kind],
-        checkCallback: (checking) => {
-          if (!this.splitActive) return false;
-          if (!checking) {
-            const view = this.paneView(this.lastPane) ?? this.paneView('upper');
-            if (view) this.setMode(view, kind, !this.modeOf(view)[kind]);
-          }
-          return true;
-        },
-      });
-    }
+    const cmd = (id, name, fn) => {
+      const label = name(), added = this.addCommand({ id, name: label, ...(fn.length ? { checkCallback: fn } : { callback: fn }) });
+      if (added && typeof added.name === 'string' && added.name.endsWith(label)) this.localizedCommands.push({ command: added, prefix: added.name.slice(0, added.name.length - label.length), name });
+    };
+    cmd('show-agent-section', () => getT().showAgent, () => this.showAgent());
+    for (const s of SECTIONS) cmd(`move-to-${s}`, () => getT().moveActive[s], (c) => { const f = this.app.workspace.getActiveFile(); return Boolean(this.splitActive && f && this.classifier.sectionOf(f) !== s) && (!c && this.moveItems([f], s), true); });
+    for (const k of KINDS) cmd(k === 'record' ? 'show-records' : 'show-audits', () => getT().modeCommand[k], (c) => Boolean(this.splitActive) && (!c && ((v) => v && this.setMode(v, k, !this.modeOf(v)[k]))(this.paneView(this.lastPane) ?? this.paneView('upper')), true));
     this.suite?.registerCommands?.();
-    this.addLocalizedCommand({
-      id: 'toggle-unified-view',
-      name: () => getT().viewSwitchCommand,
-      checkCallback: (checking) => {
-        if (!this.canUnify()) return false;
-        if (!checking) this.setUnified(!this.unified);
-        return true;
-      },
-    });
-    this.addLocalizedCommand({
-      id: 'move-to-folder',
-      name: () => getT().moveToCommand,
-      checkCallback: (checking) => {
-        const file = this.app.workspace.getActiveFile();
-        if (!file) return false;
-        if (!checking) this.pickFolder([file]);
-        return true;
-      },
-    });
-    for (const key of ['upper', 'middle', AGENT]) {
-      this.addLocalizedCommand({
-        id: `toggle-section-${key}`,
-        name: () => getT().sectionCommand[key],
-        checkCallback: (checking) => {
-          if (!this.canFoldSection(key)) return false;
-          if (!checking) this.setSectionFolded(key, !this.sections.isFolded(key));
-          return true;
-        },
-      });
-    }
-    this.addLocalizedCommand({ id: 'undo-last-change', name: () => getT().undoLast, callback: () => this.undoLast() });
-    this.addLocalizedCommand({ id: 'show-history', name: () => getT().showHistory, callback: () => new HistoryModal(this.app, this).open() });
-    this.addLocalizedCommand({ id: 'save-split', name: () => getT().saveSplit, callback: () => this.promptSnapshot() });
+    cmd('toggle-unified-view', () => getT().viewSwitchCommand, (c) => (this.isPanes() && !this.splitOff) && (!c && this.setUnified(!this.unified), true));
+    cmd('move-to-folder', () => getT().moveToCommand, (c) => { const f = this.app.workspace.getActiveFile(); return Boolean(f) && (!c && this.pickFolder([f]), true); });
+    for (const k of ['upper', 'middle', AGENT]) cmd(`toggle-section-${k}`, () => getT().sectionCommand[k], (c) => this.canFoldSection(k) && (!c && this.setSectionFolded(k, !this.sections.isFolded(k)), true));
+    cmd('undo-last-change', () => getT().undoLast, () => this.undoLast());
+    cmd('show-history', () => getT().showHistory, () => new HistoryModal(this.app, this).open());
+    cmd('save-split', () => getT().saveSplit, () => this.promptSnapshot());
   }
 
   onunload() {
-    this.hiddenActive = false;
-    this.unloading = true;
-    for (const timer of this.timers ?? []) window.clearTimeout(timer);
-    window.clearTimeout(this.relistTimer);
-    window.clearTimeout(this.carryTimer);
-    window.clearTimeout(this.listsRepair);
-    this.cancelDirtyFrame?.();
-    this.cancelDirtyFrame = null;
-    for (const cancel of this.switcherMeasures?.values() ?? []) cancel();
-    this.switcherMeasures?.clear();
-    this.stopHover();
-    cancelTimeout(this.contextTimer);
-    this.contextTimer = null;
-    this.contextView = null;
-    for (const observer of this.rowObservers?.values() ?? []) observer.disconnect();
+    this.hiddenActive = false; this.unloading = true;
+    for (const t of [...(this.timers ?? []), this.relistTimer, this.carryTimer, this.listsRepair, this.contextTimer, this.hover?.timer]) cancelTimeout(t);
+    this.cancelDirtyFrame?.(); this.cancelDirtyFrame = this.contextTimer = this.contextView = this.hover = null;
+    for (const m of [this.switcherMeasures, this.markScopes]) { for (const fn of m?.values() ?? []) fn(); m?.clear(); }
+    for (const o of this.rowObservers?.values() ?? []) o.disconnect();
     this.rowObservers?.clear();
     this.topSwitch?.remove();
     document?.body?.removeClass?.('split-explorer-unified');
-    for (const el of this.unifiedHidden ?? []) el.removeClass?.('split-explorer-unified-hidden');
-    for (const el of this.unifiedAbove ?? []) el.removeClass?.('split-explorer-unified-above');
-    this.unifiedHidden?.clear();
-    this.unifiedAbove?.clear();
-    this.suite?.onUnload?.();
-    this.settingTab?.cancelSaves();
-    this.reloadVaultRules?.cancel?.();
-    this.historyChanged?.cancel?.();
-    this.notifyGit?.cancel?.();
-    for (const { observer, repaint } of this.iconicWatches.values()) {
-      observer.disconnect();
-      repaint.cancel?.();
-    }
+    for (const [s, cls] of [[this.unifiedHidden, 'split-explorer-unified-hidden'], [this.unifiedAbove, 'split-explorer-unified-above'], [this.markedPaneGroups, 'split-explorer-pane-group']]) { for (const el of s ?? []) el.removeClass?.(cls); s?.clear(); }
+    this.suite?.onUnload?.(); this.settingTab?.cancelSaves();
+    for (const d of [this.reloadVaultRules, this.historyChanged, this.notifyGit]) d?.cancel?.();
+    for (const { observer, repaint } of this.iconicWatches.values()) { observer.disconnect(); repaint.cancel?.(); }
     this.iconicState?.unwrap?.();
-    for (const { timer } of this.classifier?.pending?.values() ?? []) clearTimeout(timer);
-    for (const view of this.explorerViews()) {
-      this.undecorate(view);
-      view.requestSort();
-    }
-    this.releaseViews();
-    for (const el of this.markedPaneGroups) el.removeClass?.('split-explorer-pane-group');
-    this.markedPaneGroups.clear();
+    for (const { timer } of this.classifier?.pending?.values() ?? []) cancelTimeout(timer);
+    for (const v of this.explorerViews()) { this.undecorate(v); v.requestSort(); }
+    for (const v of [...this.viewHooks.keys()]) this.releaseView(v);
     this.sectionLayout?.dispose();
-    this.forgetHidden();
+    if (this.hiddenSupported && this.reconcileDeletion) restoreHiddenOnUnload(this.app, this.reconcileDeletion);
   }
 
   start({ signal } = {}) {
     if (this.unloading || signal?.aborted) return;
-    this.startPhase('patch', () => {
-      const view = this.explorerViews()[0];
-      if (view) this.patchExplorer(Object.getPrototypeOf(view));
-    });
-    this.startPhase('styles', () => ensureKitStyles(this.app.workspace?.containerEl ?? globalThis.document, 'explorer'));
-    this.startPhase('events', () => {
-      this.watchVaultEvents();
+    const phase = (name, run) => { const f = (e) => this.fail(`start.${name}`, `could not start ${name}`, e); try { const r = run(); r?.then?.(undefined, f); } catch (e) { f(e); } };
+    const watchIconicAll = () => { for (const v of this.explorerViews()) if (this.agentViews.has(v) || this.middleViews.has(v)) observeIconicView(this.app, v, this.iconicWatches, (tv) => paintIconicView(tv, this.iconic(), false)); };
+    phase('patch', () => { const v = this.explorerViews()[0]; if (v) this.patchExplorer(Object.getPrototypeOf(v)); });
+    phase('styles', () => ensureKitStyles(this.app.workspace?.containerEl ?? globalThis.document, 'explorer'));
+    phase('events', () => {
+      const v = this.app.vault;
+      if (typeof v?.trigger === 'function' && !this.vaultEventsWatched) {
+        this.vaultEventsWatched = true;
+        const p = this;
+        this.register(wrapMethod(v, 'trigger', (o) => function (name, ...data) {
+          if (!VAULT_EVENTS.has(name)) return o.call(this, name, ...data);
+          const prev = p.vaultEvent; p.vaultEvent = { name, data };
+          try { return o.call(this, name, ...data); } finally { p.vaultEvent = prev; }
+        }));
+      }
       this.registerEvents();
     });
-    this.startPhase('reveal', () => this.register(patchCoreRevealCommand(this)));
-    this.startPhase('creation', () => watchFileManagerCreation(this));
-    this.startPhase('split', () => {
-      this.sections.load();
-      this.updateSplit(true);
-    });
-    this.startPhase('folders', () => this.suite?.expandOwnFolders?.());
+    phase('reveal', () => this.register(patchCoreRevealCommand(this)));
+    phase('creation', () => watchFileManagerCreation(this));
+    phase('split', () => { this.sections.load(); this.updateSplit(true); });
+    phase('folders', () => this.suite?.expandOwnFolders?.());
     if (this.vaultConflict) new Notice(getT().conflictNotice, 10e3);
-    this.scheduleIdleWork();
-    this.startPhase('suite', () => this.suite?.onStart?.());
-    this.register(watchPluginEnable(this.app, () => {
-      this.later(() => {
-        this.watchIconicAll();
-        this.suite?.onPluginEnabled?.();
-      }, 500);
-    }));
+    const st = this.startup(), idle = (l) => ({ priority: 'idle', label: `split-explorer:${l}`, signal: this.lifetime?.signal });
+    this.tidying = st.schedule(() => this.tidyHistory(), idle('history')).catch(() => {});
+    st.schedule(async () => {
+      if (!this.firstRun || this.unloading) return;
+      this.firstRun = false;
+      if (this.isPanes()) { if (!this.splitOff && !this.app.workspace.getLeavesOfType(AGENT_VIEW).length) await this.ensurePanes(); }
+      else if (!this.app.workspace.getLeavesOfType(AGENT_VIEW).length) await this.showAgentSection(false);
+      if (!this.unloading) this.app.saveLocalStorage(SET_UP_KEY, '1');
+    }, idle('set-up'));
+    st.schedule(() => this.syncHidden({ invalidate: false }), idle('hidden'));
+    st.schedule(watchIconicAll, idle('iconic'));
+    phase('suite', () => this.suite?.onStart?.());
+    this.register(watchPluginEnable(this.app, () => this.later(() => { watchIconicAll(); this.suite?.onPluginEnabled?.(); }, 500)));
   }
 
-  startPhase(name, run) {
-    const fail = (error) => {
-      console.error("Orbit Split View: could not start", name, error);
-      this.report('error', `start.${name}`, undefined, { error: errorInfo(error) });
-    };
-    try {
-      const result = run();
-      if (result && typeof result.then === 'function') result.then(undefined, fail);
-    } catch (error) {
-      fail(error);
-    }
-  }
+  later(cb, delay) { const ts = (this.timers ??= new Set()), id = scheduleTimeout(() => { ts.delete(id); if (!this.unloading) cb(); }, delay); ts.add(id); return id; }
+  notifyHistoryViews() { this.historyExists = true; for (const fn of this.historyViews) fn(); }
 
-  scheduleIdleWork() {
-    const startup = this.startup();
-    const idle = (label) => ({ priority: 'idle', label: `split-explorer:${label}`, signal: this.lifetime?.signal });
-    this.tidying = startup.schedule(() => this.tidyHistory(), idle('history')).catch(() => {});
-    startup.schedule(() => this.setUpDevice(), idle('set-up'));
-    startup.schedule(() => this.syncHidden({ invalidate: false }), idle('hidden'));
-    startup.schedule(() => this.watchIconicAll(), idle('iconic'));
-  }
-
-  async setUpDevice() {
-    if (!this.firstRun || this.unloading) return;
-    this.firstRun = false;
-    if (this.isPanes()) {
-      if (!this.splitOff && this.agentLeaves().length === 0) await this.ensurePanes();
-    } else if (this.agentLeaves().length === 0) {
-      await this.showAgentSection(false);
-    }
-    if (!this.unloading) this.app.saveLocalStorage(SET_UP_KEY, '1');
-  }
-
-  later(callback, delay) {
-    this.timers = this.timers ?? new Set();
-    const timer = window.setTimeout(() => {
-      this.timers.delete(timer);
-      if (!this.unloading) callback();
-    }, delay);
-    this.timers.add(timer);
-    return timer;
-  }
-
-  notifyHistoryViews() {
-    this.historyExists = true;
-    for (const redraw of this.historyViews) redraw();
-  }
-
-  watchIconicAll() {
-    for (const view of this.explorerViews()) {
-      if (this.agentViews.has(view) || this.middleViews.has(view)) this.watchIconic(view);
-    }
-  }
-
-  report(level, event, ms, data) {
-    this.suite?.report?.(level, event, ms, data);
-  }
-
-  timed(event, task, data) {
-    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const done = () => {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const ms = now - start;
-      if (ms >= SLOW_TASK_REPORT_MS) this.report('perf', event, ms, typeof data === 'function' ? data() : data);
-    };
-    let result;
-    try {
-      result = task();
-    } catch (error) {
-      done();
-      throw error;
-    }
-    if (result && typeof result.then === 'function') return result.finally(done);
-    done();
-    return result;
+  timed(ev, task, data) {
+    const s = nowMs(), done = () => { const ms = nowMs() - s; if (ms >= SLOW_TASK_REPORT_MS) this.report('perf', ev, ms, typeof data === 'function' ? data() : data); };
+    let r; try { r = task(); } catch (e) { done(); throw e; }
+    return typeof r?.then === 'function' ? r.finally(done) : (done(), r);
   }
 
   registerEvents() {
-    const { vault, metadataCache, workspace } = this.app;
-    this.registerEvent(vault.on('create', (file) => this.onVaultChange(file, 'create')));
-    this.registerEvent(vault.on('delete', (file) => this.onVaultChange(file, 'delete')));
-    this.registerEvent(vault.on('rename', (file, oldPath) => this.onRename(file, oldPath)));
-    this.registerEvent(vault.on('modify', () => { this.sortVersion = (this.sortVersion ?? 0) + 1; }));
-    this.registerEvent(vault.on('raw', (path) => {
-      if (path === VAULT_RULES_FILE) this.reloadVaultRules();
-      else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`) || this.isHistoryPath(path)) {
-        void this.onHistoryRaw(path);
-      } else {
-        this.suite?.onRawPath?.(path);
-      }
-    }));
-    this.registerEvent(metadataCache.on('changed', (file) => this.onMetadataChanged(file)));
-    this.registerEvent(metadataCache.on('resolved', () => this.flushRelist()));
-    this.registerEvent(vault.on('config-changed', (key) => {
-      if (key === 'showUnsupportedFiles') this.refresh();
-    }));
-    this.registerEvent(this.app.viewRegistry.on('extensions-updated', () => this.refresh()));
-    this.registerEvent(workspace.on('layout-change', () => this.updateSplit()));
-    this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
-      if (leaf?.view && this.explorerViews().includes(leaf.view)) this.lastPane = this.paneOf(leaf.view);
-    }));
-    this.registerEvent(workspace.on('window-close', () => this.settleGit()));
-    this.registerEvent(workspace.on('file-open', (file) => {
-      this.suite?.onFileOpen?.(file);
-      if (!this.splitActive) return;
-      for (const view of this.explorerViews()) if (this.earlyViews?.has(view)) view.onFileOpen(file);
-    }));
-    this.registerEvent(workspace.on('file-menu', (menu, file, source, leaf) => {
-      if (this.menuSources().has(source)) this.addMenuItems(menu, [file], source, leaf);
-    }));
-    this.registerEvent(workspace.on('files-menu', (menu, files, source, leaf) => {
-      if (this.menuSources().has(source)) this.addMenuItems(menu, files, source, leaf);
-    }));
+    const { vault: v, metadataCache: mc, workspace: ws, viewRegistry: vr } = this.app;
+    for (const [src, ev, fn] of [
+      [v, 'create', (f) => this.onVaultChange(f, 'create')], [v, 'delete', (f) => this.onVaultChange(f, 'delete')],
+      [v, 'rename', (f, o) => this.onRename(f, o)], [v, 'modify', () => { this.sortVersion = (this.sortVersion ?? 0) + 1; }],
+      [v, 'raw', (p) => (p === VAULT_RULES_FILE ? this.reloadVaultRules() : p === HISTORY_DIR || p.startsWith(`${HISTORY_DIR}/`) || this.isHistoryPath(p) ? void this.onHistoryRaw(p) : this.suite?.onRawPath?.(p))],
+      [mc, 'changed', (f) => this.onMetadataChanged(f)], [mc, 'resolved', () => this.flushRelist()],
+      [v, 'config-changed', (k) => { if (k === 'showUnsupportedFiles') this.refresh(); }], [vr, 'extensions-updated', () => this.refresh()],
+      [ws, 'layout-change', () => this.updateSplit()], [ws, 'active-leaf-change', (l) => { if (l?.view && this.explorerViews().includes(l.view)) this.lastPane = this.paneOf(l.view); }],
+      [ws, 'window-close', () => this.settleGit()], [ws, 'file-open', (f) => { this.suite?.onFileOpen?.(f); if (this.splitActive) for (const x of this.explorerViews()) if (this.earlyViews?.has(x)) x.onFileOpen(f); }],
+      [ws, 'file-menu', (m, f, s, l) => { if (this.menuSources().has(s)) this.addMenuItems(m, [f], s, l); }],
+      [ws, 'files-menu', (m, fs, s, l) => { if (this.menuSources().has(s)) this.addMenuItems(m, fs, s, l); }],
+    ]) this.registerEvent(src.on(ev, fn));
     if (typeof document !== 'undefined') this.registerDomEvent(document, 'dragend', () => this.endDrag(), true);
     this.watchSyncPulls();
     this.suite?.attachEvents?.();
   }
 
   watchSyncPulls() {
-    const { workspace } = this.app;
-    if (typeof workspace?.on !== 'function') return;
-    this.registerEvent(workspace.on('orbit-sync:pulling', (detail) => this.notePull(detail, false)));
-    this.registerEvent(workspace.on('orbit-sync:pulled', (detail) => this.notePull(detail, true)));
+    const ws = this.app.workspace;
+    if (typeof ws?.on !== 'function') return;
+    const note = (d, landed) => {
+      const now = Date.now(), target = (landed ? d?.target ?? d?.after : d?.target) ?? null, before = typeof d?.before === 'string' && d.before ? d.before : null;
+      const opens = (e) => (before && e.before ? e.before === before : !e.target || !target || e.target === target);
+      let pull = landed ? this.pulls.find((e) => !e.landedAt && opens(e)) : null;
+      if (!landed) this.pulls = this.pulls.filter((e) => e.landedAt);
+      if (!pull) this.pulls.push((pull = { target, before, startedAt: now, landedAt: null, deleted: null, added: null }));
+      pull.deleted = pulledPaths(d?.deleted) ?? pull.deleted; pull.added = pulledPaths(d?.added) ?? pull.added;
+      if (landed) pull.landedAt = now;
+      this.pulls = this.pulls.filter((p) => (p.landedAt ? now - p.landedAt <= PULL_ECHO_DRAIN_MS : now - p.startedAt <= PULL_IN_FLIGHT_MAX_MS));
+    };
+    this.registerEvent(ws.on('orbit-sync:pulling', (d) => note(d, false)));
+    this.registerEvent(ws.on('orbit-sync:pulled', (d) => note(d, true)));
   }
 
-  notePull(detail, landed) {
-    const now = Date.now();
-    const target = (landed ? detail?.target ?? detail?.after : detail?.target) ?? null;
-    const before = typeof detail?.before === 'string' && detail.before ? detail.before : null;
-    const opens = (each) => (before && each.before ? each.before === before : !each.target || !target || each.target === target);
-    let pull = landed ? this.pulls.find((each) => !each.landedAt && opens(each)) : null;
-    if (!landed) this.pulls = this.pulls.filter((each) => each.landedAt);
-    if (!pull) {
-      pull = { target, before, startedAt: now, landedAt: null, deleted: null, added: null };
-      this.pulls.push(pull);
-    }
-    pull.deleted = pulledPaths(detail?.deleted) ?? pull.deleted;
-    pull.added = pulledPaths(detail?.added) ?? pull.added;
-    if (landed) pull.landedAt = now;
-    this.prunePulls(now);
-  }
-
-  prunePulls(now) {
-    this.pulls = this.pulls.filter((pull) => (pull.landedAt
-      ? now - pull.landedAt <= PULL_ECHO_DRAIN_MS
-      : now - pull.startedAt <= PULL_IN_FLIGHT_MAX_MS));
-  }
-
-  isPullEcho(oldPath, newPath) {
-    if (!this.pulls.length) return false;
-    this.prunePulls(Date.now());
-    return this.pulls.some((pull) => pullAppliesRename(pull, oldPath, newPath));
-  }
-
-  menuSources() {
-    return this.suite?.menuSources?.() ?? new Set(CORE_MENU_SOURCES);
-  }
+  menuSources() { return this.suite?.menuSources?.() ?? new Set(CORE_MENU_SOURCES); }
 
   createPaneView(leaf, pane) {
-    const type = pane === AGENT ? AGENT_VIEW : MIDDLE_VIEW;
-    const create = this.app.viewRegistry.getViewCreatorByType(CORE_VIEW);
+    const type = pane === AGENT ? AGENT_VIEW : MIDDLE_VIEW, create = this.app.viewRegistry.getViewCreatorByType(CORE_VIEW);
     if (!create) return new UnavailableView(leaf, type);
-    const view = create(leaf);
-    view.getViewType = () => type;
-    view.getDisplayText = () => (pane === AGENT ? getT().section[AGENT] : getT().paneMiddle);
-    view.icon = pane === AGENT ? ICONS[AGENT] : 'folders';
-    const getState = view.getState;
-    view.getState = function (...args) {
-      return { ...getState?.apply(this, args), splitPane: pane };
-    };
-    if (view.tree) view.tree.id = type;
-    (pane === AGENT ? this.agentViews : this.middleViews).add(view);
-    this.patchExplorer(Object.getPrototypeOf(view));
-    return view;
+    const v = create(leaf), gs = v.getState;
+    v.getViewType = () => type; v.getDisplayText = () => (pane === AGENT ? getT().section[AGENT] : getT().paneMiddle);
+    v.icon = pane === AGENT ? ICONS[AGENT] : 'folders';
+    v.getState = function (...a) { return { ...gs?.apply(this, a), splitPane: pane }; };
+    if (v.tree) v.tree.id = type;
+    (pane === AGENT ? this.agentViews : this.middleViews).add(v);
+    this.patchExplorer(Object.getPrototypeOf(v));
+    return v;
   }
 
-  agentLeaves() {
-    return this.app.workspace.getLeavesOfType(AGENT_VIEW);
-  }
-
-  middleLeaves() {
-    return this.app.workspace.getLeavesOfType(MIDDLE_VIEW);
-  }
-
-  paneLeaves() {
-    return [...this.middleLeaves(), ...this.agentLeaves()];
-  }
-
-  explorerViews() {
-    const { workspace } = this.app;
-    return [...workspace.getLeavesOfType(CORE_VIEW), ...this.middleLeaves(), ...this.agentLeaves()]
-      .map((leaf) => leaf.view)
-      .filter((view) => typeof view?.getSortedFolderItems === 'function' && typeof view.requestSort === 'function');
-  }
-
-  paneOf(view) {
-    if (this.agentViews.has(view)) return AGENT;
-    return this.middleViews.has(view) ? 'middle' : 'upper';
-  }
-
-  paneView(pane) {
-    return this.explorerViews().find((view) => this.paneOf(view) === pane) ?? null;
-  }
-
-  viewSection(view) {
-    if (this.agentViews.has(view)) return AGENT;
-    if (!this.splitActive) return null;
-    if (this.middleViews.has(view)) return this.isPanes() ? HUMAN : null;
-    return this.isUnified() ? null : HUMAN;
-  }
-
-  isPanes() {
-    return this.settings.layout === 'panes';
-  }
-
-  canUnify() {
-    return this.isPanes() && !this.splitOff;
-  }
-
-  isUnified() {
-    return Boolean(this.unified) && this.canUnify();
-  }
-
-  setUnified(on) {
-    const next = Boolean(on);
-    if (next === Boolean(this.unified)) return;
-    this.unified = next;
-    this.app.saveLocalStorage(UNIFIED_KEY, next ? '1' : null);
-    this.timed('view.switch', () => {
-      this.wasUnified = this.isUnified();
-      this.applyUnified();
-      this.refresh();
-    }, { unified: next });
-  }
-
-  applyUnified() {
-    const on = this.isUnified();
-    document?.body?.toggleClass?.('split-explorer-unified', on);
-    const leaves = this.paneLeaves();
-    const groups = new Set(leaves.map((leaf) => leaf.parent).filter(Boolean));
-    this.unifiedHidden = this.unifiedHidden ?? new Set();
-    this.unifiedAbove = this.unifiedAbove ?? new Set();
-    const keepHidden = new Set();
-    const keepAbove = new Set();
-    for (const group of groups) {
-      const hide = on && (group.children ?? []).every((child) => leaves.includes(child));
-      const el = group.containerEl;
-      if (hide && el) {
-        keepHidden.add(el);
-        this.unifiedHidden.add(el);
-        el.addClass?.('split-explorer-unified-hidden');
-        const siblings = group.parent?.children;
-        const idx = Array.isArray(siblings) ? siblings.indexOf(group) : -1;
-        const prevEl = idx > 0 ? siblings[idx - 1]?.containerEl : el.previousElementSibling;
-        if (prevEl) {
-          keepAbove.add(prevEl);
-          this.unifiedAbove.add(prevEl);
-          prevEl.addClass?.('split-explorer-unified-above');
-        }
-      }
-    }
-    for (const el of this.unifiedHidden) {
-      if (keepHidden.has(el)) continue;
-      el.removeClass?.('split-explorer-unified-hidden');
-      this.unifiedHidden.delete(el);
-    }
-    for (const el of this.unifiedAbove) {
-      if (keepAbove.has(el)) continue;
-      el.removeClass?.('split-explorer-unified-above');
-      this.unifiedAbove.delete(el);
-    }
-    this.paintTopSwitch();
-  }
-
-  topTabGroup() {
-    const { workspace } = this.app;
-    const left = workspace.leftSplit;
-    if (!left) return null;
-    const files = workspace.getLeavesOfType(CORE_VIEW).find((leaf) => leaf.getRoot?.() === left);
-    if (files?.parent?.tabHeaderContainerEl) return files.parent;
-    const first = (node) => (node?.tabHeaderContainerEl ? node : (node?.children ?? []).map(first).find(Boolean) ?? null);
-    return first(left);
-  }
+  paneLeaves() { const ws = this.app.workspace; return [...ws.getLeavesOfType(MIDDLE_VIEW), ...ws.getLeavesOfType(AGENT_VIEW)]; }
+  explorerViews() { return [...this.app.workspace.getLeavesOfType(CORE_VIEW), ...this.paneLeaves()].map((l) => l.view).filter((v) => typeof v?.getSortedFolderItems === 'function' && typeof v.requestSort === 'function'); }
+  paneOf(v) { return this.agentViews.has(v) ? AGENT : this.middleViews.has(v) ? 'middle' : 'upper'; }
+  paneView(pane) { return this.explorerViews().find((v) => this.paneOf(v) === pane) ?? null; }
+  viewSection(v) { return this.agentViews.has(v) ? AGENT : !this.splitActive ? null : this.middleViews.has(v) ? (this.isPanes() ? HUMAN : null) : this.isUnified() ? null : HUMAN; }
+  isPanes() { return this.settings.layout === 'panes'; }
+  isUnified() { return Boolean(this.unified) && this.isPanes() && !this.splitOff; }
+  containerOf(v) { return v.navFileContainerEl?.parentElement ?? null; }
+  propertyOrder() { return this.suite?.propertyOrder?.() ?? CORE_PROPERTY_ORDER; }
 
   paintTopSwitch() {
-    const t = getT();
-    const group = this.unloading || !this.canUnify() ? null : this.topTabGroup();
-    const container = group?.tabHeaderContainerEl ?? null;
+    const t = getT(), grp = this.unloading || !this.isPanes() || this.splitOff ? null : this.topTabGroup(), box = grp?.tabHeaderContainerEl ?? null;
     let el = this.topSwitch;
-    if (el && (!container || el.parentElement !== container)) el.remove();
-    if (!container) return;
+    if (el && (!box || el.parentElement !== box)) el.remove();
+    if (!box) return;
     if (!el) {
-      el = createDetachedDiv({ cls: 'workspace-tab-header tappable split-explorer-view-switch', attr: { role: 'button', tabindex: '0' } }, container);
+      el = createDetachedDiv({ cls: 'workspace-tab-header tappable split-explorer-view-switch', attr: { role: 'button', tabindex: '0' } }, box);
       if (!el) return;
       this.topSwitch = el;
       el.createDiv({ cls: 'workspace-tab-header-inner' }).createDiv({ cls: 'workspace-tab-header-inner-icon' });
-      const toggle = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.setUnified(!this.unified);
-      };
-      el.addEventListener('click', toggle);
-      el.addEventListener('mousedown', (event) => event.stopPropagation());
-      el.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') toggle(event);
-      });
+      const toggle = (e) => { e.preventDefault(); e.stopPropagation(); this.setUnified(!this.unified); };
+      el.addEventListener('click', toggle); el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') toggle(e); });
     }
-    const inner = group.tabsInnerEl ?? container.querySelector(':scope > .workspace-tab-header-container-inner');
-    const after = inner?.parentElement === container ? inner : null;
-    if (el.parentElement !== container || (after && el.previousElementSibling !== after)) {
-      container.insertBefore(el, after ? after.nextSibling : container.firstChild);
+    const inn = grp.tabsInnerEl ?? box.querySelector(':scope > .workspace-tab-header-container-inner'), after = inn?.parentElement === box ? inn : null;
+    if (el.parentElement !== box || (after && el.previousElementSibling !== after)) box.insertBefore(el, after ? after.nextSibling : box.firstChild);
+    const u = this.isUnified();
+    if (setDomTip(el, u ? t.viewSwitch.split : t.viewSwitch.unified, setTooltip, 'bottom')) {
+      const ic = el.querySelector('.workspace-tab-header-inner-icon');
+      if (ic) { setIcon(ic, u ? 'rows-3' : 'list-tree'); if (!ic.querySelector('svg')) setIcon(ic, u ? 'layout-list' : 'folder-tree'); }
     }
-    const unified = this.isUnified();
-    const tip = unified ? t.viewSwitch.split : t.viewSwitch.unified;
-    if (el.dataset.tip !== tip) {
-      el.dataset.tip = tip;
-      el.setAttribute('aria-label', tip);
-      setTooltip?.(el, tip, { placement: 'bottom' });
-      const icon = el.querySelector('.workspace-tab-header-inner-icon');
-      if (icon) {
-        setIcon(icon, unified ? 'rows-3' : 'list-tree');
-        if (!icon.querySelector('svg')) setIcon(icon, unified ? 'layout-list' : 'folder-tree');
-      }
-    }
-    el.toggleClass('is-on', unified);
-    el.setAttribute('aria-pressed', String(unified));
+    el.toggleClass('is-on', u); el.setAttribute('aria-pressed', String(u));
   }
 
-  async showAgent() {
-    if (!this.isPanes()) return this.showAgentSection(true);
-    await this.setSplitOff(false);
-    const leaf = this.agentLeaves()[0];
-    if (leaf) await this.app.workspace.revealLeaf(leaf);
-  }
+  refresh() { this.classifier.invalidate(); this.paneCache = null; const a = this.app.workspace.getActiveFile(); for (const v of this.explorerViews()) { this.decorate(v); v.requestSort(); v.onFileOpen(a); } this.paintTopSwitch(); }
+  viewHookState(v) { return this.viewHooks.get(v) ?? (this.viewHooks.set(v, { disposers: [], events: false, drops: null, header: null, search: null }), this.viewHooks.get(v)); }
+  holdForView(v, fn) { if (typeof fn === 'function') this.viewHookState(v).disposers.push(fn); }
+  listenOn(v, el, tp, fn, opts) { el.addEventListener(tp, fn, opts); this.holdForView(v, () => el.removeEventListener?.(tp, fn, opts)); }
+  releaseView(v) { const s = this.viewHooks.get(v); if (!s) return; this.viewHooks.delete(v); for (const fn of s.disposers.reverse()) try { fn(); } catch (e) { console.error('Orbit Split View: could not release a pane', e); } }
 
-  async setSplitOff(off) {
-    this.splitOff = off;
-    this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : null);
-    if (off) for (const leaf of this.paneLeaves()) leaf.detach();
-    else await this.ensurePanes();
-    this.updateSplit();
-  }
-
-  async applyLayout() {
-    if (this.isPanes()) {
-      if (!this.splitOff) await this.ensurePanes();
-    } else {
-      for (const leaf of this.middleLeaves()) leaf.detach();
-      for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group', 'split-explorer-pane-folded');
-      if (!this.splitOff && this.agentLeaves().length === 0) await this.showAgentSection(false);
-    }
-    this.updateSplit(true);
-  }
-
-  ensurePanes() {
-    if (!this.isPanes() || this.splitOff) return Promise.resolve();
-    if (this.ensuring) return this.ensuring;
-    const workspace = this.app?.workspace;
-    const files = workspace?.getLeavesOfType?.(CORE_VIEW)[0];
-    if (!files) return Promise.resolve();
-    this.ensuring = this.openPanes(workspace, files)
-      .catch((error) => {
-        console.error('Orbit Split View: could not open the panes', error);
-        this.report('error', 'panes.open', undefined, { error: errorInfo(error) });
-      })
-      .finally(() => {
-        this.ensuring = null;
-      })
-      .then(() => this.updateSplit());
-    return this.ensuring;
-  }
-
-  async openPanes(workspace, files) {
-    const previous = workspace.getMostRecentLeaf();
-    for (const leaves of [this.middleLeaves(), this.agentLeaves()]) for (const extra of leaves.slice(1)) extra.detach();
-    const wantMiddle = this.wantsMiddlePane();
-    let middle = this.middleLeaves()[0] ?? null;
-    let agent = this.agentLeaves()[0] ?? null;
-    let created = false;
-    if (!wantMiddle && middle) {
-      middle.detach();
-      middle = null;
-    }
-    if (wantMiddle && !middle) {
-      middle = workspace.createLeafBySplit(files, 'horizontal', false);
-      await middle.setViewState({ type: MIDDLE_VIEW, active: false, state: { splitPane: 'middle' } });
-      created = true;
-    }
-    if (!agent) {
-      agent = workspace.createLeafBySplit(middle ?? files, 'horizontal', false);
-      await agent.setViewState({ type: AGENT_VIEW, active: false, state: { splitPane: AGENT } });
-      created = true;
-    }
-    for (const leaf of [middle, agent]) {
-      if (!leaf) continue;
-      if (created && typeof leaf.view?.sort === 'function') {
-        leaf.view.sort();
-        leaf.view.tree?.loadFolds?.();
-      }
-    }
-    this.markPaneGroups();
-    if (created && previous && workspace.getMostRecentLeaf() !== previous) workspace.setActiveLeaf(previous, { focus: false });
-  }
-
-  wantsMiddlePane() {
-    return this.computePaneFolders(true).middle.length > 0;
-  }
-
-  markPaneGroups() {
-    this.markedPaneGroups = this.markedPaneGroups ?? new Set();
-    const panes = this.isPanes() && !this.splitOff;
-    const active = new Set();
-    for (const leaf of this.paneLeaves()) {
-      const group = leaf.parent;
-      const el = group?.containerEl;
-      if (!el) continue;
-      const solo = panes && (group.children?.length ?? 1) === 1;
-      if (solo) {
-        active.add(el);
-        this.markedPaneGroups.add(el);
-      }
-      el.toggleClass?.('split-explorer-pane-group', solo);
-    }
-    for (const el of this.markedPaneGroups) {
-      if (active.has(el)) continue;
-      el.removeClass?.('split-explorer-pane-group');
-      this.markedPaneGroups.delete(el);
-    }
-  }
-
-  async showAgentSection(reveal) {
-    const { workspace } = this.app;
-    let leaf = this.agentLeaves()[0];
-    if (!leaf) {
-      const files = workspace.getLeavesOfType(CORE_VIEW)[0];
-      const previous = workspace.getMostRecentLeaf();
-      const above = this.settings.position === 'above';
-      leaf = files ? workspace.createLeafBySplit(files, 'horizontal', above) : workspace.getLeftLeaf(true);
-      await leaf.setViewState({ type: AGENT_VIEW, active: false });
-      if (this.agentViews.has(leaf.view)) {
-        leaf.view.sort();
-        leaf.view.tree?.loadFolds?.();
-      }
-      if (previous && previous !== leaf) workspace.setActiveLeaf(previous, { focus: false });
-    }
-    if (reveal) await workspace.revealLeaf(leaf);
-    this.updateSplit();
-    return leaf;
-  }
-
-  hideAgentSection() {
-    for (const leaf of this.agentLeaves()) leaf.detach();
-    this.updateSplit();
-  }
-
-  async placeAgentSection() {
-    const leaves = this.agentLeaves();
-    if (leaves.length === 0 || this.isPanes()) return;
-    for (const leaf of leaves) leaf.detach();
-    await this.showAgentSection(false);
-  }
-
-  updateSplit(force = false) {
-    const views = this.explorerViews();
-    this.pruneViews(views);
-    if (!this.isPanes() && this.middleLeaves().length) this.repairLists();
-    const middleOpen = this.middleLeaves().length > 0;
-    const active = this.agentLeaves().length > 0 && (!this.isPanes() || !this.splitOff);
-    const unified = this.isUnified();
-    const panesChanged = middleOpen !== this.middleOpen;
-    const changed = force || panesChanged || active !== this.splitActive || unified !== this.wasUnified;
-    const signature = this.layoutSignature(views, active, unified);
-    if (!changed && signature === this.splitSignature) return;
-    this.splitSignature = signature;
-    this.splitActive = active;
-    this.wasUnified = unified;
-    this.middleOpen = middleOpen;
-    this.markPaneGroups();
-    this.applyUnified();
-    if (changed) this.refresh();
-    else for (const view of views) this.decorate(view);
-    this.applySections();
-    if (panesChanged && this.isPanes()) this.publishChange();
-  }
-
-  pruneViews(views) {
-    const live = new Set(views);
-    for (const [view, { observer, repaint }] of this.iconicWatches) {
-      if (live.has(view)) continue;
-      observer.disconnect();
-      repaint.cancel?.();
-      this.iconicWatches.delete(view);
-    }
-    for (const view of [...this.rowObservers.keys()]) if (!live.has(view)) this.unwatchRowResize(view);
-    for (const [view, row] of [...this.rows.entries()]) {
-      if (live.has(view)) continue;
-      this.unwatchRowResize(view);
-      row?.remove?.();
-      this.rows.delete(view);
-    }
-    for (const view of [...this.modeButtons.keys()]) if (!live.has(view)) this.removeModeButtons(view);
-    for (const view of [...this.viewHooks.keys()]) if (!live.has(view)) this.releaseView(view);
-    this.suite?.pruneViews?.(views);
-  }
-
-  layoutSignature(views, active, unified) {
-    const ids = this.layoutIds ?? (this.layoutIds = new WeakMap());
-    const idOf = (object) => {
-      if (!object || typeof object !== 'object') return 0;
-      if (!ids.has(object)) ids.set(object, (this.nextLayoutId = (this.nextLayoutId ?? 0) + 1));
-      return ids.get(object);
-    };
-    const place = (leaf) => `${idOf(leaf)}.${idOf(leaf?.view)}.${idOf(leaf?.parent)}.${leaf?.parent?.children?.length ?? 0}`;
-    const top = this.topTabGroup();
-    return [
-      this.isPanes() ? 'panes' : 'lists',
-      this.splitOff ? 1 : 0,
-      this.sections.foldedKeys().join(','),
-      active ? 1 : 0,
-      unified ? 1 : 0,
-      `${idOf(top)}.${top?.children?.length ?? 0}`,
-      ...views.map((view) => `${idOf(view)}:${place(view.leaf)}`),
-      ...this.paneLeaves().map(place),
-    ].join('|');
-  }
-
-  repairLists() {
-    if (this.listsRepair) return;
-    this.listsRepair = window.setTimeout(() => {
-      this.listsRepair = null;
-      if (!this.isPanes()) for (const leaf of this.middleLeaves()) leaf.detach();
-    }, 1000);
-  }
-
-  refresh() {
-    this.classifier.invalidate();
-    this.paneCache = null;
-    const active = this.app.workspace.getActiveFile();
-    for (const view of this.explorerViews()) {
-      this.decorate(view);
-      view.requestSort();
-      view.onFileOpen(active);
-    }
-    this.paintTopSwitch();
-  }
-
-  watchVaultEvents() {
-    const vault = this.app.vault;
-    if (typeof vault?.trigger !== 'function' || this.vaultEventsWatched) return;
-    this.vaultEventsWatched = true;
-    const plugin = this;
-    this.register(wrapMethod(vault, 'trigger', (original) => function (name, ...data) {
-      if (!VAULT_EVENTS.has(name)) return original.call(this, name, ...data);
-      const previous = plugin.vaultEvent;
-      plugin.vaultEvent = { name, data };
-      try {
-        return original.call(this, name, ...data);
-      } finally {
-        plugin.vaultEvent = previous;
-      }
-    }));
-  }
-
-  viewHookState(view) {
-    let state = this.viewHooks.get(view);
-    if (!state) {
-      state = { disposers: [], events: false, drops: null, header: null, search: null };
-      this.viewHooks.set(view, state);
-    }
-    return state;
-  }
-
-  holdForView(view, dispose) {
-    if (typeof dispose === 'function') this.viewHookState(view).disposers.push(dispose);
-  }
-
-  listenOn(view, el, type, listener, options) {
-    el.addEventListener(type, listener, options);
-    this.holdForView(view, () => el.removeEventListener?.(type, listener, options));
-  }
-
-  releaseView(view) {
-    const state = this.viewHooks.get(view);
-    if (!state) return;
-    this.viewHooks.delete(view);
-    for (const dispose of state.disposers.reverse()) {
-      try {
-        dispose();
-      } catch (error) {
-        console.error('Orbit Split View: could not release a pane', error);
-      }
-    }
-  }
-
-  releaseViews() {
-    for (const view of [...this.viewHooks.keys()]) this.releaseView(view);
-  }
-
-  watchEvents(view) {
-    const state = this.viewHookState(view);
-    if (state.events || typeof view.requestSort !== 'function') return;
-    state.events = true;
-    const plugin = this, original = view.requestSort;
-    const held = function (...args) {
-      const event = plugin.vaultEvent;
-      if (event && !plugin.unloading && plugin.noteEvent(view, event)) return undefined;
-      return original.apply(this, args);
-    };
-    held.cancel = (...args) => original.cancel?.(...args);
-    held.run = (...args) => original.run?.(...args);
-    view.requestSort = held;
-    this.holdForView(view, () => { if (view.requestSort === held) view.requestSort = original; });
-    const tree = view.tree;
-    if (typeof tree?.handleDeleteSelectedItems === 'function') {
-      this.holdForView(view, wrapMethod(tree, 'handleDeleteSelectedItems', (remove) => function (event, ...rest) {
-        const files = [...(this.selectedDoms ?? [])].map((dom) => dom?.file).filter(Boolean);
-        if (files.length === 0 && this.focusedItem?.file) files.push(this.focusedItem.file);
-        const refusal = plugin.refusalOf('delete', files);
-        if (refusal && (plugin.splitActive || refusalKind(refusal) === 'top')) {
-          event?.preventDefault?.();
-          plugin.noticeRefusal(refusal);
+  watchEvents(v) {
+    const st = this.viewHookState(v);
+    if (st.events || typeof v.requestSort !== 'function') return;
+    st.events = true;
+    const p = this, orig = v.requestSort;
+    const held = function (...a) {
+      if (p.vaultEvent && !p.unloading) {
+        const { name, data: [file, oldPath] } = p.vaultEvent;
+        if (p.unseen(file, name, oldPath)) return undefined;
+        if (p.canRelist(v) && typeof file?.path === 'string') {
+          const set = p.dirtyFolders.get(v) ?? (p.dirtyFolders.set(v, new Set()), p.dirtyFolders.get(v));
+          set.add(parentOf(file.path));
+          if (name === 'rename' && typeof oldPath === 'string') set.add(parentOf(oldPath));
+          if (!p.cancelDirtyFrame) p.cancelDirtyFrame = __orbitUse("orbit-core/runtime/frame.js").nextFrame(p.frameOf(p.app), () => p.flushDirty());
           return undefined;
         }
-        return remove.call(this, event, ...rest);
+      }
+      return orig.apply(this, a);
+    };
+    held.cancel = (...a) => orig.cancel?.(...a); held.run = (...a) => orig.run?.(...a);
+    v.requestSort = held;
+    this.holdForView(v, () => { if (v.requestSort === held) v.requestSort = orig; });
+    const tree = v.tree;
+    if (typeof tree?.handleDeleteSelectedItems === 'function') {
+      this.holdForView(v, wrapMethod(tree, 'handleDeleteSelectedItems', (rem) => function (e, ...r) {
+        const fs = [...(this.selectedDoms ?? [])].map((d) => d?.file).filter(Boolean);
+        if (!fs.length && this.focusedItem?.file) fs.push(this.focusedItem.file);
+        const ref = p.refusalOf('delete', fs);
+        if (ref && (p.splitActive || refusalKind(ref) === 'top')) { e?.preventDefault?.(); p.noticeRefusal(ref); return undefined; }
+        return rem.call(this, e, ...r);
       }));
     }
     if (typeof tree?.setFocusedItem === 'function') {
-      this.holdForView(view, wrapMethod(tree, 'setFocusedItem', (originalSet) => function (item, ...rest) {
-        if (item?.file && !view.fileBeingRenamed && !plugin.revealing) plugin.setTarget(view, item.file);
-        return originalSet.call(this, item, ...rest);
-      }));
+      this.holdForView(v, wrapMethod(tree, 'setFocusedItem', (os) => function (item, ...r) { if (item?.file && !v.fileBeingRenamed && !p.revealing) p.setTarget(v, item.file); return os.call(this, item, ...r); }));
     }
   }
 
-  canRelist(view) {
-    return view?.ready !== false && !view?._sortQueued && Boolean(view?.tree?.infinityScroll?.rootEl?.vChildren)
-      && Boolean(view.navFileContainerEl) && view.containerEl?.isShown?.() !== false;
-  }
+  canRelist(v) { return v?.ready !== false && !v?._sortQueued && Boolean(v?.tree?.infinityScroll?.rootEl?.vChildren) && Boolean(v.navFileContainerEl) && v.containerEl?.isShown?.() !== false; }
 
-  noteEvent(view, { name, data }) {
-    const [file, oldPath] = data;
-    if (this.unseen(file, name, oldPath)) return true;
-    if (!this.canRelist(view)) return false;
-    if (typeof file?.path !== 'string') return false;
-    let paths = this.dirtyFolders.get(view);
-    if (!paths) this.dirtyFolders.set(view, (paths = new Set()));
-    paths.add(parentOf(file.path));
-    if (name === 'rename' && typeof oldPath === 'string') paths.add(parentOf(oldPath));
-    this.scheduleDirty();
-    return true;
-  }
-
-  scheduleDirty() {
-    if (this.cancelDirtyFrame) return;
-    const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
-    this.cancelDirtyFrame = nextFrame(this.frameOf(this.app), () => this.flushDirty());
+  _relistView(v, folders, tag) {
+    if (!this.canRelist(v)) { v.requestSort(); return false; }
+    try { this.refreshFolders(v, folders); return true; }
+    catch (err) { this.fail(tag, 'could not list the changed folders again', err); v.requestSort(); return false; }
   }
 
   flushDirty() {
-    this.cancelDirtyFrame?.();
-    this.cancelDirtyFrame = null;
-    const work = this.dirtyFolders;
-    this.dirtyFolders = new Map();
-    if (work.size === 0 || this.unloading) return;
+    this.cancelDirtyFrame?.(); this.cancelDirtyFrame = null;
+    const work = this.dirtyFolders; this.dirtyFolders = new Map();
+    if (!work.size || this.unloading) return;
     let folders = 0;
     this.timed('list.events', () => {
-      for (const [view, paths] of work) {
-        try {
-          if (!this.canRelist(view)) {
-            view.requestSort();
-            continue;
-          }
-          const list = this.foldersOf(paths);
-          folders += list.length;
-          this.refreshFolders(view, list);
-          if (view.autoRevealFile && !view.fileBeingRenamed) view.revealActiveFile?.();
-        } catch (error) {
-          console.error('Orbit Split View: could not list the changed folders again', error);
-          this.report('error', 'list.events', undefined, { error: errorInfo(error) });
-          view.requestSort();
-        }
+      for (const [v, paths] of work) {
+        const ls = this.foldersOf(paths); folders += ls.length;
+        if (this._relistView(v, ls, 'list.events') && v.autoRevealFile && !v.fileBeingRenamed) v.revealActiveFile?.();
       }
     }, () => ({ views: work.size, folders }));
   }
 
   foldersOf(paths) {
-    const all = new Set();
-    for (const path of paths) {
-      for (let at = path; ; at = parentOf(at)) {
-        if (all.has(at)) break;
-        all.add(at);
-        if (!at) break;
-      }
-    }
-    const folders = [];
-    for (const path of all) {
-      const folder = path ? this.app.vault.getAbstractFileByPath(path) : this.app.vault.getRoot();
-      if (folder instanceof TFolder) folders.push(folder);
-    }
-    return folders;
+    const all = new Set(), out = [];
+    for (const p of paths) for (let at = p; !all.has(at); at = parentOf(at)) { all.add(at); if (!at) break; }
+    for (const p of all) { const f = p ? this.app.vault.getAbstractFileByPath(p) : this.app.vault.getRoot(); if (f instanceof TFolder) out.push(f); }
+    return out;
   }
 
   relist(items, { subtree = false } = {}) {
     const paths = new Set();
-    for (const item of items) {
-      if (!item || (!item.parent && !isRoot(item))) continue;
-      paths.add(isRoot(item) ? '' : parentOf(item.path));
-      if (subtree && item instanceof TFolder) {
-        const walk = (folder) => {
-          paths.add(isRoot(folder) ? '' : folder.path);
-          for (const child of folder.children) if (child instanceof TFolder) walk(child);
-        };
-        walk(item);
-      }
+    for (const i of items) {
+      if (!i || (!i.parent && !isRoot(i))) continue;
+      paths.add(isRoot(i) ? '' : parentOf(i.path));
+      if (subtree && i instanceof TFolder) { const w = (f) => { paths.add(isRoot(f) ? '' : f.path); for (const c of f.children) if (c instanceof TFolder) w(c); }; w(i); }
     }
-    if (paths.size === 0) return;
-    const active = this.app.workspace.getActiveFile?.();
-    const reveal = active && items.includes(active);
+    if (!paths.size) return;
+    const active = this.app.workspace.getActiveFile?.(), rev = active && items.includes(active);
     this.timed('list.items', () => {
-      const folders = this.foldersOf(paths);
-      for (const view of this.explorerViews()) {
-        if (!this.canRelist(view)) {
-          view.requestSort();
-          continue;
-        }
-        try {
-          this.refreshFolders(view, folders);
-        } catch (error) {
-          console.error('Orbit Split View: could not list the changed folders again', error);
-          this.report('error', 'list.items', undefined, { error: errorInfo(error) });
-          view.requestSort();
-        }
-        if (reveal) view.onFileOpen?.(active);
-      }
+      const fs = this.foldersOf(paths);
+      for (const v of this.explorerViews()) if (this._relistView(v, fs, 'list.items') && rev) v.onFileOpen?.(active);
     }, () => ({ items: items.length, folders: paths.size }));
   }
 
   relistSoon(items) {
-    for (const item of items) this.relisting.add(item);
-    window.clearTimeout(this.relistTimer);
-    this.relistSince = this.relistSince ?? Date.now();
-    const wait = Date.now() - this.relistSince > 1000 ? 0 : RELIST_MS;
-    this.relistTimer = window.setTimeout(() => this.flushRelist(), wait);
+    for (const i of items) this.relisting.add(i);
+    cancelTimeout(this.relistTimer);
+    this.relistSince ??= Date.now();
+    this.relistTimer = scheduleTimeout(() => this.flushRelist(), Date.now() - this.relistSince > 1000 ? 0 : RELIST_MS);
   }
 
   flushRelist() {
-    window.clearTimeout(this.relistTimer);
-    this.relistTimer = null;
-    this.relistSince = null;
-    const items = [...this.relisting];
-    this.relisting.clear();
-    if (items.length === 0 || this.unloading) return;
-    this.classifier.forgetMany(items);
-    this.relist(items);
+    cancelTimeout(this.relistTimer); this.relistTimer = this.relistSince = null;
+    const items = [...this.relisting]; this.relisting.clear();
+    if (items.length && !this.unloading) { this.classifier.forgetMany(items); this.relist(items); }
   }
 
-  decorate(view) {
-    const t = getT();
-    const section = this.viewSection(view);
-    const list = view.navFileContainerEl;
-    const container = list?.parentElement;
-    if (!container) return;
-    ensureKitStyles(container, 'explorer');
-    let label = container.querySelector(':scope > .split-explorer-label');
-    if (section && this.settings.labels && !this.isPanes()) {
-      if (!label) {
-        label = this.createLabel(container);
-        if (!label) return;
-        container.insertBefore(label, list);
+  refreshFolders(v, folders) {
+    const sc = v.tree?.infinityScroll, el = v.navFileContainerEl;
+    if (!sc || !el || typeof v.getSortedFolderItems !== 'function') { v.requestSort?.(); return; }
+    const cr = el.getBoundingClientRect();
+    let anchor = null;
+    const hit = el.ownerDocument?.elementFromPoint?.(cr.left + Math.min(24, cr.width / 2), cr.top + 8)?.closest?.('.tree-item-self[data-path]');
+    if (hit && el.contains(hit)) { const r = hit.getBoundingClientRect(); if (r.height && r.bottom > cr.top) anchor = { path: hit.dataset.path, offset: r.top - cr.top }; }
+    if (!anchor) {
+      const rows = el.querySelectorAll('.tree-item-self[data-path]');
+      let lo = 0, hi = rows.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m].getBoundingClientRect().bottom <= cr.top) lo = m + 1; else hi = m; }
+      for (let i = lo; i < rows.length; i++) { const r = rows[i].getBoundingClientRect(); if (r.height && r.bottom > cr.top) { anchor = { path: rows[i].dataset.path, offset: r.top - cr.top }; break; } }
+    }
+    const root = this.scopeFolder(v) ?? this.app.vault.getRoot();
+    for (const f of folders) {
+      if (f === root || isRoot(f)) { if (sc.rootEl?.vChildren) { sc.rootEl.vChildren.setChildren(v.getSortedFolderItems(this.app.vault.getRoot())); sc.invalidate(sc.rootEl, true); } continue; }
+      const item = v.fileItems?.[f.path];
+      if (typeof item?.sort === 'function') { item.sort(); sc.invalidate(item, true); }
+    }
+    if (v.tree?.filter) v.tree.applySearchFilter?.();
+    sc.compute();
+    const row = anchor && el.querySelector(`.tree-item-self[data-path="${cssEsc(anchor.path)}"]`);
+    if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
+  }
+
+  decorate(v) {
+    const t = getT(), s = this.viewSection(v), list = v.navFileContainerEl, el = list?.parentElement;
+    if (!el) return;
+    ensureKitStyles(el, 'explorer');
+    const slot = (cls, on) => { let n = el.querySelector(`:scope > .${cls}`); if (!on) { n?.remove(); return null; } if (!n && (n = createDetachedDiv({ cls }, el))) el.insertBefore(n, list); return n; };
+    const hadLbl = Boolean(el.querySelector(':scope > .split-explorer-label')), lbl = slot('split-explorer-label', Boolean(s && this.settings.labels && !this.isPanes()));
+    if (lbl) {
+      if (!hadLbl) this.dropTarget(lbl, (is, over) => { const sec = lbl.dataset.section; if (!sec) return null; if (!over) { this.endDrag(); this.moveItems(is, sec); } return getT().moveTo[sec]; });
+      if (lbl.dataset.section !== s || lbl.dataset.text !== t.section[s]) {
+        lbl.dataset.section = s; lbl.dataset.text = t.section[s]; lbl.empty();
+        setIcon(lbl.createSpan({ cls: 'split-explorer-label-icon' }), ICONS[s]);
+        lbl.createSpan({ cls: 'split-explorer-label-text', text: t.section[s] });
       }
-      if (label.dataset.section !== section || label.dataset.text !== t.section[section]) {
-        label.dataset.section = section;
-        label.dataset.text = t.section[section];
-        label.empty();
-        setIcon(label.createSpan({ cls: 'split-explorer-label-icon' }), ICONS[section]);
-        label.createSpan({ cls: 'split-explorer-label-text', text: t.section[section] });
-      }
-    } else label?.remove();
-
-    let hint = container.querySelector(':scope > .split-explorer-empty');
-    if (section === AGENT) {
-      if (!hint) {
-        hint = createDetachedDiv({ cls: 'split-explorer-empty' }, container);
-        if (hint) container.insertBefore(hint, list);
-      }
-      const text = this.isPanes() ? t.emptySwitch(this.settings.property) : t.empty(this.settings.property);
-      if (hint && hint._orbitText !== text) {
-        hint._orbitText = text;
-        hint.setText?.(text);
-      }
-    } else {
-      hint?.remove();
-      container.removeClass('split-explorer-is-empty');
     }
-    if (section && this.isPanes()) this.paintRow(view);
-    else this.removeRow(view);
-    if (section && !this.isPanes()) this.paintModeButtons(view);
-    else this.removeModeButtons(view);
-    this.suite?.syncSpecialList?.(view);
-    if (section && (this.agentViews.has(view) || this.middleViews.has(view))) this.watchIconic(view);
-    this.watchDrops(view);
-    this.watchEvents(view);
-    if (section) {
-      this.watchHeader(view);
-      this.watchSearch(view);
+    const hint = slot('split-explorer-empty', s === AGENT);
+    if (hint) { const txt = (this.isPanes() ? t.emptySwitch : t.empty)(this.settings.property); if (hint._orbitText !== txt) { hint._orbitText = txt; hint.setText?.(txt); } }
+    else if (s !== AGENT) el.removeClass('split-explorer-is-empty');
+    if (s && this.isPanes()) this.paintRow(v); else this.removeRow(v);
+    if (s && !this.isPanes()) this.paintModeButtons(v); else this.removeModeButtons(v);
+    this.suite?.syncSpecialList?.(v);
+    if (s && (this.agentViews.has(v) || this.middleViews.has(v))) observeIconicView(this.app, v, this.iconicWatches, (tv) => paintIconicView(tv, this.iconic(), false));
+    this.watchDrops(v); this.watchEvents(v);
+    if (!s) return;
+    const st = this.viewHookState(v);
+    if (v.containerEl && st.header !== v.containerEl) {
+      st.header = v.containerEl;
+      this.listenOn(v, v.containerEl, 'click', (e) => { if (e.target instanceof Element && e.target.closest('.nav-header .nav-action-button')) { this.headerClick = v; scheduleTimeout(() => { if (this.headerClick === v) this.headerClick = null; }, 0); } }, true);
+    }
+    if (v.tree && st.search !== v.tree) {
+      st.search = v.tree;
+      const set = (this.searchTrees ??= new WeakSet());
+      this.holdForView(v, () => set.delete(v.tree));
+      this.holdForView(v, watchTreeSearch(v, set, (tv) => { if (this.viewSection(tv)) tv.requestSort?.(); }));
     }
   }
 
-  watchSearch(view) {
-    const tree = view?.tree;
-    const state = this.viewHookState(view);
-    if (!tree || state.search === tree) return;
-    state.search = tree;
-    this.searchTrees = this.searchTrees ?? new WeakSet();
-    this.holdForView(view, () => this.searchTrees.delete(tree));
-    this.holdForView(view, watchTreeSearch(view, this.searchTrees, (targetView) => {
-      if (this.viewSection(targetView)) targetView.requestSort?.();
-    }));
-  }
-
-  undecorate(view) {
-    if (typeof this.suite?.teardownSpecialList === 'function') this.suite.teardownSpecialList(view);
-    else this.suite?.closeSpecialList?.(view);
-    this.removeRow(view);
-    this.removeModeButtons(view);
-    const container = view.navFileContainerEl?.parentElement;
-    if (!container) return;
-    container._orbitEmpty = undefined;
-    container._orbitPane = false;
-    container.querySelector(':scope > .split-explorer-label')?.remove();
-    container.querySelector(':scope > .split-explorer-empty')?.remove();
-    container.removeClass('split-explorer-is-empty', 'split-explorer-drop-target');
-  }
-
-  createLabel(container = null) {
-    const label = createDetachedDiv({ cls: 'split-explorer-label' }, container);
-    if (!label) return null;
-    this.dropTarget(label, (items, over) => {
-      const section = label.dataset.section;
-      if (!section) return null;
-      if (!over) {
-        this.endDrag();
-        this.moveItems(items, section);
-      }
-      return getT().moveTo[section];
-    });
-    return label;
-  }
-
-  dropTarget(el, handle) {
-    const run = (draggable, over) => {
-      const items = this.itemsOf(draggable);
-      if (items.length === 0) return null;
-      const action = handle(items, over);
-      return action ? { action, dropEffect: 'move', hoverEl: el, hoverClass: 'is-drop-target' } : null;
-    };
-    const manager = this.app.dragManager;
-    if (typeof manager?.handleDrop === 'function') {
-      manager.handleDrop(el, (event, draggable, over) => run(draggable, over), false);
-      return;
-    }
-    el.addEventListener('dragover', (event) => {
-      if (!run(manager?.draggable, true)) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      el.addClass('is-drop-target');
-    });
-    el.addEventListener('dragleave', () => el.removeClass('is-drop-target'));
-    el.addEventListener('drop', (event) => {
-      el.removeClass('is-drop-target');
-      if (run(manager?.draggable, false)) event.preventDefault();
-    });
-  }
-
-  draggedItems() {
-    return this.itemsOf(this.app.dragManager?.draggable);
-  }
-
-  itemsOf(draggable) {
-    if (draggable?.type === 'file' || draggable?.type === 'folder') return draggable.file ? [draggable.file] : [];
-    if (draggable?.type === 'files') return draggable.files ?? [];
-    return [];
-  }
-
-  watchDrops(view) {
-    const container = this.containerOf(view);
-    const state = this.viewHookState(view);
-    if (!container || state.drops === container) return;
-    state.drops = container;
-    this.listenOn(view, container, 'dragstart', () => {
-      this.dragSection = this.handlesDrops(view) ? this.viewSection(view) ?? 'all' : null;
-    });
-    const choose = (event) => {
-      const list = view.navFileContainerEl;
-      const target = targetElement(event.target);
-      if (!target || !list?.contains(target)) return;
-      const row = target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]');
-      if (row && list.contains(row)) this.setTarget(view, this.vaultItem(row.dataset.path));
-      else if (event.type === 'contextmenu' && target === list && this.viewSection(view)) delete this.targets[this.paneOf(view)];
-    };
-    this.listenOn(view, container, 'click', choose, true);
-    this.listenOn(view, container, 'contextmenu', (event) => {
-      choose(event);
-      if (this.splitActive) {
-        cancelTimeout(this.contextTimer);
-        this.contextView = view;
-        this.contextTimer = scheduleTimeout(() => {
-          if (this.contextView === view) this.contextView = null;
-        }, 0);
-      }
-    }, true);
-    this.listenOn(view, container, 'contextmenu', (event) => {
-      if (!this.viewSection(view) || event.defaultPrevented) return;
-      const target = targetElement(event.target);
-      if (!target) return;
-      if (target.closest?.('[data-action="new"], .split-explorer-switch, .nav-folder-title, .nav-file-title, .tree-item-self, .split-explorer-review-row, input, textarea, [contenteditable]')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.moreMenu(view, event);
-    }, false);
-    this.listenOn(view, container, 'pointerover', (event) => {
-      const row = targetElement(event.target)?.closest('.nav-folder-title[data-path]') ?? null;
-      if (row && view.navFileContainerEl?.contains(row)) this.suite?.paintRowMeta?.(row);
-    }, true);
-    const over = (event) => {
-      const list = view.navFileContainerEl;
-      if (!this.handlesDrops(view) || !(event.target instanceof Node) || !list?.contains(event.target)) return;
-      const outcome = this.dropDecision(view, event.target, event);
-      if (!outcome) return;
-      event.preventDefault();
-      const manager = this.app.dragManager;
-      if (event.dataTransfer) event.dataTransfer.dropEffect = outcome.refuse ? 'none' : 'move';
-      manager?.setAction?.(outcome.refuse ?? outcome.action);
-      manager?.updateHover?.(outcome.refuse ? null : outcome.hoverEl, outcome.refuse ? '' : 'is-being-dragged-over');
-      this.hoverOpen(view, outcome.refuse ? null : outcome.open);
-    };
-    this.listenOn(view, container, 'dragover', over, true);
-    this.listenOn(view, container, 'dragenter', over, true);
-    this.listenOn(view, container, 'dragleave', (event) => {
-      const list = view.navFileContainerEl;
-      if (!(event.relatedTarget instanceof Node) || !list?.contains(event.relatedTarget)) this.stopHover();
-    }, true);
-    this.listenOn(view, container, 'drop', (event) => {
-      const t = getT();
-      const list = view.navFileContainerEl;
-      if (!this.handlesDrops(view) || !(event.target instanceof Node) || !list?.contains(event.target)) return;
-      const outcome = this.dropDecision(view, event.target, event);
-      if (!outcome) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const items = outcome.items;
-      this.endDrag();
-      if (outcome.refuse) {
-        if (outcome.top) this.noticeRefusal(outcome.reason);
-        return;
-      }
-      if (outcome.sectionOnly) {
-        this.moveItems(items, outcome.section).then((entry) => {
-          if (entry) this.noticeUndo(t.sectionOnly(items.length, t.section[outcome.section]), entry);
-        }).catch((error) => {
-          console.error('Orbit Split View: could not change the section', error);
-          this.report('error', 'drop.section', undefined, { error: errorInfo(error) });
-          new Notice(t.sectionFailed);
-        });
-        return;
-      }
-      this.dropItems(items, outcome.target, { section: outcome.section, archive: outcome.archive, notify: outcome.cross || outcome.archive });
-    }, true);
-  }
-
-  handlesDrops(view) {
-    return this.splitActive && Boolean(this.viewSection(view) || (this.isUnified() && this.paneOf(view) === 'upper'));
-  }
-
-  dropPlace(view, node) {
-    const list = view.navFileContainerEl;
-    const items = view.fileItems && typeof view.fileItems === 'object' ? view.fileItems : {};
-    let row = null;
-    for (let el = node instanceof Element ? node : node?.parentElement; el && el !== list; el = el.parentElement) {
-      if (!row && el.classList?.contains('nav-file')) row = el;
-      if (!el.classList?.contains('nav-folder') || !el.classList.contains('tree-item')) continue;
-      const path = el.querySelector(':scope > .nav-folder-title')?.dataset?.path;
-      const item = path === undefined ? null : items[path];
-      if (item?.file instanceof TFolder && item.el === el) return { folder: item.file, el, area: false };
-    }
-    const path = row?.querySelector(':scope > .nav-file-title')?.dataset?.path;
-    const file = path === undefined ? null : items[path]?.file;
-    if (file?.parent) return { folder: file.parent, el: list, area: false };
-    if (!this.viewSection(view)) return { folder: this.app.vault.getRoot(), el: list, area: true };
-    return { folder: this.targetFolder(this.paneOf(view)), el: list, area: true };
-  }
-
-  dropDecision(view, node, event) {
-    const t = getT();
-    const items = this.draggedItems().filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
-    const place = this.dropPlace(view, node);
-    if (items.length === 0) {
-      const files = Array.from(event?.dataTransfer?.types ?? []).includes('Files');
-      if (!files || !place.area || this.app.dragManager?.draggable) return null;
-      if (place.folder && !isRoot(place.folder)) return null;
-      return this.viewSection(view) ? { refuse: t.dropOnFolder } : this.mayChange('create', null, '') ? { refuse: this.topText(), top: true } : null;
-    }
-    const section = this.viewSection(view);
-    const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
-    const cross = Boolean(section) && (from ? from !== section : items.some((item) => this.classifier.sectionOf(item) !== section));
-    if (cross && !this.mayWriteRules() && items.some((item) => !isNote(item) && this.classifier.sectionOf(item) !== section
-      && (!place.folder || this.classifier.sectionOf(place.folder) !== section))) {
-      return { refuse: this.protectedText(), top: true, reason: 'protected' };
-    }
-    if (!place.folder) {
-      if (cross) return { items, section, sectionOnly: true, action: t.moveTo[section], hoverEl: place.el };
-      return { refuse: t.dropOnFolder };
-    }
-    const folder = place.folder, target = isRoot(folder) ? '' : folder.path;
-    if (items.some((item) => item instanceof TFolder && inside(target, item.path) && !(cross && target.toLowerCase() === item.path.toLowerCase()))) {
-      return { refuse: t.dropSelf };
-    }
-    const archive = this.isArchiveDrop(items, target);
-    const moves = items.filter((item) => archive || parentOf(item.path).toLowerCase() !== target.toLowerCase());
-    if (!cross && moves.length === 0) return { refuse: t.dropHere };
-    const refusal = this.moveRefusal(moves, target, archive, { quiet: event?.type !== 'drop' });
-    if (refusal) return { refuse: this.refusalText(refusal), top: true, reason: refusal };
-    const name = target ? folder.name : t.moveRootName;
-    const item = target ? view.fileItems?.[target] : null;
-    return {
-      items,
-      target,
-      section: section ?? null,
-      cross,
-      archive,
-      action: archive ? t.archiveMenu : t.dropInto(name),
-      hoverEl: place.el,
-      open: !place.area && item && item.collapsed && typeof item.setCollapsed === 'function' ? item : null,
-    };
-  }
-
-  hoverOpen(view, item) {
-    if (this.hover?.item === item) return;
-    this.stopHover();
-    if (!item) return;
-    const timer = window.setTimeout(() => {
-      if (this.hover?.item !== item) return;
-      this.hover = null;
-      if (item.collapsed) item.setCollapsed(false, true);
-    }, HOVER_OPEN_MS);
-    this.hover = { item, timer };
-  }
-
-  stopHover() {
-    if (this.hover) window.clearTimeout(this.hover.timer);
-    this.hover = null;
-  }
-
-  isArchiveDrop(items, target) {
-    const archive = this.archivePath();
-    return Boolean(archive) && inside(target, archive) && items.some((item) => !inside(item.path, archive));
-  }
-
-  endDrag() {
-    this.dragSection = null;
-    this.stopHover();
-  }
-
-  protects(path) {
-    return this.suite?.protects?.(path) ?? false;
-  }
-
-  moveRefusal(items, target, archive = false, options = {}) {
-    return this.suite?.moveRefusal?.(items, target, archive, options) ?? null;
-  }
-
-  mayChange(op, from = null, to = null, options = {}) {
-    return this.suite?.mayChange?.(op, from, to, options) ?? null;
-  }
-
-  refusalOf(op, items, toOf = () => null, options = {}) {
-    return this.suite?.refusalOf?.(op, items, toOf, options) ?? null;
-  }
-
-  mayWriteRules() {
-    return this.suite?.mayWriteRules?.() ?? true;
-  }
-
-  protectedText() {
-    return this.suite?.protectedText?.() ?? '';
-  }
-
-  refusalText(reason) {
-    return this.suite?.refusalText?.(reason) ?? '';
-  }
-
-  noticeRefusal(reason) {
-    this.suite?.noticeRefusal?.(reason);
-  }
-
-  allowRootTarget() {
-    return this.suite?.allowRootTarget?.() ?? true;
-  }
-
-  isTopFolder(item) {
-    return item instanceof TFolder && !isRoot(item) && Boolean(item.parent) && isRoot(item.parent);
-  }
-
-  topText() {
-    return this.suite?.topText?.() ?? '';
-  }
-
-  isSpecialListOpen(view) {
-    return this.suite?.isSpecialListOpen?.(view) ?? false;
-  }
-
-  closeSpecialList(view) {
-    this.suite?.closeSpecialList?.(view);
-  }
-
-  pickFolder(files) {
-    const t = getT();
-    const items = outermostItems(files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item)));
-    if (items.length === 0) return;
-    const refusal = this.refusalOf('move', items);
-    if (refusal) {
-      this.noticeRefusal(refusal);
-      return;
-    }
-    const folders = [];
-    for (const item of this.app.vault.getAllLoadedFiles()) {
-      if (!(item instanceof TFolder) || isRoot(item)) continue;
-      if (items.some((moved) => moved instanceof TFolder && inside(item.path, moved.path))) continue;
-      if (this.protects(item.path)) continue;
-      folders.push(item);
-    }
-    this.openPicker(folders, t.movePlaceholder, (folder) => { void this.moveToFolder(items, folder); });
-  }
-
-  openPicker(folders, placeholder, choose) {
-    const t = getT();
-    const Picker = folderPicker();
-    if (!Picker) return;
-    const depth = (folder) => folder.path.split('/').length;
-    const sorted = [...folders].sort((a, b) => (depth(a) === 1) !== (depth(b) === 1) ? (depth(a) === 1 ? -1 : 1) : a.path.localeCompare(b.path));
-    if (this.allowRootTarget()) sorted.unshift(this.app.vault.getRoot());
-    new Picker(this.app, {
-      folders: sorted,
-      text: (folder) => (isRoot(folder) ? `/ (${t.moveRootName})` : folder.path),
-      placeholder,
-      choose,
-    }).open();
-  }
-
-  async moveToFolder(items, folder) {
-    const t = getT();
-    const target = isRoot(folder) ? '' : folder.path;
-    const refusal = this.moveRefusal(items, target, this.isArchiveDrop(items, target));
-    if (refusal) {
-      this.noticeRefusal(refusal);
-      return null;
-    }
-    if (items.some((item) => item instanceof TFolder && inside(target, item.path))) {
-      new Notice(t.dropSelf);
-      return null;
-    }
-    const archive = this.isArchiveDrop(items, target);
-    const section = archive && this.splitActive ? this.sectionOfPath(this.archivePath()) : null;
-    return this.dropItems(items, target, { section, archive, notify: true });
+  undecorate(v) {
+    (this.suite?.teardownSpecialList ?? this.suite?.closeSpecialList)?.call(this.suite, v);
+    this.removeRow(v); this.removeModeButtons(v);
+    const el = v.navFileContainerEl?.parentElement;
+    if (!el) return;
+    el._orbitEmpty = undefined; el._orbitPane = false;
+    el.querySelector(':scope > .split-explorer-label')?.remove();
+    el.querySelector(':scope > .split-explorer-empty')?.remove();
+    el.removeClass('split-explorer-is-empty', 'split-explorer-drop-target');
   }
 
   patchExplorer(proto) {
     if (this.patched || !proto) return;
     this.patched = true;
-    if (!patchExplorerPrototype(this, proto)) {
-      new Notice(getT().unsupported);
-      return;
-    }
+    if (!patchExplorerPrototype(this, proto)) { new Notice(getT().unsupported); return; }
     this.earlyViews = new WeakSet(this.explorerViews());
   }
 
-  watchHeader(view) {
-    const el = view.containerEl;
-    const state = this.viewHookState(view);
-    if (!el || state.header === el) return;
-    state.header = el;
-    this.listenOn(view, el, 'click', (event) => {
-      if (!(event.target instanceof Element) || !event.target.closest('.nav-header .nav-action-button')) return;
-      this.headerClick = view;
-      window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
-    }, true);
-  }
-
-  containerOf(view) {
-    return view.navFileContainerEl?.parentElement ?? null;
-  }
-
-  loadScopes() {
-    const saved = this.app.loadLocalStorage(SCOPE_KEY);
-    const scopes = {};
-    for (const pane of ['upper', 'middle']) {
-      const path = saved?.[pane];
-      if (path === '' || (typeof path === 'string' && /^[\\\x00-\x1f]/.test(path) === false && !path.includes('/') && path !== '.' && path !== '..')) {
-        scopes[pane] = path;
-      }
-    }
-    return scopes;
-  }
-
-  saveScopes() {
-    this.app.saveLocalStorage(SCOPE_KEY, Object.keys(this.scopes).length ? { ...this.scopes } : null);
-  }
-
-  paneFolders(pane) {
-    if (pane === AGENT) return [];
-    const { generation } = this.classifier;
-    const { switcher } = this.settings;
-    const middleOpen = this.middleOpen !== false;
-    if (this.paneCache?.generation !== generation || this.paneCache.switcher !== switcher || this.paneCache.middleOpen !== middleOpen) {
-      const { upper, middle } = this.computePaneFolders(middleOpen);
-      this.paneCache = {
-        generation,
-        switcher,
-        middleOpen,
-        upper,
-        middle,
-        tops: { upper: new Set(upper.map(({ folder }) => folder.path)), middle: new Set(middle.map(({ folder }) => folder.path)) },
-      };
-    }
-    return this.paneCache[pane] ?? [];
-  }
-
-  paneTops(pane) {
-    this.paneFolders(pane);
-    return this.paneCache?.tops?.[pane] ?? new Set();
-  }
-
-  computePaneFolders(middleOpen = true) {
-    const top = this.app.vault.getRoot().children.filter((item) => item instanceof TFolder);
-    const find = (name) => top.find((folder) => folder.name === name)
-      ?? top.find((folder) => folder.name.toLowerCase() === name.toLowerCase());
-    const used = new Set();
-    const groups = [];
-    for (const group of parseSwitcher(this.settings.switcher)) {
-      const entries = [];
-      for (const { folder: name, icon } of group) {
-        const folder = find(name);
-        if (!folder || used.has(folder.path)) continue;
-        used.add(folder.path);
-        entries.push({ folder, icon });
-      }
-      if (entries.length) groups.push(entries);
-    }
-    const rest = top.filter((folder) => !used.has(folder.path) && this.classifier.shows(folder, HUMAN))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((folder) => ({ folder, icon: 'folder' }));
-    if (groups.length === 0) return { upper: rest, middle: [] };
-    if (!middleOpen) return { upper: [...groups.flat(), ...rest], middle: [] };
-    return { upper: groups[0], middle: [...groups.slice(1).flat(), ...rest] };
-  }
-
-  paneOfPath(path) {
-    const top = String(path).split('/')[0];
-    return this.paneTops('middle').has(top) ? 'middle' : 'upper';
-  }
-
-  scopeFolder(view = null) {
-    return view ? this.targetFolder(this.paneOf(view)) : null;
-  }
-
-  targetFolder(pane, { picked = false } = {}) {
-    if (picked && Object.hasOwn(this.targets, pane)) {
-      const path = this.targets[pane];
-      const folder = path === '' ? this.app.vault.getRoot() : this.vaultItem(path);
-      if (this.usableTarget(pane, folder)) return folder;
-      delete this.targets[pane];
-    }
-    if (!this.isPanes() || !this.splitActive || pane === AGENT || (pane === 'upper' && this.isUnified())) return null;
-    let path = this.scopes[pane];
-    if (path === undefined) path = this.paneFolders(pane)[0]?.folder.path ?? '';
-    if (!path) return null;
-    const folder = this.vaultItem(path);
-    return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
-  }
-
-  setTarget(view, item) {
-    if (!item || !this.viewSection(view)) return;
-    const folder = item instanceof TFolder ? item : item.parent;
-    if (folder instanceof TFolder) this.targets[this.paneOf(view)] = isRoot(folder) ? '' : folder.path;
-  }
-
-  usableTarget(pane, folder) {
-    if (!(folder instanceof TFolder)) return false;
-    if (isRoot(folder)) return this.allowRootTarget();
-    const view = this.paneView(pane), section = view ? this.viewSection(view) : null;
-    const archive = this.archivePath();
-    if (!section || (archive && inside(folder.path, archive))) return false;
-    return folder === this.targetFolder(pane) || this.listed(view, folder, section);
-  }
-
-  mayList(view, folder, section, scope = this.scopeFolder(view)) {
-    if (scope) {
-      if (!inside(folder.path, scope.path)) return false;
-    } else if (this.isPanes() && this.paneOf(view) !== AGENT) {
-      const slash = folder.path.indexOf('/');
-      const top = slash < 0 ? folder.path : folder.path.slice(0, slash);
-      if (!this.paneTops(this.paneOf(view)).has(top)) return false;
-    }
-    return (this.classifier.maskOf(folder) & BIT[section]) !== 0;
-  }
-
-  activePane() {
-    const view = this.app.workspace.activeLeaf?.view;
-    return this.splitActive && view && this.explorerViews().includes(view) && this.viewSection(view) ? this.paneOf(view) : null;
-  }
-
-  choosePaneFolder(view, kind, create) {
-    const t = getT();
-    const pane = this.paneOf(view), section = this.viewSection(view);
-    const folders = this.app.vault.getAllLoadedFiles().filter((item) => item instanceof TFolder && !isRoot(item)
-      && this.usableTarget(pane, item) && !this.createRefusal(kind, item, section, { quiet: true }));
-    this.openPicker(folders, t.createPlaceholder, (folder) => {
-      this.targets[pane] = isRoot(folder) ? '' : folder.path;
-      void create(folder);
-    });
-  }
-
-  createRefusal(kind, folder, section = null, options = {}) {
-    const parent = folder ?? this.app.vault.getRoot();
-    const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path, options);
-    if (refusal) {
-      if (typeof refusal === 'string') return refusal;
-      if (refusal.kind === 'top' || refusal.kind === 'protected') return refusal.kind;
-      if (refusal.kind === 'access') {
-        const who = String(refusal.who || '').split(',').map((s) => s.trim()).filter(Boolean).join(',');
-        return `access:${who}`;
-      }
-      return refusal.kind ? String(refusal.kind) : String(refusal);
-    }
-    const note = kind === 'file' || kind === 'md';
-    return section && !note && !this.mayWriteRules() && this.classifier.sectionOf(parent) !== section ? 'protected' : null;
-  }
-
-  allowedParent(folder) {
-    const parent = folder ?? this.app.vault.getRoot();
-    const allowed = (each) => each && !this.mayChange('create', null, isRoot(each) ? '' : each.path, { quiet: true });
-    if (allowed(parent)) return parent;
-    const fallback = this.suite?.fallbackFolder?.();
-    return [this.targetFolder('upper', { picked: true }), fallback].find(allowed) ?? parent;
-  }
-
-  claimCreated(item, view, section) {
-    if (view && section) {
-      this.assignCreated(item, section);
-      this.uncover(view, item, section);
-    }
-    const listedIn = section ?? this.classifier.sectionOf(item);
-    const panes = this.isPanes() && this.splitActive && !this.isUnified();
-    const ownerView = listedIn === AGENT ? view ?? this.paneView(AGENT) : panes ? this.paneView(this.paneOfPath(item.path)) : view;
-    if (ownerView) this.created.set(item, ownerView);
-  }
-
-  modeOf(view) {
-    return this.modes[this.modePane(view)] ?? {};
-  }
-
-  modePane(view) {
-    return this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? AGENT : 'upper';
-  }
-
-  listed(view, item, section = this.viewSection(view), scope = undefined) {
-    if (!section || !item) return false;
-    const desc = describeFast(item);
-    const folder = desc.folder;
-    if (!folder && this.classifier.sectionOf(item) !== section) return false;
-    const panes = this.settings.layout === 'panes';
-    let pane = null;
-    if (panes) {
-      pane = this.agentViews.has(view) ? AGENT : this.middleViews.has(view) ? 'middle' : 'upper';
-      if (pane !== AGENT) {
-        if (scope === undefined) scope = this.scopeFolder(view);
-        if (scope) {
-          if (item === scope) return false;
-          const sd = describeFast(scope);
-          const lp = desc.lowerPath;
-          if (lp !== sd.lowerPath && !lp.startsWith(sd.lowerPrefix)) return false;
-        } else if (!desc.isRoot) {
-          if (desc.slash < 0 && !folder) {
-            if (pane !== 'upper') return false;
-          } else if (!this.paneTops(pane).has(desc.top)) {
-            return false;
-          }
-        }
-      } else {
-        return folder ? (this.classifier.maskOf(item) & BIT[section]) !== 0 : true;
-      }
-    }
-    if (!folder) {
-      const kind = this.classifier.kindOf(item);
-      if (!kind) return true;
-      const shown = this.modes[panes ? pane : this.agentViews.has(view) ? AGENT : 'upper'];
-      if (shown && shown[kind]) return true;
-      if (this.reveals.size === 0) return false;
-      return this.reveals.has(`${kind}:${this.homeOf(item, section)}`);
-    }
-    const masks = this.classifier.masksOf(item);
-    const bit = BIT[section];
-    if (masks.none & bit) return true;
-    const rec = (masks.record & bit) !== 0;
-    const aud = (masks.audit & bit) !== 0;
-    if (!rec && !aud) return false;
-    const shown = this.modes[panes ? pane : this.agentViews.has(view) ? AGENT : 'upper'];
-    if (shown && ((rec && shown.record) || (aud && shown.audit))) return true;
-    if (this.reveals.size === 0) return false;
-    const home = this.homeOf(item, section);
-    return (rec && this.reveals.has(`record:${home}`)) || (aud && this.reveals.has(`audit:${home}`));
-  }
-
-  inPane(view, item, scope = undefined) {
-    const pane = this.paneOf(view);
-    if (!this.isPanes() || pane === AGENT) return true;
-    if (scope === undefined) scope = this.scopeFolder(view);
-    const desc = describeFast(item);
-    if (scope) {
-      if (item === scope) return false;
-      const sd = describeFast(scope);
-      return desc.lowerPath === sd.lowerPath || desc.lowerPath.startsWith(sd.lowerPrefix);
-    }
-    if (desc.isRoot) return true;
-    if (desc.slash < 0 && !desc.folder) return pane === 'upper';
-    return this.paneTops(pane).has(desc.top);
-  }
-
-  setScope(view, path, { toggle = false } = {}) {
-    const pane = this.paneOf(view);
-    if (pane === AGENT) return;
-    if (this.isSpecialListOpen(view)) this.closeSpecialList(view);
-    const current = this.scopeFolder(view)?.path ?? '';
-    this.scopes[pane] = toggle && current === path ? '' : path;
-    this.saveScopes();
-    delete this.targets[pane];
-    this.suite?.onScopeChanged?.(view);
-    this.decorate(view);
-    view.sort?.();
-    view.onFileOpen?.(this.app.workspace.getActiveFile());
-    this.suite?.expandOwnFolders?.();
-  }
-
-  scopeTo(view, item) {
-    const top = item.path.split('/')[0];
-    const current = this.scopeFolder(view);
-    if (!item.path.includes('/')) {
-      if (current) this.setScope(view, '');
-      return;
-    }
-    if (current && current.path !== top) this.setScope(view, top);
-  }
-
-  paintRow(view) {
-    const t = getT();
-    const container = this.containerOf(view);
-    if (!container) return;
-    const pane = this.paneOf(view);
-    if (!container._orbitPane) {
-      container._orbitPane = true;
-      container.addClass('split-explorer-pane');
-    }
-    let row = this.rows.get(view);
-    if (!row || row.parentElement !== container) {
-      this.unwatchRowResize(view);
-      row?.remove();
-      row = createDetachedDiv({ cls: 'split-explorer-row' }, container);
+  paintRow(v) {
+    const t = getT(), box = this.containerOf(v);
+    if (!box) return;
+    const pane = this.paneOf(v);
+    if (!box._orbitPane) { box._orbitPane = true; box.addClass('split-explorer-pane'); }
+    let row = this.rows.get(v);
+    if (!row || row.parentElement !== box) {
+      this.unwatchRowResize(v); row?.remove();
+      row = createDetachedDiv({ cls: 'split-explorer-row' }, box);
       if (!row) return;
-      const header = view.headerDom?.navHeaderEl;
-      container.insertBefore(row, header?.parentElement === container ? header : container.firstChild);
-      this.rows.set(view, row);
+      const hdr = v.headerDom?.navHeaderEl;
+      box.insertBefore(row, hdr?.parentElement === box ? hdr : box.firstChild);
+      this.rows.set(v, row);
     }
-    const folders = this.paneFolders(pane);
-    const foldable = this.isPanes();
-    const key = JSON.stringify([pane, foldable, folders.map(({ folder, icon }) => [folder.path, icon]), t.sectionName[pane], t.actionNew, t.switcherPrev, t.switcherNext]);
+    const folders = this.paneFolders(pane), foldable = this.isPanes();
+    let key = `${pane}\0${foldable ? 1 : 0}\0${t.sectionName[pane]}\0${t.actionNew}\0${t.switcherPrev}\0${t.switcherNext}`;
+    for (const { folder, icon } of folders) key += `\0${folder.path}=${icon}`;
     if (row.dataset.key !== key) {
-      this.unwatchRowResize(view);
-      row.dataset.key = key;
-      row.empty();
-      let markEl = null;
-      const wrap = row.createDiv({ cls: 'split-explorer-switcher-wrap' });
-      const showNav = pane !== AGENT && folders.length > 0;
+      this.unwatchRowResize(v); row.dataset.key = key; row.empty();
+      let markEl = null, left = null, prevBtn = null, nextBtn = null;
+      const wrap = row.createDiv({ cls: 'split-explorer-switcher-wrap' }), showNav = pane !== AGENT && folders.length > 0, switches = [], modeButtons = [];
+      const onKey = (fn) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(e); } };
+      const wire = (el, ic, fn) => { setIcon(el, ic); el.addEventListener('click', fn); el.addEventListener('keydown', onKey(fn)); };
       if (foldable) {
         markEl = wrap.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0', 'data-action': 'fold-section', 'data-section': pane } });
-        setIcon(markEl, ICONS[pane === AGENT ? AGENT : HUMAN]);
-        const toggle = () => this.setSectionFolded(pane, !this.sections.isFolded(pane));
-        markEl.addEventListener('click', toggle);
-        markEl.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          toggle();
-        });
-        (this.markScopes ||= new Map()).set(view, __orbitUse("orbit-core/split-explorer/sections.js").markKeyScope(this.app, markEl));
-        __orbitUse("orbit-core/split-explorer/sections.js").followLayers(markEl.ownerDocument, [markEl]);
+        wire(markEl, ICONS[pane === AGENT ? AGENT : HUMAN], () => this.setSectionFolded(pane, !this.sections.isFolded(pane)));
+        const sec = __orbitUse("orbit-core/split-explorer/sections.js");
+        (this.markScopes ||= new Map()).set(v, sec.markKeyScope(this.app, markEl));
+        sec.followLayers(markEl.ownerDocument, [markEl]);
         this.sections.watchLayers();
       }
-      let left = null;
-      let prevBtn = null;
-      let nextBtn = null;
-      const switches = [];
-      const modeButtons = [];
-      const stepSwitcher = (delta) => {
-        if (!left) return;
-        if (typeof left.scrollBy === 'function') {
-          left.scrollBy({ left: delta, behavior: 'smooth' });
-        } else {
-          const max = Math.max(0, (Number(left.scrollWidth) || 0) - (Number(left.clientWidth) || 0));
-          left.scrollLeft = Math.max(0, Math.min(max, (Number(left.scrollLeft) || 0) + delta));
-        }
-        this.syncSwitcherOverflow(view);
-      };
+      const step = (dx) => { if (!left) return; if (typeof left.scrollBy === 'function') left.scrollBy({ left: dx, behavior: 'smooth' }); else left.scrollLeft = clampScroll(left, dx); this.syncSwitcherOverflow(v); };
       if (showNav) {
-        prevBtn = wrap.createDiv({
-          cls: 'clickable-icon split-explorer-switcher-nav is-prev is-hidden',
-          attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherPrev, 'aria-hidden': 'true' },
-        });
-        prevBtn._orbitHidden = true;
-        setIcon(prevBtn, 'chevron-left');
-        prevBtn.addEventListener('click', () => stepSwitcher(-84));
-        prevBtn.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          stepSwitcher(-84);
-        });
+        prevBtn = wrap.createDiv({ cls: 'clickable-icon split-explorer-switcher-nav is-prev is-hidden', attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherPrev, 'aria-hidden': 'true' } });
+        prevBtn._orbitHidden = true; wire(prevBtn, 'chevron-left', () => step(-84));
       }
       left = wrap.createDiv({ cls: 'split-explorer-switcher', attr: { role: 'toolbar' } });
-      left.addEventListener('scroll', () => this.syncSwitcherOverflow(view));
-      left.addEventListener('wheel', (event) => {
-        if (left.scrollWidth <= left.clientWidth + 1) return;
-        if (!event.deltaY || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
-        event.preventDefault();
-        const max = Math.max(0, (Number(left.scrollWidth) || 0) - (Number(left.clientWidth) || 0));
-        left.scrollLeft = Math.max(0, Math.min(max, (Number(left.scrollLeft) || 0) + event.deltaY));
-        this.syncSwitcherOverflow(view);
+      left.addEventListener('scroll', () => this.syncSwitcherOverflow(v));
+      left.addEventListener('wheel', (e) => {
+        if (left.scrollWidth <= left.clientWidth + 1 || !e.deltaY || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+        e.preventDefault(); left.scrollLeft = clampScroll(left, e.deltaY); this.syncSwitcherOverflow(v);
       }, { passive: false });
       for (const { folder, icon } of folders) {
-        const path = folder.path;
-        const el = left.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': folder.name } });
-        el.dataset.scope = path;
-        el.dataset.name = folder.name;
-        setIcon(el, icon);
+        const p = folder.path, el = left.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': folder.name } });
+        el.dataset.scope = p; el.dataset.name = folder.name;
+        wire(el, icon, () => this.setScope(v, p, { toggle: true }));
         if (!el.querySelector('svg')) setIcon(el, 'folder');
         setTooltip?.(el, folder.name, { placement: 'bottom' });
-        el.addEventListener('click', () => this.setScope(view, path, { toggle: true }));
-        el.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          this.setScope(view, path, { toggle: true });
-        });
-        el.addEventListener('contextmenu', (event) => {
-          this.folderMenu(view, this.vaultItem(path) ?? folder, event);
-        });
-        this.dropTarget(el, (items, over) => this.dropOnFolderIcon(items, path, over));
+        el.addEventListener('contextmenu', (e) => this.folderMenu(v, this.vaultItem(p) ?? folder, e));
+        this.dropTarget(el, (items, over) => this.dropOnFolderIcon(items, p, over));
         switches.push(el);
       }
       if (showNav) {
-        nextBtn = wrap.createDiv({
-          cls: 'clickable-icon split-explorer-switcher-nav is-next is-hidden',
-          attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherNext, 'aria-hidden': 'true' },
-        });
-        nextBtn._orbitHidden = true;
-        setIcon(nextBtn, 'chevron-right');
-        nextBtn.addEventListener('click', () => stepSwitcher(84));
-        nextBtn.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          stepSwitcher(84);
-        });
+        nextBtn = wrap.createDiv({ cls: 'clickable-icon split-explorer-switcher-nav is-next is-hidden', attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherNext, 'aria-hidden': 'true' } });
+        nextBtn._orbitHidden = true; wire(nextBtn, 'chevron-right', () => step(84));
       }
       const right = row.createDiv({ cls: 'split-explorer-actions' });
-      const action = (icon, label, onClick, cls = '') => {
+      const action = (icon, label, cb, cls = '') => {
         const el = right.createDiv({ cls: `clickable-icon split-explorer-action ${cls}`.trim(), attr: { role: 'button', tabindex: '0', 'aria-label': label } });
-        setIcon(el, icon);
-        setTooltip?.(el, label, { placement: 'bottom' });
-        el.addEventListener('click', (event) => onClick(event, el));
-        el.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          onClick(event, el);
-        });
+        wire(el, icon, (e) => cb(e, el)); setTooltip?.(el, label, { placement: 'bottom' });
         return el;
       };
-      const create = action('square-pen', t.actionNew, (event) => this.createItem(view, 'file', event));
+      const create = action('square-pen', t.actionNew, (e) => this.createItem(v, 'file', e));
       create.dataset.action = 'new';
-      create.addEventListener('contextmenu', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.newMenu(view, event);
-      });
-      const suiteAction = (icon, label, onClick, cls = '') => {
-        const el = action(icon, label, onClick, cls);
-        if (el && String(cls).split(/\s+/).includes('split-explorer-mode-button')) modeButtons.push(el);
-        return el;
-      };
+      create.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); this.newMenu(v, e); });
       if (pane !== AGENT) {
-        this.suite?.paintRowActions?.(view, right, suiteAction);
-        for (const kind of KINDS) {
-          const el = action(KIND_ICONS[kind], t.modeButton[kind], () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
-          el.dataset.kind = kind;
-          if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
+        this.suite?.paintRowActions?.(v, right, (ic, lb, cb, cls = '') => { const el = action(ic, lb, cb, cls); if (el && String(cls).split(/\s+/).includes('split-explorer-mode-button')) modeButtons.push(el); return el; });
+        for (const k of KINDS) {
+          const el = action(KIND_ICONS[k], t.modeButton[k], () => this.setMode(v, k, !this.modeOf(v)[k]), 'split-explorer-mode-button');
+          el.dataset.kind = k; if (!el.querySelector('svg')) setIcon(el, k === 'audit' ? 'file-search' : 'history');
           modeButtons.push(el);
         }
       }
       row._refs = { wrap, left, prevBtn, nextBtn, mark: markEl, switches, modeButtons };
     }
-    const refs = row._refs;
-    const leftEl = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
-    if (typeof ResizeObserver === 'function' && leftEl && !this.rowObservers?.has(view)) {
-      const observer = new ResizeObserver(() => this.syncSwitcherOverflow(view));
-      observer.observe(row);
-      observer.observe(leftEl);
-      this.rowObservers = this.rowObservers ?? new Map();
-      this.rowObservers.set(view, observer);
+    const refs = row._refs, leftEl = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
+    if (typeof ResizeObserver === 'function' && leftEl && !this.rowObservers?.has(v)) {
+      const obs = new ResizeObserver(() => this.syncSwitcherOverflow(v));
+      obs.observe(row); obs.observe(leftEl); (this.rowObservers ??= new Map()).set(v, obs);
     }
     const mark = refs ? refs.mark : row.querySelector('.split-explorer-pane-mark');
     if (mark) {
-      const folded = this.sections.isFolded(pane);
-      if (mark._orbitFolded !== folded) {
-        mark._orbitFolded = folded;
-        mark.toggleClass('is-active', folded);
-        mark.setAttribute('aria-expanded', String(!folded));
-      }
-      const tip = t.sectionFold[folded ? 'unfold' : 'fold'](t.sectionName[pane]);
-      if (mark.dataset.tip !== tip) {
-        mark.dataset.tip = tip;
-        mark.setAttribute('aria-label', tip);
-        setTooltip?.(mark, tip, { placement: 'bottom' });
-      }
+      const fd = this.sections.isFolded(pane);
+      if (mark._orbitFolded !== fd) { mark._orbitFolded = fd; mark.toggleClass('is-active', fd); mark.setAttribute('aria-expanded', String(!fd)); }
+      setDomTip(mark, t.sectionFold[fd ? 'unfold' : 'fold'](t.sectionName[pane]), setTooltip, 'bottom');
     }
-    const current = this.scopeFolder(view)?.path ?? '';
-    const prevScope = row.dataset.activeScope;
-    if (prevScope !== current) row.dataset.activeScope = current;
+    const cur = this.scopeFolder(v)?.path ?? '', prev = row.dataset.activeScope;
+    if (prev !== cur) row.dataset.activeScope = cur;
     let activeEl = null;
-    const switchEls = refs?.switches ?? row.querySelectorAll('.split-explorer-switch');
-    for (const el of switchEls) {
-      const active = Boolean(current) && el.dataset.scope === current;
-      if (active) activeEl = el;
-      if (el._orbitActive !== active) {
-        el._orbitActive = active;
-        el.toggleClass('is-active', active);
-        el.setAttribute('aria-pressed', String(active));
-      }
+    for (const el of refs?.switches ?? row.querySelectorAll('.split-explorer-switch')) {
+      const a = Boolean(cur) && el.dataset.scope === cur;
+      if (a) activeEl = el;
+      setDomFlag(el, '_orbitActive', 'is-active', a, 'aria-pressed');
     }
-    if (activeEl && prevScope !== current) {
-      activeEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (activeEl && prev !== cur) activeEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const sp = this.isSpecialListOpen(v), ms = this.modeOf(v);
+    for (const el of refs?.modeButtons ?? row.querySelectorAll('.split-explorer-mode-button')) {
+      setDomFlag(el, '_orbitActive', 'is-active', Boolean(ms[el.dataset.kind]), 'aria-pressed');
+      setDomFlag(el, '_orbitOff', 'is-disabled', sp && el.dataset.kind !== 'review', 'aria-disabled');
     }
-    const special = this.isSpecialListOpen(view);
-    const modeState = this.modeOf(view);
-    const modeEls = refs?.modeButtons ?? row.querySelectorAll('.split-explorer-mode-button');
-    for (const el of modeEls) {
-      const active = Boolean(modeState[el.dataset.kind]);
-      const off = special && el.dataset.kind !== 'review';
-      if (el._orbitActive !== active) {
-        el._orbitActive = active;
-        el.toggleClass('is-active', active);
-        el.setAttribute('aria-pressed', String(active));
-      }
-      if (el._orbitOff !== off) {
-        el._orbitOff = off;
-        el.toggleClass('is-disabled', off);
-        el.setAttribute('aria-disabled', String(off));
-      }
-    }
-    this.suite?.updateRowActions?.(view, row);
-    this.measureSwitcherSoon(view);
+    this.suite?.updateRowActions?.(v, row);
+    this.measureSwitcherSoon(v);
   }
 
-  measureSwitcherSoon(view) {
-    if (this.switcherMeasures.has(view)) return;
-    const { frameScheduler } = __orbitUse("orbit-core/runtime/frame.js");
-    const cancel = frameScheduler(this.frameOf(view)).read(() => {
-      this.switcherMeasures.delete(view);
-      this.syncSwitcherOverflow(view);
-    });
-    this.switcherMeasures.set(view, cancel);
-  }
-
-  cancelSwitcherMeasure(view) {
-    const cancel = this.switcherMeasures.get(view);
-    if (!cancel) return;
-    this.switcherMeasures.delete(view);
-    cancel();
-  }
-
-  unwatchRowResize(view) {
-    this.markScopes?.get(view)?.();
-    this.markScopes?.delete(view);
-    const observer = this.rowObservers?.get(view);
-    if (observer) {
-      observer.disconnect();
-      this.rowObservers.delete(view);
-    }
-  }
-
-  syncSwitcherOverflow(view) {
-    const row = this.rows?.get(view);
-    if (!row) return;
-    const refs = row._refs;
-    const wrap = refs?.wrap ?? row.querySelector?.('.split-explorer-switcher-wrap');
-    const left = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
-    if (!left) return;
-    let prevBtn = refs?.prevBtn;
-    let nextBtn = refs?.nextBtn;
-    if (prevBtn === undefined || nextBtn === undefined) {
-      const navs = [...(wrap?.querySelectorAll?.('.split-explorer-switcher-nav') ?? row.querySelectorAll?.('.split-explorer-switcher-nav') ?? [])];
-      const hasCls = (el, name) => Boolean(el?.hasClass?.(name) || el?.classList?.contains?.(name));
-      prevBtn = navs.find((el) => hasCls(el, 'is-prev')) ?? null;
-      nextBtn = navs.find((el) => hasCls(el, 'is-next')) ?? null;
-    }
-    const scrollWidth = Number(left.scrollWidth) || 0;
-    const clientWidth = Number(left.clientWidth) || 0;
-    const scrollLeft = Number(left.scrollLeft) || 0;
-    const overflow = scrollWidth > clientWidth + 1;
-    const overflowLeft = overflow && scrollLeft > 1;
-    const overflowRight = overflow && scrollLeft + clientWidth < scrollWidth - 1;
-    if (left._orbitOvLeft !== overflowLeft) {
-      left._orbitOvLeft = overflowLeft;
-      left.toggleClass?.('has-overflow-left', overflowLeft);
-      wrap?.toggleClass?.('has-overflow-left', overflowLeft);
-    }
-    if (left._orbitOvRight !== overflowRight) {
-      left._orbitOvRight = overflowRight;
-      left.toggleClass?.('has-overflow-right', overflowRight);
-      wrap?.toggleClass?.('has-overflow-right', overflowRight);
-    }
-    const t = getT();
-    const hiddenLeft = [];
-    const hiddenRight = [];
-    if (overflow) {
-      const lRect = left.getBoundingClientRect?.();
-      const useRect = Boolean(lRect && Number.isFinite(lRect.left) && Number.isFinite(lRect.right) && Number(lRect.width) > 0);
-      const switchEls = refs?.switches ?? left.querySelectorAll?.('.split-explorer-switch') ?? [];
-      for (const el of switchEls) {
-        const name = el.dataset?.name || el.getAttribute?.('aria-label') || el.dataset?.scope || '';
-        if (!name) continue;
-        const r = useRect ? el.getBoundingClientRect?.() : null;
-        if (useRect && r && Number.isFinite(r.left) && Number.isFinite(r.right) && (Number(r.width) > 0 || r.right !== r.left)) {
-          if (r.left < lRect.left - 2) hiddenLeft.push(name);
-          if (r.right > lRect.right + 2) hiddenRight.push(name);
-        } else if (Number.isFinite(el.offsetLeft) && Number.isFinite(el.offsetWidth)) {
-          if (el.offsetLeft < scrollLeft - 2) hiddenLeft.push(name);
-          if (el.offsetLeft + el.offsetWidth > scrollLeft + clientWidth + 2) hiddenRight.push(name);
-        }
-      }
-    }
-    if (prevBtn) {
-      const hidePrev = !overflowLeft;
-      if (prevBtn._orbitHidden !== hidePrev) {
-        prevBtn._orbitHidden = hidePrev;
-        prevBtn.toggleClass?.('is-hidden', hidePrev);
-        prevBtn.setAttribute?.('aria-hidden', String(hidePrev));
-      }
-      const tip = hiddenLeft.length ? t.switcherPrevFolders(hiddenLeft) : t.switcherPrev;
-      if (prevBtn.dataset?.tip !== tip) {
-        if (prevBtn.dataset) prevBtn.dataset.tip = tip;
-        prevBtn.setAttribute?.('aria-label', tip);
-        setTooltip?.(prevBtn, tip, { placement: 'bottom' });
-      }
-    }
-    if (nextBtn) {
-      const hideNext = !overflowRight;
-      if (nextBtn._orbitHidden !== hideNext) {
-        nextBtn._orbitHidden = hideNext;
-        nextBtn.toggleClass?.('is-hidden', hideNext);
-        nextBtn.setAttribute?.('aria-hidden', String(hideNext));
-      }
-      const countText = overflowRight && hiddenRight.length ? `+${hiddenRight.length}` : '';
-      if (nextBtn.dataset && nextBtn.dataset.count !== countText) {
-        nextBtn.dataset.count = countText;
-        nextBtn.setAttribute?.('data-count', countText);
-      }
-      const tip = hiddenRight.length ? t.switcherHiddenFolders(hiddenRight) : t.switcherNext;
-      if (nextBtn.dataset?.tip !== tip) {
-        if (nextBtn.dataset) nextBtn.dataset.tip = tip;
-        nextBtn.setAttribute?.('aria-label', tip);
-        setTooltip?.(nextBtn, tip, { placement: 'bottom' });
-      }
-    }
-  }
-
-  setAgentFolded(folded) {
-    return this.setSectionFolded(AGENT, folded);
-  }
-
-  setSectionFolded(key, folded) {
-    const changed = this.sections.setFolded(key, folded);
-    for (const view of this.explorerViews()) if (this.rows.has(view)) this.paintRow(view);
-    return changed;
-  }
-
-  canFoldSection(key) {
-    if (!['upper', 'middle', AGENT].includes(key) || !this.isPanes() || !this.splitActive || this.isUnified()) return false;
-    return Boolean(this.paneView(key));
-  }
-
-  applySections() {
-    this.sections.apply();
-  }
-
-  removeRow(view) {
-    this.unwatchRowResize(view);
-    this.cancelSwitcherMeasure(view);
-    this.rows.get(view)?.remove();
-    this.rows.delete(view);
-    const container = this.containerOf(view);
-    if (container) {
-      container._orbitPane = false;
-      container.removeClass('split-explorer-pane');
-    }
-  }
-
-  createItem(view, kind, event) {
-    this.headerClick = view;
-    scheduleTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
-    const handler = kind === 'folder' ? view.onCreateNewFolderClick : view.onCreateNewNoteClick;
-    if (typeof handler === 'function') handler.call(view, event ?? (typeof MouseEvent === 'function' ? new MouseEvent('click') : null));
-    else view.createAbstractFile?.(kind, null, 'tab');
-  }
-
-  newMenu(view, event) {
-    const t = getT();
-    if (typeof Menu !== 'function') return;
-    const menu = new Menu();
-    menu.addItem((item) => item.setTitle(t.actionNewNote).setIcon('square-pen').onClick(() => this.createItem(view, 'file')));
-    menu.addItem((item) => item.setTitle(t.actionNewFolder).setIcon('folder-plus').onClick(() => this.createItem(view, 'folder')));
-    menu.showAtMouseEvent(event);
-  }
-
-  paneMenuEntries(view, { includeCreate = true, includeFolders = true } = {}) {
-    const t = getT();
-    const entries = [];
-    const pushSep = () => {
-      if (entries.length && !entries[entries.length - 1].separator) entries.push({ separator: true });
-    };
-    if (includeCreate) {
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.actionNewNote);
-          item.setIcon?.('square-pen');
-          item.onClick(() => this.createItem(view, 'file'));
-          return item;
-        },
-      });
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.actionNewFolder);
-          item.setIcon?.('folder-plus');
-          item.onClick(() => this.createItem(view, 'folder'));
-          return item;
-        },
-      });
-      pushSep();
-    }
-    if (includeFolders && this.isPanes() && this.paneOf(view) !== AGENT) {
-      const currentScope = this.scopeFolder(view)?.path ?? '';
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.showAllPane);
-          item.setIcon?.('folders');
-          item.setChecked?.(!currentScope);
-          item.onClick(() => this.setScope(view, ''));
-          return item;
-        },
-      });
-      for (const { folder, icon } of this.paneFolders(this.paneOf(view))) {
-        const path = folder.path;
-        entries.push({
-          apply: (item) => {
-            item.setTitle(folder.name);
-            item.setIcon?.(icon || 'folder');
-            item.setChecked?.(currentScope === path);
-            item.onClick(() => this.setScope(view, path, { toggle: true }));
-            return item;
-          },
-        });
-      }
-      pushSep();
-    }
-    if (typeof view.setSortOrder === 'function') {
-      for (const order of SORT_ORDERS) {
-        entries.push({
-          apply: (item) => {
-            item.setTitle(t.sortOrder[order]);
-            item.setChecked?.(view.sortOrder === order);
-            item.onClick(() => view.setSortOrder(order));
-            return item;
-          },
-        });
-      }
-      pushSep();
-    }
-    const tree = view.tree;
-    if (typeof tree?.setCollapseAll === 'function' || view.fileItems) {
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.collapseAll);
-          item.setIcon?.('chevrons-down-up');
-          item.onClick(() => void expandAllNonBlocking(view, true, () => Boolean(this.unloading)));
-          return item;
-        },
-      });
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.expandAll);
-          item.setIcon?.('chevrons-up-down');
-          item.onClick(() => void expandAllNonBlocking(view, false, () => Boolean(this.unloading)));
-          return item;
-        },
-      });
-    }
-    if (typeof view.onToggleAutoReveal === 'function') {
-      entries.push({
-        apply: (item) => {
-          item.setTitle(t.autoReveal);
-          item.setIcon?.('gallery-vertical');
-          item.setChecked?.(Boolean(view.autoRevealFile));
-          item.onClick(() => view.onToggleAutoReveal());
-          return item;
-        },
-      });
-    }
-    while (entries.length && entries[entries.length - 1].separator) entries.pop();
-    return entries;
-  }
-
-  applyMenuEntries(menu, entries) {
-    for (const entry of entries) {
-      if (entry.separator) menu.addSeparator?.();
-      else menu.addItem((item) => entry.apply(item));
-    }
-  }
-
-  populatePaneMenu(menu, view, { includeCreate = true, includeFolders = true } = {}) {
-    this.applyMenuEntries(menu, this.paneMenuEntries(view, { includeCreate, includeFolders }));
-  }
-
-  addPaneOptionsMenu(menu, view, own = (item) => item) {
-    const t = getT();
-    const entries = this.paneMenuEntries(view, { includeCreate: false, includeFolders: true });
-    const items = entries.filter((entry) => !entry.separator);
-    if (items.length === 0) return;
-    let usedSubmenu = false;
-    menu.addItem((menuItem) => {
-      if (typeof menuItem.setSubmenu === 'function') {
-        own(menuItem);
-        menuItem.setSection?.('pane-view');
-        menuItem.setTitle(t.paneOptions);
-        menuItem.setIcon?.('sliders-horizontal');
-        const sub = menuItem.setSubmenu();
-        if (sub) {
-          usedSubmenu = true;
-          this.applyMenuEntries(sub, entries);
-          return;
-        }
-      }
-      own(menuItem);
-      menuItem.setSection?.('pane-view');
-      items[0].apply(menuItem);
-    });
-    if (!usedSubmenu) {
-      for (const entry of items.slice(1)) {
-        menu.addItem((menuItem) => {
-          own(menuItem);
-          menuItem.setSection?.('pane-view');
-          entry.apply(menuItem);
-        });
-      }
-    }
-  }
-
-  moreMenu(view, event) {
-    if (typeof Menu !== 'function' || !view) return;
-    const menu = new Menu();
-    this.populatePaneMenu(menu, view, { includeCreate: true, includeFolders: true });
-    menu.showAtMouseEvent(event);
-  }
-
-  folderMenu(view, folder, event) {
-    if (typeof Menu !== 'function' || !view || !(folder instanceof TFolder)) return;
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    this.setTarget(view, folder);
-    if (this.splitActive) {
-      cancelTimeout(this.contextTimer);
-      this.contextView = view;
-      this.contextTimer = scheduleTimeout(() => {
-        if (this.contextView === view) this.contextView = null;
-      }, 0);
-    }
-    const t = getT();
-    const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
-    const menu = new Menu();
-    menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newNoteHere).setIcon('square-pen')
-      .onClick(() => view.createAbstractFile?.('file', folder, false)));
-    menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newFolderHere).setIcon('folder-plus')
-      .onClick(() => view.createAbstractFile?.('folder', folder, false)));
-    this.app.workspace?.trigger?.('file-menu', menu, folder, 'file-explorer-context-menu', view.leaf ?? null);
-    if (!menu._splitExplorerHandled) {
-      this.addMenuItems(menu, [folder], 'file-explorer-context-menu', view.leaf ?? null);
-    }
-    menu.showAtMouseEvent?.(event);
-  }
-
-  dropOnFolderIcon(items, path, over) {
-    const folder = this.vaultItem(path);
-    if (!(folder instanceof TFolder) || !this.splitActive || this.isUnified()) return null;
-    items = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
-    if (items.length === 0 || items.some((item) => item instanceof TFolder && inside(path, item.path))) return null;
-    const archive = this.isArchiveDrop(items, path);
-    const moves = items.filter((item) => archive || parentOf(item.path).toLowerCase() !== path.toLowerCase());
-    const targetSection = archive ? this.sectionOfPath(path) : HUMAN;
-    const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
-    const cross = !archive && (from ? from !== targetSection : items.some((item) => this.classifier.sectionOf(item) !== targetSection));
-    if (moves.length === 0 && !cross) return null;
-    const refusal = this.moveRefusal(moves, path, archive, { quiet: over });
-    if (refusal) {
-      if (!over) this.noticeRefusal(refusal);
-      return null;
-    }
-    if (!over) {
-      this.endDrag();
-      this.dropItems(items, path, { section: targetSection, archive, notify: cross || archive });
-    }
-    return archive ? getT().archiveMenu : getT().dropInto(folder.name);
+  noticeUndo(msg, entry) {
+    if (!entry || typeof document === 'undefined') { new Notice(msg, 5e3); return; }
+    const frag = document.createDocumentFragment(), btn = document.createElement('button');
+    btn.className = 'split-explorer-notice-undo'; btn.textContent = getT().undo;
+    frag.append(document.createTextNode(msg), btn);
+    const n = new Notice(frag, 8e3);
+    btn.addEventListener('click', (e) => { e.stopPropagation(); n.hide?.(); this.undo(entry); });
   }
 
   hidesExtension(file) {
     if (!(file instanceof TFile)) return false;
-    const list = this.settings?.hiddenExtensions;
-    if (list?.length) {
-      if (this._hiddenExtList !== list || !this._hiddenExtSet) {
-        this._hiddenExtList = list;
-        this._hiddenExtSet = new Set(list.map((ext) => String(ext).toLowerCase()));
-      }
+    const ls = this.settings?.hiddenExtensions;
+    if (ls?.length) {
+      if (this._hiddenExtList !== ls || !this._hiddenExtSet) { this._hiddenExtList = ls; this._hiddenExtSet = new Set(ls.map((e) => String(e).toLowerCase())); }
       const ext = file.extension;
       if (this._hiddenExtSet.has(ext) || (typeof ext === 'string' && this._hiddenExtSet.has(ext.toLowerCase()))) return true;
     }
     return this.isHistoryPath(file.path);
   }
 
-  apiPaneFolders() {
-    if (!this.isPanes() || !this.splitActive) return null;
-    const paths = (pane) => this.paneFolders(pane).map(({ folder }) => folder.path);
-    const agent = this.app.vault.getRoot().children
-      .filter((item) => item instanceof TFolder && !isHiddenPath(item.path) && this.classifier.sectionOf(item) === AGENT)
-      .map((folder) => folder.path).sort((a, b) => a.localeCompare(b));
-    return { upper: paths('upper'), middle: paths('middle'), agent };
-  }
-
-  propertyOrder() {
-    return this.suite?.propertyOrder?.() ?? CORE_PROPERTY_ORDER;
-  }
-
-  markKind(item, section) {
+  markKind(item, s) {
     const el = item?.el;
     if (!el?.toggleClass) return;
-    const file = item.file;
-    const gen = this.classifier.generation;
-    if (el._orbitKindGen === gen && el._orbitKindSection === section && el._orbitKindFile === file) return;
-    el._orbitKindGen = gen;
-    el._orbitKindSection = section;
-    el._orbitKindFile = file;
+    const f = item.file, gen = this.classifier.generation;
+    if (el._orbitKindGen === gen && el._orbitKindSection === s && el._orbitKindFile === f) return;
+    el._orbitKindGen = gen; el._orbitKindSection = s; el._orbitKindFile = f;
     let next = '';
-    if (section && file) {
-      const desc = describeFast(file);
-      if (desc.folder) {
-        const masks = this.classifier.masksOf(file);
-        const bit = BIT[section];
-        if (!(masks.none & bit)) {
-          next = (masks.record & bit) ? 'record' : (masks.audit & bit) ? 'audit' : '';
-        }
-      } else if (this.classifier.sectionOf(file) === section) {
-        next = this.classifier.kindOf(file) ?? '';
-      }
+    if (s && f) {
+      if (describeFast(f).folder) { const m = this.classifier.masksOf(f), b = BIT[s]; if (!(m.none & b)) next = (m.record & b) ? 'record' : (m.audit & b) ? 'audit' : ''; }
+      else if (this.classifier.sectionOf(f) === s) next = this.classifier.kindOf(f) ?? '';
     }
     if (el._orbitKind === next) return;
     el._orbitKind = next;
-    el.toggleClass('split-explorer-record', next === 'record');
-    el.toggleClass('split-explorer-audit', next === 'audit');
+    el.toggleClass('split-explorer-record', next === 'record'); el.toggleClass('split-explorer-audit', next === 'audit');
   }
 
-  newestFirst(items) {
-    return newestFirst(items, (item) => item?.file instanceof TFolder, (item) => (item?.file instanceof TFile ? item.file.basename : item?.file?.name));
+  newestFirst(items) { return newestFirst(items, (i) => i?.file instanceof TFolder, (i) => (i?.file instanceof TFile ? i.file.basename : i?.file?.name)); }
+
+  onVaultChange(file, name) {
+    if (name === 'delete') { this.suite?.onFileDeleted?.(file); for (const p of Object.keys(this.targets)) if (inside(this.targets[p], file.path)) delete this.targets[p]; }
+    if (!this.unseen(file, name)) this.classifier.forget(file, [this.parentFolder(file.path)]);
   }
 
-  paintModeButtons(view) {
-    const t = getT();
-    let buttons = this.modeButtons.get(view);
-    if (!buttons || !buttons.record.isConnected || !buttons.audit.isConnected) {
-      if (typeof view.headerDom?.addNavButton !== 'function') return;
-      buttons?.record?.remove();
-      buttons?.audit?.remove();
-      buttons = {};
-      for (const kind of KINDS) {
-        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
-        if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
-        buttons[kind] = el;
-      }
-      this.modeButtons.set(view, buttons);
+  unseen(file, name, oldPath = null) {
+    if (!(file instanceof TFile) || this.classifier.isDisplayable(file)) return false;
+    const cnt = (p) => this.parentFolder(p)?.children?.length ?? 0;
+    return name === 'create' ? cnt(file.path) > 1 : name === 'delete' ? cnt(file.path) > 0 : name !== 'rename' || (cnt(file.path) > 1 && (typeof oldPath !== 'string' || cnt(oldPath) > 0));
+  }
+
+  parentFolder(p) { const par = parentOf(p), f = par ? this.vaultItem(par) : this.app.vault.getRoot?.(); return f instanceof TFolder ? f : null; }
+
+  onMetadataChanged(file) {
+    if (!isNote(file)) return;
+    this.suite?.onNoteMetadata?.(file);
+    const c = this.classifier, k = c.properties.has(file), b = c.properties.get(file), a = c.propertySection(file), pd = c.pending.get(file);
+    if (pd && pd.expect === a) this.clearPending(file);
+    const tk = c.tagKinds.has(file), tb = c.tagKinds.get(file), ta = c.tagKindOf(file);
+    if ((k ? b !== a : a !== null) || (tk ? tb !== ta : ta !== null)) { c.forget(file, [file.parent]); this.relistSoon([file]); }
+  }
+
+  onRename(file, oldPath) {
+    if (typeof oldPath !== 'string') return;
+    const lo = oldPath.toLowerCase(), dir = file instanceof TFolder;
+    const carried = (this.carried ?? []).some(({ from, to }) => lo.startsWith(`${from.toLowerCase()}/`) && `${to}${oldPath.slice(from.length)}` === file.path);
+    if (dir) { (this.carried ??= []).push({ from: oldPath, to: file.path }); if (!this.carryTimer) this.carryTimer = scheduleTimeout(() => { this.carryTimer = null; this.carried = []; }, 0); }
+    this.suite?.onFileRenamed?.(file);
+    for (const pane of Object.keys(this.targets ?? {})) { const p = this.targets[pane]; if (p && inside(p, oldPath)) this.targets[pane] = file.path + p.slice(oldPath.length); }
+    const forget = () => { if (!this.unseen(file, 'rename', oldPath)) this.classifier.forget(file, [file.parent, this.parentFolder(oldPath)]); };
+    if (carried) { forget(); return; }
+    const sameCase = lo === file.path.toLowerCase();
+    if (dir && this.reveals) this.renameReveals(oldPath, file.path);
+    if (dir && this.scopes && oldPath && !oldPath.includes('/')) {
+      let ch = false;
+      for (const pane of Object.keys(this.scopes)) if (this.scopes[pane] === oldPath) { this.scopes[pane] = !sameCase && file.path.includes('/') ? '' : file.path; ch = true; }
+      if (ch) this.saveScopes();
     }
-    for (const kind of KINDS) {
-      const el = buttons[kind];
-      const active = Boolean(this.modeOf(view)[kind]);
-      el.toggleClass('is-active', active);
-      el.setAttribute('aria-pressed', String(active));
-      const tip = t.modeButton[kind];
-      if (el.dataset.tip !== tip) {
-        el.dataset.tip = tip;
-        el.setAttribute('aria-label', tip);
-        setTooltip?.(el, tip);
-      }
-    }
-  }
-
-  removeModeButtons(view) {
-    const buttons = this.modeButtons.get(view);
-    buttons?.record?.remove();
-    buttons?.audit?.remove();
-    this.modeButtons.delete(view);
-  }
-
-  setMode(view, kind, on) {
-    const pane = this.modePane(view);
-    if (!KINDS.includes(kind) || (this.isPanes() && pane === AGENT) || this.isSpecialListOpen(view)) return;
-    this.modes[pane] = { ...this.modes[pane], [kind]: Boolean(on) };
-    this.decorate(view);
-    const section = this.viewSection(view);
-    if (!section) return;
-    this.refreshFolders(view, this.foldersWith(view, section, kind));
-  }
-
-  homeOf(item, section) {
-    const path = [];
-    for (let level = item; level && !isRoot(level); level = level.parent) path.unshift(level);
-    const outer = path.find((level) => !this.classifier.visible(level, section)) ?? item;
-    return outer.parent && !isRoot(outer.parent) ? outer.parent.path : '';
-  }
-
-  foldersWith(view, section, kind, under = null) {
-    const folders = [];
-    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
-    const start = under ?? root;
-    const walk = (folder) => {
-      if (!(this.classifier.masksOf(folder)[kind] & BIT[section])) return;
-      folders.push(folder);
-      for (const child of folder.children) if (child instanceof TFolder) walk(child);
-    };
-    walk(start);
-    if (!folders.includes(root) && !under) folders.unshift(root);
-    return folders;
-  }
-
-  refreshFolders(view, folders) {
-    const scroll = view.tree?.infinityScroll, container = view.navFileContainerEl;
-    if (!scroll || !container || typeof view.getSortedFolderItems !== 'function') {
-      view.requestSort?.();
-      return;
-    }
-    const anchor = this.anchorRow(container);
-    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
-    for (const folder of folders) {
-      if (folder === root || isRoot(folder)) {
-        if (scroll.rootEl?.vChildren) {
-          scroll.rootEl.vChildren.setChildren(view.getSortedFolderItems(this.app.vault.getRoot()));
-          scroll.invalidate(scroll.rootEl, true);
-        }
-        continue;
-      }
-      const item = view.fileItems?.[folder.path];
-      if (!item || typeof item.sort !== 'function') continue;
-      item.sort();
-      scroll.invalidate(item, true);
-    }
-    if (view.tree?.filter) view.tree.applySearchFilter?.();
-    scroll.compute();
-    if (anchor) {
-      const row = container.querySelector(`.tree-item-self[data-path="${CSS.escape(anchor.path)}"]`);
-      if (row) container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.offset;
-    }
-  }
-
-  anchorRow(container) {
-    const top = container.getBoundingClientRect().top;
-    for (const row of container.querySelectorAll('.tree-item-self[data-path]')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.height && rect.bottom > top) return { path: row.dataset.path, offset: rect.top - top };
-    }
-    return null;
-  }
-
-  loadReveals() {
-    const saved = this.app.loadLocalStorage(REVEALS_KEY);
-    return new Set(Array.isArray(saved) ? saved.filter((key) => typeof key === 'string' && /^(?:record|audit):/.test(key)) : []);
-  }
-
-  saveReveals() {
-    this.app.saveLocalStorage(REVEALS_KEY, this.reveals.size ? [...this.reveals].sort() : null);
-  }
-
-  revealIn(folder, kind, on) {
-    const key = `${kind}:${folder && !isRoot(folder) ? folder.path : ''}`;
-    if (on) this.reveals.add(key);
-    else this.reveals.delete(key);
-    this.saveReveals();
-    for (const view of this.explorerViews()) {
-      const section = this.viewSection(view);
-      if (!section) continue;
-      const folders = this.foldersWith(view, section, kind, folder);
-      if (folders.length) this.refreshFolders(view, folders);
-    }
-  }
-
-  uncover(view, item, section) {
-    if (!section || this.listed(view, item, section)) return;
-    const kind = KINDS.find((each) => this.classifier.visible(item, section, each));
-    if (!kind) return;
-    const home = this.homeOf(item, section);
-    const folder = home ? this.vaultItem(home) : this.app.vault.getRoot();
-    if (folder instanceof TFolder) this.revealIn(folder, kind, true);
-  }
-
-  renameReveals(oldPath, newPath) {
-    let changed = false;
-    for (const key of [...this.reveals]) {
-      const at = key.indexOf(':'), path = key.slice(at + 1);
-      if (!path || !inside(path, oldPath)) continue;
-      this.reveals.delete(key);
-      this.reveals.add(`${key.slice(0, at)}:${renamedPath(path, oldPath, newPath)}`);
-      changed = true;
-    }
-    if (changed) this.saveReveals();
-  }
-
-  kindCounts() {
-    const { classifier } = this;
-    if (this.kindTotals?.generation !== classifier.generation) {
-      const totals = { generation: classifier.generation, record: 0, audit: 0 };
-      for (const file of this.app.vault.getFiles()) {
-        const kind = classifier.isDisplayable(file) ? classifier.kindOf(file) : null;
-        if (kind) totals[kind] += 1;
-      }
-      this.kindTotals = totals;
-    }
-    return this.kindTotals;
-  }
-
-  apiKind(path) {
-    if (typeof path !== 'string') return null;
-    const clean = normalizePath(path.replace(/\/+$/, ''));
-    if (!clean || /[\\\x00-\x1f]/.test(clean) || !clean.split('/').every((p) => p && p !== '.' && p !== '..')) return null;
-    const item = this.vaultItem(clean);
-    if (item) return { kind: this.classifier.kindOf(item) };
-    const own = ruleKind(this.classifier.kinds, { path: clean, name: clean.split('/').pop(), folder: false });
-    if (own !== undefined) return { kind: own };
-    for (let folder = parentOf(clean); folder; folder = parentOf(folder)) {
-      const existing = this.vaultItem(folder);
-      if (existing) return { kind: this.classifier.kindOf(existing) };
-      const rule = ruleKind(this.classifier.kinds, { path: folder, name: folder.split('/').pop(), folder: true });
-      if (rule !== undefined) return { kind: rule };
-    }
-    return { kind: null };
-  }
-
-  async markItems(items, kind, set) {
-    const notes = items.filter(isNote), others = items.filter((item) => !isNote(item));
-    if (others.length && !this.mayWriteRules()) {
-      this.noticeRefusal('protected');
-      return null;
-    }
-    await runBounded(notes, BULK_CONCURRENCY, (note) => this.writeKindTag(note, kind, set));
-    if (others.length === 0) return null;
-    const change = this.beginChange();
-    const rules = { vault: false, device: false };
-    const target = this.settings.moves === 'device' ? 'device' : 'vault';
-    for (const item of others) {
-      const next = kindRulesFor(this.vaultText, this.settings.rules, describe(item), kind, set,
-        this.classifier.kindOf(item.parent), target);
-      if (next.text !== this.vaultText) {
-        this.vaultText = next.text;
-        rules.vault = true;
-      }
-      if (!sameLines(next.device, this.settings.rules)) {
-        this.settings.rules = next.device;
-        rules.device = true;
-      }
-      this.classifier.setRules(this.allRules());
-    }
-    this.saveRuleChanges(change, rules, others);
-    return this.endChange(change, {
-      type: 'fold',
-      record: set,
-      ...(kind === 'audit' ? { as: 'audit' } : {}),
-      items: others.map((item) => ({ path: item.path, kind: kindOf(item) })),
-    });
-  }
-
-  async writeKindTag(file, kind, set) {
-    this.watchWindow();
-    try {
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-        setKindTag(frontmatter, kind, set, this.propertyOrder());
+    if (sameCase) { forget(); return; }
+    const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path), now = Date.now();
+    this.pulls = this.pulls.filter((p) => (p.landedAt ? now - p.landedAt <= PULL_ECHO_DRAIN_MS : now - p.startedAt <= PULL_IN_FLIGHT_MAX_MS));
+    const echo = this.pulls.some((p) => pullAppliesRename(p, oldPath, file.path)), locked = !this.mayWriteRules() || echo;
+    const next = own || locked ? null : renameInRules(this.settings.rules, oldPath, file.path), hidden = own || echo ? null : renameInRules(this.settings.hidden, oldPath, file.path);
+    if (next) this.settings.rules = next;
+    if (hidden) { this.settings.hidden = hidden; this.syncHidden(); }
+    if (own) { if (hidden) this.persistSettings(); forget(); return; }
+    if (next || hidden) this.persistSettings();
+    const text = locked || this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
+    if (text !== null) this.writeVaultRules(text, this.vaultText, { allowMerge: true });
+    if (next) this.classifier.setRules(this.allRules());
+    forget();
+    if (!echo) {
+      this.record({ type: 'rename', from: oldPath, to: file.path }, {
+        onlyIf: () => this.historyExists && !(Array.isArray(this.historyCache) && shouldSuppressPulledRename(this.historyCache.filter((e) => e?.device !== this.deviceId), oldPath, file.path))
+          && (Boolean(next) || text !== null || (this.historyNames ? namesPath(this.historyNames, oldPath) : dir || isNote(file))),
       });
-    } catch (error) {
-      console.error('Orbit Split View: could not update the tags of', file.path, error);
-      this.report('error', 'tag.write', undefined, { path: file.path, error: errorInfo(error) });
-      new Notice(getT().writeFailed(file.path));
     }
   }
 
-  installHidden() {
-    const adapter = this.app.vault.adapter;
-    this.showRules = parseShowList(this.settings.hidden);
-    this.hiddenActive = true;
-    this.hiddenSync = Promise.resolve();
-    this.hiddenSupported = adapterSupported(adapter);
-    if (!this.hiddenSupported) return;
-    this.register(installHiddenAdapter(adapter, (path) => this.showsHidden(path), (original) => {
-      this.reconcileDeletion = original;
-    }));
-  }
+  _showRule(p, name = p.split('/').pop()) { return ruleSection(this.showRules ?? [], { path: p, name, folder: true }); }
+  showsHidden(p) { return this.hiddenActive !== false && this.hiddenVisibility(p).shown; }
+  hiddenVisibility(p) { return hiddenVisibility(p, this.showRules ?? [], this.app.vault.configDir, this.settings.showHidden); }
 
-  showsHidden(path) {
-    return this.hiddenActive !== false && this.hiddenVisibility(path).shown;
-  }
-
-  hiddenVisibility(path) {
-    return hiddenVisibility(path, this.showRules ?? [], this.app.vault.configDir, this.settings.showHidden);
-  }
-
-  hiddenDefaultSection(path) {
+  hiddenDefaultSection(p) {
     if (!this.settings.showHidden) return null;
-    const s = String(path);
-    const slash = s.lastIndexOf('/');
-    if (s.charCodeAt(slash + 1) !== 46) return null;
-    if (slash > 0 && isHiddenPath(s.slice(0, slash))) return null;
-    const name = slash < 0 ? s : s.slice(slash + 1);
-    if (ruleSection(this.showRules ?? [], { path: s, name, folder: true }) === AGENT) return null;
-    return this.settings.hiddenSection;
+    const s = String(p), sl = s.lastIndexOf('/');
+    if (s.charCodeAt(sl + 1) !== 46 || (sl > 0 && isHiddenPath(s.slice(0, sl)))) return null;
+    return this._showRule(s, sl < 0 ? s : s.slice(sl + 1)) === AGENT ? null : this.settings.hiddenSection;
   }
 
-  listedHidden(path) {
+  listedHidden(p) {
     if (!this.settings.showHidden) return null;
-    const names = String(path).split('/');
-    const first = names.findIndex((name) => name.startsWith('.'));
-    if (first < 0) return null;
-    const outer = names.slice(0, first + 1).join('/');
-    return ruleSection(this.showRules ?? [], { path: outer, name: names[first], folder: true }) === AGENT ? outer : null;
+    const ps = String(p).split('/'), i = ps.findIndex((n) => n[0] === '.');
+    if (i < 0) return null;
+    const o = ps.slice(0, i + 1).join('/');
+    return this._showRule(o, ps[i]) === AGENT ? o : null;
   }
 
   syncHidden({ invalidate = true } = {}) {
@@ -13803,1579 +9266,527 @@ class SplitExplorerCorePlugin extends Plugin {
     if (invalidate) this.classifier?.invalidate();
     if (!this.hiddenSupported) return this.hiddenSync;
     this.watchWindow();
-    this.hiddenSync = this.hiddenSync
-      .then(() => this.reconcileHidden())
-      .catch((error) => console.error('Orbit Split View: could not update hidden folders', error));
-    return this.hiddenSync;
+    return (this.hiddenSync = this.hiddenSync.then(() => reconcileHiddenOnAdapter(this, this.reconcileDeletion)).catch((e) => console.error('Orbit Split View: could not update hidden folders', e)));
   }
 
-  async reconcileHidden() {
-    await reconcileHiddenOnAdapter(this, this.reconcileDeletion);
-  }
+  async hiddenRootFolders() { try { return (await this.app.vault.adapter.list('/')).folders.map((p) => p.split('/').pop()).filter((n) => n[0] === '.').sort((a, b) => a.localeCompare(b)); } catch { return []; } }
 
-  forgetHidden() {
-    this.hiddenActive = false;
-    if (!this.hiddenSupported || !this.reconcileDeletion) return;
-    restoreHiddenOnUnload(this.app, this.reconcileDeletion);
-  }
-
-  async hiddenRootFolders() {
-    try {
-      const { folders } = await this.app.vault.adapter.list('/');
-      return folders.map((path) => path.split('/').pop()).filter((name) => name.startsWith('.')).sort((a, b) => a.localeCompare(b));
-    } catch {
-      return [];
-    }
-  }
-
-  async setHiddenFolder(path, choice) {
-    const show = choice === 'default' ? null : choice !== 'hidden';
-    const saved = await this.updateSettings({ hidden: linesForShow(this.settings.hidden, path, show) });
-    if (!saved || choice === 'hidden') return;
+  async setHiddenFolder(p, choice) {
+    if (!(await this.updateSettings({ hidden: linesForShow(this.settings.hidden, p, choice === 'default' ? null : choice !== 'hidden') })) || choice === 'hidden') return;
     await this.hiddenSync;
-    const folder = this.vaultItem(path);
-    if (!folder) return;
-    if (choice !== 'default') {
-      if (this.classifier.sectionOf(folder) !== choice) await this.moveItems([folder], choice);
-      return;
+    const f = this.vaultItem(p);
+    if (!f) return;
+    if (choice !== 'default') { if (this.classifier.sectionOf(f) !== choice) await this.moveItems([f], choice); return; }
+    const named = (l) => isLiteralLineFor(l, p);
+    if (splitText(this.vaultText).some(named) || this.settings.rules.some(named)) {
+      await this.moveItems([f], ruleSection(parseRules(sourcedLines(this.vaultText, this.settings.rules).filter((l) => !named(l.text))), describe(f)) ?? this.classifier.fallbackSection(f));
     }
-    const named = (line) => isLiteralLineFor(line, path);
-    if (!splitText(this.vaultText).some(named) && !this.settings.rules.some(named)) return;
-    const others = sourcedLines(this.vaultText, this.settings.rules).filter((line) => !named(line.text));
-    await this.moveItems([folder], ruleSection(parseRules(others), describe(folder)) ?? this.classifier.fallbackSection(folder));
   }
 
-  hiddenChoice(path) {
-    const line = ruleSection(this.showRules ?? [], { path, name: path.split('/').pop(), folder: true });
-    if (!this.showsHidden(path)) return line === HUMAN || this.settings.showHidden ? 'hidden' : 'default';
-    const section = this.sectionOfPath(path);
-    return line !== AGENT && section === this.hiddenDefaultSection(path) ? 'default' : section;
+  hiddenChoice(p) {
+    const l = this._showRule(p);
+    if (!this.showsHidden(p)) return l === HUMAN || this.settings.showHidden ? 'hidden' : 'default';
+    const s = this.sectionOfPath(p);
+    return l !== AGENT && s === this.hiddenDefaultSection(p) ? 'default' : s;
   }
 
   sectionCounts() {
-    const counts = { [AGENT]: 0, [HUMAN]: 0, hidden: 0 };
-    for (const item of this.app.vault.getAllLoadedFiles()) {
-      if (isRoot(item)) continue;
-      const listed = item instanceof TFolder || this.classifier.isDisplayable(item);
-      if (listed && isHiddenPath(item.path)) counts.hidden += 1;
-      if (listed && item instanceof TFile) counts[this.classifier.sectionOf(item)] += 1;
+    const c = { [AGENT]: 0, [HUMAN]: 0, hidden: 0 };
+    for (const i of this.app.vault.getAllLoadedFiles()) {
+      if (isRoot(i)) continue;
+      const ok = i instanceof TFolder || this.classifier.isDisplayable(i);
+      if (ok && isHiddenPath(i.path)) c.hidden++;
+      if (ok && i instanceof TFile) c[this.classifier.sectionOf(i)]++;
     }
-    return counts;
+    return c;
   }
 
-  vaultItem(path) {
-    const item = this.app.vault.getAbstractFileByPath(path);
-    return item instanceof TFile || item instanceof TFolder ? item : null;
-  }
-
-  sectionOfPath(path) {
-    const item = this.vaultItem(path);
-    if (item) return this.classifier.sectionOf(item);
-    return ruleSection(this.classifier.rules, { path, name: path.split('/').pop(), folder: true })
-      ?? this.hiddenDefaultSection(path) ?? HUMAN;
-  }
-
-  addMenuItems(menu, files, source = null, leaf = null) {
-    if (menu && typeof menu === 'object') menu._splitExplorerHandled = true;
-    const t = getT();
-    const items = files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
-    const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
-    if (this.splitActive) this.suite?.guardMenu?.(menu, items);
-    const views = source === 'file-explorer-context-menu' ? this.explorerViews() : [];
-    const view = source === 'file-explorer-context-menu'
-      ? ((this.contextView && views.includes(this.contextView) ? this.contextView : null)
-        ?? (leaf?.view && views.includes(leaf.view) ? leaf.view : null)
-        ?? (views.includes(this.app.workspace.activeLeaf?.view) ? this.app.workspace.activeLeaf.view : null))
-      : null;
-    if (items.length === 1 && items[0] instanceof TFile && items[0].parent && view) {
-      const parent = items[0].parent;
-      menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newNoteHere).setIcon('square-pen')
-        .onClick(() => view.createAbstractFile?.('file', parent, false)));
-      menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newFolderHere).setIcon('folder-plus')
-        .onClick(() => view.createAbstractFile?.('folder', parent, false)));
-    }
-    if (items.length === 1) {
-      this.suite?.addSingleItemMenus?.(menu, items[0], own);
-    }
-    const tops = Boolean(this.refusalOf('move', items, undefined, { quiet: true }));
-    if (items.length && !tops) {
-      menu.addItem((menuItem) => own(menuItem)
-        .setSection('action')
-        .setTitle(items.length === 1 ? t.moveToMenu : t.moveManyToMenu(items.length))
-        .setIcon('folder-input')
-        .onClick(() => this.pickFolder(items)));
-    }
-    const archive = this.archivePath();
-    const archivable = archive && !tops ? items.filter((item) => !inside(item.path, archive) && !inside(archive, item.path)) : [];
-    if (archivable.length) {
-      menu.addItem((menuItem) => own(menuItem)
-        .setSection('action')
-        .setTitle(t.archiveMenu)
-        .setIcon('archive')
-        .onClick(() => this.archiveItems(archivable)));
-    }
-    if (!this.splitActive) return;
-    for (const section of SECTIONS) {
-      const movable = items.filter((item) => this.classifier.sectionOf(item) !== section);
-      if (movable.length === 0) continue;
-      menu.addItem((menuItem) => menuItem
-        .setSection('action')
-        .setTitle(items.length === 1 ? t.moveTo[section] : t.moveManyTo[section](movable.length))
-        .setIcon(ICONS[section])
-        .onClick(() => this.moveItems(movable, section)));
-    }
-    const folder = items.length === 1 && items[0] instanceof TFolder ? items[0] : null;
-    const section = folder ? this.classifier.revealSection(folder) : null;
-    if (folder && this.classifier.visible(folder, section)) {
-      for (const kind of KINDS) {
-        if (!(this.classifier.masksOf(folder)[kind] & BIT[section])) continue;
-        const on = this.reveals.has(`${kind}:${folder.path}`);
-        menu.addItem((menuItem) => menuItem
-          .setSection('action')
-          .setTitle(on ? t.hideHere[kind] : t.showHere[kind])
-          .setIcon(KIND_ICONS[kind])
-          .onClick(() => this.revealIn(folder, kind, !on)));
-      }
-    }
-    const { classifier } = this;
-    const untagged = (item) => {
-      const line = ruleKind(classifier.kinds, describe(item));
-      return line === undefined ? classifier.kindOf(item.parent) : line;
-    };
-    for (const kind of KINDS) {
-      const settable = items.filter((item) => classifier.kindOf(item) !== kind);
-      if (settable.length) {
-        menu.addItem((menuItem) => menuItem
-          .setSection('action')
-          .setTitle(items.length === 1 ? t.markMenu[kind] : t.markManyMenu[kind](settable.length))
-          .setIcon(KIND_ICONS[kind])
-          .onClick(() => this.markItems(settable, kind, true)));
-      }
-      const clearable = items.filter((item) => classifier.kindOf(item) === kind
-        && (!isNote(item) || (classifier.tagKinds.get(item) === kind && untagged(item) !== kind)));
-      if (clearable.length) {
-        menu.addItem((menuItem) => menuItem
-          .setSection('action')
-          .setTitle(items.length === 1 ? t.unmarkMenu[kind] : t.unmarkManyMenu[kind](clearable.length))
-          .setIcon('list-restart')
-          .onClick(() => this.markItems(clearable, kind, false)));
-      }
-    }
-    if (source === 'file-explorer-context-menu' && this.splitActive && this.isPanes() && view) {
-      this.addPaneOptionsMenu(menu, view, own);
-    }
-  }
-
-  async moveItems(items, section, type = 'move') {
-    if (items.some((item) => !isNote(item)) && !this.mayWriteRules()) {
-      this.noticeRefusal('protected');
-      return null;
-    }
-    const change = this.beginChange();
-    const moved = items.map((item) => ({ path: item.path, kind: kindOf(item), from: this.classifier.sectionOf(item) }));
-    const notes = [];
-    const rules = { vault: false, device: false };
-    for (const item of items) {
-      if (isNote(item)) notes.push(item);
-      else this.moveByRule(item, section, rules);
-    }
-    this.saveRuleChanges(change, rules, items);
-    await runBounded(notes, BULK_CONCURRENCY, (file) => this.moveNote(file, section, change));
-    return this.endChange(change, { type, section, items: moved });
-  }
-
-  exclusive(task) {
-    const run = (this.moveQueue ?? Promise.resolve()).then(async () => {
-      this.dropping = true;
-      try {
-        return await task();
-      } finally {
-        this.dropping = false;
-      }
-    });
-    this.moveQueue = run.catch(() => {});
-    return run;
-  }
-
-  moveByRule(item, section, rules = { vault: false, device: false }) {
-    const parent = this.classifier.fallbackSection(item);
-    let device;
-    if (this.settings.moves === 'vault') {
-      const next = vaultRulesForMove(this.vaultText, this.settings.rules, describe(item), section, parent);
-      if (next.text !== this.vaultText) {
-        this.vaultText = next.text;
-        rules.vault = true;
-      }
-      device = next.device;
-    } else {
-      device = linesForMove(this.settings.rules, describe(item), section, parent, ruleLinesOf(this.vaultText));
-    }
-    if (!sameLines(device, this.settings.rules)) {
-      this.settings.rules = device;
-      rules.device = true;
-    }
-    return rules;
-  }
-
-  moveNote(file, section, change = null) {
-    const expect = this.classifier.inheritedSection(file) === section ? null : section;
-    if (!this.classifier.pending.has(file) && this.classifier.propertySection(file) === expect) return Promise.resolve();
-    const before = this.currentProperty(file);
-    const value = expect ? { key: before?.key ?? this.settings.property, value: expect } : null;
-    return this.writeProperty(file, value, { section, change });
-  }
-
-  writeProperty(file, value, { section = null, change = null, expected } = {}) {
-    this.watchWindow();
-    const expect = toSection(value?.value);
-    const shown = section ?? expect ?? this.classifier.inheritedSection(file);
-    const property = this.settings.property;
-    this.setPending(file, shown, expect, value);
-    const pending = this.classifier.pending.get(file);
-    let before;
-    const write = (this.writes.get(file) ?? Promise.resolve())
-      .then(() => this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-        before = propertyEntry(frontmatter, property);
-        if (expected !== undefined && !sameValue(before, expected)) throw new StalePreviewError(file.path);
-        if (value && !compatibleProperty({ before: null, after: value }, property)) throw new Error('The section property name differs.');
-        if (before && (!value || before.key !== value.key)) delete frontmatter[before.key];
-        if (value) placeProperty(frontmatter, value.key, value.value, this.propertyOrder());
-      }))
-      .then(() => {
-        if (!sameValue(before, value)) change?.properties.push({ kind: 'property', path: file.path, before, after: value });
-        return true;
-      })
-      .catch((error) => {
-        console.error('Orbit Split View: could not update properties', error);
-        new Notice(error instanceof StalePreviewError ? getT().stalePlan : getT().writeFailed(file.path));
-        if (this.classifier.pending.get(file) === pending) this.clearPending(file);
-        if (change) change.failed = true;
-        this.refresh();
-        return false;
-      })
-      .finally(() => {
-        if (this.writes.get(file) === write) this.writes.delete(file);
-      });
-    this.writes.set(file, write);
-    return write;
-  }
-
-  currentProperty(file) {
-    const pending = this.classifier.pending.get(file);
-    if (pending && 'value' in pending) return pending.value;
-    const cache = this.app.metadataCache.getFileCache(file);
-    return cache ? propertyEntry(cache.frontmatter, this.settings.property) : undefined;
-  }
-
-  setPending(file, section, expect, value) {
-    this.clearPending(file);
-    const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-    const timer = schedule(() => {
-      if (this.classifier.pending.get(file)?.timer !== timer) return;
-      this.classifier.pending.delete(file);
-      this.classifier.forget(file, [file.parent]);
-      this.relist([file]);
-    }, PENDING_TIMEOUT);
-    this.classifier.pending.set(file, { section, expect, value, timer });
-    this.classifier.forget(file, [file.parent]);
-  }
-
-  clearPending(file) {
-    const pending = this.classifier.pending.get(file);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.classifier.pending.delete(file);
-  }
-
-  assignCreated(file, section) {
-    this.classifier.forget(file, [file.parent]);
-    if (this.classifier.sectionOf(file) === section) return;
-    if (!isNote(file) && !this.mayWriteRules()) return;
-    const change = this.beginChange();
-    const moved = [{ path: file.path, kind: kindOf(file), from: this.classifier.sectionOf(file) }];
-    let write = Promise.resolve();
-    if (isNote(file)) write = this.moveNote(file, section, change);
-    else {
-      const rules = this.moveByRule(file, section);
-      this.saveRuleChanges(change, rules, [file]);
-    }
-    write.then(() => this.endChange(change, { type: 'create', section, items: moved }));
-  }
-
-  onVaultChange(file, name) {
-    if (name === 'delete') {
-      this.suite?.onFileDeleted?.(file);
-      for (const pane of Object.keys(this.targets)) if (inside(this.targets[pane], file.path)) delete this.targets[pane];
-    }
-    if (this.unseen(file, name)) return;
-    this.classifier.forget(file, [this.parentFolder(file.path)]);
-  }
-
-  unseen(file, name, oldPath = null) {
-    if (!(file instanceof TFile) || this.classifier.isDisplayable(file)) return false;
-    const count = (path) => this.parentFolder(path)?.children?.length ?? 0;
-    if (name === 'create') return count(file.path) > 1;
-    if (name === 'delete') return count(file.path) > 0;
-    if (name === 'rename') return count(file.path) > 1 && (typeof oldPath !== 'string' || count(oldPath) > 0);
-    return true;
-  }
-
-  parentFolder(path) {
-    const parent = parentOf(path);
-    const folder = parent ? this.vaultItem(parent) : this.app.vault.getRoot?.();
-    return folder instanceof TFolder ? folder : null;
-  }
-
-  onMetadataChanged(file) {
-    if (!isNote(file)) return;
-    this.suite?.onNoteMetadata?.(file);
-    const { classifier } = this;
-    const known = classifier.properties.has(file);
-    const before = classifier.properties.get(file);
-    const after = classifier.propertySection(file);
-    const pending = classifier.pending.get(file);
-    if (pending && pending.expect === after) this.clearPending(file);
-    const tagKnown = classifier.tagKinds.has(file);
-    const tagBefore = classifier.tagKinds.get(file);
-    const tagAfter = classifier.tagKindOf(file);
-    const section = known ? before !== after : after !== null;
-    const kind = tagKnown ? tagBefore !== tagAfter : tagAfter !== null;
-    if (!section && !kind) return;
-    classifier.forget(file, [file.parent]);
-    this.relistSoon([file]);
-  }
-
-  onRename(file, oldPath) {
-    if (typeof oldPath !== 'string') return;
-    const carried = this.carriedRename(file, oldPath);
-    if (file instanceof TFolder) this.noteCarry(oldPath, file.path);
-    this.suite?.onFileRenamed?.(file);
-    for (const pane of Object.keys(this.targets ?? {})) {
-      const path = this.targets[pane];
-      if (path && inside(path, oldPath)) this.targets[pane] = file.path + path.slice(oldPath.length);
-    }
-    const forget = () => {
-      if (!this.unseen(file, 'rename', oldPath)) this.classifier.forget(file, [file.parent, this.parentFolder(oldPath)]);
-    };
-    if (carried) {
-      forget();
-      return;
-    }
-    if (oldPath.toLowerCase() === file.path.toLowerCase()) {
-      if (file instanceof TFolder && this.scopes && !oldPath.includes('/')) {
-        let changed = false;
-        for (const pane of Object.keys(this.scopes)) if (this.scopes[pane] === oldPath) { this.scopes[pane] = file.path; changed = true; }
-        if (changed) this.saveScopes();
-      }
-      if (file instanceof TFolder && this.reveals) this.renameReveals(oldPath, file.path);
-      forget();
-      return;
-    }
-    if (file instanceof TFolder && this.reveals) this.renameReveals(oldPath, file.path);
-    if (file instanceof TFolder && this.scopes && oldPath && !oldPath.includes('/')) {
-      let changed = false;
-      for (const pane of Object.keys(this.scopes)) {
-        if (this.scopes[pane] !== oldPath) continue;
-        this.scopes[pane] = file.path.includes('/') ? '' : file.path;
-        changed = true;
-      }
-      if (changed) this.saveScopes();
-    }
-    const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
-    const echo = this.isPullEcho(oldPath, file.path);
-    const locked = !this.mayWriteRules() || echo;
-    const next = own || locked ? null : renameInRules(this.settings.rules, oldPath, file.path);
-    const hidden = own || echo ? null : renameInRules(this.settings.hidden, oldPath, file.path);
-    if (next) this.settings.rules = next;
-    if (hidden) {
-      this.settings.hidden = hidden;
-      this.syncHidden();
-    }
-    if (own) {
-      if (hidden) this.persistSettings();
-      forget();
-      return;
-    }
-    if (next || hidden) this.persistSettings();
-    const text = locked || this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
-    if (text !== null) this.writeVaultRules(text, this.vaultText, { allowMerge: true });
-    if (next) this.classifier.setRules(this.allRules());
-    forget();
-    if (echo) return;
-    this.recordRename(oldPath, file.path, { rewrote: Boolean(next) || text !== null, kept: file instanceof TFolder || isNote(file) });
-  }
-
-  recordRename(from, to, { rewrote, kept }) {
-    return this.record({ type: 'rename', from, to }, {
-      onlyIf: () => {
-        if (!this.historyExists) return false;
-        if (Array.isArray(this.historyCache)) {
-          const others = this.historyCache.filter((entry) => entry?.device !== this.deviceId);
-          if (shouldSuppressPulledRename(others, from, to)) return false;
-        }
-        return rewrote || (this.historyNames ? namesPath(this.historyNames, from) : kept);
-      },
-    });
-  }
-
-  noteCarry(from, to) {
-    this.carried = this.carried ?? [];
-    this.carried.push({ from, to });
-    if (this.carryTimer) return;
-    const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-    this.carryTimer = schedule(() => {
-      this.carryTimer = null;
-      this.carried = [];
-    }, 0);
-  }
-
-  carriedRename(file, oldPath) {
-    const lower = oldPath.toLowerCase();
-    return (this.carried ?? []).some(({ from, to }) => lower.startsWith(`${from.toLowerCase()}/`)
-      && `${to}${oldPath.slice(from.length)}` === file.path);
-  }
-
-  allRules() {
-    return sourcedLines(this.vaultText, this.settings.rules);
-  }
-
-  async readVaultRules(strict = false) {
-    try {
-      const { adapter } = this.app.vault;
-      if (!(await adapter.exists(VAULT_RULES_FILE))) return null;
-      return await adapter.read(VAULT_RULES_FILE);
-    } catch (error) {
-      if (strict) throw error;
-      console.error('Orbit Split View: could not read .split-explorer', error);
-      return this.vaultText;
-    }
-  }
-
-  async loadVaultRules() {
-    if (this.unloading) return;
-    const text = await this.readVaultRules();
-    if (this.unloading || text === this.vaultText) return;
-    this.vaultText = text;
-    this.persistedVaultText = text;
-    this.noticeConflict();
-    this.classifier.setRules(this.allRules());
-    this.refresh();
-    this.redrawSettings();
-  }
-
-  noticeConflict() {
-    const conflicted = hasConflict(this.vaultText);
-    if (conflicted && !this.vaultConflict) new Notice(getT().conflictNotice, 10e3);
-    this.vaultConflict = conflicted;
-  }
-
-  writeVaultRules(text, expected, { allowMerge = false } = {}) {
-    this.watchWindow();
-    this.vaultText = text;
-    this.noticeConflict();
-    this.classifier.setRules(this.allRules());
-    this.vaultWrite = this.vaultWrite.then(async () => {
-      try {
-        let toWrite = text;
-        const disk = await this.readVaultRules(true);
-        if (expected !== undefined && (disk ?? '') !== (expected ?? '')) {
-          if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
-          const merged = mergeRuleText(expected ?? '', text ?? '', disk ?? '');
-          if (merged.conflict || merged.text === null) throw new Error('Concurrent changes to .split-explorer conflicted.');
-          toWrite = merged.text;
-          if (this.vaultText === text) {
-            this.vaultText = merged.text;
-            this.noticeConflict();
-            this.classifier.setRules(this.allRules());
-          }
-        }
-        await this.app.vault.adapter.write(VAULT_RULES_FILE, toWrite);
-        this.persistedVaultText = toWrite;
-        this.notifyGit();
-        return true;
-      } catch (error) {
-        console.error('Orbit Split View: could not write .split-explorer', error);
-        new Notice(getT().vaultWriteFailed);
-        if (this.vaultText === text) {
-          this.vaultText = await this.readVaultRules();
-          this.noticeConflict();
-          this.classifier.setRules(this.allRules());
-          this.refresh();
-        }
-        return false;
-      }
-    });
-    return this.vaultWrite;
-  }
-
-  async updateVaultRules(value) {
-    if (this.vaultText === null && !value.trim()) return;
-    const text = value.trim() ? `${value.replace(/\s+$/, '')}\n` : '';
-    if (text === this.vaultText) return;
-    const saved = await this.writeVaultRules(text, this.vaultText, { allowMerge: false });
-    this.refresh();
-    return saved;
-  }
-
-  async resolveConflict() {
-    const change = this.beginChange();
-    this.vaultText = withoutConflict(this.vaultText);
-    this.saveRuleChanges(change, { vault: true });
-    await this.endChange(change, { type: 'resolve' });
-  }
-
-  async shareDeviceRules() {
-    if (this.settings.rules.length === 0) return;
-    if (!this.mayWriteRules()) {
-      this.noticeRefusal('protected');
-      return false;
-    }
-    const change = this.beginChange();
-    const items = this.app.vault.getAllLoadedFiles().filter((item) => !isRoot(item)).map(describe);
-    const text = shareLines(this.vaultText, this.settings.rules, items);
-    const saved = await this.writeVaultRules(text, change.vault, { allowMerge: true });
-    if (!saved) return false;
-    change.rules.push({ change: { kind: 'vault', before: change.vault, after: this.vaultText }, saved: Promise.resolve(true) });
-    if (sameLines(this.settings.rules, change.device)) {
-      this.settings.rules = [];
-      change.rules.push({ change: { kind: 'device', before: change.device, after: [] }, saved: this.persistSettings() });
-    }
-    this.classifier.setRules(this.allRules());
-    this.refresh();
-    await this.endChange(change, { type: 'share' });
-    return true;
-  }
-
-  saveRuleChanges(change, { vault = false, device = false, allowMerge = true } = {}, items = null) {
-    if ((vault || device) && !this.mayWriteRules()) {
-      this.vaultText = change.vault;
-      this.settings.rules = [...change.device];
-      vault = device = false;
-      this.noticeRefusal('protected');
-    }
-    let destination = Promise.resolve(true);
-    if (vault && (change.vault ?? '') !== (this.vaultText ?? '')) {
-      const after = this.vaultText;
-      destination = this.writeVaultRules(after, change.vault, { allowMerge });
-      change.rules.push({ change: { kind: 'vault', before: change.vault, after }, saved: destination });
-    }
-    if (device && !sameLines(change.device, this.settings.rules)) {
-      const after = [...this.settings.rules];
-      change.rules.push({ change: { kind: 'device', before: change.device, after }, saved: this.persistSettings(destination) });
-    }
-    this.classifier.setRules(this.allRules());
-    if (items) this.relist(items, { subtree: true });
-    else this.refresh();
-  }
-
-  persistSettings(prerequisite = Promise.resolve(true)) {
-    const saved = this.sanitize(this.settings);
-    const dependent = this.settingsPending === true;
-    this.settingsPending = true;
-    const write = (this.settingsWrite ?? Promise.resolve(true)).then(async (previousSaved) => {
-      try {
-        if (dependent && !previousSaved) throw new Error('An earlier settings save failed. Retry the change.');
-        if (!await prerequisite) throw new Error('The destination rules were not saved.');
-        await this.saveData(saved);
-        this.savedSettings = saved;
-        return true;
-      } catch (error) {
-        console.error('Orbit Split View: could not save settings', error);
-        new Notice(getT().settingsWriteFailed);
-        if (sameValue(this.settings, saved)) {
-          this.settings = this.sanitize(this.savedSettings);
-          this.classifier.properties = new WeakMap();
-          this.classifier.setRules(this.allRules());
-          this.syncHidden();
-          this.refresh();
-        }
-        return false;
-      }
-    }).finally(() => {
-      if (this.settingsWrite === write) this.settingsPending = false;
-    });
-    this.settingsWrite = write;
-    return write;
-  }
-
-  async updateSettings(change) {
-    const { hidden, showHidden, layout, switcher } = this.settings;
-    Object.assign(this.settings, change);
-    this.settings = this.sanitize(this.settings);
-    this.showRules = parseShowList(this.settings.hidden);
-    this.classifier.properties = new WeakMap();
-    this.classifier.setRules(this.allRules());
-    const saved = await this.persistSettings();
-    this.applyLanguage();
-    this.refresh();
-    if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden({ invalidate: false });
-    if (layout !== this.settings.layout) await this.applyLayout();
-    else if (switcher !== this.settings.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();
-    this.publishChange();
-    return saved;
-  }
-
-  publishChange() {
-    this.app.workspace?.trigger?.('orbit-split-view:changed');
-    try {
-      const { changeBus } = __orbitUse("orbit-core/runtime/change-bus.js");
-      changeBus(this.app).publish('settings', { plugin: PLUGIN_ID });
-    } catch (error) {
-      this.report('warn', 'settings.publish', undefined, { error: errorInfo(error) });
-    }
-  }
-
-  async saveSwitcherEdit(value, expected) {
-    if (this.settings.switcher !== expected) {
-      new Notice(getT().staleDraft);
-      return false;
-    }
-    return this.updateSettings({ switcher: value });
-  }
-
-  async saveHiddenEdit(value, expected) {
-    if (!sameLines(this.settings.hidden, expected)) {
-      new Notice(getT().staleDraft);
-      return false;
-    }
-    return this.updateSettings({ hidden: cleanLines(value.split('\n')) });
-  }
-
-  rulesOf(scope) {
-    return scope === 'vault' ? this.vaultText : [...this.settings.rules];
-  }
-
-  async saveRulesEdit(scope, value, expected) {
-    if (!sameValue(this.rulesOf(scope), expected)) {
-      new Notice(getT().staleDraft);
-      return false;
-    }
-    const change = this.beginChange();
-    if (scope === 'vault') {
-      const text = value.trim() ? `${value.replace(/\s+$/, '')}\n` : '';
-      if ((this.vaultText ?? '') === text) return true;
-      this.vaultText = text;
-    } else this.settings.rules = cleanLines(value.split('\n'));
-    this.saveRuleChanges(change, { [scope]: true, allowMerge: false });
-    await this.endChange(change, { type: 'rules' });
-    return !change.failed;
-  }
-
-  redrawSettings() {
-    if (this.settingTab?.containerEl?.isShown?.()) this.settingTab.display();
-  }
-
-  loadDeviceId() {
-    const saved = this.app.loadLocalStorage(DEVICE_KEY);
-    if (typeof saved === 'string' && /^[0-9a-f]{6,16}$/.test(saved)) return saved;
-    const bytes = new Uint8Array(8);
-    window.crypto.getRandomValues(bytes);
-    const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-    this.app.saveLocalStorage(DEVICE_KEY, id);
-    return id;
-  }
-
-  beginChange() {
-    if (this.settings.history && this.historyExists !== true && !this.initialBaseline) {
-      this.initialBaseline = this.captureState();
-    }
-    return {
-      vault: this.vaultText,
-      device: [...this.settings.rules],
-      properties: [],
-      rules: [],
-      baseline: this.settings.history && this.historyExists !== true ? this.initialBaseline : null,
-    };
-  }
-
-  async endChange(change, entry) {
-    const changes = [];
-    for (const rule of change.rules) {
-      if (await rule.saved) changes.push(rule.change);
-      else change.failed = true;
-    }
-    changes.push(...change.properties);
-    const moves = change.paths ?? [];
-    if (change.pathsFirst) changes.unshift(...moves);
-    else changes.push(...moves);
-    if (changes.length === 0) return null;
-    if (change.baseline) await this.record({ type: 'snapshot', auto: 'first', state: change.baseline });
-    const recorded = await this.record({ ...entry, changes });
-    if (this.settings.history && !recorded) change.failed = true;
-    return recorded;
-  }
-
-  captureState() {
-    const properties = {};
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      const value = this.currentProperty(file);
-      if (value !== undefined && value !== null) properties[file.path] = value;
-    }
-    return { vault: this.vaultText, device: [...this.settings.rules], property: this.settings.property, properties };
-  }
-
-  currentState() {
-    return {
-      key: this.settings.property,
-      vault: this.vaultText,
-      device: [...this.settings.rules],
-      property: (path) => {
-        const file = this.vaultItem(path);
-        return file && isNote(file) ? this.currentProperty(file) : undefined;
-      },
-      notes: () => this.app.vault.getMarkdownFiles().filter((file) => this.currentProperty(file)).map((file) => file.path),
-      kind: (path) => this.kindAt(path),
-    };
-  }
-
-  async record(entry, { onlyIf = null } = {}) {
-    if (!this.settings.history) return null;
-    this.watchWindow();
-    const time = Math.max(Date.now(), (this.historyTime ?? 0) + 1);
-    this.historyTime = time;
-    const sequence = this.sequence++;
-    const actorTag = this.historyActorField?.();
-    let full = null;
-    this.historyWrite = this.historyWrite
-      .then(async () => {
-        await this.historyBasis();
-        if (entry.auto === 'first' && this.historyExists) return false;
-        if (onlyIf && !onlyIf()) return false;
-        this.historyClock = (this.historyClock ?? 0) + 1;
-        const refs = Array.isArray(this.historyHeads) && this.historyHeads.length ? [...this.historyHeads] : [];
-        full = {
-          v: HISTORY_VERSION,
-          id: `${time.toString(36)}-${this.deviceId}-${sequence.toString(36)}`,
-          time: new Date(time).toISOString(),
-          sequence,
-          clock: this.historyClock,
-          ...(refs.length ? { refs } : {}),
-          device: this.deviceId,
-          ...(actorTag ? { [actorTag.key]: actorTag.value } : {}),
-          ...entry,
-        };
-        const path = historyFile(full, this.historyStore, this.historyPlace());
-        await this.appendHistory(path, [JSON.stringify(full)]);
-        this.historyExists = true;
-        this.historyHeads = [full.id];
-        if (!this.historyReadFailed && Array.isArray(this.historyCache)) {
-          this.historyCache = insertSortedEntry(this.historyCache, full);
-        }
-        if (this.historyNames) namedPaths([full], this.historyNames);
-        this.notifyGit();
-        return true;
-      })
-      .catch((error) => {
-        console.error('Orbit Split View: could not write the history', error);
-        new Notice(getT().historyWriteFailed);
-        this.historyFolder = null;
-        this.historyCache = null;
-        this.historyGeneration += 1;
-        return false;
-      });
-    const saved = await this.historyWrite;
-    if (saved) this.notifyHistoryViews();
-    return saved ? full : null;
-  }
-
-  historyActorField() {
-    return this.suite?.historyActorField?.() ?? null;
-  }
-
-  historyPlace() {
-    return this.suite?.historyPlace?.() ?? 'log/explorer';
-  }
-
-  noteOwnHistoryDir(folder) {
-    this.ownHistoryDirs = this.ownHistoryDirs ?? new Map();
-    const until = Date.now() + OWN_HISTORY_WRITE_MS;
-    for (let current = folder; current; current = parentOf(current)) {
-      this.ownHistoryDirs.set(current, until);
-    }
-  }
-
-  async onHistoryRaw(path) {
-    const now = Date.now();
-    if (this.ownHistoryDirs?.get(path) > now) return;
-    const until = this.ownHistoryWrites?.get(path);
-    if (until && until > now && await this.isOwnHistoryWrite(path)) return;
-    this.historyChanged?.();
-  }
-
-  async isOwnHistoryWrite(path) {
-    let stat;
-    try {
-      stat = await this.app.vault?.adapter?.stat?.(path);
-    } catch {
-      return false;
-    }
-    if (!stat) return true;
-    const expected = this.historyTails?.get(path);
-    return Number.isFinite(stat.size) && Number.isFinite(expected) && stat.size <= expected;
-  }
-
-  async appendHistory(path, lines) {
-    const { adapter } = this.app.vault;
-    this.historyTails = this.historyTails ?? new Map();
-    this.ownHistoryWrites = this.ownHistoryWrites ?? new Map();
-    const folder = parentOf(path);
-    if (this.historyFolder !== folder) {
-      this.noteOwnHistoryDir(folder);
-      const parts = folder.split('/');
-      for (let index = 1; index <= parts.length; index++) {
-        const each = parts.slice(0, index).join('/');
-        if (!(await adapter.exists(each))) await adapter.mkdir(each);
-      }
-      this.historyFolder = folder;
-    }
-    const stat = await adapter.stat(path);
-    const size = Number.isFinite(stat?.size) ? stat.size : 0;
-    let separator = '';
-    if (stat && size !== this.historyTails.get(path)) {
-      const previous = await adapter.read(path);
-      separator = previous && !previous.endsWith('\n') ? '\n' : '';
-    }
-    const text = `${separator}${lines.join('\n')}\n`;
-    this.historyTails.set(path, size + utf8Length(text));
-    this.ownHistoryWrites.set(path, Date.now() + OWN_HISTORY_WRITE_MS);
-    try {
-      await adapter.append(path, text);
-    } catch (error) {
-      this.historyTails.delete(path);
-      throw error;
-    }
-    this.ownHistoryWrites.set(path, Date.now() + OWN_HISTORY_WRITE_MS);
-  }
-
-  async findStore() {
-    try {
-      return (await this.suite?.findStore?.()) ?? null;
-    } catch (error) {
-      console.error('Orbit Split View: could not find the store', error);
-      this.report('warn', 'history.store', undefined, { error: errorInfo(error) });
-      return null;
-    }
-  }
-
-  isHistoryPath(path) {
-    return this.suite?.isHistoryPath?.(path) ?? false;
-  }
-
-  async historyFiles() {
-    const { adapter } = this.app.vault;
-    const files = [];
-    const list = async (path) => ((await adapter.exists(path)) ? adapter.list(path) : { files: [], folders: [] });
-    files.push(...(await list(HISTORY_DIR)).files);
-    if (this.historyStore) {
-      for (const month of (await list(`${this.historyStore}/${this.historyPlace()}`)).folders ?? []) files.push(...(await list(month)).files);
-    }
-    return files.filter((path) => path.endsWith('.jsonl'));
-  }
-
-  async hasHistory() {
-    try {
-      return (await this.historyFiles()).length > 0;
-    } catch {
-      return false;
-    }
-  }
-
-  loadHistory() {
-    if (this.historyCache) return Promise.resolve(this.historyCache);
-    if (!this.historyLoading) {
-      const generation = this.historyGeneration;
-      this.historyLoading = this.readHistory(generation).finally(() => {
-        this.historyLoading = null;
-      });
-    }
-    return this.historyLoading;
-  }
-
-  async readHistory(generation) {
-    const { adapter } = this.app.vault;
-    const entries = [];
-    let failed = false;
-    let files = null;
-    try {
-      files = await this.historyFiles();
-      for (const path of files) {
-        const text = await adapter.read(path);
-        const parsed = parseHistory(text);
-        entries.push(...parsed);
-        if (parsed.length !== splitText(text).filter((line) => line.trim()).length) failed = true;
-      }
-    } catch (error) {
-      console.error('Orbit Split View: could not read the history', error);
-      failed = true;
-    }
-    const sorted = sortEntries(entries.filter((entry) => entry.type !== 'moved'));
-    this.historyReadFailed = failed;
-    if (files && this.historyExists !== true) this.historyExists = files.length > 0;
-    this.adoptHistoryBasis(sorted);
-    if (!failed && generation === this.historyGeneration) this.historyCache = sorted;
-    return sorted;
-  }
-
-  adoptHistoryBasis(sorted) {
-    let maxClock = this.historyClock ?? 0;
-    const referenced = new Set();
-    for (const entry of sorted) {
-      if (Number.isSafeInteger(entry.clock) && entry.clock > maxClock) maxClock = entry.clock;
-      for (const pid of parentIdsOf(entry)) referenced.add(pid);
-    }
-    this.historyClock = maxClock;
-    this.historyHeads = sorted.filter((e) => !referenced.has(e.id)).slice(0, 8).map((e) => e.id);
-    this.historyNames = namedPaths(sorted);
-    if (sorted.length) this.historyExists = true;
-    this.historyBasisFresh = true;
-  }
-
-  async historyBasis() {
-    if (this.historyBasisFresh) return;
-    if (Array.isArray(this.historyCache)) this.adoptHistoryBasis(this.historyCache);
-    else await this.loadHistory();
-  }
-
-  forgetHistory() {
-    this.historyCache = null;
-    this.historyGeneration += 1;
-    this.notifyHistoryViews();
-  }
-
-  async tidyHistory() {
-    try {
-      await this.timed('history.tidy', async () => {
-        await this.historyWrite;
-        await this.pruneHistoryMonthly();
-        await this.markMoved();
-        await this.loadHistory();
-      });
-    } catch (error) {
-      console.error('Orbit Split View: could not tidy the history', error);
-      this.report('warn', 'history.tidy', undefined, { error: errorInfo(error) });
-    }
-  }
-
-  async pruneHistoryMonthly() {
-    const since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS);
-    if (this.app.loadLocalStorage?.(HISTORY_PRUNED_KEY) === since) return;
-    await this.pruneHistory(since);
-    this.app.saveLocalStorage?.(HISTORY_PRUNED_KEY, since);
-  }
-
-  async pruneHistory(since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS)) {
-    const { adapter } = this.app.vault;
-    const own = (await this.historyFiles()).map((path) => ({ path, ...historyFileInfo(path) }))
-      .filter((file) => file.device === this.deviceId);
-    const old = own.filter((file) => file.month < since);
-    if (old.length === 0) return;
-    const named = [];
-    for (const file of old) {
-      named.push(...parseHistory(await adapter.read(file.path)).filter((entry) => entry.type === 'snapshot' && entry.name));
-    }
-    const newest = own.filter((file) => file.month >= since && (!this.historyStore || this.isHistoryPath(file.path)))
-      .sort((a, b) => a.month.localeCompare(b.month)).pop()?.path
-      ?? historyFile({ time: new Date().toISOString(), device: this.deviceId }, this.historyStore, this.historyPlace());
-    if (named.length) await this.appendHistory(newest, named.map((entry) => JSON.stringify(entry)));
-    for (const file of old) await adapter.remove(file.path);
-    this.historyCache = null;
-    this.report('info', 'history.pruned', undefined, { files: old.length, snapshots: named.length });
-  }
-
-  async markMoved() {
-    await this.suite?.markMoved?.();
-  }
-
-  canUndo(entry) {
-    if (!actionableEntry(entry) || !(UNDOABLE.has(entry.type) || entry.type === 'undo')) return false;
-    return (entry.changes ?? []).some((change) => change.kind !== 'device' || entry.device === this.deviceId);
-  }
-
-  canRestore(entry) {
-    return actionableEntry(entry) && entry.type !== 'rename';
-  }
-
-  async undo(entry) {
-    const t = getT();
-    if (!this.settings.history) { new Notice(t.historyOff); return; }
-    const all = await this.loadHistory();
-    if (this.historyReadFailed) { new Notice(t.historyBlocked); return; }
-    const newer = entriesNewerThan(all, entry);
-    const plan = planRevert([...newer, entry], new Set([entry.id]), this.currentState(), { device: this.deviceId });
-    const summary = describeEntry(entry, new Map(all.map((item) => [item.id, item])), this.deviceId);
-    if (plan.blocked) { new Notice(t.historyBlocked); return; }
-    if (plan.refused?.length) { new Notice(t.undoRefused(formatList(plan.refused.map((item) => item.path), 5)), 10e3); return; }
-    if (plan.changes.length === 0 && !plan.ops?.length) {
-      new Notice(plan.skipped.length ? t.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : t.alreadyThere);
-      return;
-    }
-    if (!await this.applyPlan(plan, { type: 'undo', undoes: entry.id })) return;
-    const skipped = plan.skipped.length ? `\n${t.skipped(formatList(plan.skipped.map((item) => item.path), 5))}` : '';
-    new Notice(`${t.undid(summary)}${skipped}`, 8e3);
-  }
-
-  async undoLast() {
-    const t = getT();
-    if (!this.settings.history) { new Notice(t.historyOff); return; }
-    const all = await this.loadHistory();
-    if (this.historyReadFailed) { new Notice(t.historyBlocked); return; }
-    const undone = undoneIds(all);
-    const entry = all.find((item) => item.device === this.deviceId && UNDOABLE.has(item.type) && !undone.has(item.id) && this.canUndo(item));
-    if (!entry) {
-      new Notice(t.nothingToUndo);
-      return;
-    }
-    await this.undo(entry);
-  }
-
-  async restore(entry) {
-    const t = getT();
-    if (!this.settings.history) { new Notice(t.historyOff); return; }
-    const all = await this.loadHistory();
-    if (this.historyReadFailed) { new Notice(t.historyBlocked); return; }
-    const newer = entriesNewerThan(all, entry);
-    if (!this.canRestore(entry) || newer.some((item) => !actionableEntry(item))) {
-      new Notice(t.historyBlocked);
-      return;
-    }
-    const current = this.currentState();
-    const snapshot = entry.type === 'snapshot';
-    const plan = snapshot
-      ? planSnapshot(entry, movesOf(newer), current, { device: this.deviceId })
-      : planRevert([...newer, entry], new Set([...newer, entry].map((item) => item.id)), current, { device: this.deviceId, force: true });
-    if (plan.blocked) { new Notice(t.historyBlocked); return; }
-    if (plan.refused?.length) { new Notice(t.undoRefused(formatList(plan.refused.map((item) => item.path), 5)), 10e3); return; }
-    if (plan.changes.length === 0 && !plan.ops?.length) {
-      new Notice(plan.skipped.length ? t.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : t.alreadyThere);
-      return;
-    }
-    const items = [];
-    if (plan.ops?.length) items.push(t.confirmPaths(plan.ops.length));
-    if (plan.changes.some((change) => change.kind === 'vault')) items.push(t.confirmVault);
-    if (plan.changes.some((change) => change.kind === 'device')) items.push(t.confirmDevice);
-    const notes = plan.changes.filter((change) => change.kind === 'property').length;
-    if (notes) items.push(t.confirmNotes(notes));
-    const time = formatTime(entry.time);
-    const lines = [snapshot ? t.confirmSnapshot(time, entry.name ?? null) : t.confirmBefore(time)];
-    if (plan.skipped.length) lines.push(t.confirmSkipped(plan.skipped.length));
-    lines.push(t.confirmUndo);
-    new ConfirmModal(this.app, {
-      title: t.confirmTitle,
-      lines,
-      items,
-      confirm: t.restore.replace(/\u2026$/, ''),
-      onConfirm: async () => {
-        if (await this.applyPlan(plan, snapshot ? { type: 'restore', snapshot: entry.id } : { type: 'restore', before: entry.id })) {
-          new Notice(t.restored);
-        }
-      },
-    }).open();
-  }
-
-  async applyPlan(plan, entry) {
-    const t = getT();
-    if (plan.blocked) { new Notice(t.historyBlocked); return false; }
-    if (plan.changes.some((item) => item.kind === 'vault' || item.kind === 'device') && !this.mayWriteRules()) {
-      this.noticeRefusal('protected');
-      return false;
-    }
-    return this.exclusive(async () => {
-      await this.vaultWrite;
-      await this.loadVaultRules();
-      const current = this.currentState();
-      if (plan.changes.some((item) => !sameValue(item.before, item.kind === 'vault' ? current.vault
-        : item.kind === 'device' ? current.device : current.property(item.path)))
-        || (plan.ops?.length && plan.ops.some((op) => !this.checkPlanOpValid(op)))) {
-        new Notice(t.stalePlan);
-        return false;
-      }
-      const change = this.beginChange();
-      const noteItems = [];
-      const rules = { vault: false, device: false };
-      for (const item of plan.changes) {
-        if (item.kind === 'vault') {
-          this.vaultText = item.after ?? '';
-          rules.vault = true;
-        } else if (item.kind === 'device') {
-          this.settings.rules = cleanLines(item.after);
-          rules.device = true;
-        } else if (item.kind === 'property') {
-          const file = this.vaultItem(item.path);
-          if (file && isNote(file)) noteItems.push({ file, after: item.after, before: item.before });
-        }
-      }
-      this.saveRuleChanges(change, { ...rules, allowMerge: false });
-      await runBounded(noteItems, BULK_CONCURRENCY, (item) => this.writeProperty(item.file, item.after, { change, expected: item.before }));
-      if (plan.ops?.length) {
-        const { kept } = await this.applyOps(plan.ops, change);
-        if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
-        await this.relinkMoves(change.paths);
-      }
-      const recorded = await this.endChange(change, entry);
-      return !change.failed && (this.settings.history ? Boolean(recorded) : true);
-    });
-  }
-
-  checkPlanOpValid(op) {
-    const kind = (path) => this.kindAt(path);
-    if (op.kind === 'mkdir') return !kind(op.path);
-    if (op.kind === 'rmdir') return kind(op.path) === 'folder';
-    if (op.kind === 'path') {
-      const expect = op.folder ? 'folder' : 'file';
-      return kind(op.from) === expect && !kind(op.to) && kind(parentOf(op.to)) === 'folder';
-    }
-    return false;
-  }
-
-  archivePath() {
-    return this.settings.archive || null;
-  }
-
-  kindAt(path) {
-    if (path === '') return 'folder';
-    const { vault } = this.app;
-    const item = typeof vault.getAbstractFileByPathInsensitive === 'function'
-      ? vault.getAbstractFileByPathInsensitive(path) : vault.getAbstractFileByPath(path);
-    if (item instanceof TFolder) return 'folder';
-    return item instanceof TFile ? 'file' : null;
-  }
-
-  archiveItems(items) {
-    const archive = this.archivePath();
-    if (!archive) return null;
-    const refusal = this.moveRefusal(items, archive, true);
-    if (refusal) {
-      this.noticeRefusal(refusal);
-      return null;
-    }
-    return this.dropItems(items, archive, { section: this.splitActive ? this.sectionOfPath(archive) : null, archive: true, notify: true });
-  }
-
-  dropItems(items, target, { section = null, archive = false, notify = false } = {}) {
-    return this.exclusive(() => this.timed('drop', () => this.runDrop(items, target, { section, archive, notify }),
-      () => ({ items: items.length, target, archive })));
-  }
-
-  async askLifecycle(files) {
-    try {
-      const service = this.app.plugins?.plugins?.['orbit-identity']?.referencesService?.();
-      if (typeof service?.intercept !== 'function') return 'native';
-      return (await service.intercept('archive', files)) || 'native';
-    } catch { return 'native'; }
-  }
-
-  async runDrop(items, target, { section, archive, notify }) {
-    const t = getT();
-    const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
-    if (files.length === 0) return null;
-    if (archive && (await this.askLifecycle(files)) !== 'native') return null;
-    await Promise.all(this.writes.values());
-    const plan = planDrop(files.map(describe), target, {
-      archive: archive ? this.archivePath() : null,
-      kind: (path) => this.kindAt(path),
-      realPath: (path) => this.app.vault.getAbstractFileByPathInsensitive?.(path)?.path ?? null,
-      children: (path) => {
-        const folder = this.vaultItem(path);
-        return folder instanceof TFolder ? folder.children.filter((child) => child instanceof TFile || child instanceof TFolder).map(describe) : [];
-      },
-      date: localDate(),
-      label: t.archiveSuffix,
-    });
-    const change = this.beginChange();
-    change.pathsFirst = true;
-    const { kept } = await this.applyOps(plan.ops, change, { archive: Boolean(archive) });
-    await this.relinkMoves(change.paths);
-    const locked = !this.mayWriteRules();
-    const rules = locked ? { vault: false, device: false } : this.followMoves(change.paths);
-    const placed = plan.placed.map((item) => ({ ...item, file: this.vaultItem(item.to) }))
-      .filter((item) => item.file && (item.to === item.path || change.paths.some((op) => op.kind === 'path' && op.to === item.to)));
-    if (!rules.vault && !rules.device) this.classifier.forgetMany(placed.map((p) => p.file));
-    if (!locked) this.pruneLines(change.paths, rules);
-    const noteMoves = [];
-    if (section) {
-      for (const { file } of placed) {
-        if (this.classifier.sectionOf(file) === section) continue;
-        if (isNote(file)) noteMoves.push({ file, section });
-        else if (!locked) this.moveByRule(file, section, rules);
-      }
-    }
-    const notes = new Set();
-    for (const { file } of placed) {
-      if (isNote(file)) notes.add(file);
-      else if (file instanceof TFolder && change.paths.some((op) => op.kind === 'path' && op.to === file.path)) {
-        const walk = (folder) => folder.children.forEach((child) => (child instanceof TFolder ? walk(child) : isNote(child) && notes.add(child)));
-        walk(file);
-      }
-    }
-    for (const file of notes) {
-      if (this.writes.has(file) || this.classifier.pending.has(file)) continue;
-      const own = this.classifier.propertySection(file);
-      if (own && this.classifier.inheritedSection(file) === own && !noteMoves.some((m) => m.file === file)) {
-        noteMoves.push({ file, section: own });
-      }
-    }
-    this.saveRuleChanges(change, rules, placed.map(({ file }) => file));
-    await runBounded(noteMoves, BULK_CONCURRENCY, ({ file, section: targetSection }) => this.moveNote(file, targetSection, change));
-    const recorded = await this.endChange(change, {
-      type: 'drop',
-      target,
-      ...(archive ? { archive: true } : {}),
-      ...(section ? { section } : {}),
-      items: placed.map(({ path, to, file }) => ({ path, to, kind: kindOf(file) })),
-    });
-    if (plan.skipped.length) new Notice(t.notMoved(formatList(plan.skipped.map((item) => item.path), 5)), 8e3);
-    if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
-    const moved = change.paths.filter((op) => op.kind === 'path' || (archive && op.kind === 'rmdir')).length;
-    if (notify && moved) this.noticeUndo(archive ? t.archivedDone(moved) : t.dropped(moved, target || t.vaultRoot), recorded);
-    return recorded;
-  }
-
-  noticeUndo(message, entry) {
-    if (!entry || typeof document === 'undefined') {
-      new Notice(message, 5e3);
-      return;
-    }
-    const content = document.createDocumentFragment();
-    content.append(document.createTextNode(message));
-    const button = document.createElement('button');
-    button.className = 'split-explorer-notice-undo';
-    button.textContent = getT().undo;
-    content.append(button);
-    const notice = new Notice(content, 8e3);
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      notice.hide?.();
-      this.undo(entry);
-    });
-  }
-
-  async applyOps(ops, change, { archive = false } = {}) {
-    change.paths = change.paths ?? [];
-    const kept = [];
-    for (const op of ops) {
-      try {
-        if (op.kind === 'mkdir') {
-          const there = this.kindAt(op.path);
-          if (there === 'folder') continue;
-          if (there || await this.app.vault.adapter.exists(op.path)) throw new Error(`${op.path} is taken.`);
-          await this.app.vault.createFolder(op.path);
-          change.paths.push({ kind: 'mkdir', path: op.path });
-        } else if (op.kind === 'rmdir') {
-          if (await this.removeEmptyFolder(op.path)) change.paths.push({ kind: 'rmdir', path: op.path, ...(op.into ? { into: op.into } : {}) });
-          else if (this.kindAt(op.path) === 'folder') kept.push(op.path);
-        } else if (op.kind === 'path') {
-          await this.moveOnDisk(op, { archive });
-          change.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
-        }
-      } catch (error) {
-        console.error('Orbit Split View: could not move', op, error);
-        this.report('error', 'move.failed', undefined, { op: op.kind, path: op.from ?? op.path, to: op.to, error: errorInfo(error) });
-        new Notice(getT().moveFailed(op.from ?? op.path), 10e3);
-        change.failed = true;
-        return { kept, ok: false };
-      }
-    }
-    return { kept, ok: true };
-  }
-
-  async moveOnDisk({ from, to, folder }, { archive = false } = {}) {
-    const item = this.vaultItem(from);
-    if (!item || (item instanceof TFolder) !== folder) throw new Error(`${from} is no longer there.`);
-    if (this.kindAt(to) || await this.app.vault.adapter.exists(to)) throw new Error(`${to} is taken.`);
-    if (this.kindAt(parentOf(to)) !== 'folder') throw new Error(`${parentOf(to)} is missing.`);
-    const archiveRoot = this.archivePath();
-    const archivingInto = Boolean(archiveRoot && inside(to, archiveRoot) && !inside(from, archiveRoot));
-    const preserveLinks = !(archive || archivingInto);
-    const own = { from, to };
-    this.ownMoves = this.ownMoves ?? new Set();
-    this.ownMoves.add(own);
-    try {
-      await moveVaultItem(this.app, item, to, { preserveLinks });
-      const until = Date.now() + 10e3;
-      const delay = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-      while (item.path !== to) {
-        if (Date.now() > until) throw new Error(`${to} did not appear.`);
-        await new Promise((resolve) => delay(resolve, 50));
-      }
-    } finally {
-      this.ownMoves.delete(own);
-    }
-  }
-
-  async removeEmptyFolder(path) {
-    const folder = this.vaultItem(path);
-    if (!(folder instanceof TFolder) || folder.children.length) return false;
-    return removeEmptyFolderOnDisk(this.app, folder, path);
-  }
-
-  async relinkMoves(paths = []) {
-    const moves = paths.filter((op) => op.kind === 'path');
-    if (moves.length === 0) return;
-    const forward = (path) => moves.reduce((current, op) => renamedPath(current, op.from, op.to), path);
-    const notes = new Map();
-    for (const op of moves) {
-      const now = forward(op.to), item = this.vaultItem(now);
-      const add = (file) => {
-        if (!isNote(file) || notes.has(file.path)) return;
-        const traced = traceOps(moves, file.path);
-        if (traced.path) notes.set(file.path, traced.path);
-      };
-      if (item instanceof TFolder) {
-        const walk = (folder) => folder.children.forEach((child) => (child instanceof TFolder ? walk(child) : add(child)));
-        walk(item);
-      } else if (item) add(item);
-    }
-    const exists = (path) => this.kindAt(path) !== null;
-    let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    for (const [path, before] of notes) {
-      const file = this.vaultItem(path);
-      if (!(file instanceof TFile) || parentOf(path) === parentOf(before) || !this.mayLinkRelatively(file)) continue;
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - slice > YIELD_MS) {
-        const delay = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-        await new Promise((resolve) => delay(resolve, 0));
-        slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      }
-      try {
-        const text = await this.app.vault.cachedRead(file);
-        if (relinkMoved(text, before, path, { exists, moved: forward }) === text) continue;
-        await this.app.vault.process(file, (current) => relinkMoved(current, before, path, { exists, moved: forward }));
-      } catch (error) {
-        console.error('Orbit Split View: could not update the links of', path, error);
-        this.report('warn', 'relink.failed', undefined, { path, error: errorInfo(error) });
-      }
-    }
-  }
-
-  mayLinkRelatively(file) {
-    const cache = this.app.metadataCache?.getFileCache?.(file);
-    if (!cache) return true;
-    const markdown = (entry) => typeof entry?.original === 'string' && /^!?\[(?!\[)/.test(entry.original) && entry.original.includes('](');
-    return [...(cache.links ?? []), ...(cache.embeds ?? [])].some(markdown);
-  }
-
-  apiSection(path) {
-    if (typeof path !== 'string') return null;
-    const clean = path.replace(/^\/+|\/+$/g, '');
-    if (!clean) return HUMAN;
-    if (/[\\\x00-\x1f]/.test(clean) || !clean.split('/').every((part) => part && part !== '.' && part !== '..')) return null;
-    const item = this.vaultItem(clean);
-    if (item) return this.classifier.sectionOf(item);
-    const own = ruleSection(this.classifier.rules, { path: clean, name: clean.split('/').pop(), folder: false });
-    if (own) return own;
-    let folder = parentOf(clean);
-    while (folder && !(this.vaultItem(folder) instanceof TFolder)) {
-      const rule = ruleSection(this.classifier.rules, { path: folder, name: folder.split('/').pop(), folder: true });
-      if (rule) return rule;
-      folder = parentOf(folder);
-    }
-    return folder ? this.classifier.sectionOf(this.vaultItem(folder)) : (this.hiddenDefaultSection(clean) ?? HUMAN);
-  }
-
-  followMoves(paths = []) {
-    const rules = { vault: false, device: false };
-    for (const op of paths) {
-      const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
-      const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
-      if (!from || !to) continue;
-      const lines = renameInRules(this.settings.rules, from, to);
-      if (lines) {
-        this.settings.rules = lines;
-        rules.device = true;
-      }
-      const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, from, to);
-      if (text !== null) {
-        this.vaultText = text;
-        rules.vault = true;
-      }
-    }
-    if (rules.vault || rules.device) this.classifier.setRules(this.allRules());
-    return rules;
-  }
-
-  pruneLines(paths = [], rules = { vault: false, device: false }) {
-    const targets = paths.map((op) => (op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null)).filter(Boolean);
-    for (const path of targets) {
-      const item = this.vaultItem(path);
-      if (!item) continue;
-      const own = describe(item), fallback = this.classifier.fallbackSection(item);
-      const section = (lines) => ruleSection(parseRules(lines), own) ?? fallback;
-      const vault = splitText(this.vaultText), device = [...this.settings.rules];
-      const all = [...vault, ...device];
-      const named = (line) => isLiteralLineFor(line, path);
-      if (!all.some(named)) continue;
-      const without = [...vault.filter((line) => !named(line)), ...device.filter((line) => !named(line))];
-      if (section(without) !== section(all)) continue;
-      if (vault.some(named)) {
-        this.vaultText = joinText(vault.filter((line) => !named(line)), this.vaultText);
-        rules.vault = true;
-      }
-      if (device.some(named)) {
-        this.settings.rules = device.filter((line) => !named(line));
-        rules.device = true;
-      }
-      this.classifier.setRules(this.allRules());
-    }
-    return rules;
-  }
+  vaultItem(p) { const i = this.app.vault.getAbstractFileByPath(p); return i instanceof TFile || i instanceof TFolder ? i : null; }
+  sectionOfPath(p) { const i = this.vaultItem(p); return i ? this.classifier.sectionOf(i) : ruleSection(this.classifier.rules, { path: p, name: p.split('/').pop(), folder: true }) ?? this.hiddenDefaultSection(p) ?? HUMAN; }
 
   applyLanguage() {
-    const before = getT();
+    const bef = getT();
     setLanguage(this.suite?.suiteLanguage?.() ?? (this.settings.language === 'auto' ? moment?.locale() : this.settings.language));
-    const changed = getT() !== before;
-    if (changed) this.relabelCommands();
-    return changed;
+    const ch = getT() !== bef;
+    if (ch) for (const { command, prefix, name } of this.localizedCommands) command.name = `${prefix}${name()}`;
+    return ch;
   }
+
+  applySettingsReset() { this.showRules = parseShowList(this.settings.hidden); this.classifier.properties = new WeakMap(); this.classifier.setRules(this.allRules()); }
 
   async onExternalSettingsChange() {
     await this.settingsWrite;
-    let data;
-    try {
-      data = await this.loadData();
-    } catch (error) {
-      console.error('Orbit Split View: could not read the settings', error);
-      return;
-    }
-    const next = this.sanitize(data);
-    if (sameValue(next, this.settings) && sameValue(next, this.savedSettings)) return this.finishSetUpWithTeamSettings();
-    const before = this.settings;
-    this.settings = next;
-    this.savedSettings = this.sanitize(next);
-    this.showRules = parseShowList(next.hidden);
-    this.classifier.properties = new WeakMap();
-    this.classifier.setRules(this.allRules());
-    this.applyLanguage();
-    if (before.layout !== next.layout || before.switcher !== next.switcher) this.updateSplit(true);
-    else this.refresh();
-    if (!sameLines(before.hidden, next.hidden) || before.showHidden !== next.showHidden) this.syncHidden({ invalidate: false });
-    this.publishChange();
-    this.redrawSettings();
-    await this.finishSetUpWithTeamSettings();
+    let data; try { data = await this.loadData(); } catch (e) { console.error('Orbit Split View: could not read the settings', e); return; }
+    const next = this.sanitize(data), fin = async () => {
+      if (!this.setUpAwaitsTeamSettings) return;
+      this.setUpAwaitsTeamSettings = false;
+      if (this.firstRun || this.unloading) return;
+      await this.ensuring;
+      if (!this.unloading && this.isPanes() && !this.splitOff && this.app.workspace.getLeavesOfType(AGENT_VIEW).length) await this.ensurePanes();
+    };
+    if (sameValue(next, this.settings) && sameValue(next, this.savedSettings)) return fin();
+    const bef = this.settings;
+    this.settings = next; this.savedSettings = this.sanitize(next);
+    this.applySettingsReset(); this.applyLanguage();
+    if (bef.layout !== next.layout || bef.switcher !== next.switcher) this.updateSplit(true); else this.refresh();
+    if (!sameLines(bef.hidden, next.hidden) || bef.showHidden !== next.showHidden) this.syncHidden({ invalidate: false });
+    this.publishChange(); this.redrawSettings();
+    await fin();
   }
 
-  async finishSetUpWithTeamSettings() {
-    if (!this.setUpAwaitsTeamSettings) return;
-    this.setUpAwaitsTeamSettings = false;
-    if (this.firstRun || this.unloading) return;
-    await this.ensuring;
-    if (this.unloading || !this.isPanes() || this.splitOff || this.agentLeaves().length === 0) return;
-    await this.ensurePanes();
-  }
-
-  promptSnapshot() {
-    if (!this.settings.history) {
-      new Notice(getT().historyOff);
-      return;
-    }
-    new SnapshotModal(this.app, (name) => this.saveSnapshot(name)).open();
-  }
-
-  async saveSnapshot(name) {
-    if (!this.settings.history) { new Notice(getT().historyOff); return false; }
-    await Promise.all([...this.writes.values(), this.vaultWrite, this.settingsWrite]);
-    const saved = await this.record({ type: 'snapshot', ...(name ? { name } : {}), state: this.captureState() });
-    if (saved) new Notice(getT().savedSplit);
-    return Boolean(saved);
-  }
-
-  renderEntries(add, shown, all) {
-    const t = getT();
-    const byId = new Map(all.map((entry) => [entry.id, entry]));
-    const undone = undoneIds(all);
-    for (const entry of shown) {
-      const actor = this.suite?.entryActorName?.(entry) || t.device(entry.device);
-      const details = [formatTime(entry.time), entry.device === this.deviceId ? `${actor} (${t.thisDevice})` : actor];
-      if (undone.has(entry.id)) details.push(t.undone);
-      const setting = add((row) => row
-        .setName(actionableEntry(entry) ? describeEntry(entry, byId, this.deviceId) : t.entry.unknown)
-        .setDesc(details.join(' \u00b7 ')));
-      setting.settingEl.addClass('split-explorer-entry');
-      if (this.canUndo(entry) && !undone.has(entry.id)) {
-        const redo = entry.type === 'undo';
-        setting.addButton((button) => {
-          button.setButtonText(redo ? t.redo : t.undo).setDisabled(!this.settings.history).onClick(() => this.undo(entry));
-          setTooltip?.(button.buttonEl, redo ? t.redoTip : t.undoTip);
-        });
-      }
-      if (this.canRestore(entry)) {
-        setting.addButton((button) => {
-          button.setButtonText(t.restore).setDisabled(!this.settings.history).onClick(() => this.restore(entry));
-          setTooltip?.(button.buttonEl, entry.type === 'snapshot' ? t.restoreSnapshotTip : t.restoreTip);
-        });
-      }
-    }
-  }
-
-  nudgeGit() {
-    if (this.suite?.syncsGit?.()) return;
-    nudgeGitPlugin(this.app);
-  }
-
-  watchWindow() {
-    if (typeof window !== 'undefined' && window.activeWindow && window.activeWindow !== window) this.gitTimerAway = true;
-  }
-
-  settleGit() {
-    if (!this.gitTimerAway) return;
-    this.gitTimerAway = false;
-    this.nudgeGit();
-  }
-
-  gitState() {
-    if (this.app.plugins?.getPlugin?.(GIT_PLUGIN)) return 'on';
-    return this.app.plugins?.manifests?.[GIT_PLUGIN] ? 'off' : 'missing';
-  }
-
-  async hasUnionLine() {
-    try {
-      const { adapter } = this.app.vault;
-      if (!(await adapter.exists(GIT_ATTRIBUTES))) return false;
-      return splitText(await adapter.read(GIT_ATTRIBUTES)).some((line) => /^\s*\/?\.split-explorer\s+(?:.*\s)?merge=union(?:\s|$)/.test(line));
-    } catch {
-      return false;
-    }
-  }
-
-  async addUnionLine() {
-    const { adapter } = this.app.vault;
-    try {
-      if (await this.hasUnionLine()) return;
-      const text = (await adapter.exists(GIT_ATTRIBUTES)) ? await adapter.read(GIT_ATTRIBUTES) : '';
-      const lines = splitText(text);
-      lines.push('# Orbit Split View: keep the rule lines from both sides when two devices change them.', UNION_LINE);
-      await adapter.write(GIT_ATTRIBUTES, joinText(lines, text));
-      this.notifyGit();
-    } catch (error) {
-      console.error('Orbit Split View: could not update .gitattributes', error);
-      new Notice(getT().unionFailed);
-    }
-  }
-
-  iconic() {
-    this.iconicState = this.iconicState ?? { manager: null, unwrap: null };
-    return attachIconicPlugin(this.app, this.iconicState, (info, unloading) => {
-      for (const [view, { repaint }] of this.iconicWatches) {
-        if (unloading) this.paintIconic(view, info, true);
-        else repaint();
-      }
-    });
-  }
-
-  paintIconic(view, info = this.iconic(), unloading = false) {
-    paintIconicView(view, info, unloading);
-  }
-
-  watchIconic(view) {
-    observeIconicView(this.app, view, this.iconicWatches, (targetView) => this.paintIconic(targetView));
-  }
+  redrawSettings() { if (this.settingTab?.containerEl?.isShown?.()) this.settingTab.display(); }
+  watchWindow() { if (typeof window !== 'undefined' && window.activeWindow && window.activeWindow !== window) this.gitTimerAway = true; }
+  settleGit() { if (this.gitTimerAway) { this.gitTimerAway = false; this.nudgeGit(); } }
+  iconic() { this.iconicState ??= { manager: null, unwrap: null }; return attachIconicPlugin(this.app, this.iconicState, (info, unl) => { for (const [v, { repaint }] of this.iconicWatches) { if (unl) paintIconicView(v, info, true); else repaint(); } }); }
 }
 
-module.exports = {
-  OWN_HISTORY_WRITE_MS,
-  PULL_ECHO_DRAIN_MS,
-  PULL_IN_FLIGHT_MAX_MS,
-  SLOW_TASK_REPORT_MS,
-  SplitExplorerCorePlugin,
+for (const [m, d] of [
+  ['protects', false], ['moveRefusal', null], ['mayChange', null], ['refusalOf', null], ['mayWriteRules', true],
+  ['protectedText', ''], ['refusalText', ''], ['noticeRefusal', undefined], ['allowRootTarget', true], ['topText', ''],
+  ['isSpecialListOpen', false], ['closeSpecialList', undefined], ['historyActorField', null],
+  ['historyPlace', 'log/explorer'], ['isHistoryPath', false], ['report', undefined], ['markMoved', undefined],
+]) SplitExplorerCorePlugin.prototype[m] = function (...a) { return this.suite?.[m]?.(...a) ?? d; };
+
+bindLazy(SplitExplorerCorePlugin.prototype, () => __orbitUse("orbit-core/split-explorer/pane-layout.js"),
+  'setUnified applyUnified topTabGroup showAgent setSplitOff applyLayout ensurePanes showAgentSection hideAgentSection placeAgentSection updateSplit pruneViews setAgentFolded setSectionFolded canFoldSection applySections removeRow');
+bindLazy(SplitExplorerCorePlugin.prototype, () => __orbitUse("orbit-core/split-explorer/switcher.js")(obsidian),
+  'saveScopes paneFolders paneTops computePaneFolders paneOfPath scopeFolder targetFolder setTarget mayList activePane choosePaneFolder createRefusal allowedParent claimCreated modeOf modePane listed setScope scopeTo measureSwitcherSoon cancelSwitcherMeasure unwatchRowResize syncSwitcherOverflow paintModeButtons removeModeButtons setMode revealIn uncover renameReveals kindCounts createItem newMenu moreMenu folderMenu addMenuItems pickFolder');
+bindLazy(SplitExplorerCorePlugin.prototype, () => __orbitUse("orbit-core/split-explorer/dnd-moves.js")(obsidian),
+  'dropTarget watchDrops endDrag dropOnFolderIcon moveToFolder archivePath kindAt archiveItems dropItems moveItems exclusive writeProperty currentProperty setPending clearPending assignCreated markItems writeKindTag applyOps relinkMoves');
+bindLazy(SplitExplorerCorePlugin.prototype, () => __orbitUse("orbit-core/split-explorer/history-ops.js")(obsidian),
+  'loadVaultRules writeVaultRules resolveConflict shareDeviceRules saveRuleChanges persistSettings updateSettings publishChange saveSwitcherEdit saveHiddenEdit saveRulesEdit beginChange endChange captureState currentState record onHistoryRaw appendHistory historyFiles hasHistory loadHistory forgetHistory tidyHistory pruneHistory undo undoLast restore applyPlan promptSnapshot saveSnapshot renderEntries nudgeGit gitState hasUnionLine addUnionLine');
+
+module.exports = { OWN_HISTORY_WRITE_MS, PULL_ECHO_DRAIN_MS, PULL_IN_FLIGHT_MAX_MS, SLOW_TASK_REPORT_MS, SplitExplorerCorePlugin };
+
+},
+"orbit-core/split-explorer/history-ops.js": (module, exports) => {
+'use strict';
+
+const { BULK_CONCURRENCY, GIT_ATTRIBUTES, GIT_PLUGIN, HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, PLUGIN_ID, UNDOABLE, UNION_LINE, VAULT_RULES_FILE, runBounded } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { cleanLines, errorInfo, sameLines, sameValue } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { hasConflict, joinText, mergeRuleText, shareLines, splitText, withoutConflict } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { checkOp, movesOf } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { actionableEntry, describeEntry, entriesNewerThan, formatList, formatTime, historyFile, historyFileInfo, insertSortedEntry, keptSince, namedPaths, parentIdsOf, parseHistory, planRevert, planSnapshot, sortEntries, undoneIds } = __orbitUse("orbit-core/split-explorer/history.js");
+const { describe, isNote, isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { nudgeGitPlugin } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+const { ConfirmModal, SnapshotModal } = __orbitUse("orbit-core/split-explorer/modals.js");
+
+module.exports = ({ Notice, setTooltip }) => {
+  const PRUNED_KEY = 'split-explorer-history-pruned', OWN_MS = 1500;
+  const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+  const utf8 = (s) => (enc ? enc.encode(s).length : String(s).length);
+
+  function setVaultRules(p, text) {
+    p.vaultText = text;
+    const c = hasConflict(text);
+    if (c && !p.vaultConflict) new Notice(getT().conflictNotice, 10e3);
+    p.vaultConflict = c;
+    p.classifier.setRules(p.allRules());
+  }
+
+  function adoptBasis(p, sorted) {
+    let clk = p.historyClock ?? 0;
+    const refs = new Set();
+    for (const e of sorted) { if (Number.isSafeInteger(e.clock) && e.clock > clk) clk = e.clock; for (const id of parentIdsOf(e)) refs.add(id); }
+    p.historyClock = clk;
+    p.historyHeads = sorted.filter((e) => !refs.has(e.id)).slice(0, 8).map((e) => e.id);
+    p.historyNames = namedPaths(sorted);
+    if (sorted.length) p.historyExists = true;
+    p.historyBasisFresh = true;
+  }
+
+  async function readHistory(p, gen) {
+    const { adapter } = p.app.vault, entries = [];
+    let failed = false, files = null;
+    try { files = await p.historyFiles(); } catch (e) { console.error('Orbit Split View: could not read the history', e); failed = true; }
+    for (const fp of files ?? []) {
+      try {
+        const clean = String(await adapter.read(fp)).replace(/^\uFEFF/, ''), parsed = parseHistory(clean);
+        entries.push(...parsed);
+        if (parsed.length !== splitText(clean).filter((l) => l.trim()).length) { console.warn('Orbit Split View: skipped corrupt history line(s) in', fp); failed = true; }
+      } catch (e) { console.error('Orbit Split View: could not read the history', fp, e); failed = true; }
+    }
+    const sorted = sortEntries(entries.filter((e) => e.type !== 'moved'));
+    p.historyReadFailed = failed;
+    if (files && p.historyExists !== true) p.historyExists = files.length > 0;
+    adoptBasis(p, sorted);
+    if (!failed && gen === p.historyGeneration) p.historyCache = sorted;
+    return sorted;
+  }
+
+  const canUndo = (p, e) => actionableEntry(e) && (UNDOABLE.has(e.type) || e.type === 'undo') && (e.changes ?? []).some((c) => c.kind !== 'device' || e.device === p.deviceId);
+  const canRestore = (e) => actionableEntry(e) && e.type !== 'rename';
+
+  function planOk(plan) {
+    const t = getT();
+    if (plan.blocked) { new Notice(t.historyBlocked); return false; }
+    if (plan.refused?.length) { new Notice(t.undoRefused(formatList(plan.refused.map((i) => i.path), 5)), 10e3); return false; }
+    if (!plan.changes.length && !plan.ops?.length) { new Notice(plan.skipped.length ? t.skipped(formatList(plan.skipped.map((i) => i.path), 5)) : t.alreadyThere); return false; }
+    return true;
+  }
+
+  async function readyHistory(p) {
+    const t = getT();
+    if (!p.settings.history) { new Notice(t.historyOff); return null; }
+    const all = await p.loadHistory();
+    return p.historyReadFailed ? (new Notice(t.historyBlocked), null) : all;
+  }
+
+  return {
+    async loadVaultRules() {
+      if (this.unloading) return;
+      await this.vaultWrite;
+      if (this.unloading) return;
+      const text = await this.readVaultRules();
+      if (this.unloading || text === this.vaultText) return;
+      this.persistedVaultText = text;
+      setVaultRules(this, text);
+      this.refresh(); this.redrawSettings();
+    },
+
+    writeVaultRules(text, expected, { allowMerge = false } = {}) {
+      this.watchWindow();
+      setVaultRules(this, text);
+      return (this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
+        try {
+          let out = text;
+          const disk = await this.readVaultRules(true);
+          if (expected !== undefined && (disk ?? '') !== (expected ?? '')) {
+            if (!allowMerge) throw new Error('The vault rules changed on disk. Reload before saving.');
+            const m = mergeRuleText(expected ?? '', text ?? '', disk ?? '');
+            if (m.conflict || m.text === null) throw new Error('Concurrent changes to .split-explorer conflicted.');
+            out = m.text;
+            if (this.vaultText === text) setVaultRules(this, out);
+          }
+          await this.app.vault.adapter.write(VAULT_RULES_FILE, out);
+          this.persistedVaultText = out;
+          this.notifyGit();
+          return true;
+        } catch (err) {
+          console.error('Orbit Split View: could not write .split-explorer', err);
+          new Notice(getT().vaultWriteFailed);
+          if (this.vaultText === text) { setVaultRules(this, await this.readVaultRules()); this.refresh(); }
+          return false;
+        }
+      }));
+    },
+
+    async resolveConflict() { const ch = this.beginChange(); this.vaultText = withoutConflict(this.vaultText); this.saveRuleChanges(ch, { vault: true }); await this.endChange(ch, { type: 'resolve' }); },
+
+    async shareDeviceRules() {
+      if (!this.settings.rules.length) return;
+      if (!this.mayWriteRules()) { this.noticeRefusal('protected'); return false; }
+      const ch = this.beginChange(), items = this.app.vault.getAllLoadedFiles().filter((i) => !isRoot(i)).map(describe);
+      if (!(await this.writeVaultRules(shareLines(this.vaultText, this.settings.rules, items), ch.vault, { allowMerge: true }))) return false;
+      ch.rules.push({ change: { kind: 'vault', before: ch.vault, after: this.vaultText }, saved: Promise.resolve(true) });
+      if (sameLines(this.settings.rules, ch.device)) { this.settings.rules = []; ch.rules.push({ change: { kind: 'device', before: ch.device, after: [] }, saved: this.persistSettings() }); }
+      this.classifier.setRules(this.allRules()); this.refresh();
+      await this.endChange(ch, { type: 'share' });
+      return true;
+    },
+
+    saveRuleChanges(ch, { vault = false, device = false, allowMerge = true } = {}, items = null) {
+      if ((vault || device) && !this.mayWriteRules()) { this.vaultText = ch.vault; this.settings.rules = [...ch.device]; vault = device = false; this.noticeRefusal('protected'); }
+      let dest = Promise.resolve(true), changed = false;
+      if (vault && (ch.vault ?? '') !== (this.vaultText ?? '')) {
+        dest = this.writeVaultRules(this.vaultText, ch.vault, { allowMerge });
+        ch.rules.push({ change: { kind: 'vault', before: ch.vault, after: this.vaultText }, saved: dest });
+        changed = true;
+      }
+      if (device && !sameLines(ch.device, this.settings.rules)) {
+        ch.rules.push({ change: { kind: 'device', before: ch.device, after: [...this.settings.rules] }, saved: this.persistSettings(dest) });
+        changed = true;
+      }
+      if (!changed) return;
+      this.classifier.setRules(this.allRules());
+      if (items) this.relist(items, { subtree: true }); else this.refresh();
+    },
+
+    persistSettings(prereq = Promise.resolve(true)) {
+      const saved = this.sanitize(this.settings), dep = this.settingsPending === true;
+      this.settingsPending = true;
+      const write = (this.settingsWrite ?? Promise.resolve(true)).then(async (prev) => {
+        try {
+          if (dep && !prev) throw new Error('An earlier settings save failed. Retry the change.');
+          if (!(await prereq)) throw new Error('The destination rules were not saved.');
+          await this.saveData(saved); this.savedSettings = saved; return true;
+        } catch (err) {
+          console.error('Orbit Split View: could not save settings', err);
+          new Notice(getT().settingsWriteFailed);
+          if (sameValue(this.settings, saved)) { this.settings = this.sanitize(this.savedSettings); this.applySettingsReset(); this.syncHidden(); this.refresh(); }
+          return false;
+        }
+      }).finally(() => { if (this.settingsWrite === write) this.settingsPending = false; });
+      return (this.settingsWrite = write);
+    },
+
+    async updateSettings(patch) {
+      const { hidden, showHidden, layout, switcher } = this.settings;
+      this.settings = this.sanitize({ ...this.settings, ...patch });
+      this.applySettingsReset();
+      const saved = await this.persistSettings();
+      this.applyLanguage(); this.refresh();
+      if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden({ invalidate: false });
+      if (layout !== this.settings.layout) await this.applyLayout();
+      else if (switcher !== this.settings.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();
+      this.publishChange();
+      return saved;
+    },
+
+    publishChange() {
+      this.app.workspace?.trigger?.('orbit-split-view:changed');
+      try { __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).publish('settings', { plugin: PLUGIN_ID }); }
+      catch (err) { this.report('warn', 'settings.publish', undefined, { error: errorInfo(err) }); }
+    },
+
+    saveSwitcherEdit(v, exp) { return this.settings.switcher !== exp ? (new Notice(getT().staleDraft), Promise.resolve(false)) : this.updateSettings({ switcher: v }); },
+    saveHiddenEdit(v, exp) { return !sameLines(this.settings.hidden, exp) ? (new Notice(getT().staleDraft), Promise.resolve(false)) : this.updateSettings({ hidden: cleanLines(v.split('\n')) }); },
+
+    async saveRulesEdit(scope, val, exp) {
+      if (!sameValue(scope === 'vault' ? this.vaultText : [...this.settings.rules], exp)) { new Notice(getT().staleDraft); return false; }
+      const ch = this.beginChange();
+      if (scope === 'vault') { const text = val.trim() ? `${val.replace(/\s+$/, '')}\n` : ''; if ((this.vaultText ?? '') === text) return true; this.vaultText = text; }
+      else this.settings.rules = cleanLines(val.split('\n'));
+      this.saveRuleChanges(ch, { [scope]: true, allowMerge: false });
+      await this.endChange(ch, { type: 'rules' });
+      return !ch.failed;
+    },
+
+    beginChange() {
+      if (this.settings.history && this.historyExists !== true && !this.initialBaseline) this.initialBaseline = this.captureState();
+      return { vault: this.vaultText, device: [...this.settings.rules], properties: [], rules: [], baseline: this.settings.history && this.historyExists !== true ? this.initialBaseline : null };
+    },
+
+    async endChange(ch, entry) {
+      const changes = [];
+      for (const r of ch.rules) if (await r.saved) changes.push(r.change); else ch.failed = true;
+      changes.push(...ch.properties);
+      const moves = ch.paths ?? [];
+      if (ch.pathsFirst) changes.unshift(...moves); else changes.push(...moves);
+      if (!changes.length) return null;
+      if (ch.baseline) await this.record({ type: 'snapshot', auto: 'first', state: ch.baseline });
+      const rec = await this.record({ ...entry, changes });
+      if (this.settings.history && !rec) ch.failed = true;
+      return rec;
+    },
+
+    captureState() {
+      const properties = {};
+      for (const f of this.app.vault.getMarkdownFiles()) { const v = this.currentProperty(f); if (v != null) properties[f.path] = v; }
+      return { vault: this.vaultText, device: [...this.settings.rules], property: this.settings.property, properties };
+    },
+
+    currentState() {
+      return {
+        key: this.settings.property, vault: this.vaultText, device: [...this.settings.rules],
+        property: (p) => { const f = this.vaultItem(p); return f && isNote(f) ? this.currentProperty(f) : undefined; },
+        notes: () => this.app.vault.getMarkdownFiles().filter((f) => this.currentProperty(f)).map((f) => f.path),
+        kind: (p) => this.kindAt(p),
+      };
+    },
+
+    async record(entry, { onlyIf = null } = {}) {
+      if (!this.settings.history) return null;
+      this.watchWindow();
+      const time = (this.historyTime = Math.max(Date.now(), (this.historyTime ?? 0) + 1)), seq = this.sequence++, actor = this.historyActorField?.();
+      let full = null;
+      this.historyWrite = this.historyWrite.then(async () => {
+        if (!this.historyBasisFresh) { if (Array.isArray(this.historyCache)) adoptBasis(this, this.historyCache); else await this.loadHistory(); }
+        if ((entry.auto === 'first' && this.historyExists) || (onlyIf && !onlyIf())) return false;
+        this.historyClock = (this.historyClock ?? 0) + 1;
+        const refs = Array.isArray(this.historyHeads) && this.historyHeads.length ? [...this.historyHeads] : [];
+        full = {
+          v: HISTORY_VERSION, id: `${time.toString(36)}-${this.deviceId}-${seq.toString(36)}`,
+          time: new Date(time).toISOString(), sequence: seq, clock: this.historyClock,
+          ...(refs.length ? { refs } : {}), device: this.deviceId, ...(actor ? { [actor.key]: actor.value } : {}), ...entry,
+        };
+        await this.appendHistory(historyFile(full, this.historyStore, this.historyPlace()), [JSON.stringify(full)]);
+        this.historyExists = true; this.historyHeads = [full.id];
+        if (!this.historyReadFailed && Array.isArray(this.historyCache)) this.historyCache = insertSortedEntry(this.historyCache, full);
+        if (this.historyNames) namedPaths([full], this.historyNames);
+        this.notifyGit();
+        return true;
+      }).catch((err) => {
+        console.error('Orbit Split View: could not write the history', err); new Notice(getT().historyWriteFailed);
+        this.historyFolder = this.historyCache = null; this.historyGeneration++; return false;
+      });
+      const ok = await this.historyWrite;
+      if (ok) this.notifyHistoryViews();
+      return ok ? full : null;
+    },
+
+    async onHistoryRaw(p) {
+      const now = Date.now();
+      if (this.ownHistoryDirs?.get(p) > now) return;
+      if (this.ownHistoryWrites?.get(p) > now) {
+        try { const st = await this.app.vault?.adapter?.stat?.(p), exp = this.historyTails?.get(p); if (!st || (Number.isFinite(st.size) && Number.isFinite(exp) && st.size <= exp)) return; } catch {}
+      }
+      this.historyChanged?.();
+    },
+
+    async appendHistory(p, lines) {
+      const { adapter } = this.app.vault, tails = (this.historyTails ??= new Map()), own = (this.ownHistoryWrites ??= new Map()), dir = parentOf(p);
+      if (this.historyFolder !== dir) {
+        const dirs = (this.ownHistoryDirs ??= new Map()), until = Date.now() + OWN_MS;
+        for (let c = dir; c; c = parentOf(c)) dirs.set(c, until);
+        for (let i = 1, ps = dir.split('/'); i <= ps.length; i++) { const e = ps.slice(0, i).join('/'); if (!(await adapter.exists(e))) await adapter.mkdir(e); }
+        this.historyFolder = dir;
+      }
+      const stat = await adapter.stat(p), size = Number.isFinite(stat?.size) ? stat.size : 0;
+      let sep = '';
+      if (stat && size !== tails.get(p)) { const prev = await adapter.read(p); sep = prev && !prev.endsWith('\n') ? '\n' : ''; }
+      const text = `${sep}${lines.join('\n')}\n`;
+      tails.set(p, size + utf8(text)); own.set(p, Date.now() + OWN_MS);
+      try { await adapter.append(p, text); } catch (err) { tails.delete(p); throw err; }
+      own.set(p, Date.now() + OWN_MS);
+    },
+
+    async historyFiles() {
+      const { adapter } = this.app.vault, list = async (p) => ((await adapter.exists(p)) ? adapter.list(p) : { files: [], folders: [] });
+      const fs = [...(await list(HISTORY_DIR)).files];
+      if (this.historyStore) for (const m of (await list(`${this.historyStore}/${this.historyPlace()}`)).folders ?? []) fs.push(...(await list(m)).files);
+      return fs.filter((p) => p.endsWith('.jsonl'));
+    },
+
+    async hasHistory() { try { return (await this.historyFiles()).length > 0; } catch { return false; } },
+    loadHistory() { return this.historyCache ? Promise.resolve(this.historyCache) : (this.historyLoading ??= readHistory(this, this.historyGeneration).finally(() => { this.historyLoading = null; })); },
+    forgetHistory() { this.historyCache = null; this.historyGeneration++; this.notifyHistoryViews(); },
+
+    async tidyHistory() {
+      try {
+        await this.timed('history.tidy', async () => {
+          await this.historyWrite;
+          const since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS);
+          if (this.app.loadLocalStorage?.(PRUNED_KEY) !== since) { await this.pruneHistory(since); this.app.saveLocalStorage?.(PRUNED_KEY, since); }
+          await this.markMoved(); await this.loadHistory();
+        });
+      } catch (err) { this.fail('history.tidy', 'could not tidy the history', err, undefined, 'warn'); }
+    },
+
+    async pruneHistory(since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS)) {
+      const { adapter } = this.app.vault;
+      const own = (await this.historyFiles()).map((p) => ({ path: p, ...historyFileInfo(p) })).filter((f) => f.device === this.deviceId), old = own.filter((f) => f.month < since);
+      if (!old.length) return;
+      const named = [];
+      for (const f of old) named.push(...parseHistory(await adapter.read(f.path)).filter((e) => e.type === 'snapshot' && e.name));
+      const newest = own.filter((f) => f.month >= since && (!this.historyStore || this.isHistoryPath(f.path))).sort((a, b) => a.month.localeCompare(b.month)).pop()?.path
+        ?? historyFile({ time: new Date().toISOString(), device: this.deviceId }, this.historyStore, this.historyPlace());
+      if (named.length) await this.appendHistory(newest, named.map((e) => JSON.stringify(e)));
+      for (const f of old) await adapter.remove(f.path);
+      this.historyCache = null;
+      this.report('info', 'history.pruned', undefined, { files: old.length, snapshots: named.length });
+    },
+
+    async undo(entry) {
+      const all = await readyHistory(this);
+      if (!all) return;
+      const t = getT(), plan = planRevert([...entriesNewerThan(all, entry), entry], new Set([entry.id]), this.currentState(), { device: this.deviceId });
+      if (!planOk(plan) || !(await this.applyPlan(plan, { type: 'undo', undoes: entry.id }))) return;
+      new Notice(`${t.undid(describeEntry(entry, new Map(all.map((i) => [i.id, i])), this.deviceId))}${plan.skipped.length ? `\n${t.skipped(formatList(plan.skipped.map((i) => i.path), 5))}` : ''}`, 8e3);
+    },
+
+    async undoLast() {
+      const all = await readyHistory(this);
+      if (!all) return;
+      const undone = undoneIds(all), entry = all.find((i) => i.device === this.deviceId && UNDOABLE.has(i.type) && !undone.has(i.id) && canUndo(this, i));
+      if (!entry) new Notice(getT().nothingToUndo); else await this.undo(entry);
+    },
+
+    async restore(entry) {
+      const all = await readyHistory(this);
+      if (!all) return;
+      const t = getT(), newer = entriesNewerThan(all, entry);
+      if (!canRestore(entry) || newer.some((i) => !actionableEntry(i))) { new Notice(t.historyBlocked); return; }
+      const cur = this.currentState(), snap = entry.type === 'snapshot';
+      const plan = snap ? planSnapshot(entry, movesOf(newer), cur, { device: this.deviceId })
+        : planRevert([...newer, entry], new Set([...newer, entry].map((i) => i.id)), cur, { device: this.deviceId, force: true });
+      if (!planOk(plan)) return;
+      const notes = plan.changes.filter((c) => c.kind === 'property').length;
+      const items = [
+        ...(plan.ops?.length ? [t.confirmPaths(plan.ops.length)] : []),
+        ...(plan.changes.some((c) => c.kind === 'vault') ? [t.confirmVault] : []),
+        ...(plan.changes.some((c) => c.kind === 'device') ? [t.confirmDevice] : []),
+        ...(notes ? [t.confirmNotes(notes)] : []),
+      ];
+      const tm = formatTime(entry.time);
+      const lines = [snap ? t.confirmSnapshot(tm, entry.name ?? null) : t.confirmBefore(tm), ...(plan.skipped.length ? [t.confirmSkipped(plan.skipped.length)] : []), t.confirmUndo];
+      new ConfirmModal(this.app, {
+        title: t.confirmTitle, lines, items, confirm: t.restore.replace(/\u2026$/, ''),
+        onConfirm: async () => { if (await this.applyPlan(plan, snap ? { type: 'restore', snapshot: entry.id } : { type: 'restore', before: entry.id })) new Notice(t.restored); },
+      }).open();
+    },
+
+    async applyPlan(plan, entry) {
+      const t = getT();
+      if (plan.blocked) { new Notice(t.historyBlocked); return false; }
+      if (plan.changes.some((i) => i.kind === 'vault' || i.kind === 'device') && !this.mayWriteRules()) { this.noticeRefusal('protected'); return false; }
+      return this.exclusive(async () => {
+        await this.vaultWrite; await this.loadVaultRules();
+        const cur = this.currentState(), applied = [];
+        const badOp = (plan.ops ?? []).some((op) => (checkOp(applied, op, (p) => this.kindAt(p)) ? true : (applied.push(op), false)));
+        if (plan.changes.some((i) => !sameValue(i.before, i.kind === 'vault' ? cur.vault : i.kind === 'device' ? cur.device : cur.property(i.path))) || badOp) { new Notice(t.stalePlan); return false; }
+        const ch = this.beginChange(), noteItems = [], rules = { vault: false, device: false };
+        for (const i of plan.changes) {
+          if (i.kind === 'vault') { this.vaultText = i.after ?? ''; rules.vault = true; }
+          else if (i.kind === 'device') { this.settings.rules = cleanLines(i.after); rules.device = true; }
+          else if (i.kind === 'property') { const f = this.vaultItem(i.path); if (f && isNote(f)) noteItems.push({ file: f, after: i.after, before: i.before }); }
+        }
+        const hadRules = rules.vault || rules.device;
+        if (hadRules) this.saveRuleChanges(ch, { ...rules, allowMerge: false });
+        await runBounded(noteItems, BULK_CONCURRENCY, (i) => this.writeProperty(i.file, i.after, { change: ch, expected: i.before }));
+        if (!hadRules && noteItems.length) this.relist(noteItems.map((i) => i.file));
+        if (plan.ops?.length) {
+          const { kept } = await this.applyOps(plan.ops, ch);
+          if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
+          await this.relinkMoves(ch.paths);
+        }
+        const rec = await this.endChange(ch, entry);
+        return !ch.failed && (this.settings.history ? Boolean(rec) : true);
+      });
+    },
+
+    promptSnapshot() { if (!this.settings.history) new Notice(getT().historyOff); else new SnapshotModal(this.app, (n) => this.saveSnapshot(n)).open(); },
+
+    async saveSnapshot(name) {
+      if (!this.settings.history) { new Notice(getT().historyOff); return false; }
+      await Promise.all([...this.writes.values(), this.vaultWrite, this.settingsWrite]);
+      const saved = await this.record({ type: 'snapshot', ...(name ? { name } : {}), state: this.captureState() });
+      if (saved) new Notice(getT().savedSplit);
+      return Boolean(saved);
+    },
+
+    renderEntries(add, shown, all) {
+      const t = getT(), byId = new Map(all.map((e) => [e.id, e])), undone = undoneIds(all);
+      for (const e of shown) {
+        const actor = this.suite?.entryActorName?.(e) || t.device(e.device);
+        const info = [formatTime(e.time), e.device === this.deviceId ? `${actor} (${t.thisDevice})` : actor, ...(undone.has(e.id) ? [t.undone] : [])];
+        const s = add((r) => r.setName(actionableEntry(e) ? describeEntry(e, byId, this.deviceId) : t.entry.unknown).setDesc(info.join(' \u00b7 ')));
+        s.settingEl.addClass('split-explorer-entry');
+        if (canUndo(this, e) && !undone.has(e.id)) {
+          const r = e.type === 'undo';
+          s.addButton((b) => { b.setButtonText(r ? t.redo : t.undo).setDisabled(!this.settings.history).onClick(() => this.undo(e)); setTooltip?.(b.buttonEl, r ? t.redoTip : t.undoTip); });
+        }
+        if (canRestore(e)) s.addButton((b) => { b.setButtonText(t.restore).setDisabled(!this.settings.history).onClick(() => this.restore(e)); setTooltip?.(b.buttonEl, e.type === 'snapshot' ? t.restoreSnapshotTip : t.restoreTip); });
+      }
+    },
+
+    nudgeGit() { if (!this.suite?.syncsGit?.()) nudgeGitPlugin(this.app); },
+    gitState() { return this.app.plugins?.getPlugin?.(GIT_PLUGIN) ? 'on' : this.app.plugins?.manifests?.[GIT_PLUGIN] ? 'off' : 'missing'; },
+    async hasUnionLine() { try { const a = this.app.vault.adapter; return (await a.exists(GIT_ATTRIBUTES)) && splitText(await a.read(GIT_ATTRIBUTES)).some((l) => /^\s*\/?\.split-explorer\s+(?:.*\s)?merge=union(?:\s|$)/.test(l)); } catch { return false; } },
+
+    async addUnionLine() {
+      const { adapter } = this.app.vault;
+      try {
+        if (await this.hasUnionLine()) return;
+        const text = (await adapter.exists(GIT_ATTRIBUTES)) ? await adapter.read(GIT_ATTRIBUTES) : '', ls = splitText(text);
+        ls.push('# Orbit Split View: keep the rule lines from both sides when two devices change them.', UNION_LINE);
+        await adapter.write(GIT_ATTRIBUTES, joinText(ls, text));
+        this.notifyGit();
+      } catch (err) { console.error('Orbit Split View: could not update .gitattributes', err); new Notice(getT().unionFailed); }
+    },
+  };
 };
 
 },
@@ -15937,1389 +10348,102 @@ module.exports = {
 };
 
 },
-"orbit-core/runtime/startup.js": (module, exports) => {
-"use strict";
-
-const { sliceWork, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
-const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-
-const STARTUP_REGISTRY_KEY = Symbol.for("orbit.startup.v1");
-const STARTUP_REVISION = 1;
-const STARTUP_MILESTONES = Object.freeze([
-  "layout",
-  "identity:actor",
-  "identity:journal",
-  "identity:workspace",
-  "identity:reminders",
-  "sync:first-cycle",
-  "personal:started",
-  "idle",
-]);
-const STARTUP_PRIORITIES = Object.freeze(["visible", "user", "background", "idle"]);
-const STARTUP_GIT_SLOTS = 2;
-const STARTUP_MILESTONE_WAIT_MS = 60000;
-const STARTUP_IDLE_DEADLINE_MS = 30000;
-const STARTUP_IDLE_WAIT_MS = 1000;
-const STARTUP_SLICE_BUDGET_MS = 8;
-const STARTUP_MARK_PREFIX = "orbit:";
-const STARTUP_TASK_EVENT_PREFIX = "startup.task.";
-const STARTUP_MILESTONE_EVENT_PREFIX = "startup.milestone.";
-const STARTUP_PRIORITIES_BEFORE_IDLE = Object.freeze(["visible", "user", "background"]);
-const STARTUP_OWN_MILESTONES = Object.freeze(["layout", "idle"]);
-
-const releaseNothing = () => {};
-
-function abortReasonOf(signal) {
-  if (signal?.reason !== undefined) return signal.reason;
-  const error = new Error("The task was aborted.");
-  error.name = "AbortError";
-  return error;
-}
-
-function reportStartup(app, level, event, data, failure) {
-  if (!app || typeof app !== "object") return;
-  try {
-    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
-    const fields = level === "error" ? { ...data, error: errorFields(failure) } : data;
-    sinkOf(app).push({ plugin: "orbit", level, event, data: fields });
-  } catch { return; }
-}
-
-function reportStartupSpan(app, event, ms, data) {
-  if (!app || typeof app !== "object" || !Number.isFinite(ms)) return;
-  try {
-    const { sinkOf } = __orbitUse("orbit-core/runtime/diagnostics.js");
-    const sink = sinkOf(app);
-    if (typeof sink.sleptWithin === "function" && sink.sleptWithin(ms)) return;
-    sink.push({ plugin: "orbit", level: "perf", event, ms, data, keep: true });
-  } catch { return; }
-}
-
-function milestoneNames(after) {
-  const list = Array.isArray(after) ? after : after === undefined || after === null ? [] : [after];
-  return [...new Set(list.filter(name => typeof name === "string" && name))];
-}
-
-function waitOf(waitMs) {
-  if (waitMs === undefined || waitMs === null) return STARTUP_MILESTONE_WAIT_MS;
-  const number = Number(waitMs);
-  return Number.isFinite(number) && number >= 0 ? number : STARTUP_MILESTONE_WAIT_MS;
-}
-
-function createStartupScheduler(app) {
-  const timing = windowTiming(windowOf(app));
-  const reachedMilestones = new Set();
-  const reportedMissing = new Set();
-  const milestoneWaiters = new Map();
-  const queues = new Map(STARTUP_PRIORITIES.map(priority => [priority, []]));
-  const gitWaiters = [];
-  let sequence = 0;
-  let layoutReached = false;
-  let disposed = false;
-  let runningBeforeIdle = 0;
-  let gitSlotsInUse = 0;
-  let cancelPump = null;
-  let cancelIdleDeadline = null;
-  let idleDeadlineAt = 0;
-  let cancelIdleWait = null;
-  let cancelIdleTask = null;
-
-  const idleReached = () => reachedMilestones.has("idle");
-  const afterSatisfied = entry => entry.waitOver || entry.after.every(name => reachedMilestones.has(name));
-
-  function mark(label) {
-    if (typeof label !== "string" || !label) return;
-    const performance = timing.win?.performance;
-    const timeline = performance && typeof performance.mark === "function" ? performance : globalThis.performance;
-    try { timeline?.mark?.(`${STARTUP_MARK_PREFIX}${label}`); } catch { return; }
-  }
-
-  function reportMissed(names, label) {
-    const fresh = names.filter(name => !reportedMissing.has(name));
-    if (!fresh.length) return;
-    for (const name of fresh) reportedMissing.add(name);
-    reportStartup(app, "warn", "startup.milestones-missed", label ? { milestones: fresh, label } : { milestones: fresh });
-  }
-
-  function stopWait(holder) {
-    holder.cancelWait?.();
-    holder.cancelWait = null;
-  }
-
-  function armWaiter(waiter) {
-    if (waiter.cancelWait || disposed) return;
-    waiter.cancelWait = timing.later(() => {
-      waiter.cancelWait = null;
-      const waiters = milestoneWaiters.get(waiter.name);
-      if (!waiters?.delete(waiter)) return;
-      if (!waiters.size) milestoneWaiters.delete(waiter.name);
-      waiter.detachAbort();
-      reportMissed([waiter.name], "");
-      waiter.resolve(false);
-    }, waiter.waitMs);
-  }
-
-  function armEntry(entry) {
-    if (entry.cancelWait || entry.waitOver || !entry.after.length || disposed) return;
-    entry.cancelWait = timing.later(() => {
-      entry.cancelWait = null;
-      if (!queues.get(entry.priority).includes(entry)) return;
-      entry.waitOver = true;
-      const missed = entry.after.filter(name => !reachedMilestones.has(name));
-      if (missed.length) reportMissed(missed, entry.labelled ? entry.label : "");
-      if (entry.priority === "idle") requestIdleTask();
-      else requestPump();
-    }, entry.waitMs);
-  }
-
-  function takeRunnable(priorities) {
-    for (const priority of priorities) {
-      const queue = queues.get(priority);
-      const index = queue.findIndex(afterSatisfied);
-      if (index >= 0) return queue.splice(index, 1)[0];
-    }
-    return null;
-  }
-
-  function hasRunnable(priorities) {
-    return priorities.some(priority => queues.get(priority).some(afterSatisfied));
-  }
-
-  function workBeforeIdle() {
-    return runningBeforeIdle > 0 || STARTUP_PRIORITIES_BEFORE_IDLE.some(priority => queues.get(priority).length > 0);
-  }
-
-  function holdIdleDeadline() {
-    if (disposed || !layoutReached || idleReached()) return;
-    if (!workBeforeIdle()) {
-      cancelIdleDeadline?.();
-      cancelIdleDeadline = null;
-      return;
-    }
-    if (cancelIdleDeadline) return;
-    cancelIdleDeadline = timing.later(() => {
-      cancelIdleDeadline = null;
-      reachMilestone("idle");
-    }, Math.max(0, idleDeadlineAt - timing.monotonicNow()));
-  }
-
-  function requestPump() {
-    if (disposed || !layoutReached) return;
-    holdIdleDeadline();
-    if (!hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) {
-      cancelPump?.();
-      cancelPump = null;
-      considerIdle();
-      return;
-    }
-    if (!cancelPump) cancelPump = timing.nextTurn(pump);
-  }
-
-  function pump() {
-    cancelPump = null;
-    if (disposed || !layoutReached) return;
-    const entry = takeRunnable(STARTUP_PRIORITIES_BEFORE_IDLE);
-    if (entry) start(entry);
-    requestPump();
-  }
-
-  function considerIdle() {
-    if (disposed || idleReached() || cancelIdleWait) return;
-    if (runningBeforeIdle > 0 || hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
-    cancelIdleWait = timing.whenIdle(() => {
-      cancelIdleWait = null;
-      if (disposed || idleReached()) return;
-      if (runningBeforeIdle > 0 || hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
-      reachMilestone("idle");
-    }, STARTUP_IDLE_WAIT_MS);
-  }
-
-  function releaseIdleTask() {
-    if (!cancelIdleTask || hasRunnable(["idle"])) return;
-    cancelIdleTask();
-    cancelIdleTask = null;
-  }
-
-  function requestIdleTask() {
-    if (disposed || !idleReached() || cancelIdleTask || !hasRunnable(["idle"])) return;
-    cancelIdleTask = timing.whenIdle(() => {
-      cancelIdleTask = null;
-      if (disposed) return;
-      const entry = takeRunnable(["idle"]);
-      if (entry) start(entry);
-      requestIdleTask();
-    }, STARTUP_IDLE_WAIT_MS);
-  }
-
-  function settle(entry, outcome) {
-    if (entry.countsBeforeIdle) runningBeforeIdle -= 1;
-    if (entry.labelled && !idleReached()) {
-      mark(entry.label);
-      reportStartupSpan(app, `${STARTUP_TASK_EVENT_PREFIX}${entry.label}`, timing.monotonicNow() - entry.startedAt, { priority: entry.priority });
-    }
-    if (outcome.failed) {
-      reportStartup(app, "error", "startup.task-failed", { label: entry.label, priority: entry.priority }, outcome.error);
-      entry.reject(outcome.error);
-    } else {
-      entry.resolve(outcome.value);
-    }
-    if (entry.countsBeforeIdle) requestPump();
-  }
-
-  function start(entry) {
-    stopWait(entry);
-    entry.detachAbort();
-    if (entry.signal?.aborted) {
-      entry.reject(abortReasonOf(entry.signal));
-      return;
-    }
-    entry.countsBeforeIdle = entry.priority !== "idle";
-    if (entry.countsBeforeIdle) runningBeforeIdle += 1;
-    entry.startedAt = timing.monotonicNow();
-    const missed = entry.after.filter(name => !reachedMilestones.has(name));
-    let result;
-    try { result = entry.task({ signal: entry.signal || null, missed }); }
-    catch (error) { settle(entry, { failed: true, error }); return; }
-    Promise.resolve(result).then(
-      value => settle(entry, { value }),
-      error => settle(entry, { failed: true, error }),
-    );
-  }
-
-  function schedule(task, { priority = "background", after = [], label = "", signal: abortSignal = null, waitMs } = {}) {
-    if (typeof task !== "function") throw new TypeError("schedule needs a task function.");
-    if (!STARTUP_PRIORITIES.includes(priority)) {
-      throw new RangeError(`Unknown startup priority "${priority}"; use ${STARTUP_PRIORITIES.join(", ")}.`);
-    }
-    const labelled = typeof label === "string" && label.length > 0;
-    let resolve;
-    let reject;
-    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
-    promise.catch(releaseNothing);
-    if (disposed) {
-      reject(abortReasonOf(null));
-      return promise;
-    }
-    if (abortSignal?.aborted) {
-      reject(abortReasonOf(abortSignal));
-      return promise;
-    }
-    const entry = {
-      id: ++sequence,
-      task,
-      priority,
-      after: milestoneNames(after),
-      label: labelled ? label : "task",
-      labelled,
-      signal: abortSignal,
-      resolve,
-      reject,
-      waitMs: waitOf(waitMs),
-      waitOver: false,
-      cancelWait: null,
-      countsBeforeIdle: false,
-      startedAt: 0,
-      detachAbort: releaseNothing,
-    };
-    if (abortSignal && typeof abortSignal.addEventListener === "function") {
-      const onAbort = () => {
-        const queue = queues.get(entry.priority);
-        const index = queue.indexOf(entry);
-        if (index < 0) return;
-        queue.splice(index, 1);
-        stopWait(entry);
-        entry.detachAbort();
-        entry.reject(abortReasonOf(abortSignal));
-        if (entry.priority === "idle") releaseIdleTask();
-        else requestPump();
-      };
-      abortSignal.addEventListener("abort", onAbort, { once: true });
-      entry.detachAbort = () => {
-        entry.detachAbort = releaseNothing;
-        abortSignal.removeEventListener?.("abort", onAbort);
-      };
-    }
-    queues.get(priority).push(entry);
-    if (layoutReached) armEntry(entry);
-    if (priority === "idle") requestIdleTask();
-    else requestPump();
-    return promise;
-  }
-
-  function onLayout() {
-    layoutReached = true;
-    idleDeadlineAt = timing.monotonicNow() + STARTUP_IDLE_DEADLINE_MS;
-    for (const waiters of milestoneWaiters.values()) for (const waiter of waiters) armWaiter(waiter);
-    for (const queue of queues.values()) for (const entry of queue) armEntry(entry);
-  }
-
-  function onIdle() {
-    cancelIdleDeadline?.();
-    cancelIdleDeadline = null;
-    cancelIdleWait?.();
-    cancelIdleWait = null;
-    handOffGitSlots();
-  }
-
-  function signal(name) {
-    if (STARTUP_OWN_MILESTONES.includes(name)) {
-      reportStartup(app, "warn", "startup.signal-refused", { milestone: name });
-      return;
-    }
-    reachMilestone(name);
-  }
-
-  function reset(name) {
-    if (STARTUP_OWN_MILESTONES.includes(name)) {
-      reportStartup(app, "warn", "startup.reset-refused", { milestone: name });
-      return;
-    }
-    if (disposed || typeof name !== "string") return;
-    reachedMilestones.delete(name);
-  }
-
-  function reachMilestone(name) {
-    if (disposed || typeof name !== "string" || !name || reachedMilestones.has(name)) return;
-    const marked = !idleReached();
-    reachedMilestones.add(name);
-    reportedMissing.delete(name);
-    if (marked) {
-      mark(name);
-      reportStartupSpan(app, `${STARTUP_MILESTONE_EVENT_PREFIX}${name}`, timing.monotonicNow());
-    }
-    if (name === "layout") onLayout();
-    if (name === "idle") onIdle();
-    const waiters = milestoneWaiters.get(name);
-    milestoneWaiters.delete(name);
-    for (const waiter of waiters || []) {
-      stopWait(waiter);
-      waiter.detachAbort();
-      waiter.resolve(true);
-    }
-    requestPump();
-    requestIdleTask();
-  }
-
-  function when(name, { waitMs, signal: abortSignal = null } = {}) {
-    if (typeof name === "string" && reachedMilestones.has(name)) return Promise.resolve(true);
-    if (disposed || typeof name !== "string" || !name || abortSignal?.aborted) return Promise.resolve(false);
-    return new Promise(resolve => {
-      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null, detachAbort: releaseNothing };
-      const waiters = milestoneWaiters.get(name) || new Set();
-      waiters.add(waiter);
-      milestoneWaiters.set(name, waiters);
-      if (abortSignal && typeof abortSignal.addEventListener === "function") {
-        const onAbort = () => {
-          const current = milestoneWaiters.get(name);
-          if (!current?.delete(waiter)) return;
-          if (!current.size) milestoneWaiters.delete(name);
-          stopWait(waiter);
-          waiter.detachAbort();
-          resolve(false);
-        };
-        abortSignal.addEventListener("abort", onAbort, { once: true });
-        waiter.detachAbort = () => {
-          waiter.detachAbort = releaseNothing;
-          abortSignal.removeEventListener?.("abort", onAbort);
-        };
-      }
-      if (layoutReached) armWaiter(waiter);
-    });
-  }
-
-  function reached(name) {
-    return reachedMilestones.has(name);
-  }
-
-  async function slice(items, step, { budgetMs = STARTUP_SLICE_BUDGET_MS, signal: abortSignal = null } = {}) {
-    if (typeof step !== "function") throw new TypeError("slice needs a step function.");
-    const list = Array.isArray(items) ? items : Array.from(items || []);
-    const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS;
-    return sliceWork(list, step, { win: timing.win, signal: abortSignal, budgetMs: budget });
-  }
-
-  function makeGitRelease() {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      gitSlotsInUse = Math.max(0, gitSlotsInUse - 1);
-      handOffGitSlots();
-    };
-  }
-
-  function handOffGitSlots() {
-    while (gitWaiters.length && (idleReached() || gitSlotsInUse < STARTUP_GIT_SLOTS)) {
-      const waiter = gitWaiters.shift();
-      waiter.detachAbort();
-      if (idleReached()) {
-        waiter.resolve(releaseNothing);
-      } else {
-        gitSlotsInUse += 1;
-        waiter.resolve(makeGitRelease());
-      }
-    }
-  }
-
-  function gitSlot({ signal: abortSignal = null } = {}) {
-    if (idleReached() || disposed) return Promise.resolve(releaseNothing);
-    if (abortSignal?.aborted) return Promise.reject(abortReasonOf(abortSignal));
-    if (gitSlotsInUse < STARTUP_GIT_SLOTS && !gitWaiters.length) {
-      gitSlotsInUse += 1;
-      return Promise.resolve(makeGitRelease());
-    }
-    return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject, detachAbort: releaseNothing };
-      if (abortSignal && typeof abortSignal.addEventListener === "function") {
-        const onAbort = () => {
-          const index = gitWaiters.indexOf(waiter);
-          if (index < 0) return;
-          gitWaiters.splice(index, 1);
-          waiter.detachAbort();
-          reject(abortReasonOf(abortSignal));
-        };
-        abortSignal.addEventListener("abort", onAbort, { once: true });
-        waiter.detachAbort = () => {
-          waiter.detachAbort = releaseNothing;
-          abortSignal.removeEventListener?.("abort", onAbort);
-        };
-      }
-      gitWaiters.push(waiter);
-    });
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    for (const cancel of [cancelPump, cancelIdleDeadline, cancelIdleWait, cancelIdleTask]) cancel?.();
-    cancelPump = cancelIdleDeadline = cancelIdleWait = cancelIdleTask = null;
-    const stopped = abortReasonOf(null);
-    for (const queue of queues.values()) {
-      for (const entry of queue.splice(0)) {
-        stopWait(entry);
-        entry.detachAbort();
-        entry.reject(stopped);
-      }
-    }
-    for (const waiter of gitWaiters.splice(0)) {
-      waiter.detachAbort();
-      waiter.resolve(releaseNothing);
-    }
-    const waiting = [...milestoneWaiters.values()];
-    milestoneWaiters.clear();
-    for (const waiters of waiting) {
-      for (const waiter of waiters) {
-        stopWait(waiter);
-        waiter.detachAbort();
-        waiter.resolve(false);
-      }
-    }
-  }
-
-  const workspace = app?.workspace;
-  if (workspace && typeof workspace.onLayoutReady === "function") {
-    try { workspace.onLayoutReady(() => reachMilestone("layout")); }
-    catch { reachMilestone("layout"); }
-  } else {
-    reachMilestone("layout");
-  }
-
-  return { schedule, signal, reset, when, reached, slice, gitSlot, mark, dispose };
-}
-
-function startupScheduler(app) {
-  if (!app || typeof app !== "object") throw new TypeError("startupScheduler needs the Obsidian app.");
-  const existing = app[STARTUP_REGISTRY_KEY];
-  if (existing && typeof existing.schedule === "function") return existing;
-  const scheduler = createStartupScheduler(app);
-  const shared = Object.freeze({
-    revision: STARTUP_REVISION,
-    milestones: STARTUP_MILESTONES,
-    schedule: scheduler.schedule,
-    signal: scheduler.signal,
-    reset: scheduler.reset,
-    when: scheduler.when,
-    reached: scheduler.reached,
-    slice: scheduler.slice,
-    gitSlot: scheduler.gitSlot,
-    mark: scheduler.mark,
-  });
-  try { Object.defineProperty(app, STARTUP_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
-  catch { app[STARTUP_REGISTRY_KEY] = shared; }
-  return shared;
-}
-
-module.exports = {
-  STARTUP_REGISTRY_KEY,
-  STARTUP_REVISION,
-  STARTUP_MILESTONES,
-  STARTUP_PRIORITIES,
-  STARTUP_GIT_SLOTS,
-  STARTUP_MILESTONE_WAIT_MS,
-  STARTUP_IDLE_DEADLINE_MS,
-  STARTUP_IDLE_WAIT_MS,
-  STARTUP_SLICE_BUDGET_MS,
-  STARTUP_MARK_PREFIX,
-  STARTUP_TASK_EVENT_PREFIX,
-  STARTUP_MILESTONE_EVENT_PREFIX,
-  startupScheduler,
-  createStartupScheduler,
-};
-
-},
-"orbit-core/split-explorer/settings-tab.js": (module, exports) => {
-'use strict';
-
-const {
-  PluginSettingTab,
-  Setting,
-  SettingGroup,
-  debounce,
-  normalizePath,
-} = require('obsidian');
-const {
-  AGENT,
-  HISTORY_DIR,
-  HUMAN,
-  RECENT_CHANGES,
-  TRASH_DIR,
-} = __orbitUse("orbit-core/split-explorer/constants.js");
-const { protectedPath } = __orbitUse("orbit-core/split-explorer/hidden.js");
-const { ruleLinesOf } = __orbitUse("orbit-core/split-explorer/rules.js");
-const {
-  CORE_DEFAULTS,
-  CORE_SWITCHER_EXAMPLES,
-  DEVICE_EXAMPLES,
-  VAULT_EXAMPLES,
-  errorInfo,
-  isHiddenPath,
-  parseExtensions,
-} = __orbitUse("orbit-core/split-explorer/settings-core.js");
-const { STRINGS, getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
-const { HistoryModal, PathSuggest, hasListedEntries, loadingKit } = __orbitUse("orbit-core/split-explorer/modals.js");
-
-function settingGroup(containerEl, heading, cls = null) {
-  const group = new SettingGroup(containerEl).setHeading(heading);
-  if (cls) {
-    if (typeof group.addClass === 'function') group.addClass(cls);
-    else group.groupEl?.addClass?.(cls);
-  }
-  return (build) => {
-    let added;
-    group.addSetting((setting) => {
-      added = setting;
-      build(setting);
-    });
-    return added;
-  };
-}
-
-const settledActions = new WeakMap();
-
-function busyAction(plugin, button, task, settle) {
-  const { runBusy } = loadingKit();
-  const running = runBusy(button?.buttonEl, task);
-  if (!settledActions.has(running)) {
-    settledActions.set(running, running
-      .catch((error) => {
-        console.error('Orbit Split View: a settings action failed', error);
-        plugin?.report?.('warn', 'settings.action', undefined, { error: errorInfo(error) });
-      })
-      .finally(settle));
-  }
-  return settledActions.get(running);
-}
-
-function addHelp(el, { value = '', codes = null, examples = [], open = false }) {
-  const t = getT();
-  const line = el.createDiv({ cls: 'split-explorer-default' });
-  line.appendText(t.defaultIs);
-  if (codes) {
-    codes.forEach((code, index) => {
-      if (index) line.appendText(' ');
-      line.createEl('code', { text: code });
-    });
-  } else line.appendText(value);
-  if (examples.length === 0) return;
-  const details = el.createEl('details', { cls: 'split-explorer-help' });
-  details.open = open;
-  details.createEl('summary', { text: t.examples });
-  const table = details.createEl('table');
-  for (const [example, meaning] of examples) {
-    const row = table.createEl('tr');
-    row.createEl('td').createEl('code', { text: example });
-    row.createEl('td', { text: meaning });
-  }
-}
-
-class SplitExplorerSettingTab extends PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-    this.icon = 'rows-2';
-    this.drafts = {};
-    this.saves = new Set();
-    this.recentLoad = null;
-    this.recentSurface = null;
-  }
-
-  defaults() {
-    return this.plugin?.defaults?.() ?? CORE_DEFAULTS;
-  }
-
-  markShared(setting, ...keys) {
-    return this.plugin?.suite?.markSetting?.(setting, this.policy, ...keys) ?? setting;
-  }
-
-  display() {
-    const { containerEl } = this;
-    const scroll = containerEl.scrollTop;
-    this.cancelSaves(true);
-    this.stopRecent();
-    containerEl.empty();
-    containerEl.addClass('split-explorer-settings');
-    this.policy = this.plugin?.suite?.policyState?.() ?? null;
-    this.renderStatus(containerEl);
-    this.renderCore(containerEl);
-    if (this.plugin.isPanes()) this.renderSwitch(containerEl);
-    this.renderClassification(containerEl);
-    this.renderHidden(containerEl);
-    this.renderHistory(containerEl);
-    if (this.plugin.suite?.showGitSettings?.() !== false) this.renderGit(containerEl);
-    this.renderLanguage(containerEl);
-    containerEl.scrollTop = scroll;
-  }
-
-  hide() {
-    this.cancelSaves(true);
-    this.stopRecent();
-    this.plugin.historyViews.delete(this.redrawRecent);
-    this.plugin.settleGit?.();
-    super.hide?.();
-  }
-
-  renderStatus(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const card = containerEl.createDiv({ cls: 'split-explorer-status' });
-    const head = card.createDiv({ cls: 'split-explorer-status-head' });
-    head.createSpan({ cls: plugin.splitActive ? 'split-explorer-status-dot is-on' : 'split-explorer-status-dot' });
-    head.createSpan({ text: !plugin.splitActive ? t.statusOff : plugin.isPanes() ? t.statusSwitch : t.statusOn(t.place[plugin.settings.position]) });
-    const counts = plugin.sectionCounts();
-    const stats = card.createDiv({ cls: 'split-explorer-stats' });
-    const stat = (value, label) => {
-      const tile = stats.createDiv({ cls: 'split-explorer-stat' });
-      tile.createDiv({ cls: 'split-explorer-stat-value', text: value.toLocaleString() });
-      tile.createDiv({ cls: 'split-explorer-stat-label', text: label });
-    };
-    if (plugin.splitActive) {
-      stat(counts[AGENT], t.statAgent);
-      stat(counts[HUMAN], t.statHuman);
-      const kinds = plugin.kindCounts();
-      if (kinds.record) stat(kinds.record, t.statRecords);
-      if (kinds.audit) stat(kinds.audit, t.statAudits);
-    }
-    if (plugin.hiddenSupported) stat(counts.hidden, t.statHidden);
-    if (!stats.hasChildNodes()) stats.remove();
-    card.createDiv({ cls: 'split-explorer-small', text: t.intro });
-    plugin.suite?.renderStatusNote?.(card, this.policy);
-  }
-
-  renderCore(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const add = settingGroup(containerEl, t.groupCore, 'split-explorer-core');
-    add((setting) => setting
-      .setName(t.split)
-      .setDesc(t.splitDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.splitActive).onChange(async (value) => {
-        if (plugin.isPanes()) await plugin.setSplitOff(!value);
-        else if (value) await plugin.showAgentSection(true);
-        else plugin.hideAgentSection();
-        this.display();
-      })));
-    add((setting) => this.markShared(setting
-      .setName(t.layout)
-      .setDesc(t.layoutDesc)
-      .addDropdown((dropdown) => dropdown
-        .addOptions(t.layoutChoice)
-        .setValue(plugin.settings.layout)
-        .onChange(async (value) => {
-          await plugin.updateSettings({ layout: value });
-          this.display();
-        })), 'layout'));
-    add((setting) => this.markShared(setting
-      .setName(t.newestFirst)
-      .setDesc(t.newestFirstDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.newestFirst).onChange((value) => plugin.updateSettings({ newestFirst: value }))), 'newestFirst'));
-    add((setting) => {
-      setting.setName(t.hiddenExtensions).setDesc(t.hiddenExtensionsDesc);
-      addHelp(setting.descEl, { value: t.defaultEmpty });
-      const save = this.deferSave((value) => plugin.updateSettings({ hiddenExtensions: parseExtensions(value) }), 500);
-      setting.addText((text) => text.setPlaceholder('json').setValue(plugin.settings.hiddenExtensions.join(' ')).onChange(save));
-      this.markShared(setting, 'hiddenExtensions');
-    });
-    add((setting) => {
-      setting.setName(t.showHidden).setDesc(plugin.hiddenSupported ? t.showHiddenDesc : t.hiddenUnsupported);
-      if (!plugin.hiddenSupported) return;
-      setting.addDropdown((dropdown) => dropdown
-        .addOptions(t.hiddenSectionChoice)
-        .setValue(plugin.settings.hiddenSection)
-        .setDisabled(!plugin.settings.showHidden)
-        .onChange(async (value) => {
-          await plugin.updateSettings({ hiddenSection: value });
-          this.display();
-        }));
-      setting.addToggle((toggle) => toggle.setValue(plugin.settings.showHidden).onChange(async (value) => {
-        await plugin.updateSettings({ showHidden: value });
-        this.display();
-      }));
-      this.markShared(setting, 'showHidden', 'hiddenSection');
-    });
-    add((setting) => setting
-      .setName(t.history)
-      .setDesc(t.historyDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.history).onChange(async (value) => {
-        await plugin.updateSettings({ history: value });
-        this.display();
-      })));
-    if (plugin.isPanes()) return;
-    add((setting) => this.markShared(setting
-      .setName(t.labels)
-      .setDesc(t.labelsDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))), 'labels'));
-    add((setting) => this.markShared(setting
-      .setName(t.position)
-      .setDesc(t.positionDesc)
-      .addDropdown((dropdown) => dropdown
-        .addOptions(t.positionChoice)
-        .setValue(plugin.settings.position)
-        .onChange(async (value) => {
-          await plugin.updateSettings({ position: value });
-          await plugin.placeAgentSection();
-          this.display();
-        })), 'position'));
-  }
-
-  renderSwitch(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const add = settingGroup(containerEl, t.groupSwitch);
-    add((setting) => {
-      setting.setName(t.switcher).setDesc(t.switcherDesc).setClass('split-explorer-rules');
-      const extraExamples = plugin.suite?.switcherExamples?.() ?? CORE_SWITCHER_EXAMPLES;
-      addHelp(setting.descEl, { value: t.defaultEmpty, examples: [...t.switcherExamples, ...extraExamples] });
-      this.draftArea(setting, 'switcher', plugin.settings.switcher, 8);
-      this.markShared(setting, 'switcher');
-    });
-    plugin.suite?.renderSwitchExtras?.(
-      add,
-      (setting, ...keys) => this.markShared(setting, ...keys),
-      this.deferSave.bind(this),
-    );
-  }
-
-  renderClassification(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const defs = this.defaults();
-    const add = settingGroup(containerEl, t.groupClassify);
-    add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(t.classifyIntro);
-    });
-    add((setting) => {
-      setting.setName(t.property);
-      const help = setting.descEl.createDiv();
-      const draw = () => {
-        const open = help.querySelector('details')?.open ?? false;
-        help.empty();
-        help.createDiv({ text: t.propertyDesc(plugin.settings.property) });
-        addHelp(help, { codes: [defs.property], examples: t.propertyExamples(plugin.settings.property), open });
-      };
-      draw();
-      const save = this.deferSave(async (value) => {
-        await plugin.updateSettings({ property: value.trim() || defs.property });
-        draw();
-      }, 500);
-      setting.addText((text) => text.setPlaceholder(defs.property).setValue(plugin.settings.property).onChange(save));
-      this.markShared(setting, 'property');
-    });
-    add((setting) => {
-      setting.setName(t.moves).setDesc(t.movesDesc);
-      addHelp(setting.descEl, { value: t.movesChoice[defs.moves], examples: t.movesExamples });
-      setting.addDropdown((dropdown) => dropdown
-        .addOptions(t.movesChoice)
-        .setValue(plugin.settings.moves)
-        .onChange((value) => plugin.updateSettings({ moves: value })));
-      this.markShared(setting, 'moves');
-    });
-    add((setting) => {
-      setting.setName(t.archive).setDesc(t.archiveDesc);
-      addHelp(setting.descEl, { codes: [defs.archive], examples: t.archiveExamples });
-      const save = this.deferSave((value) => plugin.updateSettings({ archive: value }), 500);
-      setting.addText((text) => text.setPlaceholder(defs.archive).setValue(plugin.settings.archive).onChange(save));
-      this.markShared(setting, 'archive');
-    });
-
-    add((setting) => {
-      setting.setName(t.vaultRules).setDesc(t.vaultRulesDesc).setClass('split-explorer-rules');
-      addHelp(setting.descEl, { value: t.defaultNoFile, examples: VAULT_EXAMPLES.map((index) => t.patterns[index]) });
-      this.draftArea(setting, 'vault', plugin.vaultText, 8);
-      const status = setting.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
-      if (plugin.vaultConflict) {
-        status.addClass('split-explorer-warning');
-        status.setText(t.conflict);
-        setting.addButton((button) => button.setButtonText(t.resolve).setWarning()
-          .onClick(() => busyAction(plugin, button, () => plugin.resolveConflict(), () => this.display())));
-      } else {
-        status.setText(plugin.vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(plugin.vaultText).filter((line) => !line.startsWith('#')).length));
-      }
-    });
-
-    add((setting) => {
-      setting.setName(t.rules).setDesc(t.rulesDesc).setClass('split-explorer-rules');
-      addHelp(setting.descEl, { codes: defs.rules, examples: DEVICE_EXAMPLES.map((index) => t.patterns[index]) });
-      this.draftArea(setting, 'device', plugin.settings.rules, 6);
-      this.markShared(setting, 'rules');
-    });
-    const count = plugin.settings.rules.filter((line) => !line.startsWith('#')).length;
-    if (count > 0) {
-      add((setting) => this.markShared(setting
-        .setName(t.shareName)
-        .setDesc(t.shareDesc(count))
-        .addButton((button) => button.setButtonText(t.share)
-          .onClick(() => busyAction(plugin, button, () => plugin.shareDeviceRules(), () => this.display()))), 'rules'));
-    }
-
-    add((setting) => {
-      setting.setName(t.check).setDesc(t.checkDesc);
-      const result = setting.descEl.createDiv({ cls: 'split-explorer-check-result' });
-      const check = (path) => result.setText(path.trim() ? this.explainPath(path.trim()) : '');
-      setting.addText((text) => {
-        text.setPlaceholder(t.checkPlaceholder).onChange(check);
-        new PathSuggest(this.app, text.inputEl, check);
-      });
-    });
-  }
-
-  explainPath(path) {
-    const t = getT();
-    const { plugin } = this;
-    const clean = normalizePath(path.replace(/\/+$/, ''));
-    const item = plugin.vaultItem(clean);
-    if (!item) {
-      if (!isHiddenPath(clean)) return t.explain.missing;
-      if (!plugin.hiddenSupported) return t.hiddenUnsupported;
-      const visibility = plugin.hiddenVisibility(clean);
-      if (visibility.by === 'protected') return t.explain.protected;
-      if (visibility.by === 'line') return t.explain.hiddenLine(visibility.rule.text);
-      if (visibility.by === 'off') return t.explain.hiddenOff;
-      return t.explain.missing;
-    }
-    const reason = plugin.classifier.explain(item);
-    const section = t.section[reason.section];
-    const where = (rule) => t.where[rule.source] ?? t.where.device;
-    const record = this.explainKind(item, where);
-    const join = (text) => (record ? `${text}${t === STRINGS.zh ? '' : ' '}${record}` : text);
-    switch (reason.by) {
-      case 'pending': return join(t.explain.pending(section));
-      case 'property': return join(t.explain.property(section, plugin.settings.property, reason.value));
-      case 'rule': return join(t.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line));
-      case 'folder': return join(t.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line));
-      case 'hidden': return join(reason.folder ? t.explain.hiddenFolder(section, reason.folder) : t.explain.hidden(section));
-      case 'store': return join(reason.folder ? t.explain.storeFolder(section, reason.folder) : t.explain.store(section));
-      default: {
-        const listed = plugin.listedHidden(item.path);
-        return join(listed ? t.explain.listed(section, listed) : t.explain.default);
-      }
-    }
-  }
-
-  explainKind(item, where) {
-    const t = getT();
-    const reason = this.plugin.classifier.explainKind(item);
-    if (reason.only) return t.explain.kindOnly;
-    if (reason.tag) return t.explain.kindTag(reason.kind, reason.tag);
-    if (reason.type) return reason.kind ? t.explain.kindType(reason.kind, reason.type) : t.explain.ordinaryType(reason.type);
-    if (!reason.rule) return null;
-    const { text, line } = reason.rule;
-    if (reason.kind) return reason.folder ? t.explain.kindFolder(reason.kind, reason.folder, text, where(reason.rule), line) : t.explain.kind(reason.kind, text, where(reason.rule), line);
-    return reason.folder ? t.explain.ordinaryFolder(reason.folder, text, where(reason.rule), line) : t.explain.ordinary(text, where(reason.rule), line);
-  }
-
-  renderHidden(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const add = settingGroup(containerEl, t.groupHidden);
-    add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(plugin.hiddenSupported ? t.hiddenIntro : t.hiddenUnsupported);
-      if (plugin.hiddenSupported) {
-        setting.descEl.createDiv({ cls: 'split-explorer-small', text: t.hiddenProtected(plugin.app.vault.configDir || '.obsidian') });
-      }
-    });
-    if (!plugin.hiddenSupported) return;
-    const anchor = add((setting) => setting.settingEl.addClass('split-explorer-text'));
-    plugin.hiddenRootFolders().then((names) => {
-      if (!anchor.settingEl.isConnected) return;
-      const insert = (build) => anchor.settingEl.before(add(build).settingEl);
-      const configDir = plugin.app.vault.configDir;
-      const never = (name) => {
-        const lower = name.toLowerCase();
-        if (lower === configDir?.toLowerCase()) return t.hiddenConfig;
-        if (lower === HISTORY_DIR) return t.hiddenHistory;
-        if (lower === TRASH_DIR) return t.hiddenTrash;
-        if (lower === '.git') return t.hiddenGit;
-        return protectedPath(name, configDir) ? t.explain.protected : null;
-      };
-      const options = {
-        default: t.hiddenDefaultChoice[plugin.settings.showHidden ? plugin.settings.hiddenSection : 'hidden'],
-        [AGENT]: t.hiddenChoice[AGENT],
-        [HUMAN]: t.hiddenChoice[HUMAN],
-        hidden: t.hiddenChoice.hidden,
-      };
-      for (const name of names) {
-        if (never(name)) {
-          insert((setting) => setting.setName(name).setDesc(never(name)).setDisabled(true));
-          continue;
-        }
-        insert((setting) => this.markShared(setting
-          .setName(name)
-          .addDropdown((dropdown) => dropdown
-            .addOptions(options)
-            .setValue(plugin.hiddenChoice(name))
-            .onChange(async (choice) => {
-              await plugin.setHiddenFolder(name, choice);
-              this.display();
-            })), 'hidden'));
-      }
-      if (names.some((name) => !never(name))) anchor.settingEl.remove();
-      else anchor.setDesc(t.hiddenNone);
-    });
-    add((setting) => {
-      setting.setName(t.hiddenList).setDesc(t.hiddenListDesc).setClass('split-explorer-rules');
-      addHelp(setting.descEl, { value: t.defaultEmpty, examples: t.hiddenListExamples });
-      this.draftArea(setting, 'hidden', plugin.settings.hidden, 4);
-      this.markShared(setting, 'hidden');
-    });
-    add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(t.hiddenNote);
-    });
-  }
-
-  renderHistory(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const add = settingGroup(containerEl, t.groupHistory);
-    add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(t.historyIntro);
-      if (!plugin.settings.history) setting.descEl.createDiv({ cls: 'split-explorer-warning', text: t.historyOffNote });
-    });
-    plugin.suite?.renderHistoryActor?.(add, this.deferSave.bind(this));
-    add((setting) => setting
-      .setName(t.historyOpen)
-      .setDesc(t.historyOpenDesc)
-      .addButton((button) => button.setButtonText(t.show).onClick(() => new HistoryModal(this.app, plugin).open())));
-    add((setting) => setting
-      .setName(t.saveSplit)
-      .setDesc(t.saveSplitDesc)
-      .addButton((button) => button.setButtonText(t.save).setDisabled(!plugin.settings.history).onClick(() => plugin.promptSnapshot())));
-
-    const recentEl = containerEl.createDiv({ cls: 'split-explorer-recent' });
-    plugin.historyViews.delete(this.redrawRecent);
-    this.redrawRecent = () => this.recentLoad?.request(() => plugin.loadHistory(), { quiet: true });
-    plugin.historyViews.add(this.redrawRecent);
-    this.renderRecent(recentEl);
-  }
-
-  renderRecent(recentEl) {
-    const { createLoadState, loadSurface } = loadingKit();
-    this.stopRecent();
-    const surface = loadSurface(recentEl, {
-      skeleton: { shape: 'rows', count: RECENT_CHANGES },
-      render: (content, entries) => this.drawRecent(content, entries),
-      renderEmpty: (box) => this.drawRecent(box, []),
-      label: getT().recent,
-    });
-    this.recentSurface = surface;
-    this.recentLoad = createLoadState({ isEmpty: (entries) => !hasListedEntries(entries), onChange: (snapshot) => surface.update(snapshot) });
-    this.recentLoad.request(() => this.plugin.loadHistory());
-  }
-
-  drawRecent(content, entries) {
-    const t = getT();
-    const { plugin } = this;
-    content.empty();
-    const listed = entries.filter((entry) => entry.type !== 'rename');
-    const add = settingGroup(content, t.recent);
-    if (plugin.historyReadFailed) add((setting) => setting.setDesc(t.historyBlocked));
-    else if (listed.length === 0) add((setting) => setting.setDesc(t.recentNone));
-    else plugin.renderEntries(add, listed.slice(0, RECENT_CHANGES), entries);
-  }
-
-  stopRecent() {
-    this.recentLoad?.destroy();
-    this.recentSurface?.destroy();
-    this.recentLoad = null;
-    this.recentSurface = null;
-  }
-
-  renderGit(containerEl) {
-    const t = getT();
-    const { plugin } = this;
-    const add = settingGroup(containerEl, t.groupGit);
-    const state = plugin.gitState();
-    add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(state === 'on' ? t.gitOn : state === 'off' ? t.gitOff : t.gitMissing);
-    });
-    const union = add((setting) => setting.setName(t.union).setDesc(t.unionDesc));
-    plugin.hasUnionLine().then((present) => {
-      if (present) {
-        union.controlEl.createDiv({ cls: 'split-explorer-rule-status', text: t.unionDone });
-        return;
-      }
-      union.addButton((button) => button.setButtonText(t.unionAdd)
-        .onClick(() => busyAction(plugin, button, () => plugin.addUnionLine(), () => this.display())));
-    });
-  }
-
-  renderLanguage(containerEl) {
-    const t = getT();
-    const footer = containerEl.createDiv({ cls: 'split-explorer-footer' });
-    if (this.plugin.suite?.renderLanguageSetting?.(footer, Setting, (s, ...k) => this.markShared(s, ...k), () => this.display())) {
-      return;
-    }
-    const setting = new Setting(footer).setName(t.language).setDesc(t.languageDesc)
-      .addDropdown((dropdown) => dropdown.addOptions(t.languageChoice).setValue(this.plugin.settings.language)
-        .onChange(async (value) => {
-          await this.plugin.updateSettings({ language: value });
-          this.display();
-        }));
-    this.markShared(setting, 'language');
-  }
-
-  async saveDraft(scope, draft) {
-    let saved;
-    if (scope === 'hidden') saved = await this.plugin.saveHiddenEdit(draft.value, draft.before);
-    else if (scope === 'switcher') saved = await this.plugin.saveSwitcherEdit(draft.value, draft.before);
-    else saved = await this.plugin.saveRulesEdit(scope, draft.value, draft.before);
-    if (saved && this.drafts[scope] === draft) delete this.drafts[scope];
-    return saved;
-  }
-
-  deferSave(callback, delay) {
-    const save = debounce(callback, delay, true);
-    this.saves.add(save);
-    return save;
-  }
-
-  cancelSaves(flush = false) {
-    for (const save of this.saves) {
-      if (flush) save.run?.();
-      save.cancel?.();
-    }
-    this.saves.clear();
-  }
-
-  draftArea(setting, scope, current, rows) {
-    const t = getT();
-    const text = (value) => Array.isArray(value) ? value.join('\n') : value ?? '';
-    let saveButton, discardButton;
-    setting.descEl.createDiv({ cls: 'split-explorer-rule-status', text: t.draftHelp });
-    setting.addTextArea((area) => {
-      area.setValue(this.drafts[scope]?.value ?? text(current)).onChange((value) => {
-        const before = this.drafts[scope] ? this.drafts[scope].before : current;
-        this.drafts[scope] = { value, before };
-        saveButton?.setDisabled(false);
-        discardButton?.setDisabled(false);
-      });
-      area.inputEl.rows = rows;
-      area.inputEl.spellcheck = false;
-    });
-    setting.addButton((button) => {
-      saveButton = button;
-      button.setButtonText(t.save).setCta().setDisabled(!this.drafts[scope]).onClick(() => {
-        const draft = this.drafts[scope];
-        if (!draft) return undefined;
-        return busyAction(this.plugin, button, () => this.saveDraft(scope, draft), () => this.display());
-      });
-    });
-    setting.addButton((button) => {
-      discardButton = button;
-      button.setButtonText(t.discard).setDisabled(!this.drafts[scope]).onClick(() => {
-        delete this.drafts[scope];
-        this.display();
-      });
-    });
-  }
-}
-
-module.exports = {
-  settingGroup,
-  addHelp,
-  SplitExplorerSettingTab,
-};
-
-},
 "orbit-core/split-explorer/modals.js": (module, exports) => {
 'use strict';
 
-const {
-  AbstractInputSuggest,
-  ItemView,
-  Modal,
-  Setting,
-  TFolder,
-} = require('obsidian');
-const { AGENT, HISTORY_PAGE, HISTORY_SKELETON_ROWS, ICONS, PATH_SUGGESTION_LIMIT } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { AbstractInputSuggest, ItemView, Modal, Setting, TFolder } = require('obsidian');
+const { AGENT, HISTORY_PAGE, HISTORY_SKELETON_ROWS, ICONS, PATH_SUGGESTION_LIMIT, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
 const { getT, prepareKitText } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
-function loadingKit() {
-  prepareKitText();
-  return { ...__orbitUse("orbit-core/ui/load-state.js"), ...__orbitUse("orbit-core/ui/loading.js") };
-}
-
-function hasListedEntries(entries) {
-  return Array.isArray(entries) && entries.some((entry) => entry.type !== 'rename');
-}
-
-function comparePaths(a, b) {
-  return a.path.length - b.path.length || a.path.localeCompare(b.path);
-}
-
-function keepBest(best, item, limit) {
-  if (best.length === limit && comparePaths(item, best[limit - 1]) >= 0) return;
-  let low = 0;
-  let high = best.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (comparePaths(best[middle], item) <= 0) low = middle + 1;
-    else high = middle;
-  }
-  best.splice(low, 0, item);
-  if (best.length > limit) best.pop();
-}
+const loadingKit = () => { prepareKitText(); return { ...__orbitUse("orbit-core/ui/load-state.js"), ...__orbitUse("orbit-core/ui/loading.js") }; };
+const hasListedEntries = (es) => Array.isArray(es) && es.some((e) => e.type !== 'rename');
+const cmp = (a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path);
 
 class UnavailableView extends ItemView {
-  constructor(leaf, type = 'split-explorer-agent') {
-    super(leaf);
-    this.type = type;
-  }
-
+  constructor(leaf, type = 'split-explorer-agent') { super(leaf); this.type = type; }
   getViewType() { return this.type; }
   getDisplayText() { return getT().section[AGENT]; }
   getIcon() { return ICONS[AGENT]; }
-
-  async onOpen() {
-    this.contentEl.empty();
-    this.contentEl.createDiv({ cls: 'split-explorer-unavailable', text: getT().coreDisabled });
-  }
+  async onOpen() { this.contentEl.empty(); this.contentEl.createDiv({ cls: 'split-explorer-unavailable', text: getT().coreDisabled }); }
 }
 
 class ConfirmModal extends Modal {
-  constructor(app, options) {
-    super(app);
-    this.options = options;
-  }
-
+  constructor(app, options) { super(app); this.options = options; }
   onOpen() {
-    const t = getT();
-    const { title, lines, items = [], confirm, onConfirm } = this.options;
+    const t = getT(), { title, lines, items = [], confirm, onConfirm } = this.options;
     this.titleEl.setText(title);
-    for (const line of lines.slice(0, 1)) this.contentEl.createEl('p', { text: line });
-    if (items.length) {
-      this.contentEl.createEl('p', { text: t.confirmChanges });
-      const list = this.contentEl.createEl('ul');
-      for (const item of items) list.createEl('li', { text: item });
-    }
-    for (const line of lines.slice(1)) this.contentEl.createEl('p', { cls: 'setting-item-description', text: line });
-    new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t.cancel).onClick(() => this.close()))
-      .addButton((button) => button.setButtonText(confirm).setCta().onClick(async () => {
-        this.close();
-        await onConfirm();
-      }));
+    if (lines[0]) this.contentEl.createEl('p', { text: lines[0] });
+    if (items.length) { this.contentEl.createEl('p', { text: t.confirmChanges }); const ul = this.contentEl.createEl('ul'); for (const i of items) ul.createEl('li', { text: i }); }
+    for (const l of lines.slice(1)) this.contentEl.createEl('p', { cls: 'setting-item-description', text: l });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(t.cancel).onClick(() => this.close())).addButton((b) => b.setButtonText(confirm).setCta().onClick(async () => { this.close(); await onConfirm(); }));
   }
-
-  onClose() {
-    this.contentEl.empty();
-  }
+  onClose() { this.contentEl.empty(); }
 }
 
 class SnapshotModal extends Modal {
-  constructor(app, onSave) {
-    super(app);
-    this.onSave = onSave;
-    this.name = '';
-  }
-
+  constructor(app, onSave) { super(app); this.onSave = onSave; this.name = ''; }
   onOpen() {
-    const t = getT();
+    const t = getT(), save = async () => { this.close(); await this.onSave(this.name.trim()); };
     this.titleEl.setText(t.snapshotTitle);
     this.contentEl.createEl('p', { cls: 'setting-item-description', text: t.saveSplitDesc });
-    const save = async () => {
-      this.close();
-      await this.onSave(this.name.trim());
-    };
-    new Setting(this.contentEl)
-      .setName(t.snapshotName)
-      .addText((text) => {
-        text.setPlaceholder(t.snapshotPlaceholder).onChange((value) => { this.name = value; });
-        text.inputEl.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' && !event.isComposing) {
-            event.preventDefault();
-            save();
-          }
-        });
-        window.setTimeout(() => text.inputEl.focus(), 0);
-      });
-    new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t.cancel).onClick(() => this.close()))
-      .addButton((button) => button.setButtonText(t.save).setCta().onClick(save));
+    new Setting(this.contentEl).setName(t.snapshotName).addText((x) => {
+      x.setPlaceholder(t.snapshotPlaceholder).onChange((v) => { this.name = v; });
+      x.inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+      scheduleTimeout(() => x.inputEl.focus(), 0);
+    });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(t.cancel).onClick(() => this.close())).addButton((b) => b.setButtonText(t.save).setCta().onClick(save));
   }
-
-  onClose() {
-    this.contentEl.empty();
-  }
+  onClose() { this.contentEl.empty(); }
 }
 
 class HistoryModal extends Modal {
-  constructor(app, plugin) {
-    super(app);
-    this.plugin = plugin;
-    this.limit = HISTORY_PAGE;
-    this.historyLoad = null;
-    this.historySurface = null;
-    this.refresh = () => this.historyLoad?.request(() => this.plugin.loadHistory(), { quiet: true });
-  }
-
-  onOpen() {
-    this.modalEl.addClass('split-explorer-history-modal');
-    this.titleEl.setText(getT().modalTitle);
-    this.plugin.historyViews.add(this.refresh);
-    this.render();
-  }
-
-  onClose() {
-    this.plugin.historyViews.delete(this.refresh);
-    this.stopLoading();
-    this.contentEl.empty();
-    this.plugin.settleGit?.();
-  }
-
-  stopLoading() {
-    this.historyLoad?.destroy();
-    this.historySurface?.destroy();
-    this.historyLoad = null;
-    this.historySurface = null;
-  }
-
+  constructor(app, plugin) { super(app); this.plugin = plugin; this.limit = HISTORY_PAGE; this.historyLoad = this.historySurface = null; this.refresh = () => this.historyLoad?.request(() => this.plugin.loadHistory(), { quiet: true }); }
+  onOpen() { this.modalEl.addClass('split-explorer-history-modal'); this.titleEl.setText(getT().modalTitle); this.plugin.historyViews.add(this.refresh); this.render(); }
+  onClose() { this.plugin.historyViews.delete(this.refresh); this.stopLoading(); this.contentEl.empty(); this.plugin.settleGit?.(); }
+  stopLoading() { this.historyLoad?.destroy(); this.historySurface?.destroy(); this.historyLoad = this.historySurface = null; }
   render() {
-    const t = getT();
-    const { contentEl } = this;
-    this.stopLoading();
-    contentEl.empty();
-    contentEl.createEl('p', { cls: 'setting-item-description', text: t.modalDesc });
-    if (!this.plugin.settings.history) contentEl.createEl('p', { cls: 'split-explorer-warning', text: t.historyOffNote });
-    new Setting(contentEl)
-      .setName(t.saveSplit)
-      .setDesc(t.saveSplitDesc)
-      .addButton((button) => button.setButtonText(t.save).onClick(() => this.plugin.promptSnapshot()));
-    const list = contentEl.createDiv({ cls: 'split-explorer-history-list' });
-    const more = contentEl.createDiv();
-    const { createLoadState, loadSurface } = loadingKit();
-    const surface = loadSurface(list, {
-      skeleton: { shape: 'rows', count: HISTORY_SKELETON_ROWS },
-      render: (content, entries) => this.drawEntries(content, more, entries),
-      renderEmpty: (box) => this.drawEntries(box, more, []),
-      label: t.modalTitle,
-    });
-    this.historySurface = surface;
-    this.historyLoad = createLoadState({ isEmpty: (entries) => !hasListedEntries(entries), onChange: (snapshot) => surface.update(snapshot) });
+    const t = getT(), el = this.contentEl;
+    this.stopLoading(); el.empty();
+    el.createEl('p', { cls: 'setting-item-description', text: t.modalDesc });
+    if (!this.plugin.settings.history) el.createEl('p', { cls: 'split-explorer-warning', text: t.historyOffNote });
+    new Setting(el).setName(t.saveSplit).setDesc(t.saveSplitDesc).addButton((b) => b.setButtonText(t.save).onClick(() => this.plugin.promptSnapshot()));
+    const list = el.createDiv({ cls: 'split-explorer-history-list' }), more = el.createDiv(), { createLoadState, loadSurface } = loadingKit();
+    const s = (this.historySurface = loadSurface(list, { skeleton: { shape: 'rows', count: HISTORY_SKELETON_ROWS }, render: (c, es) => this.drawEntries(c, more, es), renderEmpty: (b) => this.drawEntries(b, more, []), label: t.modalTitle }));
+    this.historyLoad = createLoadState({ isEmpty: (e) => !hasListedEntries(e), onChange: (snap) => s.update(snap) });
     this.historyLoad.request(() => this.plugin.loadHistory());
   }
-
-  drawEntries(content, more, entries) {
+  drawEntries(c, more, es) {
     const t = getT();
-    content.empty();
-    more.empty();
-    if (this.plugin.historyReadFailed) content.createEl('p', { cls: 'split-explorer-warning', text: t.historyBlocked });
-    const listed = entries.filter((entry) => entry.type !== 'rename');
-    if (listed.length === 0) {
-      content.createEl('p', { cls: 'setting-item-description', text: t.recentNone });
-      return;
-    }
-    const add = (build) => {
-      const setting = new Setting(content);
-      build(setting);
-      return setting;
-    };
-    this.plugin.renderEntries(add, listed.slice(0, this.limit), entries);
-    if (listed.length > this.limit) {
-      new Setting(more).addButton((button) => button.setButtonText(t.more).onClick(() => {
-        this.limit += HISTORY_PAGE;
-        this.drawEntries(content, more, entries);
-      }));
-    }
+    c.empty(); more.empty();
+    if (this.plugin.historyReadFailed) c.createEl('p', { cls: 'split-explorer-warning', text: t.historyBlocked });
+    const listed = es.filter((e) => e.type !== 'rename');
+    if (!listed.length) { c.createEl('p', { cls: 'setting-item-description', text: t.recentNone }); return; }
+    this.plugin.renderEntries((fn) => { const s = new Setting(c); fn(s); return s; }, listed.slice(0, this.limit), es);
+    if (listed.length > this.limit) new Setting(more).addButton((b) => b.setButtonText(t.more).onClick(() => { this.limit += HISTORY_PAGE; this.drawEntries(c, more, es); }));
   }
 }
 
 class PathSuggest extends AbstractInputSuggest {
-  constructor(app, inputEl, onPick) {
-    super(app, inputEl);
-    this.vault = app.vault;
-    this.onPick = onPick;
-    this.paths = null;
-  }
-
-  pathIndex() {
-    if (!this.paths) {
-      this.paths = this.vault.getAllLoadedFiles()
-        .filter((item) => !isRoot(item))
-        .map((item) => ({ item, lower: item.path.toLowerCase() }));
-    }
-    return this.paths;
-  }
-
-  getSuggestions(query) {
-    const wanted = query.trim().toLowerCase();
-    const best = [];
-    for (const { item, lower } of this.pathIndex()) {
-      if (lower.includes(wanted)) keepBest(best, item, PATH_SUGGESTION_LIMIT);
+  constructor(app, inputEl, onPick) { super(app, inputEl); this.vault = app.vault; this.onPick = onPick; this.paths = null; }
+  pathIndex() { return (this.paths ??= this.vault.getAllLoadedFiles().filter((i) => !isRoot(i)).map((i) => ({ i, l: i.path.toLowerCase() }))); }
+  getSuggestions(q) {
+    const w = q.trim().toLowerCase(), best = [];
+    for (const { i, l } of this.pathIndex()) {
+      if (!l.includes(w) || (best.length === PATH_SUGGESTION_LIMIT && cmp(i, best[PATH_SUGGESTION_LIMIT - 1]) >= 0)) continue;
+      let lo = 0, hi = best.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (cmp(best[m], i) <= 0) lo = m + 1; else hi = m; }
+      best.splice(lo, 0, i);
+      if (best.length > PATH_SUGGESTION_LIMIT) best.pop();
     }
     return best;
   }
-
-  close() {
-    this.paths = null;
-    super.close?.();
-  }
-
-  renderSuggestion(item, el) {
-    el.setText(item instanceof TFolder ? `${item.path}/` : item.path);
-  }
-
-  selectSuggestion(item) {
-    this.setValue(item.path);
-    this.onPick(item.path);
-    this.close();
-  }
+  close() { this.paths = null; super.close?.(); }
+  renderSuggestion(i, el) { el.setText(i instanceof TFolder ? `${i.path}/` : i.path); }
+  selectSuggestion(i) { this.setValue(i.path); this.onPick(i.path); this.close(); }
 }
 
-module.exports = {
-  loadingKit,
-  hasListedEntries,
-  UnavailableView,
-  ConfirmModal,
-  SnapshotModal,
-  HistoryModal,
-  PathSuggest,
-};
+module.exports = { loadingKit, hasListedEntries, UnavailableView, ConfirmModal, SnapshotModal, HistoryModal, PathSuggest };
 
 },
 "orbit-core/ui/loading.js": (module, exports) => {
@@ -19147,6 +12271,1663 @@ module.exports = {
   isBusyPhase,
   isSettledPhase,
 };
+
+},
+"orbit-core/split-explorer/dnd-moves.js": (module, exports) => {
+'use strict';
+
+const { BULK_CONCURRENCY, HOVER_OPEN_MS, HUMAN, PENDING_TIMEOUT, YIELD_MS, cancelTimeout, runBounded, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { localDate, nowMs, sameLines, sameValue } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { isLiteralLineFor, joinText, kindRulesFor, linesForMove, parseRules, renameInRuleText, renameInRules, ruleLinesOf, ruleSection, splitText, vaultRulesForMove } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { inside, planDrop, relinkMoved, traceOps } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { compatibleProperty, formatList, renamedPath } = __orbitUse("orbit-core/split-explorer/history.js");
+const { describe, isNote, isRoot, kindOf, placeProperty, propertyEntry, setKindTag, toSection } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { moveVaultItem, removeEmptyFolderOnDisk } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+
+module.exports = ({ Notice, TFile, TFolder }) => {
+  class StalePreviewError extends Error {
+    constructor(p) { super(`The section property of ${p} changed after the preview.`); this.name = 'StalePreviewError'; }
+  }
+
+  const isItem = (i) => (i instanceof TFile || i instanceof TFolder) && !isRoot(i);
+  const itemsOf = (d) => (d?.type === 'file' || d?.type === 'folder' ? (d.file ? [d.file] : []) : d?.type === 'files' ? d.files ?? [] : []);
+  const targetEl = (t) => (!t ? null : typeof t.closest === 'function' ? t : typeof t.parentElement?.closest === 'function' ? t.parentElement
+    : typeof Element !== 'undefined' ? (t instanceof Element ? t : t.parentElement instanceof Element ? t.parentElement : null) : null);
+  const handlesDrops = (p, v) => p.splitActive && Boolean(p.viewSection(v) || (p.isUnified() && p.paneOf(v) === 'upper'));
+  const isArchiveDrop = (p, items, tgt) => { const a = p.archivePath(); return Boolean(a) && inside(tgt, a) && items.some((i) => !inside(i.path, a)); };
+  const stopHover = (p) => { if (p.hover) cancelTimeout(p.hover.timer); p.hover = null; };
+  const walkNotes = (item, fn) => { if (item instanceof TFolder) item.children.forEach((c) => walkNotes(c, fn)); else if (isNote(item)) fn(item); };
+
+  function hoverOpen(p, item) {
+    if (p.hover?.item === item) return;
+    stopHover(p);
+    if (!item) return;
+    const timer = scheduleTimeout(() => { if (p.hover?.item === item) { p.hover = null; if (item.collapsed) item.setCollapsed(false, true); } }, HOVER_OPEN_MS);
+    p.hover = { item, timer };
+  }
+
+  function dropPlace(p, v, node) {
+    const list = v.navFileContainerEl, items = v.fileItems && typeof v.fileItems === 'object' ? v.fileItems : {};
+    let row = null;
+    for (let el = node instanceof Element ? node : node?.parentElement; el && el !== list; el = el.parentElement) {
+      if (!row && el.classList?.contains('nav-file')) row = el;
+      if (!el.classList?.contains('nav-folder') || !el.classList.contains('tree-item')) continue;
+      const path = el.querySelector(':scope > .nav-folder-title')?.dataset?.path, it = path === undefined ? null : items[path];
+      if (it?.file instanceof TFolder && it.el === el) return { folder: it.file, el, area: false };
+    }
+    const fp = row?.querySelector(':scope > .nav-file-title')?.dataset?.path, file = fp === undefined ? null : items[fp]?.file;
+    if (file?.parent) return { folder: file.parent, el: list, area: false };
+    return { folder: p.viewSection(v) ? p.targetFolder(p.paneOf(v)) : p.app.vault.getRoot(), el: list, area: true };
+  }
+
+  function dropDecision(p, v, node, ev) {
+    const t = getT(), items = itemsOf(p.app.dragManager?.draggable).filter(isItem), place = dropPlace(p, v, node);
+    if (!items.length) {
+      const files = Array.from(ev?.dataTransfer?.types ?? []).includes('Files');
+      if (!files || !place.area || p.app.dragManager?.draggable || (place.folder && !isRoot(place.folder))) return null;
+      return p.viewSection(v) ? { refuse: t.dropOnFolder } : p.mayChange('create', null, '') ? { refuse: p.topText(), top: true } : null;
+    }
+    const s = p.viewSection(v), from = p.dragSection && p.dragSection !== 'all' ? p.dragSection : null;
+    const cross = Boolean(s) && (from ? from !== s : items.some((i) => p.classifier.sectionOf(i) !== s));
+    if (cross && !p.mayWriteRules() && items.some((i) => !isNote(i) && p.classifier.sectionOf(i) !== s && (!place.folder || p.classifier.sectionOf(place.folder) !== s))) return { refuse: p.protectedText(), top: true, reason: 'protected' };
+    if (!place.folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
+    const folder = place.folder, target = isRoot(folder) ? '' : folder.path;
+    if (items.some((i) => i instanceof TFolder && inside(target, i.path) && !(cross && target.toLowerCase() === i.path.toLowerCase()))) return { refuse: t.dropSelf };
+    const archive = isArchiveDrop(p, items, target), moves = items.filter((i) => archive || parentOf(i.path).toLowerCase() !== target.toLowerCase());
+    if (!cross && !moves.length) return { refuse: t.dropHere };
+    const ref = p.moveRefusal(moves, target, archive, { quiet: ev?.type !== 'drop' });
+    if (ref) return { refuse: p.refusalText(ref), top: true, reason: ref };
+    const item = target ? v.fileItems?.[target] : null;
+    return { items, target, section: s ?? null, cross, archive, action: archive ? t.archiveMenu : t.dropInto(target ? folder.name : t.moveRootName), hoverEl: place.el, open: !place.area && item?.collapsed && typeof item.setCollapsed === 'function' ? item : null };
+  }
+
+  function moveByRule(p, item, section, rules = { vault: false, device: false }) {
+    const par = p.classifier.fallbackSection(item);
+    let dev;
+    if (p.settings.moves === 'vault') { const nx = vaultRulesForMove(p.vaultText, p.settings.rules, describe(item), section, par); if (nx.text !== p.vaultText) { p.vaultText = nx.text; rules.vault = true; } dev = nx.device; }
+    else dev = linesForMove(p.settings.rules, describe(item), section, par, ruleLinesOf(p.vaultText));
+    if (!sameLines(dev, p.settings.rules)) { p.settings.rules = dev; rules.device = true; }
+    return rules;
+  }
+
+  function moveNote(p, file, section, change = null) {
+    const exp = p.classifier.inheritedSection(file) === section ? null : section;
+    if (!p.classifier.pending.has(file) && p.classifier.propertySection(file) === exp) return Promise.resolve();
+    const bef = p.currentProperty(file);
+    return p.writeProperty(file, exp ? { key: bef?.key ?? p.settings.property, value: exp } : null, { section, change });
+  }
+
+  async function moveOnDisk(p, { from, to, folder }, { archive = false } = {}) {
+    if (p.unloading) throw new Error('Plugin is unloading.');
+    const item = p.vaultItem(from);
+    if (!item || (item instanceof TFolder) !== folder) throw new Error(`${from} is no longer there.`);
+    if (p.kindAt(to) || await p.app.vault.adapter.exists(to)) throw new Error(`${to} is taken.`);
+    if (p.kindAt(parentOf(to)) !== 'folder') throw new Error(`${parentOf(to)} is missing.`);
+    const arch = p.archivePath(), preserveLinks = !(archive || Boolean(arch && inside(to, arch) && !inside(from, arch))), own = { from, to };
+    (p.ownMoves ??= new Set()).add(own);
+    try {
+      await moveVaultItem(p.app, item, to, { preserveLinks });
+      if (item.path !== to) {
+        await new Promise((resolve, reject) => {
+          let done = false, ref = null, timer = null, poll = null;
+          const fin = (err) => { if (done) return; done = true; if (ref) p.app.vault.offref?.(ref); cancelTimeout(timer); cancelTimeout(poll); if (err) reject(err); else resolve(); };
+          timer = scheduleTimeout(() => fin(new Error(`${to} did not appear.`)), 10e3);
+          if (typeof p.app.vault.on === 'function') ref = p.app.vault.on('rename', (f) => { if (f === item && item.path === to) fin(); });
+          const chk = () => (p.unloading ? fin(new Error('Plugin is unloading.')) : item.path === to ? fin() : (poll = scheduleTimeout(chk, ref ? 250 : 50)));
+          chk();
+        });
+      }
+    } finally { p.ownMoves.delete(own); }
+  }
+
+  function followAndPrune(p, paths = []) {
+    const rules = { vault: false, device: false };
+    for (const op of paths) {
+      const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null, to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
+      if (!from || !to) continue;
+      const ls = renameInRules(p.settings.rules, from, to); if (ls) { p.settings.rules = ls; rules.device = true; }
+      const tx = p.vaultText === null ? null : renameInRuleText(p.vaultText, from, to); if (tx !== null) { p.vaultText = tx; rules.vault = true; }
+    }
+    if (rules.vault || rules.device) p.classifier.setRules(p.allRules());
+    return rules;
+  }
+
+  function pruneLines(p, paths = [], rules = { vault: false, device: false }) {
+    for (const op of paths) {
+      const path = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null, item = path && p.vaultItem(path);
+      if (!item) continue;
+      const own = describe(item), fb = p.classifier.fallbackSection(item), sec = (ls) => ruleSection(parseRules(ls), own) ?? fb;
+      const v = splitText(p.vaultText), d = [...p.settings.rules], all = [...v, ...d], named = (l) => isLiteralLineFor(l, path);
+      if (!all.some(named) || sec(all.filter((l) => !named(l))) !== sec(all)) continue;
+      if (v.some(named)) { p.vaultText = joinText(v.filter((l) => !named(l)), p.vaultText); rules.vault = true; }
+      if (d.some(named)) { p.settings.rules = d.filter((l) => !named(l)); rules.device = true; }
+      p.classifier.setRules(p.allRules());
+    }
+    return rules;
+  }
+
+  async function runDrop(p, items, target, { section = null, archive = false, notify = false }) {
+    const t = getT(), files = items.filter(isItem);
+    if (!files.length) return null;
+    if (archive) {
+      let mode = 'native';
+      try { const svc = p.app.plugins?.plugins?.['orbit-identity']?.referencesService?.(); if (typeof svc?.intercept === 'function') mode = (await svc.intercept('archive', files)) || 'native'; } catch {}
+      if (mode !== 'native') return null;
+    }
+    await Promise.all(p.writes.values());
+    const plan = planDrop(files.map(describe), target, {
+      archive: archive ? p.archivePath() : null, kind: (x) => p.kindAt(x),
+      realPath: (x) => p.app.vault.getAbstractFileByPathInsensitive?.(x)?.path ?? null,
+      children: (x) => { const f = p.vaultItem(x); return f instanceof TFolder ? f.children.filter((c) => c instanceof TFile || c instanceof TFolder).map(describe) : []; },
+      date: localDate(), label: t.archiveSuffix,
+    });
+    const change = p.beginChange(); change.pathsFirst = true;
+    const { kept } = await p.applyOps(plan.ops, change, { archive: Boolean(archive) });
+    await p.relinkMoves(change.paths);
+    const locked = !p.mayWriteRules(), rules = locked ? { vault: false, device: false } : followAndPrune(p, change.paths);
+    const placed = plan.placed.map((i) => ({ ...i, file: p.vaultItem(i.to) })).filter((i) => i.file && (i.to === i.path || change.paths.some((o) => o.kind === 'path' && o.to === i.to)));
+    if (!rules.vault && !rules.device) p.classifier.forgetMany(placed.map((x) => x.file));
+    if (!locked) pruneLines(p, change.paths, rules);
+    const noteMoves = [], notes = new Set();
+    if (section) for (const { file } of placed) if (p.classifier.sectionOf(file) !== section) { if (isNote(file)) noteMoves.push({ file, section }); else if (!locked) moveByRule(p, file, section, rules); }
+    for (const { file } of placed) if (isNote(file)) notes.add(file); else if (file instanceof TFolder && change.paths.some((o) => o.kind === 'path' && o.to === file.path)) walkNotes(file, (n) => notes.add(n));
+    for (const f of notes) {
+      if (p.writes.has(f) || p.classifier.pending.has(f)) continue;
+      const own = p.classifier.propertySection(f);
+      if (own && p.classifier.inheritedSection(f) === own && !noteMoves.some((m) => m.file === f)) noteMoves.push({ file: f, section: own });
+    }
+    const placedFiles = placed.map((x) => x.file), hadRules = rules.vault || rules.device;
+    p.saveRuleChanges(change, rules, placedFiles);
+    if (!hadRules && placedFiles.length) p.relist(placedFiles, { subtree: true });
+    await runBounded(noteMoves, BULK_CONCURRENCY, ({ file, section: s }) => moveNote(p, file, s, change));
+    if (!hadRules && noteMoves.length) p.relist(noteMoves.map((m) => m.file));
+    const rec = await p.endChange(change, { type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}), items: placed.map(({ path: pa, to, file }) => ({ path: pa, to, kind: kindOf(file) })) });
+    if (plan.skipped.length) new Notice(t.notMoved(formatList(plan.skipped.map((i) => i.path), 5)), 8e3);
+    if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
+    const moved = change.paths.filter((o) => o.kind === 'path' || (archive && o.kind === 'rmdir')).length;
+    if (notify && moved) p.noticeUndo(archive ? t.archivedDone(moved) : t.dropped(moved, target || t.vaultRoot), rec);
+    return rec;
+  }
+
+  function moveTarget(p, items, target, archive) {
+    const ref = p.moveRefusal(items, target, archive);
+    if (ref) { p.noticeRefusal(ref); return null; }
+    if (!archive && items.some((i) => i instanceof TFolder && inside(target, i.path))) { new Notice(getT().dropSelf); return null; }
+    return p.dropItems(items, target, { section: archive && p.splitActive ? p.sectionOfPath(p.archivePath()) : null, archive, notify: true });
+  }
+
+  return {
+    dropTarget(el, handle) {
+      const run = (d, over) => { const is = itemsOf(d); if (!is.length) return null; const action = handle(is, over); return action ? { action, dropEffect: 'move', hoverEl: el, hoverClass: 'is-drop-target' } : null; };
+      const mgr = this.app.dragManager;
+      if (typeof mgr?.handleDrop === 'function') { mgr.handleDrop(el, (_e, d, over) => run(d, over), false); return; }
+      el.addEventListener('dragover', (e) => { if (!run(mgr?.draggable, true)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'; el.addClass('is-drop-target'); });
+      el.addEventListener('dragleave', () => el.removeClass('is-drop-target'));
+      el.addEventListener('drop', (e) => { el.removeClass('is-drop-target'); if (run(mgr?.draggable, false)) e.preventDefault(); });
+    },
+
+    watchDrops(v) {
+      const el = this.containerOf(v), st = this.viewHookState(v);
+      if (!el || st.drops === el) return;
+      st.drops = el;
+      const choose = (e) => {
+        const list = v.navFileContainerEl, tg = targetEl(e.target);
+        if (!tg || !list?.contains(tg)) return;
+        const row = tg.closest('.nav-folder-title[data-path], .nav-file-title[data-path]');
+        if (row && list.contains(row)) this.setTarget(v, this.vaultItem(row.dataset.path));
+        else if (e.type === 'contextmenu' && tg === list && this.viewSection(v)) delete this.targets[this.paneOf(v)];
+      };
+      const over = (e) => {
+        if (!handlesDrops(this, v) || !(e.target instanceof Node) || !v.navFileContainerEl?.contains(e.target)) return;
+        const out = dropDecision(this, v, e.target, e);
+        if (!out) return;
+        e.preventDefault();
+        const mgr = this.app.dragManager;
+        if (e.dataTransfer) e.dataTransfer.dropEffect = out.refuse ? 'none' : 'move';
+        mgr?.setAction?.(out.refuse ?? out.action);
+        mgr?.updateHover?.(out.refuse ? null : out.hoverEl, out.refuse ? '' : 'is-being-dragged-over');
+        hoverOpen(this, out.refuse ? null : out.open);
+      };
+      for (const [ev, fn, cap] of [
+        ['dragstart', () => { this.dragSection = handlesDrops(this, v) ? this.viewSection(v) ?? 'all' : null; }],
+        ['click', choose, true],
+        ['contextmenu', (e) => { choose(e); if (this.splitActive) { cancelTimeout(this.contextTimer); this.contextView = v; this.contextTimer = scheduleTimeout(() => { if (this.contextView === v) this.contextView = null; }, 0); } }, true],
+        ['contextmenu', (e) => { if (!this.viewSection(v) || e.defaultPrevented) return; const tg = targetEl(e.target); if (tg && !tg.closest?.('[data-action="new"], .split-explorer-switch, .nav-folder-title, .nav-file-title, .tree-item-self, .split-explorer-review-row, input, textarea, [contenteditable]')) { e.preventDefault(); e.stopPropagation(); this.moreMenu(v, e); } }, false],
+        ['pointerover', (e) => { const row = targetEl(e.target)?.closest('.nav-folder-title[data-path]') ?? null; if (row && v.navFileContainerEl?.contains(row)) this.suite?.paintRowMeta?.(row); }, true],
+        ['dragover', over, true], ['dragenter', over, true],
+        ['dragleave', (e) => { if (!(e.relatedTarget instanceof Node) || !v.navFileContainerEl?.contains(e.relatedTarget)) stopHover(this); }, true],
+        ['drop', (e) => {
+          const t = getT();
+          if (!handlesDrops(this, v) || !(e.target instanceof Node) || !v.navFileContainerEl?.contains(e.target)) return;
+          const out = dropDecision(this, v, e.target, e);
+          if (!out) return;
+          e.preventDefault(); e.stopPropagation(); this.endDrag();
+          if (out.refuse) { if (out.top) this.noticeRefusal(out.reason); return; }
+          if (out.sectionOnly) {
+            this.moveItems(out.items, out.section).then((en) => { if (en) this.noticeUndo(t.sectionOnly(out.items.length, t.section[out.section]), en); })
+              .catch((err) => { this.fail('drop.section', 'could not change the section', err); new Notice(t.sectionFailed); });
+            return;
+          }
+          this.dropItems(out.items, out.target, { section: out.section, archive: out.archive, notify: out.cross || out.archive });
+        }, true],
+      ]) this.listenOn(v, el, ev, fn, cap);
+    },
+
+    endDrag() { this.dragSection = null; stopHover(this); },
+    archivePath() { return this.settings.archive || null; },
+    kindAt(p) { if (p === '') return 'folder'; const v = this.app.vault, i = typeof v.getAbstractFileByPathInsensitive === 'function' ? v.getAbstractFileByPathInsensitive(p) : v.getAbstractFileByPath(p); return i instanceof TFolder ? 'folder' : i instanceof TFile ? 'file' : null; },
+
+    dropOnFolderIcon(items, p, over) {
+      const f = this.vaultItem(p);
+      if (!(f instanceof TFolder) || !this.splitActive || this.isUnified()) return null;
+      items = items.filter(isItem);
+      if (!items.length || items.some((i) => i instanceof TFolder && inside(p, i.path))) return null;
+      const archive = isArchiveDrop(this, items, p), moves = items.filter((i) => archive || parentOf(i.path).toLowerCase() !== p.toLowerCase());
+      const s = archive ? this.sectionOfPath(p) : HUMAN, from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
+      const cross = !archive && (from ? from !== s : items.some((i) => this.classifier.sectionOf(i) !== s));
+      if (!moves.length && !cross) return null;
+      const ref = this.moveRefusal(moves, p, archive, { quiet: over });
+      if (ref) { if (!over) this.noticeRefusal(ref); return null; }
+      if (!over) { this.endDrag(); this.dropItems(items, p, { section: s, archive, notify: cross || archive }); }
+      return archive ? getT().archiveMenu : getT().dropInto(f.name);
+    },
+
+    async moveToFolder(items, f) { const tgt = isRoot(f) ? '' : f.path; return moveTarget(this, items, tgt, isArchiveDrop(this, items, tgt)); },
+    archiveItems(items) { const a = this.archivePath(); return a ? moveTarget(this, items, a, true) : null; },
+    dropItems(items, target, opts = {}) { return this.exclusive(() => this.timed('drop', () => runDrop(this, items, target, opts), () => ({ items: items.length, target, archive: Boolean(opts.archive) }))); },
+
+    async moveItems(items, section, type = 'move') {
+      if (items.some((i) => !isNote(i)) && !this.mayWriteRules()) { this.noticeRefusal('protected'); return null; }
+      const ch = this.beginChange(), moved = items.map((i) => ({ path: i.path, kind: kindOf(i), from: this.classifier.sectionOf(i) })), notes = [], rules = { vault: false, device: false };
+      for (const i of items) if (isNote(i)) notes.push(i); else moveByRule(this, i, section, rules);
+      const had = rules.vault || rules.device;
+      if (had) this.saveRuleChanges(ch, rules, items);
+      await runBounded(notes, BULK_CONCURRENCY, (f) => moveNote(this, f, section, ch));
+      if (!had && notes.length) this.relist(notes);
+      return this.endChange(ch, { type, section, items: moved });
+    },
+
+    exclusive(task) {
+      const run = (this.moveQueue ?? Promise.resolve()).then(async () => { this.dropping = true; try { return await task(); } finally { this.dropping = false; } });
+      this.moveQueue = run.catch(() => {});
+      return run;
+    },
+
+    writeProperty(file, value, { section = null, change = null, expected } = {}) {
+      this.watchWindow();
+      const exp = toSection(value?.value), shown = section ?? exp ?? this.classifier.inheritedSection(file), prop = this.settings.property;
+      this.setPending(file, shown, exp, value);
+      const pd = this.classifier.pending.get(file);
+      let bef;
+      const write = (this.writes.get(file) ?? Promise.resolve())
+        .then(() => this.app.fileManager.processFrontMatter(file, (fm) => {
+          bef = propertyEntry(fm, prop);
+          if (expected !== undefined && !sameValue(bef, expected)) throw new StalePreviewError(file.path);
+          if (value && !compatibleProperty({ before: null, after: value }, prop)) throw new Error('The section property name differs.');
+          if (bef && (!value || bef.key !== value.key)) delete fm[bef.key];
+          if (value) placeProperty(fm, value.key, value.value, this.propertyOrder());
+        }))
+        .then(() => { if (!sameValue(bef, value)) change?.properties.push({ kind: 'property', path: file.path, before: bef, after: value }); else if (this.classifier.pending.get(file) === pd) this.clearPending(file); return true; })
+        .catch((err) => {
+          console.error('Orbit Split View: could not update properties', err);
+          new Notice(err instanceof StalePreviewError ? getT().stalePlan : getT().writeFailed(file.path));
+          if (this.classifier.pending.get(file) === pd) this.clearPending(file);
+          if (change) change.failed = true;
+          this.refresh(); return false;
+        })
+        .finally(() => { if (this.writes.get(file) === write) this.writes.delete(file); });
+      this.writes.set(file, write);
+      return write;
+    },
+
+    currentProperty(file) { const p = this.classifier.pending.get(file); if (p && 'value' in p) return p.value; const c = this.app.metadataCache.getFileCache(file); return c ? propertyEntry(c.frontmatter, this.settings.property) : undefined; },
+
+    setPending(file, section, expect, value) {
+      this.clearPending(file);
+      const timer = scheduleTimeout(() => { if (this.classifier.pending.get(file)?.timer === timer) { this.classifier.pending.delete(file); this.classifier.forget(file, [file.parent]); this.relist([file]); } }, PENDING_TIMEOUT);
+      this.classifier.pending.set(file, { section, expect, value, timer });
+      this.classifier.forget(file, [file.parent]);
+    },
+
+    clearPending(file) { const p = this.classifier.pending.get(file); if (p) { cancelTimeout(p.timer); this.classifier.pending.delete(file); } },
+
+    assignCreated(file, section) {
+      this.classifier.forget(file, [file.parent]);
+      if (this.classifier.sectionOf(file) === section || (!isNote(file) && !this.mayWriteRules())) return;
+      const ch = this.beginChange(), moved = [{ path: file.path, kind: kindOf(file), from: this.classifier.sectionOf(file) }];
+      const w = isNote(file) ? moveNote(this, file, section, ch) : (this.saveRuleChanges(ch, moveByRule(this, file, section), [file]), Promise.resolve());
+      w.then(() => this.endChange(ch, { type: 'create', section, items: moved }));
+    },
+
+    async markItems(items, kind, set) {
+      const notes = items.filter(isNote), others = items.filter((i) => !isNote(i));
+      if (others.length && !this.mayWriteRules()) { this.noticeRefusal('protected'); return null; }
+      await runBounded(notes, BULK_CONCURRENCY, (n) => this.writeKindTag(n, kind, set));
+      if (!others.length) return null;
+      const ch = this.beginChange(), rules = { vault: false, device: false }, tgt = this.settings.moves === 'device' ? 'device' : 'vault';
+      for (const item of others) {
+        const nx = kindRulesFor(this.vaultText, this.settings.rules, describe(item), kind, set, this.classifier.kindOf(item.parent), tgt);
+        let hit = false;
+        if (nx.text !== this.vaultText) { this.vaultText = nx.text; rules.vault = hit = true; }
+        if (!sameLines(nx.device, this.settings.rules)) { this.settings.rules = nx.device; rules.device = hit = true; }
+        if (hit) this.classifier.setRules(this.allRules());
+      }
+      this.saveRuleChanges(ch, rules, others);
+      return this.endChange(ch, { type: 'fold', record: set, ...(kind === 'audit' ? { as: 'audit' } : {}), items: others.map((i) => ({ path: i.path, kind: kindOf(i) })) });
+    },
+
+    async writeKindTag(file, kind, set) {
+      this.watchWindow();
+      try { await this.app.fileManager.processFrontMatter(file, (fm) => setKindTag(fm, kind, set, this.propertyOrder())); }
+      catch (err) { this.fail('tag.write', `could not update the tags of ${file.path}`, err, { path: file.path }); new Notice(getT().writeFailed(file.path)); }
+    },
+
+    async applyOps(ops, ch, { archive = false } = {}) {
+      ch.paths = ch.paths ?? [];
+      const kept = [];
+      for (const op of ops) {
+        try {
+          if (op.kind === 'mkdir') {
+            const cur = this.kindAt(op.path);
+            if (cur === 'folder') continue;
+            if (cur || await this.app.vault.adapter.exists(op.path)) throw new Error(`${op.path} is taken.`);
+            await this.app.vault.createFolder(op.path); ch.paths.push({ kind: 'mkdir', path: op.path });
+          } else if (op.kind === 'rmdir') {
+            const f = this.vaultItem(op.path);
+            if (f instanceof TFolder && !f.children.length && await removeEmptyFolderOnDisk(this.app, f, op.path)) ch.paths.push({ kind: 'rmdir', path: op.path, ...(op.into ? { into: op.into } : {}) });
+            else if (this.kindAt(op.path) === 'folder') kept.push(op.path);
+          } else if (op.kind === 'path') { await moveOnDisk(this, op, { archive }); ch.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder }); }
+        } catch (err) {
+          this.fail('move.failed', 'could not move', err, { op: op.kind, path: op.from ?? op.path, to: op.to });
+          new Notice(getT().moveFailed(op.from ?? op.path), 10e3); ch.failed = true; return { kept, ok: false };
+        }
+      }
+      return { kept, ok: true };
+    },
+
+    async relinkMoves(paths = []) {
+      const moves = paths.filter((o) => o.kind === 'path');
+      if (!moves.length) return;
+      const fwdFrom = (p, s = 0) => { let c = p; for (let j = s; j < moves.length; j++) c = renamedPath(c, moves[j].from, moves[j].to); return c; };
+      const forward = (p) => fwdFrom(p, 0), notes = new Map();
+      moves.forEach((m, i) => walkNotes(this.vaultItem(fwdFrom(m.to, i + 1)), (f) => { if (!notes.has(f.path)) { const tr = traceOps(moves, f.path); if (tr.path) notes.set(f.path, tr.path); } }));
+      const exists = (p) => this.kindAt(p) !== null;
+      let slice = nowMs();
+      for (const [p, before] of notes) {
+        const file = this.vaultItem(p), cache = file instanceof TFile ? this.app.metadataCache?.getFileCache?.(file) : undefined;
+        if (!(file instanceof TFile) || parentOf(p) === parentOf(before)) continue;
+        if (cache && ![...(cache.links ?? []), ...(cache.embeds ?? [])].some((e) => typeof e?.original === 'string' && /^!?\[(?!\[)/.test(e.original) && e.original.includes(']('))) continue;
+        if (nowMs() - slice > YIELD_MS) { await new Promise((r) => scheduleTimeout(r, 0)); slice = nowMs(); }
+        try {
+          const text = await this.app.vault.cachedRead(file), upd = relinkMoved(text, before, p, { exists, moved: forward });
+          if (upd !== text) await this.app.vault.process(file, (c) => (c === text ? upd : relinkMoved(c, before, p, { exists, moved: forward })));
+        } catch (err) { this.fail('relink.failed', `could not update the links of ${p}`, err, { path: p }, 'warn'); }
+      }
+    },
+  };
+};
+
+},
+"orbit-core/split-explorer/switcher.js": (module, exports) => {
+'use strict';
+
+const { AGENT, BIT, HUMAN, ICONS, KINDS, KIND_ICONS, REVEALS_KEY, SCOPE_KEY, SECTIONS, SORT_ORDERS, cancelTimeout, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { addMenuItem, setDomFlag, setDomTip } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { parseSwitcher, ruleKind } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { inside, outermostItems } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { renamedPath } = __orbitUse("orbit-core/split-explorer/history.js");
+const { describe, describeFast, isNote, isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { expandAllNonBlocking, folderPicker } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+
+module.exports = ({ Menu, TFile, TFolder, setIcon, setTooltip }) => {
+  const isItem = (i) => (i instanceof TFile || i instanceof TFolder) && !isRoot(i);
+  const saveReveals = (p) => p.app.saveLocalStorage(REVEALS_KEY, p.reveals.size ? [...p.reveals].sort() : null);
+
+  function homeOf(p, item, s) {
+    const ch = [];
+    for (let c = item; c && !isRoot(c); c = c.parent) ch.unshift(c);
+    const o = ch.find((c) => !p.classifier.visible(c, s)) ?? item;
+    return o.parent && !isRoot(o.parent) ? o.parent.path : '';
+  }
+
+  function foldersWith(p, v, s, k, under = null) {
+    const out = [], root = p.scopeFolder(v) ?? p.app.vault.getRoot();
+    const walk = (f) => { if (p.classifier.masksOf(f)[k] & BIT[s]) { out.push(f); for (const c of f.children) if (c instanceof TFolder) walk(c); } };
+    walk(under ?? root);
+    if (!out.includes(root) && !under) out.unshift(root);
+    return out;
+  }
+
+  function inPaneScope(p, pane, item, d, scope, allowSelf) {
+    if (scope) {
+      if (!allowSelf && item === scope) return false;
+      const sd = describeFast(scope);
+      return d.lowerPath === sd.lowerPath || d.lowerPath.startsWith(sd.lowerPrefix);
+    }
+    if (d.isRoot) return true;
+    return d.slash < 0 && !d.folder ? pane === 'upper' : p.paneTops(pane).has(d.top);
+  }
+
+  function usableTarget(p, pane, f) {
+    if (!(f instanceof TFolder)) return false;
+    if (isRoot(f)) return p.allowRootTarget();
+    const v = p.paneView(pane), s = v ? p.viewSection(v) : null, a = p.archivePath();
+    return Boolean(s && (!a || !inside(f.path, a))) && (f === p.targetFolder(pane) || p.listed(v, f, s));
+  }
+
+  function openPicker(p, folders, placeholder, choose) {
+    const Picker = folderPicker();
+    if (!Picker) return;
+    const dp = (f) => f.path.split('/').length;
+    const sorted = [...folders].sort((a, b) => (dp(a) === 1) !== (dp(b) === 1) ? (dp(a) === 1 ? -1 : 1) : a.path.localeCompare(b.path));
+    if (p.allowRootTarget()) sorted.unshift(p.app.vault.getRoot());
+    new Picker(p.app, { folders: sorted, text: (f) => (isRoot(f) ? `/ (${getT().moveRootName})` : f.path), placeholder, choose }).open();
+  }
+
+  function paneEntries(p, v, incCreate = true) {
+    const t = getT(), es = [], sep = () => { if (es.length && es[es.length - 1]) es.push(null); }, add = (...a) => es.push(a);
+    if (incCreate) { add(t.actionNewNote, 'square-pen', () => p.createItem(v, 'file')); add(t.actionNewFolder, 'folder-plus', () => p.createItem(v, 'folder')); sep(); }
+    if (p.isPanes() && p.paneOf(v) !== AGENT) {
+      const cur = p.scopeFolder(v)?.path ?? '';
+      add(t.showAllPane, 'folders', () => p.setScope(v, ''), !cur);
+      for (const { folder: f, icon } of p.paneFolders(p.paneOf(v))) add(f.name, icon || 'folder', () => p.setScope(v, f.path, { toggle: true }), cur === f.path);
+      sep();
+    }
+    if (typeof v.setSortOrder === 'function') { for (const o of SORT_ORDERS) add(t.sortOrder[o], null, () => v.setSortOrder(o), v.sortOrder === o); sep(); }
+    if (typeof v.tree?.setCollapseAll === 'function' || v.fileItems) {
+      add(t.collapseAll, 'chevrons-down-up', () => void expandAllNonBlocking(v, true, () => Boolean(p.unloading)));
+      add(t.expandAll, 'chevrons-up-down', () => void expandAllNonBlocking(v, false, () => Boolean(p.unloading)));
+    }
+    if (typeof v.onToggleAutoReveal === 'function') add(t.autoReveal, 'gallery-vertical', () => v.onToggleAutoReveal(), Boolean(v.autoRevealFile));
+    while (es.length && !es[es.length - 1]) es.pop();
+    return es;
+  }
+
+  const fillMenu = (menu, es) => { for (const e of es) if (!e) menu.addSeparator?.(); else addMenuItem(menu, e[0], e[1], e[2], { checked: e[3] }); };
+  const addNewHere = (menu, v, f) => {
+    const t = getT();
+    addMenuItem(menu, t.newNoteHere, 'square-pen', () => v.createAbstractFile?.('file', f, false), { sec: 'action-primary', own: true });
+    addMenuItem(menu, t.newFolderHere, 'folder-plus', () => v.createAbstractFile?.('folder', f, false), { sec: 'action-primary', own: true });
+  };
+
+  return {
+    saveScopes() { this.app.saveLocalStorage(SCOPE_KEY, Object.keys(this.scopes).length ? { ...this.scopes } : null); },
+
+    paneFolders(pane) {
+      if (pane === AGENT) return [];
+      const { generation } = this.classifier, { switcher } = this.settings, middleOpen = this.middleOpen !== false;
+      if (this.paneCache?.generation !== generation || this.paneCache.switcher !== switcher || this.paneCache.middleOpen !== middleOpen) {
+        const { upper, middle } = this.computePaneFolders(middleOpen);
+        this.paneCache = { generation, switcher, middleOpen, upper, middle, tops: { upper: new Set(upper.map((e) => e.folder.path)), middle: new Set(middle.map((e) => e.folder.path)) } };
+      }
+      return this.paneCache[pane] ?? [];
+    },
+
+    paneTops(pane) { this.paneFolders(pane); return this.paneCache?.tops?.[pane] ?? new Set(); },
+
+    computePaneFolders(middleOpen = true) {
+      const top = this.app.vault.getRoot().children.filter((i) => i instanceof TFolder);
+      const find = (n) => top.find((f) => f.name === n) ?? top.find((f) => f.name.toLowerCase() === n.toLowerCase());
+      const used = new Set(), gs = [];
+      for (const grp of parseSwitcher(this.settings.switcher)) {
+        const ls = [];
+        for (const { folder: n, icon } of grp) { const f = find(n); if (f && !used.has(f.path)) { used.add(f.path); ls.push({ folder: f, icon }); } }
+        if (ls.length) gs.push(ls);
+      }
+      const rest = top.filter((f) => !used.has(f.path) && this.classifier.shows(f, HUMAN)).sort((a, b) => a.name.localeCompare(b.name)).map((folder) => ({ folder, icon: 'folder' }));
+      return !gs.length ? { upper: rest, middle: [] } : middleOpen ? { upper: gs[0], middle: [...gs.slice(1).flat(), ...rest] } : { upper: [...gs.flat(), ...rest], middle: [] };
+    },
+
+    paneOfPath(p) { return this.paneTops('middle').has(String(p).split('/')[0]) ? 'middle' : 'upper'; },
+    scopeFolder(v = null) { return v ? this.targetFolder(this.paneOf(v)) : null; },
+
+    targetFolder(pane, { picked = false } = {}) {
+      if (picked && Object.hasOwn(this.targets, pane)) {
+        const p = this.targets[pane], f = p === '' ? this.app.vault.getRoot() : this.vaultItem(p);
+        if (usableTarget(this, pane, f)) return f;
+        delete this.targets[pane];
+      }
+      if (!this.isPanes() || !this.splitActive || pane === AGENT || (pane === 'upper' && this.isUnified())) return null;
+      const p = this.scopes[pane] ?? this.paneFolders(pane)[0]?.folder.path ?? '', f = p ? this.vaultItem(p) : null;
+      return f instanceof TFolder && f.parent && isRoot(f.parent) ? f : null;
+    },
+
+    setTarget(v, item) { if (!item || !this.viewSection(v)) return; const f = item instanceof TFolder ? item : item.parent; if (f instanceof TFolder) this.targets[this.paneOf(v)] = isRoot(f) ? '' : f.path; },
+    mayList(v, f, s, scope = this.scopeFolder(v)) { const pane = this.paneOf(v); return (!this.isPanes() || pane === AGENT || inPaneScope(this, pane, f, describeFast(f), scope, true)) && (this.classifier.maskOf(f) & BIT[s]) !== 0; },
+    activePane() { const v = this.app.workspace.activeLeaf?.view; return this.splitActive && v && this.explorerViews().includes(v) && this.viewSection(v) ? this.paneOf(v) : null; },
+
+    choosePaneFolder(v, kind, create) {
+      const pane = this.paneOf(v), s = this.viewSection(v);
+      const fs = this.app.vault.getAllLoadedFiles().filter((i) => i instanceof TFolder && !isRoot(i) && usableTarget(this, pane, i) && !this.createRefusal(kind, i, s, { quiet: true }));
+      openPicker(this, fs, getT().createPlaceholder, (f) => { this.targets[pane] = isRoot(f) ? '' : f.path; void create(f); });
+    },
+
+    createRefusal(kind, f, s = null, opts = {}) {
+      const par = f ?? this.app.vault.getRoot(), r = this.mayChange('create', null, isRoot(par) ? '' : par.path, opts);
+      if (r) return typeof r === 'string' ? r : r.kind === 'top' || r.kind === 'protected' ? r.kind : r.kind === 'access' ? `access:${String(r.who || '').split(',').map((x) => x.trim()).filter(Boolean).join(',')}` : String(r.kind || r);
+      return s && kind !== 'file' && kind !== 'md' && !this.mayWriteRules() && this.classifier.sectionOf(par) !== s ? 'protected' : null;
+    },
+
+    allowedParent(f) { const par = f ?? this.app.vault.getRoot(), ok = (x) => x && !this.mayChange('create', null, isRoot(x) ? '' : x.path, { quiet: true }); return ok(par) ? par : [this.targetFolder('upper', { picked: true }), this.suite?.fallbackFolder?.()].find(ok) ?? par; },
+
+    claimCreated(item, v, s) {
+      if (v && s) { this.assignCreated(item, s); this.uncover(v, item, s); }
+      const sec = s ?? this.classifier.sectionOf(item), panes = this.isPanes() && this.splitActive && !this.isUnified();
+      const owner = sec === AGENT ? v ?? this.paneView(AGENT) : panes ? this.paneView(this.paneOfPath(item.path)) : v;
+      if (owner) this.created.set(item, owner);
+    },
+
+    modeOf(v) { return this.modes[this.modePane(v)] ?? {}; },
+    modePane(v) { return this.isPanes() ? this.paneOf(v) : this.agentViews.has(v) ? AGENT : 'upper'; },
+
+    listed(v, item, s = this.viewSection(v), scope = undefined) {
+      if (!s || !item) return false;
+      const d = describeFast(item), folder = d.folder;
+      if (!folder && this.classifier.sectionOf(item) !== s) return false;
+      const panes = this.settings.layout === 'panes', pane = this.agentViews.has(v) ? AGENT : this.middleViews.has(v) ? 'middle' : 'upper';
+      if (panes) {
+        if (pane === AGENT) return folder ? (this.classifier.maskOf(item) & BIT[s]) !== 0 : true;
+        if (!inPaneScope(this, pane, item, d, scope === undefined ? this.scopeFolder(v) : scope, false)) return false;
+      }
+      const shown = this.modes[panes ? pane : this.agentViews.has(v) ? AGENT : 'upper'];
+      if (!folder) { const k = this.classifier.kindOf(item); return !k || Boolean(shown?.[k]) || (this.reveals.size > 0 && this.reveals.has(`${k}:${homeOf(this, item, s)}`)); }
+      const m = this.classifier.masksOf(item), b = BIT[s];
+      if (m.none & b) return true;
+      const rec = (m.record & b) !== 0, aud = (m.audit & b) !== 0;
+      if (!rec && !aud) return false;
+      if (shown && ((rec && shown.record) || (aud && shown.audit))) return true;
+      if (!this.reveals.size) return false;
+      const h = homeOf(this, item, s);
+      return (rec && this.reveals.has(`record:${h}`)) || (aud && this.reveals.has(`audit:${h}`));
+    },
+
+    setScope(v, p, { toggle = false } = {}) {
+      const pane = this.paneOf(v);
+      if (pane === AGENT) return;
+      if (this.isSpecialListOpen(v)) this.closeSpecialList(v);
+      this.scopes[pane] = toggle && (this.scopeFolder(v)?.path ?? '') === p ? '' : p;
+      this.saveScopes(); delete this.targets[pane];
+      this.suite?.onScopeChanged?.(v); this.decorate(v);
+      v.sort?.(); v.onFileOpen?.(this.app.workspace.getActiveFile());
+      this.suite?.expandOwnFolders?.();
+    },
+
+    scopeTo(v, item) {
+      const cur = this.scopeFolder(v);
+      if (!item.path.includes('/')) { if (cur) this.setScope(v, ''); return; }
+      const top = item.path.split('/')[0];
+      if (cur && cur.path !== top) this.setScope(v, top);
+    },
+
+    measureSwitcherSoon(v) {
+      if (!this.switcherMeasures.has(v)) this.switcherMeasures.set(v, __orbitUse("orbit-core/runtime/frame.js").frameScheduler(this.frameOf(v)).read(() => { this.switcherMeasures.delete(v); this.syncSwitcherOverflow(v); }));
+    },
+    cancelSwitcherMeasure(v) { const c = this.switcherMeasures.get(v); if (c) { this.switcherMeasures.delete(v); c(); } },
+    unwatchRowResize(v) { this.markScopes?.get(v)?.(); this.markScopes?.delete(v); this.rowObservers?.get(v)?.disconnect(); this.rowObservers?.delete(v); },
+
+    syncSwitcherOverflow(v) {
+      const row = this.rows?.get(v);
+      if (!row) return;
+      const refs = row._refs, wrap = refs?.wrap ?? row.querySelector?.('.split-explorer-switcher-wrap'), left = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
+      if (!left) return;
+      let { prevBtn, nextBtn } = refs ?? {};
+      if (prevBtn === undefined || nextBtn === undefined) {
+        const navs = [...(wrap?.querySelectorAll?.('.split-explorer-switcher-nav') ?? row.querySelectorAll?.('.split-explorer-switcher-nav') ?? [])];
+        const has = (el, c) => Boolean(el?.hasClass?.(c) || el?.classList?.contains?.(c));
+        prevBtn = navs.find((el) => has(el, 'is-prev')) ?? null; nextBtn = navs.find((el) => has(el, 'is-next')) ?? null;
+      }
+      const sw = Number(left.scrollWidth) || 0, cw = Number(left.clientWidth) || 0, sl = Number(left.scrollLeft) || 0, ov = sw > cw + 1, ovL = ov && sl > 1, ovR = ov && sl + cw < sw - 1;
+      for (const [k, cls, val] of [['_orbitOvLeft', 'has-overflow-left', ovL], ['_orbitOvRight', 'has-overflow-right', ovR]]) { if (left[k] !== val) { left[k] = val; left.toggleClass?.(cls, val); wrap?.toggleClass?.(cls, val); } }
+      const t = getT(), hL = [], hR = [];
+      if (ov) {
+        for (const el of refs?.switches ?? left.querySelectorAll?.('.split-explorer-switch') ?? []) {
+          const n = el.dataset?.name || el.getAttribute?.('aria-label') || el.dataset?.scope || '';
+          if (!n || !Number.isFinite(el.offsetLeft) || !Number.isFinite(el.offsetWidth)) continue;
+          const pos = el.offsetLeft - (left.offsetParent && el.offsetParent && el.offsetParent !== left && Number.isFinite(left.offsetLeft) ? left.offsetLeft : 0);
+          if (pos < sl - 2) hL.push(n); if (pos + el.offsetWidth > sl + cw + 2) hR.push(n);
+        }
+      }
+      const sync = (b, hide, tip, cnt) => {
+        if (!b) return;
+        setDomFlag(b, '_orbitHidden', 'is-hidden', hide, 'aria-hidden');
+        if (cnt !== undefined && b.dataset && b.dataset.count !== cnt) { b.dataset.count = cnt; b.setAttribute?.('data-count', cnt); }
+        setDomTip(b, tip, setTooltip, 'bottom');
+      };
+      sync(prevBtn, !ovL, hL.length ? t.switcherPrevFolders(hL) : t.switcherPrev);
+      sync(nextBtn, !ovR, hR.length ? t.switcherHiddenFolders(hR) : t.switcherNext, ovR && hR.length ? `+${hR.length}` : '');
+    },
+
+    paintModeButtons(v) {
+      const t = getT();
+      let bs = this.modeButtons.get(v);
+      if (!bs || !bs.record.isConnected || !bs.audit.isConnected) {
+        if (typeof v.headerDom?.addNavButton !== 'function') return;
+        bs?.record?.remove(); bs?.audit?.remove(); bs = {};
+        for (const k of KINDS) { const el = v.headerDom.addNavButton(KIND_ICONS[k], '', () => this.setMode(v, k, !this.modeOf(v)[k]), 'split-explorer-mode-button'); if (!el.querySelector('svg')) setIcon(el, k === 'audit' ? 'file-search' : 'history'); bs[k] = el; }
+        this.modeButtons.set(v, bs);
+      }
+      for (const k of KINDS) { const el = bs[k], on = Boolean(this.modeOf(v)[k]); el.toggleClass('is-active', on); el.setAttribute('aria-pressed', String(on)); setDomTip(el, t.modeButton[k], setTooltip); }
+    },
+
+    removeModeButtons(v) { const b = this.modeButtons.get(v); b?.record?.remove(); b?.audit?.remove(); this.modeButtons.delete(v); },
+
+    setMode(v, k, on) {
+      const pane = this.modePane(v);
+      if (!KINDS.includes(k) || (this.isPanes() && pane === AGENT) || this.isSpecialListOpen(v)) return;
+      this.modes[pane] = { ...this.modes[pane], [k]: Boolean(on) };
+      this.decorate(v);
+      const s = this.viewSection(v);
+      if (s) this.refreshFolders(v, foldersWith(this, v, s, k));
+    },
+
+    revealIn(f, k, on) {
+      const key = `${k}:${f && !isRoot(f) ? f.path : ''}`;
+      if (on) this.reveals.add(key); else this.reveals.delete(key);
+      saveReveals(this);
+      for (const v of this.explorerViews()) { const s = this.viewSection(v); if (s) { const ls = foldersWith(this, v, s, k, f); if (ls.length) this.refreshFolders(v, ls); } }
+    },
+
+    uncover(v, item, s) {
+      if (!s || this.listed(v, item, s)) return;
+      const k = KINDS.find((e) => this.classifier.visible(item, s, e));
+      if (!k) return;
+      const h = homeOf(this, item, s), f = h ? this.vaultItem(h) : this.app.vault.getRoot();
+      if (f instanceof TFolder) this.revealIn(f, k, true);
+    },
+
+    renameReveals(oldPath, newPath) {
+      let ch = false;
+      for (const key of [...this.reveals]) {
+        const at = key.indexOf(':'), p = key.slice(at + 1);
+        if (p && inside(p, oldPath)) { this.reveals.delete(key); this.reveals.add(`${key.slice(0, at)}:${renamedPath(p, oldPath, newPath)}`); ch = true; }
+      }
+      if (ch) saveReveals(this);
+    },
+
+    kindCounts() {
+      const c = this.classifier;
+      if (this.kindTotals?.generation !== c.generation) {
+        const tot = { generation: c.generation, record: 0, audit: 0 };
+        for (const f of this.app.vault.getFiles()) { const k = c.isDisplayable(f) ? c.kindOf(f) : null; if (k) tot[k]++; }
+        this.kindTotals = tot;
+      }
+      return this.kindTotals;
+    },
+
+    createItem(v, kind, ev) {
+      this.headerClick = v; scheduleTimeout(() => { if (this.headerClick === v) this.headerClick = null; }, 0);
+      const fn = kind === 'folder' ? v.onCreateNewFolderClick : v.onCreateNewNoteClick;
+      if (typeof fn === 'function') fn.call(v, ev ?? (typeof MouseEvent === 'function' ? new MouseEvent('click') : null)); else v.createAbstractFile?.(kind, null, 'tab');
+    },
+
+    newMenu(v, ev) { if (typeof Menu !== 'function') return; const t = getT(), m = new Menu(); addMenuItem(m, t.actionNewNote, 'square-pen', () => this.createItem(v, 'file')); addMenuItem(m, t.actionNewFolder, 'folder-plus', () => this.createItem(v, 'folder')); m.showAtMouseEvent(ev); },
+    moreMenu(v, ev) { if (typeof Menu !== 'function' || !v) return; const m = new Menu(); fillMenu(m, paneEntries(this, v, true)); m.showAtMouseEvent(ev); },
+
+    folderMenu(v, f, ev) {
+      if (typeof Menu !== 'function' || !v || !(f instanceof TFolder)) return;
+      ev?.preventDefault?.(); ev?.stopPropagation?.(); this.setTarget(v, f);
+      if (this.splitActive) { cancelTimeout(this.contextTimer); this.contextView = v; this.contextTimer = scheduleTimeout(() => { if (this.contextView === v) this.contextView = null; }, 0); }
+      const m = new Menu();
+      addNewHere(m, v, f);
+      this.app.workspace?.trigger?.('file-menu', m, f, 'file-explorer-context-menu', v.leaf ?? null);
+      if (!m._splitExplorerHandled) this.addMenuItems(m, [f], 'file-explorer-context-menu', v.leaf ?? null);
+      m.showAtMouseEvent?.(ev);
+    },
+
+    addMenuItems(menu, files, source = null, leaf = null) {
+      if (menu && typeof menu === 'object') menu._splitExplorerHandled = true;
+      const t = getT(), items = files.filter(isItem), own = (mi) => ((mi.splitExplorerOwn = true), mi);
+      if (this.splitActive) this.suite?.guardMenu?.(menu, items);
+      const vs = source === 'file-explorer-context-menu' ? this.explorerViews() : [];
+      const v = source === 'file-explorer-context-menu' ? ([this.contextView, leaf?.view, this.app.workspace.activeLeaf?.view].find((x) => x && vs.includes(x)) ?? null) : null;
+      if (items.length === 1 && items[0] instanceof TFile && items[0].parent && v) addNewHere(menu, v, items[0].parent);
+      if (items.length === 1) this.suite?.addSingleItemMenus?.(menu, items[0], own);
+      const tops = Boolean(this.refusalOf('move', items, undefined, { quiet: true }));
+      if (items.length && !tops) addMenuItem(menu, items.length === 1 ? t.moveToMenu : t.moveManyToMenu(items.length), 'folder-input', () => this.pickFolder(items), { sec: 'action', own: true });
+      const arch = this.archivePath(), archivable = arch && !tops ? items.filter((i) => !inside(i.path, arch) && !inside(arch, i.path)) : [];
+      if (archivable.length) addMenuItem(menu, t.archiveMenu, 'archive', () => this.archiveItems(archivable), { sec: 'action', own: true });
+      if (!this.splitActive) return;
+      const c = this.classifier;
+      for (const s of SECTIONS) { const mv = items.filter((i) => c.sectionOf(i) !== s); if (mv.length) addMenuItem(menu, items.length === 1 ? t.moveTo[s] : t.moveManyTo[s](mv.length), ICONS[s], () => this.moveItems(mv, s), { sec: 'action' }); }
+      const dir = items.length === 1 && items[0] instanceof TFolder ? items[0] : null, fSec = dir ? c.revealSection(dir) : null;
+      if (dir && c.visible(dir, fSec)) for (const k of KINDS) if (c.masksOf(dir)[k] & BIT[fSec]) { const on = this.reveals.has(`${k}:${dir.path}`); addMenuItem(menu, on ? t.hideHere[k] : t.showHere[k], KIND_ICONS[k], () => this.revealIn(dir, k, !on), { sec: 'action' }); }
+      const untagged = (i) => { const l = ruleKind(c.kinds, describe(i)); return l === undefined ? c.kindOf(i.parent) : l; };
+      for (const k of KINDS) {
+        const set = items.filter((i) => c.kindOf(i) !== k), clr = items.filter((i) => c.kindOf(i) === k && (!isNote(i) || (c.tagKinds.get(i) === k && untagged(i) !== k)));
+        if (set.length) addMenuItem(menu, items.length === 1 ? t.markMenu[k] : t.markManyMenu[k](set.length), KIND_ICONS[k], () => this.markItems(set, k, true), { sec: 'action' });
+        if (clr.length) addMenuItem(menu, items.length === 1 ? t.unmarkMenu[k] : t.unmarkManyMenu[k](clr.length), 'list-restart', () => this.markItems(clr, k, false), { sec: 'action' });
+      }
+      if (source === 'file-explorer-context-menu' && this.isPanes() && v) {
+        const es = paneEntries(this, v, false), list = es.filter(Boolean);
+        if (!list.length) return;
+        let sub = false;
+        menu.addItem((mi) => {
+          own(mi).setSection?.('pane-view');
+          if (typeof mi.setSubmenu === 'function') { mi.setTitle(t.paneOptions).setIcon?.('sliders-horizontal'); const sm = mi.setSubmenu(); if (sm) { sub = true; fillMenu(sm, es); return; } }
+          const [ti, ic, fn, ch] = list[0]; mi.setTitle(ti); if (ic) mi.setIcon?.(ic); if (ch !== undefined) mi.setChecked?.(ch); mi.onClick(fn);
+        });
+        if (!sub) for (const [ti, ic, fn, ch] of list.slice(1)) addMenuItem(menu, ti, ic, fn, { sec: 'pane-view', own: true, checked: ch });
+      }
+    },
+
+    pickFolder(files) {
+      const items = outermostItems(files.filter(isItem));
+      if (!items.length) return;
+      const r = this.refusalOf('move', items);
+      if (r) { this.noticeRefusal(r); return; }
+      const fs = this.app.vault.getAllLoadedFiles().filter((i) => i instanceof TFolder && !isRoot(i) && !items.some((m) => m instanceof TFolder && inside(i.path, m.path)) && !this.protects(i.path));
+      openPicker(this, fs, getT().movePlaceholder, (f) => void this.moveToFolder(items, f));
+    },
+  };
+};
+
+},
+"orbit-core/split-explorer/pane-layout.js": (module, exports) => {
+'use strict';
+
+const { AGENT, AGENT_VIEW, CORE_VIEW, MIDDLE_VIEW, SPLIT_OFF_KEY, UNIFIED_KEY, scheduleTimeout } = __orbitUse("orbit-core/split-explorer/constants.js");
+
+const syncClass = (set, next, cls) => { for (const el of next) { set.add(el); el.addClass?.(cls); } for (const el of set) if (!next.has(el)) { el.removeClass?.(cls); set.delete(el); } };
+const initLeaf = (l) => { if (typeof l?.view?.sort === 'function') { l.view.sort(); l.view.tree?.loadFolds?.(); } };
+
+function markGroups(p) {
+  const panes = p.isPanes() && !p.splitOff, keep = new Set();
+  for (const l of p.paneLeaves()) { const g = l.parent, el = g?.containerEl; if (el && panes && (g.children?.length ?? 1) === 1) keep.add(el); }
+  syncClass((p.markedPaneGroups ??= new Set()), keep, 'split-explorer-pane-group');
+}
+
+async function openPanes(p, ws, files) {
+  const prev = ws.getMostRecentLeaf();
+  for (const ls of [ws.getLeavesOfType(MIDDLE_VIEW), ws.getLeavesOfType(AGENT_VIEW)]) for (const x of ls.slice(1)) x.detach();
+  const wantMid = p.computePaneFolders(true).middle.length > 0;
+  let mid = ws.getLeavesOfType(MIDDLE_VIEW)[0] ?? null, ag = ws.getLeavesOfType(AGENT_VIEW)[0] ?? null, made = false;
+  if (!wantMid && mid) { mid.detach(); mid = null; }
+  if (wantMid && !mid) { mid = ws.createLeafBySplit(files, 'horizontal', false); await mid.setViewState({ type: MIDDLE_VIEW, active: false, state: { splitPane: 'middle' } }); made = true; }
+  if (!ag) { ag = ws.createLeafBySplit(mid ?? files, 'horizontal', false); await ag.setViewState({ type: AGENT_VIEW, active: false, state: { splitPane: AGENT } }); made = true; }
+  if (made) { initLeaf(mid); initLeaf(ag); }
+  markGroups(p);
+  if (made && prev && ws.getMostRecentLeaf() !== prev) ws.setActiveLeaf(prev, { focus: false });
+}
+
+function layoutSig(p, views, active, unified) {
+  const ids = (p.layoutIds ??= new WeakMap()), id = (o) => (!o || typeof o !== 'object' ? 0 : ids.get(o) ?? (ids.set(o, (p.nextLayoutId = (p.nextLayoutId ?? 0) + 1)), p.nextLayoutId));
+  const pl = (l) => `${id(l)}.${id(l?.view)}.${id(l?.parent)}.${l?.parent?.children?.length ?? 0}`, top = p.topTabGroup();
+  return [p.isPanes() ? 'panes' : 'lists', p.splitOff ? 1 : 0, p.sections.foldedKeys().join(','), active ? 1 : 0, unified ? 1 : 0, `${id(top)}.${top?.children?.length ?? 0}`, ...views.map((v) => `${id(v)}:${pl(v.leaf)}`), ...p.paneLeaves().map(pl)].join('|');
+}
+
+module.exports = {
+  setUnified(on) {
+    const next = Boolean(on);
+    if (next === Boolean(this.unified)) return;
+    this.unified = next; this.app.saveLocalStorage(UNIFIED_KEY, next ? '1' : null);
+    this.timed('view.switch', () => { this.wasUnified = this.isUnified(); this.applyUnified(); this.refresh(); }, { unified: next });
+  },
+
+  applyUnified() {
+    const on = this.isUnified(), leaves = this.paneLeaves(), kh = new Set(), ka = new Set();
+    document?.body?.toggleClass?.('split-explorer-unified', on);
+    for (const g of new Set(leaves.map((l) => l.parent).filter(Boolean))) {
+      const el = g.containerEl;
+      if (!on || !el || !(g.children ?? []).every((c) => leaves.includes(c))) continue;
+      kh.add(el);
+      const sibs = g.parent?.children, idx = Array.isArray(sibs) ? sibs.indexOf(g) : -1, prev = idx > 0 ? sibs[idx - 1]?.containerEl : el.previousElementSibling;
+      if (prev) ka.add(prev);
+    }
+    syncClass((this.unifiedHidden ??= new Set()), kh, 'split-explorer-unified-hidden');
+    syncClass((this.unifiedAbove ??= new Set()), ka, 'split-explorer-unified-above');
+    this.paintTopSwitch();
+  },
+
+  topTabGroup() {
+    const ws = this.app.workspace, left = ws.leftSplit;
+    if (!left) return null;
+    const f = ws.getLeavesOfType(CORE_VIEW).find((l) => l.getRoot?.() === left);
+    if (f?.parent?.tabHeaderContainerEl) return f.parent;
+    const first = (n) => (n?.tabHeaderContainerEl ? n : (n?.children ?? []).map(first).find(Boolean) ?? null);
+    return first(left);
+  },
+
+  async showAgent() { if (!this.isPanes()) return this.showAgentSection(true); await this.setSplitOff(false); const l = this.app.workspace.getLeavesOfType(AGENT_VIEW)[0]; if (l) await this.app.workspace.revealLeaf(l); },
+  async setSplitOff(off) { this.splitOff = off; this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : null); if (off) for (const l of this.paneLeaves()) l.detach(); else await this.ensurePanes(); this.updateSplit(); },
+
+  async applyLayout() {
+    const ws = this.app.workspace;
+    if (this.isPanes()) { if (!this.splitOff) await this.ensurePanes(); }
+    else {
+      for (const l of ws.getLeavesOfType(MIDDLE_VIEW)) l.detach();
+      for (const l of this.paneLeaves()) l.parent?.containerEl?.removeClass?.('split-explorer-pane-group', 'split-explorer-pane-folded');
+      if (!this.splitOff && !ws.getLeavesOfType(AGENT_VIEW).length) await this.showAgentSection(false);
+    }
+    this.updateSplit(true);
+  },
+
+  ensurePanes() {
+    if (!this.isPanes() || this.splitOff) return Promise.resolve();
+    if (this.ensuring) return this.ensuring;
+    const ws = this.app?.workspace, files = ws?.getLeavesOfType?.(CORE_VIEW)[0];
+    return files ? (this.ensuring = openPanes(this, ws, files).catch((e) => this.fail('panes.open', 'could not open the panes', e)).finally(() => { this.ensuring = null; }).then(() => this.updateSplit())) : Promise.resolve();
+  },
+
+  async showAgentSection(reveal) {
+    const ws = this.app.workspace;
+    let l = ws.getLeavesOfType(AGENT_VIEW)[0];
+    if (!l) {
+      const files = ws.getLeavesOfType(CORE_VIEW)[0], prev = ws.getMostRecentLeaf();
+      l = files ? ws.createLeafBySplit(files, 'horizontal', this.settings.position === 'above') : ws.getLeftLeaf(true);
+      await l.setViewState({ type: AGENT_VIEW, active: false });
+      if (this.agentViews.has(l.view)) initLeaf(l);
+      if (prev && prev !== l) ws.setActiveLeaf(prev, { focus: false });
+    }
+    if (reveal) await ws.revealLeaf(l);
+    this.updateSplit();
+    return l;
+  },
+
+  hideAgentSection() { for (const l of this.app.workspace.getLeavesOfType(AGENT_VIEW)) l.detach(); this.updateSplit(); },
+  async placeAgentSection() { const ls = this.app.workspace.getLeavesOfType(AGENT_VIEW); if (!ls.length || this.isPanes()) return; for (const l of ls) l.detach(); await this.showAgentSection(false); },
+
+  updateSplit(force = false) {
+    const ws = this.app.workspace, views = this.explorerViews(), mids = ws.getLeavesOfType(MIDDLE_VIEW);
+    this.pruneViews(views);
+    if (!this.isPanes() && mids.length && !this.listsRepair) this.listsRepair = scheduleTimeout(() => { this.listsRepair = null; if (!this.isPanes()) for (const l of ws.getLeavesOfType(MIDDLE_VIEW)) l.detach(); }, 1000);
+    const middleOpen = mids.length > 0, active = ws.getLeavesOfType(AGENT_VIEW).length > 0 && (!this.isPanes() || !this.splitOff), unified = this.isUnified();
+    const panesChanged = middleOpen !== this.middleOpen, changed = force || panesChanged || active !== this.splitActive || unified !== this.wasUnified, sig = layoutSig(this, views, active, unified);
+    if (!changed && sig === this.splitSignature) return;
+    Object.assign(this, { splitSignature: sig, splitActive: active, wasUnified: unified, middleOpen });
+    markGroups(this); this.applyUnified();
+    if (changed) this.refresh(); else for (const v of views) this.decorate(v);
+    this.applySections();
+    if (panesChanged && this.isPanes()) this.publishChange();
+  },
+
+  pruneViews(views) {
+    const live = new Set(views);
+    for (const [v, { observer, repaint }] of this.iconicWatches) if (!live.has(v)) { observer.disconnect(); repaint.cancel?.(); this.iconicWatches.delete(v); }
+    for (const v of [...this.rowObservers.keys()]) if (!live.has(v)) this.unwatchRowResize(v);
+    for (const [v, row] of [...this.rows.entries()]) if (!live.has(v)) { this.unwatchRowResize(v); row?.remove?.(); this.rows.delete(v); }
+    for (const v of [...this.modeButtons.keys()]) if (!live.has(v)) this.removeModeButtons(v);
+    for (const v of [...this.viewHooks.keys()]) if (!live.has(v)) this.releaseView(v);
+    this.suite?.pruneViews?.(views);
+  },
+
+  setAgentFolded(f) { return this.setSectionFolded(AGENT, f); },
+  setSectionFolded(key, f) { const ch = this.sections.setFolded(key, f); for (const v of this.explorerViews()) if (this.rows.has(v)) this.paintRow(v); return ch; },
+  canFoldSection(key) { return ['upper', 'middle', AGENT].includes(key) && this.isPanes() && this.splitActive && !this.isUnified() && Boolean(this.paneView(key)); },
+  applySections() { this.sections.apply(); },
+  removeRow(v) { this.unwatchRowResize(v); this.cancelSwitcherMeasure(v); this.rows.get(v)?.remove(); this.rows.delete(v); const el = this.containerOf(v); if (el) { el._orbitPane = false; el.removeClass('split-explorer-pane'); } },
+};
+
+},
+"orbit-core/runtime/startup.js": (module, exports) => {
+"use strict";
+
+const { sliceWork, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
+
+const STARTUP_REGISTRY_KEY = Symbol.for("orbit.startup.v1");
+const STARTUP_REVISION = 1;
+const STARTUP_MILESTONES = Object.freeze([
+  "layout",
+  "identity:actor",
+  "identity:journal",
+  "identity:workspace",
+  "identity:reminders",
+  "sync:first-cycle",
+  "personal:started",
+  "idle",
+]);
+const STARTUP_PRIORITIES = Object.freeze(["visible", "user", "background", "idle"]);
+const STARTUP_GIT_SLOTS = 2;
+const STARTUP_MILESTONE_WAIT_MS = 60000;
+const STARTUP_IDLE_DEADLINE_MS = 30000;
+const STARTUP_IDLE_WAIT_MS = 1000;
+const STARTUP_SLICE_BUDGET_MS = 8;
+const STARTUP_MARK_PREFIX = "orbit:";
+const STARTUP_TASK_EVENT_PREFIX = "startup.task.";
+const STARTUP_MILESTONE_EVENT_PREFIX = "startup.milestone.";
+const STARTUP_PRIORITIES_BEFORE_IDLE = Object.freeze(["visible", "user", "background"]);
+const STARTUP_OWN_MILESTONES = Object.freeze(["layout", "idle"]);
+
+const releaseNothing = () => {};
+
+function abortReasonOf(signal) {
+  if (signal?.reason !== undefined) return signal.reason;
+  const error = new Error("The task was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function reportStartup(app, level, event, data, failure) {
+  if (!app || typeof app !== "object") return;
+  try {
+    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
+    const fields = level === "error" ? { ...data, error: errorFields(failure) } : data;
+    sinkOf(app).push({ plugin: "orbit", level, event, data: fields });
+  } catch { return; }
+}
+
+function reportStartupSpan(app, event, ms, data) {
+  if (!app || typeof app !== "object" || !Number.isFinite(ms)) return;
+  try {
+    const { sinkOf } = __orbitUse("orbit-core/runtime/diagnostics.js");
+    const sink = sinkOf(app);
+    if (typeof sink.sleptWithin === "function" && sink.sleptWithin(ms)) return;
+    sink.push({ plugin: "orbit", level: "perf", event, ms, data, keep: true });
+  } catch { return; }
+}
+
+function milestoneNames(after) {
+  const list = Array.isArray(after) ? after : after === undefined || after === null ? [] : [after];
+  return [...new Set(list.filter(name => typeof name === "string" && name))];
+}
+
+function waitOf(waitMs) {
+  if (waitMs === undefined || waitMs === null) return STARTUP_MILESTONE_WAIT_MS;
+  const number = Number(waitMs);
+  return Number.isFinite(number) && number >= 0 ? number : STARTUP_MILESTONE_WAIT_MS;
+}
+
+function createStartupScheduler(app) {
+  const timing = windowTiming(windowOf(app));
+  const reachedMilestones = new Set();
+  const reportedMissing = new Set();
+  const milestoneWaiters = new Map();
+  const queues = new Map(STARTUP_PRIORITIES.map(priority => [priority, []]));
+  const gitWaiters = [];
+  let sequence = 0;
+  let layoutReached = false;
+  let disposed = false;
+  let runningBeforeIdle = 0;
+  let gitSlotsInUse = 0;
+  let cancelPump = null;
+  let cancelIdleDeadline = null;
+  let idleDeadlineAt = 0;
+  let cancelIdleWait = null;
+  let cancelIdleTask = null;
+
+  const idleReached = () => reachedMilestones.has("idle");
+  const afterSatisfied = entry => entry.waitOver || entry.after.every(name => reachedMilestones.has(name));
+
+  function mark(label) {
+    if (typeof label !== "string" || !label) return;
+    const performance = timing.win?.performance;
+    const timeline = performance && typeof performance.mark === "function" ? performance : globalThis.performance;
+    try { timeline?.mark?.(`${STARTUP_MARK_PREFIX}${label}`); } catch { return; }
+  }
+
+  function reportMissed(names, label) {
+    const fresh = names.filter(name => !reportedMissing.has(name));
+    if (!fresh.length) return;
+    for (const name of fresh) reportedMissing.add(name);
+    reportStartup(app, "warn", "startup.milestones-missed", label ? { milestones: fresh, label } : { milestones: fresh });
+  }
+
+  function stopWait(holder) {
+    holder.cancelWait?.();
+    holder.cancelWait = null;
+  }
+
+  function armWaiter(waiter) {
+    if (waiter.cancelWait || disposed) return;
+    waiter.cancelWait = timing.later(() => {
+      waiter.cancelWait = null;
+      const waiters = milestoneWaiters.get(waiter.name);
+      if (!waiters?.delete(waiter)) return;
+      if (!waiters.size) milestoneWaiters.delete(waiter.name);
+      waiter.detachAbort();
+      reportMissed([waiter.name], "");
+      waiter.resolve(false);
+    }, waiter.waitMs);
+  }
+
+  function armEntry(entry) {
+    if (entry.cancelWait || entry.waitOver || !entry.after.length || disposed) return;
+    entry.cancelWait = timing.later(() => {
+      entry.cancelWait = null;
+      if (!queues.get(entry.priority).includes(entry)) return;
+      entry.waitOver = true;
+      const missed = entry.after.filter(name => !reachedMilestones.has(name));
+      if (missed.length) reportMissed(missed, entry.labelled ? entry.label : "");
+      if (entry.priority === "idle") requestIdleTask();
+      else requestPump();
+    }, entry.waitMs);
+  }
+
+  function takeRunnable(priorities) {
+    for (const priority of priorities) {
+      const queue = queues.get(priority);
+      const index = queue.findIndex(afterSatisfied);
+      if (index >= 0) return queue.splice(index, 1)[0];
+    }
+    return null;
+  }
+
+  function hasRunnable(priorities) {
+    return priorities.some(priority => queues.get(priority).some(afterSatisfied));
+  }
+
+  function workBeforeIdle() {
+    return runningBeforeIdle > 0 || STARTUP_PRIORITIES_BEFORE_IDLE.some(priority => queues.get(priority).length > 0);
+  }
+
+  function holdIdleDeadline() {
+    if (disposed || !layoutReached || idleReached()) return;
+    if (!workBeforeIdle()) {
+      cancelIdleDeadline?.();
+      cancelIdleDeadline = null;
+      return;
+    }
+    if (cancelIdleDeadline) return;
+    cancelIdleDeadline = timing.later(() => {
+      cancelIdleDeadline = null;
+      reachMilestone("idle");
+    }, Math.max(0, idleDeadlineAt - timing.monotonicNow()));
+  }
+
+  function requestPump() {
+    if (disposed || !layoutReached) return;
+    holdIdleDeadline();
+    if (!hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) {
+      cancelPump?.();
+      cancelPump = null;
+      considerIdle();
+      return;
+    }
+    if (!cancelPump) cancelPump = timing.nextTurn(pump);
+  }
+
+  function pump() {
+    cancelPump = null;
+    if (disposed || !layoutReached) return;
+    const entry = takeRunnable(STARTUP_PRIORITIES_BEFORE_IDLE);
+    if (entry) start(entry);
+    requestPump();
+  }
+
+  function considerIdle() {
+    if (disposed || idleReached() || cancelIdleWait) return;
+    if (runningBeforeIdle > 0 || hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
+    cancelIdleWait = timing.whenIdle(() => {
+      cancelIdleWait = null;
+      if (disposed || idleReached()) return;
+      if (runningBeforeIdle > 0 || hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
+      reachMilestone("idle");
+    }, STARTUP_IDLE_WAIT_MS);
+  }
+
+  function releaseIdleTask() {
+    if (!cancelIdleTask || hasRunnable(["idle"])) return;
+    cancelIdleTask();
+    cancelIdleTask = null;
+  }
+
+  function requestIdleTask() {
+    if (disposed || !idleReached() || cancelIdleTask || !hasRunnable(["idle"])) return;
+    cancelIdleTask = timing.whenIdle(() => {
+      cancelIdleTask = null;
+      if (disposed) return;
+      const entry = takeRunnable(["idle"]);
+      if (entry) start(entry);
+      requestIdleTask();
+    }, STARTUP_IDLE_WAIT_MS);
+  }
+
+  function settle(entry, outcome) {
+    if (entry.countsBeforeIdle) runningBeforeIdle -= 1;
+    if (entry.labelled && !idleReached()) {
+      mark(entry.label);
+      reportStartupSpan(app, `${STARTUP_TASK_EVENT_PREFIX}${entry.label}`, timing.monotonicNow() - entry.startedAt, { priority: entry.priority });
+    }
+    if (outcome.failed) {
+      reportStartup(app, "error", "startup.task-failed", { label: entry.label, priority: entry.priority }, outcome.error);
+      entry.reject(outcome.error);
+    } else {
+      entry.resolve(outcome.value);
+    }
+    if (entry.countsBeforeIdle) requestPump();
+  }
+
+  function start(entry) {
+    stopWait(entry);
+    entry.detachAbort();
+    if (entry.signal?.aborted) {
+      entry.reject(abortReasonOf(entry.signal));
+      return;
+    }
+    entry.countsBeforeIdle = entry.priority !== "idle";
+    if (entry.countsBeforeIdle) runningBeforeIdle += 1;
+    entry.startedAt = timing.monotonicNow();
+    const missed = entry.after.filter(name => !reachedMilestones.has(name));
+    let result;
+    try { result = entry.task({ signal: entry.signal || null, missed }); }
+    catch (error) { settle(entry, { failed: true, error }); return; }
+    Promise.resolve(result).then(
+      value => settle(entry, { value }),
+      error => settle(entry, { failed: true, error }),
+    );
+  }
+
+  function schedule(task, { priority = "background", after = [], label = "", signal: abortSignal = null, waitMs } = {}) {
+    if (typeof task !== "function") throw new TypeError("schedule needs a task function.");
+    if (!STARTUP_PRIORITIES.includes(priority)) {
+      throw new RangeError(`Unknown startup priority "${priority}"; use ${STARTUP_PRIORITIES.join(", ")}.`);
+    }
+    const labelled = typeof label === "string" && label.length > 0;
+    let resolve;
+    let reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    promise.catch(releaseNothing);
+    if (disposed) {
+      reject(abortReasonOf(null));
+      return promise;
+    }
+    if (abortSignal?.aborted) {
+      reject(abortReasonOf(abortSignal));
+      return promise;
+    }
+    const entry = {
+      id: ++sequence,
+      task,
+      priority,
+      after: milestoneNames(after),
+      label: labelled ? label : "task",
+      labelled,
+      signal: abortSignal,
+      resolve,
+      reject,
+      waitMs: waitOf(waitMs),
+      waitOver: false,
+      cancelWait: null,
+      countsBeforeIdle: false,
+      startedAt: 0,
+      detachAbort: releaseNothing,
+    };
+    if (abortSignal && typeof abortSignal.addEventListener === "function") {
+      const onAbort = () => {
+        const queue = queues.get(entry.priority);
+        const index = queue.indexOf(entry);
+        if (index < 0) return;
+        queue.splice(index, 1);
+        stopWait(entry);
+        entry.detachAbort();
+        entry.reject(abortReasonOf(abortSignal));
+        if (entry.priority === "idle") releaseIdleTask();
+        else requestPump();
+      };
+      abortSignal.addEventListener("abort", onAbort, { once: true });
+      entry.detachAbort = () => {
+        entry.detachAbort = releaseNothing;
+        abortSignal.removeEventListener?.("abort", onAbort);
+      };
+    }
+    queues.get(priority).push(entry);
+    if (layoutReached) armEntry(entry);
+    if (priority === "idle") requestIdleTask();
+    else requestPump();
+    return promise;
+  }
+
+  function onLayout() {
+    layoutReached = true;
+    idleDeadlineAt = timing.monotonicNow() + STARTUP_IDLE_DEADLINE_MS;
+    for (const waiters of milestoneWaiters.values()) for (const waiter of waiters) armWaiter(waiter);
+    for (const queue of queues.values()) for (const entry of queue) armEntry(entry);
+  }
+
+  function onIdle() {
+    cancelIdleDeadline?.();
+    cancelIdleDeadline = null;
+    cancelIdleWait?.();
+    cancelIdleWait = null;
+    handOffGitSlots();
+  }
+
+  function signal(name) {
+    if (STARTUP_OWN_MILESTONES.includes(name)) {
+      reportStartup(app, "warn", "startup.signal-refused", { milestone: name });
+      return;
+    }
+    reachMilestone(name);
+  }
+
+  function reset(name) {
+    if (STARTUP_OWN_MILESTONES.includes(name)) {
+      reportStartup(app, "warn", "startup.reset-refused", { milestone: name });
+      return;
+    }
+    if (disposed || typeof name !== "string") return;
+    reachedMilestones.delete(name);
+  }
+
+  function reachMilestone(name) {
+    if (disposed || typeof name !== "string" || !name || reachedMilestones.has(name)) return;
+    const marked = !idleReached();
+    reachedMilestones.add(name);
+    reportedMissing.delete(name);
+    if (marked) {
+      mark(name);
+      reportStartupSpan(app, `${STARTUP_MILESTONE_EVENT_PREFIX}${name}`, timing.monotonicNow());
+    }
+    if (name === "layout") onLayout();
+    if (name === "idle") onIdle();
+    const waiters = milestoneWaiters.get(name);
+    milestoneWaiters.delete(name);
+    for (const waiter of waiters || []) {
+      stopWait(waiter);
+      waiter.detachAbort();
+      waiter.resolve(true);
+    }
+    requestPump();
+    requestIdleTask();
+  }
+
+  function when(name, { waitMs, signal: abortSignal = null } = {}) {
+    if (typeof name === "string" && reachedMilestones.has(name)) return Promise.resolve(true);
+    if (disposed || typeof name !== "string" || !name || abortSignal?.aborted) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null, detachAbort: releaseNothing };
+      const waiters = milestoneWaiters.get(name) || new Set();
+      waiters.add(waiter);
+      milestoneWaiters.set(name, waiters);
+      if (abortSignal && typeof abortSignal.addEventListener === "function") {
+        const onAbort = () => {
+          const current = milestoneWaiters.get(name);
+          if (!current?.delete(waiter)) return;
+          if (!current.size) milestoneWaiters.delete(name);
+          stopWait(waiter);
+          waiter.detachAbort();
+          resolve(false);
+        };
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+        waiter.detachAbort = () => {
+          waiter.detachAbort = releaseNothing;
+          abortSignal.removeEventListener?.("abort", onAbort);
+        };
+      }
+      if (layoutReached) armWaiter(waiter);
+    });
+  }
+
+  function reached(name) {
+    return reachedMilestones.has(name);
+  }
+
+  async function slice(items, step, { budgetMs = STARTUP_SLICE_BUDGET_MS, signal: abortSignal = null } = {}) {
+    if (typeof step !== "function") throw new TypeError("slice needs a step function.");
+    const list = Array.isArray(items) ? items : Array.from(items || []);
+    const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS;
+    return sliceWork(list, step, { win: timing.win, signal: abortSignal, budgetMs: budget });
+  }
+
+  function makeGitRelease() {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      gitSlotsInUse = Math.max(0, gitSlotsInUse - 1);
+      handOffGitSlots();
+    };
+  }
+
+  function handOffGitSlots() {
+    while (gitWaiters.length && (idleReached() || gitSlotsInUse < STARTUP_GIT_SLOTS)) {
+      const waiter = gitWaiters.shift();
+      waiter.detachAbort();
+      if (idleReached()) {
+        waiter.resolve(releaseNothing);
+      } else {
+        gitSlotsInUse += 1;
+        waiter.resolve(makeGitRelease());
+      }
+    }
+  }
+
+  function gitSlot({ signal: abortSignal = null } = {}) {
+    if (idleReached() || disposed) return Promise.resolve(releaseNothing);
+    if (abortSignal?.aborted) return Promise.reject(abortReasonOf(abortSignal));
+    if (gitSlotsInUse < STARTUP_GIT_SLOTS && !gitWaiters.length) {
+      gitSlotsInUse += 1;
+      return Promise.resolve(makeGitRelease());
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, detachAbort: releaseNothing };
+      if (abortSignal && typeof abortSignal.addEventListener === "function") {
+        const onAbort = () => {
+          const index = gitWaiters.indexOf(waiter);
+          if (index < 0) return;
+          gitWaiters.splice(index, 1);
+          waiter.detachAbort();
+          reject(abortReasonOf(abortSignal));
+        };
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+        waiter.detachAbort = () => {
+          waiter.detachAbort = releaseNothing;
+          abortSignal.removeEventListener?.("abort", onAbort);
+        };
+      }
+      gitWaiters.push(waiter);
+    });
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const cancel of [cancelPump, cancelIdleDeadline, cancelIdleWait, cancelIdleTask]) cancel?.();
+    cancelPump = cancelIdleDeadline = cancelIdleWait = cancelIdleTask = null;
+    const stopped = abortReasonOf(null);
+    for (const queue of queues.values()) {
+      for (const entry of queue.splice(0)) {
+        stopWait(entry);
+        entry.detachAbort();
+        entry.reject(stopped);
+      }
+    }
+    for (const waiter of gitWaiters.splice(0)) {
+      waiter.detachAbort();
+      waiter.resolve(releaseNothing);
+    }
+    const waiting = [...milestoneWaiters.values()];
+    milestoneWaiters.clear();
+    for (const waiters of waiting) {
+      for (const waiter of waiters) {
+        stopWait(waiter);
+        waiter.detachAbort();
+        waiter.resolve(false);
+      }
+    }
+  }
+
+  const workspace = app?.workspace;
+  if (workspace && typeof workspace.onLayoutReady === "function") {
+    try { workspace.onLayoutReady(() => reachMilestone("layout")); }
+    catch { reachMilestone("layout"); }
+  } else {
+    reachMilestone("layout");
+  }
+
+  return { schedule, signal, reset, when, reached, slice, gitSlot, mark, dispose };
+}
+
+function startupScheduler(app) {
+  if (!app || typeof app !== "object") throw new TypeError("startupScheduler needs the Obsidian app.");
+  const existing = app[STARTUP_REGISTRY_KEY];
+  if (existing && typeof existing.schedule === "function") return existing;
+  const scheduler = createStartupScheduler(app);
+  const shared = Object.freeze({
+    revision: STARTUP_REVISION,
+    milestones: STARTUP_MILESTONES,
+    schedule: scheduler.schedule,
+    signal: scheduler.signal,
+    reset: scheduler.reset,
+    when: scheduler.when,
+    reached: scheduler.reached,
+    slice: scheduler.slice,
+    gitSlot: scheduler.gitSlot,
+    mark: scheduler.mark,
+  });
+  try { Object.defineProperty(app, STARTUP_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
+  catch { app[STARTUP_REGISTRY_KEY] = shared; }
+  return shared;
+}
+
+module.exports = {
+  STARTUP_REGISTRY_KEY,
+  STARTUP_REVISION,
+  STARTUP_MILESTONES,
+  STARTUP_PRIORITIES,
+  STARTUP_GIT_SLOTS,
+  STARTUP_MILESTONE_WAIT_MS,
+  STARTUP_IDLE_DEADLINE_MS,
+  STARTUP_IDLE_WAIT_MS,
+  STARTUP_SLICE_BUDGET_MS,
+  STARTUP_MARK_PREFIX,
+  STARTUP_TASK_EVENT_PREFIX,
+  STARTUP_MILESTONE_EVENT_PREFIX,
+  startupScheduler,
+  createStartupScheduler,
+};
+
+},
+"orbit-core/split-explorer/settings-tab.js": (module, exports) => {
+'use strict';
+
+const { PluginSettingTab, Setting, SettingGroup, debounce, normalizePath } = require('obsidian');
+const { AGENT, HISTORY_DIR, HUMAN, RECENT_CHANGES, TRASH_DIR } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { protectedPath } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { ruleLinesOf } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { CORE_DEFAULTS, CORE_SWITCHER_EXAMPLES, DEVICE_EXAMPLES, VAULT_EXAMPLES, errorInfo, isHiddenPath, parseExtensions } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { STRINGS, getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { HistoryModal, PathSuggest, hasListedEntries, loadingKit } = __orbitUse("orbit-core/split-explorer/modals.js");
+
+function settingGroup(el, heading, cls = null) {
+  const g = new SettingGroup(el).setHeading(heading);
+  if (cls) (typeof g.addClass === 'function' ? g.addClass(cls) : g.groupEl?.addClass?.(cls));
+  return (fn) => { let s; g.addSetting((x) => { s = x; fn(x); }); return s; };
+}
+
+const settled = new WeakMap();
+function busyAction(p, btn, task, done) {
+  const run = loadingKit().runBusy(btn?.buttonEl, task);
+  return settled.get(run) ?? (settled.set(run, run.catch((e) => { console.error('Orbit Split View: settings action failed', e); p?.report?.('warn', 'settings.action', undefined, { error: errorInfo(e) }); }).finally(done)), settled.get(run));
+}
+
+function addHelp(el, { value = '', codes = null, examples = [], open = false }) {
+  const t = getT(), line = el.createDiv({ cls: 'split-explorer-default' });
+  line.appendText(t.defaultIs);
+  if (codes) codes.forEach((c, i) => { if (i) line.appendText(' '); line.createEl('code', { text: c }); });
+  else line.appendText(value);
+  if (!examples.length) return;
+  const d = el.createEl('details', { cls: 'split-explorer-help' });
+  d.open = open; d.createEl('summary', { text: t.examples });
+  const tbl = d.createEl('table');
+  for (const [ex, mean] of examples) { const tr = tbl.createEl('tr'); tr.createEl('td').createEl('code', { text: ex }); tr.createEl('td', { text: mean }); }
+}
+
+class SplitExplorerSettingTab extends PluginSettingTab {
+  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; this.icon = 'rows-2'; this.drafts = {}; this.saves = new Set(); this.recentLoad = this.recentSurface = null; }
+  defaults() { return this.plugin?.defaults?.() ?? CORE_DEFAULTS; }
+  markShared(s, ...k) { return this.plugin?.suite?.markSetting?.(s, this.policy, ...k) ?? s; }
+  deferSave(cb, ms) { const fn = debounce(cb, ms, true); this.saves.add(fn); return fn; }
+  cancelSaves(flush = false) { for (const fn of this.saves) { if (flush) fn.run?.(); fn.cancel?.(); } this.saves.clear(); }
+  stopRecent() { this.recentLoad?.destroy(); this.recentSurface?.destroy(); this.recentLoad = this.recentSurface = null; }
+
+  display() {
+    const el = this.containerEl, top = el.scrollTop, p = this.plugin;
+    this.cancelSaves(true); this.stopRecent(); el.empty(); el.addClass('split-explorer-settings');
+    this.policy = p?.suite?.policyState?.() ?? null;
+    this.renderStatus(el); this.renderCore(el);
+    if (p.isPanes()) this.renderSwitch(el);
+    this.renderClassification(el); this.renderHidden(el); this.renderHistory(el);
+    if (p.suite?.showGitSettings?.() !== false) this.renderGit(el);
+    this.renderLanguage(el);
+    el.scrollTop = top;
+  }
+
+  hide() { this.cancelSaves(true); this.stopRecent(); this.plugin.historyViews.delete(this.redrawRecent); this.plugin.settleGit?.(); super.hide?.(); }
+
+  renderStatus(el) {
+    const t = getT(), p = this.plugin, card = el.createDiv({ cls: 'split-explorer-status' }), head = card.createDiv({ cls: 'split-explorer-status-head' });
+    head.createSpan({ cls: p.splitActive ? 'split-explorer-status-dot is-on' : 'split-explorer-status-dot' });
+    head.createSpan({ text: !p.splitActive ? t.statusOff : p.isPanes() ? t.statusSwitch : t.statusOn(t.place[p.settings.position]) });
+    const c = p.sectionCounts(), stats = card.createDiv({ cls: 'split-explorer-stats' });
+    const stat = (v, lbl) => { const d = stats.createDiv({ cls: 'split-explorer-stat' }); d.createDiv({ cls: 'split-explorer-stat-value', text: v.toLocaleString() }); d.createDiv({ cls: 'split-explorer-stat-label', text: lbl }); };
+    if (p.splitActive) { stat(c[AGENT], t.statAgent); stat(c[HUMAN], t.statHuman); const k = p.kindCounts(); if (k.record) stat(k.record, t.statRecords); if (k.audit) stat(k.audit, t.statAudits); }
+    if (p.hiddenSupported) stat(c.hidden, t.statHidden);
+    if (!stats.hasChildNodes()) stats.remove();
+    card.createDiv({ cls: 'split-explorer-small', text: t.intro });
+    p.suite?.renderStatusNote?.(card, this.policy);
+  }
+
+  renderCore(el) {
+    const t = getT(), p = this.plugin, cfg = p.settings, add = settingGroup(el, t.groupCore, 'split-explorer-core');
+    const upd = (k, draw) => async (v) => { await p.updateSettings({ [k]: v }); if (draw) this.display(); };
+    const row = (n, d, fn, ...k) => add((s) => { s.setName(n).setDesc(d); fn(s); if (k.length) this.markShared(s, ...k); });
+    row(t.split, t.splitDesc, (s) => s.addToggle((c) => c.setValue(p.splitActive).onChange(async (v) => { if (p.isPanes()) await p.setSplitOff(!v); else if (v) await p.showAgentSection(true); else p.hideAgentSection(); this.display(); })));
+    row(t.layout, t.layoutDesc, (s) => s.addDropdown((d) => d.addOptions(t.layoutChoice).setValue(cfg.layout).onChange(upd('layout', true))), 'layout');
+    row(t.newestFirst, t.newestFirstDesc, (s) => s.addToggle((c) => c.setValue(cfg.newestFirst).onChange(upd('newestFirst'))), 'newestFirst');
+    row(t.hiddenExtensions, t.hiddenExtensionsDesc, (s) => { addHelp(s.descEl, { value: t.defaultEmpty }); s.addText((x) => x.setPlaceholder('json').setValue(cfg.hiddenExtensions.join(' ')).onChange(this.deferSave((v) => p.updateSettings({ hiddenExtensions: parseExtensions(v) }), 500))); }, 'hiddenExtensions');
+    row(t.showHidden, p.hiddenSupported ? t.showHiddenDesc : t.hiddenUnsupported, (s) => {
+      if (!p.hiddenSupported) return;
+      s.addDropdown((d) => d.addOptions(t.hiddenSectionChoice).setValue(cfg.hiddenSection).setDisabled(!cfg.showHidden).onChange(upd('hiddenSection', true)));
+      s.addToggle((c) => c.setValue(cfg.showHidden).onChange(upd('showHidden', true)));
+    }, ...(p.hiddenSupported ? ['showHidden', 'hiddenSection'] : []));
+    row(t.history, t.historyDesc, (s) => s.addToggle((c) => c.setValue(cfg.history).onChange(upd('history', true))));
+    if (p.isPanes()) return;
+    row(t.labels, t.labelsDesc, (s) => s.addToggle((c) => c.setValue(cfg.labels).onChange(upd('labels'))), 'labels');
+    row(t.position, t.positionDesc, (s) => s.addDropdown((d) => d.addOptions(t.positionChoice).setValue(cfg.position).onChange(async (v) => { await p.updateSettings({ position: v }); await p.placeAgentSection(); this.display(); })), 'position');
+  }
+
+  renderSwitch(el) {
+    const t = getT(), p = this.plugin, add = settingGroup(el, t.groupSwitch);
+    add((s) => {
+      s.setName(t.switcher).setDesc(t.switcherDesc).setClass('split-explorer-rules');
+      addHelp(s.descEl, { value: t.defaultEmpty, examples: [...t.switcherExamples, ...(p.suite?.switcherExamples?.() ?? CORE_SWITCHER_EXAMPLES)] });
+      this.draftArea(s, 'switcher', p.settings.switcher, 8);
+      this.markShared(s, 'switcher');
+    });
+    p.suite?.renderSwitchExtras?.(add, (s, ...k) => this.markShared(s, ...k), this.deferSave.bind(this));
+  }
+
+  renderClassification(el) {
+    const t = getT(), p = this.plugin, cfg = p.settings, defs = this.defaults(), add = settingGroup(el, t.groupClassify);
+    add((s) => s.setDesc(t.classifyIntro).settingEl.addClass('split-explorer-text'));
+    add((s) => {
+      s.setName(t.property);
+      const help = s.descEl.createDiv();
+      const draw = () => { const open = help.querySelector('details')?.open ?? false; help.empty(); help.createDiv({ text: t.propertyDesc(cfg.property) }); addHelp(help, { codes: [defs.property], examples: t.propertyExamples(cfg.property), open }); };
+      draw();
+      s.addText((x) => x.setPlaceholder(defs.property).setValue(cfg.property).onChange(this.deferSave(async (v) => { await p.updateSettings({ property: v.trim() || defs.property }); draw(); }, 500)));
+      this.markShared(s, 'property');
+    });
+    add((s) => { s.setName(t.moves).setDesc(t.movesDesc); addHelp(s.descEl, { value: t.movesChoice[defs.moves], examples: t.movesExamples }); s.addDropdown((d) => d.addOptions(t.movesChoice).setValue(cfg.moves).onChange((v) => p.updateSettings({ moves: v }))); this.markShared(s, 'moves'); });
+    add((s) => { s.setName(t.archive).setDesc(t.archiveDesc); addHelp(s.descEl, { codes: [defs.archive], examples: t.archiveExamples }); s.addText((x) => x.setPlaceholder(defs.archive).setValue(cfg.archive).onChange(this.deferSave((v) => p.updateSettings({ archive: v }), 500))); this.markShared(s, 'archive'); });
+    add((s) => {
+      s.setName(t.vaultRules).setDesc(t.vaultRulesDesc).setClass('split-explorer-rules');
+      addHelp(s.descEl, { value: t.defaultNoFile, examples: VAULT_EXAMPLES.map((i) => t.patterns[i]) });
+      this.draftArea(s, 'vault', p.vaultText, 8);
+      const st = s.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
+      if (p.vaultConflict) { st.addClass('split-explorer-warning'); st.setText(t.conflict); s.addButton((b) => b.setButtonText(t.resolve).setWarning().onClick(() => busyAction(p, b, () => p.resolveConflict(), () => this.display()))); }
+      else st.setText(p.vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(p.vaultText).filter((l) => l[0] !== '#').length));
+    });
+    add((s) => { s.setName(t.rules).setDesc(t.rulesDesc).setClass('split-explorer-rules'); addHelp(s.descEl, { codes: defs.rules, examples: DEVICE_EXAMPLES.map((i) => t.patterns[i]) }); this.draftArea(s, 'device', cfg.rules, 6); this.markShared(s, 'rules'); });
+    const n = cfg.rules.filter((l) => l[0] !== '#').length;
+    if (n) add((s) => this.markShared(s.setName(t.shareName).setDesc(t.shareDesc(n)).addButton((b) => b.setButtonText(t.share).onClick(() => busyAction(p, b, () => p.shareDeviceRules(), () => this.display()))), 'rules'));
+    add((s) => {
+      s.setName(t.check).setDesc(t.checkDesc);
+      const out = s.descEl.createDiv({ cls: 'split-explorer-check-result' }), chk = (v) => out.setText(v.trim() ? this.explainPath(v.trim()) : '');
+      s.addText((x) => { x.setPlaceholder(t.checkPlaceholder).onChange(chk); new PathSuggest(this.app, x.inputEl, chk); });
+    });
+  }
+
+  explainPath(raw) {
+    const t = getT(), e = t.explain, p = this.plugin, clean = normalizePath(raw.replace(/\/+$/, '')), item = p.vaultItem(clean);
+    if (!item) {
+      if (!isHiddenPath(clean)) return e.missing;
+      if (!p.hiddenSupported) return t.hiddenUnsupported;
+      const v = p.hiddenVisibility(clean);
+      return v.by === 'protected' ? e.protected : v.by === 'line' ? e.hiddenLine(v.rule.text) : v.by === 'off' ? e.hiddenOff : e.missing;
+    }
+    const r = p.classifier.explain(item), s = t.section[r.section], wh = (rl) => t.where[rl.source] ?? t.where.device;
+    const kr = p.classifier.explainKind(item);
+    const rec = kr.only ? e.kindOnly : kr.tag ? e.kindTag(kr.kind, kr.tag) : kr.type ? (kr.kind ? e.kindType(kr.kind, kr.type) : e.ordinaryType(kr.type))
+      : !kr.rule ? null : kr.kind ? (kr.folder ? e.kindFolder(kr.kind, kr.folder, kr.rule.text, wh(kr.rule), kr.rule.line) : e.kind(kr.kind, kr.rule.text, wh(kr.rule), kr.rule.line))
+        : (kr.folder ? e.ordinaryFolder(kr.folder, kr.rule.text, wh(kr.rule), kr.rule.line) : e.ordinary(kr.rule.text, wh(kr.rule), kr.rule.line));
+    const base = {
+      pending: () => e.pending(s), property: () => e.property(s, p.settings.property, r.value),
+      rule: () => e.rule(s, r.rule.text, wh(r.rule), r.rule.line), folder: () => e.folder(s, r.folder, r.rule.text, wh(r.rule), r.rule.line),
+      hidden: () => (r.folder ? e.hiddenFolder(s, r.folder) : e.hidden(s)), store: () => (r.folder ? e.storeFolder(s, r.folder) : e.store(s)),
+    }[r.by]?.() ?? ((l) => (l ? e.listed(s, l) : e.default))(p.listedHidden(item.path));
+    return rec ? `${base}${t === STRINGS.zh ? '' : ' '}${rec}` : base;
+  }
+
+  renderHidden(el) {
+    const t = getT(), p = this.plugin, add = settingGroup(el, t.groupHidden);
+    add((s) => { s.settingEl.addClass('split-explorer-text'); s.setDesc(p.hiddenSupported ? t.hiddenIntro : t.hiddenUnsupported); if (p.hiddenSupported) s.descEl.createDiv({ cls: 'split-explorer-small', text: t.hiddenProtected(p.app.vault.configDir || '.obsidian') }); });
+    if (!p.hiddenSupported) return;
+    const anchor = add((s) => s.settingEl.addClass('split-explorer-text'));
+    p.hiddenRootFolders().then((names) => {
+      if (!anchor.settingEl.isConnected) return;
+      const cfg = p.app.vault.configDir;
+      const never = (n) => { const l = n.toLowerCase(); return l === cfg?.toLowerCase() ? t.hiddenConfig : l === HISTORY_DIR ? t.hiddenHistory : l === TRASH_DIR ? t.hiddenTrash : l === '.git' ? t.hiddenGit : protectedPath(n, cfg) ? t.explain.protected : null; };
+      const opts = { default: t.hiddenDefaultChoice[p.settings.showHidden ? p.settings.hiddenSection : 'hidden'], [AGENT]: t.hiddenChoice[AGENT], [HUMAN]: t.hiddenChoice[HUMAN], hidden: t.hiddenChoice.hidden };
+      for (const n of names) {
+        const msg = never(n);
+        anchor.settingEl.before(add((s) => (msg ? s.setName(n).setDesc(msg).setDisabled(true)
+          : this.markShared(s.setName(n).addDropdown((d) => d.addOptions(opts).setValue(p.hiddenChoice(n)).onChange(async (c) => { await p.setHiddenFolder(n, c); this.display(); })), 'hidden'))).settingEl);
+      }
+      if (names.some((n) => !never(n))) anchor.settingEl.remove(); else anchor.setDesc(t.hiddenNone);
+    });
+    add((s) => { s.setName(t.hiddenList).setDesc(t.hiddenListDesc).setClass('split-explorer-rules'); addHelp(s.descEl, { value: t.defaultEmpty, examples: t.hiddenListExamples }); this.draftArea(s, 'hidden', p.settings.hidden, 4); this.markShared(s, 'hidden'); });
+    add((s) => s.setDesc(t.hiddenNote).settingEl.addClass('split-explorer-text'));
+  }
+
+  renderHistory(el) {
+    const t = getT(), p = this.plugin, add = settingGroup(el, t.groupHistory);
+    add((s) => { s.settingEl.addClass('split-explorer-text'); s.setDesc(t.historyIntro); if (!p.settings.history) s.descEl.createDiv({ cls: 'split-explorer-warning', text: t.historyOffNote }); });
+    p.suite?.renderHistoryActor?.(add, this.deferSave.bind(this));
+    add((s) => s.setName(t.historyOpen).setDesc(t.historyOpenDesc).addButton((b) => b.setButtonText(t.show).onClick(() => new HistoryModal(this.app, p).open())));
+    add((s) => s.setName(t.saveSplit).setDesc(t.saveSplitDesc).addButton((b) => b.setButtonText(t.save).setDisabled(!p.settings.history).onClick(() => p.promptSnapshot())));
+    const recentEl = el.createDiv({ cls: 'split-explorer-recent' });
+    p.historyViews.delete(this.redrawRecent);
+    this.redrawRecent = () => this.recentLoad?.request(() => p.loadHistory(), { quiet: true });
+    p.historyViews.add(this.redrawRecent);
+    const { createLoadState, loadSurface } = loadingKit();
+    this.stopRecent();
+    const s = (this.recentSurface = loadSurface(recentEl, { skeleton: { shape: 'rows', count: RECENT_CHANGES }, render: (c, es) => this.drawRecent(c, es), renderEmpty: (b) => this.drawRecent(b, []), label: t.recent }));
+    this.recentLoad = createLoadState({ isEmpty: (e) => !hasListedEntries(e), onChange: (snap) => s.update(snap) });
+    this.recentLoad.request(() => p.loadHistory());
+  }
+
+  drawRecent(c, es) {
+    const t = getT(), p = this.plugin, listed = es.filter((e) => e.type !== 'rename');
+    c.empty();
+    const grp = settingGroup(c, t.recent);
+    if (p.historyReadFailed) grp((s) => s.setDesc(t.historyBlocked));
+    else if (!listed.length) grp((s) => s.setDesc(t.recentNone));
+    else p.renderEntries(grp, listed.slice(0, RECENT_CHANGES), es);
+  }
+
+  renderGit(el) {
+    const t = getT(), p = this.plugin, add = settingGroup(el, t.groupGit), st = p.gitState();
+    add((s) => s.setDesc(st === 'on' ? t.gitOn : st === 'off' ? t.gitOff : t.gitMissing).settingEl.addClass('split-explorer-text'));
+    const u = add((s) => s.setName(t.union).setDesc(t.unionDesc));
+    p.hasUnionLine().then((ok) => {
+      if (!u.controlEl?.isConnected) return;
+      if (ok) u.controlEl.createDiv({ cls: 'split-explorer-rule-status', text: t.unionDone });
+      else u.addButton((b) => b.setButtonText(t.unionAdd).onClick(() => busyAction(p, b, () => p.addUnionLine(), () => this.display())));
+    });
+  }
+
+  renderLanguage(el) {
+    const t = getT(), f = el.createDiv({ cls: 'split-explorer-footer' });
+    if (this.plugin.suite?.renderLanguageSetting?.(f, Setting, (s, ...k) => this.markShared(s, ...k), () => this.display())) return;
+    this.markShared(new Setting(f).setName(t.language).setDesc(t.languageDesc).addDropdown((d) => d.addOptions(t.languageChoice).setValue(this.plugin.settings.language).onChange(async (v) => { await this.plugin.updateSettings({ language: v }); this.display(); })), 'language');
+  }
+
+  async saveDraft(scope, draft) {
+    const p = this.plugin;
+    const ok = scope === 'hidden' ? await p.saveHiddenEdit(draft.value, draft.before) : scope === 'switcher' ? await p.saveSwitcherEdit(draft.value, draft.before) : await p.saveRulesEdit(scope, draft.value, draft.before);
+    if (ok && this.drafts[scope] === draft) delete this.drafts[scope];
+    return ok;
+  }
+
+  draftArea(s, scope, cur, rows) {
+    const t = getT();
+    let saveB, discB;
+    s.descEl.createDiv({ cls: 'split-explorer-rule-status', text: t.draftHelp });
+    s.addTextArea((a) => {
+      a.setValue(this.drafts[scope]?.value ?? (Array.isArray(cur) ? cur.join('\n') : cur ?? '')).onChange((v) => { this.drafts[scope] = { value: v, before: this.drafts[scope] ? this.drafts[scope].before : cur }; saveB?.setDisabled(false); discB?.setDisabled(false); });
+      a.inputEl.rows = rows; a.inputEl.spellcheck = false;
+    });
+    s.addButton((b) => { saveB = b; b.setButtonText(t.save).setCta().setDisabled(!this.drafts[scope]).onClick(() => (this.drafts[scope] ? busyAction(this.plugin, b, () => this.saveDraft(scope, this.drafts[scope]), () => this.display()) : undefined)); });
+    s.addButton((b) => { discB = b; b.setButtonText(t.discard).setDisabled(!this.drafts[scope]).onClick(() => { delete this.drafts[scope]; this.display(); }); });
+  }
+}
+
+module.exports = { settingGroup, addHelp, SplitExplorerSettingTab };
 
 }
 };

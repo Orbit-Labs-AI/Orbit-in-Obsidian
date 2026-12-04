@@ -4,502 +4,197 @@ const { TFile, TFolder } = require('obsidian');
 const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS, TYPE_KINDS, DEFAULT_TYPES } = require('./constants');
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = require('./rules');
 
-const CORE_PROPERTY_ORDER = Object.freeze([
-  'added',
-  'updated',
-  'created',
-  'Author',
-  'Owner',
-  'Agent',
-  'Reviewer',
-  'Types',
-  'orbit_kind',
-  'status',
-  'workspace',
-  'aliases',
-  'tags',
-  'cssclasses',
-  'sources',
-  'editor-width',
-]);
+const CORE_PROPERTY_ORDER = Object.freeze('added updated created Author Owner Agent Reviewer Types orbit_kind status workspace aliases tags cssclasses sources editor-width'.split(' '));
+const DESC_CACHE = new WeakMap();
+const isRoot = (i) => i instanceof TFolder && (typeof i.isRoot === 'function' ? i.isRoot() : i.path === '/');
+const isNote = (i) => i instanceof TFile && i.extension === 'md';
+const kindOf = (i) => (isNote(i) ? 'note' : i instanceof TFolder ? 'folder' : 'file');
+const describe = (i) => ({ path: i.path, name: i.name, folder: i instanceof TFolder });
 
-function isRoot(item) {
-  return item instanceof TFolder && (typeof item.isRoot === 'function' ? item.isRoot() : item.path === '/');
-}
-
-function isNote(item) {
-  return item instanceof TFile && item.extension === 'md';
-}
-
-function kindOf(item) {
-  if (isNote(item)) return 'note';
-  return item instanceof TFolder ? 'folder' : 'file';
-}
-
-const ITEM_DESC_CACHE = new WeakMap();
-
-function describe(item) {
-  return { path: item.path, name: item.name, folder: item instanceof TFolder };
-}
-
-function buildDesc(item) {
-  const folder = item instanceof TFolder;
-  const p = String(item?.path ?? '');
-  const n = String(item?.name ?? '');
-  const lowerPath = p.toLowerCase();
-  const slash = p.indexOf('/');
-  return {
-    path: p,
-    name: n,
-    folder,
-    isNote: !folder && item instanceof TFile && item.extension === 'md',
-    isRoot: folder && (typeof item.isRoot === 'function' ? Boolean(item.isRoot()) : p === '/'),
-    lowerPath,
-    lowerPrefix: `${lowerPath}/`,
-    lowerName: n.toLowerCase(),
-    top: slash < 0 ? p : p.slice(0, slash),
-    slash,
+function describeFast(i) {
+  const mk = () => {
+    const folder = i instanceof TFolder, path = String(i?.path ?? ''), name = String(i?.name ?? ''), lp = path.toLowerCase(), slash = path.indexOf('/');
+    return { path, name, folder, isNote: !folder && i instanceof TFile && i.extension === 'md', isRoot: folder && (typeof i.isRoot === 'function' ? Boolean(i.isRoot()) : path === '/'), lowerPath: lp, lowerPrefix: `${lp}/`, lowerName: name.toLowerCase(), top: slash < 0 ? path : path.slice(0, slash), slash };
   };
+  if (!i || typeof i !== 'object') return mk();
+  let c = DESC_CACHE.get(i);
+  if (!c || c.path !== i.path || c.name !== i.name) DESC_CACHE.set(i, (c = mk()));
+  return c;
 }
 
-function describeFast(item) {
-  if (!item || typeof item !== 'object') return buildDesc(item);
-  let cached = ITEM_DESC_CACHE.get(item);
-  if (cached === undefined || cached.path !== item.path || cached.name !== item.name) {
-    cached = buildDesc(item);
-    ITEM_DESC_CACHE.set(item, cached);
-  }
-  return cached;
-}
-
-function propertyValue(frontmatter, key) {
-  if (!frontmatter || typeof frontmatter !== 'object') return undefined;
-  if (Object.hasOwn(frontmatter, key)) return frontmatter[key];
-  const wanted = key.toLowerCase();
-  if (wanted !== key && Object.hasOwn(frontmatter, wanted)) return frontmatter[wanted];
-  for (const name in frontmatter) {
-    if (Object.hasOwn(frontmatter, name) && name.toLowerCase() === wanted) return frontmatter[name];
-  }
-  return undefined;
-}
-
-function propertyEntry(frontmatter, key) {
-  if (!frontmatter) return null;
-  const wanted = key.toLowerCase();
-  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
-  return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
-}
-
-function placeProperty(frontmatter, key, value, order = null) {
-  if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
-  const entries = Object.entries(frontmatter);
-  const table = (order && order.length ? order : CORE_PROPERTY_ORDER).map((name) => String(name).toLowerCase());
-  const rank = (name) => {
-    const index = table.indexOf(name.toLowerCase());
-    return index < 0 ? table.length : index;
-  };
-  const keyRank = rank(key);
-  const before = keyRank === table.length ? () => true : (name) => rank(name) < keyRank;
-  let at = 0;
-  entries.forEach(([name], index) => { if (before(name)) at = index + 1; });
-  entries.splice(at, 0, [key, value]);
-  for (const [name] of entries) delete frontmatter[name];
-  for (const [name, item] of entries) frontmatter[name] = item;
-}
-
-function kindOfTag(value) {
-  if (typeof value !== 'string') return null;
-  const tag = value.trim().replace(/^#+/, '').toLowerCase();
-  for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
+function findKey(fm, key) {
+  if (!fm || typeof fm !== 'object') return null;
+  if (Object.hasOwn(fm, key)) return key;
+  const lo = key.toLowerCase();
+  if (lo !== key && Object.hasOwn(fm, lo)) return lo;
+  for (const n in fm) if (Object.hasOwn(fm, n) && n.toLowerCase() === lo) return n;
   return null;
 }
 
-function listValues(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string') return raw.split(/[,\s]+/).filter(Boolean);
-  return raw == null ? [] : [raw];
+const propertyValue = (fm, k) => { const a = findKey(fm, k); return a === null ? undefined : fm[a]; };
+const propertyEntry = (fm, k) => { const a = findKey(fm, k); return a === null ? null : { key: a, value: fm[a] }; };
+const listValues = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,\s]+/).filter(Boolean) : v == null ? [] : [v]);
+const normTag = (v) => (typeof v === 'string' ? v.trim().replace(/^#+/, '').toLowerCase() : null);
+const pageType = (v) => { const t = normTag(v); return t ? TYPE_KINDS.find(([n]) => n.toLowerCase() === t) ?? null : null; };
+const kindOfTag = (v) => { const t = normTag(v); return t ? TAG_KINDS.find(([n]) => t === n || t.startsWith(`${n}/`))?.[1] ?? null : null; };
+const toSection = (v) => { if (Array.isArray(v) && v.length === 1) v = v[0]; const s = typeof v === 'string' ? v.trim().toLowerCase() : ''; return SECTIONS.includes(s) ? s : null; };
+
+function placeProperty(fm, key, value, order = null) {
+  if (Object.hasOwn(fm, key)) { fm[key] = value; return; }
+  const es = Object.entries(fm), tbl = (order?.length ? order : CORE_PROPERTY_ORDER).map((n) => String(n).toLowerCase());
+  const rk = (n) => { const i = tbl.indexOf(n.toLowerCase()); return i < 0 ? tbl.length : i; }, kr = rk(key);
+  let at = 0;
+  es.forEach(([n], i) => { if (kr === tbl.length || rk(n) < kr) at = i + 1; });
+  es.splice(at, 0, [key, value]);
+  for (const [n] of es) delete fm[n];
+  for (const [n, v] of es) fm[n] = v;
 }
 
-function pageType(value) {
-  const name = typeof value === 'string' ? value.trim().replace(/^#+/, '').toLowerCase() : '';
-  return TYPE_KINDS.find(([type]) => type.toLowerCase() === name) || null;
-}
-
-function typesKey(frontmatter) {
-  return Object.keys(frontmatter).find((name) => name.toLowerCase() === 'types');
-}
-
-function typeOf(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const key = typesKey(frontmatter);
-  if (!key) return null;
+function typeOf(fm) {
+  const k = findKey(fm, 'Types');
+  if (!k) return null;
   let state = null;
-  for (const value of listValues(frontmatter[key])) {
-    const found = pageType(value);
-    if (found && found[1] !== 'none') return { kind: found[1], type: found[0] };
-    if (found) state = { kind: 'none', type: found[0] };
-  }
+  for (const v of listValues(fm[k])) { const f = pageType(v); if (f && f[1] !== 'none') return { kind: f[1], type: f[0] }; if (f) state = { kind: 'none', type: f[0] }; }
   return state;
 }
 
-function tagKindOf(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const typed = typeOf(frontmatter);
-  if (typed) return typed.kind;
-  let raw = Object.hasOwn(frontmatter, 'tags') ? frontmatter.tags : undefined;
-  if (raw === undefined) raw = Object.hasOwn(frontmatter, 'tag') ? frontmatter.tag : undefined;
-  if (raw === undefined) raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
-  if (raw == null) return null;
-  if (Array.isArray(raw)) {
-    for (let i = 0; i < raw.length; i++) {
-      const kind = kindOfTag(raw[i]);
-      if (kind) return kind;
-    }
-    return null;
-  }
-  if (typeof raw === 'string') {
-    if (!raw) return null;
-    const list = raw.split(/[,\s]+/);
-    for (let i = 0; i < list.length; i++) {
-      const kind = kindOfTag(list[i]);
-      if (kind) return kind;
-    }
-  }
-  return null;
+function tagKindOf(fm) {
+  if (!fm || typeof fm !== 'object') return null;
+  const tp = typeOf(fm);
+  if (tp) return tp.kind;
+  const raw = propertyValue(fm, 'tags') ?? propertyValue(fm, 'tag');
+  return raw == null || raw === '' ? null : listValues(raw).map(kindOfTag).find(Boolean) ?? null;
 }
 
-function dropKindTags(frontmatter, order) {
-  const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag');
-  if (!key) return;
-  const list = listValues(frontmatter[key]), kept = list.filter((value) => !kindOfTag(value));
-  if (kept.length === list.length) return;
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-}
-
-function setKindTag(frontmatter, kind, set, order = null) {
-  dropKindTags(frontmatter, order);
-  const key = typesKey(frontmatter) ?? 'Types';
-  const list = listValues(frontmatter[key]);
-  const kept = list.filter((value) => {
-    const own = pageType(value)?.[1];
-    if (!own) return true;
-    return set ? own === kind : own !== kind;
-  });
-  if (set && !kept.some((value) => pageType(value)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-  return frontmatter;
+function setKindTag(fm, kind, set, order = null) {
+  const tk = findKey(fm, 'tags') ?? findKey(fm, 'tag');
+  if (tk) { const ls = listValues(fm[tk]), kept = ls.filter((v) => !kindOfTag(v)); if (kept.length !== ls.length) { if (kept.length) placeProperty(fm, tk, kept, order); else delete fm[tk]; } }
+  const k = findKey(fm, 'Types') ?? 'Types', kept = listValues(fm[k]).filter((v) => { const own = pageType(v)?.[1]; return !own || (set ? own === kind : own !== kind); });
+  if (set && !kept.some((v) => pageType(v)?.[1] === kind)) kept.push(DEFAULT_TYPES[kind]);
+  if (kept.length) placeProperty(fm, k, kept, order); else delete fm[k];
+  return fm;
 }
 
 function treeOrder(a, b, newest = true) {
-  const left = String(a).split('/'), right = String(b).split('/');
-  for (let at = 0; at < Math.min(left.length, right.length); at++) {
-    if (left[at] === right[at]) continue;
-    const folder = at < left.length - 1, other = at < right.length - 1;
-    if (folder !== other) return folder ? -1 : 1;
-    const x = folder ? left[at] : left[at].replace(/\.md$/i, ''), y = other ? right[at] : right[at].replace(/\.md$/i, '');
+  const l = String(a).split('/'), r = String(b).split('/');
+  for (let i = 0; i < Math.min(l.length, r.length); i++) {
+    if (l[i] === r[i]) continue;
+    const lf = i < l.length - 1, rf = i < r.length - 1;
+    if (lf !== rf) return lf ? -1 : 1;
+    const x = lf ? l[i] : l[i].replace(/\.md$/i, ''), y = rf ? r[i] : r[i].replace(/\.md$/i, '');
     const dx = newest ? dateKey(x) : null, dy = newest ? dateKey(y) : null;
     if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
     return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) || (x < y ? -1 : 1);
   }
-  return left.length - right.length;
-}
-
-function toSection(value) {
-  if (Array.isArray(value) && value.length === 1) value = value[0];
-  if (typeof value !== 'string') return null;
-  const section = value.trim().toLowerCase();
-  return SECTIONS.includes(section) ? section : null;
+  return l.length - r.length;
 }
 
 class Classifier {
   constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, readType = () => null, isStoreRoot = () => false }) {
-    this._epoch = 1;
-    this._slots = new WeakMap();
-    this._listingClock = 0;
-    this._listingBase = 0;
-    this._listingStamps = new WeakMap();
-    this.readProperty = readProperty;
-    this.readTagKind = readTagKind;
-    this.readType = (file) => { try { return readType(file) ?? null; } catch { return null; } };
-    this.tagKinds = new WeakMap();
-    this.isDisplayable = isDisplayable;
-    this.hiddenDefault = hiddenDefault;
-    this.isStoreRoot = isStoreRoot;
-    this.rules = [];
-    this.kinds = [];
-    this.pending = new Map();
-    this.properties = new WeakMap();
-    this.kindMasks = new Map();
-    this.generation = 0;
+    this._epoch = 1; this._slots = new WeakMap(); this._stamps = new WeakMap(); this._clock = this._base = this.generation = 0;
+    Object.assign(this, { readProperty, isDisplayable, hiddenDefault, readTagKind, isStoreRoot });
+    this.readType = (f) => { try { return readType(f) ?? null; } catch { return null; } };
+    this.tagKinds = new WeakMap(); this.properties = new WeakMap(); this.pending = new Map(); this.kindMasks = new Map();
+    this.rules = []; this.kinds = [];
   }
 
-  _slot(item) {
-    let slot = this._slots.get(item);
-    if (slot === undefined) {
-      slot = { epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
-      this._slots.set(item, slot);
-    } else if (slot.epoch !== this._epoch) {
-      slot.epoch = this._epoch;
-      slot.section = null;
-      slot.kind = undefined;
-      slot.displayable = undefined;
-    }
-    return slot;
+  _slot(i) { let s = this._slots.get(i); if (!s || s.e !== this._epoch) this._slots.set(i, (s = { e: this._epoch, s: null, k: undefined, d: undefined })); return s; }
+  _dropDir(f, c) { this.kindMasks.delete(f); this._stamps.set(f, c); }
+  listingStamp(f) { const own = f ? this._stamps.get(f) : undefined; return own > this._base ? own : this._base; }
+  setRules(ls) { this.rules = parseRules(ls); this.kinds = parseKindRules(ls); this.invalidate(); }
+  invalidate() { this._epoch++; this.kindMasks.clear(); this._base = ++this._clock; this.generation++; }
+
+  _forgetBatch(items, extra = []) {
+    const clk = ++this._clock, seen = new Set();
+    const drop = (x) => { if (!x || seen.has(x)) return; seen.add(x); this._slots.delete(x); if (x instanceof TFolder) { this._dropDir(x, clk); for (const c of x.children) drop(c); } else this.kindMasks.delete(x); };
+    const up = (f) => { for (; f && (this._stamps.get(f) !== clk || this.kindMasks.has(f)); f = f.parent) this._dropDir(f, clk); };
+    for (const i of items) if (i) { drop(i); up(i.parent); }
+    for (const f of extra) up(f);
+    this.generation++;
   }
 
-  _forgetFolderListing(folder, clock) {
-    this.kindMasks.delete(folder);
-    this._listingStamps.set(folder, clock);
-  }
+  forget(i, fs = []) { this._forgetBatch(i ? [i] : [], fs); }
+  forgetMany(is) { if (is?.length) this._forgetBatch(is); }
+  propertySection(f) { const s = toSection(this.readProperty(f)); this.properties.set(f, s); return s; }
 
-  listingStamp(folder) {
-    const own = folder ? this._listingStamps.get(folder) : undefined;
-    return own !== undefined && own > this._listingBase ? own : this._listingBase;
-  }
-
-  setRules(lines) {
-    this.rules = parseRules(lines);
-    this.kinds = parseKindRules(lines);
-    this.invalidate();
-  }
-
-  invalidate() {
-    this._epoch += 1;
-    this.kindMasks.clear();
-    this._listingClock += 1;
-    this._listingBase = this._listingClock;
-    this.generation += 1;
-  }
-
-  forget(item, folders = []) {
-    const clock = ++this._listingClock;
-    const drop = (each) => {
-      this._slots.delete(each);
-      if (each instanceof TFolder) {
-        this._forgetFolderListing(each, clock);
-        for (const child of each.children) drop(child);
-      } else this.kindMasks.delete(each);
-    };
-    if (item) drop(item);
-    for (const start of [item?.parent, ...folders]) {
-      for (let folder = start; folder; folder = folder.parent) {
-        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
-        this._forgetFolderListing(folder, clock);
-      }
-    }
-    this.generation += 1;
-  }
-
-  forgetMany(items) {
-    if (!items || !items.length) return;
-    const clock = ++this._listingClock;
-    const dropped = new Set();
-    const drop = (each) => {
-      if (dropped.has(each)) return;
-      dropped.add(each);
-      this._slots.delete(each);
-      if (each instanceof TFolder) {
-        this._forgetFolderListing(each, clock);
-        for (const child of each.children) drop(child);
-      } else this.kindMasks.delete(each);
-    };
-    for (const item of items) {
-      if (!item) continue;
-      drop(item);
-      for (let folder = item.parent; folder; folder = folder.parent) {
-        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
-        this._forgetFolderListing(folder, clock);
-      }
-    }
-    this.generation += 1;
-  }
-
-  propertySection(file) {
-    const section = toSection(this.readProperty(file));
-    this.properties.set(file, section);
-    return section;
-  }
-
-  ownSection(item, { property = true, skipPath = null } = {}, desc = null) {
-    const d = desc ?? describeFast(item);
+  ownSection(i, { property = true, skipPath = null } = {}, d = describeFast(i)) {
     if (this.isStoreRoot(d.path)) return AGENT;
-    if (property) {
-      if (this.pending.size > 0) {
-        const pending = this.pending.get(item);
-        if (pending) return pending.section;
-      }
-      if (d.isNote) {
-        const section = this.propertySection(item);
-        if (section) return section;
-      }
-    }
+    if (property) { const p = this.pending.size ? this.pending.get(i) : null; if (p) return p.section; if (d.isNote) { const s = this.propertySection(i); if (s) return s; } }
     return ruleSection(this.rules, d, skipPath);
   }
 
-  parentSection(item) {
-    const parent = item.parent;
-    if (!parent) return HUMAN;
-    const pd = describeFast(parent);
-    return pd.isRoot ? HUMAN : this.sectionOf(parent);
-  }
+  parentSection(i) { return !i.parent || describeFast(i.parent).isRoot ? HUMAN : this.sectionOf(i.parent); }
+  fallbackSection(i) { return this.hiddenDefault(i) ?? this.parentSection(i); }
+  sectionOf(i) { const d = i && describeFast(i); return !d || d.isRoot ? HUMAN : (this._slot(i).s ??= this.ownSection(i, undefined, d) ?? this.fallbackSection(i)); }
+  inheritedSection(i) { return this.ownSection(i, { property: false }) ?? this.fallbackSection(i); }
 
-  fallbackSection(item) {
-    return this.hiddenDefault(item) ?? this.parentSection(item);
-  }
-
-  sectionOf(item) {
-    if (!item) return HUMAN;
-    const desc = describeFast(item);
-    if (desc.isRoot) return HUMAN;
-    const slot = this._slot(item);
-    let section = slot.section;
-    if (!section) {
-      section = this.ownSection(item, undefined, desc) ?? this.fallbackSection(item);
-      slot.section = section;
-    }
-    return section;
-  }
-
-  inheritedSection(item) {
-    return this.ownSection(item, { property: false }) ?? this.fallbackSection(item);
-  }
-
-  explain(item) {
-    const section = this.sectionOf(item);
-    if (this.pending.has(item)) return { section, by: 'pending' };
-    if (isNote(item)) {
-      const value = this.propertySection(item);
-      if (value) return { section, by: 'property', value };
-    }
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const folder = level === item ? null : level.path;
-      if (this.isStoreRoot(level.path)) return { section, by: 'store', folder };
-      const rule = ruleMatch(this.rules, describeFast(level));
-      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
-      if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
+  explain(i) {
+    const section = this.sectionOf(i);
+    if (this.pending.has(i)) return { section, by: 'pending' };
+    if (isNote(i)) { const value = this.propertySection(i); if (value) return { section, by: 'property', value }; }
+    for (let lv = i; lv && !isRoot(lv); lv = lv.parent) {
+      const folder = lv === i ? null : lv.path;
+      if (this.isStoreRoot(lv.path)) return { section, by: 'store', folder };
+      const rule = ruleMatch(this.rules, describeFast(lv));
+      if (rule) return { section, by: lv === i ? 'rule' : 'folder', rule, folder };
+      if (this.hiddenDefault(lv)) return { section, by: 'hidden', folder };
     }
     return { section, by: 'default' };
   }
 
-  maskOf(folder) {
-    const masks = this.masksOf(folder);
-    return masks.none | masks.record | masks.audit;
-  }
+  maskOf(f) { const m = this.masksOf(f); return m.none | m.record | m.audit; }
+  shows(i, s) { return Boolean(i) && (describeFast(i).folder ? (this.maskOf(i) & BIT[s]) !== 0 : this.sectionOf(i) === s); }
+  revealSection(i) { return !i || !describeFast(i).folder ? this.sectionOf(i) : this.shows(i, HUMAN) ? HUMAN : AGENT; }
 
-  shows(item, section) {
-    if (!item) return false;
-    return describeFast(item).folder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
-  }
-
-  revealSection(item) {
-    if (!item || !describeFast(item).folder) return this.sectionOf(item);
-    return this.shows(item, HUMAN) ? HUMAN : AGENT;
-  }
-
-  kindOf(item) {
-    if (!item) return null;
-    const desc = describeFast(item);
-    if (desc.isRoot) return null;
-    const slot = this._slot(item);
-    let kind = slot.kind;
-    if (kind === undefined) {
-      const tagged = desc.isNote ? this.tagKindOf(item) : null;
-      if (tagged === 'none') kind = null;
-      else if (tagged) kind = tagged;
-      else {
-        const own = ruleKind(this.kinds, desc);
-        kind = own === undefined ? this.kindOf(item.parent) : own;
-      }
-      slot.kind = kind;
+  kindOf(i) {
+    const d = i && describeFast(i);
+    if (!d || d.isRoot) return null;
+    const sl = this._slot(i);
+    if (sl.k === undefined) {
+      const tag = d.isNote ? this.tagKindOf(i) : null;
+      if (tag === 'none') sl.k = null;
+      else if (tag) sl.k = tag;
+      else { const o = ruleKind(this.kinds, d); sl.k = o === undefined ? this.kindOf(i.parent) : o; }
     }
-    return kind;
+    return sl.k;
   }
 
-  tagKindOf(file) {
-    let kind = null;
-    try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (kind !== 'record' && kind !== 'audit' && kind !== 'none') kind = null;
-    this.tagKinds.set(file, kind);
-    return kind;
+  tagKindOf(f) {
+    let k = null; try { k = this.readTagKind(f) ?? null; } catch {}
+    if (k !== 'record' && k !== 'audit' && k !== 'none') k = null;
+    this.tagKinds.set(f, k); return k;
   }
 
-  canDisplayFile(file) {
-    const slot = this._slot(file);
-    let shown = slot.displayable;
-    if (shown === undefined) {
-      shown = Boolean(this.isDisplayable(file));
-      slot.displayable = shown;
+  canDisplayFile(f) { return (this._slot(f).d ??= Boolean(this.isDisplayable(f))); }
+
+  masksOf(f) {
+    let m = this.kindMasks.get(f);
+    if (m) return m;
+    m = { none: 0, record: 0, audit: 0 };
+    for (const c of f.children) {
+      if (describeFast(c).folder) { const x = this.masksOf(c); m.none |= x.none; m.record |= x.record; m.audit |= x.audit; }
+      else if (this.canDisplayFile(c)) m[this.kindOf(c) ?? 'none'] |= BIT[this.sectionOf(c)];
     }
-    return shown;
+    if (!f.children.length) m[this.kindOf(f) ?? 'none'] = BIT[this.sectionOf(f)];
+    this.kindMasks.set(f, m); return m;
   }
 
-  masksOf(folder) {
-    let masks = this.kindMasks.get(folder);
-    if (masks === undefined) {
-      masks = { none: 0, record: 0, audit: 0 };
-      const children = folder.children;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (describeFast(child).folder) {
-          const inner = this.masksOf(child);
-          masks.none |= inner.none;
-          masks.record |= inner.record;
-          masks.audit |= inner.audit;
-        } else if (this.canDisplayFile(child)) {
-          masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
-        }
-      }
-      if (children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
-      this.kindMasks.set(folder, masks);
+  visible(i, s, mode = null) { return Boolean(i) && (describeFast(i).folder ? (this.masksOf(i)[mode ?? 'none'] & BIT[s]) !== 0 : this.sectionOf(i) === s && (this.kindOf(i) ?? null) === (mode ?? null)); }
+
+  explainKind(i) {
+    const kind = this.kindOf(i);
+    if (isNote(i)) {
+      const tag = this.tagKinds.get(i);
+      if (tag === 'none') return { kind: null, type: this.readType(i)?.type || 'State' };
+      if (kind && tag === kind) { const tp = this.readType(i); return tp ? { kind, type: tp.type } : { kind, tag: TAG_KINDS.find(([, e]) => e === kind)[0] }; }
     }
-    return masks;
-  }
-
-  visible(item, section, mode = null) {
-    if (!item) return false;
-    if (describeFast(item).folder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
-    return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
-  }
-
-  propertyReason(item, kind) {
-    const tagged = this.tagKinds.get(item);
-    if (tagged === 'none') return { kind: null, type: this.readType(item)?.type || 'State' };
-    if (!kind || tagged !== kind) return null;
-    const typed = this.readType(item);
-    return typed ? { kind, type: typed.type } : { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
-  }
-
-  explainKind(item) {
-    const kind = this.kindOf(item), own = isNote(item) ? this.propertyReason(item, kind) : null;
-    if (own) return own;
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const rule = ruleMatch(this.kinds, describeFast(level));
-      if (rule) return { kind, rule, folder: level === item ? null : level.path };
-    }
-    const section = this.revealSection(item);
-    if (item instanceof TFolder && this.shows(item, section) && !this.visible(item, section)) return { kind, only: true };
-    return { kind };
+    for (let lv = i; lv && !isRoot(lv); lv = lv.parent) { const rule = ruleMatch(this.kinds, describeFast(lv)); if (rule) return { kind, rule, folder: lv === i ? null : lv.path }; }
+    const s = this.revealSection(i);
+    return i instanceof TFolder && this.shows(i, s) && !this.visible(i, s) ? { kind, only: true } : { kind };
   }
 }
 
 module.exports = {
-  CORE_PROPERTY_ORDER,
-  isRoot,
-  isNote,
-  kindOf,
-  describe,
-  describeFast,
-  propertyValue,
-  propertyEntry,
-  placeProperty,
-  kindOfTag,
-  tagKindOf,
-  typeOf,
-  setKindTag,
-  treeOrder,
-  toSection,
-  Classifier,
+  CORE_PROPERTY_ORDER, isRoot, isNote, kindOf, describe, describeFast, propertyValue, propertyEntry,
+  placeProperty, kindOfTag, tagKindOf, typeOf, setKindTag, treeOrder, toSection, Classifier,
 };
