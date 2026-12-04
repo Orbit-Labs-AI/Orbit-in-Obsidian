@@ -36,8 +36,10 @@ function followPath(app, plugin, path) {
     return typeof found === "string" && found && app.vault.getAbstractFileByPath(found) ? found : path;
   } catch { return path; }
 }
+const fromOrbit = item => item?.system === true;
 function groupOf(item, actor) {
   if (item.kind === "release") return "everyone";
+  if (fromOrbit(item)) return "orbit";
   if (item.kind === "orbit") return "orbit";
   if (!item.record) return "direct";
   if (item.mine && !(item.agent && item.record.to.includes(actor))) return "sent";
@@ -58,7 +60,7 @@ function recipientsText(record, actor, label) {
 function audienceOf(item, actor) {
   const record = item.record;
   const toMe = typeof item.toMe === "boolean" ? item.toMe : record ? noticeModel().addressedTo(record, actor) : !item.mine || item.kind === "report";
-  return { me: toMe, agents: item.toMyAgents === true, sent: item.mine === true };
+  return { me: toMe, agents: item.toMyAgents === true, sent: item.mine === true && !fromOrbit(item) };
 }
 function recipientNames(item, actor, label) {
   const tags = agentTags();
@@ -69,6 +71,7 @@ function recipientNames(item, actor, label) {
   return record.to.map(login => (login === actor ? t("Me") : label(login)));
 }
 function senderName(item, label) {
+  if (fromOrbit(item)) return t("Orbit");
   const by = item.record ? item.record.by : item.by;
   return by ? label(by) : t("Orbit");
 }
@@ -91,7 +94,7 @@ const noticesPanel = {
     if (!board || board.actor !== snapshot.actor) return [];
     const member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase(), audience = this.noticeAudience?.() || [];
     return board.items.filter(item => {
-      const by = item.record ? item.record.by : item.by || "", to = item.record ? item.record.to : [];
+      const by = fromOrbit(item) ? "" : item.record ? item.record.by : item.by || "", to = item.record ? item.record.to : [];
       if (member && member !== "@me" && !(by === member || to.includes(member))) return false;
       if (audience.length) { const of = audienceOf(item, board.actor); if (!audience.some(id => of[id])) return false; }
       return !query || [noticeTitle(item), noticeBody(item)].some(text => text.toLocaleLowerCase().includes(query));
@@ -172,7 +175,7 @@ const noticesPanel = {
   noticeSig(item, area, { actor, label, compact, lang }) {
     const record = item.record, open = this.noticeVisit().open.has(item.id);
     return JSON.stringify([item.id, item.kind || "", item.read, area, open, noticeTitle(item), open ? noticeBody(item) : plainLine(noticeBody(item)), record?.to || [], record?.authors || [], record?.agent || null,
-      (record?.to || []).map(label), label(record?.by || item.by || ""), record ? "" : item.at, item.open === true, item.mine === true, Boolean(item.row),
+      (record?.to || []).map(label), label(record?.by || item.by || ""), record ? "" : item.at, item.open === true, item.mine === true, fromOrbit(item), Boolean(item.row),
       record?.paths || item.paths || [], record?.tasks || [], record?.decisions || [], (item.recipients || []).map(identity => JSON.stringify(identity)),
       (item.senders || []).map(identity => JSON.stringify(identity)), actor, compact, lang]);
   },
@@ -189,7 +192,7 @@ const noticesPanel = {
       event.preventDefault();
       this.toggleNotice(item);
     });
-    const [glyph, kindLabel] = ROW_KINDS[item.kind] || [icon, item.everyone ? "Announcement" : "Message"];
+    const [glyph, kindLabel] = ROW_KINDS[fromOrbit(item) ? "orbit" : item.kind] || [icon, item.everyone ? "Announcement" : "Message"];
     kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), glyph, t(kindLabel), tone);
     const title = kit.cell(node, "mod-title orbit-board-cell is-title");
     kit.el(title, "span", "orbit-board-title", noticeTitle(item).slice(0, 120));
@@ -214,7 +217,7 @@ const noticesPanel = {
     } else if (item.row && area === "archive") {
       const back = button("unread", "circle-dot", t("Mark as unread"), () => { void this.plugin.run("Mark as unread", () => this.restoreNotice(item), back, this); });
     }
-    if (item.mine && record) {
+    if (item.mine && record && !fromOrbit(item)) {
       const withdraw = button("withdraw", "trash-2", t("Withdraw"), () => { void this.plugin.run("Withdraw", () => api.withdrawNotice(item.id), withdraw, this); });
     }
     const more = button("more", "more-horizontal", t("More actions"), event => openMenu(this.plugin, this.noticeMenu(item, area), event, more, this));
@@ -233,6 +236,11 @@ const noticesPanel = {
 
   renderNoticeSender(meta, item, { actor, label, members }) {
     const record = item.record, tags = agentTags();
+    if (fromOrbit(item)) {
+      const name = senderName(item, label), from = kit.el(meta, "span", "orbit-board-notice-from", name);
+      from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
+      return;
+    }
     if (Array.isArray(item.senders) && item.senders.length > 1 && typeof tags.renderSenders === "function"
       && tags.renderSenders(meta, item.senders, { actor, members, shown: 3, size: "s", className: "orbit-board-notice-from" })) return;
     if (agentTags().renderAgentTags(meta, record ? { agent: record.agent, authors: record.authors, members } : { agent: null, authors: item.kind === "report" ? ["agent", actor] : [], members })) return;
@@ -262,7 +270,7 @@ const noticesPanel = {
     };
     const tags = agentTags(), agent = record?.agent, separator = language() === "en" ? ", " : "、";
     const senders = Array.isArray(item.senders) && item.senders.length ? item.senders : item.from ? [item.from] : [];
-    line("From", senders.length && typeof tags.identityLabel === "function" ? senders.map(identity => tags.identityLabel(identity, actor)).join(separator)
+    line("From", fromOrbit(item) ? senderName(item, label) : senders.length && typeof tags.identityLabel === "function" ? senders.map(identity => tags.identityLabel(identity, actor)).join(separator)
       : agent ? `${agent.harness}/${agent.model} · ${senderName(item, label)}` : senderName(item, label));
     line("To", recipientNames(item, actor, label).join(separator));
     const ms = noticeTime(item);
@@ -350,7 +358,7 @@ const noticesPanel = {
       ...(item.row ? [{ title: item.read ? "Mark as unread" : "Mark as read", icon: item.read ? "circle-dot" : "check", action: () => (item.read ? this.restoreNotice(item) : api.markRead([item.row], true)) }] : []),
       ...(item.row && area === "fresh" ? [{ title: "Archive", icon: "archive", action: () => this.archiveNotice(item) }] : []),
       ...jumpTargets(app, this.plugin, item, api).map(target => ({ title: target.label, icon: target.icon, action: () => this.jumpNotice(item, target) })),
-      ...(item.mine && record ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
+      ...(item.mine && record && !fromOrbit(item) ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
     ];
   },
 
