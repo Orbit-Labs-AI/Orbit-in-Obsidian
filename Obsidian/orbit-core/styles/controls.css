@@ -73,9 +73,7 @@ body .orbit-ui-new-items-icon > svg { width: 12px; height: 12px; }
   color: var(--text-faint);
   white-space: nowrap;
 }
-:where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip {
-  flex-shrink: 1;
-}
+body :where(.orbit-ui-agent-tags, .orbit-ui-recipients, .orbit-ui-senders, .orbit-ui-participants) .orbit-ui-chip { flex-shrink: 1; }
 @supports (color: oklch(from red l c h)) {
   body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }
   body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }

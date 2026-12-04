@@ -8,7 +8,7 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 ## 0.0.10 — 2026-12-04
 
-Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插件 + 两个可选网络插件），同时将自身源码体积缩减超过一半：引入结构化 JSONL 任务库与内联详情栏、单人选择记录（Choice Log）、免 Git 的文档生命周期与附件自动登记、离线图表、可独立运行的 Orbit PDF，以及可选的个人项目面板与链接卡片——所有数据仍统一保存在单个 `Orbit/` 目录中，不包含任何账号或多人概念。
+Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插件 + 两个可选网络插件），同时将原有五个核心插件的源码体积缩减超过 40%：引入结构化 JSONL 任务库与内联详情栏、单人选择记录（Choice Log）、免 Git 的文档生命周期与附件自动登记、离线图表、可独立运行的 Orbit PDF，以及可选的个人项目面板与链接卡片——所有数据仍统一保存在单个 `Orbit/` 目录中，不包含任何账号或多人概念。
 
 ### 亮点
 
@@ -30,7 +30,7 @@ Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插�
 
 - **历史与评论**：隔离不同笔记共享提交 SHA 时的历史文本缓存键（`path\0id`，`BUG-280`）；修复 `GitSource.follow()` 在仓库定位完成前跳过 HEAD 监听的问题（`BUG-281`）；打通 `CommentInterface` 刷新与跳转的历史跟踪锚点（`BUG-282`）；修复文件恢复的 UTF-8 字节上限判断与 Obsidian Sync 循环 `relatedpath` 终止条件（`BUG-300`）；消除切换语言时重复注册 `file-menu` 与重复触发 `orbit-personal:loaded`（`BUG-283`、`BUG-297`）。
 - **任务、审阅与 Markdown**：修复本地时区日期计算与 `YYYY-MM-DD` 截止日期严格校验（`BUG-295`）；串行化 `WorkspaceService` 写入与销毁清理（`BUG-293`）；审阅状态先写属性再发提醒（`BUG-294`）；消除 `safe-markdown.js` 重复 HTML 转义（`BUG-301`）；修复个人库中 `Private/` 与 `Archive/` 路径误拦截（`BUG-101`、`BUG-291`）；补全 `Orbit/README.md` 目录说明（`BUG-296`）。
-- **Board、Notify、Split View 与 PDF**：消除 Notify 异常 HTML 解析的 ReDoS 风险（`BUG-279`）；修复统计待审阅计数过期（`BUG-285`）、Board 审阅列表移除残留（`BUG-284`）、Notify 评论跳转成功后再标已读（`BUG-290`）、`reveal.js` 与 `reviews-panel.js` 定时器/样式泄漏（`BUG-299`）、PDF 开放页码范围 `"3-"`（`BUG-286`）、PDF 样式缓存失效（`BUG-287`）、PDF `/tmp` 预览关闭竞态（`BUG-288`）、PDF 弹出窗口 DOM 与语言同步（`BUG-298`）、OC-25 独立运行 PDF（`BUG-302`）、Split View 审阅/就绪/布局/命令修复（`BUG-292`）、惰性多语言词库加载（`BUG-289`）、`ensureFolder`/`plainTitle` 去重（`BUG-304`）、`install.mjs` 允许个人版 `orbit-projects`（`BUG-305`）以及 README 仓库克隆路径（`BUG-303`）。
+- **Board、Notify、Split View、PDF 与扩展插件**：两轮审计与实机隐藏 E2E 累计修复 68 项问题：消除 Notify 异常 HTML 解析的 ReDoS 风险（`BUG-279`）；修复统计待审阅计数过期（`BUG-285`）、Board 审阅列表移除残留（`BUG-284`）、Notify 评论跳转成功后再标已读（`BUG-290`）、`reveal.js` 与 `reviews-panel.js` 定时器/样式泄漏（`BUG-299`）、PDF 开放页码范围 `"3-"`（`BUG-286`）、PDF 样式缓存失效（`BUG-287`）、PDF `/tmp` 预览关闭竞态（`BUG-288`）、PDF 弹出窗口 DOM 与语言同步（`BUG-298`）、OC-25 独立运行 PDF（`BUG-302`）、Split View 审阅/就绪/布局/命令修复（`BUG-292`）、惰性多语言词库加载（`BUG-289`）、`ensureFolder`/`plainTitle` 去重（`BUG-304`）、`install.mjs` 允许个人版 `orbit-projects`（`BUG-305`）、README 仓库克隆路径（`BUG-303`），以及任务库 UUIDv4/CRLF/并发、选择记录实时代码块、文档生命周期 `vault.rename` 归档与附件登记、通知选择提醒与评论无障碍行、PDF 打印就绪与取消、图表 SVG ID 隔离、项目面板 XSS 与安全渲染、链接卡片 IPv6/DNS 重绑定 SSRF 与缓存保护等第二轮及实机 E2E 专项加固。
 
 ## 0.0.9 — 2026-12-04
 
