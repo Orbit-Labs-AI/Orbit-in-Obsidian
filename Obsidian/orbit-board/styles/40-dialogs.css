@@ -1,13 +1,13 @@
 .modal.orbit-board-dialog{
-  >:is(.modal-header,.modal-title){display:none}
-  >:is(.modal-close-button,.modal-header-button){position:absolute;top:14px;inset-inline-end:14px;z-index:2}
-  >.modal-content{padding-top:20px;scroll-padding-block:16px 84px}
+>:is(.modal-header,.modal-title){display:none}
+>:is(.modal-close-button,.modal-header-button){position:absolute;top:14px;inset-inline-end:14px;z-index:2}
+>.modal-content{padding-top:20px;scroll-padding-block:16px 84px}
 }
-.orbit-board-dialog-title{margin:0;font:650 20px / 1.35 var(--font-interface);overflow-wrap:anywhere}
+.orbit-board-dialog-title{margin:0;font:650 20px / 1.35 var(--fi);overflow-wrap:anywhere}
 .orbit-board-dialog-chips,.orbit-board-dialog-actions,.orbit-board-editor-people,.orbit-board-editor-docs{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .orbit-board-dialog-chips:empty,.orbit-board-dialog-meta:empty,.orbit-board-history-badge:empty,.orbit-board-detail-conflicts:empty{display:none}
-.orbit-board-dialog-lead,.orbit-board-dialog-empty{margin:0;color:var(--text-muted);font-size:13px}
-.orbit-board-deleted-path,.orbit-board-prop-empty,.orbit-board-activity-time{color:var(--text-faint)}
+.orbit-board-dialog-lead,.orbit-board-dialog-empty{margin:0;color:var(--m);font-size:13px}
+.orbit-board-deleted-path,.orbit-board-prop-empty,.orbit-board-activity-time{color:var(--f)}
 .orbit-board-task-detail{container-type:inline-size}
 .orbit-board-detail-layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px;align-items:start}
 .orbit-board-detail-main,.orbit-board-dialog-form,.orbit-board-task-editor .orbit-board-form{display:flex;flex-direction:column;min-width:0;gap:12px}
@@ -17,27 +17,35 @@
 .orbit-board-detail-description{width:100%;--orbit-ui-clamp-height:16em}
 .orbit-board-section-header,.orbit-board-new-child{display:flex;align-items:center;gap:8px}
 .orbit-board-section-header>.orbit-ui-spacer,.orbit-board-new-child>input,.orbit-board-activity-text{flex:1 1 auto;min-width:0}
+.orbit-board-new-child>button.orbit-ui-btn{flex:none}
+.orbit-board-editor-more>.orbit-ui-field[role="group"]{
+display:flex;flex-direction:column;align-items:flex-start;gap:6px;
+>:is(.orbit-picker-tokens,.orbit-picker-combo,.orbit-picker-relations,.orbit-picker-frequency,.orbit-ui-list){align-self:stretch}
+>.orbit-ui-list{margin-inline:0}
+}
+.orbit-board-editor-relations>.orbit-ui-field>button.orbit-ui-btn{align-self:flex-start}
+.orbit-board-editor-relations>.orbit-ui-field>.orbit-ui-list{margin-inline:0}
 .orbit-board-modal{
-  select.orbit-board-prop-select{width:auto;max-width:100%;height:28px;padding:0 24px 0 8px;margin-inline-start:-8px;border:0;background:transparent;box-shadow:none;font:500 13px var(--font-interface)}
-  button.orbit-board-person{padding-inline:4px 8px;gap:6px}
-  :is(.orbit-board-editor-title>input,.orbit-board-editor-description>textarea){width:100%;border:0;background:transparent;box-shadow:none}
-  .orbit-board-editor-title>input{padding:12px 12px 4px;font:600 18px / 1.4 var(--font-interface)}
-  .orbit-board-editor-description>textarea{min-height:76px;padding:4px 12px 12px;resize:none}
-  button.orbit-board-prop-remove{opacity:0}
+select.orbit-board-prop-select{width:auto;max-width:100%;height:28px;padding:0 24px 0 8px;margin-inline-start:-8px;border:0;background:transparent;box-shadow:none;font:500 13px var(--fi)}
+button.orbit-board-person{padding-inline:4px 8px;gap:6px}
+:is(.orbit-board-editor-title>input,.orbit-board-editor-description>textarea){width:100%;border:0;background:transparent;box-shadow:none}
+.orbit-board-editor-title>input{padding:12px 12px 4px;font:600 18px / 1.4 var(--fi)}
+.orbit-board-editor-description>textarea{min-height:76px;padding:4px 12px 12px;resize:none}
+button.orbit-board-prop-remove{opacity:0}
 }
 .orbit-board-person .orbit-person{width:22px;height:22px;min-width:22px;font-size:9px}
-.orbit-board-detail-history{margin-top:16px;padding-top:16px;border-top:1px solid var(--orbit-ui-border)}
+.orbit-board-detail-history{margin-top:16px;padding-top:16px;border-top:1px solid var(--ob)}
 .orbit-board-activity,.orbit-board-editor-main,.orbit-board-summary-options{display:flex;flex-direction:column}
-.orbit-board-activity-row{display:flex;align-items:center;gap:8px;min-height:30px;color:var(--text-muted);font-size:13px}
+.orbit-board-activity-row{display:flex;align-items:center;gap:8px;min-height:30px;color:var(--m);font-size:13px}
 .orbit-board-activity-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--background-modifier-hover)}
 .orbit-board-activity-time{flex:none;font-size:12px}
-.orbit-board-editor-main{border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-surface)}
+.orbit-board-editor-main{border:1px solid var(--ob);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-surface)}
 .orbit-board-editor-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
-.orbit-board-check-row{display:flex;align-items:flex-start;gap:8px;color:var(--text-normal);font-size:13px;cursor:pointer}
+.orbit-board-check-row{display:flex;align-items:flex-start;gap:8px;color:var(--n);font-size:13px;cursor:pointer}
 .orbit-board-convert-quote{margin:0 0 12px;padding:8px 12px;border-inline-start:3px solid hsla(var(--interactive-accent-hsl),.45);background:var(--orbit-ui-surface-alt)}
 .orbit-board-summary-options{
-  gap:6px;margin:0;padding:0;list-style:none;
-  >li{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:6px 12px;border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-s)}
+gap:6px;margin:0;padding:0;list-style:none;
+>li{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:6px 12px;border:1px solid var(--ob);border-radius:var(--orbit-ui-radius-s)}
 }
-.orbit-board-subheading{margin:12px 0 4px;color:var(--text-muted);font:600 12px / 1.4 var(--font-interface)}
+.orbit-board-subheading{margin:12px 0 4px;color:var(--m);font:600 12px / 1.4 var(--fi)}
 .orbit-board-props>dd:is(:hover,:focus-within)>button.orbit-board-prop-remove{opacity:1}

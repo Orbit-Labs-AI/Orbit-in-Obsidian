@@ -35364,7 +35364,7 @@ class ReminderView extends ItemView {
     let used = 0, shown = 0;
     for (const c of chips) {
       const w = rectOf(c).width + 4;
-      if (shown && used + w > room - (shown === chips.length - 1 ? 0 : 56)) break;
+      if (shown && used + w > room - (shown === chips.length - 1 ? 0 : 72)) break;
       used += w; shown++;
     }
     chips.forEach((c, i) => { c.hidden = i >= shown; });

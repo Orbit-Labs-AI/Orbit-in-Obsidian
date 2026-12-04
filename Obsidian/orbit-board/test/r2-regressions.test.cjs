@@ -246,4 +246,7 @@ test("RC-3: OrbitBoardView.openSaveView opens SaveViewModal and built styles pre
   assert.match(css, /min-width:\s*min\(5em,\s*100%\)/, "narrow-pane title min-width floor must prevent 1-char vertical collapse");
   assert.match(css, /\.orbit-board-notice[\s\S]*?>\s*\.orbit-ui-cell\.mod-detail\.is-meta\s*\{[^}]*margin-top:\s*0/, "notice meta row must stay flush under title");
   assert.match(css, /\.orbit-board-hover-actions\s*\{[^}]*background-image:\s*linear-gradient/, "hover actions must keep gradient fade over notice chips");
+  assert.match(css, /\.orbit-board-editor-relations\s*>\s*\.orbit-ui-field\s*>\s*button\.orbit-ui-btn\s*\{[^}]*align-self:\s*flex-start/, "Relations picker buttons must left-align in New task dialog");
+  assert.match(css, /\.orbit-board-wb-hit\s*\{[^}]*vector-effect:\s*non-scaling-stroke/, "whiteboard edge hit path must keep non-scaling-stroke at low zoom");
+  assert.match(css, /\.orbit-board-audience\s*\{[^}]*gap:\s*2px/, "message board audience toggles must keep compact 2px gap");
 });

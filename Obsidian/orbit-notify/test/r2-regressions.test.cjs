@@ -372,6 +372,7 @@ test("RC-3: rowAction avoids double plugin.changed(), immediate render defers pu
     assert.match(css, /\.orbit-notify-thread-line[^{]*\{[^}]*flex-wrap:\s*nowrap/, "participant thread line must remain single-row nowrap");
     const rowRule = css.match(/\.orbit-notify-row\s*\{[^}]*\}/)?.[0] || "";
     assert.doesNotMatch(rowRule, /container-type:\s*inline-size/, "orbit-notify-row must not set container-type: inline-size");
+    assert.match(css, /\.orbit-notify-glue > \* \+ \*::before\s*\{[^}]*margin-inline-start:\s*8px/, "only glue separator adds start margin; meta group separator uses margin-inline-end");
     await view.onClose();
   } finally { env.done(); }
 });
