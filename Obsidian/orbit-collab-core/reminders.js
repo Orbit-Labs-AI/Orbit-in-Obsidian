@@ -105,7 +105,12 @@ function computeReminders({
     if (cand ? !mentionRelated(rec, actor, { converted, assignedDocuments: rec.source?.structure === "document" ? null : assignedDocs }) : !taskRelated(rec, actor)) continue;
     const submitted = !cand && rec.values.status === "in-review" && (typeof owner === "string" && owner !== "" || typeof createdBy === "string" && createdBy !== "");
     let starts = null;
-    const since = cat => { if (cand) return {}; starts ||= restarts().taskStartsOf(rec, actor, Array.isArray(rec.history) && rec.history.length ? null : history(rec.id)); return restarts().sinceField(restarts().taskSince(starts, cat)); };
+    const since = cat => {
+      if (cand) return {};
+      const list = Array.isArray(rec.history) && rec.history.length ? null : history(rec.id);
+      starts ||= restarts().taskStartsOf(rec, actor, list);
+      return restarts().sinceField(restarts().taskSince(starts, cat));
+    };
     if (submitted && (owner === actor || createdBy === actor)) add("task", rec, ACCEPTANCE, [rec.id, "acceptance"], "assignment", undefined, since("assignment"));
     if (!cand && !assigned.includes(actor)) continue;
     if (rec.source?.structure === "document" && rec.values.documentReview && !reviewed.has(rec.source.path)) {
