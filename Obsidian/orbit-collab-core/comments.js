@@ -390,6 +390,7 @@ class CommentsService {
         if (onScreen.length && elsewhere.length) this.publishLocations(pass, { partial: true });
         if (!await this.resolveThreads(elsewhere, pass)) return;
         const changed = this.publishLocations(pass, { partial: false });
+        this.follower?.retain(roots.map(root => root.id));
         this.keepShownTexts(pass, shown);
         for (const id of [...this.confirmations.keys()]) if (!pass.next.has(id)) this.clearConfirmation(id);
         for (const map of [this.lastLines, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!pass.next.has(id)) map.delete(id);
@@ -419,12 +420,17 @@ class CommentsService {
       return null;
     }
   }
+  followerOf() {
+    if (this.disposed) return null;
+    return this.follower ||= anchorFollow().createAnchorFollower(this.app, { onCaughtUp: () => this.schedule(), perf: (name, ms, data) => { if (ms >= 250) this.log().perf(name, ms, data); }, onError: (error, data) => this.log().error("comments.follow-failed", error, data) });
+  }
   async resolveThreads(threads, pass) {
+    const follower = threads.length ? this.followerOf() : null;
     for (const { root, doc } of threads) {
       if (this.disposed) return false;
       const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
       if (pass.paths.has(path)) pass.paths.get(path).push(root.id); else pass.paths.set(path, [root.id]);
-      const extension = this.extensionOf(root), base = `${this.hintsKey(root.id)}:${pass.members}`;
+      const mark = follower ? follower.mark(root.id) : "", extension = this.extensionOf(root), base = `${this.hintsKey(root.id)}:${pass.members}${mark ? `:${mark}` : ""}`;
       const key = extension ? `${base}:${extension.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
       const waiting = extension && !extension.range && extension.key.startsWith("?");
       if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && (cached.key === key || (waiting && (cached.key === base || cached.key === `${base}:${extension.key.slice(1)}`)))) {
@@ -448,9 +454,9 @@ class CommentsService {
   async followed(root, doc, text, result) {
     if (result.status === "attached" && result.exact) return result;
     let follow = null;
-    try { follow = await (this.follower ||= anchorFollow().createAnchorFollower(this.app)).follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash }); }
+    try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash }); }
     catch (error) { this.log().error("comments.follow-failed", error, { path: doc.source.path }); return result; }
-    if (!follow) return result;
+    if (!follow || follow.state === "pending") return result;
     const { from, to, ...summary } = follow;
     if (follow.state === "not-followed") return { ...result, follow: summary };
     if (follow.state === "ended") return { status: "detached", follow: summary, ...(result.fallback ? { fallback: result.fallback } : {}) };
@@ -1228,6 +1234,8 @@ class CommentsService {
     if (this.disposed) return;
     if (this.locationCacheHandle) { try { void Promise.resolve(this.locationCacheHandle.dispose()).catch(() => {}); } catch {} }
     this.disposed = true; clearTimeout(this.timer);
+    try { this.follower?.dispose(); } catch {}
+    this.follower = null;
     for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of this.hintQueue.values()) clearTimeout(timer);

@@ -123,11 +123,11 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   watchChanges() {
     if (!this.active) return;
     this.releaseHistory?.();
-    this.releaseHistory = registerHistorySource(this.app, { kind: "git", revision: () => this.changesHead || "", versions: async (path, basis) => {
+    this.releaseHistory = registerHistorySource(this.app, { kind: "git", revision: () => this.changesHead || "", versions: async (path, basis, options) => {
       const git = await this.changesGit();
-      if (!git) return null;
+      if (!git) throw new Error("The note's Git history is not ready.");
       if (this.gitSource?.git !== git) this.gitSource = { git, source: require("../../orbit-collab-core/history-source-git").createGitHistorySource({ git }) };
-      return this.gitSource.source.versions(path, basis);
+      return this.gitSource.source.versions(path, basis, options);
     } });
     const root = this.app.vault.adapter?.getBasePath?.();
     if (!root) return;

@@ -35,7 +35,7 @@ const lines = anchor => anchor.startLine ? (anchor.endLine && anchor.endLine !==
 function stateOf(thread) {
   if (thread.state === "resolved") return "resolved";
   if (thread.anchor.detached) return "detached";
-  return thread.anchor.status === "moved" ? "moved" : "open";
+  return thread.anchor.status === "moved" && thread.anchor.follow?.state !== "followed" ? "moved" : "open";
 }
 
 function placeOf(thread) {
