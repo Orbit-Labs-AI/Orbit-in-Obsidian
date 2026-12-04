@@ -1,0 +1,110 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const path = require("node:path");
+const loader = require("../../orbit-collab-core/test/load.cjs");
+
+const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {} };
+const sandbox = loader.createSandbox(HOST);
+const pages = sandbox.require(path.resolve(__dirname, "../src/board-page.js"));
+const { AgentBoard } = sandbox.require(path.resolve(__dirname, "../src/agent-board.js"));
+const notices = sandbox.require(path.resolve(__dirname, "../../orbit-core/collab/notices.js"));
+const ids = sandbox.require(path.resolve(__dirname, "../../orbit-core/collab/identities.js"));
+const refuse = message => Object.assign(new Error(message), { code: "INVALID_ARGUMENT" });
+const item = (id, time, size = 10) => ({ id, time, out: { id, pad: "x".repeat(size) } });
+
+test("the board is read in pages with a cursor: every item comes exactly once, also when newer items arrive between two pages", () => {
+  const items = Array.from({ length: 45 }, (_, index) => item(`n${String(index).padStart(2, "0")}`, 1000 + index * 10));
+  const seen = [];
+  let cursor = null, arrived = [...items];
+  for (let round = 0; round < 10; round++) {
+    const page = pages.pageOf(arrived, { order: "newest", limit: 20, cursor });
+    seen.push(...page.items.map(entry => entry.id));
+    if (!page.next) break;
+    cursor = pages.decodeCursor(page.next);
+    arrived = [...arrived, item(`late${round}`, 5000 + round)];
+  }
+  assert.deepEqual(seen, items.map(entry => entry.id).reverse(), "a page reads on below the last item it gave, so later arrivals neither shift nor skip it");
+  const oldest = pages.pageOf(items, { order: "oldest", limit: 5 });
+  assert.deepEqual(oldest.items.map(entry => entry.id), ["n00", "n01", "n02", "n03", "n04"]);
+  assert.equal(oldest.remaining, 40);
+});
+
+test("a page is cut to the size cap before its limit and says that more items wait, and an item larger than the cap still comes alone", () => {
+  const items = Array.from({ length: 10 }, (_, index) => item(`i${index}`, 100 - index, 8000));
+  const page = pages.pageOf(items, { order: "newest", limit: 10, maxBytes: 32768 });
+  assert.equal(page.items.length, 4);
+  assert.equal(page.trimmed, true);
+  assert.ok(page.next);
+  const huge = pages.pageOf([item("big", 1, 50000), item("small", 0)], { order: "newest", limit: 10, maxBytes: 32768 });
+  assert.deepEqual(huge.items.map(entry => entry.id), ["big"]);
+  assert.equal(pages.decodeCursor(huge.next).id, "big");
+});
+
+test("a board query is refused when a field has a wrong value, and a cursor of the other order is refused", () => {
+  assert.deepEqual({ ...pages.boardQuery({}, refuse), kinds: null }, { scope: "all", order: "newest", limit: 20, cursor: null, unread: false, kinds: null, path: "", thread: "" });
+  for (const input of [{ scope: "mine-all" }, { order: "up" }, { limit: 0 }, { limit: 101 }, { cursor: "x" }, { unread: "yes" }, { kind: [] }, { kind: ["Bad Kind"] }, { path: "" }, { order: "oldest", cursor: "n:1:abc" }]) {
+    assert.throws(() => pages.boardQuery(input, refuse), error => error.code === "INVALID_ARGUMENT", JSON.stringify(input));
+  }
+  assert.equal(pages.boardQuery({ kind: "message", unread: true }, refuse).kinds.has("message"), true);
+});
+
+function boardHost({ list, actor = "bob" }) {
+  const values = new Map(), marked = [];
+  const store = { get: key => values.get(key), stamp: () => 1, has: key => values.has(key), set: (key, value) => { values.set(key, value); },
+    setMany: object => { for (const [key, value] of Object.entries(object)) { if (value === null) values.delete(key); else values.set(key, value); } },
+    entries: prefix => new Map([...values].filter(([key]) => key.startsWith(prefix))) };
+  const memberRead = new Set();
+  const host = Object.create(AgentBoard.prototype);
+  Object.assign(host, {
+    delivery: {}, noticesMemo: { list }, threadCache: null, app: { vault: { getAbstractFileByPath: () => null } },
+    provider: () => api, current: () => true, snapshot: async () => ({ api, actor, rows: [] }), notices: async () => list, store: () => store,
+    activityMap: () => new Map(), todos: () => [], todoRead: () => false, review: () => null,
+    noticeRowOf: (who, _path, notice, recipients) => (notices.notifiesMember(notice, recipients, who) ? { id: `row-${notice.id}`, at: Date.parse(notice.at) } : null),
+    activityRead: row => memberRead.has(row.id),
+    markReadIds: async (rows, read) => { marked.push([rows, read]); for (const id of rows) if (read) memberRead.add(id); else memberRead.delete(id); return { updated: rows.length }; },
+  });
+  const api = { getActor: () => actor, getMembers: () => [{ id: "alice" }, { id: "bob" }, { id: "dave" }] };
+  return { host, values, marked, memberRead };
+}
+
+function addressed(id, at, to, extra = {}) {
+  const recipients = ids.parseIdentities(to);
+  const notice = notices.createNotice({ id, at, by: extra.by || "dave", agent: extra.agent === undefined ? { harness: "Codex", model: "GPT-6" } : extra.agent, to: notices.loginsOf(recipients), body: `Body of ${id}` });
+  const addresses = notices.needsAddresses(recipients) ? notices.createAddresses({ id, at, by: notice.by, to: recipients }).valid : null;
+  return { path: `Collaboration/records/notices/2026-12/${id}.json`, record: notice, ...(addresses ? { addresses } : {}) };
+}
+
+test("an agent identity reads and acknowledges its notices for itself: its member's read marks and another agent's stay as they were", async () => {
+  const now = Date.now(), at = offset => new Date(now - offset).toISOString();
+  const list = [
+    addressed("1b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at(3000), ["bob@Claude Code@Opus 5.5", "alice"]),
+    addressed("2b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at(2000), ["bob"]),
+    addressed("3b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at(1000), ["bob@*"]),
+  ];
+  const { host, values, marked, memberRead } = boardHost({ list });
+  const opus = { harness: "Claude Code", model: "Opus 5.5" }, fable = { harness: "Claude Code", model: "Fable 5.2" };
+  const mine = await host.boardRequest({ operation: "notify.board", agent: opus, scope: "mine" });
+  assert.deepEqual(mine.items.map(entry => entry.id), [list[2].record.id, list[0].record.id], "to the agent itself and to every agent of its member");
+  assert.equal(mine.items[1].from.key, "dave@Codex@GPT-6");
+  assert.deepEqual(mine.items[1].to.map(entry => entry.key), ["bob@Claude Code@Opus 5.5", "alice"]);
+  assert.equal(mine.unread, 2);
+  const member = await host.boardRequest({ operation: "notify.board", agent: opus, scope: "member" });
+  assert.deepEqual(member.items.map(entry => entry.id), [list[1].record.id], "to its member");
+  const acked = await host.ackRequest({ operation: "notify.ack", agent: opus, ids: [list[0].record.id] });
+  assert.equal(acked.updated, 1);
+  assert.equal((await host.boardRequest({ operation: "notify.board", agent: opus, scope: "mine", unread: true })).items.length, 1);
+  assert.equal((await host.boardRequest({ operation: "notify.board", agent: fable, scope: "mine", unread: true })).items.length, 1, "another model of the same member keeps its own marks");
+  assert.equal(marked.length, 0, "the agent's acknowledgement never marks the member's rows");
+  assert.equal(memberRead.size, 0);
+  assert.ok([...values.keys()].every(key => /^i[ax]:[0-9a-f]{16}(?::|$)/.test(key)), "agent marks and the identity registry are keys of their own");
+  const asMember = await host.boardRequest({ operation: "notify.board", scope: "mine" });
+  assert.deepEqual(asMember.items.map(entry => [entry.id, entry.read]), [[list[1].record.id, false]], "the member's own view lists what is addressed to the member, unread");
+  await host.ackRequest({ operation: "notify.ack", ids: [list[1].record.id] });
+  assert.deepEqual(marked, [[[`row-${list[1].record.id}`], true]], "the member's acknowledgement is the member's read mark");
+  assert.equal((await host.boardRequest({ operation: "notify.board", agent: opus, scope: "member", unread: true })).items.length, 1, "and the agent's mark of the same notice stays unread");
+  const known = await host.identitiesRequest({ operation: "notify.identities", agent: opus });
+  assert.deepEqual(known.agents.map(entry => entry.key), ["bob@Claude Code@Fable 5.2", "bob@Claude Code@Opus 5.5", "dave@Codex@GPT-6"]);
+  const one = await host.getRequest({ operation: "notify.get", agent: opus, id: list[0].record.id });
+  assert.equal(one.body, `Body of ${list[0].record.id}`);
+  await assert.rejects(host.getRequest({ operation: "notify.get", agent: fable, id: list[1].record.id + "x" }), error => error.code === "NOT_FOUND" || error.code === "INVALID_ARGUMENT");
+});

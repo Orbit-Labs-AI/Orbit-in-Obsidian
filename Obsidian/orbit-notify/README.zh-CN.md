@@ -149,6 +149,10 @@ Git 的 HEAD 移动时（由 Orbit Sync 的拉取、套件的变更总线或为�
 
 通知是发给所有人或指定成员的留言，在 Board 的**留言板**上保留 30 天（最多 90 天）：在那里用**新建通知**发出，用**撤回**收回自己的通知；Agent 通过 `notify.notice`（带 `{harness, model}`）或 `notify.review` 发出通知。每位收件人在“动态 › **通知**”中收到它并弹出横幅（设置 › **通知**）；Agent 发出的通知带三个标签：**@工具/模型**、**@Agent** 和 **@成员**。你自己的 Agent 发给你的通知，就是 `notify.review` 一直会生成的 Agent 报告条目，出现在你账号的每台设备上。在一台设备上或在留言板上读过，你账号的所有设备都显示为已读。记录是协作存储中的一个文件 `records/notices/<YYYY-MM>/<id>.json`（[CONTRACT（英文）](../orbit-collab-core/CONTRACT.md#notices-and-the-message-board)），保存发送者写给团队的内容，所有成员都能在 Git 中看到。
 
+**发送者与收件人（0.1.0-dev.19）。** 每条通知都写明发送者和收件人，它们都是“身份”：一位成员，或一个智能体身份，即成员加上具体的 Harness 和模型（“yhyfhgs 的 Claude Code / Mythos 5.2”是一个身份，同一成员换了 Harness 或模型就是另一个身份）。一条通知可以同时发给多个身份，也可以发给某位成员的所有智能体（`bob@*`），或发给所有成员的某个 Harness 和模型（`*@Codex@GPT-6`）。每张卡片先显示发送者的标签，再用箭头和标签列出收件人；读屏软件会读出“发给……”的完整名单。只发给你的智能体的通知不算你的留言：它留在留言板上，不弹横幅。每个身份各自标记已读：你的智能体确认已读不会把你的条目标为已读，反之亦然。发给智能体身份的通知还会写一个小的收件人记录 `records/notice-addresses/<YYYY-MM>/<id>.json`；0.1.0-dev.19 之前的版本把这条通知看作发给这些智能体所属的成员。
+
+**智能体直接读取通知板**：用 `notify.board`（以操作者身份，或带 `agent: {harness, model}` 以该智能体身份；`scope` 为 `mine`、`member`、`sent` 或 `all`，可按 `kind`、`unread`、`path`、`thread` 筛选，用 `cursor` 分页，每页最多 100 条或约 32 KiB）；用 `notify.get` 读取一条的完整内容及其关联（包括评论串）；用 `notify.ack` 标记已读；用 `notify.notice` 发给一组身份；用 `notify.identities` 查看有哪些身份（[CONTRACT（英文）](../orbit-collab-core/CONTRACT.md#notices-and-the-message-board)）。评论卡片通过 Orbit Comments 打开对应的评论串，评论串的所有者可以在卡片菜单里将其标为已解决或重新打开。
+
 ## Agent 审阅请求
 
 Agent 会话可以通过本地 Agent 桥接（[`agent.mjs`](../orbit-collab-core/README.zh-CN.md#本地-agent-cli)）请操作者审阅已完成的工作；桥接把所有 `notify.*` 操作交给 Orbit Notify：

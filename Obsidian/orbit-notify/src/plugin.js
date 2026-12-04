@@ -34,9 +34,11 @@ const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
 const noticesModule = () => require("./notices");
+const agentBoardModule = () => require("./agent-board");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
 const { Stats } = require("./stats-data");
 const requestFields = () => require("./request-fields");
+const identitiesModule = () => require("../../orbit-core/collab/identities");
 
 const LOCAL_CATALOG = Object.freeze({
   "@All": "@所有人",
@@ -892,11 +894,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async openCommentThread(actor, row, api, event = null) {
     const comments = this.commentsPluginApi();
-    if (typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
-    try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
-    const result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    if (typeof comments?.openThread !== "function" && typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
+    let result;
+    if (typeof comments.openThread === "function") result = await comments.openThread({ topicId: row.topicId, path: row.path || "", commentId: row.commentId || "" });
+    else {
+      try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
+      result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    }
     this.markActivity((row.rows || [row]).map(item => item.id), true);
     return result;
+  }
+  async resolveCommentThread(row, resolved) {
+    const api = this.commentsPluginApi();
+    if (typeof api?.resolve !== "function") throw new Error("Enable Orbit Comments to resolve.");
+    const thread = await api.thread(row.topicId);
+    if (!thread || thread.deleted) throw new Error("This comment is no longer available.");
+    let revision = null;
+    try { revision = this.provider()?.comments?.revision?.("document", thread.id) || null; } catch { revision = null; }
+    await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], expectedTopicHeads: [...(revision?.expectedTopicHeads || thread.heads || [])],
+      ...(typeof revision?.expectedSourceHash === "string" ? { expectedSourceHash: revision.expectedSourceHash } : {}) });
+    if (resolved) this.markActivity((row.rows || [row]).map(item => item.id), true);
   }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
@@ -1442,6 +1459,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       case "notify.read": return this.markReadIds(input.ids, input.read !== false);
       case "notify.archive": return this.archiveIds(input.ids);
       case "notify.restore": return this.restoreIds(input.ids);
+      case "notify.board": return this.boardRequest(input);
+      case "notify.get": return this.getRequest(input);
+      case "notify.ack": return this.ackRequest(input);
+      case "notify.identities": return this.identitiesRequest(input);
     }
     throw requestErrors().requestRefusal(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
   }
@@ -1498,10 +1519,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     };
     const paths = list("paths", 1024), decisions = list("decisions", 256), tasks = list("tasks", 256);
     if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw requestErrors().requestRefusal("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.", "INVALID_ARGUMENT");
-    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw requestErrors().requestRefusal('to must be "*" for everyone or a list of member logins.', "INVALID_ARGUMENT");
+    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw requestErrors().requestRefusal('to must be "*" for everyone or a list of identities: member logins, agents of members or patterns.', "INVALID_ARGUMENT");
     const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to;
+    const recipients = identitiesModule().parseIdentities(to);
+    if (!recipients) throw requestErrors().requestRefusal(identitiesModule().INVALID_IDENTITY, "INVALID_ARGUMENT");
     const members = new Set(memberList(api).map(member => member.id));
-    for (const login of to) if (login !== "*" && !members.has(login)) throw requestErrors().requestRefusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
+    for (const { login } of recipients) if (login !== "*" && !members.has(login)) throw requestErrors().requestRefusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
     if (review) {
       for (const path of paths) {
         try { const page = this.review(api, path); if (page && page.state !== "approved" && typeof api.reviews?.ensureDecision === "function") await api.reviews.ensureDecision(path); }
@@ -1511,14 +1534,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const key = input.key || (review ? `c-${digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
     const posted = await this.postNotice({ to, title: input.title, body, paths, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
-    const local = posted.notice.to.includes(actor) ? this.noticeRowOf(actor, posted.path, posted.notice) : null;
-    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted" };
+    const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
+    const addressed = posted.recipients ? { recipients: posted.recipients.map(identity => identitiesModule().identityKey(identity)) } : {};
+    if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
     const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
     if (ingested.status === "unavailable") throw requestErrors().requestRefusal("Identity changed while recording the notice.", "CONFLICT");
-    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate" };
+    if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate", ...addressed };
     try { await this.refresh(); } catch {}
     const status = this.delivery.receipt(actor, local.id)?.status;
-    return { id: local.id, notice: posted.notice.id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
+    return { id: local.id, notice: posted.notice.id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled", ...addressed };
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
@@ -1550,8 +1574,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
-for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeRecipientsOf", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "ensureFolders", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
+}
+for (const name of ["requestIdentity", "identityHash", "agentReadKey", "rememberIdentity", "boardContext", "boardEntries", "boardRequest", "getRequest", "threadOut", "ackRequest", "identitiesRequest"]) {
+  Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return agentBoardModule().AgentBoard.prototype[name].apply(this, args); } });
 }
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
