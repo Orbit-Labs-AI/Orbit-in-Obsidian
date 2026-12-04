@@ -8409,7 +8409,8 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 const CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 const OWN_UNIT = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
-const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024, LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
+const DOC_CACHE_MAX = 32, DOC_CACHE_MAX_LEN = 262144, DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_MAX_LEN = 2 * 1024 * 1024, LARGE_DOC_CACHE_MAX = 4, ANCHOR_RES_CACHE_MAX = 512;
 
 const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff ? text : text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""));
 const excludedNote = path => { const { edition, excludedIn } = editionRules(), ed = edition(); return ed ? excludedIn(path, ed) : excludedFolderPath(path); };
@@ -8488,16 +8489,15 @@ function buildLineStarts(text) {
   return arr;
 }
 const getLineStarts = text => text.length > DOC_CACHE_MAX_LEN ? buildLineStarts(text) : cacheGet(lineStartsCache, text) ?? cacheSet(lineStartsCache, text, buildLineStarts(text));
+function makeDoc(raw, knownHash) {
+  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
+  return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+}
 function docOf(raw, knownHash = "") {
   const small = raw.length <= DOC_CACHE_MAX_LEN;
-  if (!small && raw.length > LARGE_DOC_MAX_LEN) {
-    const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
-    return { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  }
+  if (!small && raw.length > LARGE_DOC_MAX_LEN) return makeDoc(raw, knownHash);
   const c = small ? docCache : largeDocCache;
-  const hit = cacheGet(c, raw); if (hit) return hit;
-  const text = normalized(raw), hash = text === raw && HASH.test(knownHash) ? knownHash : digest(text);
-  return cacheSet(c, raw, { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() });
+  return cacheGet(c, raw) || cacheSet(c, raw, makeDoc(raw, knownHash));
 }
 
 const canonical = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]))) : v;
@@ -8592,18 +8592,21 @@ function aligned(text, from, to, quote) {
   if (gap === quote || (!cjk && quote.length < ALIGNED) || quote.length < 2) return [from, to];
   const edges = cjk ? [...EDGE, 2] : EDGE, minMatch = cjk ? 2 : ALIGNED;
   let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < minMatch) for (const sz of edges) {
-    if (sz > quote.length) continue;
-    const h = quote.slice(0, sz); if (sz < 3 && !CJK_CHAR.test(h)) continue;
-    const at = gap.indexOf(h); if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at; break;
-  }
-  if (commonSuffix(gap, quote) < minMatch) for (const sz of edges) {
-    if (sz > quote.length) continue;
-    const tl = quote.slice(-sz); if (sz < 3 && !CJK_CHAR.test(tl)) continue;
-    const at = gap.lastIndexOf(tl); if (at === -1) continue;
-    if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; break;
-  }
+  const scan = (isEnd, common) => {
+    if (common >= minMatch) return;
+    for (const sz of edges) {
+      if (sz > quote.length) continue;
+      const piece = isEnd ? quote.slice(-sz) : quote.slice(0, sz);
+      if (sz < 3 && !CJK_CHAR.test(piece)) continue;
+      const at = isEnd ? gap.lastIndexOf(piece) : gap.indexOf(piece);
+      if (at === -1) continue;
+      if (isEnd) { if (at + sz < gap.length && at + sz - start >= keep) end = at + sz; }
+      else if (at > 0 && gap.length - at >= keep) start = at;
+      break;
+    }
+  };
+  scan(false, commonPrefix(gap, quote));
+  scan(true, commonSuffix(gap, quote));
   return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
 }
 
@@ -8738,7 +8741,10 @@ function afterChoice(text, hash, hints, chosen, order) {
     && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
 }
 const hintsCacheKey = hints => Array.isArray(hints) && hints.length
-  ? hints.map(h => h && typeof h === "object" ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}` : "?").join(";") : "";
+  ? hints.map(h => h && typeof h === "object"
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    : "?").join(";")
+  : "";
 
 function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
   validateAnchor(anchor);
@@ -8772,7 +8778,10 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
-module.exports = { DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = {
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+};
 
 },
 "orbit-core/runtime/ids.js": (module, exports) => {
@@ -8811,10 +8820,14 @@ const DEFAULT_TEXTS = Object.freeze({
   "attention": "Comments need attention. Review the diagnostics.",
   "range-denied": "The range of this comment cannot be changed here.",
 });
-const DEFAULT_EVENTS = Object.freeze({ thread: Object.freeze(["orbit-comments:changed"]), sidebar: Object.freeze(["orbit-comments:changed"]), posted: Object.freeze(["orbit-comments:changed"]) });
-const holds = new Map();
-const loadedCatalogs = new WeakMap();
+const DEFAULT_EVENTS = Object.freeze({
+  thread: Object.freeze(["orbit-comments:changed"]),
+  sidebar: Object.freeze(["orbit-comments:changed"]),
+  posted: Object.freeze(["orbit-comments:changed"]),
+});
+const holds = new Map(), loadedCatalogs = new WeakMap();
 let current = null;
+const call = (fn, fb) => { try { return fn(); } catch { return fb; } };
 
 function useEdition(adapter) {
   if (!adapter || typeof adapter !== "object") return () => {};
@@ -8824,63 +8837,46 @@ function useEdition(adapter) {
   return () => {
     if (!held) return;
     held = false;
-    const count = (holds.get(adapter) || 1) - 1;
-    if (count > 0) { holds.set(adapter, count); return; }
+    const n = (holds.get(adapter) || 1) - 1;
+    if (n > 0) { holds.set(adapter, n); return; }
     holds.delete(adapter);
     if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
   };
 }
-function edition() { return current; }
-function serviceOf(app, adapter = current) {
-  if (typeof adapter?.service !== "function") return null;
-  try { return adapter.service(app) || null; } catch { return null; }
-}
-function allows(action, record, actor, adapter = current) {
-  if (typeof adapter?.can === "function") {
-    try { return adapter.can(action, record, actor) === true; } catch { return false; }
-  }
-  return Boolean(actor && record && !Object.keys(record.conflicts || {}).length);
-}
-function wordingOf(key, adapter = current) {
-  if (typeof adapter?.text === "function") {
-    try { const value = adapter.text(key); if (typeof value === "string") return value; } catch {}
-  }
-  return Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "";
-}
-function eventsOf(view, adapter = current) {
-  const list = adapter?.events?.[view];
-  return Array.isArray(list) ? list : DEFAULT_EVENTS[view] || [];
-}
-function hostOf(adapter = current) { return typeof adapter?.host === "string" ? adapter.host : ""; }
-function catalogsOf(adapter = current) { return Array.isArray(adapter?.catalogs) ? adapter.catalogs : []; }
-function knownMessage(message, adapter = current) {
-  if (!adapter || typeof message !== "string") return false;
-  let list = loadedCatalogs.get(adapter);
-  if (!list) {
-    list = catalogsOf(adapter).map(source => { try { return typeof source === "function" ? source() : source; } catch { return null; } }).filter(catalog => catalog && typeof catalog === "object");
-    loadedCatalogs.set(adapter, list);
-  }
-  return list.some(catalog => Object.hasOwn(catalog, message));
-}
-function storeFoldersOf(adapter = current) {
-  const store = adapter?.store;
-  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
-}
-function excludedIn(path, adapter = current) {
-  if (typeof path !== "string" || !path) return false;
-  if (typeof adapter?.excluded === "function") {
-    try { return Boolean(adapter.excluded(path)); } catch { return true; }
-  }
-  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
-}
-function archivedIn(path, app, adapter = current) {
-  try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
-}
-function hiddenIn(path, adapter = current) {
-  try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
+
+const edition = () => current;
+const serviceOf = (app, ad = current) => (typeof ad?.service === "function" ? call(() => ad.service(app) || null, null) : null);
+const allows = (action, record, actor, ad = current) => (typeof ad?.can === "function"
+  ? call(() => ad.can(action, record, actor) === true, false)
+  : Boolean(actor && record && !Object.keys(record.conflicts || {}).length));
+const wordingOf = (key, ad = current) => {
+  const v = typeof ad?.text === "function" ? call(() => ad.text(key), null) : null;
+  return typeof v === "string" ? v : (Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "");
+};
+const eventsOf = (view, ad = current) => (Array.isArray(ad?.events?.[view]) ? ad.events[view] : DEFAULT_EVENTS[view] || []);
+const hostOf = (ad = current) => (typeof ad?.host === "string" ? ad.host : "");
+const catalogsOf = (ad = current) => (Array.isArray(ad?.catalogs) ? ad.catalogs : []);
+const storeFoldersOf = (ad = current) => (Array.isArray(ad?.store) ? ad.store : [ad?.store]).filter(s => typeof s === "string" && s);
+const archivedIn = (path, app, ad = current) => call(() => Boolean(ad?.archived?.(path, app)), false);
+const hiddenIn = (path, ad = current) => call(() => Boolean(ad?.hidden?.(path)), false);
+
+function knownMessage(msg, ad = current) {
+  if (!ad || typeof msg !== "string") return false;
+  let list = loadedCatalogs.get(ad);
+  if (!list) loadedCatalogs.set(ad, (list = catalogsOf(ad).map(s => call(() => (typeof s === "function" ? s() : s), null)).filter(c => c && typeof c === "object")));
+  return list.some(c => Object.hasOwn(c, msg));
 }
 
-module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
+function excludedIn(path, ad = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof ad?.excluded === "function") return call(() => Boolean(ad.excluded(path)), true);
+  return storeFoldersOf(ad).some(f => path === f || path.startsWith(`${f}/`));
+}
+
+module.exports = {
+  DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf,
+  hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn,
+};
 
 },
 "orbit-core/storage/vault-paths.js": (module, exports) => {
@@ -19714,7 +19710,10 @@ function validateRange(v) {
   return v;
 }
 
-module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
+module.exports = {
+  KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET,
+  AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange,
+};
 
 },
 "orbit-core/collab/agent-identity.js": (module, exports) => {
