@@ -34,7 +34,8 @@ class PdfPreview {
       busy.add(n);
       try {
         const pg = n === 1 ? p1 : await pdf.getPage(n);
-        const vp = pg.getViewport({ scale: Math.min(((s.clientWidth || Math.min(natW, 800)) / base.width) * (win?.devicePixelRatio || 1), 16e3 / base.height, Math.sqrt(PREVIEW_CANVAS_MAX_PIXELS / (base.width * base.height))) });
+        const vp = pg.getViewport({ scale: Math.min(((s.clientWidth || Math.min(natW, 800)) / base.width) * (win?.devicePixelRatio || 1),
+          16e3 / base.height, Math.sqrt(PREVIEW_CANVAS_MAX_PIXELS / (base.width * base.height))) });
         const cv = doc ? doc.createElement("canvas") : createEl("canvas");
         cv.width = Math.max(1, Math.floor(vp.width)); cv.height = Math.max(1, Math.floor(vp.height));
         await pg.render({ canvasContext: cv.getContext("2d"), viewport: vp, canvas: cv }).promise;
@@ -52,7 +53,8 @@ class PdfPreview {
     this.drop?.(); this.drop = dropAll; prev?.remove(); wrap.style.visibility = "";
     this.slots = slots; this.setSelection(this.inc); box.scrollTop = sr * wrap.scrollHeight;
     const IO = win?.IntersectionObserver || IntersectionObserver;
-    this.obs = new IO(es => { for (const e of es) { const n = +e.target.dataset.page; if (e.isIntersecting) { near.add(n); draw(e.target); } else { near.delete(n); rel(n); } } }, { root: box, rootMargin: "600px 0px" });
+    this.obs = new IO(es => { for (const e of es) { const n = +e.target.dataset.page; if (e.isIntersecting) { near.add(n); draw(e.target); } else { near.delete(n); rel(n); } } },
+      { root: box, rootMargin: "600px 0px" });
     for (const s of slots) this.obs.observe(s);
     this.pdf?.destroy(); this.pdf = pdf;
     return { pages: pdf.numPages, widthMm: base.width * 25.4 / 72, heightMm: base.height * 25.4 / 72 };

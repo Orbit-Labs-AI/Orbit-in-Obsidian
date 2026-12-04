@@ -5,7 +5,8 @@ const { splitFrontmatter } = require("../../../../orbit-core/markdown/frontmatte
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown } = require("../../../core/personal-tasks");
+const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown
+} = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
 const { HistoryStore, observedItem, changedPair } = require("./history-store");
 const boardLayout = require("./board-layout");
@@ -53,7 +54,8 @@ function normalizeValues(raw = {}, prev = null) {
 }
 
 function freezeRecord({ id, source, heads, values }) {
-  return Object.freeze({ id, nativeKind: "task", source: Object.freeze({ ...source }), heads: Object.freeze([...heads]), values: Object.isFrozen(values) ? values : Object.freeze({ ...values }) });
+  return Object.freeze({ id, nativeKind: "task", source: Object.freeze({ ...source }), heads: Object.freeze([...heads]),
+    values: Object.isFrozen(values) ? values : Object.freeze({ ...values }) });
 }
 
 class WorkspaceService {
@@ -218,7 +220,9 @@ class WorkspaceService {
     if (fm?.orbit_kind === "document-task") {
       const id = UUID.test(fm.orbit_id || "") ? fm.orbit_id : digest(`doc:${file.path}`).slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-4$3-8$4-$5");
       const title = file.basename || file.path.split("/").at(-1).replace(/\.md$/i, "");
-      const values = normalizeValues({ title, status: STATUSES.includes(fm.orbit_status) ? fm.orbit_status : "todo", priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none", due: validDueDate(fm.orbit_due || "") ? (fm.orbit_due || "") : "", note: file.path });
+      const values = normalizeValues({ title, status: STATUSES.includes(fm.orbit_status) ? fm.orbit_status : "todo",
+        priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none", due: validDueDate(fm.orbit_due || "") ? (fm.orbit_due || "") : "",
+        note: file.path });
       out.push(freezeRecord({ id, source: { kind: "document-task", path: file.path, line: 0, ref: file.path }, heads: [digest(raw)], values }));
       return out;
     }
@@ -269,7 +273,10 @@ class WorkspaceService {
     const candidates = [...known, ...uncached];
     for (let i = 0; i < candidates.length; i += READ_BATCH) {
       await Promise.all(candidates.slice(i, i + READ_BATCH).map(async file => {
-        if ((file.stat?.size || 0) > MAX_NOTE_BYTES) { this.quarantinedFiles.set(file.path, { path: file.path, reason: "too-large" }); return; }
+        if ((file.stat?.size || 0) > MAX_NOTE_BYTES) {
+          this.quarantinedFiles.set(file.path, { path: file.path, reason: "too-large" });
+          return;
+          }
         const stamp = `${file.stat?.mtime || 0}:${file.stat?.size || 0}`;
         const prev = this.fileCache.get(file.path);
         if (prev && prev.stamp === stamp) return;
@@ -313,7 +320,10 @@ class WorkspaceService {
     if (args.priority) items = items.filter(r => r.values.priority === args.priority);
     if (args.archived !== undefined) items = items.filter(r => Boolean(r.values.archived) === Boolean(args.archived));
     if (args.path) items = items.filter(r => r.source.path === args.path || r.values.note === args.path || (r.values.links || []).includes(args.path));
-    if (args.text) { const q = String(args.text).toLowerCase(); items = items.filter(r => r.values.title.toLowerCase().includes(q) || (r.values.description || "").toLowerCase().includes(q)); }
+    if (args.text) {
+      const q = String(args.text).toLowerCase();
+      items = items.filter(r => r.values.title.toLowerCase().includes(q) || (r.values.description || "").toLowerCase().includes(q));
+      }
     return { items: [...items], total: items.length, revision: this.revision };
   }
   recordHistory(id, event, before, after) {
@@ -322,7 +332,8 @@ class WorkspaceService {
     const b = before ? observedItem(before) : undefined, a = after ? observedItem(after) : undefined;
     const [left, right] = event === "changed" ? changedPair(b, a) : [b, a];
     if (event === "changed" && !Object.keys(left).length && !Object.keys(right).length) return;
-    void this.historyStore.append([{ v: 1, at, id, event, ...(left && Object.keys(left).length ? { before: left } : {}), ...(right && Object.keys(right).length ? { after: right } : {}) }]).catch(() => {});
+    void this.historyStore.append([{ v: 1, at, id, event, ...(left && Object.keys(left).length ? { before: left } : {}),
+      ...(right && Object.keys(right).length ? { after: right } : {}) }]).catch(() => {});
   }
   assertRelations(id, norm, pool) {
     if (norm.parentId) { const why = refusal(pool, "parent", id, norm.parentId); if (why) throw new Error(why); }
@@ -368,7 +379,8 @@ class WorkspaceService {
       this.assertRelations(id, nextValues, this.list().filter(r => r.id !== id));
       const nextRev = (Number(current.heads[0]) || 0) + 1;
       const at = nextValues.updatedAt;
-      const dbPath = await this.appendDbEvent({ schema: 1, op: "update", id, at, rev: nextRev, values: nextValues, source: { kind: "db", path: place("tasksDb"), line: -1, ref: id } });
+      const dbPath = await this.appendDbEvent({ schema: 1, op: "update", id, at, rev: nextRev, values: nextValues, source: { kind: "db",
+        path: place("tasksDb"), line: -1, ref: id } });
       const rec = freezeRecord({ id, source: { kind: "db", path: dbPath, line: -1, ref: id }, heads: [String(nextRev)], values: nextValues });
       this.dbRecords.set(id, rec);
       this.rebuild();
@@ -403,7 +415,9 @@ class WorkspaceService {
   async migrateFromMarkdown(path = place("tasks"), { dryRun = false } = {}) {
     return this.enqueue(async () => {
       const adapter = this.app.vault.adapter;
-      if (!await adapter.exists(path)) return { tasks: [], keptText: "", stats: { imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
+      if (!await adapter.exists(path)) return {
+        tasks: [], keptText: "", stats: {
+          imported: 0, skipped: 0, preservedBlocks: 0 }, applied: false };
       const raw = await adapter.read(path);
       const { tasks, keptText, stats } = extractLegacyMarkdown(raw);
       let imported = 0, skipped = 0;
@@ -424,7 +438,8 @@ class WorkspaceService {
         this.fileCache.delete(path);
         this.rebuild();
       }
-      return { tasks: out, keptText, stats: { imported, skipped, preservedBlocks: stats.preservedBlocks }, applied: !dryRun && imported > 0 };
+      return { tasks: out, keptText, stats: {
+        imported, skipped, preservedBlocks: stats.preservedBlocks }, applied: !dryRun && imported > 0 };
     });
   }
   history(id, limit = 50) { return this.historyStore.query(id, limit); }

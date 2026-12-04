@@ -3,7 +3,8 @@ const { MarkdownView, TFile } = require("obsidian");
 const { captureAnchor, resolveAnchor, validateAnchor, normalized, lineAt } = require("../../../../orbit-core/collab/comment-anchor");
 const { captureOrigin, captureRange, resolveRange, versionOf, excerpt } = require("../../../../orbit-core/collab/comment-origin");
 const { resolveSelector } = require("../../../../orbit-core/collab/comment-selector");
-const { threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = require("../../../../orbit-core/collab/comment-read-model");
+const { threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf
+} = require("../../../../orbit-core/collab/comment-read-model");
 const { authorsFor, validateAgent } = require("../../../../orbit-core/collab/agent-identity");
 const { inStore } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
@@ -90,13 +91,19 @@ class CommentService {
   async followed(root, path, raw, location) {
     if (raw === null || root.values.anchor.kind === "document" || (location.status === "attached" && location.exact)) return location;
     let follow = null;
-    try { follow = await (this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.announce({ follow: true }) })).follow(root, { path, raw, hash: versionOf(raw).hash }); } catch { return location; }
+    try { follow = await (this.follower ||= createAnchorFollower(this.app, { onCaughtUp: () => this.announce({ follow: true }) })).follow(root,
+      { path, raw, hash: versionOf(raw).hash });
+    } catch {
+      return location;
+      }
     if (!follow) return location;
     const { from, to, ...summary } = follow;
     if (follow.state === "pending" || follow.state === "not-followed") return { ...location, follow: summary };
-    if (follow.state === "ended") return { status: "detached", follow: summary, ...(location.fallback ? { fallback: location.fallback } : {}) };
+    if (follow.state === "ended") return {
+      status: "detached", follow: summary, ...(location.fallback ? { fallback: location.fallback } : {}) };
     const text = normalized(raw);
-    return { status: "attached", from, to, line: lineAt(text, from), exact: follow.state === "unchanged" && location.exact === true, quote: text.slice(from, to), strong: true, follow: summary };
+    return { status: "attached", from, to, line: lineAt(text, from), exact: follow.state === "unchanged" && location.exact === true,
+      quote: text.slice(from, to), strong: true, follow: summary };
   }
   async resolveLocation(root, path, raw) {
     const { location: placed, mode } = this.locate(root, raw);
@@ -120,7 +127,8 @@ class CommentService {
     if (chosen.length) throw coded(`Orbit in Obsidian Personal names the writer itself; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
   }
   async threads(filters = {}) {
-    if (filters && typeof filters === "object" && Object.hasOwn(filters, "author")) throw coded("Orbit in Obsidian Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
+    if (filters && typeof filters === "object" && Object.hasOwn(filters,
+      "author")) throw coded("Orbit in Obsidian Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
     const spec = threadFilter(filters);
     if (!this.healthy()) throw coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
     const roots = this.roots().filter(r => !spec.path || this.onPath(r, spec.path));
@@ -133,19 +141,26 @@ class CommentService {
     if (!root) throw coded("No thread has this ID.", "NOT_FOUND");
     return (await this.models([root]))[0];
   }
-  async pathThreads(path) { return typeof path === "string" && path && this.healthy() ? this.models(this.roots().filter(r => this.pathOf(r) === path)) : []; }
+  async pathThreads(path) {
+    return typeof path === "string" && path && this.healthy() ? this.models(this.roots().filter(r => this.pathOf(r) === path)) : [];
+    }
   async select({ path, selector } = {}) {
     const { file, raw } = await this.sourceOf(path), text = normalized(raw), target = resolveSelector(raw, selector), whole = target.mode === "document";
     return { path: file.path, documentHash: versionOf(raw).hash, mode: target.mode, from: whole ? 0 : target.from, to: whole ? 0 : target.to,
-      startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, target.to) + 1, quote: whole ? "" : excerpt(text, target.from, target.to), length: whole ? 0 : target.to - target.from };
+      startLine: whole ? null : lineAt(text, target.from) + 1, endLine: whole ? null : lineAt(text, target.to) + 1, quote: whole ? "" : excerpt(text,
+        target.from, target.to), length: whole ? 0 : target.to - target.from };
   }
   async createThread({ path, raw, from, to, mode = "text", text, agent = null }) {
     if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
     let anchor;
-    try { anchor = captureAnchor(path, raw, { from, to }); } catch { throw coded("Orbit's own files under Orbit/ take no comments.", "HIDDEN_PATH"); }
+    try { anchor = captureAnchor(path, raw, { from, to });
+    } catch {
+      throw coded("Orbit's own files under Orbit/ take no comments.", "HIDDEN_PATH");
+      }
     const id = newId(), origin = captureOrigin(raw, anchor.kind === "range" ? { state: "range", from, to } : { state: "document" });
     const range = anchor.kind === "range" ? captureRange(raw, anchor, { from, to, mode }) : null;
-    await this.store.append(id, { documentId: id, text, resolved: false, deleted: false, anchor, origin, authors: [...authorsFor(PERSON, agent)], ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}), ...(range ? { range } : {}) });
+    await this.store.append(id, { documentId: id, text, resolved: false, deleted: false, anchor, origin, authors: [...authorsFor(PERSON, agent)],
+      ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}), ...(range ? { range } : {}) });
     return this.thread(id);
   }
   async post(input = {}) {
@@ -153,7 +168,8 @@ class CommentService {
     const { path, selector, text, agent } = input, known = validateAgent(agent);
     if (typeof text !== "string" || !text.trim()) throw coded("Write the comment's text.", "INVALID_ARGUMENT");
     const { file, raw } = await this.sourceOf(path), target = resolveSelector(raw, selector), whole = target.mode === "document";
-    return this.createThread({ path: file.path, raw, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure" ? "structure" : "text", text, agent: known });
+    return this.createThread({ path: file.path, raw, from: whole ? 0 : target.from, to: whole ? 0 : target.to, mode: target.mode === "structure"
+      ? "structure" : "text", text, agent: known });
   }
   async answer({ threadId, parentId = "", text, agent = null, expectedHeads }) {
     if (typeof text !== "string" || !text.trim()) throw coded("Write the reply's text.", "INVALID_ARGUMENT");
@@ -170,7 +186,8 @@ class CommentService {
     const origin = root.values.anchor.kind === "document" ? captureOrigin(raw, { state: "document" })
       : location.status === "attached" && location.to > location.from ? captureOrigin(raw, { state: "range", from: location.from, to: location.to })
       : captureOrigin(raw, { state: "detached", line: Number.isInteger(location.lastLine) ? location.lastLine : 0 });
-    await this.store.append(newId(), { documentId: threadId, parentId: parent.id, text, deleted: false, origin, authors: [...authorsFor(PERSON, agent)], ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}) });
+    await this.store.append(newId(), { documentId: threadId, parentId: parent.id, text, deleted: false, origin, authors: [...authorsFor(PERSON,
+      agent)], ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}) });
     return this.thread(threadId);
   }
   async reply(input = {}) { this.refuseChosenAuthors(input); return this.answer({ ...input, agent: validateAgent(input.agent) }); }
@@ -181,7 +198,8 @@ class CommentService {
     if (field === "resolved" && record.values.documentId !== record.id) throw coded("Only a thread's first comment is resolved or reopened.", "INVALID_ARGUMENT");
     if (!sameHeads(record.heads, expectedHeads)) throw coded("This comment changed. Read the thread again and give its current expectedHeads.", "CONFLICT");
     if (record.values[field] !== value || Object.keys(record.conflicts || {}).length) {
-      await this.store.append(record.id, { [field]: value, authors: [...authorsFor(PERSON, agent)], ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}) }, { parents: record.heads });
+      await this.store.append(record.id, { [field]: value, authors: [...authorsFor(PERSON, agent)], ...(agent ? { agent: { harness: agent.harness,
+        model: agent.model } } : {}) }, { parents: record.heads });
     }
     return this.thread(record.values.documentId);
   }
@@ -211,7 +229,9 @@ class CommentService {
     const ui = this.plugin.commentInterface;
     switch (operation) {
       case "comment.threads": return this.threads(args);
-      case "comment.thread": if (typeof args.id !== "string" || !args.id) throw coded("id names a thread.", "INVALID_ARGUMENT"); return { thread: await this.thread(args.id) };
+      case "comment.thread": if (typeof args.id !== "string" || !args.id) throw coded("id names a thread.", "INVALID_ARGUMENT");
+      return {
+        thread: await this.thread(args.id) };
       case "comment.select": return this.select(args);
       case "comment.post": return this.post(args);
       case "comment.reply": return this.reply(args);

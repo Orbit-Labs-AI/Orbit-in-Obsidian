@@ -27,7 +27,8 @@ function validatePatch(patch, { genesis, root }) {
   const authors = validateAuthors(patch.authors);
   if (agentAuthored(authors)) validateAgent(patch.agent);
   else if (patch.agent !== undefined) throw coded("Only agent content names an agent.", "INVALID_EVENT");
-  if (patch.text !== undefined && (typeof patch.text !== "string" || patch.text.length > TEXT_MAX)) throw coded("A comment's text is a string of at most 20,000 characters.", "INVALID_EVENT");
+  if (patch.text !== undefined && (typeof patch.text !== "string"
+    || patch.text.length > TEXT_MAX)) throw coded("A comment's text is a string of at most 20,000 characters.", "INVALID_EVENT");
   for (const k of ["resolved", "deleted"]) if (patch[k] !== undefined && typeof patch[k] !== "boolean") throw coded(`${k} is true or false.`, "INVALID_EVENT");
   if (patch.anchor !== undefined) validateAnchor(patch.anchor);
   if (patch.range !== undefined) validateRange(patch.range);
@@ -35,7 +36,8 @@ function validatePatch(patch, { genesis, root }) {
     if (typeof patch.text !== "string" || !patch.text.trim()) throw coded("A new comment needs its text.", "INVALID_EVENT");
     if (!ID.test(patch.documentId || "")) throw coded("A comment names its thread.", "INVALID_EVENT");
     validateOrigin(patch.origin);
-    if (root ? Boolean(patch.parentId) || !patch.anchor : !ID.test(patch.parentId || "") || patch.anchor !== undefined || patch.range !== undefined) throw coded("A thread starts with an anchor; a reply names its parent and no anchor.", "INVALID_EVENT");
+    if (root ? Boolean(patch.parentId) || !patch.anchor : !ID.test(patch.parentId || "") || patch.anchor !== undefined
+      || patch.range !== undefined) throw coded("A thread starts with an anchor; a reply names its parent and no anchor.", "INVALID_EVENT");
     if (patch.range !== undefined && patch.anchor?.kind !== "range") throw coded("Only a range anchor carries a range.", "INVALID_EVENT");
   } else {
     if (CREATION.some(k => patch[k] !== undefined)) throw coded("A later change keeps the thread, the parent and the origin of a comment.", "INVALID_EVENT");
@@ -44,9 +46,11 @@ function validatePatch(patch, { genesis, root }) {
   return patch;
 }
 function validateEvent(v) {
-  if (!plain(v) || Object.keys(v).sort().join(",") !== EVENT_KEYS || v.schema !== 1 || v.entity !== "comment") throw coded("Not a comment event of this build.", v?.schema > 1 ? "NEWER_BUILD" : "INVALID_EVENT");
+  if (!plain(v) || Object.keys(v).sort().join(",") !== EVENT_KEYS || v.schema !== 1
+    || v.entity !== "comment") throw coded("Not a comment event of this build.", v?.schema > 1 ? "NEWER_BUILD" : "INVALID_EVENT");
   if (!ID.test(v.id) || !ID.test(v.entityId) || !isoTime(v.at)) throw coded("A comment event needs IDs and a time.", "INVALID_EVENT");
-  if (!Array.isArray(v.parents) || v.parents.length > PARENTS_MAX || v.parents.some(p => !ID.test(p)) || new Set(v.parents).size !== v.parents.length) throw coded("A comment event names its parents by ID.", "INVALID_EVENT");
+  if (!Array.isArray(v.parents) || v.parents.length > PARENTS_MAX || v.parents.some(p => !ID.test(p))
+    || new Set(v.parents).size !== v.parents.length) throw coded("A comment event names its parents by ID.", "INVALID_EVENT");
   const genesis = v.parents.length === 0;
   validatePatch(v.patch, { genesis, root: genesis && v.patch?.documentId === v.entityId });
   return v;
@@ -58,18 +62,25 @@ function topological(events) {
   const ready = events.filter(e => indeg.get(e.id) === 0).sort(order), out = [];
   while (ready.length) {
     const next = ready.shift(); out.push(next);
-    for (const c of children.get(next.id)) { indeg.set(c.id, indeg.get(c.id) - 1); if (indeg.get(c.id) === 0) { ready.push(c); ready.sort(order); } }
+    for (const c of children.get(next.id)) {
+      indeg.set(c.id, indeg.get(c.id) - 1);
+      if (indeg.get(c.id) === 0) {
+        ready.push(c);
+        ready.sort(order);
+      } }
   }
   return { out, children };
 }
 function fold(entityId, events) {
   const genesis = events.filter(e => e.parents.length === 0), ids = new Set(events.map(e => e.id));
   const missing = events.flatMap(e => e.parents.filter(p => !ids.has(p)));
-  if (genesis.length !== 1 || missing.length) return { id: entityId, held: genesis.length > 1 ? "ambiguous-creation" : missing.length ? "missing-parent" : "no-creation", events };
+  if (genesis.length !== 1 || missing.length) return {
+    id: entityId, held: genesis.length > 1 ? "ambiguous-creation" : missing.length ? "missing-parent" : "no-creation", events };
   const { out, children } = topological(events);
   if (out.length !== events.length) return { id: entityId, held: "cycle", events };
   const root = genesis[0].patch.documentId === entityId, valuesAt = new Map(), conflicts = {};
-  if (!root && events.some(e => e.parents.length && ["anchor", "range", "resolved"].some(k => e.patch[k] !== undefined))) return { id: entityId, held: "reply-with-thread-field", events };
+  if (!root && events.some(e => e.parents.length && ["anchor", "range", "resolved"].some(k => e.patch[k] !== undefined))) return {
+    id: entityId, held: "reply-with-thread-field", events };
   for (const e of out) {
     let values;
     if (!e.parents.length) values = { ...e.patch };
@@ -82,19 +93,25 @@ function fold(entityId, events) {
     }
     valuesAt.set(e.id, values);
   }
-  const heads = out.filter(e => children.get(e.id).length === 0), headVals = heads.map(e => valuesAt.get(e.id)), values = { ...headVals.at(-1) };
+  const heads = out.filter(e => children.get(e.id).length === 0), headVals = heads.map(e => valuesAt.get(e.id)), values = {
+    ...headVals.at(-1) };
   for (const k of CHANGES) {
     const seen = [...new Map(headVals.map(v => [JSON.stringify(v[k] ?? null), v[k]])).values()];
     if (heads.length > 1 && seen.length > 1) conflicts[k] = seen;
   }
-  values.owner = PERSON; values.resolved = Boolean(values.resolved); values.deleted = Boolean(values.deleted); values.parentId = values.parentId || "";
+  values.owner = PERSON;
+  values.resolved = Boolean(values.resolved);
+  values.deleted = Boolean(values.deleted);
+  values.parentId = values.parentId || "";
   if (!root) delete values.anchor;
-  return { id: entityId, values, history: out.map(e => ({ id: e.id, at: e.at, actor: PERSON, parents: [...e.parents], patch: e.patch })), heads: heads.map(e => e.id).sort(), conflicts };
+  return { id: entityId, values, history: out.map(e => ({ id: e.id, at: e.at, actor: PERSON, parents: [...e.parents], patch: e.patch })),
+    heads: heads.map(e => e.id).sort(), conflicts };
 }
 
 class CommentStore {
   constructor(app, { onChange = () => {}, logger = null, now = () => new Date() } = {}) {
-    Object.assign(this, { app, onChange, logger, now, files: new Map(), events: new Map(), byEntity: new Map(), records: new Map(), rootIds: new Set(), repliesByRoot: new Map(), held: new Map(), setAside: new Map(), loaded: false, loading: null, revision: 0, writes: Promise.resolve() });
+    Object.assign(this, { app, onChange, logger, now, files: new Map(), events: new Map(), byEntity: new Map(), records: new Map(),
+      rootIds: new Set(), repliesByRoot: new Map(), held: new Map(), setAside: new Map(), loaded: false, loading: null, revision: 0, writes: Promise.resolve() });
   }
   get adapter() { return this.app.vault.adapter; }
   owns(p) { return typeof p === "string" && p.startsWith(`${place("comments")}/`); }

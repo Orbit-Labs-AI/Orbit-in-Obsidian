@@ -5,7 +5,10 @@ const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".o
 function parseIpv4(raw) {
   const s = String(raw || "").trim(), m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
   if (m) { const o = [+m[1], +m[2], +m[3], +m[4]]; return o.every(v => v >= 0 && v <= 255) ? o : null; }
-  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(s)) { const n = Number(s); if (Number.isInteger(n) && n >= 0 && n <= 0xffffffff) return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]; }
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(s)) {
+    const n = Number(s);
+    if (Number.isInteger(n) && n >= 0 && n <= 0xffffffff) return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    }
   return null;
 }
 function isBlockedIpv4(ip, { allowFakeIp = false } = {}) {
@@ -21,12 +24,17 @@ function isBlockedIp(raw, opts = {}) {
   if (!s.includes(":")) return false;
   const md = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(s); if (md) return isBlockedIpv4(md[1], opts);
   const mh = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
-  if (mh) { const hi = parseInt(mh[1], 16), lo = parseInt(mh[2], 16); return isBlockedIpv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255], opts); }
+  if (mh) { const hi = parseInt(mh[1], 16), lo = parseInt(mh[2], 16);
+  return isBlockedIpv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255], opts);
+  }
   if (s === "::" || s === "::1" || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(s)) return true;
   const f = parseInt(s.split(":")[0] || "0", 16);
   return (f & 0xfe00) === 0xfc00 || (f & 0xffc0) === 0xfe80 || (f & 0xff00) === 0xff00 || s.startsWith("2001:db8:") || s.startsWith("2001:0db8:");
 }
-const isBlockedHost = hostname => { const h = String(hostname || "").trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase(); return !h || BLOCKED_HOSTS.has(h) || BLOCKED_SUFFIXES.some(s => h.endsWith(s)) || (!h.includes(".") && !h.includes(":")); };
+const isBlockedHost = hostname => {
+  const h = String(hostname || "").trim().replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  return !h || BLOCKED_HOSTS.has(h) || BLOCKED_SUFFIXES.some(s => h.endsWith(s)) || (!h.includes(".") && !h.includes(":"));
+  };
 const ssrfError = msg => Object.assign(new Error(msg), { code: "SSRF_BLOCKED" });
 function validateUrl(raw, opts = {}) {
   let u; try { u = new URL(String(raw || "").trim()); } catch { throw ssrfError("Invalid URL."); }
@@ -42,7 +50,9 @@ async function assertSafeUrl(raw, opts = {}) {
   const records = await (opts.lookup || ((h, o) => dns.promises.lookup(h, o)))(host, { all: true });
   const list = Array.isArray(records) ? records : [records];
   if (!list.length) throw ssrfError(`Unresolved host: ${host}`);
-  for (const r of list) { const a = typeof r === "string" ? r : r?.address; if (!a || isBlockedIp(a, opts)) throw ssrfError(`Blocked resolved IP: ${a || "empty"}`); }
+  for (const r of list) {
+    const a = typeof r === "string" ? r : r?.address;
+    if (!a || isBlockedIp(a, opts)) throw ssrfError(`Blocked resolved IP: ${a || "empty"}`); }
   return u;
 }
 module.exports = { parseIpv4, isBlockedIpv4, isBlockedIp, isBlockedHost, validateUrl, assertSafeUrl };

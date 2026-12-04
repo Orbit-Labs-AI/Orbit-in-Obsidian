@@ -27,7 +27,8 @@ function versionCommits(items) {
     if (item.deleted) { gap = true; continue; }
     if (item.relatedpath) continue;
     const status = !prev || gap ? "A" : prev.path !== item.path ? "R" : "M";
-    commits.push({ sha: syncId(item.uid), parents: status === "A" ? [] : [syncId(prev.uid)], at: item.ts, login: SYNC, message: "", paths: [{ status, path: item.path, oldPath: status === "A" ? "" : prev.path }] });
+    commits.push({ sha: syncId(item.uid), parents: status === "A" ? [] : [syncId(prev.uid)], at: item.ts, login: SYNC, message: "", paths: [{ status,
+      path: item.path, oldPath: status === "A" ? "" : prev.path }] });
     prev = item; gap = false;
   }
   return commits;

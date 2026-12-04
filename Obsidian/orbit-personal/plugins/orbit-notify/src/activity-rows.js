@@ -13,7 +13,10 @@ const isMd = p => /\.md$/i.test(p || ""), base = p => String(p || "").split("/")
 const parentOf = p => { const s = String(p || ""), i = s.lastIndexOf("/"); return i < 0 ? "" : s.slice(0, i); };
 const areaOf = p => { const s = String(p || ""), i = s.indexOf("/"); return i < 0 ? "" : s.slice(0, i); };
 const tail = (s, n) => { const v = String(s || ""); return v.length <= n ? v : `…${v.slice(-(n - 1))}`; };
-const folderLabel = (f, n = 22) => { const ps = String(f || "").split("/").filter(Boolean); return ps.length ? tail(ps.slice(-2).join(" / "), n) : ""; };
+const folderLabel = (f, n = 22) => {
+  const ps = String(f || "").split("/").filter(Boolean);
+  return ps.length ? tail(ps.slice(-2).join(" / "), n) : "";
+  };
 const newest = (a, b) => b.at - a.at || String(a.path || a.id || "").localeCompare(String(b.path || b.id || ""));
 const addM = (m, k, x) => (m.get(k) || m.set(k, new Set()).get(k)).add(x);
 const takeM = (m, k) => { const s = m.get(k); m.delete(k); return s || []; };
@@ -37,10 +40,20 @@ function pageRows(entries) {
   for (const e of entries || []) for (const [c, p, fr] of e.changes || []) {
     if (!"AMDR".includes(c) || !(isMd(p) || (c === "R" && isMd(fr)))) continue;
     const ren = c === "R" && fr !== p;
-    if (ren) for (const id of takeM(at, fr)) { const r = rows.get(id), nk = key(r.source, p); rows.delete(id); r.path = p; rows.set(nk, r); addM(at, p, nk); }
+    if (ren) for (const id of takeM(at, fr)) {
+      const r = rows.get(id), nk = key(r.source, p);
+      rows.delete(id);
+      r.path = p;
+      rows.set(nk, r);
+      addM(at, p, nk);
+      }
     const k = key(e.source, p);
     let r = rows.get(k);
-    if (!r) { r = { source: e.source, path: p, start: ren ? fr : p, created: c === "A", deleted: false, renamed: false, edits: 0, at: 0 }; rows.set(k, r); addM(at, p, k); }
+    if (!r) { r = {
+      source: e.source, path: p, start: ren ? fr : p, created: c === "A", deleted: false, renamed: false, edits: 0, at: 0 };
+      rows.set(k, r);
+      addM(at, p, k);
+      }
     else if (c === "A") { r.deleted = false; r.edits++; }
     r.at = Math.max(r.at, e.at);
     if (c === "M") r.edits++;
@@ -53,9 +66,16 @@ function pageRows(entries) {
 
 const placeRows = (rows, { exists, shown = () => true }) => (rows || []).filter(r => (r.action === "deleted" ? !exists(r.path) : exists(r.path)) && shown(r.path))
   .map(r => ({ ...r, type: r.action, ...(r.action !== "deleted" && r.renamed && r.start !== r.path ? { from: r.start } : {}) }));
-const attachmentRows = (es, { exists, shown = () => true }) => trackRows(es, (e, [c, p]) => (c === "A" && !isMd(p) ? [`${e.source}\0${p}`, { type: "attachment", source: e.source, path: p, at: e.at }] : null), false).filter(r => exists(r.path) && shown(r.path));
-const reviewRows = es => trackRows(es, (e, [c, p, ex]) => (c === "V" ? [`${e.source}\0${p}\0${ex}`, { type: ex === "requested" ? "review" : ex, source: e.source, at: e.at, path: p }] : null), true);
-const taskRows = es => { const m = new Map(); for (const e of es || []) for (const [c, id, st] of e.changes || []) if (c === "T") m.set(`${e.source}\0${id}\0${st}`, { type: st === "completed" ? "completed" : "task", source: e.source, at: e.at, id }); return [...m.values()]; };
+const attachmentRows = (es, { exists, shown = () => true }) => trackRows(es, (e, [c, p]) => (c === "A" && !isMd(p)
+  ? [`${e.source}\0${p}`, { type: "attachment", source: e.source, path: p, at: e.at }] : null), false).filter(r => exists(r.path) && shown(r.path));
+const reviewRows = es => trackRows(es, (e, [c, p, ex]) => (c === "V"
+  ? [`${e.source}\0${p}\0${ex}`, { type: ex === "requested" ? "review" : ex, source: e.source, at: e.at, path: p }] : null), true);
+const taskRows = es => {
+  const m = new Map();
+  for (const e of es || []) for (const [c, id, st] of e.changes
+    || []) if (c === "T") m.set(`${e.source}\0${id}\0${st}`, { type: st === "completed" ? "completed" : "task", source: e.source, at: e.at, id });
+  return [...m.values()];
+  };
 
 function passes(ev, { sources = [], hidden = HIDDEN_TYPES, query = "", text = () => "" } = {}) {
   if (sources.length && !sources.includes(ev.source)) return false;
@@ -64,7 +84,8 @@ function passes(ev, { sources = [], hidden = HIDDEN_TYPES, query = "", text = ()
   return !q || String(text(ev) || "").toLocaleLowerCase().includes(q);
 }
 
-const aggregate = es => [...(es || [])].map((e, i) => ({ ...e, key: `${e.type}:${e.source || ""}:${e.path || e.id || i}`, area: e.type === "task" || e.type === "completed" ? TASKS : areaOf(e.path) })).sort(newest);
+const aggregate = es => [...(es || [])].map((e, i) => ({ ...e, key: `${e.type}:${e.source || ""}:${e.path || e.id
+  || i}`, area: e.type === "task" || e.type === "completed" ? TASKS : areaOf(e.path) })).sort(newest);
 
 function repeatedNames(rows) {
   const ps = new Map();
@@ -87,4 +108,6 @@ function groupRows(rows, g = "day") {
   return [...m.values()].sort((a, b) => b.rows[0].at - a.rows[0].at || a.key.localeCompare(b.key));
 }
 
-module.exports = { TYPES, TYPE_IDS, HIDDEN_TYPES, TASKS, parentOf, folderLabel, pageRows, placeRows, attachmentRows, taskRows, reviewRows, passes, aggregate, repeatedNames, pageTitle, dayKey, groupRows };
+module.exports = {
+  TYPES, TYPE_IDS, HIDDEN_TYPES, TASKS, parentOf, folderLabel, pageRows, placeRows, attachmentRows, taskRows, reviewRows, passes, aggregate,
+    repeatedNames, pageTitle, dayKey, groupRows };

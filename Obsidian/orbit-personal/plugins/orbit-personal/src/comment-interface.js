@@ -55,7 +55,8 @@ class CommentInterface {
     if (path) { if (this.dirtyPaths) this.dirtyPaths.add(path); }
     else this.dirtyPaths = null;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(e => this.plugin.logger?.warn?.("comments.locations-failed", { error: e?.name || "Error" })); }, delay);
+    this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(e => this.plugin.logger?.warn?.("comments.locations-failed",
+      { error: e?.name || "Error" })); }, delay);
   }
   created(p) {
     if (!commentable(p) || !this.service?.roots().some(r => this.service.onPath(r, p))) return false;
@@ -127,7 +128,10 @@ class CommentInterface {
           if (typeof raw === "string") { if (!byPath.has(p)) byPath.set(p, new Set()); byPath.get(p).add(root.id); }
         }
         if (!partial && next.size !== this.locations.size) changed = true;
-        for (const [p, raw] of texts) if (typeof raw === "string" && commentable(p)) { const prev = this.documents.get(p); if (this.remember(p, raw, false) !== prev) changed = true; }
+        for (const [p, raw] of texts) if (typeof raw === "string" && commentable(p)) {
+          const prev = this.documents.get(p);
+          if (this.remember(p, raw, false) !== prev) changed = true;
+          }
         if (!changed && byPath.size !== this.pathTopics.size) changed = true;
         if (!changed) for (const [p, ids] of byPath) {
           const prev = this.pathTopics.get(p);
@@ -167,7 +171,8 @@ class CommentInterface {
     const text = normalized(raw);
     if (to > text.length) throw new Error("Selection is outside the saved document.");
     const anchor = captureAnchor(path, raw, { from, to: legacyEnd(text, from, to) });
-    this.captures.set(captureKey(anchor), { range: captureRange(raw, anchor, { from, to, mode: mode === "structure" ? "structure" : "text" }), origin: captureOrigin(raw, { state: "range", from, to }) });
+    this.captures.set(captureKey(anchor), { range: captureRange(raw, anchor, { from, to, mode: mode === "structure" ? "structure" : "text" }),
+      origin: captureOrigin(raw, { state: "range", from, to }) });
     if (this.captures.size > 32) this.captures.delete(this.captures.keys().next().value);
     return anchor;
   }
@@ -224,7 +229,8 @@ class CommentInterface {
     return this.write(id, patch, options?.expectedHeads);
   }
   async resolve(id, resolved, options = {}) {
-    if (!this.service?.rootOf(id) || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    if (!this.service?.rootOf(id) || typeof resolved !== "boolean"
+      || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
     return this.write(id, { resolved }, options.expectedHeads);
   }
   async reattach(id, anchor, options = {}) {
@@ -239,7 +245,9 @@ class CommentInterface {
   remove(id, options = {}) { return this.write(id, { deleted: true }, options?.expectedHeads); }
   attribution(record) {
     const v = record?.values;
-    return Array.isArray(v?.authors) && v.authors.length && v.agent ? { authors: v.authors.filter(a => a !== PERSON), agent: v.agent } : null;
+    return Array.isArray(v?.authors) && v.authors.length && v.agent ? {
+      authors: v.authors.filter(a => a !== PERSON), agent: v.agent
+    } : null;
   }
   threads(f) { return this.service.threads(f); }
   thread(id) { return this.service.thread(id); }
@@ -252,7 +260,8 @@ const personalAdapter = plugin => Object.freeze({
   service: () => plugin.disposed || !plugin.commentInterface?.healthy() ? null : plugin.commentInterface.api(),
   can: () => true, text: k => k === "replying-to" ? "" : undefined,
   get catalogs() { return [require("../../../../orbit-core/locales/personal/comments-ui")]; },
-  events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]), service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
+  events: Object.freeze({ thread: Object.freeze([EVENT]), sidebar: Object.freeze([EVENT]), posted: Object.freeze([EVENT]),
+    service: Object.freeze([EVENT]), legacy: Object.freeze([EVENT]) }),
   store: ROOT, hidden: p => !commentable(p),
   loadSettings: () => ({ ...(plugin.settings?.comments || {}) }),
   saveSettings: values => plugin.updateSettings({ comments: values }),
@@ -260,6 +269,10 @@ const personalAdapter = plugin => Object.freeze({
 });
 
 class PersonalComments extends CommentsCorePlugin {
-  constructor(plugin) { super(plugin.app, plugin.manifest); this.host = plugin; this.adapter = plugin.commentsAdapter || personalAdapter(plugin); }
+  constructor(plugin) {
+    super(plugin.app, plugin.manifest);
+    this.host = plugin;
+    this.adapter = plugin.commentsAdapter || personalAdapter(plugin);
+    }
 }
 module.exports = { CommentInterface, PersonalComments, personalAdapter, commentable };

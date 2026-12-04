@@ -22,10 +22,12 @@ function recoveryPlugin(app) {
 }
 function readIndex(db, mode = "readonly") {
   const store = db.transaction(STORE, mode)?.store, index = typeof store?.index === "function" ? store.index(INDEX) : null;
-  if (!index || (typeof index.openCursor !== "function" && typeof index.getAll !== "function")) throw Object.assign(new Error("File recovery's store changed."), { code: "ORBIT_RECOVERY_UNSUPPORTED" });
+  if (!index || (typeof index.openCursor !== "function" && typeof index.getAll !== "function")) throw Object.assign(new Error("File recovery's store changed."),
+    { code: "ORBIT_RECOVERY_UNSUPPORTED" });
   return { store, index };
 }
-const snapshotCommits = list => list.map((s, i) => ({ sha: s.id, parents: i ? [list[i - 1].id] : [], at: s.ts, login: RECOVERY, message: "", paths: [{ status: i ? "M" : "A", path: s.path, oldPath: i ? s.path : "" }] }));
+const snapshotCommits = list => list.map((s, i) => ({ sha: s.id, parents: i ? [list[i - 1].id] : [], at: s.ts, login: RECOVERY, message: "",
+  paths: [{ status: i ? "M" : "A", path: s.path, oldPath: i ? s.path : "" }] }));
 
 class RecoverySource {
   constructor(app) { Object.assign(this, { app, keys: new Map(), texts: new TextCache(), reading: new Map(), disposed: false }); }
@@ -35,7 +37,9 @@ class RecoverySource {
       if (!v || typeof v.data !== "string" || !Number.isFinite(v.ts) || v.path !== path) return;
       found.push({ key, ts: v.ts, path, print: fingerprint(v.data), large: utf8Bytes(v.data) > TEXT_MAX });
     };
-    if (typeof index.openCursor === "function") { for (let c = await index.openCursor(path); c && !this.disposed; c = await c.continue()) add(c.primaryKey, c.value); }
+    if (typeof index.openCursor === "function") {
+      for (let c = await index.openCursor(path); c && !this.disposed; c = await c.continue()) add(c.primaryKey, c.value);
+      }
     else for (const v of await index.getAll(path)) add(null, v);
     found.sort((a, b) => a.ts - b.ts);
     const kept = [], seen = new Map();
@@ -47,10 +51,15 @@ class RecoverySource {
     const found = recoveryPlugin(this.app);
     if (found.state !== "ok") return { changes: [], full: false, revision: "", state: found.state };
     let list;
-    try { list = await this.snapshots(found.db, path); } catch (error) { return { changes: [], full: false, revision: "", state: error?.code === "ORBIT_RECOVERY_UNSUPPORTED" ? "unsupported" : "failed" }; }
+    try { list = await this.snapshots(found.db, path);
+    } catch (error) {
+      return {
+        changes: [], full: false, revision: "", state: error?.code === "ORBIT_RECOVERY_UNSUPPORTED" ? "unsupported" : "failed" };
+        }
     const recent = list.slice(-limit);
     for (const s of recent) this.keys.set(s.id, s);
-    return { changes: computeChanges(snapshotCommits(recent), path).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit, revision: recent.at(-1)?.id || "", state: "ok" };
+    return { changes: computeChanges(snapshotCommits(recent), path).map(c => ({ ...c, editor: RECOVERY })), full: list.length > limit,
+      revision: recent.at(-1)?.id || "", state: "ok" };
   }
   text(id) {
     const cached = this.texts.get(id);

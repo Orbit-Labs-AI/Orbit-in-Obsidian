@@ -10,7 +10,10 @@ registerCatalogs([() => require('../../../../orbit-core/locales/personal/common'
 
 module.exports = class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   constructor(...a) { super(...a); this.diagnostics = null; this.suite = new PersonalSuite(this); }
-  async onload() { configureI18n(() => ((this.suite.suiteLanguage() ?? (isChinese() ? 'zh' : 'en')) === 'en' ? 'en' : 'zh-CN')); return super.onload(); }
+  async onload() {
+    configureI18n(() => ((this.suite.suiteLanguage() ?? (isChinese() ? 'zh' : 'en')) === 'en' ? 'en' : 'zh-CN'));
+    return super.onload();
+    }
   addMenuItems(m, fs, src = null, leaf = null) {
     super.addMenuItems(m, fs, src, leaf);
     const xs = (fs || []).filter(x => x?.path && !x.isRoot?.());

@@ -5,22 +5,40 @@ const TIMEOUT_MS = 12000, MAX_REDIRECTS = 5, MAX_HEAD = 131072, MAX_JSON = 52428
 const ENT = Object.freeze({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#x27;": "'" });
 const decodeHtml = s => String(s || "").replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, m => ENT[m.toLowerCase()] || m).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
 const syndicationToken = id => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
-const decompress = res => { const e = String(res.headers?.["content-encoding"] || "").toLowerCase().trim(); return e === "br" ? res.pipe(zlib.createBrotliDecompress()) : e === "gzip" ? res.pipe(zlib.createGunzip()) : e === "deflate" ? res.pipe(zlib.createInflate()) : res; };
+const decompress = res => {
+  const e = String(res.headers?.["content-encoding"] || "").toLowerCase().trim();
+  return e === "br" ? res.pipe(zlib.createBrotliDecompress()) : e === "gzip" ? res.pipe(zlib.createGunzip()) : e === "deflate" ? res.pipe(zlib.createInflate()) : res;
+  };
 async function fetchSafeStream(rawUrl, opts = {}) {
-  const maxBytes = opts.maxBytes ?? MAX_JSON, stopHead = Boolean(opts.stopOnHeadEnd), headers = { "User-Agent": "Orbit-Cards/0.0.9", "Accept-Encoding": "br, gzip, deflate", ...(opts.headers || {}) };
+  const maxBytes = opts.maxBytes ?? MAX_JSON, stopHead = Boolean(opts.stopOnHeadEnd), headers = {
+    "User-Agent": "Orbit-Cards/0.0.9", "Accept-Encoding": "br, gzip, deflate", ...(opts.headers || {}) };
   let cur = String(rawUrl || "");
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const u = await assertSafeUrl(cur, opts), transport = opts.requestImpl || (u.protocol === "https:" ? https.request : http.request);
     const out = await new Promise((resolve, reject) => {
       const req = transport(u, { method: "GET", headers, timeout: opts.timeoutMs || TIMEOUT_MS }, res => {
         const status = res.statusCode || 0;
-        if (status >= 300 && status < 400 && res.headers?.location) { res.resume(); resolve({ redirect: new URL(res.headers.location, u).href }); return; }
+        if (status >= 300 && status < 400 && res.headers?.location) {
+          res.resume();
+          resolve({ redirect: new URL(res.headers.location, u).href });
+          return;
+          }
         const stream = decompress(res), chunks = [];
         let bytes = 0, abortedEarly = false, done = false;
-        const finish = err => { if (done) return; done = true; if (err && !abortedEarly) reject(err); else resolve({ status, headers: res.headers || {}, body: Buffer.concat(chunks).toString("utf8"), url: u.href, abortedEarly }); };
+        const finish = err => {
+          if (done) return;
+          done = true;
+          if (err && !abortedEarly) reject(err);
+          else resolve({ status, headers: res.headers || {}, body: Buffer.concat(chunks).toString("utf8"), url: u.href, abortedEarly });
+          };
         stream.on("data", chunk => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); bytes += buf.length; chunks.push(buf);
-          if ((stopHead && /<\/head>/i.test(Buffer.concat(chunks).toString("utf8"))) || bytes >= maxBytes) { abortedEarly = true; req.destroy(); stream.destroy(); finish(); }
+          if ((stopHead && /<\/head>/i.test(Buffer.concat(chunks).toString("utf8"))) || bytes >= maxBytes) {
+            abortedEarly = true;
+            req.destroy();
+            stream.destroy();
+            finish();
+            }
         });
         stream.on("end", () => finish()); stream.on("error", err => finish(err));
       });
@@ -40,8 +58,15 @@ function parseOgHtml(html, url) {
   }
   const titleTag = decodeHtml(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1] || "").trim(), host = new URL(url).hostname.replace(/^www\./, "");
   let image = meta["og:image"] || meta["twitter:image"] || "";
-  if (image) { try { const iu = new URL(image, url); image = iu.protocol === "https:" || iu.protocol === "http:" ? iu.href : ""; } catch { image = ""; } }
-  return { kind: "web", url, site: meta["og:site_name"] || host, title: meta["og:title"] || meta["twitter:title"] || titleTag || host, description: meta["og:description"] || meta.description || "", image };
+  if (image) {
+    try {
+      const iu = new URL(image, url);
+      image = iu.protocol === "https:" || iu.protocol === "http:" ? iu.href : "";
+    } catch {
+      image = "";
+    } }
+  return { kind: "web", url, site: meta["og:site_name"] || host, title: meta["og:title"] || meta["twitter:title"] || titleTag || host,
+    description: meta["og:description"] || meta.description || "", image };
 }
 async function fetchXCard(info, opts = {}) {
   const syn = await fetchSafeStream(`https://cdn.syndication.twimg.com/tweet-result?id=${info.id}&lang=en&token=${syndicationToken(info.id)}`, opts);
@@ -50,15 +75,24 @@ async function fetchXCard(info, opts = {}) {
   if (raw?.__typename === "TweetWithVisibilityResults" && raw.tweet) raw = raw.tweet;
   if (raw?.__typename === "TweetTombstone" || raw?.tombstone) return { state: "gone" };
   if (raw?.id_str && raw.user) {
-    const handle = String(raw.user.screen_name || info.handle || ""), media = (raw.mediaDetails || []).map(m => m.media_url_https).filter(u => typeof u === "string" && u.startsWith("https://")).slice(0, 4);
-    return { state: "ok", card: { kind: "x", id: raw.id_str, url: `https://x.com/${handle || "i"}/status/${raw.id_str}`, poster: { name: String(raw.user.name || handle), handle, avatar: raw.user.profile_image_url_https || "" }, text: decodeHtml(String(raw.text || "")), created: raw.created_at || "", media, replies: raw.conversation_count ?? null, likes: raw.favorite_count ?? null } };
+    const handle = String(raw.user.screen_name || info.handle || ""), media = (raw.mediaDetails
+      || []).map(m => m.media_url_https).filter(u => typeof u === "string" && u.startsWith("https://")).slice(0, 4);
+    return { state: "ok", card: {
+      kind: "x", id: raw.id_str, url: `https://x.com/${handle || "i"}/status/${raw.id_str}`, poster: {
+        name: String(raw.user.name || handle), handle, avatar: raw.user.profile_image_url_https || "" }, text: decodeHtml(String(raw.text || "")),
+          created: raw.created_at || "", media, replies: raw.conversation_count ?? null, likes: raw.favorite_count ?? null
+      } };
   }
   const oe = await fetchSafeStream(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(info.url)}`, opts);
   if (oe.status === 404) return { state: "gone" };
   if (oe.status === 200) {
-    const d = JSON.parse(oe.body), para = decodeHtml(String(d.html || "").replace(/<br\s*\/?>/gi, "\n").match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1]?.replace(/<[^>]+>/g, "") || "").trim();
+    const d = JSON.parse(oe.body), para = decodeHtml(String(d.html || "").replace(/<br\s*\/?>/gi,
+      "\n").match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1]?.replace(/<[^>]+>/g, "") || "").trim();
     const handle = /\/([^/?#]+)\/?$/.exec(String(d.author_url || ""))?.[1] || info.handle || "";
-    return { state: "ok", card: { kind: "x", id: info.id, url: info.url, poster: { name: String(d.author_name || handle), handle, avatar: "" }, text: para, created: "", media: [], replies: null, likes: null } };
+    return { state: "ok", card: {
+      kind: "x", id: info.id, url: info.url, poster: {
+        name: String(d.author_name || handle), handle, avatar: "" }, text: para, created: "", media: [], replies: null, likes: null
+      } };
   }
   throw new Error(`X fetch HTTP ${syn.status}`);
 }
@@ -73,7 +107,11 @@ async function fetchGitHubCard(info, opts = {}) {
   if (res.status === 404) return { state: "gone" };
   if (res.status !== 200) throw new Error(`GitHub HTTP ${res.status}`);
   const d = JSON.parse(res.body);
-  return { state: "ok", card: { kind: "github", repo: info.repo, itemKind: info.itemKind, number: info.number, url: d.html_url || info.url, title: d.title || d.full_name || info.repo, description: String(d.description || d.body || "").slice(0, 240), state: d.merged ? "merged" : (d.state || "repo"), handle: d.user?.login || d.owner?.login || "", stars: d.stargazers_count ?? null, updatedAt: d.updated_at || "" } };
+  return { state: "ok", card: {
+    kind: "github", repo: info.repo, itemKind: info.itemKind, number: info.number, url: d.html_url || info.url, title: d.title || d.full_name
+      || info.repo, description: String(d.description || d.body || "").slice(0, 240), state: d.merged ? "merged" : (d.state || "repo"),
+      handle: d.user?.login || d.owner?.login || "", stars: d.stargazers_count ?? null, updatedAt: d.updated_at || ""
+  } };
 }
 async function fetchCard(rawUrl, opts = {}) {
   const info = classifyUrl(rawUrl); if (!info) throw new Error("Unsupported URL");

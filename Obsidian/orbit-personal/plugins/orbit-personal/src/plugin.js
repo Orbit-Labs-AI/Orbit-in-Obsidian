@@ -72,7 +72,8 @@ function textWidthSettingsFrom(v) {
   return {
     textWidthSlider: typeof v.textWidthSlider === "boolean" ? v.textWidthSlider : d.textWidthSlider,
     textWidthDefault: Number.isInteger(v.textWidthDefault) && v.textWidthDefault >= textWidth.MIN && v.textWidthDefault <= textWidth.MAX ? v.textWidthDefault : d.textWidthDefault,
-    textWidthSliderLength: Number.isInteger(v.textWidthSliderLength) && v.textWidthSliderLength >= textWidth.SLIDER_LENGTH.min && v.textWidthSliderLength <= textWidth.SLIDER_LENGTH.max ? v.textWidthSliderLength : d.textWidthSliderLength,
+    textWidthSliderLength: Number.isInteger(v.textWidthSliderLength) && v.textWidthSliderLength >= textWidth.SLIDER_LENGTH.min && v.textWidthSliderLength <= textWidth.SLIDER_LENGTH.max
+      ? v.textWidthSliderLength : d.textWidthSliderLength,
   };
 }
 function commentSettings(v) {
@@ -137,7 +138,8 @@ class OrbitPersonalPlugin extends Plugin {
         tasks: this.workspaceService,
         choices: this.api.choices,
         lifecycle: this.api.lifecycle,
-        store: { version: 1, inStore, place, deviceId: () => this.disposed ? null : this.deviceId(), ready: () => this.ready(), preferences: () => this.preferences(), properties: this.api.properties },
+        store: { version: 1, inStore, place, deviceId: () => this.disposed ? null : this.deviceId(), ready: () => this.ready(),
+          preferences: () => this.preferences(), properties: this.api.properties },
         changes: historyCapability({ threads: p => this.commentService.pathThreads(p), reveal: r => this.commentService.reveal(r) }),
       },
     });
@@ -177,7 +179,8 @@ class OrbitPersonalPlugin extends Plugin {
         void this.commentService.moved(f, old).catch(e => this.logger?.warn?.("comments.move-failed", { error: e?.name || "Error" }));
         if (f?.path && old) void this.choiceService.renameNote(old, f.path).catch(() => {});
       }));
-      void this.commentService.start().then(() => { if (!this.disposed) this.commentInterface.start(); }).catch(e => this.logger?.warn?.("comments.load-failed", { error: e?.name || "Error" }));
+      void this.commentService.start().then(() => { if (!this.disposed) this.commentInterface.start(); }).catch(e => this.logger?.warn?.("comments.load-failed",
+        { error: e?.name || "Error" }));
       this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
       this.reviewService.start();
       this.textWidth?.start();
@@ -271,7 +274,8 @@ class OrbitPersonalPlugin extends Plugin {
       reviews: bind(this.reviewService, ["revision", "get", "list", "transition", "timeline", "request", "revised"]),
       choices: bind(this.choiceService, ["revision", "list", "get", "create", "update", "conclude", "archive", "remove", "restore", "revisitDue", "subscribe"]),
       lifecycle: bind(this.lifecycleService, ["impact", "apply", "restore", "scanAttachments", "collectOrphans", "health"]),
-      comments: bind(this.commentService, ["threads", "thread", "pathThreads", "threadsRevision", "reveal", "subscribe"], { reply: i => this.commentService.personReply(i), setState: i => this.commentService.personState(i) }),
+      comments: bind(this.commentService, ["threads", "thread", "pathThreads", "threadsRevision", "reveal", "subscribe"],
+        { reply: i => this.commentService.personReply(i), setState: i => this.commentService.personState(i) }),
     };
     const api = {
       version: 1, build: this.build(), workspace: this.workspaceService, router: this.router,
@@ -289,10 +293,20 @@ class OrbitPersonalPlugin extends Plugin {
   build() { return this.manifest?.version || "0.0.0"; }
   errors() { return !this.disposed && this.issues.startup ? [{ message: this.issues.startup }] : []; }
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
-  subscribe(fn) { if (typeof fn !== "function") throw new TypeError("subscribe takes a function."); this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  subscribe(fn) {
+    if (typeof fn !== "function") throw new TypeError("subscribe takes a function.");
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+    }
   assertActive() { if (this.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable the plugin and try again.")); }
-  assertScope() { this.assertActive(); if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment.")); }
-  assertReady() { this.assertActive(); if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment.")); }
+  assertScope() {
+    this.assertActive();
+    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    }
+  assertReady() {
+    this.assertActive();
+    if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
+    }
 
   async request(request) {
     this.assertActive();
@@ -305,9 +319,14 @@ class OrbitPersonalPlugin extends Plugin {
     }
     switch (operation) {
       case "workspace.query": this.assertReady(); return ws.query(args);
-      case "workspace.scan": this.assertReady(); await ws.scan(); this.quarantineIssue(); return { items: ws.count(), diagnostics: ws.diagnostics, quarantined: ws.quarantined() };
+      case "workspace.scan": this.assertReady();
+      await ws.scan();
+      this.quarantineIssue();
+      return {
+        items: ws.count(), diagnostics: ws.diagnostics, quarantined: ws.quarantined() };
       case "workspace.canvas": this.assertReady(); return ws.exportCanvas(args.ids, { title: args.title });
-      case "workspace.migrate": this.assertReady(); return ws.migrateFromMarkdown(args.path || place("tasks"), { dryRun: args.dryRun === true });
+      case "workspace.migrate": this.assertReady();
+      return ws.migrateFromMarkdown(args.path || place("tasks"), { dryRun: args.dryRun === true });
       case "task.create": this.assertReady(); return ws.createTask(args.values);
       case "task.update":
         this.assertReady();
@@ -315,13 +334,24 @@ class OrbitPersonalPlugin extends Plugin {
         if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
         return ws.updateTask(args.id, args.patch, { expectedHeads: args.expectedHeads });
       case "task.toggle": this.assertReady(); return ws.toggleTask(args.id, args.expectedHeads);
-      case "task.link": case "task.unlink": this.assertReady(); return ws.linkDocument(args.taskId, args.path, args.expectedHeads, operation === "task.link");
+      case "task.link": case "task.unlink": this.assertReady();
+      return ws.linkDocument(args.taskId, args.path, args.expectedHeads, operation === "task.link");
       case "history.query": this.assertReady(); return ws.history(args.id, args.limit || 50);
       case "board.layout.get": this.assertReady(); return ws.boardLayout();
       case "board.layout.set": this.assertReady(); return ws.setBoardLayout(args);
       case "scope.get": this.assertScope(); return copy(ws.scope);
-      case "scope.set": { this.assertScope(); const scope = await ws.configure(scopePatch(args)); if (!this.started) await this.start(); return scope; }
-      case "reminders.list": { this.assertReady(); const rows = this.reminderService.list(); this.reminderService.keepAlive?.(rows); return rows; }
+      case "scope.set": {
+        this.assertScope();
+        const scope = await ws.configure(scopePatch(args));
+        if (!this.started) await this.start();
+        return scope;
+        }
+      case "reminders.list": {
+        this.assertReady();
+        const rows = this.reminderService.list();
+        this.reminderService.keepAlive?.(rows);
+        return rows;
+        }
       case "review.list": return reviews.list();
       case "review.get": return reviews.get(args.path);
       case "review.request": return reviews.request(args.path);
@@ -349,7 +379,11 @@ class OrbitPersonalPlugin extends Plugin {
 
   createStatus() {
     const el = this.statusEl = this.addStatusBarItem();
-    el.addClass("orbit-personal-status"); el.setAttribute("role", "button"); el.setAttribute("tabindex", "0"); el.setAttribute("data-tooltip-position", "top"); el.hidden = true;
+    el.addClass("orbit-personal-status");
+    el.setAttribute("role", "button");
+    el.setAttribute("tabindex", "0");
+    el.setAttribute("data-tooltip-position", "top");
+    el.hidden = true;
     setIcon(el.createSpan({ cls: "orbit-personal-status-icon", attr: { "aria-hidden": "true" } }), "alert-circle");
     this.statusText = el.createSpan();
     this.registerDomEvent(el, "click", () => this.openStatus());
@@ -394,7 +428,8 @@ class OrbitPersonalPlugin extends Plugin {
       if (!checking) void this.openHistory(f.path);
       return true;
     } });
-    this.addCommand({ id: "insert-choice", name: t("Insert choice record"), editorCallback: (editor, view) => { void this.choiceService.insertFromEditor(editor, view?.file).catch(e => this.notifyError(e)); } });
+    this.addCommand({ id: "insert-choice", name: t("Insert choice record"), editorCallback: (editor,
+      view) => { void this.choiceService.insertFromEditor(editor, view?.file).catch(e => this.notifyError(e)); } });
     this.addCommand({ id: "archive-note-safely", name: t("Archive note safely"), checkCallback: checking => {
       const f = this.app.workspace.getActiveFile?.();
       if (!(f instanceof TFile) || f.extension !== "md" || inStore(f.path)) return false;
@@ -414,7 +449,8 @@ class OrbitPersonalPlugin extends Plugin {
   async loadSettings() {
     let data = null;
     try { data = await this.loadData(); }
-    catch (e) { this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: messageOf(e) }))); }
+    catch (e) { this.setIssue("settings", new Error(t("Orbit could not read its settings, so it uses the defaults: {error}", { error: messageOf(e) })));
+    }
     this.settings = settingsFrom(data);
   }
   async updateSettings(patch) {

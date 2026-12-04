@@ -3,7 +3,8 @@ const { createHash } = require("node:crypto");
 const { place, deviceFile, deviceFileOf, monthFolder, ensureFolder } = require("../../../core/store-layout");
 const { assertPhysicalPath } = require("../../../../orbit-core/markdown/markdown");
 
-const RECORDED = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy", "links", "note", "archived"]);
+const RECORDED = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
+  "links", "note", "archived"]);
 const EVENTS = Object.freeze(["created", "changed", "removed"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -11,7 +12,8 @@ const recordedText = text => typeof text === "string" && text.length > TEXT_LIMI
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const empty = v => v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && !v.length);
 const compareIso = (a, b) => (Date.parse(a) - Date.parse(b)) || (a < b ? -1 : a > b ? 1 : 0);
-const stable = v => Array.isArray(v) ? `[${v.map(stable).join(",")}]` : plain(v) ? `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : (JSON.stringify(v) ?? "null");
+const stable = v => Array.isArray(v) ? `[${v.map(stable).join(",")}]` : plain(v)
+  ? `{${Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : (JSON.stringify(v) ?? "null");
 const validLine = v => plain(v) && v.v === 1 && typeof v.at === "string" && Number.isFinite(Date.parse(v.at)) && ID.test(v.id || "") && EVENTS.includes(v.event);
 
 function observedItem(record) {

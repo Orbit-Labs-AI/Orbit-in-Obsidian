@@ -18,7 +18,8 @@ const SOURCES = Object.freeze({
   [RECOVERY]: Object.freeze({ name: () => t("File recovery"), icon: "history", hue: 205 }),
 });
 const ORDER = Object.freeze([WORKING, GIT, SYNC, RECOVERY]);
-const validChange = c => Boolean(c) && typeof c === "object" && typeof c.path === "string" && c.path.length > 0 && (c.base === "" || ID.test(c.base || "")) && ID.test(c.head || "");
+const validChange = c => Boolean(c) && typeof c === "object" && typeof c.path === "string" && c.path.length > 0 && (c.base === "" || ID.test(c.base
+  || "")) && ID.test(c.head || "");
 
 function sourceBadge(parent, editor, options = {}) {
   const source = SOURCES[editor], badge = options.onClick
@@ -27,7 +28,11 @@ function sourceBadge(parent, editor, options = {}) {
   badge.replaceChildren();
   badge.classList.add("orbit-person", "orbit-history-source");
   badge.dataset.source = editor;
-  if (source) { badge.style.setProperty("--orbit-person-hue", String(source.hue)); setIcon(badge, source.icon); badge.querySelector("svg")?.setAttribute("aria-hidden", "true"); }
+  if (source) {
+    badge.style.setProperty("--orbit-person-hue", String(source.hue));
+    setIcon(badge, source.icon);
+    badge.querySelector("svg")?.setAttribute("aria-hidden", "true");
+    }
   if (!options.onClick) badge.setAttribute("aria-hidden", "true");
   return badge;
 }
@@ -107,7 +112,10 @@ class HistorySession {
     for (const r of requests) {
       if (!r.id) out.set(r.key, { text: "" });
       else if (r.id.startsWith("git:")) git.push(r);
-      else if (r.id.startsWith("working:")) { const f = this.file(r.path); out.set(r.key, f ? { text: normalize(await this.readFile(f)) } : { missing: true }); }
+      else if (r.id.startsWith("working:")) {
+        const f = this.file(r.path);
+        out.set(r.key, f ? { text: normalize(await this.readFile(f)) } : { missing: true });
+        }
       else if (r.id.startsWith("sync:")) out.set(r.key, await this.sync.text(r.id));
       else if (r.id.startsWith("recovery:")) out.set(r.key, await this.recovery.text(r.id));
       else out.set(r.key, { missing: true });
@@ -157,7 +165,8 @@ const FOLLOW_LIMIT = 400, NEAR_HASH = 24, NEAR_TIME = 5, WALK_BATCH = 16, LIST_M
 function snapshotsOf(changes) {
   const ordered = (Array.isArray(changes) ? changes : []).filter(validChange).sort((a, b) => timeOf(a.at) - timeOf(b.at));
   const out = [], seen = new Set();
-  const add = (id, path, at) => { if (!id || id.startsWith(`${WORKING}:`) || seen.has(id)) return; seen.add(id); out.push({ id, path, at }); };
+  const add = (id, path, at) => {
+    if (!id || id.startsWith(`${WORKING}:`) || seen.has(id)) return; seen.add(id); out.push({ id, path, at }); };
   if (ordered[0]) add(ordered[0].base, ordered[0].oldPath || ordered[0].path, timeOf(ordered[0].at) - 1);
   for (const c of ordered) add(c.head, c.path, timeOf(c.at));
   return out;
@@ -175,7 +184,11 @@ async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId
     let before = -1;
     for (let i = snapshots.length - 1; i >= 0; i--) if (snapshots[i].at <= at) { before = i; break; }
     const near = Array.from({ length: NEAR_TIME + 1 }, (_, step) => before + step).filter(i => i >= 0 && i < snapshots.length), text = await read(near.map(i => snapshots[i]));
-    for (const i of near) { const body = text(snapshots[i]), pos = typeof body === "string" ? body.indexOf(quote) : -1; if (pos !== -1 && body.indexOf(quote, pos + 1) === -1) return { index: i, nearest: true }; }
+    for (const i of near) {
+      const body = text(snapshots[i]), pos = typeof body === "string" ? body.indexOf(quote) : -1;
+      if (pos !== -1 && body.indexOf(quote, pos + 1) === -1) return {
+        index: i, nearest: true };
+        }
   }
   if (typeof locate !== "function") return null;
   for (let end = snapshots.length; end > 0; end -= WALK_BATCH) {
@@ -186,7 +199,8 @@ async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId
       const body = text(snapshots[i]);
       if (typeof body !== "string") continue;
       let place = null; try { place = locate(body); } catch { place = null; }
-      if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) return { index: i, nearest: false, place };
+      if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) return {
+        index: i, nearest: false, place };
     }
   }
   return null;
@@ -230,15 +244,23 @@ function historyVersionSource(app, { open = null, now = () => Date.now() } = {})
         if (!bound) return null;
         const first = snapshots[bound.index], later = snapshots.slice(bound.index + 1);
         let next = 0, start = null;
-        if (after && after !== first.id) { const found = later.findIndex(x => x.id === after); if (found !== -1) { next = found + 1; start = later[found]; } }
+        if (after && after !== first.id) {
+          const found = later.findIndex(x => x.id === after);
+          if (found !== -1) {
+            next = found + 1;
+            start = later[found];
+          } }
         else if (after) start = first;
         const slice = later.slice(next, next + Math.max(0, limit)), text = await read([start || first, ...slice]);
         if (typeof text(start || first) !== "string") return null;
         const versions = slice.filter(x => typeof text(x) === "string").map(x => ({ id: x.id, at: x.at, text: text(x) }));
-        const base = { id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text: text(first) }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
-        return { base, start: start ? { id: start.id, at: start.at, text: text(start) } : null, versions, more: next + slice.length < later.length, total: later.length };
+        const base = {
+          id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text: text(first) }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
+        return { base, start: start ? {
+          id: start.id, at: start.at, text: text(start) } : null, versions, more: next + slice.length < later.length, total: later.length };
       } finally { session.dispose(); }
     },
   });
 }
-module.exports = { historyCapability, HistorySession, historyVersionSource, snapshotsOf, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };
+module.exports = {
+  historyCapability, HistorySession, historyVersionSource, snapshotsOf, sourceLanes, validChange, reasonsOf, notesOf, renderEmpty, SOURCES };

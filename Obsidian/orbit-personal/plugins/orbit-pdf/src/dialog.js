@@ -36,7 +36,8 @@ const SPEC = [
   ]],
   ["More", 0, [
     ["seg", "Links to other notes", "internalLinks", "obsidian|Open the note in Obsidian,plain|Text only"],
-    ["tog", "Print styles of the theme", "usePrintStyles", "Off: the PDF looks like the note on screen. On: styles that the theme and your snippets keep for printing apply as well."],
+    ["tog", "Print styles of the theme", "usePrintStyles",
+      "Off: the PDF looks like the note on screen. On: styles that the theme and your snippets keep for printing apply as well."],
     ["tog", "Open the PDF when it is saved", "openAfterExport"], ["mul"],
   ]],
 ];
@@ -46,9 +47,17 @@ function buildOptions(parent, s, { onChange, multiple }) {
   const ups = [], ref = () => ups.forEach(f => f()), set = (k, v) => { s[k] = v; ref(); onChange?.(k); };
   const vis = (nd, fn) => { const u = () => { nd.hidden = !fn(); }; ups.push(u); u(); return nd; };
   const hlp = (p, tx, cls = "") => el(p, "span", `orbit-ui-field-help${cls}`, t(tx));
-  const fld = (b, l, fn, h = "", tag = "label") => { const w = el(b, tag, "orbit-ui-field fld"); el(w, "span", "orbit-ui-field-label", t(l)); fn(w); if (h) hlp(w, h); return w; };
+  const fld = (b, l, fn, h = "", tag = "label") => {
+    const w = el(b, tag, "orbit-ui-field fld");
+    el(w, "span", "orbit-ui-field-label", t(l));
+    fn(w);
+    if (h) hlp(w, h);
+    return w;
+    };
   const inp = (p, cls, props, fn) => { const i = Object.assign(el(p, "input", cls), props); on(i, "input", () => fn(i)); return i; };
-  const nIn = (w, k, lo, hi, l) => { const i = inp(w, "num", { type: "number", min: `${lo}`, max: `${hi}`, step: "any", value: `${s[k]}` }, x => { const v = parseFloat(x.value); if (Number.isFinite(v)) set(k, P.clamp(v, lo, hi)); }); if (l) i.setAttribute("aria-label", t(l)); };
+  const nIn = (w, k, lo, hi, l) => {
+    const i = inp(w, "num",
+      { type: "number", min: `${lo}`, max: `${hi}`, step: "any", value: `${s[k]}` }, x => { const v = parseFloat(x.value); if (Number.isFinite(v)) set(k, P.clamp(v, lo, hi)); }); if (l) i.setAttribute("aria-label", t(l)); };
   const cSel = (host, k, opts, other, mkIn, clr, tr = 1) => {
     const c = el(host, "select", "dropdown");
     for (const [v, tx] of opts) el(c, "option", "", tr ? t(tx) : tx).value = v;
@@ -63,17 +72,25 @@ function buildOptions(parent, s, { onChange, multiple }) {
       const c = el(w, "select", "dropdown"); for (const [v, tx] of pairs(sp)) el(c, "option", "", t(tx)).value = v;
       c.value = `${s[k]}`; on(c, "change", () => set(k, c.value)); ups.push(() => { if (c.value !== `${s[k]}`) c.value = `${s[k]}`; });
     }),
-    seg: (b, l, k, sp, asN) => fld(b, l, w => seg(w, { options: pairs(sp).map(([id, tx]) => ({ id: asN ? +id : id, label: t(tx) })), value: s[k], label: t(l), onChange: v => set(k, v) }), "", "div"),
+    seg: (b, l, k, sp, asN) => fld(b, l, w => seg(w, { options: pairs(sp).map(([id, tx]) => ({ id: asN ? +id : id, label: t(tx) })), value: s[k],
+      label: t(l), onChange: v => set(k, v) }), "", "div"),
     tog: (b, l, k, h = "") => {
       const r = el(b, "div", "row"), tx = el(r, "div", "rt"); el(tx, "span", "rl", t(l)); if (h) hlp(tx, h);
-      const c = sw(r, { value: Boolean(s[k]), label: t(l), onChange: v => set(k, v) }); on(r, "click", ev => { if (!c.contains(ev.target)) c.click(); });
+      const c = sw(r, { value: Boolean(s[k]), label: t(l), onChange: v => set(k, v) });
+      on(r, "click", ev => { if (!c.contains(ev.target)) c.click(); });
     },
-    dim: b => vis(fld(b, "Width and height (mm)", w => { const p = el(w, "div", "inl"); nIn(p, "customWidth", 30, 3e3, "Width"); el(p, "span", "x", "×"); nIn(p, "customHeight", 30, P.MAX_PAGE_MM, "Height"); }, "", "div"), () => s.pageSize === "Custom"),
+    dim: b => vis(fld(b, "Width and height (mm)", w => { const p = el(w, "div", "inl"); nIn(p, "customWidth", 30, 3e3, "Width"); el(p, "span", "x",
+      "×"); nIn(p, "customHeight", 30, P.MAX_PAGE_MM, "Height"); }, "", "div"), () => s.pageSize === "Custom"),
     w1: b => vis(fld(b, "Width (mm)", w => nIn(w, "customWidth", 30, 3e3)), () => s.pageSize === "Single"),
-    ori: b => vis(fld(b, "Orientation", w => seg(w, { options: [{ id: "portrait", label: t("Portrait"), icon: "rectangle-vertical" }, { id: "landscape", label: t("Landscape"), icon: "rectangle-horizontal" }], value: s.landscape ? "landscape" : "portrait", label: t("Orientation"), onChange: v => set("landscape", v === "landscape") }), "", "div"), () => s.pageSize !== "Custom" && s.pageSize !== "Single"),
-    m4: b => { const mg = vis(el(b, "div", "g4"), () => s.margin === "custom"); for (const sd of ["Top", "Right", "Bottom", "Left"]) fld(mg, sd, w => nIn(w, `margin${sd}`, 0, 100)); },
+    ori: b => vis(fld(b, "Orientation", w => seg(w, { options: [{ id: "portrait", label: t("Portrait"), icon: "rectangle-vertical" },
+      { id: "landscape", label: t("Landscape"), icon: "rectangle-horizontal" }], value: s.landscape ? "landscape" : "portrait", label: t("Orientation"),
+      onChange: v => set("landscape", v === "landscape") }), "", "div"), () => s.pageSize !== "Custom" && s.pageSize !== "Single"),
+    m4: b => { const mg = vis(el(b, "div", "g4"), () => s.margin === "custom");
+    for (const sd of ["Top", "Right", "Bottom", "Left"]) fld(mg, sd, w => nIn(w, `margin${sd}`, 0, 100)); },
     scale: b => {
-      vis(fld(b, "Scale", w => { const ln = el(w, "div", "inl"); let val; const sl = inp(ln, "slider sl", { type: "range", min: "30", max: "200", step: "5", value: `${P.clamp(P.num(s.scale, 100), 30, 200)}` }, x => { val.textContent = `${x.value}%`; set("scale", +x.value); }); val = el(ln, "span", "val", `${sl.value}%`); }), () => s.zoomMode !== "match");
+      vis(fld(b, "Scale", w => { const ln = el(w, "div", "inl"); let val; const sl = inp(ln, "slider sl", { type: "range", min: "30", max: "200",
+        step: "5", value: `${P.clamp(P.num(s.scale, 100), 30,
+        200)}` }, x => { val.textContent = `${x.value}%`; set("scale", +x.value); }); val = el(ln, "span", "val", `${sl.value}%`); }), () => s.zoomMode !== "match");
       vis(hlp(b, "The page is scaled so that each line ends where it ends in the note.", " nt"), () => s.zoomMode === "match");
     },
     hf: b => {
@@ -84,16 +101,21 @@ function buildOptions(parent, s, { onChange, multiple }) {
         for (const sd of SIDES) {
           const k = px + sd;
           cSel(pl, k, SLOT_OPTS, "Your own text…", cus => {
-            let i; const w = fld(cf, "{place}: your own text", x => { i = Object.assign(el(x, "input"), { type: "text", value: cus ? s[k] : "", placeholder: "{{title}} · {{page}} / {{pages}}" }); });
+            let i;
+            const w = fld(cf, "{place}: your own text", x => { i = Object.assign(el(x, "input"), { type: "text", value: cus ? s[k] : "",
+              placeholder: "{{title}} · {{page}} / {{pages}}" }); });
             w.querySelector(".orbit-ui-field-label").textContent = t("{place}: your own text", { place: `${t(nm)}${t(", ")}${t(sd).toLowerCase()}` });
             w.hidden = !cus; return [w, i];
           }).setAttribute("aria-label", `${t(nm)}: ${t(sd)}`);
         }
       }
       b.appendChild(cf);
-      vis(hlp(b, "In your own text, {{title}} is the note's name, {{date}} is today, {{page}} is the page number and {{pages}} is the number of pages.", " nt"), () => Boolean(cf.querySelector(".orbit-ui-field:not([hidden])")));
+      vis(hlp(b, "In your own text, {{title}} is the note's name, {{date}} is today, {{page}} is the page number and {{pages}} is the number of pages.",
+        " nt"), () => Boolean(cf.querySelector(".orbit-ui-field:not([hidden])")));
     },
-    fnt: (b, l, k, auto, cjk, h) => fld(b, l, nd => cSel(nd, k, [["", t(auto)], ...P.fontChoices(cjk)], "Another font…", cus => { const i = Object.assign(el(nd, "input", "fn"), { type: "text", placeholder: t("Name of an installed font"), value: cus ? s[k] : "", hidden: !cus }); return [i, i]; }, 1, 0), h),
+    fnt: (b, l, k, auto, cjk, h) => fld(b, l, nd => cSel(nd, k, [["", t(auto)], ...P.fontChoices(cjk)], "Another font…",
+      cus => { const i = Object.assign(el(nd, "input", "fn"), { type: "text", placeholder: t("Name of an installed font"), value: cus ? s[k] : "",
+      hidden: !cus }); return [i, i]; }, 1, 0), h),
     mul: b => { if (multiple) B.seg(b, "Several notes", "multiMode", "merge|One PDF,separate|One PDF for each note"); },
   };
   for (const [title, open, rows] of SPEC) {
@@ -108,7 +130,8 @@ function buildOptions(parent, s, { onChange, multiple }) {
 class ExportDialog extends Modal {
   constructor(plugin, files, title) {
     super(plugin.app);
-    Object.assign(this, { plugin, files, title, s: { ...plugin.settings }, job: null, pv: null, tmpDir: null, last: null, info: null, busy: false, again: false, closed: false, cnt: 0, pageCount: 0, pageRange: "" });
+    Object.assign(this, { plugin, files, title, s: { ...plugin.settings }, job: null, pv: null, tmpDir: null, last: null, info: null, busy: false,
+      again: false, closed: false, cnt: 0, pageCount: 0, pageRange: "" });
     this.schedule = debounce(() => this.refresh(), 350, true);
   }
 
@@ -118,7 +141,9 @@ class ExportDialog extends Modal {
     const hr = el(ce, "header", "orbit-ui-modal-hero hr"), h = el(hr, "h2", "modal-title tt", t("Export to PDF"));
     h.id = `op-d-${++serial}`; el(hr, "div", "sub", d.title);
     d.modalEl.removeAttribute("aria-label"); d.modalEl.setAttribute("aria-labelledby", h.id);
-    d.st = Object.assign(el(ce, "div", "orbit-ui-banner st"), { hidden: true }); d.st.setAttribute("role", "status"); d.st.dataset.tone = "error";
+    d.st = Object.assign(el(ce, "div", "orbit-ui-banner st"), { hidden: true });
+    d.st.setAttribute("role", "status");
+    d.st.dataset.tone = "error";
 
     const bd = el(ce, "div", "bd"), pn = el(bd, "div", "pn"), bar = el(pn, "div", "bar");
     d.mt = el(bar, "span", "mt"); el(bar, "span", "orbit-ui-spacer"); d.rt = el(bar, "span", "mt rt2");
@@ -146,7 +171,8 @@ class ExportDialog extends Modal {
     d.ri = Object.assign(el(ln, "input", "rin"), { type: "text", placeholder: "2-5, 8", value: d.pageRange, hidden: !d.pageRange });
     d.ri.setAttribute("aria-label", t("Pages to export"));
     on(d.ri, "input", () => { d.pageRange = d.ri.value; d.updateRange(); });
-    d.rh = Object.assign(el(pg, "span", "orbit-ui-field-help", t("Type pages such as 2-5 or 1-3, 8. Or click a page in the preview to start there, and Shift-click a page to end there.")), { hidden: !d.pageRange });
+    d.rh = Object.assign(el(pg, "span", "orbit-ui-field-help",
+      t("Type pages such as 2-5 or 1-3, 8. Or click a page in the preview to start there, and Shift-click a page to end there.")), { hidden: !d.pageRange });
     buildOptions(el(d.sd, "div", "opts"), d.s, { multiple: d.files.length > 1, onChange: k => (k === "theme" ? void d.rebuild() : d.schedule()) });
   }
 
@@ -165,7 +191,12 @@ class ExportDialog extends Modal {
     this.setRange(a === 1 && b === n ? "" : a === b ? `${a}` : `${a}-${b}`);
   }
 
-  setRange(tx) { this.pageRange = this.ri.value = tx; this.ri.hidden = this.rh.hidden = !tx; this.rm.set(tx ? "range" : "all"); this.updateRange(); }
+  setRange(tx) {
+    this.pageRange = this.ri.value = tx;
+    this.ri.hidden = this.rh.hidden = !tx;
+    this.rm.set(tx ? "range" : "all");
+    this.updateRange();
+    }
 
   updateRange() {
     const d = this, r = P.parsePageRange(d.pageRange, d.pageCount), i = d.info;
@@ -173,15 +204,23 @@ class ExportDialog extends Modal {
     d.pv?.setSelection(r.ok && r.ranges.length ? p => r.ranges.some(([a, b]) => p >= a && p <= b) : null);
     if (i) {
       const kb = i.size / 1024, ir = P.parsePageRange(d.pageRange, i.pages);
-      d.mt.textContent = `${i.pages === 1 ? t("1 page") : t("{n} pages", { n: i.pages })} · ${Math.round(i.widthMm)} × ${Math.round(i.heightMm)} mm · ${kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`}`;
+      d.mt.textContent = `${i.pages === 1 ? t("1 page") : t("{n} pages",
+        { n: i.pages })} · ${Math.round(i.widthMm)} × ${Math.round(i.heightMm)} mm · ${kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1,
+        Math.round(kb))} KB`}`;
       d.rt.classList.toggle("is-error", !ir.ok);
-      d.rt.textContent = !ir.ok ? t("These pages are not in the document.") : ir.ranges.length ? t("Exports {range} ({n} of {total})", { range: ir.text, n: ir.count, total: i.pages }) : "";
+      d.rt.textContent = !ir.ok ? t("These pages are not in the document.") : ir.ranges.length ? t("Exports {range} ({n} of {total})",
+        { range: ir.text, n: ir.count, total: i.pages }) : "";
       d.ab.hidden = ir.ok && !ir.ranges.length;
     }
     return r;
   }
 
-  setLoading(tx) { if (this.ld.isConnected) { this.ld.hidden = !tx; this.lt.textContent = tx || ""; } this.modalEl.classList.toggle("is-updating", Boolean(tx)); }
+  setLoading(tx) {
+    if (this.ld.isConnected) {
+      this.ld.hidden = !tx;
+      this.lt.textContent = tx || "";
+    } this.modalEl.classList.toggle("is-updating", Boolean(tx));
+    }
 
   fail(err) {
     if (this.closed) return;
@@ -248,7 +287,10 @@ class ExportDialog extends Modal {
         if (!r.text && d.last?.key === P.settingsKey(s) && fs.existsSync(d.last.path)) await fs.promises.copyFile(d.last.path, dst);
         else {
           d.busy = true;
-          try { await d.job.apply(s); if (d.closed || !d.job?.root) return; await d.job.print(dst, { ...s, pageRange: r.text, pageCount: d.pageCount }, false); }
+          try { await d.job.apply(s);
+          if (d.closed || !d.job?.root) return;
+          await d.job.print(dst, { ...s, pageRange: r.text, pageCount: d.pageCount }, false);
+          }
           finally { d.busy = false; }
         }
         new Notice(t("PDF saved: {path}", { path: dst }));

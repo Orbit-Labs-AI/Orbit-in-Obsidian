@@ -16,7 +16,10 @@ registerCatalogs([
 const cleanName = s => `${s}`.replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
 const titleOf = (fsList, title) => title || (fsList.length === 1 ? fsList[0].basename : t("{n} notes", { n: fsList.length }));
 const resolveLang = app => {
-  for (const id of ["orbit-personal", "orbit-identity"]) { const v = app?.plugins?.plugins?.[id]?.settings?.language; if (typeof v === "string" && v && v !== "auto") return v; }
+  for (const id of ["orbit-personal", "orbit-identity"]) {
+    const v = app?.plugins?.plugins?.[id]?.settings?.language;
+    if (typeof v === "string" && v && v !== "auto") return v;
+    }
   try { const v = globalThis.window?.localStorage?.getItem?.("language"); if (v) return v; } catch {}
   return (obs.moment || globalThis.moment)?.locale?.() || "zh-CN";
 };
@@ -48,7 +51,8 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     this.ribbonEl = this.addRibbonIcon?.("lucide-file-down", t("Export to PDF"), () => {
       const f = this.currentNote(); if (f) this.openDialog([f]); else new Notice(t("There are no notes to export."));
     }) || null;
-    for (const [id, key, run] of [["export", "Export the current note to PDF", f => this.openDialog([f])], ["quick-export", "Export the current note to PDF with the last options", f => { void this.quickExport(f); }]]) {
+    for (const [id, key, run] of [["export", "Export the current note to PDF", f => this.openDialog([f])], ["quick-export",
+      "Export the current note to PDF with the last options", f => { void this.quickExport(f); }]]) {
       const lbl = t(key), a = this.addCommand({ id, name: lbl, checkCallback: ch => { const f = this.currentNote(); return Boolean(f) && (ch || run(f), true); } });
       if (a && typeof a.name === "string" && a.name.endsWith(lbl)) this.localized.push([a, a.name.slice(0, a.name.length - lbl.length), key]);
     }
@@ -63,21 +67,28 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     }));
     this.registerEvent(ws.on("files-menu", (m, list) => {
       const ns = new Set();
-      for (const f of list) if (f instanceof TFile && f.extension === "md") ns.add(f); else if (f instanceof TFolder) for (const n of this.notesIn(f)) ns.add(n);
+      for (const f of list) if (f instanceof TFile && f.extension === "md") ns.add(f);
+      else if (f instanceof TFolder) for (const n of this.notesIn(f)) ns.add(n);
       if (ns.size) add(m, t("Export {n} notes to PDF…", { n: ns.size }), () => this.openDialog([...ns]));
     }));
   }
 
   relabel() {
     for (const [c, pfx, key] of this.localized || []) c.name = `${pfx}${t(key)}`;
-    if (this.ribbonEl) { const tip = t("Export to PDF"); this.ribbonEl.setAttribute?.("aria-label", tip); obs.setTooltip?.(this.ribbonEl, tip); }
+    if (this.ribbonEl) {
+      const tip = t("Export to PDF");
+      this.ribbonEl.setAttribute?.("aria-label", tip);
+      obs.setTooltip?.(this.ribbonEl, tip);
+      }
     if (this.settingTab && (this.settingTab.containerEl?.isConnected || this.app?.setting?.activeTab === this.settingTab)) this.settingTab.display();
   }
 
   patchBuiltinExport() {
     const pr = MarkdownView.prototype, orig = pr.printToPdf, p = this;
     if (!(this.builtinPatched = typeof orig === "function")) return;
-    const rep = function () { return p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments); };
+    const rep = function () {
+      return p.settings.replaceBuiltin && this.file ? (p.openDialog([this.file]), undefined) : orig.apply(this, arguments);
+      };
     pr.printToPdf = rep;
     this.register(() => { if (pr.printToPdf === rep) pr.printToPdf = orig; });
   }
@@ -85,7 +96,11 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   currentNote() { return this.app.workspace.getActiveViewOfType(MarkdownView)?.file || null; }
 
   notesIn(folder) {
-    const out = [], walk = x => { if (x instanceof TFile) { if (x.extension === "md") out.push(x); } else if (x instanceof TFolder) for (const c of x.children) walk(c); };
+    const out = [], walk = x => {
+      if (x instanceof TFile) {
+        if (x.extension === "md") out.push(x);
+      } else if (x instanceof TFolder) for (const c of x.children) walk(c);
+      };
     walk(folder);
     return out.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
   }
@@ -96,7 +111,8 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   }
 
   async exportFile(input, target, overrides, title) {
-    const files = (Array.isArray(input) ? input : [input]).map(x => (typeof x === "string" ? this.app.vault.getAbstractFileByPath(x) : x)).filter(x => x instanceof TFile && x.extension === "md");
+    const files = (Array.isArray(input) ? input : [input]).map(x => (typeof x === "string"
+      ? this.app.vault.getAbstractFileByPath(x) : x)).filter(x => x instanceof TFile && x.extension === "md");
     if (!files.length) throw new Error("There are no notes to export.");
     const s = { ...this.settings, ...overrides }, job = new P.PrintDocument(this, files, titleOf(files, title));
     try { await job.build(s); await job.apply(s); return { path: target, size: await job.print(target, s, false) }; }
@@ -109,7 +125,9 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       await this.exportFile(file, dst); await this.rememberSettings(null, path.dirname(dst));
       new Notice(t("PDF saved: {path}", { path: dst }));
       if (this.settings.openAfterExport) this.openPath(dst);
-    } catch (e) { console.error("Orbit PDF", e); new Notice(t("The PDF could not be made: {error}", { error: e?.message ? t(e.message) : `${e}` })); }
+    } catch (e) {
+      console.error("Orbit PDF", e);
+      new Notice(t("The PDF could not be made: {error}", { error: e?.message ? t(e.message) : `${e}` })); }
   }
 
   async exportSeparately(files, s, folder, onProg) {
@@ -131,7 +149,8 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     if (!r) throw new Error(isSave ? "The save dialog is not available." : "The folder dialog is not available.");
     const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : undefined;
     if (isSave) {
-      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(r.getCurrentWindow(), { defaultPath: dir ? path.join(dir, nm) : nm, filters: [{ name: "PDF", extensions: ["pdf"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
+      const nm = `${cleanName(base)}.pdf`, res = await r.dialog.showSaveDialog(r.getCurrentWindow(), { defaultPath: dir ? path.join(dir, nm) : nm,
+        filters: [{ name: "PDF", extensions: ["pdf"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
       return res.canceled || !res.filePath ? null : (/\.pdf$/i.test(res.filePath) ? res.filePath : `${res.filePath}.pdf`);
     }
     const res = await r.dialog.showOpenDialog(r.getCurrentWindow(), { defaultPath: dir, properties: ["openDirectory", "createDirectory"] });

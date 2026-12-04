@@ -91,7 +91,12 @@ class LifecycleService {
       return backlinks;
     }
     const stems = new Map();
-    for (const p of targetSet) { const name = p.split("/").at(-1); stems.set(name, p); stems.set(name.replace(/\.md$/i, ""), p); stems.set(p, p); }
+    for (const p of targetSet) {
+      const name = p.split("/").at(-1);
+      stems.set(name, p);
+      stems.set(name.replace(/\.md$/i, ""), p);
+      stems.set(p, p);
+      }
     const seen = new Set();
     for (const f of this.vault.getMarkdownFiles?.() || []) {
       if (targetSet.has(f.path) || inStore(f.path)) continue;
@@ -157,7 +162,10 @@ class LifecycleService {
       for (const task of plan.tasks) {
         try {
           const rec = this.plugin.workspaceService?.get?.(task.id);
-          if (rec && !rec.values.archived) { await this.plugin.workspaceService.updateTask(task.id, { archived: true }); archivedTasks.push(task.id); }
+          if (rec && !rec.values.archived) {
+            await this.plugin.workspaceService.updateTask(task.id, { archived: true });
+            archivedTasks.push(task.id);
+            }
         } catch {}
       }
       for (const c of plan.choices) {
@@ -184,7 +192,11 @@ class LifecycleService {
         await this.moveFile(file, m.from);
         restored.push({ from: m.to, to: m.from });
       }
-      for (const tid of op.archivedTasks || []) { try { await this.plugin.workspaceService?.updateTask?.(tid, { archived: false }); } catch {} }
+      for (const tid of op.archivedTasks || []) {
+        try {
+          await this.plugin.workspaceService?.updateTask?.(tid, { archived: false });
+        } catch {
+      } }
       for (const cid of op.archivedChoices || []) { try { await this.plugin.choiceService?.archive?.(cid, false); } catch {} }
       await this.scanAttachmentsInternal();
       this.app.workspace?.trigger?.(EVENT, { restored, operationId: op.id });

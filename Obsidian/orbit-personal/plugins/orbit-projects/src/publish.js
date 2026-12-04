@@ -1,10 +1,18 @@
 "use strict";
-const stripFrontmatter = text => { const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text); return m ? { body: text.slice(m[0].length), removed: true } : { body: text, removed: false }; };
+const stripFrontmatter = text => {
+  const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text);
+  return m ? {
+    body: text.slice(m[0].length), removed: true
+  } : {
+    body: text, removed: false };
+    };
 function cleanSegment(text, stats) {
   return text
     .replace(/%%[\s\S]*?%%/g, () => { stats.comments++; return ""; })
     .replace(/<!--[\s\S]*?-->/g, () => { stats.comments++; return ""; })
-    .replace(/\[([^\]|\n]+)(?:\|\d{2,4})?\]\((https?:\/\/[^\s)]+)\s+"card"\)/gi, (_, lbl, u) => { stats.cards++; return `[${lbl.trim()}](${u})`; })
+    .replace(/\[([^\]|\n]+)(?:\|\d{2,4})?\]\((https?:\/\/[^\s)]+)\s+"card"\)/gi, (_, lbl, u) => {
+      stats.cards++;
+      return `[${lbl.trim()}](${u})`; })
     .replace(/!\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, _t, alt) => { stats.wikilinks++; return alt ? alt.trim() : ""; })
     .replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_, target, alias) => { stats.wikilinks++; return (alias || target.split("#")[0].split("/").pop()).trim(); });
 }

@@ -42,7 +42,10 @@ const normTab = x => (x === "notices" || x === "comments" ? x : "todo");
 
 function memStore() {
   const m = new Map(), set = (k, v) => (v === null ? m.delete(k) : m.set(k, v), true);
-  return { memory: true, touch: () => false, get: k => m.get(k), has: k => m.has(k), stamp: () => 0, set, setMany: o => { for (const [k, v] of Object.entries(o)) set(k, v); return true; } };
+  return { memory: true, touch: () => false, get: k => m.get(k), has: k => m.has(k), stamp: () => 0, set, setMany: o => {
+    for (const [k, v] of Object.entries(o)) set(k, v);
+    return true;
+  } };
 }
 
 class NotifySettings extends PluginSettingTab {
@@ -50,7 +53,9 @@ class NotifySettings extends PluginSettingTab {
     const c = this.containerEl, p = this.plugin, st = p.delivery?.config; c.replaceChildren();
     if (!st) return;
     const sv = pt => void p.run(async () => { await p.delivery.settings(pt); p.changed(); p.schedule(); });
-    for (const [n, v, k, sub] of [["Show system banners", st.enabled, "enabled"], ["Show previews in banners", st.previews, "previews"], ["Page reviews", st.kinds.review, "review", 1], ["Agent notices", st.kinds.agent, "agent", 1]]) new Setting(c).setName(t(n)).addToggle(x => x.setValue(v).onChange(val => sv(sub ? { kinds: { [k]: val } } : { [k]: val })));
+    for (const [n, v, k, sub] of [["Show system banners", st.enabled, "enabled"], ["Show previews in banners", st.previews, "previews"],
+      ["Page reviews", st.kinds.review, "review", 1], ["Agent notices", st.kinds.agent, "agent",
+      1]]) new Setting(c).setName(t(n)).addToggle(x => x.setValue(v).onChange(val => sv(sub ? { kinds: { [k]: val } } : { [k]: val })));
     new Setting(c).setName(t("Banner test")).addButton(b => b.setButtonText(t("Send test banner")).setCta().onClick(() => void p.run(() => p.sendTest())));
     new Setting(c).setName(t("When you click a notification")).addDropdown(d => {
       for (const [k, l] of OPEN_OPTS) d.addOption(k, t(l));
@@ -61,7 +66,12 @@ class NotifySettings extends PluginSettingTab {
 
 class Navigation {
   openMode(ev = null) { return clickMode(ev, this.device?.openIn || "reuse"); }
-  allowed(p) { try { return typeof p === "string" && safePath(p, "md", { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p); } catch { return false; } }
+  allowed(p) {
+    try {
+      return typeof p === "string" && safePath(p, "md", { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p);
+    } catch {
+      return false;
+    } }
   async openPage(p, ev = null) {
     if (!this.allowed(p) || this.app.vault.getAbstractFileByPath(p)?.extension !== "md") throw new Error(t("This page is no longer available."));
     return openPlace(this.app, { path: p }, { mode: this.openMode(ev) });
@@ -73,10 +83,14 @@ class Navigation {
     if (fb) return fb();
     throw new Error(t(msg));
   }
-  openTask(id) { const a = this.provider(); return this.openBoard("openTask", id, a?.workspace?.openSource && a.get?.("task", id) ? () => a.workspace.openSource(id) : null, "Enable Orbit Board to open this task."); }
+  openTask(id) {
+    const a = this.provider();
+    return this.openBoard("openTask", id, a?.workspace?.openSource && a.get?.("task", id) ? () => a.workspace.openSource(id) : null, "Enable Orbit Board to open this task.");
+    }
   openChoice(id) { return this.openBoard("openChoice", id, null, "Enable Orbit Board to open this choice."); }
   async openTodo(r, ev = null) {
-    const res = await (r.kind === "provided" ? r.open?.({ app: this.app, event: ev }) : r.kind === "choice" ? this.openChoice(r.targetId) : r.kind === "page" ? this.openPage(r.targetId, ev) : this.openTask(r.targetId));
+    const res = await (r.kind === "provided" ? r.open?.({ app: this.app, event: ev }) : r.kind === "choice"
+      ? this.openChoice(r.targetId) : r.kind === "page" ? this.openPage(r.targetId, ev) : this.openTask(r.targetId));
     return (this.markTodos([r.id], true), res);
   }
   async openNotice(n, tg = null, ev = null) {
@@ -85,7 +99,10 @@ class Navigation {
     return (this.markNotices([n.id], true), res);
   }
   needComments() { const a = this.commentsApi(); if (!a) throw new Error(WAIT()); return a; }
-  async openComment(r) { const res = await this.needComments().reveal({ topicId: r.threadId, commentId: r.id }); return (this.markComments([r.id], true), res); }
+  async openComment(r) {
+    const res = await this.needComments().reveal({ topicId: r.threadId, commentId: r.id });
+    return (this.markComments([r.id], true), res);
+    }
   async openTarget(id) {
     const n = id && this.noticeList().find(x => x.id === id);
     if (n) return this.openNotice(n);
@@ -97,7 +114,10 @@ class Navigation {
     if (tab && TABS[tab]) this.setTab(tab);
     const ws = this.app.workspace;
     let lf = ws.getLeavesOfType(VIEW)[0];
-    if (!lf) { lf = ws.getRightLeaf(false); if (!lf) throw new Error(t("The right sidebar is unavailable.")); await lf.setViewState({ type: VIEW, active: true }); }
+    if (!lf) { lf = ws.getRightLeaf(false);
+    if (!lf) throw new Error(t("The right sidebar is unavailable."));
+    await lf.setViewState({ type: VIEW, active: true });
+    }
     return (await ws.revealLeaf(lf), lf.view);
   }
 }
@@ -123,7 +143,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.epoch++; this.registerCommands(); this.settingsTab?.containerEl?.isConnected && this.settingsTab.display(); this.changed();
       for (const l of ws.getLeavesOfType(ACTIVITY)) l.view instanceof ActivityView && void l.view.relabel().catch(() => {});
     }));
-    this.registerEvent(mc.on("changed", (fl, _d, c) => { const fm = c?.frontmatter; if (this.listedPages.has(fl?.path) || fm?.status === "review" || (fm && "orbit_review" in fm)) bump(); }));
+    this.registerEvent(mc.on("changed", (fl, _d, c) => { const fm = c?.frontmatter; if (this.listedPages.has(fl?.path) || fm?.status === "review"
+      || (fm && "orbit_review" in fm)) bump(); }));
     for (const n of ["delete", "rename"]) this.registerEvent(vault.on(n, (fl, old) => (this.listedPages.has(fl?.path) || this.listedPages.has(old)) && bump()));
     this.registerInterval(window.setInterval(() => this.schedule(), 60000));
     this.registerDomEvent(window, "focus", () => this.schedule());
@@ -147,8 +168,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
 
   openActivityLog() {
     const st = startupScheduler(this.app), bg = (label, fn) => st.schedule(fn, { priority: "background", label });
-    return bg("notify:change-log", async () => { if (this.active) try { this.changeLog = openChangeLog(this); await this.changeLog.ready; } catch (e) { this.changeLogError = e; } })
-      .then(() => bg("notify:change-stats", () => { if (this.active && this.changeLog) try { this.changeStats = openChangeStats(this, this.changeLog); } catch (e) { this.changeStatsError = e; } }))
+    return bg("notify:change-log",
+      async () => { if (this.active) try { this.changeLog = openChangeLog(this); await this.changeLog.ready; } catch (e) { this.changeLogError = e; } })
+      .then(() => bg("notify:change-stats", () => { if (this.active && this.changeLog) try { this.changeStats = openChangeStats(this,
+        this.changeLog); } catch (e) { this.changeStatsError = e; } }))
       .catch(e => { this.changeLogError ||= e; });
   }
 
@@ -193,24 +216,44 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
 
   changed() { this.active && this.announce(); }
-  schedule() { if (this.active) { clearTimeout(this.timer); this.timer = setTimeout(() => void this.run(() => this.refresh(), false), 1000); } }
+  schedule() {
+    if (this.active) {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => void this.run(() => this.refresh(), false), 1000);
+    } }
   async run(fn, show = true) {
     try { return await fn(); }
-    catch (e) { if (this.active && (show || e?.notReady !== true)) { this.lastError = e?.message || t("Orbit notifications are unavailable."); if (show) new Notice(t(this.lastError)); this.changed(); } }
+    catch (e) { if (this.active && (show || e?.notReady !== true)) {
+      this.lastError = e?.message || t("Orbit notifications are unavailable.");
+      if (show) new Notice(t(this.lastError));
+      this.changed();
+    } }
   }
 
   loadDevice() {
     let v = null; try { v = this.app.loadLocalStorage?.(DEV); } catch {}
-    return { openIn: OPEN_OPTS.some(([k]) => k === v?.openIn) ? v.openIn : "reuse", activity: activityState(v?.activity), panes: isObj(v?.panes) ? { ...v.panes } : {} };
+    return { openIn: OPEN_OPTS.some(([k]) => k === v?.openIn) ? v.openIn : "reuse", activity: activityState(v?.activity), panes: isObj(v?.panes) ? {
+      ...v.panes
+    } : {
+    } };
   }
-  saveDevice(p, quiet = false) { this.device = { ...this.device, ...p }; try { this.app.saveLocalStorage?.(DEV, this.device); } catch {} if (!quiet) this.changed(); }
+  saveDevice(p, quiet = false) {
+    this.device = {
+      ...this.device, ...p };
+      try {
+        this.app.saveLocalStorage?.(DEV, this.device);
+      } catch {
+    } if (!quiet) this.changed();
+    }
   store() { return this.stateStore?.store || (this.memory ||= memStore()); }
   ensureStore(api = this.provider()) {
     if (this.stateStore) return this.stateStore.ready;
     const dev = [api?.deviceId?.(), getCapability(this.app, "store")?.deviceId?.(), this.app?.loadLocalStorage?.("orbit-personal-device")].find(validDeviceId);
     if (!dev) return Promise.resolve(this.store());
     try {
-      const st = new ReplicatedState(this.app, { namespace: "notify", device: dev, folder: () => place("state"), retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"], onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
+      const st = new ReplicatedState(this.app, { namespace: "notify", device: dev, folder: () => place("state"), retentionDays: { default: 180,
+        prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"], onChange: () => { this.changed(); this.schedule(); },
+        onError: () => this.changed() });
       return (this.stateStore = { store: st, ready: st.load().catch(() => {}).then(() => (this.changed(), st)) }).ready;
     } catch { return Promise.resolve(this.store()); }
   }
@@ -219,7 +262,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   setTab(id) { this.store().set("ui:tab", normTab(id)); this.changed(); }
   paneOpen(tb, id, last = false) { const v = this.device.panes?.[`${tb}:${id}`]; return typeof v === "boolean" ? v : !last; }
   setPaneOpen(tb, id, op) { if (TABS[tb]) this.saveDevice({ panes: { ...this.device.panes, [`${tb}:${id}`]: Boolean(op) } }, true); }
-  updateCount(open, unread) { this.lastCount = { open, unread }; if (this.countEl && this.active) { this.countEl.hidden = !open; this.countEl.textContent = t("To-do {count}", { count: open }); } }
+  updateCount(open, unread) {
+    this.lastCount = {
+      open, unread };
+      if (this.countEl && this.active) {
+        this.countEl.hidden = !open;
+        this.countEl.textContent = t("To-do {count}", { count: open });
+      } }
 
   async refresh() {
     if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
@@ -230,9 +279,23 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     })().finally(() => { this.refreshing = null; }));
   }
 
-  failures(rows = []) { const rc = this.delivery?.receipts || {}; return [...rows, ...(this.delivery?.list || [])].filter(x => rc[x.id] === "failed").length; }
-  async requestPermission() { if (!(await this.notifier.requestPermission()).ok) throw new Error(BAN_ERR()); this.lastError = ""; try { await this.delivery?.retry(); await this.refresh(); } catch {} }
-  async sendTest() { if (globalThis.Notification?.permission === "default") await this.requestPermission(); if (!this.notifier.notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."), tag: "orbit-test" }).ok) throw new Error(BAN_ERR()); }
+  failures(rows = []) {
+    const rc = this.delivery?.receipts || {};
+    return [...rows, ...(this.delivery?.list || [])].filter(x => rc[x.id] === "failed").length;
+    }
+  async requestPermission() {
+    if (!(await this.notifier.requestPermission()).ok) throw new Error(BAN_ERR());
+    this.lastError = "";
+    try {
+      await this.delivery?.retry();
+      await this.refresh();
+    } catch {
+  } }
+  async sendTest() {
+    if (globalThis.Notification?.permission === "default") await this.requestPermission();
+    if (!this.notifier.notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."),
+      tag: "orbit-test" }).ok) throw new Error(BAN_ERR());
+    }
   openSettings() { const s = this.app.setting; s?.open?.(); s?.openTabById?.(this.manifest.id); }
   async snooze(r, ms = DAY) { this.store().set(`z:${this.todoKey(r)}`, Date.now() + ms); this.changed(); }
   async completeTask(id) {
@@ -251,20 +314,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let rows = [], error = ""; try { ({ rows } = await this.snapshot()); } catch (e) { error = e?.message || "Unavailable"; }
     const rc = this.delivery?.receipts || {}, ls = this.todoList(rows);
     return {
-      todo: [...ls.open, ...ls.archived].map(r => { const a = r.archivedAt !== undefined; return { ...r, section: a ? "archived" : todoSection(r), read: this.todoRead(r.id), archived: a, delivery: rc[r.id] || "" }; }),
+      todo: [...ls.open, ...ls.archived].map(r => { const a = r.archivedAt !== undefined; return { ...r, section: a ? "archived" : todoSection(r),
+        read: this.todoRead(r.id), archived: a, delivery: rc[r.id] || "" }; }),
       notices: this.noticeList().map(n => ({ ...n, section: noticeSection(n) })), ...(error ? { error } : {}),
     };
   }
 
   async reviewRequest(x) {
-    const a = this.provider(), s = typeof x.summary === "string" ? x.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "", bad = () => { throw new Error(t("Invalid notice.")); };
+    const a = this.provider(), s = typeof x.summary === "string" ? x.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "", bad = () => {
+      throw new Error(t("Invalid notice."));
+      };
     if (!this.delivery || !this.current(a) || !s || s.length > 200) bad();
-    const ls = (k, m) => { const v = x[k] ?? []; if (!Array.isArray(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > m)) bad(); return [...new Set(v)]; };
+    const ls = (k, m) => {
+      const v = x[k] ?? [];
+      if (!Array.isArray(v) || v.length > 20 || v.some(i => typeof i !== "string" || !i || i.length > m)) bad();
+      return [...new Set(v)];
+      };
     const ps = ls("paths", 1024), ts = ls("tasks", 256);
     for (const p of ps) if (this.app.vault.getAbstractFileByPath(p)?.extension !== "md" || !this.allowed(p)) throw new Error(`Page not found: ${p}`);
     for (const id of ts) if (!a.get("task", id)) throw new Error(`Task not found: ${id}`);
     const id = noticeId(x.key ? ["key", String(x.key)] : [ps, ts, s]);
-    if ((await this.delivery.ingest({ id, at: Date.now(), summary: s, paths: ps, tasks: ts })) === "duplicate") return { id, status: "duplicate" };
+    if ((await this.delivery.ingest({ id, at: Date.now(), summary: s, paths: ps, tasks: ts })) === "duplicate") return {
+      id, status: "duplicate" };
     this.changed(); try { await this.refresh(); } catch {}
     return { id, status: this.delivery.receipt(id) || "pending" };
   }
@@ -272,7 +343,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async markReadIds(ids, read = true) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => !HASH.test(String(id)))) throw new Error("Invalid ids.");
     let rows = []; try { ({ rows } = await this.snapshot()); } catch {}
-    const w = [...new Set(ids)], ls = this.todoList(rows), hit = xs => { const s = new Set(xs.map(x => x.id)); return w.filter(id => s.has(id)); };
+    const w = [...new Set(ids)], ls = this.todoList(rows), hit = xs => {
+      const s = new Set(xs.map(x => x.id));
+      return w.filter(id => s.has(id));
+      };
     const nIds = hit(this.noticeList()), tIds = hit([...ls.open, ...ls.archived]);
     nIds.length && this.markNotices(nIds, read);
     tIds.length && this.markTodos(tIds, read);
@@ -290,4 +364,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
 };
 
-for (const part of [Lists, Navigation, Activity, Stats]) for (const k of Object.getOwnPropertyNames(part.prototype)) if (k !== "constructor") Object.defineProperty(module.exports.prototype, k, Object.getOwnPropertyDescriptor(part.prototype, k));
+for (const part of [Lists,
+  Navigation, Activity,
+  Stats]) for (const k of Object.getOwnPropertyNames(part.prototype)) if (k !== "constructor") Object.defineProperty(module.exports.prototype, k,
+  Object.getOwnPropertyDescriptor(part.prototype, k));

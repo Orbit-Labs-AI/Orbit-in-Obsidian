@@ -10,7 +10,8 @@ const PEOPLE = new Set("sender author authors owner owners assignee assignees me
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const noticeId = parts => digest(JSON.stringify(["notice", parts]));
-const settingsFrom = v => ({ schema: 5, enabled: v?.enabled !== false, previews: v?.previews === true, kinds: { review: v?.kinds?.review !== false, agent: v?.kinds?.agent !== false } });
+const settingsFrom = v => ({ schema: 5, enabled: v?.enabled !== false, previews: v?.previews === true, kinds: { review: v?.kinds?.review !== false,
+  agent: v?.kinds?.agent !== false } });
 
 function validRows(rows) {
   if (!Array.isArray(rows) || rows.some(r => !isObj(r) || !HASH.test(r.id) || (r.kind !== "task" && r.kind !== "page") || !r.targetId)) {
@@ -63,21 +64,28 @@ class Delivery {
     this.list = this.list.filter(n => now - n.at < 30 * DAY);
     const ban = cfg.enabled ? [
       ...this.list.filter(n => rc[n.id] === "pending" && cfg.kinds.agent && !seen(n.id, "r")).map(n => [1, n]),
-      ...rows.filter(r => !r.acknowledged && !rc[r.id] && p.archivedAt(r) === undefined && p.snoozedUntil(r) <= now && !seen(r.id, "t") && (r.kind !== "page" || cfg.kinds.review)).map(r => [0, r]),
+      ...rows.filter(r => !r.acknowledged && !rc[r.id] && p.archivedAt(r) === undefined && p.snoozedUntil(r) <= now && !seen(r.id,
+        "t") && (r.kind !== "page" || cfg.kinds.review)).map(r => [0, r]),
     ] : [];
     if (!ban.length) return void (this.list.length !== n0 && (await this.save()));
     for (const [, x] of ban) rc[x.id] = "submitted";
     await this.save();
     try { st.setMany(Object.fromEntries(ban.map(([, x]) => [`b:${x.id}`, 1]))); } catch {}
     const [isN, r] = ban[0], ex = cfg.previews && isN ? plainText(r.summary, 120) : "";
-    const hd = t(isN ? "Your agent finished a task: please review" : r.kind === "page" ? "This page waits for your review" : r.reason === "Overdue" ? "This task is overdue" : "This task is due soon");
+    const hd = t(isN ? "Your agent finished a task: please review" : r.kind === "page" ? "This page waits for your review" : r.reason === "Overdue"
+      ? "This task is overdue" : "This task is due soon");
     const tx = ex ? t("{text}: {excerpt}", { text: hd, excerpt: ex }) : hd, id = ban.length === 1 ? r.id : null;
     const body = id ? tx : t("{count} new updates · {text}", { count: ban.length, text: tx });
     let ok = false;
-    try { ok = Boolean(p.notifier.notify({ title: plainTitle(isN ? r.summary : r.title, 40) || "Orbit", body, tag: "orbit-notify", onClick: () => !this.disposed && void p.run(() => p.openTarget(id)) })?.ok); } catch {}
+    try { ok = Boolean(p.notifier.notify({ title: plainTitle(isN ? r.summary : r.title, 40) || "Orbit", body, tag: "orbit-notify",
+      onClick: () => !this.disposed && void p.run(() => p.openTarget(id)) })?.ok);
+    } catch {}
     if (!ok) { for (const [, x] of ban) rc[x.id] = "failed"; await this.save(); }
   }
-  retry() { const ls = new Set(this.list.map(n => n.id)); for (const [id, v] of Object.entries(this.receipts)) if (v === "failed") ls.has(id) ? (this.receipts[id] = "pending") : delete this.receipts[id]; return this.save(); }
+  retry() { const ls = new Set(this.list.map(n => n.id));
+  for (const [id, v] of Object.entries(this.receipts)) if (v === "failed") ls.has(id) ? (this.receipts[id] = "pending") : delete this.receipts[id];
+  return this.save();
+  }
   dispose() { this.disposed = true; }
 }
 
@@ -144,7 +152,9 @@ class Lists {
       }));
     } catch { return []; }
   }
-  todoKey(r) { return r?.kind === "task" || r?.kind === "choice" ? digest(JSON.stringify([r.kind, r.targetId, r.due || ""])) : r?.id || ""; }
+  todoKey(r) {
+    return r?.kind === "task" || r?.kind === "choice" ? digest(JSON.stringify([r.kind, r.targetId, r.due || ""])) : r?.id || "";
+    }
   archivedAt(r, st = this.store()) { const at = st.get(`a:${this.todoKey(r)}`); return Number.isSafeInteger(at) ? at : undefined; }
   todoRead(id, st = this.store()) { return st.get(`t:${id}`) === 1; }
   todoList(rows, record = false) {
@@ -167,7 +177,10 @@ class Lists {
   }
   markTodos(ids, read, quiet = false) { this.markFlag("t", HASH, ids, read, quiet); }
   markNotices(ids, read) { this.markFlag("r", HASH, ids, read); }
-  markComments(ids, read) { const n = this.markFlag("c", CID, ids, read); if (n && Number.isFinite(this._commentUnread)) this._commentUnread = Math.max(0, this._commentUnread + (read ? -n : n)); }
+  markComments(ids, read) {
+    const n = this.markFlag("c", CID, ids, read);
+    if (n && Number.isFinite(this._commentUnread)) this._commentUnread = Math.max(0, this._commentUnread + (read ? -n : n));
+    }
   async markAll(tab) {
     if (tab === "todo") this.markTodos(this.todoList((await this.snapshot()).rows).open.map(r => r.id), true);
     else if (tab === "comments") this.markComments((await this.commentList()).filter(r => !r.read).map(r => r.id), true);
@@ -180,7 +193,9 @@ class Lists {
     Object.keys(vals).length && st.setMany(vals);
     this.changed();
   }
-  restoreTodo(r) { const st = this.store(), k = this.todoKey(r); k && st.get(`a:${k}`) !== undefined && st.setMany({ [`a:${k}`]: null }); this.changed(); }
+  restoreTodo(r) {
+    const st = this.store(), k = this.todoKey(r);
+    k && st.get(`a:${k}`) !== undefined && st.setMany({ [`a:${k}`]: null }); this.changed(); }
   noticeList() { const st = this.store(); return (this.delivery?.notices() || []).map(n => ({ ...n, read: st.get(`r:${n.id}`) === 1 })); }
   commentsApi() { const a = this.provider?.(); return a?.comments?.version === 1 ? a.comments : null; }
   async commentList() {
@@ -191,4 +206,5 @@ class Lists {
   commentRead(id, st = this.store()) { return st.get(`c:${id}`) === 1; }
 }
 
-module.exports = { Delivery, isObj, settingsFrom, validRows, noticeId, plainText, plainTitle, isTableSep, HASH, DAY, Lists, commentRows, cleanProvidedItem, t, language };
+module.exports = {
+  Delivery, isObj, settingsFrom, validRows, noticeId, plainText, plainTitle, isTableSep, HASH, DAY, Lists, commentRows, cleanProvidedItem, t, language };

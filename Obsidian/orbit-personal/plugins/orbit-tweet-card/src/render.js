@@ -1,8 +1,11 @@
 "use strict";
 const { clampWidth } = require("./links");
 const STR = Object.freeze({
-  en: { open: "Open link", retry: "Retry", unavailable: "Content is unavailable.", failed: "Could not load preview.", offline: "Offline mode — cached preview not available.", switchCard: "Switch card / link", refresh: "Refresh cards in note", toggleOffline: "Toggle cards offline mode", resize: "Drag to resize card", poster: "Poster", xTag: "X", ghTag: "GitHub", webTag: "Web" },
-  zh: { open: "打开链接", retry: "重试", unavailable: "该内容已不可用。", failed: "暂时无法加载预览。", offline: "离线模式：本地无此卡片缓存。", switchCard: "切换卡片 / 链接", refresh: "刷新当前笔记卡片", toggleOffline: "切换卡片离线模式", resize: "拖动调整卡片宽度", poster: "发帖人", xTag: "X", ghTag: "GitHub", webTag: "网页" },
+  en: { open: "Open link", retry: "Retry", unavailable: "Content is unavailable.", failed: "Could not load preview.",
+    offline: "Offline mode — cached preview not available.", switchCard: "Switch card / link", refresh: "Refresh cards in note",
+    toggleOffline: "Toggle cards offline mode", resize: "Drag to resize card", poster: "Poster", xTag: "X", ghTag: "GitHub", webTag: "Web" },
+  zh: { open: "打开链接", retry: "重试", unavailable: "该内容已不可用。", failed: "暂时无法加载预览。", offline: "离线模式：本地无此卡片缓存。", switchCard: "切换卡片 / 链接",
+    refresh: "刷新当前笔记卡片", toggleOffline: "切换卡片离线模式", resize: "拖动调整卡片宽度", poster: "发帖人", xTag: "X", ghTag: "GitHub", webTag: "网页" },
 });
 const copyOf = lang => STR[lang === "en" ? "en" : "zh"];
 function mk(doc, parent, tag, cls, text, attrs) {
@@ -18,14 +21,24 @@ function attachResize(host, onResize, lang) {
     const sx = e.clientX, sw = host.getBoundingClientRect?.().width || parseInt(host.style.getPropertyValue("--orbit-card-w"), 10) || 520;
     let cur = clampWidth(sw); host.classList?.add?.("is-resizing");
     const mv = ev => { cur = clampWidth(sw + (ev.clientX - sx)); host.style.setProperty("--orbit-card-w", `${cur}px`); };
-    const up = () => { host.classList?.remove?.("is-resizing"); doc.removeEventListener("pointermove", mv); doc.removeEventListener("pointerup", up); onResize(cur); };
+    const up = () => {
+      host.classList?.remove?.("is-resizing");
+      doc.removeEventListener("pointermove", mv);
+      doc.removeEventListener("pointerup", up);
+      onResize(cur);
+      };
     doc.addEventListener("pointermove", mv); doc.addEventListener("pointerup", up);
   });
 }
 function renderCard(host, result, { url, width = null, lang = "zh", onRetry = null, onResize = null } = {}) {
   const doc = host.ownerDocument || globalThis.document, c = copyOf(lang);
   host.textContent = ""; if (width) host.style.setProperty("--orbit-card-w", `${clampWidth(width)}px`);
-  if (!result) { const a = mk(doc, host, "article", "orbit-card orbit-card--loading", "", { "aria-busy": "true" }); mk(doc, a, "div", "orbit-card__skel"); mk(doc, a, "div", "orbit-card__skel"); return; }
+  if (!result) {
+    const a = mk(doc, host, "article", "orbit-card orbit-card--loading", "", { "aria-busy": "true" });
+    mk(doc, a, "div", "orbit-card__skel");
+    mk(doc, a, "div", "orbit-card__skel");
+    return;
+    }
   if (result.state !== "ok" || !result.card) {
     const a = mk(doc, host, "article", `orbit-card orbit-card--status orbit-card--${result.state || "error"}`);
     mk(doc, a, "div", "orbit-card__desc", result.state === "gone" ? c.unavailable : result.state === "offline" ? c.offline : c.failed);
@@ -46,7 +59,8 @@ function renderCard(host, result, { url, width = null, lang = "zh", onRetry = nu
   } else {
     const info = mk(doc, head, "div", "orbit-card__poster");
     mk(doc, info, "a", "orbit-card__title", card.title || card.repo || card.site, { href: card.url, target: "_blank", rel: "noopener noreferrer" });
-    mk(doc, info, "span", "orbit-card__handle", card.kind === "github" ? `${card.repo}${card.number ? `#${card.number}` : ""}${card.handle ? ` · @${card.handle}` : ""}` : (card.site || ""));
+    mk(doc, info, "span", "orbit-card__handle", card.kind === "github" ? `${card.repo}${card.number ? `#${card.number}` : ""}${card.handle
+      ? ` · @${card.handle}` : ""}` : (card.site || ""));
     mk(doc, head, "span", "orbit-card__tag", card.kind === "github" ? (card.state || c.ghTag) : c.webTag);
     if (card.description) mk(doc, art, "div", "orbit-card__desc", card.description);
     if (card.image) mk(doc, art, "img", "orbit-card__media", "", { src: card.image, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });

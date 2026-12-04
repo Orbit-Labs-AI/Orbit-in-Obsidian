@@ -1,10 +1,12 @@
 "use strict";
 
 const { t } = require("../../../../orbit-core/runtime/i18n");
-const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, rankTerms, linkWeight } = require("../../../../orbit-core/stats/stats");
+const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, rankTerms, linkWeight
+} = require("../../../../orbit-core/stats/stats");
 const { STATUSES } = require("../../../core/constants");
 
-const METRICS = Object.freeze(["pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved", "changes", "files", "tasksCreated", "tasksDone", "reviewRequests", "reviews", "activeDays"]);
+const METRICS = Object.freeze(["pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved", "changes", "files",
+  "tasksCreated", "tasksDone", "reviewRequests", "reviews", "activeDays"]);
 const SCORE = Object.freeze({
   curve: "sqrt", week: 7,
   dimensions: Object.freeze([
@@ -19,13 +21,20 @@ const LINK_WEIGHTS = Object.freeze({ together: 1 }), PERIODS = Object.freeze([7,
 const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const okD = s => DAY_KEY.test(s || ""), num = v => (Number.isFinite(v) && v > 0 ? v : 0), byT = (a, b) => (a < b ? -1 : a > b ? 1 : 0), wrap = total => ({ total, series: {} });
 const emptyTasks = () => ({ total: 0, open: 0, done: 0, canceled: 0, byStatus: Object.fromEntries(STATUSES.map(s => [s, 0])), created: 0, completed: 0, overdue: 0, rate: 0 });
-const eachPage = (r, fn) => { for (const [p, a] of Object.entries(r?.pages || {})) if (Array.isArray(a) && a.length === 5) fn(p, num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4])); };
+const eachPage = (r, fn) => {
+  for (const [p, a] of Object.entries(r?.pages || {})) if (Array.isArray(a) && a.length === 5) fn(p, num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]));
+  };
 
 function dayMetrics(r) {
   const m = emptyMetrics(METRICS);
   if (!r) return m;
-  eachPage(r, (_p, w0, w1, w2, w3, f) => { m.words += w0; m.removed += w1; m.agentWords += w2; m.agentRemoved += w3; if (w0 || w1 || f & 4) m.pages++; if (w2 || w3 || f & 8) m.agentPages++; });
-  for (const s of ["local", "outside"]) { m.changes += num(r[s]?.changes); m.created += num(r[s]?.created); m.deleted += num(r[s]?.deleted); }
+  eachPage(r, (_p, w0, w1, w2, w3, f) => { m.words += w0; m.removed += w1; m.agentWords += w2; m.agentRemoved += w3; if (w0 || w1
+    || f & 4) m.pages++; if (w2 || w3 || f & 8) m.agentPages++; });
+  for (const s of ["local", "outside"]) {
+    m.changes += num(r[s]?.changes);
+    m.created += num(r[s]?.created);
+    m.deleted += num(r[s]?.deleted);
+    }
   m.files = num(r.files); m.tasksCreated = num(r.tasks?.created); m.tasksDone = num(r.tasks?.completed);
   m.reviewRequests = num(r.reviews?.requested); m.reviews = num(r.reviews?.approved) + num(r.reviews?.changes);
   m.activeDays = r.estimated !== true && (num(r.local?.changes) || num(r.local?.steps)) ? 1 : 0;
@@ -58,7 +67,10 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   const emp = emptyMetrics(METRICS), est = k => byDay.get(k)?.estimated === true, real = k => Boolean(wf) && k >= wf && !est(k), scored = k => (real(k) ? mOf(k) : emp);
   const totOf = ks => {
     const tot = emptyMetrics(METRICS), lo = new Set(), ou = new Set();
-    for (const k of ks) { addMetrics(tot, mOf(k)); eachPage(byDay.get(k), (p, w0, w1, w2, w3, f) => { if (w0 || w1 || f & 4) lo.add(p); if (w2 || w3 || f & 8) ou.add(p); }); }
+    for (const k of ks) {
+      addMetrics(tot, mOf(k));
+      eachPage(byDay.get(k), (p, w0, w1, w2, w3, f) => { if (w0 || w1 || f & 4) lo.add(p); if (w2 || w3 || f & 8) ou.add(p); });
+      }
     tot.pages = lo.size; tot.agentPages = ou.size; return tot;
   };
   const keys = dayRange(from, to), kept = keys.filter(k => !est(k)), totals = totOf(kept);
@@ -66,7 +78,8 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   for (const k of kept) {
     const r = byDay.get(k), tops = new Set();
     r?.hours?.slice(0, 24).forEach((v, h) => { hours[weekdayOf(k)][h] += num(v); });
-    if (r?.terms?.length) Object.defineProperty(dayTerms, k, { enumerable: true, configurable: true, get: () => (dtc.has(k) ? dtc.get(k) : dtc.set(k, wrap(rankTerms([r.terms], { max: 40, allowNamed: true }))).get(k)) });
+    if (r?.terms?.length) Object.defineProperty(dayTerms, k, { enumerable: true, configurable: true, get: () => (dtc.has(k) ? dtc.get(k) : dtc.set(k,
+      wrap(rankTerms([r.terms], { max: 40, allowNamed: true }))).get(k)) });
     eachPage(r, (p, w0, _w1, w2) => {
       const s1 = p.indexOf("/"), s2 = s1 < 0 ? -1 : p.indexOf("/", s1 + 1), dir = s1 < 0 ? "" : s2 < 0 ? p.slice(0, s1) : p.slice(0, s2);
       const it = fMap.get(dir) || fMap.set(dir, { path: dir, pages: new Set(), words: 0, agentWords: 0, changes: 0 }).get(dir);
@@ -74,28 +87,41 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
       if (s1 > 0) tops.add(p.slice(0, s1));
     });
     const ls = [...tops].sort(byT);
-    for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) { const id = `${ls[i]}\0${ls[j]}`; pMap.set(id, (pMap.get(id) || 0) + 1); }
+    for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) {
+      const id = `${ls[i]}\0${ls[j]}`; pMap.set(id, (pMap.get(id) || 0) + 1); }
   }
   const previous = first && pFrom >= first ? wrap(totOf(dayRange(pFrom, pTo).filter(k => !est(k)))) : null;
   const cnt = Math.min(days, Math.max(7, wf && wf <= to ? dayRange(wf > from ? wf : from, to).length : 0)), cntFrom = addDays(to, 1 - cnt);
   const own = scoreOf(dayRange(cntFrom, to).map(scored), SCORE), prevScore = wf && pFrom >= wf ? wrap(scoreOf(dayRange(pFrom, pTo).map(scored), SCORE).score) : null;
-  const folders = [...fMap.values()].map(it => ({ ...it, pages: it.pages.size })).sort((a, b) => b.changes - a.changes || b.words + b.agentWords - a.words - a.agentWords || byT(a.path, b.path)).slice(0, 12);
-  const links = [...pMap].map(([id, c]) => { const [a, b] = id.split("\0"), kinds = { together: c }; return { a, b, weight: linkWeight(kinds, LINK_WEIGHTS), kinds }; }).sort((x, y) => y.weight - x.weight || byT(x.a, y.a)).slice(0, 200);
+  const folders = [...fMap.values()].map(it => ({ ...it, pages: it.pages.size })).sort((a, b) => b.changes - a.changes
+    || b.words + b.agentWords - a.words - a.agentWords || byT(a.path, b.path)).slice(0, 12);
+  const links = [...pMap].map(([id, c]) => { const [a, b] = id.split("\0"), kinds = { together: c }; return { a, b, weight: linkWeight(kinds,
+    LINK_WEIGHTS), kinds }; }).sort((x, y) => y.weight - x.weight || byT(x.a, y.a)).slice(0, 200);
   const hMin = addDays(to, -370), heatFrom = (first || to) > hMin ? (first || to) : hMin;
   return {
     version: 1, generatedAt: now, tz, range: { days, from, to, previousFrom: pFrom, previousTo: pTo }, series: [], metrics: [...METRICS],
     days: keys.map(k => ({ day: k, ...wrap({ ...mOf(k) }) })), totals: wrap(totals), previous,
-    scores: { table: SCORE, ...wrap(own.score), own, previous: prevScore, daily: wrap(keys.map(k => (real(k) ? dayScoreOf(mOf(k), SCORE) : 0))), rolling: wrap(rollingOf(keys, scored)) },
-    folders: wrap(folders), keywords: { ...wrap(rankTerms(kept.map(k => byDay.get(k)?.terms), { max: 60, allowNamed: true })), days: dayTerms },
+    scores: { table: SCORE, ...wrap(own.score), own, previous: prevScore, daily: wrap(keys.map(k => (real(k) ? dayScoreOf(mOf(k), SCORE) : 0))),
+      rolling: wrap(rollingOf(keys, scored)) },
+    folders: wrap(folders), keywords: {
+      ...wrap(rankTerms(kept.map(k => byDay.get(k)?.terms), { max: 60, allowNamed: true })), days: dayTerms },
     hours: wrap(hours), links, notices: { series: {} },
-    heat: dayRange(heatFrom, to).map(k => ({ day: k, ...(real(k) ? { total: dayScoreOf(mOf(k), SCORE), basis: "score" } : { total: Object.keys(byDay.get(k)?.pages || {}).length, basis: "pages" }), series: {}, active: wrap(mOf(k).activeDays === 1) })),
-    project: { build: String(project.build || ""), pages: num(project.pages), words: num(project.words), changes: totals.changes, tasks: { ...emptyTasks(), ...project.tasks }, reviews: { waiting: num(project.reviews?.waiting) } },
-    coverage: { from: first, missing: first ? keys.filter(k => k < first) : keys, estimated: keys.filter(est), note: String(known.note || ""), wordsFrom: wf, ready: known.ready !== false, counted: { from: cntFrom, days: cnt } },
+    heat: dayRange(heatFrom, to).map(k => ({ day: k, ...(real(k) ? { total: dayScoreOf(mOf(k), SCORE),
+      basis: "score" } : { total: Object.keys(byDay.get(k)?.pages || {}).length, basis: "pages" }), series: {}, active: wrap(mOf(k).activeDays === 1) })),
+    project: { build: String(project.build || ""), pages: num(project.pages), words: num(project.words), changes: totals.changes, tasks: {
+      ...emptyTasks(), ...project.tasks }, reviews: { waiting: num(project.reviews?.waiting)
+    } },
+    coverage: { from: first, missing: first ? keys.filter(k => k < first) : keys, estimated: keys.filter(est), note: String(known.note || ""),
+      wordsFrom: wf, ready: known.ready !== false, counted: { from: cntFrom, days: cnt
+    } },
   };
 }
 
 function taskFacts(list, { from, to, today }) {
-  const f = emptyTasks(), inR = at => { const tm = Date.parse(at || ""); return Number.isFinite(tm) && dayKey(tm) >= from && dayKey(tm) <= to; };
+  const f = emptyTasks(), inR = at => {
+    const tm = Date.parse(at || "");
+    return Number.isFinite(tm) && dayKey(tm) >= from && dayKey(tm) <= to;
+    };
   for (const r of list || []) {
     if (r?.nativeKind !== "task") continue;
     const v = r.values || {}, s = v.status;
@@ -112,7 +138,10 @@ function taskFacts(list, { from, to, today }) {
 
 class Stats {
   async statsData({ days = 30, keywords = true, fresh = false, signal = null, onProgress = null } = {}) {
-    const stage = done => { if (signal?.aborted) throw signal.reason ?? new Error(t("Statistics are unavailable.")); onProgress?.({ phase: "load", done, total: 4 }); };
+    const stage = done => {
+      if (signal?.aborted) throw signal.reason ?? new Error(t("Statistics are unavailable."));
+      onProgress?.({ phase: "load", done, total: 4 });
+      };
     const log = await this.startedLog(), col = this.changeStats;
     stage(1);
     if (!col) throw new Error(this.changeStatsError?.message || t("The change log starts once Obsidian has loaded the vault."));
@@ -123,15 +152,22 @@ class Stats {
     let waiting = 0;
     if (live) {
       if (!fresh && revSig !== null && this._revMemo?.rev === revSig) waiting = this._revMemo.waiting;
-      else { try { waiting = (api.reviews?.list() || []).filter(r => r?.waiting === true).length; } catch {} if (revSig !== null) this._revMemo = { rev: revSig, waiting }; }
+      else { try {
+        waiting = (api.reviews?.list() || []).filter(r => r?.waiting === true).length;
+      } catch {
+      } if (revSig !== null) this._revMemo = {
+        rev: revSig, waiting };
+        }
     }
-    const build = this.manifest?.version || "", mKey = !fresh && Number.isFinite(col.revision) && (!live || Number.isFinite(wsRev)) ? JSON.stringify([span, to, col.revision, this.epoch || 0, wsRev, revSig, waiting, known, vault, build]) : "";
+    const build = this.manifest?.version || "", mKey = !fresh && Number.isFinite(col.revision) && (!live || Number.isFinite(wsRev))
+      ? JSON.stringify([span, to, col.revision, this.epoch || 0, wsRev, revSig, waiting, known, vault, build]) : "";
     let res = mKey && this.statsMemo?.get(mKey);
     if (!res) {
       let tasks = emptyTasks();
       if (live) try { tasks = taskFacts(api.list("task"), { from, to, today: to }); } catch {}
       const rr = { from: addDays(to, -Math.max(2 * span + 6, 371)), to };
-      res = buildStats({ records: col.readView ? col.readView(rr) : col.read(rr), range: { days: span, to }, now, known, project: { build, pages: vault.notes, words: vault.words, tasks, reviews: { waiting } } });
+      res = buildStats({ records: col.readView ? col.readView(rr) : col.read(rr), range: { days: span, to }, now, known, project: { build,
+        pages: vault.notes, words: vault.words, tasks, reviews: { waiting } } });
       if (mKey) { const m = (this.statsMemo ||= new Map()); if (m.size >= 8) m.delete(m.keys().next().value); m.set(mKey, res); }
     }
     return keywords ? res : { ...res, keywords: { ...wrap([]), days: {} } };

@@ -2,7 +2,11 @@
   --bd: var(--background-modifier-border); --bg: var(--background-primary); --bg2: var(--background-secondary); --ac: var(--interactive-accent); --mu: var(--text-muted); --er: var(--text-error);
   display: flex; flex-direction: column; height: 100%; padding: 8px 16px 0 !important; overflow: hidden; background: var(--bg); container: ob / inline-size;
   & [hidden] { display: none !important; }
-  & :is(.ob-scope, .ob-wb-bar, .ob-hd, .ob-rel, .ob-acts, .ob-wb-m, .ob-lane-hd, .ob-act-r, .ob-card-hd, .ob-quick, .is-title, .ob-drop-zone) { display: flex; align-items: center; gap: 6px; }
+  & :is(.ob-scope, .ob-wb-bar, .ob-hd, .ob-rel, .ob-acts, .ob-wb-m, .ob-lane-hd, .ob-act-r, .ob-card-hd, .ob-quick, .is-title, .ob-drop-zone) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   & :is(.ob-form, .ob-opts, .ob-act, .ob-sec, .ob-det-in, .ob-opt, .ob-md, .ob-lane, .ob-lane-body, .ob-card, .ob-wb-card) { display: flex; flex-direction: column; gap: 6px; }
   & :is(.ob-prog, .ob-wb-zoom, .ob-empty, .ob-sub, .ob-card-m) { margin: 0; color: var(--mu); font-size: 12px; }
   & :is(.ob-rel-b, .ob-act-t, .ob-quick input) { flex: 1; min-width: 0; }
@@ -34,7 +38,17 @@
   & .ob-card { padding: 8px 10px; border-radius: 8px; cursor: pointer; &.is-closed .ob-card-t { color: var(--mu); } }
   & .ob-card-m { display: flex; flex-wrap: wrap; gap: 6px; }
   & .ob-drop-zone { justify-content: center; min-height: 48px; border: 1px dashed var(--bd); border-radius: 8px; font-size: 12px; }
-  & .ob-wb-vp { position: relative; flex: 1; min-height: 320px; overflow: hidden; border: 1px solid var(--bd); border-radius: 10px; background: var(--bg2); cursor: grab; touch-action: none; }
+  & .ob-wb-vp {
+    position: relative;
+    flex: 1;
+    min-height: 320px;
+    overflow: hidden;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    background: var(--bg2);
+    cursor: grab;
+    touch-action: none;
+  }
   & .ob-wb-layer { top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
   & .ob-wb-edges { top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
   & .ob-wb-edge { stroke: var(--mu); stroke-width: 1.5; pointer-events: stroke; cursor: pointer; &.is-blocks { stroke: var(--text-warning); } &.is-related { stroke-dasharray: 6 4; } &.is-cycle { stroke: var(--er); } &.is-selected { stroke: var(--ac); stroke-width: 3; } }

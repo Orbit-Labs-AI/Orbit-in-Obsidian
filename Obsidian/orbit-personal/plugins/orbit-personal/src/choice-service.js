@@ -167,7 +167,8 @@ class ChoiceService {
       const cur = this.records.get(id);
       if (!cur || cur.deleted) return false;
       const now = new Date().toISOString();
-      await this.persist({ ...cur, deleted: true, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "deleted", summary: "deleted" }], rev: (cur.rev || 1) + 1 });
+      await this.persist({ ...cur, deleted: true, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "deleted",
+        summary: "deleted" }], rev: (cur.rev || 1) + 1 });
       return true;
     });
   }
@@ -176,7 +177,8 @@ class ChoiceService {
       const cur = this.records.get(id);
       if (!cur || !cur.deleted) return null;
       const now = new Date().toISOString();
-      return this.persist({ ...cur, deleted: false, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "restored", summary: "restored" }], rev: (cur.rev || 1) + 1 });
+      return this.persist({ ...cur, deleted: false, updatedAt: now, history: [...(cur.history || []).slice(-49), { at: now, type: "restored",
+        summary: "restored" }], rev: (cur.rev || 1) + 1 });
     });
   }
   async renameNote(oldPath, nextPath) {
@@ -197,7 +199,8 @@ class ChoiceService {
     head.createSpan({ cls: "orbit-ui-chip", text: t(record.status === "settled" ? "Settled" : record.status === "archived" ? "Archived" : "Open") });
     head.createSpan({ cls: "orbit-choice-card-title", text: record.title });
     const chosen = record.options.find(o => o.id === record.chosenId);
-    const meta = [chosen ? `${t("Selected")}: ${chosen.label}` : t("{count} options", { count: record.options.length }), record.revisitAt ? `${t("Revisit")}: ${record.revisitAt}` : ""].filter(Boolean).join(" · ");
+    const meta = [chosen
+      ? `${t("Selected")}: ${chosen.label}` : t("{count} options", { count: record.options.length }), record.revisitAt ? `${t("Revisit")}: ${record.revisitAt}` : ""].filter(Boolean).join(" · ");
     card.createDiv({ cls: "orbit-ui-meta", text: meta });
     card.addEventListener("click", () => {
       const router = sharedRouter(this.app);

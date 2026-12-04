@@ -27,10 +27,17 @@ registerCatalogs([
 ]);
 
 const STARTING = "Orbit in Obsidian Personal is still starting. Try again in a moment.";
-const EVTS = [["orbit-personal:changed", "service"], ["orbit-personal:loaded", "service"], ["orbit-workspace:changed", "workspace"], ["orbit-reviews:changed", "reviews"], ["orbit-choices:changed", "choices"], ["orbit-personal:comments", "comments"], ["orbit-board-layout:changed", "boardLayout"]];
+const EVTS = [["orbit-personal:changed", "service"], ["orbit-personal:loaded", "service"], ["orbit-workspace:changed", "workspace"],
+  ["orbit-reviews:changed", "reviews"], ["orbit-choices:changed", "choices"], ["orbit-personal:comments", "comments"], ["orbit-board-layout:changed",
+  "boardLayout"]];
 let vSeq = 0, pSeq = 0;
 const provs = new WeakMap();
-const langOf = a => { try { return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "zh-CN"; } catch { return "zh-CN"; } };
+const langOf = a => {
+  try {
+    return getCapability(a, "store")?.preferences?.()?.language || a?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "zh-CN";
+  } catch {
+    return "zh-CN";
+  } };
 
 class OrbitBoardView extends ItemView {
   constructor(leaf, plugin) {
@@ -38,7 +45,17 @@ class OrbitBoardView extends ItemView {
     this.plugin = plugin;
     this.app = plugin.app || this.app;
     const v = this;
-    this.state = { filters: { query: "" }, get groupBy() { return v.opt("groupBy", "tasks"); }, set groupBy(x) { v.setOpt("groupBy", x, "tasks"); }, get sortBy() { return v.opt("sort", "tasks"); }, set sortBy(x) { v.setOpt("sort", x, "tasks"); } };
+    this.state = {
+      filters: {
+        query: "" }, get groupBy() {
+          return v.opt("groupBy", "tasks");
+          }, set groupBy(x) {
+            v.setOpt("groupBy", x, "tasks");
+            }, get sortBy() {
+              return v.opt("sort", "tasks");
+              }, set sortBy(x) {
+                v.setOpt("sort", x, "tasks");
+              } };
     Object.assign(this, { mode: "tasks", folded: new Map(), uid: `ob-${++vSeq}`, pages: new Map(), detail: null, detailSig: "" });
   }
   get layout() { return this.opt("layout", "tasks"); }
@@ -58,8 +75,18 @@ class OrbitBoardView extends ItemView {
     this.unsubscribe = this.plugin.subscribe(() => this.refreshSafely());
     this.renderData();
   }
-  async relabel() { this.onClose(); this.clearChips = null; await this.onOpen(); this.titleEl?.setText?.(this.getDisplayText()); this.leaf.updateHeader?.(); }
-  applySearch() { if (this.search && this.state.filters.query !== this.search.value) { this.state.filters.query = this.search.value; this.renderData(); } }
+  async relabel() {
+    this.onClose();
+    this.clearChips = null;
+    await this.onOpen();
+    this.titleEl?.setText?.(this.getDisplayText());
+    this.leaf.updateHeader?.();
+    }
+  applySearch() {
+    if (this.search && this.state.filters.query !== this.search.value) {
+      this.state.filters.query = this.search.value;
+      this.renderData();
+    } }
   setSearch(s) { this.state.filters.query = String(s ?? ""); this.searchControl?.set(this.state.filters.query); }
   async exportCanvas() {
     if (this.mode !== "tasks") throw new Error("Choose Tasks.");
@@ -67,7 +94,13 @@ class OrbitBoardView extends ItemView {
     const f = this.app.vault.getAbstractFileByPath(res.path);
     if (f) await this.app.workspace.getLeaf("tab").openFile(f);
   }
-  refreshSafely(f = false) { try { this.renderData(f); } catch (e) { console.error("orbit-board:", e); this.showStatus(t("Could not load.")); } }
+  refreshSafely(f = false) {
+    try {
+      this.renderData(f);
+    } catch (e) {
+      console.error("orbit-board:", e);
+      this.showStatus(t("Could not load."));
+    } }
   showStatus(msg, tone = "error") {
     if (!this.banner) return;
     clearTimeout(this.statusTimer);
@@ -106,12 +139,24 @@ class OrbitBoardView extends ItemView {
     if (this._vm?.ref !== snap.tasks || this._vm?.k !== k) this._vm = { ref: snap.tasks, k };
     if (this._vm[slot]) return this._vm[slot].slice();
     const hid = new Set(display ? [...(!sd && !(f.status || []).includes("done") ? ["done"] : []), ...(!sc && !(f.status || []).includes("canceled") ? ["canceled"] : [])] : []);
-    return (this._vm[slot] = snap.tasks.filter(r => (r.nativeKind === "task" || (td && u.isTodo(r))) && u.matches(r, f) && (r.values.archived || !hid.has(r.values.status))).sort(u.compareTasks(this.state.sortBy, r => this.updatedAt(r), this.direction()))).slice();
+    return (this._vm[slot] = snap.tasks.filter(r => (r.nativeKind === "task" || (td && u.isTodo(r))) && u.matches(r, f) && (r.values.archived
+      || !hid.has(r.values.status))).sort(u.compareTasks(this.state.sortBy, r => this.updatedAt(r), this.direction()))).slice();
   }
-  updatedAt(r) { const v = Date.parse(r.values?.updatedAt || ""); return Number.isFinite(v) ? v : Number(r.source?.path ? this.app?.vault?.getAbstractFileByPath?.(r.source.path)?.stat?.mtime : 0) || 0; }
+  updatedAt(r) {
+    const v = Date.parse(r.values?.updatedAt || "");
+    return Number.isFinite(v) ? v : Number(r.source?.path ? this.app?.vault?.getAbstractFileByPath?.(r.source.path)?.stat?.mtime : 0) || 0;
+    }
   renderCounts(snap) {
-    const cnt = { tasks: () => this.visibleTasks(snap).filter(r => !u.CLOSED.has(r.values.status) && !r.values.archived).length, choices: () => this.choiceCount(), reviews: () => this.reviewCount(), comments: () => 0 };
-    for (const [tab] of TABS) { let n = 0; try { n = snap.available ? cnt[tab]() : 0; } catch {} this.tabsControl.setCount(tab, n ? String(n) : ""); }
+    const cnt = {
+      tasks: () => this.visibleTasks(snap).filter(r => !u.CLOSED.has(r.values.status) && !r.values.archived).length,
+        choices: () => this.choiceCount(), reviews: () => this.reviewCount(), comments: () => 0 };
+    for (const [tab] of TABS) {
+      let n = 0;
+      try {
+        n = snap.available ? cnt[tab]() : 0;
+      } catch {
+    } this.tabsControl.setCount(tab, n ? String(n) : "");
+    }
   }
   renderData(force = true) {
     const snap = this.plugin.snapshot(), revs = this.plugin.revisions(), m = this.mode;
@@ -122,8 +167,18 @@ class OrbitBoardView extends ItemView {
     this.renderHeader(snap, ts, revs);
     if (!this.plugin.dragged) {
       const ly = this.layout, fr = JSON.stringify([m, ly, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density", m), snap.canWrite, snap.available, language()]);
-      const keep = fr === this.frame && snap.available && m === "tasks" && ((["list", "table"].includes(ly) && Boolean(this.taskList?.root?.isConnected)) || (ly === "board" && Boolean(this.laneList?.root === this.board && this.board.classList.contains("is-lanes"))) || (ly === "whiteboard" && Boolean(this.wb?.viewport?.isConnected)));
-      if (!keep) { this.wbCleanup?.(); this.taskList?.dispose(); this.laneList?.dispose(); this.taskList = this.laneList = null; this.board.replaceChildren(); this.board.className = "ob-cols is-scroll"; }
+      const keep = fr === this.frame && snap.available && m === "tasks" && ((["list",
+        "table"].includes(ly) && Boolean(this.taskList?.root?.isConnected))
+        || (ly === "board" && Boolean(this.laneList?.root === this.board && this.board.classList.contains("is-lanes")))
+        || (ly === "whiteboard" && Boolean(this.wb?.viewport?.isConnected)));
+      if (!keep) {
+        this.wbCleanup?.();
+        this.taskList?.dispose();
+        this.laneList?.dispose();
+        this.taskList = this.laneList = null;
+        this.board.replaceChildren();
+        this.board.className = "ob-cols is-scroll";
+        }
       this.frame = fr;
       this.board.dataset.mode = m;
       if (!snap.available) kit.empty(this.board, { icon: "plug-zap", text: t(snap.reason) });
@@ -142,7 +197,8 @@ class OrbitBoardPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
     configureI18n(() => langOf(this.app));
-    Object.assign(this, { active: true, subscribers: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(), serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
+    Object.assign(this, { active: true, subscribers: new Set(), dragged: null, routeUnsubs: [], reviewSignatures: new Map(),
+      serials: Object.fromEntries(EVTS.map(([, s]) => [s, 0])) });
     this.registerView(u.VIEW_TYPE, leaf => new OrbitBoardView(leaf, this));
     for (const [ev, src] of EVTS) this.registerEvent(this.app.workspace.on(ev, () => this.changed(src)));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
@@ -164,13 +220,19 @@ class OrbitBoardPlugin extends Plugin {
     this.addRibbonIcon("kanban-square", t("Open Orbit Board"), () => void this.run("Open board", () => this.openBoard()));
     this.registerCommands();
     const rt = u.getRouter(this.app), op = s => this.run("Open board", () => this.openSection(s));
-    if (rt) for (const [k, fn] of [["board.openTask", p => this.openTask(p?.id)], ["board.openChoice", p => this.openChoice(p?.id)], ["board.openSection", p => this.openSection(p?.section || "tasks")]]) this.routeUnsubs.push(rt.register(k, fn, "orbit-board"));
+    if (rt) for (const [k, fn] of [["board.openTask", p => this.openTask(p?.id)], ["board.openChoice", p => this.openChoice(p?.id)],
+      ["board.openSection", p => this.openSection(p?.section || "tasks")]]) this.routeUnsubs.push(rt.register(k, fn, "orbit-board"));
     this.api = {
       version: 1, open: op, openBoard: op, openSection: op,
       openTask: id => this.run("Open task", () => this.openTask(id)),
       openChoice: id => this.run("Open choice", () => this.openChoice(id)),
       openReviews: p => this.openReviews(p),
-      createTask: async v => { const a = this.provider(); if (!this.active || !a) throw new Error(u.NO_API); if (!a.ready()) throw new Error(STARTING); return a.workspace.createTask(v); },
+      createTask: async v => {
+        const a = this.provider();
+        if (!this.active || !a) throw new Error(u.NO_API);
+        if (!a.ready()) throw new Error(STARTING);
+        return a.workspace.createTask(v);
+        },
     };
   }
   seedReviewSignatures(rows = []) {
@@ -187,7 +249,10 @@ class OrbitBoardPlugin extends Plugin {
       ["refresh-board", "Refresh board", async () => { await this.rescanProvider(); this.notify(); }],
     ]) this.addCommand({ id, name: t(name), callback: () => void this.run(name, fn) });
   }
-  provider() { const a = this.app.plugins?.plugins?.["orbit-personal"]?.api; return a?.version === 1 && a.workspace?.version === 1 ? a : null; }
+  provider() {
+    const a = this.app.plugins?.plugins?.["orbit-personal"]?.api;
+    return a?.version === 1 && a.workspace?.version === 1 ? a : null;
+    }
   changed(src) { if (this.serials && src in this.serials) this.serials[src]++; this.notify(); }
   revisions() {
     const a = this.provider(), r = { ...this.serials };
@@ -208,7 +273,10 @@ class OrbitBoardPlugin extends Plugin {
     else try {
       const ps = (a.errors() || []).map(e => String(e?.message || e)).filter(Boolean);
       if (!a.ready()) v = { ...emp, errors: ps, reason: ps[0] || STARTING };
-      else { const errs = [...ps, ...(a.workspace.diagnostics || []).map(String)]; v = { available: true, canWrite: !errs.length, tasks: a.list("task"), errors: errs, reason: errs[0] || "" }; }
+      else { const errs = [...ps, ...(a.workspace.diagnostics || []).map(String)];
+      v = {
+        available: true, canWrite: !errs.length, tasks: a.list("task"), errors: errs, reason: errs[0] || "" };
+        }
     } catch (e) { v = { ...emp, reason: e?.message || "Read failed.", errors: [e?.message || "Error"] }; }
     this._sc = k && v.available ? { k, v } : null;
     return v;
@@ -226,7 +294,9 @@ class OrbitBoardPlugin extends Plugin {
   }
   rescanProvider() { return this.readyProvider(false, { rescan: true }); }
   subscribe(cb) { this.subscribers.add(cb); return () => this.subscribers.delete(cb); }
-  notify() { (this.notifySoon ||= frameBatched(() => { if (this.active) for (const cb of this.subscribers || []) try { cb(); } catch (e) { console.error("orbit-board:", e); } }))(); }
+  notify() { (this.notifySoon ||= frameBatched(() => { if (this.active) for (const cb of this.subscribers
+    || []) try { cb(); } catch (e) { console.error("orbit-board:", e); } }))();
+  }
   async run(label, fn, ctrl, view = null) {
     if (ctrl?.dataset.busy === "true") return false;
     const dis = ctrl?.disabled, tg = view || this.app?.workspace?.getActiveViewOfType?.(OrbitBoardView);
@@ -257,7 +327,10 @@ class OrbitBoardPlugin extends Plugin {
     if (p && (typeof p !== "string" || !/\.md$/i.test(p))) throw new Error("Unsafe note path.");
     const v = await this.openBoard();
     if (!v) return null;
-    if (p) { v.focusReview = p; const r = v.reviewRows().find(x => x.path === p); if (r && !r.waiting) v.setVisit("reviews", { waiting: false }); }
+    if (p) { v.focusReview = p;
+    const r = v.reviewRows().find(x => x.path === p);
+    if (r && !r.waiting) v.setVisit("reviews", { waiting: false });
+    }
     v.selectTab("reviews", { reset: Boolean(p) });
     return v;
   }

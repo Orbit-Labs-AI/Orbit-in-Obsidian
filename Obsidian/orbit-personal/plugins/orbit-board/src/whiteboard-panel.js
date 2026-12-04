@@ -15,12 +15,31 @@ const lSig = m => JSON.stringify([...m.entries()].sort((a, b) => a[0].localeComp
 const xf = w => `translate3d(${w.x}px,${w.y}px,0) scale(${w.zoom})`;
 const cH = (w, id) => Math.max(CARD.height, Math.ceil(w?.heights?.get(id) || 0));
 const cSig = (r, err) => JSON.stringify([r.values.title, r.values.status, r.values.archived, r.values.due, err || ""]);
-const dropCard = (w, id) => { const c = w.cards.get(id); if (!c || c.classList.contains("is-moving")) return false; w.ro?.unobserve?.(c); c.remove(); w.cards.delete(id); return true; };
-const nextAt = (w, ids = []) => { let mx = w.lastAt || 0; for (const id of ids) for (const m of [w.pending, w.folded]) { const v = ts(m?.get(id)); if (v > mx) mx = v; } return new Date((w.lastAt = Math.max(Date.now(), mx + 1))).toISOString(); };
-const svgNode = (doc, tag, attrs = {}) => { const n = doc.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+const dropCard = (w, id) => {
+  const c = w.cards.get(id);
+  if (!c || c.classList.contains("is-moving")) return false;
+  w.ro?.unobserve?.(c);
+  c.remove();
+  w.cards.delete(id);
+  return true;
+  };
+const nextAt = (w, ids = []) => {
+  let mx = w.lastAt || 0;
+  for (const id of ids) for (const m of [w.pending, w.folded]) {
+    const v = ts(m?.get(id));
+    if (v > mx) mx = v;
+  } return new Date((w.lastAt = Math.max(Date.now(), mx + 1))).toISOString();
+  };
+const svgNode = (doc, tag, attrs = {}) => {
+  const n = doc.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+  };
 
 const whiteboardPanel = {
-  wbState() { return (this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), heights: new Map(), edgeNodes: new Map(), cards: new Map(), drag: new Map(), frames: new Set(), selected: "", foldedSig: "" }); },
+  wbState() { return (this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), heights: new Map(),
+    edgeNodes: new Map(), cards: new Map(), drag: new Map(), frames: new Set(), selected: "", foldedSig: "" });
+  },
   wbCleanup() {
     const w = this.wb;
     if (!w) return;
@@ -56,7 +75,10 @@ const whiteboardPanel = {
       for (const e of es) {
         const tg = e.target, h = e.borderBoxSize?.[0]?.blockSize || e.contentRect?.height || 0, wi = e.borderBoxSize?.[0]?.inlineSize || e.contentRect?.width || 0;
         if (tg === w.viewport && wi && h) { w.vpBox = { width: wi, height: h }; ch = true; }
-        else if (tg?.dataset?.taskId && h > 0 && w.heights.get(tg.dataset.taskId) !== Math.ceil(h)) { w.heights.set(tg.dataset.taskId, Math.ceil(h)); ch = true; }
+        else if (tg?.dataset?.taskId && h > 0 && w.heights.get(tg.dataset.taskId) !== Math.ceil(h)) {
+          w.heights.set(tg.dataset.taskId, Math.ceil(h));
+          ch = true;
+          }
       }
       if (ch && w.viewport?.isConnected) this.wbApply();
     });
@@ -66,7 +88,8 @@ const whiteboardPanel = {
     const w = this.wbState(), doc = this.board.ownerDocument, reuse = Boolean(w.viewport?.isConnected && w.viewport.parentNode === this.board);
     this.board.classList.remove("is-scroll", "is-lanes");
     this.board.classList.add("is-whiteboard");
-    Object.assign(w, { nodes: tasks, byId: new Map(tasks.map(r => [r.id, r])), snap, auto: new Map(), autoKey: "", edges: graph.edgesOf(tasks), cycles: graph.cycleKeys(snap.tasks) });
+    Object.assign(w, { nodes: tasks, byId: new Map(tasks.map(r => [r.id, r])), snap, auto: new Map(), autoKey: "", edges: graph.edgesOf(tasks),
+      cycles: graph.cycleKeys(snap.tasks) });
     const bar = this.wbBar || (reuse && w.fbBar?.isConnected ? w.fbBar : (w.fbBar = u.el(this.board, "div", "ob-wb-bar")));
     if (!bar.childElementCount || bar.dataset.lang !== language() || !w.zoomLabel?.isConnected) {
       bar.replaceChildren();
@@ -77,7 +100,13 @@ const whiteboardPanel = {
       u.btn(bar, "Fit to window", () => this.wbFit());
       const td = w.tidyButton = u.btn(bar, "Tidy layout", () => {
         const l = td.querySelector(".orbit-ui-btn-label");
-        if (td.dataset.armed !== "true") { td.dataset.armed = "true"; if (l) l.textContent = t("Press again to arrange every task shown"); clearTimeout(w.tidyTimer); w.tidyTimer = setTimeout(() => this.wbDisarmTidy(), 4000); return; }
+        if (td.dataset.armed !== "true") {
+          td.dataset.armed = "true";
+          if (l) l.textContent = t("Press again to arrange every task shown");
+          clearTimeout(w.tidyTimer);
+          w.tidyTimer = setTimeout(() => this.wbDisarmTidy(), 4000);
+          return;
+          }
         this.wbDisarmTidy();
         clearTimeout(w.tidyTimer);
         void this.wbTidy();
@@ -96,13 +125,19 @@ const whiteboardPanel = {
       for (const [id, c] of w.cards) { const r = w.byId.get(id); if (!r || c.dataset.sig !== cSig(r, w.errors.get(id))) dropCard(w, id); }
       if (w.evVp !== w.viewport) this.wbEvents(w.viewport);
     }
-    if (!tasks.length) { if (!w.emptyEl?.isConnected) w.emptyEl = u.el(w.viewport, "p", "orbit-ui-empty", "No tasks match these filters."); }
+    if (!tasks.length) {
+      if (!w.emptyEl?.isConnected) w.emptyEl = u.el(w.viewport, "p", "orbit-ui-empty", "No tasks match these filters.");
+      }
     else if (w.emptyEl) { w.emptyEl.remove(); w.emptyEl = null; }
     this.wbApply();
     const rev = revs?.boardLayout ?? null;
     if (!w.loadedOnce || (rev !== null && rev !== w.seenLayoutRev)) { w.loadedOnce = true; w.seenLayoutRev = rev; void this.wbLoad(); }
   },
-  wbPosition(id) { const w = this.wb; return w.drag?.get(id) || w.pending.get(id) || w.folded.get(id) || w.auto.get(id) || { x: 0, y: 0 }; },
+  wbPosition(id) {
+    const w = this.wb;
+    return w.drag?.get(id) || w.pending.get(id) || w.folded.get(id) || w.auto.get(id) || {
+      x: 0, y: 0 };
+      },
   wbArrange(ts, dx = 0, dy = 0) {
     const w = this.wbState(), st = [...ts].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
     const dir = new Set(graph.edgesOf(st).filter(e => e.kind !== "related").flatMap(e => [e.from, e.to]));
@@ -112,7 +147,12 @@ const whiteboardPanel = {
     for (const c of cols.values()) {
       c.sort((a, b) => a.y - b.y);
       let y = 0;
-      for (const it of c) { const ny = snp(Math.max(it.y, y)); pl.set(it.id, { x: it.x + dx, y: ny + dy }); y = ny + cH(w, it.id) + GAP; ry = Math.max(ry, y); }
+      for (const it of c) {
+        const ny = snp(Math.max(it.y, y));
+        pl.set(it.id, { x: it.x + dx, y: ny + dy });
+        y = ny + cH(w, it.id) + GAP;
+        ry = Math.max(ry, y);
+        }
     }
     ry = snp(ry);
     const ls = st.filter(r => !pl.has(r.id)).map(r => r.id), nc = Math.max(1, Math.min(8, Math.ceil(Math.sqrt(ls.length || 1))));
@@ -137,7 +177,8 @@ const whiteboardPanel = {
     return (w.loading = (async () => {
       try {
         const res = await api.workspace.boardLayout(), f = new Map();
-        for (const n of Array.isArray(res?.nodes) ? res.nodes : []) if (typeof n?.id === "string" && Number.isFinite(n.x) && Number.isFinite(n.y)) f.set(n.id, { x: n.x, y: n.y, at: String(n.at || "") });
+        for (const n of Array.isArray(res?.nodes)
+          ? res.nodes : []) if (typeof n?.id === "string" && Number.isFinite(n.x) && Number.isFinite(n.y)) f.set(n.id, { x: n.x, y: n.y, at: String(n.at || "") });
         for (const [id, sv] of w.saved || []) { const rd = f.get(id); if (!rd || !(ts(rd) >= ts(sv))) f.set(id, sv); }
         const sg = lSig(f);
         if (sg !== w.foldedSig) { w.folded = f; w.foldedSig = sg; if (w.viewport?.isConnected) this.wbApply(); }
@@ -145,7 +186,13 @@ const whiteboardPanel = {
       finally { w.loading = null; if (w.reloadAfter) { w.reloadAfter = false; void this.wbLoad(); } }
     })());
   },
-  wbMove(id, x, y) { const w = this.wbState(); w.pending.set(id, { id, x: snp(x), y: snp(y), at: nextAt(w, [id]) }); clearTimeout(w.timer); w.timer = setTimeout(() => void this.wbSave(), 5000); if (w.viewport?.isConnected) this.wbApply(); },
+  wbMove(id, x, y) {
+    const w = this.wbState();
+    w.pending.set(id, { id, x: snp(x), y: snp(y), at: nextAt(w, [id]) });
+    clearTimeout(w.timer);
+    w.timer = setTimeout(() => void this.wbSave(), 5000);
+    if (w.viewport?.isConnected) this.wbApply();
+    },
   async wbSave() {
     const w = this.wb;
     clearTimeout(w?.timer);
@@ -154,20 +201,48 @@ const whiteboardPanel = {
     if (!ns.length || typeof api?.workspace?.setBoardLayout !== "function") return false;
     try {
       await api.workspace.setBoardLayout({ nodes: ns });
-      for (const n of ns) { if (w.pending.get(n.id) === n) w.pending.delete(n.id); w.folded.set(n.id, n); (w.saved ||= new Map()).set(n.id, n); }
+      for (const n of ns) {
+        if (w.pending.get(n.id) === n) w.pending.delete(n.id);
+        w.folded.set(n.id, n);
+        (w.saved ||= new Map()).set(n.id, n);
+        }
       w.foldedSig = lSig(w.folded);
       return true;
     } catch (e) { this.showStatus?.(u.errorText(e)); return false; }
   },
-  async wbTidy() { const w = this.wb, at = nextAt(w, w.nodes.map(r => r.id)), pl = this.wbArrange(w.nodes); for (const r of w.nodes) { const p = pl.get(r.id); if (p) w.pending.set(r.id, { id: r.id, x: p.x, y: p.y, at }); } this.wbApply(); await this.wbSave(); },
-  wbBox() { const w = this.wb; if (w.vpBox?.width) return w.vpBox; const b = w.viewport?.getBoundingClientRect?.(); return b?.width ? (w.vpBox = { width: b.width, height: b.height }) : { width: 1200, height: 800 }; },
-  wbZoom(z, cx, cy) { const w = this.wb, b = this.wbBox(), nz = clp(z, 0.25, 2), px = cx ?? b.width / 2, py = cy ?? b.height / 2; w.x = px - (px - w.x) * nz / w.zoom; w.y = py - (py - w.y) * nz / w.zoom; w.zoom = nz; this.wbApply(); },
+  async wbTidy() {
+    const w = this.wb, at = nextAt(w, w.nodes.map(r => r.id)), pl = this.wbArrange(w.nodes);
+    for (const r of w.nodes) {
+      const p = pl.get(r.id);
+      if (p) w.pending.set(r.id, { id: r.id, x: p.x, y: p.y, at });
+    } this.wbApply();
+    await this.wbSave();
+    },
+  wbBox() { const w = this.wb;
+  if (w.vpBox?.width) return w.vpBox;
+  const b = w.viewport?.getBoundingClientRect?.();
+  return b?.width ? (w.vpBox = { width: b.width, height: b.height }) : {
+    width: 1200, height: 800 };
+    },
+  wbZoom(z, cx, cy) {
+    const w = this.wb, b = this.wbBox(), nz = clp(z, 0.25, 2), px = cx ?? b.width / 2, py = cy ?? b.height / 2;
+    w.x = px - (px - w.x) * nz / w.zoom;
+    w.y = py - (py - w.y) * nz / w.zoom;
+    w.zoom = nz;
+    this.wbApply();
+    },
   wbFit() {
     const w = this.wb, b = this.wbBox();
     if (!w.nodes.length || !b.width) return;
     this.wbAutoPlaces();
     let l = Infinity, tp = Infinity, rt = -Infinity, bt = -Infinity;
-    for (const r of w.nodes) { const p = this.wbPosition(r.id); l = Math.min(l, p.x); tp = Math.min(tp, p.y); rt = Math.max(rt, p.x + CARD.width); bt = Math.max(bt, p.y + cH(w, r.id)); }
+    for (const r of w.nodes) {
+      const p = this.wbPosition(r.id);
+      l = Math.min(l, p.x);
+      tp = Math.min(tp, p.y);
+      rt = Math.max(rt, p.x + CARD.width);
+      bt = Math.max(bt, p.y + cH(w, r.id));
+      }
     w.zoom = clp(Math.min((b.width - 48) / (rt - l), (b.height - 48) / (bt - tp)), 0.25, 2);
     w.x = (b.width - (rt - l) * w.zoom) / 2 - l * w.zoom;
     w.y = (b.height - (bt - tp) * w.zoom) / 2 - tp * w.zoom;
@@ -179,7 +254,8 @@ const whiteboardPanel = {
     this.wbAutoPlaces();
     w.layer.style.transform = xf(w);
     if (w.zoomLabel) w.zoomLabel.textContent = `${Math.round(w.zoom * 100)}%`;
-    const b = this.wbBox(), vw = w.view = { left: (-w.x - 240) / w.zoom, top: (-w.y - 240) / w.zoom, right: (b.width - w.x + 240) / w.zoom, bottom: (b.height - w.y + 240) / w.zoom };
+    const b = this.wbBox(), vw = w.view = {
+      left: (-w.x - 240) / w.zoom, top: (-w.y - 240) / w.zoom, right: (b.width - w.x + 240) / w.zoom, bottom: (b.height - w.y + 240) / w.zoom };
     for (const r of w.nodes) {
       const p = this.wbPosition(r.id);
       if (p.x + CARD.width < vw.left || p.x > vw.right || p.y + cH(w, r.id) < vw.top || p.y > vw.bottom) { dropCard(w, r.id); continue; }
@@ -195,7 +271,14 @@ const whiteboardPanel = {
     const pt = frameBatched(() => p(lat), () => doc.defaultView || doc.ownerDocument?.defaultView);
     w.frames.add(pt);
     const mv = n => { lat = n; if (m(n) !== false) pt(); }, end = n => { off(); e(n, lat); };
-    const off = () => { pt.cancel(); w.frames.delete(pt); tg.removeEventListener("pointermove", mv); tg.removeEventListener("pointerup", end); tg.removeEventListener("pointercancel", end); if (w.activeCleanup === off) w.activeCleanup = null; };
+    const off = () => {
+      pt.cancel();
+      w.frames.delete(pt);
+      tg.removeEventListener("pointermove", mv);
+      tg.removeEventListener("pointerup", end);
+      tg.removeEventListener("pointercancel", end);
+      if (w.activeCleanup === off) w.activeCleanup = null;
+      };
     w.activeCleanup = off;
     tg.addEventListener("pointermove", mv);
     tg.addEventListener("pointerup", end);
@@ -243,9 +326,23 @@ const whiteboardPanel = {
         let mv = false;
         try { c.setPointerCapture?.(e.pointerId); } catch {}
         this.wbPtr(c, e, {
-          m: n => { if (!mv && Math.hypot((n.clientX - fr.x) / w.zoom, (n.clientY - fr.y) / w.zoom) < 3) return false; if (!mv) { mv = true; c.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; } },
-          p: n => { const x = st0.x + (n.clientX - fr.x) / w.zoom, y = st0.y + (n.clientY - fr.y) / w.zoom; w.drag.set(r.id, { id: r.id, x, y }); c.style.left = `${x}px`; c.style.top = `${y}px`; this.wbEdges(); },
-          e: (n, l) => { c.classList.remove("is-moving"); w.drag.delete(r.id); if (!mv) return; this.plugin.dragged = null; n.type === "pointercancel" ? this.wbApply() : this.wbMove(r.id, st0.x + ((n.clientX ?? l.clientX) - fr.x) / w.zoom, st0.y + ((n.clientY ?? l.clientY) - fr.y) / w.zoom); this.plugin.notify(); },
+          m: n => { if (!mv && Math.hypot((n.clientX - fr.x) / w.zoom, (n.clientY - fr.y) / w.zoom) < 3) return false;
+          if (!mv) {
+            mv = true;
+            c.classList.add("is-moving");
+            this.plugin.dragged = "whiteboard";
+          } },
+          p: n => { const x = st0.x + (n.clientX - fr.x) / w.zoom, y = st0.y + (n.clientY - fr.y) / w.zoom;
+          w.drag.set(r.id, { id: r.id, x, y });
+          c.style.left = `${x}px`; c.style.top = `${y}px`; this.wbEdges(); },
+          e: (n, l) => {
+            c.classList.remove("is-moving");
+            w.drag.delete(r.id);
+            if (!mv) return;
+            this.plugin.dragged = null;
+            n.type === "pointercancel" ? this.wbApply() : this.wbMove(r.id, st0.x + ((n.clientX ?? l.clientX) - fr.x) / w.zoom, st0.y + ((n.clientY ?? l.clientY) - fr.y) / w.zoom);
+            this.plugin.notify();
+            },
         });
       }
     });
@@ -263,13 +360,15 @@ const whiteboardPanel = {
     const w = this.wb, svg = w.svg, doc = svg?.ownerDocument;
     if (!svg || typeof doc?.createElementNS !== "function") return;
     if (!w.defsReady || !svg.querySelector("defs")) {
-      const df = svgNode(doc, "defs"), m = svgNode(doc, "marker", { id: `${this.uid}-a`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" });
+      const df = svgNode(doc, "defs"), m = svgNode(doc, "marker",
+        { id: `${this.uid}-a`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" });
       m.appendChild(svgNode(doc, "path", { d: "M 0 0 L 10 5 L 0 10 z", class: "ob-wb-tip" }));
       df.appendChild(m);
       svg.prepend(df);
       w.defsReady = true;
     }
-    const vw = w.view || { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }, ns = (w.edgeNodes ||= new Map()), vis = new Set();
+    const vw = w.view || {
+      left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }, ns = (w.edgeNodes ||= new Map()), vis = new Set();
     let selE = null, mid = null;
     for (const eg of w.edges) {
       if (!w.byId.has(eg.from) || !w.byId.has(eg.to)) continue;
@@ -278,7 +377,8 @@ const whiteboardPanel = {
       vis.add(eg.key);
       const bd = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bd} ${y1},${x2 - bd} ${y2},${x2} ${y2}`, isS = w.selected === eg.key;
       let e = ns.get(eg.key);
-      if (!e) { const path = svgNode(doc, "path", eg.kind === "blocks" ? { "marker-end": `url(#${this.uid}-a)` } : {}); path.addEventListener("pointerdown", ev => { ev.stopPropagation(); w.selected = w.selected === eg.key ? "" : eg.key; this.wbEdges(); w.viewport.focus?.({ preventScroll: true }); }); svg.appendChild(path); ns.set(eg.key, (e = { path })); }
+      if (!e) { const path = svgNode(doc, "path", eg.kind === "blocks"
+        ? { "marker-end": `url(#${this.uid}-a)` } : {}); path.addEventListener("pointerdown", ev => { ev.stopPropagation(); w.selected = w.selected === eg.key ? "" : eg.key; this.wbEdges(); w.viewport.focus?.({ preventScroll: true }); }); svg.appendChild(path); ns.set(eg.key, (e = { path })); }
       e.path.setAttribute("d", d);
       e.path.setAttribute("class", `ob-wb-edge is-${eg.kind}${w.cycles.has(eg.key) ? " is-cycle" : ""}${isS ? " is-selected" : ""}`);
       if (isS) { selE = eg; mid = { x: (x1 + x2) / 2 - 12, y: (y1 + y2) / 2 - 12 }; }
@@ -309,22 +409,38 @@ const whiteboardPanel = {
       try { vp.setPointerCapture?.(e.pointerId); } catch {}
       vp.classList.add("is-panning");
       this.wbPtr(vp, e, {
-        m: n => { if (!mv && Math.hypot(n.clientX - org.x, n.clientY - org.y) >= 2) { mv = true; this.plugin.dragged = "whiteboard-pan"; } w.x = n.clientX - fr.x; w.y = n.clientY - fr.y; },
+        m: n => { if (!mv && Math.hypot(n.clientX - org.x, n.clientY - org.y) >= 2) {
+          mv = true;
+          this.plugin.dragged = "whiteboard-pan";
+        } w.x = n.clientX - fr.x;
+        w.y = n.clientY - fr.y;
+        },
         p: () => { if (w.layer) w.layer.style.transform = xf(w); },
-        e: () => { vp.classList.remove("is-panning"); if (this.plugin.dragged === "whiteboard-pan") this.plugin.dragged = null; this.wbApply(); if (mv) this.plugin.notify(); },
+        e: () => { vp.classList.remove("is-panning");
+        if (this.plugin.dragged === "whiteboard-pan") this.plugin.dragged = null;
+        this.wbApply();
+        if (mv) this.plugin.notify();
+        },
       });
     });
     let wp = null;
-    const fl = frameBatched(() => { if (!wp) return; const p = wp; wp = null; p.z ? this.wbZoom(w.zoom * Math.exp(-p.z * 0.002), p.cx, p.cy) : ((w.x -= p.dx), (w.y -= p.dy), this.wbApply()); }, () => vp.ownerDocument?.defaultView);
+    const fl = frameBatched(() => { if (!wp) return; const p = wp; wp = null; p.z ? this.wbZoom(w.zoom * Math.exp(-p.z * 0.002), p.cx,
+      p.cy) : ((w.x -= p.dx), (w.y -= p.dy), this.wbApply()); }, () => vp.ownerDocument?.defaultView);
     w.frames.add(fl);
     vp.addEventListener("wheel", e => {
       e.preventDefault();
       wp ||= { dx: 0, dy: 0, z: 0 };
-      if (e.ctrlKey || e.metaKey) { const b = vp.getBoundingClientRect(); wp.z += e.deltaY; wp.cx = e.clientX - b.left; wp.cy = e.clientY - b.top; }
+      if (e.ctrlKey || e.metaKey) {
+        const b = vp.getBoundingClientRect();
+        wp.z += e.deltaY;
+        wp.cx = e.clientX - b.left;
+        wp.cy = e.clientY - b.top;
+        }
       else { wp.dx += e.deltaX; wp.dy += e.deltaY; }
       fl();
     }, { passive: false });
-    vp.addEventListener("keydown", e => { if ((e.key === "Delete" || e.key === "Backspace") && w.selected) { const eg = w.edges.find(x => x.key === w.selected); if (eg) { e.preventDefault(); void this.wbRemoveEdge(eg); } } });
+    vp.addEventListener("keydown", e => { if ((e.key === "Delete"
+      || e.key === "Backspace") && w.selected) { const eg = w.edges.find(x => x.key === w.selected); if (eg) { e.preventDefault(); void this.wbRemoveEdge(eg); } } });
   },
 };
 

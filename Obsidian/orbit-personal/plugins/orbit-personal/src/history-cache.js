@@ -15,7 +15,11 @@ class TextCache {
     const size = this.sizeOf(v);
     if (size > this.limit) return v;
     this.entries.set(k, v); this.bytes += size;
-    for (const [old, entry] of this.entries) { if (this.bytes <= this.limit) break; this.entries.delete(old); this.bytes -= this.sizeOf(entry); }
+    for (const [old, entry] of this.entries) {
+      if (this.bytes <= this.limit) break;
+      this.entries.delete(old);
+      this.bytes -= this.sizeOf(entry);
+      }
     return v;
   }
   clear() { this.entries.clear(); this.bytes = 0; }

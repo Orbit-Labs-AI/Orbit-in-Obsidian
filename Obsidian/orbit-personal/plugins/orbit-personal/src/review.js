@@ -21,7 +21,8 @@ class ReviewService {
     if (typeof metadataCache?.on === "function") onRef(metadataCache.on("changed", (file, _data, cache) => this.updateFile(file, cache?.frontmatter)));
     if (typeof vault?.on === "function") {
       onRef(vault.on("delete", file => this.dropPath(file?.path)));
-      onRef(vault.on("rename", (file, oldPath) => { this.dropPath(oldPath); if (file instanceof TFile) this.updateFile(file, this.app.metadataCache?.getFileCache?.(file)?.frontmatter); }));
+      onRef(vault.on("rename", (file, oldPath) => { this.dropPath(oldPath); if (file instanceof TFile) this.updateFile(file,
+        this.app.metadataCache?.getFileCache?.(file)?.frontmatter); }));
     }
   }
   rebuildIndex() {
@@ -56,7 +57,8 @@ class ReviewService {
     return f;
   }
   row(file, info) {
-    return Object.freeze({ path: file.path, title: titleOf(file.path), state: info.state, reviewed: info.reviewed || "", updated: file.stat?.mtime || 0, waiting: waitsFor(info), next: nextSteps(info.state) });
+    return Object.freeze({ path: file.path, title: titleOf(file.path), state: info.state, reviewed: info.reviewed || "", updated: file.stat?.mtime
+      || 0, waiting: waitsFor(info), next: nextSteps(info.state) });
   }
   get(p) {
     const f = this.file(p), info = reviewState(this.app.metadataCache.getFileCache(f)?.frontmatter);

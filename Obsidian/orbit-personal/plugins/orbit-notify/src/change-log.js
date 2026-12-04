@@ -37,7 +37,9 @@ class ChangeLog {
   }
 
   fp(n) { return paths.join(this.folder, n); }
-  shown(p) { return typeof p === "string" && safePath(p, "", { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p) && !inStore(p) && !isPersonalTaskPath(p, this.app); }
+  shown(p) { return typeof p === "string" && safePath(p, "",
+    { excluded: false }) && !this.app?.metadataCache?.isUserIgnored?.(p) && !inStore(p) && !isPersonalTaskPath(p, this.app);
+  }
   tracks(f) { return Boolean(f?.stat && typeof f.path === "string" && !inStore(f.path) && !isPersonalTaskPath(f.path, this.app)); }
   stampOf(f) { return [Number(f.stat?.mtime) || 0, Number(f.stat?.size) || 0]; }
   srcFor(p) { return this.app.workspace.getActiveFile?.()?.path === p ? LOCAL : OUTSIDE; }
@@ -64,7 +66,10 @@ class ChangeLog {
     on(ws, "quit", () => { void this.flush(); });
     plugin.register(() => { void this.dispose(); });
     this.reviews = new Map();
-    for (const f of vault.getMarkdownFiles()) if (this.tracks(f)) { const st = reviewState(mc.getFileCache(f)?.frontmatter)?.state; if (st) this.reviews.set(f.path, st); }
+    for (const f of vault.getMarkdownFiles()) if (this.tracks(f)) {
+      const st = reviewState(mc.getFileCache(f)?.frontmatter)?.state;
+      if (st) this.reviews.set(f.path, st);
+      }
     this.onTasks();
   }
 
@@ -94,7 +99,8 @@ class ChangeLog {
     const lines = this.buf.splice(0);
     if (snap) this.dirty = false;
     if (!lines.length && !snap) return this.wt;
-    const body = snap ? JSON.stringify({ at: this.clock(), excluded: [storeRoot()], files: Object.fromEntries([...this.files].map(([p, s]) => [p, this.words.has(p) ? [...s, this.words.get(p)] : s])) }) : "";
+    const body = snap ? JSON.stringify({ at: this.clock(), excluded: [storeRoot()], files: Object.fromEntries([...this.files].map(([p, s]) => [p,
+      this.words.has(p) ? [...s, this.words.get(p)] : s])) }) : "";
     return (this.wt = this.wt.then(async () => {
       await fsp.mkdir(this.folder, { recursive: true });
       if (lines.length) await fsp.appendFile(this.fp("log.jsonl"), lines.join(""), "utf8");
@@ -102,15 +108,29 @@ class ChangeLog {
     }).catch(() => {}));
   }
 
-  moveWords(fr, to) { if (this.words.has(fr) && fr !== to) { const w = this.words.get(fr); this.words.delete(fr); if (to) this.words.set(to, w); this.dirty = true; } }
-  push(src, ch, at = this.clock()) { this.pend.push([src, ch, at]); clearTimeout(this.qt); this.qt = setTimeout(() => { if (!this.disposed) void this.flush(); }, 60000); }
+  moveWords(fr, to) {
+    if (this.words.has(fr) && fr !== to) {
+      const w = this.words.get(fr);
+      this.words.delete(fr);
+      if (to) this.words.set(to, w);
+      this.dirty = true;
+    } }
+  push(src, ch, at = this.clock()) {
+    this.pend.push([src, ch, at]);
+    clearTimeout(this.qt);
+    this.qt = setTimeout(() => { if (!this.disposed) void this.flush(); }, 60000);
+    }
 
   reconcile() {
     const now = new Map(), pres = new Set();
     for (const f of this.app.vault.getFiles()) { pres.add(f.path); if (this.tracks(f)) now.set(f.path, this.stampOf(f)); }
     if (!this.hadSnap) { this.files = now; void this.writeDisk(true); return; }
     const add = [], out = [], bk = new Map();
-    for (const [p, s] of now) { const prev = this.files.get(p); if (!prev) add.push([p, s]); else if (prev[0] !== s[0] || prev[1] !== s[1]) out.push(["M", p]); }
+    for (const [p, s] of now) {
+      const prev = this.files.get(p);
+      if (!prev) add.push([p, s]);
+      else if (prev[0] !== s[0] || prev[1] !== s[1]) out.push(["M", p]);
+      }
     for (const [p, s] of this.files) if (!now.has(p) && !pres.has(p)) s[1] > 0 ? (bk.get(skey(s)) || bk.set(skey(s), []).get(skey(s))).push(p) : out.push(["D", p]);
     for (const [p, s] of add) {
       const fr = s[1] > 0 ? bk.get(skey(s))?.pop() : "";
@@ -144,7 +164,11 @@ class ChangeLog {
     const now = new Map(), bef = this.tasks;
     for (const r of ls || []) if (r?.nativeKind === "task" && r.id) now.set(r.id, r.values?.status === "done" ? 1 : 0);
     this.tasks = now;
-    if (bef) for (const [id, dn] of now) { const w = bef.get(id); if (w === undefined) this.push(LOCAL, ["T", id, "created"]); else if (!w && dn) this.push(LOCAL, ["T", id, "completed"]); }
+    if (bef) for (const [id, dn] of now) {
+      const w = bef.get(id);
+      if (w === undefined) this.push(LOCAL, ["T", id, "created"]);
+      else if (!w && dn) this.push(LOCAL, ["T", id, "completed"]);
+      }
   }
 
   onProps(f, c) {
@@ -187,7 +211,8 @@ class ChangeLog {
 
 class ChangeStats {
   constructor(log) {
-    Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0, revision: 0, wt: Promise.resolve() });
+    Object.assign(this, { log, file: paths.join(log.folder, "stats", "days.json"), days: new Map(), q: [], idle: [], ls: new Set(), cur: -1, ii: 0,
+      revision: 0, wt: Promise.resolve() });
   }
   counted(p) { return isMd(p) && !/\.excalidraw\.md$/i.test(p || "") && this.log.shown(p); }
   day(k) { return this.days.get(k) || this.days.set(k, emptyDay(k)).get(k); }
@@ -288,11 +313,31 @@ class ChangeStats {
     const cut = addDays(dayKey(Date.now()), -400), days = Object.fromEntries([...this.days].filter(([k]) => k >= cut).sort());
     return (this.wt = this.wt.then(() => atomicWrite(this.file, JSON.stringify({ version: 2, days }))).catch(() => {}));
   }
-  readView({ from, to } = {}) { const last = DAY_KEY.test(to || "") ? to : dayKey(Date.now()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400); return [...this.days.keys()].filter(k => k >= first && k <= last).sort().map(k => this.days.get(k)); }
-  totals() { let notes = 0, words = 0; for (const p of this.log.files.keys()) if (this.counted(p)) { notes++; words += this.log.words.get(p) || 0; } return { notes, words }; }
-  coverage() { const a = this.log.entries.length ? dayKey(this.log.entries[0].at) : dayKey(Date.now()), b = [...this.days.keys()].sort()[0] || a, from = b < a ? b : a; return { from, wordsFrom: from, ready: Boolean(this.done), note: "" }; }
+  readView({ from, to } = {}) {
+    const last = DAY_KEY.test(to || "") ? to : dayKey(Date.now()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400);
+    return [...this.days.keys()].filter(k => k >= first && k <= last).sort().map(k => this.days.get(k));
+    }
+  totals() { let notes = 0, words = 0;
+  for (const p of this.log.files.keys()) if (this.counted(p)) {
+    notes++;
+    words += this.log.words.get(p) || 0;
+  } return {
+    notes, words };
+    }
+  coverage() {
+    const a = this.log.entries.length ? dayKey(this.log.entries[0].at) : dayKey(Date.now()), b = [...this.days.keys()].sort()[0] || a, from = b < a ? b : a;
+    return {
+      from, wordsFrom: from, ready: Boolean(this.done), note: "" };
+      }
   onChange(fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
-  async settle() { await this.start(); if (this.disposed || this.cur < 0) return; if (this.log.started && !this.log.disposed) await this.log.flush(); this.catchUp(); await this.running; await this.writeDays(); }
+  async settle() {
+    await this.start();
+    if (this.disposed || this.cur < 0) return;
+    if (this.log.started && !this.log.disposed) await this.log.flush();
+    this.catchUp();
+    await this.running;
+    await this.writeDays();
+    }
   finish(end = false) {
     if (this.disposed) return this.wt;
     if (this.cur >= 0) { if (this.log.started && !this.log.disposed) void this.log.flush(); this.catchUp(); }
@@ -306,7 +351,8 @@ function open(plugin) {
   const root = plugin.app.vault.adapter?.getBasePath?.();
   if (!root) throw new Error(t("My activity needs a vault folder on this computer."));
   const dev = String(plugin.app.loadLocalStorage?.("orbit-personal-device") || "device").replace(/[^a-zA-Z0-9_-]/g, "") || "device";
-  const log = new ChangeLog({ app: plugin.app, folder: paths.join(root, plugin.app.vault.configDir, "plugins", plugin.manifest?.id || "orbit-notify", "activity", dev), records: () => plugin.provider() });
+  const log = new ChangeLog({ app: plugin.app, folder: paths.join(root, plugin.app.vault.configDir, "plugins", plugin.manifest?.id || "orbit-notify",
+    "activity", dev), records: () => plugin.provider() });
   return (void log.start(plugin), log);
 }
 

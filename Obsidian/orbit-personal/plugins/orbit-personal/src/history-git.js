@@ -64,7 +64,8 @@ class GitSource {
       const changes = computeChanges(commits, repoPath).map(c => vaultChange(c, found.prefix)).filter(Boolean);
       const working = await this.working({ path, repoPath, head, file, read });
       const all = working ? [working, ...changes] : changes;
-      return { changes: all, full: commits.length >= limit, revision: `${head || ""}:${working?.head || ""}`, state: all.length ? "ok" : head ? "untracked" : "no-commits", shallow: found.shallow };
+      return { changes: all, full: commits.length >= limit, revision: `${head || ""}:${working?.head
+        || ""}`, state: all.length ? "ok" : head ? "untracked" : "no-commits", shallow: found.shallow };
     } catch (error) {
       if (this.disposed) throw error;
       return { changes: [], full: false, revision: "", state: "failed", shallow: found.shallow };

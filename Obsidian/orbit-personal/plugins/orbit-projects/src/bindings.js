@@ -3,11 +3,17 @@ const { place, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const normalizeFolder = p => String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
-const normalizeRepo = raw => { const s = String(raw || "").trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, ""); return REPO_RE.test(s) ? s : ""; };
+const normalizeRepo = raw => {
+  const s = String(raw || "").trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
+  return REPO_RE.test(s) ? s : "";
+  };
 function normalizeProject(raw) {
   if (!raw || typeof raw !== "object") return null;
   const repo = normalizeRepo(raw.repo); if (!repo) return null;
-  return { id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : repo, name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : repo.split("/")[1], repo, folder: normalizeFolder(raw.folder), branch: typeof raw.branch === "string" && raw.branch.trim() ? raw.branch.trim() : "main", host: typeof raw.host === "string" && raw.host.trim() ? raw.host.trim().toLowerCase() : "github.com", isDefault: Boolean(raw.isDefault) };
+  return { id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : repo, name: typeof raw.name === "string" && raw.name.trim()
+    ? raw.name.trim() : repo.split("/")[1], repo, folder: normalizeFolder(raw.folder), branch: typeof raw.branch === "string" && raw.branch.trim()
+    ? raw.branch.trim() : "main", host: typeof raw.host === "string" && raw.host.trim() ? raw.host.trim().toLowerCase() : "github.com",
+    isDefault: Boolean(raw.isDefault) };
 }
 function matchProjectWithTier(projects, vaultPath) {
   const list = Array.isArray(projects) ? projects : [], norm = normalizeFolder(vaultPath);
@@ -49,15 +55,23 @@ async function loadPublications(vault) {
 }
 async function savePublication(vault, record) {
   const dir = place("publications"), id = record?.id || newId();
-  const clean = { schema: 1, id, path: normalizeFolder(record.path), repo: normalizeRepo(record.repo), number: Number(record.number) || 0, kind: record.kind === "pr" ? "pr" : "issue", url: String(record.url || ""), title: String(record.title || ""), updatedAt: record.updatedAt || new Date().toISOString() };
+  const clean = {
+    schema: 1, id, path: normalizeFolder(record.path), repo: normalizeRepo(record.repo), number: Number(record.number) || 0,
+      kind: record.kind === "pr" ? "pr" : "issue", url: String(record.url || ""), title: String(record.title || ""), updatedAt: record.updatedAt
+      || new Date().toISOString() };
   await ensureFolder(vault, dir);
   await vault.adapter.write(`${dir}/${id}.json`, `${JSON.stringify(clean, null, 2)}\n`);
   return clean;
 }
-const snapshotPath = (pluginDir, key) => `${normalizeFolder(pluginDir || ".obsidian/plugins/orbit-projects")}/snapshots/${String(key || "cache").replace(/[^a-zA-Z0-9._-]+/g, "_")}.json`;
+const snapshotPath = (pluginDir, key) => `${normalizeFolder(pluginDir || ".obsidian/plugins/orbit-projects")}/snapshots/${String(key
+  || "cache").replace(/[^a-zA-Z0-9._-]+/g, "_")}.json`;
 async function readSnapshot(adapter, pluginDir, key) {
   const p = snapshotPath(pluginDir, key);
-  try { if (!adapter || (typeof adapter.exists === "function" && !(await adapter.exists(p)))) return null; return JSON.parse(await adapter.read(p)); } catch { return null; }
+  try { if (!adapter || (typeof adapter.exists === "function" && !(await adapter.exists(p)))) return null;
+  return JSON.parse(await adapter.read(p));
+  } catch {
+    return null;
+    }
 }
 async function writeSnapshot(adapter, pluginDir, key, data) {
   if (!adapter) return;
@@ -65,4 +79,6 @@ async function writeSnapshot(adapter, pluginDir, key, data) {
   try { if (typeof adapter.mkdir === "function") await adapter.mkdir(p.slice(0, p.lastIndexOf("/"))); } catch {}
   await adapter.write(p, JSON.stringify(data));
 }
-module.exports = { normalizeFolder, normalizeRepo, normalizeProject, matchProjectWithTier, matchProject, loadBindings, saveBindings, loadPublications, savePublication, snapshotPath, readSnapshot, writeSnapshot };
+module.exports = {
+  normalizeFolder, normalizeRepo, normalizeProject, matchProjectWithTier, matchProject, loadBindings, saveBindings, loadPublications, savePublication,
+    snapshotPath, readSnapshot, writeSnapshot };

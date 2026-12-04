@@ -10,7 +10,8 @@ const ANCHOR_LINE = /^.*\^orbit-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
-const FIELDS = Object.freeze(["version", "id", "title", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy", "links", "note", "rank", "archived", "createdAt", "updatedAt"]);
+const FIELDS = Object.freeze(["version", "id", "title", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy",
+  "links", "note", "rank", "archived", "createdAt", "updatedAt"]);
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", CLOSE_PREFIX = "<!-- orbit-task:end ";
 const MANAGED_NOTICE = "> [!info] Managed by Orbit.";
 const QUARTER_NAME = "已完成任务", QUARTER_FILE = /(?:^|\/)已完成任务 (\d{4}) Q([1-4])\.md$/, PERIOD = /^(\d{4})-Q([1-4])$/;
@@ -36,30 +37,44 @@ function maskFences(raw) {
   for (const { start, end, next } of lineSpans(src)) {
     const line = src.slice(start, end), eol = src.slice(end, next);
     if (fence) { parts.push(" ".repeat(line.length), eol); if (isFenceClose(line, fence)) fence = null; }
-    else { const opened = parseFenceOpen(line); if (opened) { fence = opened; parts.push(" ".repeat(line.length), eol); } else parts.push(line, eol); }
+    else { const opened = parseFenceOpen(line);
+    if (opened) {
+      fence = opened;
+      parts.push(" ".repeat(line.length), eol);
+    } else parts.push(line, eol);
+    }
   }
   return parts.join("");
 }
 function hasUnclosedFence(text) {
   let fence = null;
-  for (const line of String(text ?? "").split(/\r?\n/)) { if (fence) { if (isFenceClose(line, fence)) fence = null; } else fence = parseFenceOpen(line); }
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
+    } else fence = parseFenceOpen(line);
+    }
   return fence !== null;
 }
 const taskDocumentKind = p => (!p || typeof p !== "object" || p.orbit_kind !== "tasks") ? "" : (!p.orbit_period ? "list" : "quarter");
 function isPersonalTaskPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
-  try { const f = app?.vault?.getAbstractFileByPath?.(p), c = f ? app.metadataCache?.getFileCache?.(f) : null; if (c) return taskDocumentKind(c.frontmatter) !== ""; } catch {}
+  try { const f = app?.vault?.getAbstractFileByPath?.(p), c = f ? app.metadataCache?.getFileCache?.(f) : null;
+  if (c) return taskDocumentKind(c.frontmatter) !== "";
+  } catch {}
   return p === place("tasks") || QUARTER_FILE.test(p);
 }
 function validateMetadata(d) {
   if (!d || typeof d !== "object" || Array.isArray(d) || d.version !== 1 || !ID.test(d.id || "")) throw new Error("Invalid task id or version.");
-  if (!STATUSES.includes(d.status) || typeof d.title !== "string" || !d.title.trim() || d.title.length > 300 || /[\r\n\0]/.test(d.title)) throw new Error("Invalid task status or title.");
+  if (!STATUSES.includes(d.status) || typeof d.title !== "string" || !d.title.trim() || d.title.length > 300
+    || /[\r\n\0]/.test(d.title)) throw new Error("Invalid task status or title.");
   if ((d.priority !== undefined && !PRIORITIES.includes(d.priority)) || (d.due !== undefined && !validDueDate(d.due))) throw new Error("Invalid task priority or due.");
   if (d.parentId !== undefined && (typeof d.parentId !== "string" || (d.parentId && !ID.test(d.parentId)))) throw new Error("Invalid task parentId.");
   if (d.links !== undefined && (!Array.isArray(d.links) || d.links.some(p => !safeNotePath(p)))) throw new Error("Invalid task links.");
 }
 function taskData(v) {
-  const d = { version: 1, id: v.id, title: v.title, status: v.status, priority: v.priority ?? "none", due: v.due ?? "", labels: v.labels ?? [], project: v.project ?? "", cycle: v.cycle ?? "", parentId: v.parentId ?? "", related: v.related ?? [], blockedBy: v.blockedBy ?? [], links: v.links ?? [], note: v.note ?? "", rank: v.rank, archived: v.archived ?? false, createdAt: v.createdAt, updatedAt: v.updatedAt };
+  const d = { version: 1, id: v.id, title: v.title, status: v.status, priority: v.priority ?? "none", due: v.due ?? "", labels: v.labels ?? [],
+    project: v.project ?? "", cycle: v.cycle ?? "", parentId: v.parentId ?? "", related: v.related ?? [], blockedBy: v.blockedBy ?? [],
+    links: v.links ?? [], note: v.note ?? "", rank: v.rank, archived: v.archived ?? false, createdAt: v.createdAt, updatedAt: v.updatedAt };
   for (const k of ["rank", "createdAt", "updatedAt"]) if (d[k] === undefined) delete d[k];
   return d;
 }
@@ -86,7 +101,11 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set(), closings = new Map();
   for (const s of spans) if (masked.startsWith(CLOSE_PREFIX, s.start)) {
     const line = masked.slice(s.start, s.end);
-    if (raw.startsWith(line, s.start)) { const arr = closings.get(line); if (arr) arr.push({ start: s.start, end: s.next }); else closings.set(line, [{ start: s.start, end: s.next }]); }
+    if (raw.startsWith(line, s.start)) {
+      const arr = closings.get(line);
+      if (arr) arr.push({ start: s.start, end: s.next });
+      else closings.set(line, [{ start: s.start, end: s.next }]);
+      }
   }
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   for (const m of markers) {
@@ -125,7 +144,9 @@ function quarterPageText(period, eol = "\n") {
 function taskBlock(data, content = "", eol = "\n") {
   validateMetadata(data);
   if (hasUnclosedFence(content) || /(?:^|\n)<!-- orbit-(?:tasks|task|content):/.test(maskFences(content))) throw new Error("Invalid task content.");
-  return `<!-- orbit-task:${stableJson(data)} -->${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+  return `<!-- orbit-task:${stableJson(data)} -->${eol}- [${data.status === "done"
+    ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g,
+    eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
@@ -179,6 +200,10 @@ function extractLegacyMarkdown(raw) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) return { tasks: [], keptText: raw, stats: { imported: 0, preservedBlocks: 0 } };
   const keptText = [raw.slice(0, parsed.begin.start).trimEnd(), raw.slice(parsed.end.end).trimStart()].filter(Boolean).join("\n\n");
-  return { tasks: parsed.tasks.map(x => ({ ...x.data, description: x.description })), keptText, stats: { imported: parsed.tasks.length, preservedBlocks: keptText ? 1 : 0 } };
+  return { tasks: parsed.tasks.map(x => ({ ...x.data, description: x.description })), keptText, stats: {
+    imported: parsed.tasks.length, preservedBlocks: keptText ? 1 : 0
+  } };
 }
-module.exports = { STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData, parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, extractLegacyMarkdown };
+module.exports = {
+  STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, validDueDate, taskDocumentKind, isPersonalTaskPath, stableJson, taskData,
+    parsePersonalTasks, emptyRegion, taskListText, quarterPageText, taskBlock, updatePersonalTask, removeBlocks, insertBlocks, extractLegacyMarkdown };

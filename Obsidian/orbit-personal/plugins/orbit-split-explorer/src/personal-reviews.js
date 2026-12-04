@@ -13,7 +13,13 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
   const app = () => p.app, tip = (e, s) => setTooltip?.(e, s, { placement: 'bottom' });
   const mk = (x, cls, text, attr) => x.createDiv?.({ cls, ...(text ? { text } : {}), ...(attr ? { attr } : {}) }) ?? x.appendChild(C.createDetachedDiv(cls, attr));
   const open = (fp, ev) => void app().workspace.openLinkText(fp, '', Boolean(Keymap?.isModEvent?.(ev)));
-  const api = () => { try { const a = cap(app(), 'reviews') ?? rec()?.reviews; return a?.version === 1 && typeof a.transition === 'function' ? a : null; } catch { return null; } };
+  const api = () => {
+    try {
+      const a = cap(app(), 'reviews') ?? rec()?.reviews;
+      return a?.version === 1 && typeof a.transition === 'function' ? a : null;
+    } catch {
+      return null;
+    } };
   const rdy = () => cap(app(), 'store')?.ready ?? rec()?.ready;
   const ok = v => Boolean(v) && p.isPanes() && p.paneOf(v) !== 'agent' && p.viewSection(v) === C.HUMAN;
   const soon = () => { if (!tm && !p.unloading) tm = C.scheduleTimeout(() => { tm = null; changed(); }, 150); };
@@ -24,7 +30,8 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
   };
 
   const pages = pane => {
-    const a = app(), { vault, metadataCache } = a, rv = api(), r = rdy(), use = Boolean(rv?.list && (typeof r !== 'function' || r() !== false));
+    const a = app(), {
+      vault, metadataCache } = a, rv = api(), r = rdy(), use = Boolean(rv?.list && (typeof r !== 'function' || r() !== false));
     const { newestFirst: nf, switcher } = p.settings, key = `${ver}:${use ? rv.revision?.() ?? '' : ''}:${p.classifier?.generation ?? 0}:${switcher}:${nf}:${+use}`;
     if (cache?.key !== key) cache = { key };
     if (!cache[pane]) {
@@ -34,8 +41,13 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
         const sl = file.path.indexOf('/');
         if (sl < 0 ? pane === 'upper' : tops.has(file.path.slice(0, sl))) out.push({ file, state });
       };
-      if (use) { for (const x of rv.list() || []) if (x?.waiting || /^(pending|revised)$/.test(x?.state)) add(x.file || vault?.getAbstractFileByPath?.(x.path), x.state || 'pending'); }
-      else { for (const f of vault?.getMarkdownFiles?.() ?? []) { const s = reviewStateOf(metadataCache?.getFileCache(f)?.frontmatter); if (s) add(f, s); } }
+      if (use) { for (const x of rv.list() || []) if (x?.waiting || /^(pending|revised)$/.test(x?.state)) add(x.file
+        || vault?.getAbstractFileByPath?.(x.path), x.state || 'pending');
+      }
+      else { for (const f of vault?.getMarkdownFiles?.() ?? []) {
+        const s = reviewStateOf(metadataCache?.getFileCache(f)?.frontmatter);
+        if (s) add(f, s);
+      } }
       cache[pane] = out.sort((x, y) => treeOrder(x.file.path, y.file.path, nf));
     }
     return cache[pane];
@@ -75,7 +87,13 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
         const w = mk(tx, c('folder'), ps.length ? ps.slice(-2).join(' › ') : t.moveRootName);
         if (ps.length > 2) tip(w, ps.join('/'));
         if (state === 'revised') row.createSpan({ cls: `orbit-ui-chip ${c('chip')}`, text: t.reviewRevised, attr: { 'data-tone': 'gray' } });
-        if (st.steps) { const bx = mk(row, c('steps')); for (const [to, ic] of STEPS) { const l = t.reviewStep[to], b = mk(bx, `clickable-icon ${c('step')}`, '', { role: 'button', 'aria-label': l, 'data-step': to }); setIcon?.(b, ic); tip(b, l); } }
+        if (st.steps) {
+          const bx = mk(row, c('steps'));
+          for (const [to, ic] of STEPS) {
+            const l = t.reviewStep[to], b = mk(bx, `clickable-icon ${c('step')}`, '', { role: 'button', 'aria-label': l, 'data-step': to });
+            setIcon?.(b, ic);
+            tip(b, l);
+            } }
       }
       a.dragManager?.handleDrag?.(row, ev => a.dragManager.dragFile(ev, f));
     }
@@ -101,11 +119,14 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
 
   const watch = (v, el) => {
     const ws = app().workspace, cl = (ev, s) => ev.target?.closest?.(s), stp = ev => cl(ev, `.${c('step')}`)?.dataset?.step;
-    const on = (k, fn) => el.addEventListener(k, ev => { const r = cl(ev, `.${R}`), f = r && app().vault.getAbstractFileByPath(pathOf(r)); if (typeof f?.extension === 'string') fn(ev, r, f); });
-    on('click', (ev, _, f) => { const s = stp(ev); if (s) { ev.preventDefault(); void step(f, s); } else { q(el, `.${R}.has-focus`)?.removeClass?.('has-focus'); open(f.path, ev); } });
+    const on = (k, fn) => el.addEventListener(k, ev => { const r = cl(ev,
+      `.${R}`), f = r && app().vault.getAbstractFileByPath(pathOf(r)); if (typeof f?.extension === 'string') fn(ev, r, f); });
+    on('click', (ev, _, f) => { const s = stp(ev); if (s) { ev.preventDefault(); void step(f, s); } else { q(el,
+      `.${R}.has-focus`)?.removeClass?.('has-focus'); open(f.path, ev); } });
     on('mousedown', ev => ev.button === 1 && ev.preventDefault());
     on('auxclick', (ev, _, f) => ev.button === 1 && !stp(ev) && void ws.openLinkText(f.path, '', 'tab'));
-    on('contextmenu', (ev, _, f) => { if (typeof Menu !== 'function') return; ev.preventDefault(); const m = new Menu(); ws.trigger('file-menu', m, f, P, null); m.showAtMouseEvent(ev); });
+    on('contextmenu', (ev, _, f) => { if (typeof Menu !== 'function') return; ev.preventDefault(); const m = new Menu(); ws.trigger('file-menu', m, f,
+      P, null); m.showAtMouseEvent(ev); });
     on('mouseover', (ev, r, f) => ws.trigger('hover-link', { event: ev, source: C.CORE_VIEW, hoverParent: v, targetEl: r, linktext: f.path }));
     const sc = v?.scope;
     if (typeof sc?.handleKey === 'function' && !scopes.has(sc)) {
@@ -148,7 +169,8 @@ function createReviews(p, rec, { obs: { Keymap, Menu, Notice, setIcon, setToolti
     syncSpecialList: sync, moreReviewRows: more, reviewListKey: key, closeReviewList: close, teardownSpecialList: close,
     closeSpecialList: v => set(v, false), isSpecialListOpen: v => Boolean(v) && lists.has(v) && !p.unloading,
     onNoteMetadata: soon, onFileRenamed: soon, onFileDeleted: soon,
-    onFileOpen: f => { for (const { el } of lists.values()) for (const r of qa(el, `.${R}`)) r.toggleClass?.('is-active', pathOf(r) === f?.path); },
+    onFileOpen: f => {
+      for (const { el } of lists.values()) for (const r of qa(el, `.${R}`)) r.toggleClass?.('is-active', pathOf(r) === f?.path); },
     pruneViews: vs => { for (const v of [...lists.keys()]) if (!vs.includes(v)) close(v); },
     unloadReviews: () => { C.cancelTimeout(tm); tm = null; for (const v of [...lists.keys()]) close(v); },
     paintRowActions(v, _r, action) {

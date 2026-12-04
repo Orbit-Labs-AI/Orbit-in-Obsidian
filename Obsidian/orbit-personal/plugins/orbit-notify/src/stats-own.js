@@ -7,7 +7,8 @@ const { LINK_WEIGHTS, t } = require("./stats-data");
 const n = v => (Number.isFinite(v) ? v : 0), D = i => `var(--orbit-ui-data-${i})`, cm = p => `color-mix(in srgb,var(--text-faint) ${p}%,transparent)`;
 const pl = (c, a, b, v = {}) => t(Number(c) === 1 ? a : b, { count: c, ...v });
 const SC = { backlog: cm(45), todo: D("muted"), "in-progress": D(4), "in-review": D(1), done: D(3), canceled: cm(25) };
-const SN = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
+const SN = {
+  backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
 const LAY = "score:2x2 words:2x1 pages:1x1 changes:1x1 outside:2x1 tasks:1x1 reviews:1x1 heatmap:6x2 trend:4x2 network:2x2 folders:2x2 keywords:2x2 hours:2x2 sources:4x2 overview:2x2 breakdown:6x2 daily:6x3".split(" ").map(s => s.split(":"));
 const MET = [
   ["pages", "Pages", "file-text"], ["created", "New pages"], ["deleted", "Deleted pages"],
@@ -40,20 +41,26 @@ function ownModel() {
   ];
   return {
     id: "own", version: 1,
-    metrics: Object.fromEntries(MET.map(([id, l, ic, f, sh]) => [id, { label: t(l), ...(ic ? { icon: ic } : {}), ...(f === "w" ? { unit: wd } : f === "n" ? { good: "none" } : {}), ...(sh ? { short: t(sh) } : {}) }])),
-    sources: [["local", "Me", 1, "words", "removed", "pages"], ["outside", "Outside", 2, "agentWords", "agentRemoved", "agentPages"]].map(([id, l, c, words, removed, pages]) => ({ id, label: t(l), color: D(c), words, removed, pages })),
-    dimensions: Object.fromEntries([["writing", "Writing", 1], ["agent", "Outside", 2], ["reviews", "Reviews", 3], ["tasks", "Tasks", 5], ["rhythm", "Rhythm", 7]].map(([id, l, c]) => [id, { label: t(l), color: D(c) }])),
+    metrics: Object.fromEntries(MET.map(([id, l, ic, f, sh]) => [id, { label: t(l), ...(ic ? { icon: ic } : {}), ...(f === "w"
+      ? { unit: wd } : f === "n" ? { good: "none" } : {}), ...(sh ? { short: t(sh) } : {}) }])),
+    sources: [["local", "Me", 1, "words", "removed", "pages"], ["outside", "Outside", 2, "agentWords", "agentRemoved", "agentPages"]].map(([id, l, c,
+      words, removed, pages]) => ({ id, label: t(l), color: D(c), words, removed, pages })),
+    dimensions: Object.fromEntries([["writing", "Writing", 1], ["agent", "Outside", 2], ["reviews", "Reviews", 3], ["tasks", "Tasks", 5], ["rhythm",
+      "Rhythm", 7]].map(([id, l, c]) => [id, { label: t(l), color: D(c) }])),
     statuses: STATUSES.map(id => ({ id, label: t(SN[id] || id), color: SC[id] || D("muted") })),
-    widgets: W.map(([id, title, icon, ex, detail]) => (typeof ex === "string" ? { id, kind: "figure", metric: ex, title: t(title), icon, ...(detail ? { detail } : {}) } : { id, title: t(title), icon, ...(ex || {}) })),
+    widgets: W.map(([id, title, icon, ex, detail]) => (typeof ex === "string" ? { id, kind: "figure", metric: ex, title: t(title), icon, ...(detail
+      ? { detail } : {}) } : { id, title: t(title), icon, ...(ex || {}) })),
     layout: LAY.map(([id, size]) => ({ id, size })),
-    overview: [["build", "Version"], ["pages", "Pages", fmt], ["words", "Words", fmt], ["changes", "Note changes", fmt]].map(([id, l, f]) => ({ id, label: t(l), value: s => s.project?.[id], ...(f ? { format: f } : {}) })),
+    overview: [["build", "Version"], ["pages", "Pages", fmt], ["words", "Words", fmt], ["changes", "Note changes", fmt]].map(([id, l, f]) => ({ id,
+      label: t(l), value: s => s.project?.[id], ...(f ? { format: f } : {}) })),
     overviewNotes: s => [t("Waiting for review: {count}", { count: fmt(n(s.project?.reviews?.waiting)) })],
     texts: {
       board: t("Vault statistics"), score: t("Activity score"), heatScore: t("Activity score"), heatPages: t("Pages changed"),
       scoreNote: t("Activity shows how much you put in, not the quality of the work."), root: t("Vault root"), tasks: t("Tasks"), total: t("Whole vault"),
       estimated: t("Estimated from file times"),
       estimatedDays: v => pl(v.count, "{count} day of this range is estimated from file times: {days}.", "{count} days of this range are estimated from file times: {days}.", v),
-      counted: v => (v.whole ? (v.words ? t("Word counts begin on {words}.", v) : "") : v.words ? t("The score counts the last {count} days, from {day}; word counts begin on {words}.", v) : t("The score counts the last {count} days, from {day}.", v)),
+      counted: v => (v.whole ? (v.words ? t("Word counts begin on {words}.", v) : "") : v.words
+        ? t("The score counts the last {count} days, from {day}; word counts begin on {words}.", v) : t("The score counts the last {count} days, from {day}.", v)),
     },
     scopes: () => [], series: () => [],
     graph(stats) {
@@ -62,7 +69,8 @@ function ownModel() {
       const kept = [...wt].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 12).map(([id]) => id), sh = new Set(kept);
       return {
         nodes: kept.map((id, i) => ({ id, label: id, value: wt.get(id), color: i < 8 ? D(i + 1) : D("muted") })),
-        links: ls.filter(l => sh.has(l.a) && sh.has(l.b)).map(l => ({ source: l.a, target: l.b, value: n(l.weight), parts: kinds.map(k => ({ id: k.id, label: k.label, value: n(l.kinds?.[k.id]) })) })),
+        links: ls.filter(l => sh.has(l.a) && sh.has(l.b)).map(l => ({ source: l.a, target: l.b, value: n(l.weight), parts: kinds.map(k => ({ id: k.id,
+          label: k.label, value: n(l.kinds?.[k.id]) })) })),
         kinds,
       };
     },

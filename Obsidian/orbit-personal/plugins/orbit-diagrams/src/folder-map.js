@@ -22,11 +22,16 @@ function collectFolderMap(app, source = "") {
   const opts = parseFolderOptions(source), storeRoot = place("root");
   const panes = app?.plugins?.plugins?.["orbit-split-explorer"]?.api?.paneFolders?.() || null;
   const lookup = p => app?.vault?.getAbstractFileByPath?.(p) || null;
-  const entry = p => { const f = lookup(p); return { path: p, name: p.split("/").pop() || p, count: f ? countChildren(f) : 0, isStore: inStore(p) }; };
+  const entry = p => {
+    const f = lookup(p);
+    return {
+      path: p, name: p.split("/").pop() || p, count: f ? countChildren(f) : 0, isStore: inStore(p) };
+      };
   if (panes && (Array.isArray(panes.upper) || Array.isArray(panes.middle) || Array.isArray(panes.agent))) {
     const store = (panes.agent || []).filter(p => inStore(p) || p === storeRoot);
     if (!store.length && lookup(storeRoot)) store.push(storeRoot);
-    const groups = [["upper", panes.upper], ["middle", panes.middle], ["store", opts.showStore ? store : []]].filter(([, l]) => l?.length).map(([kind, l]) => ({ kind, items: l.map(entry) }));
+    const groups = [["upper", panes.upper], ["middle", panes.middle], ["store", opts.showStore ? store : []]].filter(([, l]) => l?.length).map(([kind,
+      l]) => ({ kind, items: l.map(entry) }));
     return { source: "split-explorer", title: opts.title, storeRoot, groups };
   }
   const storeItems = [], mainItems = [];
@@ -41,7 +46,13 @@ function collectFolderMap(app, source = "") {
 }
 function renderFolderMap(container, app, source, lang = "zh") {
   const dict = LABELS[lang === "en" ? "en" : "zh"], map = collectFolderMap(app, source), doc = container.ownerDocument || globalThis.document;
-  const mk = (parent, tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; parent.appendChild(e); return e; };
+  const mk = (parent, tag, cls, text) => {
+    const e = doc.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+    };
   container.textContent = "";
   const frame = mk(container, "div", "orbit-diagrams-frame orbit-folder-map-wrap");
   if (map.title) mk(frame, "div", "orbit-folder-map__title", map.title);
@@ -51,7 +62,12 @@ function renderFolderMap(container, app, source, lang = "zh") {
     const card = mk(grid, "div", `orbit-folder-map__group orbit-folder-map__group--${group.kind}`);
     mk(card, "div", "orbit-folder-map__title", dict[group.kind] || group.kind);
     const list = mk(card, "div", "orbit-folder-map__list");
-    for (const item of group.items) { const row = mk(list, "div", "orbit-folder-map__item"); row.setAttribute("data-path", item.path); mk(row, "span", "", item.name); mk(row, "span", "orbit-folder-map__count", String(item.count)); }
+    for (const item of group.items) {
+      const row = mk(list, "div", "orbit-folder-map__item");
+      row.setAttribute("data-path", item.path);
+      mk(row, "span", "", item.name);
+      mk(row, "span", "orbit-folder-map__count", String(item.count));
+      }
   }
   return map;
 }

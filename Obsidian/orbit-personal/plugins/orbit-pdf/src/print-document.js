@@ -4,7 +4,8 @@ const { MarkdownRenderer, MarkdownView, Component, Platform } = obs;
 const fs = require("fs");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 
-const PAPER = { A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8] };
+const PAPER = {
+  A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8] };
 const MARGINS = { normal: [20, 18, 20, 18], narrow: [12.7, 12.7, 12.7, 12.7], wide: [25.4, 31.8, 25.4, 31.8], none: [0, 0, 0, 0] };
 const PX = 96 / 25.4, MAX_PAGE_MM = 5000, PLUGIN_KEYS = ["replaceBuiltin", "customCss", "lastDir"];
 const DEFAULT_SETTINGS = {
@@ -26,10 +27,12 @@ const FONTS = [
 ];
 const MATH_SEL = "span.math, div.math, mjx-container";
 const PENDING = 'span.math:not(.is-loaded),div.math:not(.is-loaded),.internal-embed:not(.is-loaded),pre:not(.frontmatter)>code[class*="language-"]:not(.is-loaded)';
-const ICONS = { text: "text", multitext: "list", number: "binary", checkbox: "check-square", date: "calendar", datetime: "clock", tags: "tags", aliases: "forward" };
+const ICONS = {
+  text: "text", multitext: "list", number: "binary", checkbox: "check-square", date: "calendar", datetime: "clock", tags: "tags", aliases: "forward" };
 const ESC = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" };
 const TOK = String.raw`\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'`;
-const SCAFFOLD = ["app-container", "horizontal-main-container", "workspace", "workspace-split mod-vertical mod-root", "workspace-tabs mod-active mod-top", "workspace-tab-container", "workspace-leaf mod-active"]
+const SCAFFOLD = ["app-container", "horizontal-main-container", "workspace", "workspace-split mod-vertical mod-root",
+  "workspace-tabs mod-active mod-top", "workspace-tab-container", "workspace-leaf mod-active"]
   .map((c, i) => `<div${i ? "" : ' id="p"'} class="${c} pw">`).join("")
   + '<div class="workspace-leaf-content pw" data-type="markdown" data-mode="preview"><div class="view-content pw"></div></div>' + "</div>".repeat(7);
 const BASE_CSS = [
@@ -59,7 +62,9 @@ const dirOf = u => { const c = `${u || ""}`.split(/[?#]/)[0]; return c.slice(0, 
 const qs = (n, s) => n.querySelector(s), qsa = (n, s) => [...n.querySelectorAll(s)];
 const ga = (n, k) => n.getAttribute(k), sa = (n, k, v) => n.setAttribute(k, v);
 const sp = (n, k, v, p) => n.style.setProperty(k, v, p), rp = (n, k) => n.style.removeProperty(k);
-const rebaseUrls = (css, base) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (a, _, u) => (/^(data:|blob:|https?:|app:|file:|capacitor:|about:|#)/i.test(u) ? a : (() => { try { return `url("${new URL(u, base).href}")`; } catch { return a; } })()));
+const rebaseUrls = (css,
+  base) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (a, _, u) => (/^(data:|blob:|https?:|app:|file:|capacitor:|about:|#)/i.test(u) ? a : (() => { try { return `url("${new URL(u,
+  base).href}")`; } catch { return a; } })()));
 
 function tplContent(tpl, vars) {
   const s = `${tpl || ""}`; if (!s.trim()) return null;
@@ -115,7 +120,8 @@ function cjkFallbackFonts(custom) {
   if (!Platform?.isMacOS) return "";
   let f = MAC_CJK[0];
   for (const l of (navigator.languages || [navigator.language || ""])) {
-    const c = `${l}`.toLowerCase(), h = /^zh-(tw|hant)/.test(c) ? MAC_CJK[1] : /^zh-(hk|mo)/.test(c) ? '"PingFang HK"' : /^ja/.test(c) ? MAC_CJK[2] : /^ko/.test(c) ? MAC_CJK[3] : /^zh/.test(c) ? f : "";
+    const c = `${l}`.toLowerCase(), h = /^zh-(tw|hant)/.test(c) ? MAC_CJK[1] : /^zh-(hk|mo)/.test(c) ? '"PingFang HK"' : /^ja/.test(c)
+      ? MAC_CJK[2] : /^ko/.test(c) ? MAC_CJK[3] : /^zh/.test(c) ? f : "";
     if (h) { f = h; break; }
   }
   return [f, ...MAC_CJK.filter(x => x !== f)].join(", ");
@@ -204,7 +210,10 @@ function sheetCss(sh, keepPrint, docBase, cache) {
   }
   let css = rewriteCssText(raw, keep);
   if (sh.href && dirOf(sh.href) !== dirOf(docBase)) css = rebaseUrls(css, sh.href);
-  if (sh.media?.mediaText) { const m = rewriteMedia(sh.media.mediaText, keep); if (m === null) return ""; if (m) css = `@media ${m}{${css}}`; }
+  if (sh.media?.mediaText) {
+    const m = rewriteMedia(sh.media.mediaText, keep);
+    if (m === null) return "";
+    if (m) css = `@media ${m}{${css}}`; }
   return css;
 }
 
@@ -243,7 +252,10 @@ async function repairOutline(fp, hs) {
   const tr = txt.slice(tAt, txt.indexOf("startxref", tAt));
   const sz = /\/Size (\d+)/.exec(tr)?.[1], rt = /\/Root (\d+) 0 R/.exec(tr)?.[1], inf = /\/Info (\d+) 0 R/.exec(tr)?.[1];
   if (!sz || !rt || /\/Prev\b/.test(tr)) return false;
-  const obj = n => { const a = offs.get(n), e = a !== undefined && txt.startsWith(`${n} 0 obj`, a) ? txt.indexOf("endobj", a) : -1; return e < 0 ? null : txt.slice(a, e); };
+  const obj = n => {
+    const a = offs.get(n), e = a !== undefined && txt.startsWith(`${n} 0 obj`, a) ? txt.indexOf("endobj", a) : -1;
+    return e < 0 ? null : txt.slice(a, e);
+    };
   const ref = (s, k) => { const m = new RegExp(`/${k} (\\d+) 0 R`).exec(s || ""); return m ? +m[1] : null; };
   const outs = obj(ref(obj(+rt), "Outlines")); if (!outs) return false;
   const items = [], walk = (n, d) => {
@@ -267,13 +279,15 @@ async function repairOutline(fp, hs) {
   chg.sort((a, b) => a.n - b.n);
   let body = txt.endsWith("\n") ? "" : "\n", tbl = "xref\n0 1\n0000000000 65535 f \n";
   for (const it of chg) { tbl += `${it.n} 1\n${`${data.length + body.length}`.padStart(10, "0")} 00000 n \n`; body += `${it.s}endobj\n`; }
-  await fs.promises.appendFile(fp, Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1"));
+  await fs.promises.appendFile(fp, Buffer.from(`${body}${tbl}trailer\n<</Size ${sz}\n/Root ${rt} 0 R\n${inf
+    ? `/Info ${inf} 0 R\n` : ""}/Prev ${xAt}>>\nstartxref\n${data.length + body.length}\n%%EOF\n`, "latin1"));
   return true;
 }
 
 class PrintDocument {
   constructor(plugin, files, title) {
-    Object.assign(this, { plugin, app: plugin.app, files, title, component: new Component(), win: null, doc: null, root: null, vc: null, sk: null, geom: null, docs: [], links: [], linkInfo: new WeakMap(), callouts: [], patches: [], baseFont: "sans-serif", noteW: 700, destroyed: false });
+    Object.assign(this, { plugin, app: plugin.app, files, title, component: new Component(), win: null, doc: null, root: null, vc: null, sk: null,
+      geom: null, docs: [], links: [], linkInfo: new WeakMap(), callouts: [], patches: [], baseFont: "sans-serif", noteW: 700, destroyed: false });
   }
   dead() { return this.destroyed || !this.root; }
   el(p, tag, cls, attrs) {
@@ -295,7 +309,9 @@ class PrintDocument {
     if (!win) throw new Error("The print window could not be opened.");
     if (this.destroyed) { try { win.close(); } catch {} return; }
     this.win = win; const doc = this.doc = win.document;
-    doc.open(); doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><base><style></style><style></style><style></style><style></style></head><body>${SCAFFOLD}</body></html>`); doc.close();
+    doc.open();
+    doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><base><style></style><style></style><style></style><style></style></head><body>${SCAFFOLD}</body></html>`);
+    doc.close();
     if (typeof window.globalEnhance === "function") win.eval.call(win, `(${window.globalEnhance})()`);
     qs(doc, "base").href = location.href; doc.title = this.title;
     doc.documentElement.lang = document.documentElement.lang || ""; doc.documentElement.className = document.documentElement.className;
@@ -311,7 +327,15 @@ class PrintDocument {
     const mv = this.app.workspace.getActiveViewOfType(MarkdownView), cw = e => parseFloat(getComputedStyle(e).getPropertyValue("--file-line-width"));
     let nw = 0;
     if (mv) {
-      for (const q of [".markdown-reading-view .markdown-preview-sizer", ".markdown-source-view .cm-sizer"]) { const e = qs(mv.containerEl, q); if (e && e.offsetParent !== null) { const w = e.getBoundingClientRect().width; if (w > 100) { nw = w; break; } } }
+      for (const q of [".markdown-reading-view .markdown-preview-sizer", ".markdown-source-view .cm-sizer"]) {
+        const e = qs(mv.containerEl, q);
+        if (e && e.offsetParent !== null) {
+          const w = e.getBoundingClientRect().width;
+          if (w > 100) {
+            nw = w;
+            break;
+          }
+        } }
       if (!nw && this.cfg("readableLineLength", true)) { const p = qs(mv.containerEl, ".markdown-preview-view"); if (p) nw = cw(p); }
     }
     this.noteW = nw > 100 ? nw : (cw(document.body) > 100 ? cw(document.body) : 700);
@@ -323,7 +347,8 @@ class PrintDocument {
 
   async renderFile(file, idx) {
     const cls = ["markdown-preview-view", "markdown-rendered", "pv"];
-    for (const [k, d, c] of [["readableLineLength", 1, "is-readable-line-width"], ["foldHeading", 1, "allow-fold-headings"], ["foldIndent", 1, "allow-fold-lists"], ["showIndentGuide", 1, "show-indentation-guide"], ["rightToLeft", 0, "rtl"]]) if (this.cfg(k, Boolean(d))) cls.push(c);
+    for (const [k, d, c] of [["readableLineLength", 1, "is-readable-line-width"], ["foldHeading", 1, "allow-fold-headings"], ["foldIndent", 1,
+      "allow-fold-lists"], ["showIndentGuide", 1, "show-indentation-guide"], ["rightToLeft", 0, "rtl"]]) if (this.cfg(k, Boolean(d))) cls.push(c);
     if (this.cfg("propertiesInDocument", "visible") !== "hidden") cls.push("show-properties");
     const docEl = this.el(this.vc, "div", "markdown-reading-view pw pd", { id: `pd-${idx}` }), viewEl = this.el(docEl, "div", cls.join(" "));
     let md = this.markdownOverride?.has(file.path) ? this.markdownOverride.get(file.path) : null;
@@ -333,7 +358,9 @@ class PrintDocument {
     }
     if (this.dead()) return;
     let fm = null;
-    try { const i = obs.getFrontMatterInfo(md), d = i?.exists ? obs.parseYaml(i.frontmatter) : null; if (d && typeof d === "object" && !Array.isArray(d)) fm = d; } catch {}
+    try { const i = obs.getFrontMatterInfo(md), d = i?.exists ? obs.parseYaml(i.frontmatter) : null;
+    if (d && typeof d === "object" && !Array.isArray(d)) fm = d;
+    } catch {}
     if (fm) for (const k in fm) if (/^cssclass(es)?$/i.test(k)) for (const c of [].concat(fm[k]).filter(x => typeof x === "string").flatMap(x => x.split(/[\s,]+/))) if (/^[\w-]+$/.test(c)) viewEl.classList.add(c);
     const sz = this.el(viewEl, "div", "markdown-preview-sizer markdown-preview-section");
     Object.assign(this.el(sz, "div", "markdown-preview-pusher").style, { width: "1px", height: "0.1px" });
@@ -366,7 +393,9 @@ class PrintDocument {
       const row = m(list, "property", "div", { "data-property-key": k, "data-property-type": tp }), ke = m(row, "property-key"), ve = m(row, "property-value");
       try { obs.setIcon(m(ke, "property-icon", "span"), `lucide-${ICONS[tp] || "text"}`); } catch {}
       m(ke, "property-key-input", "input", { type: "text", value: k, readonly: "" });
-      if (Array.isArray(v)) { const ps = this.el(ve, "div", "multi-select-container"); for (const x of v) this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content").textContent = `${x}`; }
+      if (Array.isArray(v)) {
+        const ps = this.el(ve, "div", "multi-select-container");
+        for (const x of v) this.el(this.el(ps, "div", "multi-select-pill"), "div", "multi-select-pill-content").textContent = `${x}`; }
       else if (typeof v === "boolean") m(ve, "input-checkbox", "input", v ? { type: "checkbox", checked: "" } : { type: "checkbox" });
       else m(ve, "input-longtext").textContent = `${v ?? ""}`;
     }
@@ -388,11 +417,14 @@ class PrintDocument {
       if (n !== last) { last = n; since = Date.now(); }
     }
     if (this.dead()) return;
-    if (qs(this.root, MATH_SEL) && typeof obs.finishRenderMath === "function") await Promise.race([Promise.resolve().then(() => obs.finishRenderMath()).catch(() => {}), sleep(3e3)]);
+    if (qs(this.root,
+      MATH_SEL) && typeof obs.finishRenderMath === "function") await Promise.race([Promise.resolve().then(() => obs.finishRenderMath()).catch(() => {}),
+      sleep(3e3)]);
     if (this.dead()) return;
     const imgs = qsa(this.root, "img");
     for (const i of imgs) if (ga(i, "loading") === "lazy") sa(i, "loading", "eager");
-    await Promise.race([Promise.all(imgs.map(i => (i.complete ? 0 : new Promise(r => { i.addEventListener("load", r, { once: true }); i.addEventListener("error", r, { once: true }); })))), sleep(1e4)]);
+    await Promise.race([Promise.all(imgs.map(i => (i.complete ? 0 : new Promise(r => { i.addEventListener("load", r,
+      { once: true }); i.addEventListener("error", r, { once: true }); })))), sleep(1e4)]);
   }
 
   prepare() {
@@ -412,7 +444,9 @@ class PrintDocument {
       let p = { path: lt, subpath: "" }; try { p = obs.parseLinktext(lt); } catch {}
       const dst = p.path ? this.app.metadataCache.getFirstLinkpathDest(p.path, d.file.path) : d.file;
       const inf = { path: dst?.path || "", sub: p.subpath || "", anc: "" }, kn = dst ? ancs.get(dst.path) : null;
-      if (kn) { inf.anc = kn.doc; if (inf.sub && !inf.sub.startsWith("#^")) inf.anc = kn.hs.get(normH(inf.sub.split("#").filter(Boolean).pop())) || inf.anc; }
+      if (kn) { inf.anc = kn.doc;
+      if (inf.sub && !inf.sub.startsWith("#^")) inf.anc = kn.hs.get(normH(inf.sub.split("#").filter(Boolean).pop())) || inf.anc;
+      }
       this.linkInfo.set(a, inf); this.links.push(a);
     }
     this.callouts = qsa(this.root, ".callout.is-collapsed");
@@ -434,9 +468,13 @@ class PrintDocument {
   async apply(s) {
     if (this.dead()) return;
     const { root: r, doc, win, app, plugin } = this, cs = e => win.getComputedStyle(e), main = this.docs[0]?.viewEl || doc.body;
-    const probe = v => { const p = this.el(main, "span"); p.style.cssText = `position:absolute;visibility:hidden;color:${v}`; const c = cs(p).color; p.remove(); return c; };
+    const probe = v => {
+      const p = this.el(main, "span");
+      p.style.cssText = `position:absolute;visibility:hidden;color:${v}`; const c = cs(p).color; p.remove(); return c; };
     this.setTheme(s);
-    for (const [c, on] of [["print", s.usePrintStyles], ["nt", !s.includeTitle], ["np", !s.showProperties], ["wc", s.wrapCode], ["av", s.avoidBreaks], ["sg", s.pageSize === "Single"], ["bh1", s.breakBefore === "h1" || s.breakBefore === "h2"], ["bh2", s.breakBefore === "h2"], ["bhr", s.breakBefore === "hr"]]) r.classList.toggle(c, Boolean(on));
+    for (const [c, on] of [["print", s.usePrintStyles], ["nt", !s.includeTitle], ["np", !s.showProperties], ["wc", s.wrapCode], ["av", s.avoidBreaks],
+      ["sg", s.pageSize === "Single"], ["bh1", s.breakBefore === "h1" || s.breakBefore === "h2"], ["bh2", s.breakBefore === "h2"], ["bhr",
+      s.breakBefore === "hr"]]) r.classList.toggle(c, Boolean(on));
     for (const c of this.callouts) {
       c.classList.toggle("is-collapsed", !s.expandCallouts);
       const bd = qs(c, ":scope>.callout-content"); if (bd) bd.style.display = s.expandCallouts ? "" : "none";
@@ -456,7 +494,8 @@ class PrintDocument {
     const cjk = cjkFallbackFonts(s.cjkFont);
     if (cjk) {
       const mk = cjk.split(",")[0].replace(/["']/g, "").trim().toLowerCase(), has = x => x.toLowerCase().includes(mk), bs = cs(doc.body);
-      const css = ["--font-text", "--font-interface", "--font-monospace", "--font-mermaid"].map(k => { const v = bs.getPropertyValue(k).trim(); return v && !has(v) ? `${k}:${v},${cjk}!important;` : ""; }).join("");
+      const css = ["--font-text", "--font-interface", "--font-monospace",
+        "--font-mermaid"].map(k => { const v = bs.getPropertyValue(k).trim(); return v && !has(v) ? `${k}:${v},${cjk}!important;` : ""; }).join("");
       if (css) this.optS.textContent += `body.pb{${css}}`;
       const wk = doc.createTreeWalker(r, NodeFilter.SHOW_TEXT), seen = new Set();
       for (let nd; (nd = wk.nextNode()); ) {
@@ -484,15 +523,19 @@ class PrintDocument {
     if (this.dead()) return;
     for (const n of qsa(r, ".fit")) { rp(n, "zoom"); n.classList.remove("fit"); }
     if (s.fitWide) {
-      const sh = (n, a, b) => { if (a > 0 && b > a + 1) { sp(n, "zoom", `${Math.max(0.2, Math.floor((a / b) * 1e3) / 1e3)}`); n.classList.add("fit"); } };
+      const sh = (n, a, b) => {
+        if (a > 0 && b > a + 1) {
+          sp(n, "zoom", `${Math.max(0.2, Math.floor((a / b) * 1e3) / 1e3)}`); n.classList.add("fit"); } };
       for (const e of qsa(r, "table")) if (e.parentElement && !e.parentElement.closest(".fit")) sh(e, e.parentElement.clientWidth, e.offsetWidth);
       for (const e of qsa(r, s.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)")) if (!e.closest(".fit")) sh(e, e.clientWidth, e.scrollWidth);
     }
     g.pageHeight = g.single ? clamp(r.getBoundingClientRect().height * g.scale / PX + g.top + g.bottom + 1, 20, MAX_PAGE_MM) : g.height;
     rp(r, "width");
-    const now = window.moment?.(), vars = { title: this.title, date: now ? now.format("YYYY-MM-DD") : new Date().toISOString().slice(0, 10), time: now ? now.format("HH:mm") : "", vault: app.vault.getName() };
+    const now = window.moment?.(), vars = {
+      title: this.title, date: now ? now.format("YYYY-MM-DD") : new Date().toISOString().slice(0, 10), time: now ? now.format("HH:mm") : "", vault: app.vault.getName() };
     const box = `font:400 ${Math.round(clamp(num(s.hfFontSize, 9), 5, 24) * 100) / 100}pt/1.3 ${cs(main).fontFamily || this.baseFont};color:${probe("var(--text-muted)")};`;
-    let pcss = `@page{size:${mm(g.width)} ${mm(g.pageHeight)};margin:${[g.top, g.right, g.bottom, g.left].map(mm).join(" ")};${s.pageBackground ? `background:${probe("var(--background-primary)")};` : ""}`;
+    let pcss = `@page{size:${mm(g.width)} ${mm(g.pageHeight)};margin:${[g.top, g.right, g.bottom, g.left].map(mm).join(" ")};${s.pageBackground
+      ? `background:${probe("var(--background-primary)")};` : ""}`;
     for (const [e, px] of [["top", "header"], ["bottom", "footer"]]) for (const [al, sf] of [["left", "Left"], ["center", "Center"], ["right", "Right"]]) {
       const c = tplContent(s[px + sf], vars); if (c) pcss += `@${e}-${al}{content:${c};text-align:${al};${box}}`;
     }
@@ -502,19 +545,24 @@ class PrintDocument {
   print(filepath, s, open) {
     if (this.dead() || !this.win || !this.geom) return Promise.reject(new Error("The print window could not be opened."));
     const ipc = this.win.require("electron").ipcRenderer, t0 = Date.now();
-    const opts = { filepath, open: Boolean(open), printBackground: true, preferCSSPageSize: true, scale: this.geom.scale, generateDocumentOutline: Boolean(s.outline), generateTaggedPDF: Boolean(s.outline) };
+    const opts = {
+      filepath, open: Boolean(open), printBackground: true, preferCSSPageSize: true, scale: this.geom.scale,
+        generateDocumentOutline: Boolean(s.outline), generateTaggedPDF: Boolean(s.outline) };
     if (s.pageRange) {
       const rng = parsePageRange(s.pageRange, s.pageCount || 0);
       if (!rng.ok) return Promise.reject(new Error("The page range does not fit this document."));
       if (rng.text) opts.pageRanges = rng.text;
     }
-    const hs = s.outline ? qsa(this.root, 'h1,h2,h3,h4,h5,h6,[role="heading"]').filter(n => n.getClientRects().length).map(n => n.textContent.replace(/\s+/g, " ").trim()).filter(Boolean) : [];
+    const hs = s.outline
+      ? qsa(this.root, 'h1,h2,h3,h4,h5,h6,[role="heading"]').filter(n => n.getClientRects().length).map(n => n.textContent.replace(/\s+/g,
+      " ").trim()).filter(Boolean) : [];
     return new Promise((res, rej) => {
       const tm = st(() => { ipc.removeListener("print-to-pdf", done); rej(new Error("Printing took too long.")); }, 18e4);
       const done = async () => {
         ct(tm);
         try { const st0 = fs.statSync(filepath); if (!(st0.size > 0 && st0.mtimeMs >= t0 - 2e3)) throw 0; }
-        catch { return rej(new Error(opts.pageRanges ? "The PDF file was not written. Check that the page range fits the document." : "The PDF file was not written.")); }
+        catch { return rej(new Error(opts.pageRanges ? "The PDF file was not written. Check that the page range fits the document." : "The PDF file was not written."));
+        }
         try { await repairOutline(filepath, hs); } catch (e) { console.error("Orbit PDF", e); }
         res(fs.statSync(filepath).size);
       };
@@ -532,4 +580,6 @@ class PrintDocument {
   }
 }
 
-module.exports = { PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, cjkFallbackFonts, fontChoices, PrintDocument, sheetCss, rewriteCssText };
+module.exports = {
+  PAPER, MAX_PAGE_MM, DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, clamp, num, parsePageRange, settingsKey, computeGeometry, cjkFallbackFonts, fontChoices,
+    PrintDocument, sheetCss, rewriteCssText };

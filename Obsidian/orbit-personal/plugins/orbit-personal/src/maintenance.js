@@ -11,10 +11,16 @@ function rebuild(plugin) {
 async function rebuildNow(plugin) {
   const span = plugin.logger?.span?.("maintenance.rebuild"), rebuilt = ["path-checks"];
   forgetPhysicalPaths();
-  if (typeof plugin.workspaceService?.historyStore?.reset === "function") { plugin.workspaceService.historyStore.reset(); rebuilt.push("history-cache"); }
+  if (typeof plugin.workspaceService?.historyStore?.reset === "function") {
+    plugin.workspaceService.historyStore.reset();
+    rebuilt.push("history-cache");
+    }
   plugin.reviewService?.rebuildIndex?.();
   if (typeof plugin.choiceService?.reload === "function") { await plugin.choiceService.reload(); rebuilt.push("choices"); }
-  if (typeof plugin.lifecycleService?.scanAttachments === "function") { await plugin.lifecycleService.scanAttachments(); rebuilt.push("attachments"); }
+  if (typeof plugin.lifecycleService?.scanAttachments === "function") {
+    await plugin.lifecycleService.scanAttachments();
+    rebuilt.push("attachments");
+    }
   await plugin.refresh();
   rebuilt.push("tasks");
   span?.end?.({ rebuilt: rebuilt.length });
@@ -23,7 +29,11 @@ async function rebuildNow(plugin) {
 
 class StatusModal extends Modal {
   constructor(plugin) { super(plugin.app); Object.assign(this, { plugin, busy: false, done: false, error: "" }); }
-  onOpen() { this.plugin.dialogs.add(this); this.modalEl.addClass("orbit-ui-modal", "orbit-personal-dialog"); this.titleEl.setText("Orbit in Obsidian Personal"); this.render(); }
+  onOpen() { this.plugin.dialogs.add(this);
+  this.modalEl.addClass("orbit-ui-modal", "orbit-personal-dialog");
+  this.titleEl.setText("Orbit in Obsidian Personal");
+  this.render();
+  }
   refresh() { if (!this.busy) this.render(); }
   render() {
     const content = this.contentEl, problems = this.plugin.problems();

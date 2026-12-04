@@ -2,11 +2,17 @@
 const { fetchCard } = require("./fetch");
 const OFFLINE_KEY = "orbit-cards-offline", SCHEMA = 1, RETRY_MS = 60e3, GONE_MS = 3600e3;
 function isOffline(app) {
-  try { const v = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(OFFLINE_KEY) : globalThis.localStorage?.getItem?.(OFFLINE_KEY); return v === true || v === "true" || v === "1"; } catch { return false; }
+  try { const v = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(OFFLINE_KEY) : globalThis.localStorage?.getItem?.(OFFLINE_KEY);
+  return v === true || v === "true" || v === "1";
+  } catch {
+    return false;
+    }
 }
 function setOffline(app, on) {
   const flag = Boolean(on);
-  try { if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage(OFFLINE_KEY, flag); else globalThis.localStorage?.setItem?.(OFFLINE_KEY, flag ? "true" : "false"); } catch {}
+  try { if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage(OFFLINE_KEY, flag);
+  else globalThis.localStorage?.setItem?.(OFFLINE_KEY, flag ? "true" : "false");
+  } catch {}
   return flag;
 }
 class CardStore {
@@ -48,7 +54,11 @@ class CardStore {
     const job = Promise.resolve().then(() => (loader || (u => fetchCard(u, { projectsApi })))(url)).then(res => {
       if (res?.state === "ok" && res.card) { this.set(url, res.card); void this.saveToDisk(); return res; }
       const f = { state: res?.state || "error", at: Date.now() }; this.failures.set(url, f); return f;
-    }, () => { const f = { state: "error", at: Date.now() }; this.failures.set(url, f); return f; }).finally(() => this.inflight.delete(url));
+    }, () => { const f = {
+      state: "error", at: Date.now() };
+      this.failures.set(url, f);
+      return f;
+      }).finally(() => this.inflight.delete(url));
     this.inflight.set(url, job);
     return job;
   }

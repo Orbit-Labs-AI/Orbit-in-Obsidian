@@ -1,7 +1,26 @@
 .orbit-card-host{position:relative;display:block;width:100%;max-width:var(--orbit-card-w,var(--orbit-card-width,520px));margin:.65em 0}
 .orbit-card-host--editor{display:inline-block;vertical-align:top;margin:.25em 0;white-space:normal;line-height:normal}
 .orbit-card-centered .orbit-card-host{margin-inline:auto}
-.orbit-card{--oc-bg:var(--background-primary);--oc-fg:var(--text-normal);--oc-muted:var(--text-muted);--oc-border:var(--background-modifier-border);--oc-soft:var(--background-secondary);box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--oc-border);border-radius:12px;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--font-interface);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.orbit-card{
+  --oc-bg:var(--background-primary);
+  --oc-fg:var(--text-normal);
+  --oc-muted:var(--text-muted);
+  --oc-border:var(--background-modifier-border);
+  --oc-soft:var(--background-secondary);
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:12px 14px;
+  border:1px solid var(--oc-border);
+  border-radius:12px;
+  background:var(--oc-bg);
+  color:var(--oc-fg);
+  font-family:var(--font-interface);
+  font-size:14px;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
 .orbit-card-light .orbit-card{--oc-bg:#fff;--oc-fg:#111418;--oc-muted:#57606a;--oc-border:#d0d7de;--oc-soft:#f6f8fa}
 .orbit-card-dark .orbit-card{--oc-bg:#141619;--oc-fg:#e6edf3;--oc-muted:#8b949e;--oc-border:#30363d;--oc-soft:#1c2128}
 .orbit-card-compact .orbit-card{padding:9px 11px;gap:6px;font-size:13px}
@@ -15,7 +34,16 @@
 .orbit-card__text{white-space:pre-wrap;color:var(--oc-fg)}
 .orbit-card__desc{color:var(--oc-muted);font-size:13px}
 .orbit-card__media{width:100%;max-height:320px;object-fit:contain;border-radius:8px;border:1px solid var(--oc-border);background:var(--oc-soft)}
-.orbit-card__footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:6px;border-top:1px solid var(--oc-border);color:var(--oc-muted);font-size:12px}
+.orbit-card__footer{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding-top:6px;
+  border-top:1px solid var(--oc-border);
+  color:var(--oc-muted);
+  font-size:12px;
+}
 .orbit-card__actions{display:flex;gap:10px;align-items:center}
 .orbit-card__retry{padding:0;border:0;background:none;color:var(--text-accent);cursor:pointer;font:inherit;font-weight:600}
 .orbit-card__resize{position:absolute;top:8px;right:-4px;bottom:8px;width:8px;cursor:ew-resize;border-radius:4px;opacity:0;transition:opacity 120ms ease}

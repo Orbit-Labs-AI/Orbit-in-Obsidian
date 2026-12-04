@@ -32,9 +32,6 @@ export const PROCESS_MODULES = Object.freeze({
 });
 export const SHARED_STYLESHEETS = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/comments/styles.css']) });
 export const SHARED_COLLAB_MODULES = Object.freeze({
-  'orbit-board': Object.freeze([
-    'orbit-core/collab/excerpt.js',
-  ]),
   'orbit-notify': Object.freeze([
     'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/agent-tags.js',
@@ -114,7 +111,7 @@ export function processProblems(pluginId, sources) {
 
 export function wordingProblems(id, code) {
   const problems = [];
-  if (id.includes('/locales/')) {
+  if (id.includes('/locales/') || id.endsWith('/src/catalog.js')) {
     for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
       const hit = [match[2], match[4]].find(text => BANNED.test(text));
       if (hit) problems.push(`${id}: ${hit.slice(0, 80)}`);

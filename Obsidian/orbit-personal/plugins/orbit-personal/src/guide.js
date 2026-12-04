@@ -20,7 +20,13 @@ function inMainWindow(task) {
   const main = typeof window === "undefined" ? null : window, active = main?.activeWindow;
   if (!main || !active || active === main) return task();
   const activeDoc = main.activeDocument;
-  try { main.activeWindow = main; main.activeDocument = main.document; return task(); } finally { main.activeWindow = active; main.activeDocument = activeDoc; }
+  try { main.activeWindow = main;
+  main.activeDocument = main.document;
+  return task();
+  } finally {
+    main.activeWindow = active;
+    main.activeDocument = activeDoc;
+    }
 }
 
 class GuideService {
@@ -64,13 +70,22 @@ class GuideService {
     const app = this.app, plugin = this.plugin, enabled = app.plugins?.enabledPlugins;
     const has = id => Boolean(enabled?.has?.(id.slice(0, id.indexOf(":")))), run = id => () => app.commands?.executeCommandById(id);
     let hasTask = false;
-    try { hasTask = typeof plugin.workspaceService?.hasAny === "function" ? plugin.workspaceService.hasAny() : (plugin.workspaceService?.list?.() || []).length > 0; } catch {}
+    try { hasTask = typeof plugin.workspaceService?.hasAny === "function" ? plugin.workspaceService.hasAny() : (plugin.workspaceService?.list?.() || []).length > 0;
+    } catch {}
     const file = app.workspace?.getActiveFile?.(), note = file && file.extension === "md" ? file : null;
     return [
-      { id: "task", title: t("Your first task"), text: t("Tasks live in your task list and on the Board; Orbit reminds you when one is due."), done: hasTask, action: has("orbit-board:new-task") ? run("orbit-board:new-task") : null, label: t("New task") },
-      { id: "notify", title: t("What needs you"), text: t("Orbit Notify lists what is due, the pages that wait for your review, and what your agents sent and commented."), done: null, action: has("orbit-notify:open-inbox") ? run("orbit-notify:open-inbox") : null, label: t("Open notifications") },
-      { id: "history", title: t("The history of a note"), text: t("Every version that Git, Obsidian Sync or File recovery keeps, in one timeline. Open it from a note's menu or the command palette."), done: null, action: note ? () => plugin.openHistory(note.path) : null, label: t("Show the history of this note") },
-      { id: "agents", title: t("Your agents"), text: t("Agents reach Orbit through agent.mjs from the release: they keep your tasks, ask for your review, send notices and comment on passages of your notes."), done: null, action: null },
+      { id: "task", title: t("Your first task"), text: t("Tasks live in your task list and on the Board; Orbit reminds you when one is due."),
+        done: hasTask, action: has("orbit-board:new-task") ? run("orbit-board:new-task") : null, label: t("New task") },
+      { id: "notify",
+        title: t("What needs you"), text: t("Orbit Notify lists what is due, the pages that wait for your review, and what your agents sent and commented."),
+        done: null, action: has("orbit-notify:open-inbox") ? run("orbit-notify:open-inbox") : null, label: t("Open notifications") },
+      { id: "history", title: t("The history of a note"),
+        text: t("Every version that Git, Obsidian Sync or File recovery keeps, in one timeline. Open it from a note's menu or the command palette."),
+        done: null, action: note ? () => plugin.openHistory(note.path) : null, label: t("Show the history of this note") },
+      { id: "agents",
+        title: t("Your agents"),
+        text: t("Agents reach Orbit through agent.mjs from the release: they keep your tasks, ask for your review, send notices and comment on passages of your notes."),
+        done: null, action: null },
     ];
   }
 }
@@ -82,7 +97,9 @@ class GuideModal extends Modal {
     this.modalEl.addClass("orbit-ui-modal", "orbit-personal-dialog", "orbit-personal-guide");
     this.titleEl.setText(t("Getting started"));
     this.titleEl.id = "orbit-personal-guide-title";
-    this.modalEl.setAttribute("role", "dialog"); this.modalEl.setAttribute("aria-modal", "true"); this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.unsubscribe = this.plugin.subscribe?.(() => this.render());
     this.render(true);
   }
@@ -93,7 +110,8 @@ class GuideModal extends Modal {
     const doc = this.contentEl.ownerDocument, active = doc?.activeElement, focused = active && this.contentEl.contains(active) ? active.dataset?.action || "" : "";
     this.revision = rev;
     this.contentEl.empty();
-    this.contentEl.createEl("p", { cls: "orbit-personal-guide-lead", text: t("Orbit in Obsidian Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.") });
+    this.contentEl.createEl("p", { cls: "orbit-personal-guide-lead",
+      text: t("Orbit in Obsidian Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.") });
     if (arrived.length) {
       const sec = this.contentEl.createDiv({ cls: "orbit-personal-guide-section" });
       const head = sec.createDiv({ cls: "orbit-personal-guide-heading", text: t("What arrived") });
@@ -113,7 +131,8 @@ class GuideModal extends Modal {
     const list = sec.createEl("ol", { cls: "orbit-personal-guide-list", attr: { "aria-labelledby": head.id } });
     for (const step of steps) {
       const item = list.createEl("li", { cls: "orbit-personal-guide-item", attr: { "data-step": step.id, "data-done": String(step.done === true) } });
-      const mark = item.createSpan({ cls: "orbit-personal-guide-mark", attr: { role: "img", "aria-label": step.done ? t("Done") : step.done === false ? t("To do") : t("Information") } });
+      const mark = item.createSpan({ cls: "orbit-personal-guide-mark", attr: { role: "img", "aria-label": step.done ? t("Done") : step.done === false
+        ? t("To do") : t("Information") } });
       setIcon(mark, step.done ? "check-circle" : step.done === false ? "circle" : "info");
       mark.querySelector("svg")?.setAttribute("aria-hidden", "true");
       const body = item.createDiv({ cls: "orbit-personal-guide-body" });
@@ -121,7 +140,9 @@ class GuideModal extends Modal {
       body.createDiv({ cls: "orbit-ui-meta", text: step.text });
       if (step.action && step.label) {
         const actions = body.createDiv({ cls: "orbit-personal-guide-actions" });
-        button(actions, step.label, () => { this.close(); try { void Promise.resolve(step.action()).catch(e => this.plugin.notifyError(e)); } catch (e) { this.plugin.notifyError(e); } }, { small: true, hook: step.id });
+        button(actions,
+          step.label, () => { this.close(); try { void Promise.resolve(step.action()).catch(e => this.plugin.notifyError(e)); } catch (e) { this.plugin.notifyError(e); } },
+          { small: true, hook: step.id });
       }
     }
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
