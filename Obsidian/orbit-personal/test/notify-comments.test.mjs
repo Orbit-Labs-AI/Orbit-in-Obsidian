@@ -66,4 +66,41 @@ describe("Notify's rows of comments by agents", () => {
     await plugin.openComment(row);
     assert.equal(plugin.commentRead(row.id), true);
   });
+
+  it("renders accessible comment rows with semantic classes, action hooks, and Send disabled until text is typed", async () => {
+    const { renderEnv } = await import("../../orbit-core/test/helpers/render-dom.mjs");
+    const { NotifyView } = require("../plugins/orbit-notify/src/view.js");
+    const env = renderEnv();
+    const view = Object.assign(Object.create(NotifyView.prototype), {
+      app: { vault: { getAbstractFileByPath: () => null } },
+      contentEl: env.doc.createElement("div"),
+      plugin: {
+        markComments() {},
+        needComments: () => ({ reply: async () => {}, setState: async () => {} }),
+        openComment: async () => {},
+        changed() {},
+      },
+      run: () => {},
+    });
+    const row = commentRows([thread([comment(1)])], () => false)[0];
+    const card = view.renderCard(row, "comments");
+    assert.ok(card.className.includes("orbit-notify-row"));
+    assert.equal(card.dataset.kind, "comment");
+    assert.ok(card.attributeMap.get("aria-label"), "listitem carries accessible aria-label");
+    assert.ok(card.querySelector(".orbit-notify-comment-text")?.textContent.includes("Text 1"));
+    assert.ok(card.querySelector(".orbit-notify-comment-quote")?.textContent.includes("selected text"));
+    assert.ok(card.querySelector(".orbit-notify-comment-place")?.textContent.includes("Plan"));
+    const replyBtn = card.querySelector('[data-action="reply"]');
+    const resolveBtn = card.querySelector('[data-action="resolve"]');
+    assert.ok(replyBtn && resolveBtn);
+    replyBtn.dispatchEvent({ type: "click", stopPropagation() {} });
+    const replyBox = card.querySelector(".orbit-notify-reply");
+    const sendBtn = card.querySelector('.orbit-notify-reply [data-action="send"]');
+    const ta = card.querySelector(".orbit-notify-reply textarea");
+    assert.ok(replyBox && sendBtn && ta);
+    assert.equal(sendBtn.disabled, true);
+    ta.value = "Looks good";
+    ta.dispatchEvent({ type: "input" });
+    assert.equal(sendBtn.disabled, false);
+  });
 });

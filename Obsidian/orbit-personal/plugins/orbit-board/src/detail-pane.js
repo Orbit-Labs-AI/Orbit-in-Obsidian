@@ -141,9 +141,12 @@ const detailPane = {
         onApply }) : pickNotes(this.app, { exclude, max, onApply })) : null,
     });
   },
-  formActs(fm, { saveLbl, dis, extra, arc, onSave, onArch, onDel }) {
+  formActs(fm, { saveLbl, dis, extra, arc, onSave, onArch, onDel, titleInput = null }) {
     const a = u.el(fm, "div", "ob-acts");
-    this.act(a, saveLbl, onSave, "primary").disabled = Boolean(dis);
+    const sv = this.act(a, saveLbl, onSave, "primary");
+    const syncSave = () => { sv.disabled = Boolean(dis) || Boolean(titleInput && !titleInput.value.trim()); };
+    syncSave();
+    titleInput?.addEventListener("input", syncSave);
     if (extra) { if (onArch) this.act(a, arc ? "Unarchive" : "Archive", onArch); if (onDel) this.act(a, "Delete", onDel, "danger"); }
   },
 
@@ -167,7 +170,7 @@ const detailPane = {
     if (ed || cyc) fld(g, "Cycle", f => frequencyField(f, { value: cyc, label: t("Cycle"), disabled: !ed, onChange: x => { cyc = x; } }));
     const getDesc = mdBox(this.app, fm, td ? u.srcMd(r) : v.description || "", "Description", r?.source?.path || "", this.detailOwner, !ed);
     this.formActs(fm, {
-      saveLbl: r ? "Save" : "Create task", dis: !wr, extra: Boolean(r && ed), arc: v.archived,
+      saveLbl: r ? "Save" : "Create task", dis: !wr, extra: Boolean(r && ed), arc: v.archived, titleInput: tIn,
       onSave: async () => {
         const title = tIn.value.trim();
         if (!title) throw new Error("Enter a title.");
@@ -314,7 +317,7 @@ const detailPane = {
     };
     drawLinks();
     this.formActs(fm, {
-      saveLbl: c ? "Save" : "New choice", extra: Boolean(c), arc: c?.status === "archived",
+      saveLbl: c ? "Save" : "New choice", extra: Boolean(c), arc: c?.status === "archived", titleInput: tIn,
       onSave: async () => {
         const title = tIn.value.trim(); if (!title) throw new Error("Enter a title.");
         const patch = {

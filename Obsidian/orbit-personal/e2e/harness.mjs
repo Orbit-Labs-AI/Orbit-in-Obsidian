@@ -2,11 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Host } from '../../orbit-collab-core/e2e/host.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const { Host } = await import(process.env.ORBIT_E2E_HOST ? pathToFileURL(path.resolve(process.env.ORBIT_E2E_HOST)).href : '../../orbit-collab-core/e2e/host.mjs');
 
 export const TOOL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const PLUGINS = Object.freeze(['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf']);
+export const PLUGINS = Object.freeze(['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-pdf']);
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function portBase() {
@@ -80,12 +80,17 @@ export class Run {
   async shot(host, name) { const file = await host.screenshot(name); if (file) this.shots.push(file); return file; }
 }
 
-export async function launch(dev, { shots, log = message => console.log(message) } = {}) {
+export async function launch(dev, { shots, log = message => console.log(message), plugins = null } = {}) {
   await mkdir(path.dirname(dev.log), { recursive: true });
   const host = new Host(dev, { shots, log });
   await host.launch();
   await host.openVault();
-  const enabled = await host.enablePlugins(PLUGINS);
+  let wanted = plugins;
+  if (!wanted) {
+    const cfg = path.join(dev.vault, '.obsidian', 'community-plugins.json');
+    wanted = existsSync(cfg) ? JSON.parse(await readFile(cfg, 'utf8')) : PLUGINS;
+  }
+  const enabled = await host.enablePlugins(wanted);
   if (enabled.missing.length || Object.keys(enabled.errors).length) throw new Error(`${dev.name}: plugins did not load: ${JSON.stringify(enabled)}`);
   await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 90000, label: 'Orbit in Obsidian Personal ready' });
   return host;

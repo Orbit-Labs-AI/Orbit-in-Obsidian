@@ -183,7 +183,7 @@ class NotifyView extends ItemView {
       };
     const act = fn => ev => this.run(ev?.currentTarget, () => fn(ev?.type ? ev : null), false, err);
     const meta = [], acts = [], menu = [], MR = t("Mark as read");
-    let cls = "", sec = "", kind = tab, rd = false, readFn = null, open = null;
+    let cls = "", sec = "", kind = tab, rd = false, readFn = null, open = null, itemLabel = "";
 
     if (tab === "todo") {
       const arc = r.archivedAt !== undefined, k = r.kind, pg = k === "page", late = k === "task" && r.reason === "Overdue";
@@ -194,6 +194,7 @@ class NotifyView extends ItemView {
       else chip(top, k === "provided" ? (r.category || t("Provided")) : r.due ? t(k === "choice" ? "Revisit {date}" : "Due {date}",
         { date: due(r.due) }) : t(k === "choice" ? "Choice" : "Task"), k === "provided" ? "green" : late ? "red" : "orange");
       el(top, "span", "on-title", ttl(tk?.values?.title || r.title));
+      itemLabel = ttl(tk?.values?.title || r.title);
       const phr = k === "provided" ? r.reason : t(k === "choice" ? "This choice is due for revisit" : pg ? (st === "revised"
         ? "This page was revised: please review it again" : "This page waits for your review") : late ? "This task is overdue" : "This task is due soon");
       if (phr) meta.push(["on-sub", phr]);
@@ -216,6 +217,7 @@ class NotifyView extends ItemView {
       sec = noticeSection(r); kind = "notice"; rd = r.read; readFn = v => p.markNotices([r.id], v);
       chip(top, t("Agent"), "accent");
       el(top, "span", "on-title", ttl(r.summary, 160)).title = r.summary;
+      itemLabel = ttl(r.summary, 120);
       meta.push(["on-time", kit.relativeTime(r.at)]);
       const api = p.provider(), go = tg => act(ev => p.openNotice(r, tg, ev)), tgs = [];
       for (const pt of r.paths) if (this.app.vault.getAbstractFileByPath(pt)) tgs.push({ kind: "page", id: pt, title: base(pt) });
@@ -233,31 +235,44 @@ class NotifyView extends ItemView {
       sec = commentSection(r); kind = "comment"; rd = r.read; readFn = v => p.markComments([r.id], v); item.dataset.thread = r.threadId;
       renderAgentTags(top, { agent: r.agent });
       chip(top, t(r.state === "resolved" ? "Resolved" : r.first ? "Comment" : "Reply"), r.state === "resolved" ? "green" : "accent");
-      put("p", "on-ctext", ttl(r.text, 600));
-      if (r.quote) put("blockquote", "on-cquote", plainTitle(r.quote, 300));
-      meta.push(["on-time", kit.relativeTime(r.at)], ["", r.startLine ? t("{place}, line {line}", { place: base(r.path), line: r.startLine }) : base(r.path), r.path]);
+      const commentText = ttl(r.text, 600);
+      const placeText = r.startLine ? t("{place}, line {line}", { place: base(r.path), line: r.startLine }) : base(r.path);
+      itemLabel = `${ttl(r.text, 120)} · ${placeText}`;
+      put("p", "orbit-notify-comment-text on-ctext", commentText);
+      if (r.quote) put("blockquote", "orbit-notify-comment-quote on-cquote", plainTitle(r.quote, 300));
+      meta.push(["on-time", kit.relativeTime(r.at)], ["orbit-notify-comment-place", placeText, r.path]);
       if (r.state !== "resolved" && !r.gone) acts.push([t("Reply"), () => {
         const cur = main.querySelector(".on-reply textarea");
         if (cur) return cur.focus();
-        const bx = put("div", "on-reply"), inp = Object.assign(el(bx, "textarea"), { rows: 3, placeholder: t("Your reply") }), ab = el(bx, "div", "on-acts");
-        tBtn(ab, t("Send"), act(async () => { const tx = inp.value.trim(); if (!tx) return; await p.needComments().reply({ threadId: r.threadId,
+        const bx = put("div", "orbit-notify-reply on-reply"), inp = Object.assign(el(bx, "textarea"), { rows: 3, placeholder: t("Your reply") }), ab = el(bx, "div", "on-acts");
+        const sendBtn = tBtn(ab, t("Send"), act(async () => { const tx = inp.value.trim(); if (!tx) return; await p.needComments().reply({ threadId: r.threadId,
           parentId: r.id, text: tx, expectedHeads: r.heads }); readFn(true); bx.remove(); }), "primary");
+        sendBtn.dataset.action = "send";
+        sendBtn.disabled = true;
+        inp.addEventListener("input", () => { sendBtn.disabled = !inp.value.trim(); });
         tBtn(ab, t("Cancel"), () => bx.remove(), "quiet"); inp.focus();
-      }, "quiet"]);
+      }, "quiet", "reply"]);
       if (!r.gone) acts.push([t(r.state === "resolved" ? "Reopen" : "Resolve"), act(() => p.needComments().setState({ id: r.threadId,
-        resolved: r.state !== "resolved", expectedHeads: r.threadHeads })), "quiet"]);
-      if (!rd) acts.push([MR, () => readFn(true), "quiet"]);
+        resolved: r.state !== "resolved", expectedHeads: r.threadHeads })), "quiet", r.state === "resolved" ? "reopen" : "resolve"]);
+      if (!rd) acts.push([MR, () => readFn(true), "quiet", "read"]);
       open = r.gone ? null : act(() => p.openComment(r));
     }
 
-    item.className = `on-row ${cls} ${rd ? "is-read" : "is-unread"}`.trim();
+    item.className = `orbit-notify-row on-row ${cls} ${rd ? "is-read" : "is-unread"}`.trim();
     Object.assign(item.dataset, { id: r.id, section: sec, kind }); item.tabIndex = 0; item.setAttribute("role", "listitem");
+    if (itemLabel) item.setAttribute("aria-label", itemLabel);
     if (!rd) el(item, "span", "orbit-ui-dot on-dot");
     if (meta.length) {
       const m = put("div", "orbit-ui-meta");
       for (const x of meta) x.chip ? chip(m, t(x.chip[0]), x.chip[1]) : Object.assign(el(m, "span", x[0], x[1]), x[2] ? { title: x[2] } : {});
       }
-    if (acts.length) { const bar = put("div", "on-acts"); for (const [l, fn, v] of acts) tBtn(bar, l, fn, v || ""); }
+    if (acts.length) {
+      const bar = put("div", "on-acts");
+      for (const [l, fn, v, actionKey] of acts) {
+        const b = tBtn(bar, l, fn, v || "");
+        if (actionKey) b.dataset.action = actionKey;
+      }
+    }
     if (readFn) menu.push([rd ? t("Mark as unread") : MR, rd ? "circle-dot" : "check", () => readFn(!rd)]);
     if (menu.length) {
       iBtn(main, "more-horizontal", t("More actions"), ev => {

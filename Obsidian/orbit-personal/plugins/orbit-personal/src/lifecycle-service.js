@@ -186,8 +186,7 @@ class LifecycleService {
   async moveFile(file, dest) {
     const parent = dest.includes("/") ? dest.slice(0, dest.lastIndexOf("/")) : "";
     if (parent) await ensureFolder(this.vault, parent);
-    if (typeof this.app.fileManager?.renameFile === "function") await this.app.fileManager.renameFile(file, dest);
-    else await this.vault.rename(file, dest);
+    await this.vault.rename(file, dest);
   }
   async apply({ action = "archive", paths = [], to = "", dryRun = false } = {}) {
     return this.enqueue(async () => {

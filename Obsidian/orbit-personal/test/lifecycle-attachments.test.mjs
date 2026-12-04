@@ -110,8 +110,12 @@ describe("Personal single-user Document Lifecycle & Attachment Auto-Registry (no
       await assert.rejects(() => life.apply({ action: "archive", paths: ["Notes/A.md"], to: bad }), /archive folder|归档目标文件夹/i, `rejects unsafe archive dest ${bad}`);
     }
 
+    let fmRenameCalls = 0;
+    app.fileManager = { renameFile: async () => { fmRenameCalls++; throw new Error("modal hang"); } };
+
     const archived = await life.apply({ action: "archive", paths: ["Notes/A.md"] });
     assert.equal(archived.applied, true);
+    assert.equal(fmRenameCalls, 0, "lifecycle archive uses vault.rename, never interactive fileManager.renameFile");
     await plugin.workspaceService.scan();
     assert.equal(plugin.workspaceService.list().some(r => r.values.title === "Active checkbox"), false, "archived note checkbox does not resurrect on Board");
 

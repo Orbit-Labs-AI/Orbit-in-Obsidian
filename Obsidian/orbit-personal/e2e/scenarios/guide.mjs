@@ -43,8 +43,8 @@ export async function run(env, built, run, results) {
         plugins: [...modal.querySelectorAll('[data-plugin]')].map(item => item.dataset.plugin), steps: [...modal.querySelectorAll('[data-step]')].map(item => item.dataset.step),
         actions: [...modal.querySelectorAll('button[data-action]')].map(item => item.dataset.action), focusInside: modal.contains(document.activeElement) };
     });
-    run.check('On a vault where Orbit in Obsidian Personal starts for the first time, the guide opens by itself as a labelled dialog with the five plugins and the first steps', appeared === true && facts?.role === 'dialog' && facts.modal === 'true' && facts.title === '新手指南'
-      && facts.plugins.join() === 'orbit-personal,orbit-board,orbit-notify,orbit-split-explorer,orbit-pdf' && facts.steps.join() === 'task,notify,history,agents' && facts.actions.includes('close'), { appeared, facts });
+    run.check('On a vault where Orbit in Obsidian Personal starts for the first time, the guide opens by itself as a labelled dialog with the six offline core plugins and the first steps', appeared === true && facts?.role === 'dialog' && facts.modal === 'true' && facts.title === '新手指南'
+      && facts.plugins.join() === 'orbit-personal,orbit-board,orbit-notify,orbit-split-explorer,orbit-diagrams,orbit-pdf' && facts.steps.join() === 'task,notify,history,agents' && facts.actions.includes('close'), { appeared, facts });
     run.check('Opening it records only that it was shown', await settledRecord(built.fresh, 'shown') === 'shown', await recorded(built.fresh));
     await viewport(fresh, 1200, 860);
     await run.shot(fresh, 'guide-wide-light');
@@ -56,7 +56,7 @@ export async function run(env, built, run, results) {
     const tree = await axTree(fresh, '.modal.orbit-personal-guide');
     const named = role => tree.filter(item => item.role === role).map(item => item.name);
     run.check('The guide reads as a dialog with two named lists and named buttons', named('dialog').includes('新手指南') && named('list').includes('已安装的插件') && named('list').includes('你的第一步')
-      && tree.filter(item => item.role === 'listitem').length === 9 && named('button').includes('关闭指南') && named('button').includes('新建任务') && named('button').includes('打开通知') && tree.filter(item => item.role === 'button').every(item => item.focusable), tree.filter(item => item.role !== 'listitem').map(item => `${item.role}:${item.name}${item.focusable ? ':f' : ''}`).join(' | '));
+      && tree.filter(item => item.role === 'listitem').length === 10 && named('button').includes('关闭指南') && named('button').includes('新建任务') && named('button').includes('打开通知') && tree.filter(item => item.role === 'button').every(item => item.focusable), tree.filter(item => item.role !== 'listitem').map(item => `${item.role}:${item.name}${item.focusable ? ':f' : ''}`).join(' | '));
     run.check('Focus moves into the dialog', facts?.focusInside === true, facts?.focusInside);
     await reload(fresh);
     const afterUnload = await recorded(built.fresh);
