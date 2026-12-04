@@ -104,6 +104,7 @@ class LifecycleMonitor {
     this.healthValue = null;
     this.pending = new Map();
     this.declarationCache = null;
+    this.dirtyNotes = new Set();
     this.started = false;
     this.disposed = false;
     this.refs = [];
@@ -131,7 +132,11 @@ class LifecycleMonitor {
     this.request("start", FIRST_PASS_MS, { trace: true });
   }
 
-  touched() { if (this.started) this.request("vault", EVENT_PASS_MS); }
+  touched(paths = []) {
+    if (!this.started) return;
+    for (const path of paths) if (typeof path === "string" && path.endsWith(".md") && this.dirtyNotes.size < PARSE_MAX) this.dirtyNotes.add(path);
+    this.request("vault", EVENT_PASS_MS);
+  }
 
   request(reason, delay = EVENT_PASS_MS, { trace = false } = {}) {
     if (this.disposed) return;
@@ -174,9 +179,11 @@ class LifecycleMonitor {
     const errors = [];
     const election = this.election();
     let registryReport = [];
+    const dirty = [...this.dirtyNotes];
     try {
       await this.service.load();
-      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting });
+      registryReport = await this.settleRegistries({ cause: "pass:" + reason, write: election.acting, parse: dirty });
+      for (const path of dirty) this.dirtyNotes.delete(path);
     } catch (error) { errors.push("registries: " + messageOf(error)); }
     if (trace || !this.lastTrace) {
       try {
@@ -318,8 +325,11 @@ class LifecycleMonitor {
           const before = await this.app.vault.adapter.read(file.path);
           const manifest = registries.parseManifest(before, spec);
           const rows = manifest[format.rows];
-          const moved = rows.filter(row => row && typeof row[format.path] === "string" && !this.service.exists(row[format.path])).map(row => forward(row[format.path])).filter(Boolean);
-          const candidates = new Set([...parse, ...this.restoredRecently(), ...this.backlinks(moved)].map(path => this.service.follow(path)));
+          const movedRows = rows.filter(row => row && typeof row[format.path] === "string" && !this.service.exists(row[format.path]) && forward(row[format.path]));
+          const moved = movedRows.map(row => forward(row[format.path]));
+          const movedNotes = rows.flatMap(row => Array.isArray(row?.[format.notes]) ? row[format.notes] : []).filter(note => typeof note === "string" && !this.service.exists(note)).map(note => forward(note)).filter(Boolean);
+          const rowNotes = movedRows.flatMap(row => Array.isArray(row[format.notes]) ? row[format.notes] : []);
+          const candidates = new Set([...parse, ...this.restoredRecently(), ...movedNotes, ...rowNotes, ...(moved.length ? this.backlinks(moved) : [])].map(path => this.service.follow(path)));
           const parsed = await this.parse([...candidates], spec);
           const facts = {
             exists: path => this.service.exists(path), size: path => { const found = this.service.fileAt(path); return Number.isInteger(found?.stat?.size) ? found.stat.size : null; },

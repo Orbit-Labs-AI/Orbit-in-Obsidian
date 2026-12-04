@@ -96,7 +96,8 @@ class LifecycleService {
         if (paths.some(path => storeWithin(path, place("lifecycle")))) { this.schedule(); return; }
         if (paths.some(path => inStore(path) || hiddenPath(path))) return;
         this.vaultTick++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null;
-        if (name !== "modify") { this.schedule(); this.monitorValue?.touched(); }
+        this.monitorValue?.touched(paths);
+        if (name !== "modify") this.schedule();
         if (name === "rename" || name === "create" || name === "delete") this.announce();
       };
       this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file, name === "rename" ? old : null)));

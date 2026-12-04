@@ -13,8 +13,8 @@ const row = (path, notes) => ({ path, sha256: "00", bytes: 3, kind: "original", 
 const archiveOp = { schema: 1, id: "11111111-1111-4111-8111-111111111111", action: "archive", actor: "bob", device: "dev-b", at: "2026-12-04T01:00:00.000Z", state: "applied",
   documents: [{ path: "页.md", to: "Archive/2026-12-04-页/页.md", documentId: "" }], items: [], attachments: [{ path: "Attachments/x.png", to: ARCHIVED, choice: "archive", done: true }], supersedes: [], restores: [], errors: [] };
 
-function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [] } = {}) {
-  const store = new Map([
+function setup({ actor = "maint", device = "dev-a", admins = ["maint"], devices = [], ops = [archiveOp], findings = [], files = null } = {}) {
+  const store = new Map(files || [
     ["Tools/obsidian/registries.json", DECLARATION],
     ["Attachments/清单.json", R.serialize({ version: 1, assets: [row("Attachments/x.png", ["页.md"])] })],
     [ARCHIVED, "png"],
@@ -137,6 +137,23 @@ describe("the lifecycle monitor", () => {
     assert.deepEqual(done.map(entry => entry.state), ["updated"]);
     assert.deepEqual(manifestPaths(maintainer.store), [[ARCHIVED, []]]);
     assert.equal((await maintainer.monitor.log({})).entries[0].cause, "operation:" + archiveOp.id);
+  });
+
+  it("an edit that adds or drops a Markdown link to a registered file updates that row's notes at the next pass (the write barrier for edits)", async () => {
+    const files = [
+      ["Tools/obsidian/registries.json", DECLARATION],
+      ["Attachments/清单.json", R.serialize({ version: 1, assets: [{ ...row("Attachments/x.png", ["旧.md"]), bytes: 3 }] })],
+      ["Attachments/x.png", "png"],
+      ["新.md", "![](Attachments/x.png)"],
+      ["旧.md", "no link any more"],
+    ];
+    const { monitor, store } = setup({ ops: [], files });
+    monitor.started = true;
+    monitor.touched(["新.md", "旧.md", "Attachments/x.png"]);
+    await monitor.pass("test");
+    assert.deepEqual(manifestPaths(store), [["Attachments/x.png", ["新.md"]]]);
+    assert.equal(monitor.dirtyNotes.size, 0);
+    monitor.dispose();
   });
 
   it("passes never run two at once: a request during a pass waits for it", async () => {

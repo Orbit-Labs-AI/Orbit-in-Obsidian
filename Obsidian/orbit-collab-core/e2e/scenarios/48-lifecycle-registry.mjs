@@ -117,5 +117,20 @@ export default {
       ctx.check('the repaired manifest reaches the member\'s device', await pollUntil(async () => (await readNote(bob1, MANIFEST)) === text(expected), { tries: 30, waitMs: 1000 }));
       ctx.note('archive operation ' + archiveId);
     });
+
+    await ctx.step('an edit links the shared file from a new page, then a script moves the file outside Obsidian: the manifest follows both by itself', async () => {
+      const PAGE_C = DIR + '/registry-C-' + STAMP + '.md';
+      const RENAMED = SHARED.replace('公司-共享图-', '公司-共享图改名-');
+      await writeNote(maint, PAGE_C, '# C\n\n![共享图](../../' + SHARED + ')\n');
+      const listed = await pollUntil(async () => { const row = JSON.parse(await readNote(maint, MANIFEST)).assets.find(entry => entry.path === SHARED); return row?.related_notes.includes(PAGE_C) ? row : null; }, { tries: 60, waitMs: 1000 });
+      ctx.check('a page that starts to link the file joins its row by itself (an edit is a write barrier too)', Boolean(listed), listed || JSON.parse(await readNote(maint, MANIFEST)).assets);
+      toolCheck(ctx, ctx.device('maint'), 'after an edit that links the file');
+      await maint.eval(async (from, to) => { await window.app.vault.adapter.rename(from, to); return true; }, SHARED, RENAMED);
+      await syncNow(maint);
+      const moved = await pollUntil(async () => JSON.parse(await readNote(maint, MANIFEST)).assets.find(entry => entry.path === RENAMED) || null, { tries: 90, waitMs: 1000 });
+      ctx.check('once Git records the move, the row names the new path and keeps both names', Boolean(moved) && moved.original_names.includes(SHARED.split('/').pop()) && moved.original_names.includes(RENAMED.split('/').pop()), moved || JSON.parse(await readNote(maint, MANIFEST)).assets);
+      ctx.check('page C, whose link a script move did not rewrite, leaves the row as the tool reads it', Boolean(moved) && !moved.related_notes.includes(PAGE_C), moved?.related_notes);
+      toolCheck(ctx, ctx.device('maint'), 'after a move outside Obsidian');
+    });
   },
 };
