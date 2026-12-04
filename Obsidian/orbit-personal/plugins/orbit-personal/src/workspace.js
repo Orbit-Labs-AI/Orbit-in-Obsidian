@@ -5,7 +5,7 @@ const { splitFrontmatter } = require("../../../../orbit-core/markdown/frontmatte
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place, inStore, within, monthOf, monthFolder, stateFile, stateFileOf, ensureFolder } = require("../../../core/store-layout");
 const { newId } = require("../../../core/constants");
-const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, quarterPageText, extractLegacyMarkdown } = require("../../../core/personal-tasks");
+const { STATUSES, PRIORITIES, validDueDate, taskDocumentKind, isPersonalTaskPath, parsePersonalTasks, extractLegacyMarkdown } = require("../../../core/personal-tasks");
 const { refusal } = require("../../../core/task-graph");
 const { HistoryStore, observedItem, changedPair } = require("./history-store");
 const boardLayout = require("./board-layout");
@@ -425,26 +425,6 @@ class WorkspaceService {
         this.rebuild();
       }
       return { tasks: out, keptText, stats: { imported, skipped, preservedBlocks: stats.preservedBlocks }, applied: !dryRun && imported > 0 };
-    });
-  }
-  async moveTaskBlocks(fromPath, toPath, ids, period) {
-    return this.enqueue(async () => {
-      const vault = this.app.vault, fromFile = vault.getAbstractFileByPath(fromPath);
-      if (!(fromFile instanceof TFile)) throw new Error("Source task list is missing.");
-      const raw = await vault.read(fromFile), { raw: nextFrom, blocks } = removeBlocks(raw, ids);
-      const existingTo = vault.getAbstractFileByPath(toPath), created = !(existingTo instanceof TFile);
-      let toFile = existingTo;
-      if (created) toFile = await vault.create(toPath, insertBlocks(quarterPageText(period), blocks));
-      else await vault.process(toFile, dest => insertBlocks(dest, blocks));
-      try {
-        await vault.process(fromFile, () => nextFrom);
-      } catch (error) {
-        if (created && toFile) { try { await vault.delete(toFile); } catch {} }
-        throw error;
-      }
-      this.fileCache.delete(fromPath); this.fileCache.delete(toPath);
-      await this.scanInternal();
-      return { moved: ids.length, toPath };
     });
   }
   history(id, limit = 50) { return this.historyStore.query(id, limit); }

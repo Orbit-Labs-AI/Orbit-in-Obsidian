@@ -55,7 +55,7 @@ describe("Personal Choice Log (zero banned wording)", () => {
   });
 
   it("carries zero banned wording in Personal catalog", () => {
-    for (const [key, value] of Object.entries(catalog["zh-CN"])) {
+    for (const [key, value] of Object.entries(catalog)) {
       assert.equal(BANNED.test(key), false, `banned key: ${key}`);
       assert.equal(BANNED.test(value), false, `banned value: ${value}`);
     }
