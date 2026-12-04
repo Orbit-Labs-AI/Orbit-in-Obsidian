@@ -32,3 +32,24 @@ describe("split-explorer explorer layer", () => {
     });
   });
 });
+
+describe("split-explorer pane fold button", () => {
+  it("the fold button of a pane head is hidden until the pointer nears the left edge or it has keyboard focus, keeps its place, and stays shown on a folded pane", () => {
+    const base = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-pane-mark").map(item => [item.property, item.value]));
+    assert.equal(base.opacity, "0");
+    assert.equal(base.display, "flex");
+    assert.equal("visibility" in base, false);
+    assert.equal(base.position, "relative");
+    const zone = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-pane-mark::after").map(item => [item.property, item.value]));
+    assert.equal(zone.position, "absolute");
+    assert.equal(zone.inset, "0 0 0 calc(-1 * var(--size-4-2))");
+    const wrap = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-switcher-wrap").map(item => [item.property, item.value]));
+    assert.deepEqual([wrap["margin-inline-start"], wrap["padding-inline-start"]], ["calc(-1 * var(--size-4-2))", "var(--size-4-2)"]);
+    for (const selector of [
+      ".split-explorer-row .split-explorer-pane-mark:hover",
+      ".split-explorer-row .split-explorer-pane-mark:focus-visible",
+      ".split-explorer-row .split-explorer-pane-mark.is-active",
+      '.split-explorer-row .split-explorer-pane-mark[aria-expanded="false"]',
+    ]) assert.deepEqual(declarationsFor(selector).map(item => [item.property, item.value]), [["opacity", "1"]], selector);
+  });
+});
