@@ -2,7 +2,6 @@
 
 const { registerCatalogs } = require('../../orbit-core/runtime/i18n');
 const { SplitExplorerCorePlugin } = require('../../orbit-core/split-explorer/explorer-core');
-const { releaseKitStyles } = require('../../orbit-core/ui/kit-styles');
 const policy = require('./collab/policy');
 
 registerCatalogs([
@@ -26,7 +25,7 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
   onunload() {
     super.onunload();
     require('../../orbit-core/ui/floating').closeOverlays(this);
-    releaseKitStyles(this);
+    require('../../orbit-core/ui/kit-styles-runtime').releaseKitStyles(this);
   }
 }
 

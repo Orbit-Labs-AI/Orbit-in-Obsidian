@@ -20,7 +20,7 @@ const CLEAN_OP_MS = 15000;
 const SILENT_DAYS = 180;
 
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
-const statMtime = stat => require("../../orbit-core/storage/unified-store").statMtimeMs(stat);
+const statMtime = stat => require("../../orbit-core/storage/vault-paths").statMtimeMs(stat);
 const statOf = async (a, p) => { try { return typeof a.stat === "function" ? await a.stat(p) : null; } catch { return null; } };
 const listOf = async (a, dir) => { try { return await a.exists(dir) ? await a.list(dir) : { files: [], folders: [] }; } catch { return { files: [], folders: [] }; } };
 const walkSafe = async (a, dir) => { try { return await walk(a, dir); } catch { return { files: [] }; } };

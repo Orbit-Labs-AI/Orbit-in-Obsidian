@@ -621,7 +621,7 @@ class OrbitProjectsPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger(CHANGED_EVENT, { reason: "connection", keys: [] });
     require("../../orbit-core/ui/floating").closeOverlays(this);
-    require("../../orbit-core/ui/kit-styles").releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 }
 

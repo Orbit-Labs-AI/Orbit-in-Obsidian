@@ -125,9 +125,63 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 
 const safeNotePath = (p, excludedPattern = EXCLUDED_FOLDER_SEGMENT) => safePath(p, "md") && p.length > 3 && p.split("/").every(part => !excludedPattern.test(part));
 const parentFolders = p => { const parts = String(p || "").split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); };
+const WRITE_QUEUES = new Map();
+
+function statMtimeMs(info) {
+  if (!info || typeof info !== "object") return NaN;
+  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
+  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
+  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
+}
+
+async function ensureParentDirs(adapter, filePath) {
+  const slash = filePath.lastIndexOf("/");
+  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
+  const folder = filePath.slice(0, slash);
+  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
+  try { await adapter.mkdir(folder); return; } catch {}
+  const parts = folder.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
+  }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
+  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
+  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
+  const next = (async () => {
+    if (prev) await prev.catch(() => {});
+    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+    if (base) {
+      assertPhysicalPath(base, filePath);
+      const fs = require("node:fs"), pathMod = require("node:path");
+      if (fs.existsSync(base)) {
+        const target = pathMod.join(base, ...filePath.split("/"));
+        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+        let moved = false;
+        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
+        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
+        return;
+      }
+    }
+    const slash = filePath.lastIndexOf("/");
+    if (slash > 0 && typeof adapter.mkdir === "function") {
+      const folder = filePath.slice(0, slash);
+      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
+        try { await adapter.mkdir(folder); }
+        catch { await ensureParentDirs(adapter, filePath); }
+      }
+    }
+    await adapter.write(filePath, content);
+  })();
+  WRITE_QUEUES.set(key, next);
+  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+}
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
   normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile,
 };

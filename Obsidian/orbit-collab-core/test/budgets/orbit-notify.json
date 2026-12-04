@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 2095683,
+      "main": 2085717,
       "styles": 15150
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 50
+      "modulesEvaluated": 49
     },
     "bootModules": [
       "orbit-collab-core/account-state.js",

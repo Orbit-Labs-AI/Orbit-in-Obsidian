@@ -22,7 +22,7 @@ test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps o
   const builtMain = fs.readFileSync(path.join(BOARD_ROOT, "main.js"), "utf8");
   {
     for (const id of [
-    "orbit-core/ui/kit-styles.js",
+    "orbit-core/ui/kit-styles-runtime.js",
     "orbit-core/styles/tokens.css",
     "orbit-core/styles/panel.css",
     "orbit-core/styles/modals.css",

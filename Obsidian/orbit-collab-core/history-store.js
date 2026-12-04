@@ -9,8 +9,8 @@ const { t } = require("../orbit-core/runtime/i18n");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
-let _uStore = null;
-const mtimeOf = info => (_uStore ||= require("../orbit-core/storage/unified-store")).statMtimeMs(info);
+let _vp = null;
+const mtimeOf = info => (_vp ||= require("../orbit-core/storage/vault-paths")).statMtimeMs(info);
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= require("../orbit-core/markdown/doc-ast")).compareIsoTime(a, b);
 

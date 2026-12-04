@@ -2,8 +2,8 @@
 
 const { windowTiming } = require("../runtime/frame");
 const { windowOf } = require("../runtime/visibility");
-let _uStore = null;
-const atomicWriteFile = (adapter, filePath, text, opts) => (_uStore ||= require("./unified-store")).atomicWriteFile(adapter, filePath, text, opts);
+let _vp = null;
+const atomicWriteFile = (adapter, filePath, text, opts) => (_vp ||= require("./vault-paths")).atomicWriteFile(adapter, filePath, text, opts);
 
 const VIEW_SNAPSHOT_MAX_BYTES = 262144, FILE_SNAPSHOT_MAX_BYTES = 4194304, SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
 const SNAPSHOT_FORMAT = 1, VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot", FILE_SNAPSHOT_FOLDER = "snapshots";

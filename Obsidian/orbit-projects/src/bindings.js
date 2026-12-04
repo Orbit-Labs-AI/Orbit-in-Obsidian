@@ -127,9 +127,9 @@ function renameFolder(projects, from, to) {
 }
 
 function suggestBindings(app, existing = {}) {
-  const { rootNames, resolveTop, AGENT_FOLDERS, PRIVATE_ROOT_FOLDER } = require("../../orbit-core/collab/vault-paths");
+  const { rootNames, resolveTop, AGENT_FOLDERS, ROOT_FOLDERS_NEVER_MAPPED } = require("../../orbit-core/collab/vault-paths");
   const tools = resolveTop(rootNames(app), "tools");
-  const forbidden = [...AGENT_FOLDERS.archive, ...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools, PRIVATE_ROOT_FOLDER];
+  const forbidden = [...ROOT_FOLDERS_NEVER_MAPPED, ...AGENT_FOLDERS.store, ...AGENT_FOLDERS.tools];
   return require("../../orbit-core/projects/smart-bind").suggestBindings({
     app,
     existing,

@@ -1038,7 +1038,7 @@ class CommentsCorePlugin extends Plugin {
     rangesMod().clearSectionCaches();
     this.releaseEdition?.();
     this.releaseEdition = null;
-    try { require("../ui/floating").closeOverlays(this); } finally { require("../ui/kit-styles").releaseKitStyles(this); }
+    try { require("../ui/floating").closeOverlays(this); } finally { require("../ui/kit-styles-runtime").releaseKitStyles(this); }
   }
 }
 

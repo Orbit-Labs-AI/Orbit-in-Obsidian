@@ -2,7 +2,6 @@
 
 const { Plugin, MarkdownView, EditorSuggest, TFile } = require("obsidian");
 const { t, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
-const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
@@ -525,7 +524,7 @@ class OrbitDecisionsPlugin extends Plugin {
     for (const r of [...this.renderers]) r.unload();
     try { require("../../orbit-core/ui/overlay").closeOverlays?.(this); }
     catch (e) { this.logger?.warn?.("decisions.overlays-close-failed", { error: e?.message || "Error" }); }
-    releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 }
 

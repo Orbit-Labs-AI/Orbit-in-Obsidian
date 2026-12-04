@@ -291,7 +291,7 @@ test("V2-COMP-01: orbit-projects carries the kit's CSS from orbit-core/styles/* 
     assert.equal(css.includes("orbit-core-styles"), false);
     assert.equal(/--orbit-ui-radius-s\s*:/.test(css), false);
     assert.ok(css.includes(".orbit-projects-view"));
-    for (const id of ["orbit-core/ui/kit-styles.js", "orbit-core/styles/tokens.css", "orbit-core/styles/panel.css", "orbit-core/styles/modals.css", "orbit-core/styles/windowed-list.css"]) {
+    for (const id of ["orbit-core/ui/kit-styles-runtime.js", "orbit-core/styles/tokens.css", "orbit-core/styles/panel.css", "orbit-core/styles/modals.css", "orbit-core/styles/windowed-list.css"]) {
       assert.ok(main.includes(JSON.stringify(id)), `expected the Projects bundle to carry ${id}`);
     }
     assert.ok(main.includes(".orbit-ui-btn"));

@@ -211,7 +211,7 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
       allowedRoots: [obsidianRoot],
       validateSyntax: true,
     });
-    for (const id of ["orbit-core/ui/kit-styles.js", "orbit-core/styles/tokens.css", "orbit-core/styles/collab-people.css", "orbit-core/styles/modals.css", "orbit-core/styles/markdown.css"]) {
+    for (const id of ["orbit-core/ui/kit-styles-runtime.js", "orbit-core/styles/tokens.css", "orbit-core/styles/collab-people.css", "orbit-core/styles/modals.css", "orbit-core/styles/markdown.css"]) {
       assert.ok(bundleResult.modules.includes(id), `the Decisions bundle carries ${id}`);
     }
     assert.ok(bundleResult.bundle.includes("--orbit-ui-radius-s:"), "the tokens layer's text rides in the bundle");

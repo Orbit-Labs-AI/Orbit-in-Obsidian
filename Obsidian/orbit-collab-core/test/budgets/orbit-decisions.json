@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1414102,
+      "main": 1347163,
       "styles": 16097
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 23
+      "modulesEvaluated": 22
     },
     "bootModules": [
       "orbit-core/collab/notification-links.js",
@@ -34,7 +34,6 @@
       "orbit-core/runtime/visibility.js",
       "orbit-core/storage/store-layout.js",
       "orbit-core/storage/vault-paths.js",
-      "orbit-core/ui/kit-styles.js",
       "orbit-decisions/src/homes.js",
       "orbit-decisions/src/plugin.js",
       "orbit-decisions/src/providers.js"

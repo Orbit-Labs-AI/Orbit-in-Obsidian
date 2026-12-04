@@ -6,7 +6,7 @@ const paths = require("node:path");
 const { newId, isUuid } = require("../runtime/ids");
 const { loginFromEmail } = require("../runtime/login");
 const { frameBatched } = require("../runtime/schedule");
-const { assertPhysicalPath } = require("../storage/vault-paths");
+const { assertPhysicalPath, statMtimeMs } = require("../storage/vault-paths");
 const { monthFolder } = require("../storage/store-layout");
 const { currentLayout, within, recordAt, recordName, place } = require("./store-layout");
 const C = require("./core-constants");
@@ -17,9 +17,9 @@ const { gitIgnores } = require("../node/git-ignores");
 
 const { has, plain, ensure, validLogin, iso, stable, validId, clone, freeze, inBatches, keyOf, splitKey, namesOf, byId } = C;
 const agentId = () => require("./agent-identity");
-let _ast, _uStore, _git;
+let _ast, _git;
 const cmpTime = (a, b) => (_ast ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
-const mtimeOf = info => (_uStore ||= require("../storage/unified-store")).statMtimeMs(info);
+const mtimeOf = statMtimeMs;
 const gitHist = () => (_git ||= require("../node/git-history"));
 
 const OPTS = new Set([

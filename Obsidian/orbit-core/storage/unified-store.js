@@ -2,23 +2,17 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { monthOf } = require("./store-layout");
-const { assertPhysicalPath, within } = require("./vault-paths");
+const { assertPhysicalPath, within, statMtimeMs, ensureParentDirs, atomicWriteFile } = require("./vault-paths");
 
 const TASK_DB_SCHEMA = 1;
 const TASK_STATUSES = Object.freeze(["todo", "doing", "in-review", "done", "cancelled"]);
 const TASK_PRIORITIES = Object.freeze(["urgent", "high", "medium", "low", "none"]);
 const TASK_EVENT_OPS = Object.freeze(["create", "update", "archive", "restore", "delete", "migrate"]);
 const STATUS_ALIASES = Object.freeze({ backlog: "todo", "in-progress": "doing", canceled: "cancelled" });
-const WRITE_QUEUES = new Map(), MAX_LINE_BYTES = 131072;
+const MAX_LINE_BYTES = 131072;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
 const MANAGED_START = /<!--\s*orbit-tasks:start\s*-->/i, MANAGED_END = /<!--\s*orbit-tasks:end\s*-->/i;
 
-function statMtimeMs(info) {
-  if (!info || typeof info !== "object") return NaN;
-  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
-  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
-  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
-}
 function makeUuid(seed = "") {
   if (seed) {
     const h = createHash("sha256").update(String(seed)).digest("hex");
@@ -118,52 +112,6 @@ function parseTaskJsonl(rawText) {
   return { events, malformedLines };
 }
 const serializeTaskEvent = event => `${JSON.stringify({ schema: TASK_DB_SCHEMA, ...event })}\n`;
-
-async function ensureParentDirs(adapter, filePath) {
-  const slash = filePath.lastIndexOf("/");
-  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
-  const folder = filePath.slice(0, slash);
-  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
-  try { await adapter.mkdir(folder); return; } catch {}
-  const parts = folder.split("/");
-  for (let i = 1; i <= parts.length; i++) {
-    const dir = parts.slice(0, i).join("/");
-    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
-  }
-}
-
-function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
-  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
-  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
-  const next = (async () => {
-    if (prev) await prev.catch(() => {});
-    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
-    if (base) {
-      assertPhysicalPath(base, filePath);
-      const fs = require("node:fs"), pathMod = require("node:path");
-      if (fs.existsSync(base)) {
-        const target = pathMod.join(base, ...filePath.split("/"));
-        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-        let moved = false;
-        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
-        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-        return;
-      }
-    }
-    const slash = filePath.lastIndexOf("/");
-    if (slash > 0 && typeof adapter.mkdir === "function") {
-      const folder = filePath.slice(0, slash);
-      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
-        try { await adapter.mkdir(folder); }
-        catch { await ensureParentDirs(adapter, filePath); }
-      }
-    }
-    await adapter.write(filePath, content);
-  })();
-  WRITE_QUEUES.set(key, next);
-  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
-}
 
 function migrateMarkdownTasks(markdownText, { sourcePath = "", actor = "", device = "", now = new Date().toISOString() } = {}) {
   const lines = String(markdownText ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), tasks = [], keptLines = [], seenIds = new Set();

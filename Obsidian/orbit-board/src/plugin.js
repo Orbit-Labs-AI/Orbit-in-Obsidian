@@ -1614,7 +1614,7 @@ class OrbitBoardPlugin extends Plugin {
     this.subscribers?.clear();
     try { require("../../orbit-core/ui/floating").closeOverlays(this); }
     catch (e) { this.logger?.warn?.("board.overlays-close-failed", { error: e instanceof Error ? e.message : String(e) }); }
-    require("../../orbit-core/ui/kit-styles").releaseKitStyles(this);
+    require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);
   }
 }
 

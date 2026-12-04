@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 829070,
+      "main": 733180,
       "styles": 298
     },
     "evaluation": {
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 25
+      "modulesEvaluated": 24
     },
     "bootModules": [
       "orbit-core/runtime/capabilities.js",
@@ -32,7 +32,6 @@
       "orbit-core/split-explorer/rules.js",
       "orbit-core/split-explorer/settings-core.js",
       "orbit-core/split-explorer/strings-core.js",
-      "orbit-core/ui/kit-styles.js",
       "split-explorer/src/collab/policy.js",
       "split-explorer/src/collab/reviews.js",
       "split-explorer/src/plugin.js"

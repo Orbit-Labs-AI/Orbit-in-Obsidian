@@ -3,7 +3,7 @@
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
 const { sanitizeRenderedDom, safeUrl } = require("../markdown/safe-markdown");
-const { ensureKitStyles } = require("../ui/kit-styles");
+const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);

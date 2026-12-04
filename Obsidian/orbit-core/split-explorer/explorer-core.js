@@ -37,7 +37,11 @@ const {
   patchExplorerPrototype, reconcileHiddenOnAdapter, removeEmptyFolderOnDisk, restoreHiddenOnUnload,
   watchFileManagerCreation, watchPluginEnable, watchTreeSearch, wrapMethod,
 } = require('./obsidian-hooks');
-const { ensureKitStyles } = require('../ui/kit-styles');
+function ensureKitStyles(target, layer) {
+  const rt = require('../ui/kit-styles-runtime');
+  rt.registerKitLayer('explorer', [() => require('../styles/split-explorer.css')]);
+  return rt.ensureKitStyles(target, layer);
+}
 
 const PRUNED_KEY = 'split-explorer-history-pruned';
 const NEW_ITEMS = [

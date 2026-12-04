@@ -1,8 +1,6 @@
 "use strict";
 
-const { assertPhysicalPath, within } = require("./vault-paths");
-let _uStore = null;
-const statMtimeMs = info => (_uStore ||= require("./unified-store")).statMtimeMs(info);
+const { assertPhysicalPath, within, statMtimeMs } = require("./vault-paths");
 
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;

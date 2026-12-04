@@ -1642,100 +1642,13 @@ class OrbitBoardPlugin extends Plugin {
     this.subscribers?.clear();
     try { __orbitUse("orbit-core/ui/floating.js").closeOverlays(this); }
     catch (e) { this.logger?.warn?.("board.overlays-close-failed", { error: e instanceof Error ? e.message : String(e) }); }
-    __orbitUse("orbit-core/ui/kit-styles.js").releaseKitStyles(this);
+    __orbitUse("orbit-core/ui/kit-styles-runtime.js").releaseKitStyles(this);
   }
 }
 
 module.exports = OrbitBoardPlugin;
 OrbitBoardPlugin.OrbitBoardView = OrbitBoardView;
 
-},
-"orbit-core/ui/kit-styles.js": (module, exports) => {
-"use strict";
-
-const KIT_LAYER_ORDER = Object.freeze([
-  "tokens", "base", "loading", "overlay", "controls", "people", "structures",
-  "charts", "stats", "dates", "pickers", "review", "lists", "diff", "timeline", "explorer", "flash",
-]);
-const KIT_EAGER_LAYERS = Object.freeze(["tokens", "base", "loading", "overlay", "controls"]);
-const KIT_STYLE_ATTRIBUTE = "data-orbit-kit";
-const KIT_BUILD = typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__
-  ? __ORBIT_SUITE_BUILD__ : "0.0.0+0";
-
-let bound = null;
-function runtime() {
-  if (bound) return bound;
-  bound = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
-  bound.registerKitLayer("people", [() => __orbitUse("orbit-core/styles/collab-people.css")]);
-  bound.registerKitLayer("structures", [() => __orbitUse("orbit-core/styles/structures.css")]);
-  bound.registerKitLayer("charts", [() => __orbitUse("orbit-core/styles/charts.css")]);
-  bound.registerKitLayer("stats", [() => __orbitUse("orbit-core/styles/stats.css")]);
-  bound.registerKitLayer("dates", [() => __orbitUse("orbit-core/styles/date-picker.css")]);
-  bound.registerKitLayer("pickers", [() => __orbitUse("orbit-core/styles/pickers.css")]);
-  bound.registerKitLayer("review", [() => __orbitUse("orbit-core/styles/trajectory.css")]);
-  bound.registerKitLayer("lists", [() => __orbitUse("orbit-core/styles/windowed-list.css")]);
-  bound.registerKitLayer("diff", [
-    () => __orbitUse("orbit-core/styles/changes.css"),
-    () => __orbitUse("orbit-core/styles/diff-view.css"),
-  ]);
-  bound.registerKitLayer("timeline", [() => __orbitUse("orbit-core/styles/timeline.css")]);
-  bound.registerKitLayer("explorer", [() => __orbitUse("orbit-core/styles/split-explorer.css")]);
-  bound.registerKitLayer("flash", [() => __orbitUse("orbit-core/styles/flash.css")]);
-  return bound;
-}
-
-module.exports = {
-  KIT_LAYER_ORDER,
-  KIT_EAGER_LAYERS,
-  KIT_BUILD,
-  KIT_STYLE_ATTRIBUTE,
-  get KIT_LAYER_SOURCES() { return runtime().KIT_LAYER_SOURCES; },
-  compareKitBuild: (left, right) => runtime().compareKitBuild(left, right),
-  kitLayerText: layer => runtime().kitLayerText(layer),
-  ensureKitStyles: (target, layer, owner) => runtime().ensureKitStyles(target, layer, owner),
-  releaseKitStyles: owner => runtime().releaseKitStyles(owner),
-  registerKitLayer: (layer, readers) => runtime().registerKitLayer(layer, readers),
-};
-
-},
-"orbit-core/styles/flash.css": (module, exports) => {
-module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% {\n    background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent);\n    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);\n  }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n.orbit-reveal-flash {\n  animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px);\n}\n.orbit-change-flash {\n  animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px;\n  &.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n}\n.cm-line.orbit-reveal-flash, .cm-line.orbit-change-flash { border-radius: 0; }\n.cm-line.orbit-change-flash { box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word {\n    animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22);\n  }\n  .orbit-reveal-flash {\n    animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent);\n    outline: 2px solid var(--interactive-accent); outline-offset: 1px;\n  }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
-},
-"orbit-core/styles/split-explorer.css": (module, exports) => {
-module.exports = ".split-explorer-label {\n  display: flex; flex: none; align-items: center; gap: var(--size-4-1); margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2); border-radius: var(--orbit-ui-radius-s); color: var(--text-muted);\n  font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); letter-spacing: .04em; text-transform: uppercase;\n  user-select: none;\n  & > * { pointer-events: none; }\n  &.is-drop-target { background-color: var(--interactive-accent); color: var(--text-on-accent); }\n}\n.split-explorer-label-icon {\n  display: flex; --icon-size: var(--icon-xs); --icon-stroke: var(--icon-xs-stroke-width);\n}\n.split-explorer-empty {\n  display: none; flex: none; padding: var(--size-4-2) var(--size-4-4); color: var(--text-faint);\n  font-size: var(--font-ui-smaller); line-height: var(--line-height-tight);\n}\n.split-explorer-is-empty > .split-explorer-empty { display: block; }\n.split-explorer-unavailable { padding: var(--size-4-4); color: var(--text-muted); font-size: var(--font-ui-small); }\n.split-explorer-rules {\n  flex-direction: column; align-items: stretch; gap: var(--size-4-2);\n  & .setting-item-control { width: 100%; flex-wrap: wrap; justify-content: flex-start; }\n  & textarea {\n    flex: 1 1 100%; width: 100%; min-height: 10em; font: var(--font-ui-small) var(--font-monospace); white-space: pre;\n    overflow-x: auto;\n  }\n}\n.split-explorer-status {\n  width: 100%; max-width: var(--setting-group-max-width); margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4); border: var(--border-width) solid var(--orbit-ui-border);\n  border-radius: var(--radius-l); background-color: var(--orbit-ui-surface-alt);\n  & > .split-explorer-small { margin-top: var(--size-4-3); }\n}\n.split-explorer-status-head { display: flex; align-items: center; gap: var(--size-4-2); font-weight: var(--font-semibold); }\n.split-explorer-status-dot {\n  flex: none; width: var(--size-4-2); height: var(--size-4-2); border-radius: 50%; background-color: var(--text-faint);\n  &.is-on { background-color: var(--color-green); }\n}\n.split-explorer-stats { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-top: var(--size-4-3); }\n.split-explorer-stat {\n  flex: 1 1 0; min-width: 8em; padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-m);\n  background-color: var(--orbit-ui-surface);\n}\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n.split-explorer-stat-label, .split-explorer-small, .split-explorer-default {\n  color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: var(--line-height-tight);\n}\n.split-explorer-small, .split-explorer-default { margin-top: var(--size-4-1); }\n.split-explorer-core {\n  & .setting-items {\n    border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--orbit-ui-border));\n    background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n  }\n  & .setting-item:not(.setting-item-heading) {\n    & .setting-item-name { font-size: calc(var(--font-ui-medium) * 1.1); font-weight: var(--font-bold); }\n    & .setting-item-description {\n      color: var(--text-normal); font-size: var(--font-ui-small); line-height: var(--line-height-normal);\n    }\n  }\n}\n.split-explorer-recent .setting-group, .split-explorer-recent + .setting-group { margin-top: var(--size-4-6); }\n.split-explorer-footer {\n  width: 100%; max-width: var(--setting-group-max-width); margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--orbit-ui-border);\n  & .setting-item { margin: 0; padding: var(--size-4-3) var(--size-4-1) 0; border: 0; background-color: transparent; }\n  & .setting-item-name { color: var(--text-muted); font-size: var(--font-ui-small); }\n}\n.split-explorer-text {\n  & .setting-item-info { width: 100%; }\n  & :is(.setting-item-control, .setting-item-name):empty { display: none; }\n}\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n  & summary { cursor: pointer; color: var(--text-accent); }\n  & table { width: 100%; margin-top: var(--size-4-2); border-collapse: collapse; }\n  & td {\n    padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0; border-top: var(--orbit-ui-hairline); vertical-align: top;\n    &:first-child { white-space: nowrap; }\n  }\n  & code { font-family: var(--font-monospace); white-space: pre-wrap; }\n}\n.split-explorer-rule-status { flex: 1 1 auto; text-align: start; color: var(--text-muted); font-size: var(--font-ui-smaller); }\n.split-explorer-warning { color: var(--text-error); }\n.split-explorer-check-result { margin-top: var(--size-4-1); color: var(--text-normal); &:empty { display: none; } }\n.split-explorer-entry .setting-item-control { flex-shrink: 0; }\n.split-explorer-history-modal { width: min(760px, 90vw); }\n.split-explorer-history-list { max-height: 60vh; overflow-y: auto; }\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2); padding: 0 var(--size-4-2); height: auto; border-radius: var(--orbit-ui-radius-s);\n  font-size: var(--font-ui-small);\n}\n.split-explorer-row {\n  display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--size-2-2); min-width: 0; overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n  & .split-explorer-switcher-wrap {\n    position: relative; display: flex; flex: 1 1 auto; align-items: center; gap: 1px; min-width: 0;\n    margin-inline-start: calc(-1 * var(--size-4-2)); padding-inline-start: var(--size-4-2); overflow: hidden;\n  }\n  & .split-explorer-switcher {\n    display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: center; gap: 2px; min-width: 0;\n    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;\n    &::-webkit-scrollbar { display: none; }\n    &.has-overflow-left, &.has-overflow-right {\n      -webkit-mask-image: var(--m);\n      mask-image: var(--m);\n    }\n    &.has-overflow-left:not(.has-overflow-right) { --m: linear-gradient(to right, transparent, #000 12px); }\n    &.has-overflow-right:not(.has-overflow-left) { --m: linear-gradient(to left, transparent, #000 12px); }\n    &.has-overflow-left.has-overflow-right {\n      --m: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n    }\n  }\n  & .split-explorer-actions {\n    display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 1px; margin-inline-start: auto;\n    padding-inline-start: var(--size-2-2); border-inline-start: var(--border-width) solid var(--orbit-ui-border);\n  }\n  & .clickable-icon {\n    flex: 0 0 auto; width: 26px; min-width: 26px; height: 26px; padding: 5px; box-sizing: border-box;\n    --icon-size: var(--icon-s, 16px); --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n    & svg { flex: none; width: var(--icon-size, 16px); height: var(--icon-size, 16px); }\n  }\n  & .split-explorer-action[data-count]:not([data-count=\"\"]),\n  & .split-explorer-review-button { width: auto; min-width: 26px; }\n  & .split-explorer-switcher-nav {\n    position: relative; flex: none; width: 22px; min-width: 22px; height: 26px; padding: 3px; color: var(--text-muted);\n    --icon-size: var(--icon-xs, 14px);\n    & > * { pointer-events: none; }\n    &.is-hidden { display: none; }\n    &.is-next[data-count]:not([data-count=\"\"])::after {\n      background-color: var(--orbit-ui-border-strong);\n      color: var(--text-normal);\n      line-height: 11px;\n    }\n  }\n  & .split-explorer-pane-mark {\n    position: relative; display: flex; align-items: center; justify-content: center; color: var(--text-faint);\n    --icon-size: var(--icon-xs, 14px); --icon-stroke: var(--icon-xs-stroke-width, 1.75px); opacity: 0;\n    transition: opacity var(--orbit-ui-fast) ease;\n    &::after { content: \"\"; position: absolute; inset: 0 0 0 calc(-1 * var(--size-4-2)); }\n    &:hover, &:focus-visible, &.is-active, &[aria-expanded=\"false\"] { opacity: 1; }\n  }\n  & .split-explorer-hidden { display: none; }\n  & .split-explorer-mode-button.is-disabled { opacity: .35; cursor: default; background-color: transparent; }\n}\n@media (hover: none) { .split-explorer-row .split-explorer-pane-mark { opacity: 1; } }\n.split-explorer-pane > .nav-header { padding: 0; & > .nav-buttons-container { display: none; } }\n.split-explorer-pane-group > .workspace-tab-header-container { display: none; }\n.split-explorer-switch {\n  position: relative;\n  & > * { pointer-events: none; }\n  &.is-active {\n    background-color: var(--background-modifier-active-hover); color: var(--icon-color-active, var(--text-accent));\n    &::after {\n      content: \"\"; position: absolute; inset-inline: 25%; bottom: 0; height: 2px; border-radius: 1px;\n      background-color: var(--interactive-accent);\n    }\n  }\n  &.is-drop-target { background-color: var(--interactive-accent); color: var(--text-on-accent); }\n}\n.split-explorer-mode-button.is-active, .split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover); color: var(--icon-color-active, var(--text-accent));\n}\n.split-explorer-record, .split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n  & > .tree-item-self .tree-item-inner::after { content: \"\u00b7\"; margin-inline-start: var(--size-2-2); color: var(--text-faint); }\n}\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important; height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important; overflow: hidden;\n  & > .workspace-tab-container, & .workspace-leaf, & .workspace-leaf-content { min-height: 0; }\n  & :is(.nav-files-container, .split-explorer-empty, .nav-header) { display: none !important; }\n}\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle { display: none; }\n.split-explorer-pane-receiver { flex-grow: var(--split-explorer-receiver-grow, 1) !important; }\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none; background-color: var(--orbit-ui-focus-color); border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\nbody.split-explorer-unified .mod-left-split {\n  & .split-explorer-unified-hidden { display: none !important; }\n  & .split-explorer-unified-above > .workspace-leaf-resize-handle,\n  & .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\n  & .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n    display: none;\n  }\n}\n.split-explorer-view-switch {\n  flex: none;\n  &.is-on .workspace-tab-header-inner-icon { color: var(--icon-color-active, var(--text-accent)); }\n}\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after,\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n.split-explorer-review-button {\n  position: relative;\n  &.is-empty:not(.is-active) { opacity: .45; }\n  &[data-count]:not([data-count=\"\"])::after {\n    background-color: var(--interactive-accent);\n    color: var(--text-on-accent);\n  }\n}\n.split-explorer-reviewing > :is(.nav-files-container, .nav-header) { display: none; }\n.split-explorer-review-list {\n  flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n  & > .split-explorer-review-row { align-items: center; gap: var(--size-4-2); padding-inline-start: var(--size-4-2); }\n}\n.split-explorer-review-text {\n  display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0;\n  & > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n}\n.split-explorer-review-folder { color: var(--text-faint); font-size: var(--font-ui-smaller); }\n.split-explorer-review-row {\n  &.is-active .split-explorer-review-folder { color: var(--text-muted); }\n  &:is(:hover, .has-focus) .split-explorer-review-step { color: var(--icon-color); }\n}\n.split-explorer-review-steps { display: flex; flex: none; align-items: center; gap: 1px; }\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2); color: var(--text-faint); --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n  &:hover { color: var(--icon-color-hover); }\n  & > * { pointer-events: none; }\n}\n.split-explorer-review-more { height: 1px; }\n:is(\n  .split-explorer-label, .split-explorer-label-icon, .split-explorer-empty, .split-explorer-status-head,\n  .split-explorer-stats, .split-explorer-row, .split-explorer-switcher-wrap, .split-explorer-switcher,\n  .split-explorer-actions, .split-explorer-pane-mark, .split-explorer-review-text, .split-explorer-review-steps\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/timeline.css": (module, exports) => {
-module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--orbit-ui-surface); position: relative; display: flex; flex-direction: column; gap: 16px;\n  min-width: 0; margin: 0; padding: 0; list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--orbit-ui-surface-alt);\n}\nol.orbit-ui-timeline {\n  &::before {\n    content: \"\"; position: absolute; inset-block: 12px; inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px); width: 1px;\n    background-color: var(--orbit-ui-border); pointer-events: none;\n  }\n  & > li.orbit-ui-entry {\n    position: relative; display: grid; grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr); column-gap: 8px;\n    align-items: start; min-width: 0; margin: 0; padding: 0; list-style: none;\n    & > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: 2px; }\n    &.is-event {\n      align-items: center;\n      & > .orbit-ui-entry-lead {\n        min-height: 16px;\n        & > * {\n          border-radius: 50%; background-color: var(--orbit-ui-entry-surface);\n          box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n        }\n      }\n      & .orbit-ui-entry-head { min-height: 16px; }\n      & .orbit-ui-entry-name {\n        color: var(--text-muted); font-weight: normal; font-size: 12px; white-space: normal;\n      }\n      & .orbit-ui-entry-body { color: var(--text-muted); font-size: 12px; }\n    }\n  }\n}\n.orbit-ui-entry-lead, .orbit-ui-entry-head, .orbit-ui-composer-foot { display: flex; align-items: center; min-width: 0; }\n.orbit-ui-entry-lead { position: relative; z-index: 1; justify-content: center; min-height: 24px; }\n.orbit-ui-entry-main, .orbit-ui-composer { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-entry-main { gap: 2px; }\n.orbit-ui-entry-head { gap: 6px; min-height: 24px; }\n.orbit-ui-entry-name, .orbit-ui-composer-note {\n  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-entry-name {\n  color: var(--text-normal); font: 600 13px / 1.3 var(--font-interface);\n  &:empty { display: none; }\n}\n.orbit-ui-meta.orbit-ui-entry-meta {\n  flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap;\n}\n.orbit-ui-entry-actions, .orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-entry-actions { gap: 2px; margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] {\n  opacity: 1;\n}\n.orbit-ui-entry-body {\n  min-width: 0;\n  & > .orbit-ui-diff {\n    margin-block: 4px; border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden;\n  }\n}\n.orbit-ui-entry-text { white-space: pre-wrap; }\n.orbit-ui-composer { gap: 6px; }\n.orbit-ui-composer-foot {\n  gap: 8px; min-height: var(--orbit-ui-control);\n  & > .orbit-ui-btn-group { flex: none; }\n}\nbody .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n.orbit-ui-composer-note { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n:is(\n  .orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions,\n  .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead\n)[hidden],\n.orbit-ui-meta.orbit-ui-entry-meta[hidden],\nol.orbit-ui-timeline[hidden],\nol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
-},
-"orbit-core/styles/diff-view.css": (module, exports) => {
-module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px; --orbit-ui-diff-sign: 18px; --orbit-ui-diff-surface: var(--orbit-ui-surface); min-width: 0;\n  color: var(--text-normal); font: 12px / 1.4 var(--font-interface);\n  &.mod-bare {\n    & .orbit-ui-diff-body { padding-block-end: 0; }\n    & .orbit-ui-diff-file { border-bottom: 0; }\n  }\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff {\n  --orbit-ui-diff-surface: var(--orbit-ui-surface-alt);\n}\n.orbit-ui-diff-file {\n  min-width: 0; border-bottom: var(--orbit-ui-hairline);\n  &:last-child { border-bottom: 0; }\n  &.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n}\n.orbit-ui-diff-file-head {\n  position: sticky; top: 0; z-index: var(--orbit-ui-z-sticky); display: flex; align-items: center; gap: 4px; min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0;\n  height: var(--orbit-ui-row); margin: 0; padding: 0 8px; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-normal); font: 500 13px / 1.3 var(--font-interface);\n  text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n  &:hover { background-color: var(--orbit-ui-hover); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n}\n.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\n.orbit-ui-diff-chevron { transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody :is(.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon) > svg {\n  width: 14px; height: 14px;\n}\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir, .orbit-ui-diff-context {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis;\n}\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; color: var(--text-faint); }\n.orbit-ui-diff-arrow { flex: none; padding-inline: 4px; color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat, .orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-diff-stat {\n  gap: 4px; margin-inline-start: auto; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: 2px; }\n.orbit-ui-diff-block {\n  width: 7px; height: 7px; background-color: var(--orbit-ui-border);\n  &.is-added { background-color: rgb(var(--color-green-rgb)); }\n  &.is-removed { background-color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-file-actions { gap: 2px; padding-inline-end: 4px; }\n.orbit-ui-diff-body {\n  min-width: 0; padding-block-end: 8px; font: 12px / var(--orbit-ui-diff-line) var(--font-monospace);\n  &[data-numbers=\"both\"] > .orbit-ui-diff-line {\n    grid-template-columns:\n      var(--orbit-ui-diff-sign)\n      repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px))\n      minmax(0, 1fr);\n  }\n}\n.orbit-ui-diff-hunk {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--orbit-ui-diff-line); padding-inline: 8px;\n  background-color: var(--orbit-ui-well); color: var(--text-faint);\n  font: 11.5px / var(--orbit-ui-diff-line) var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { color: var(--text-muted); font-family: var(--font-monospace); white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns:\n    var(--orbit-ui-diff-sign)\n    calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px)\n    minmax(0, 1fr);\n  align-items: start; min-width: 0; min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: 8px; text-align: end; }\n.orbit-ui-diff-text {\n  min-width: 0; padding-inline-end: 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;\n  & :is(ins, del) { border-radius: 4px; color: inherit; text-decoration: none; }\n  & ins { background-color: rgba(var(--color-green-rgb), .28); }\n  & del { background-color: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half) {\n  &.is-added {\n    background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-ui-diff-text {\n  & ins { background-color: rgba(var(--color-green-rgb), .32); }\n  & del { background-color: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half {\n  & + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background-color: var(--orbit-ui-well); }\n}\n.orbit-ui-diff-eof {\n  display: inline-flex; margin-inline-start: 4px; color: rgb(var(--color-red-rgb)); vertical-align: -2px;\n}\nbody .orbit-ui-diff-eof > svg { width: 12px; height: 12px; }\n.orbit-ui-diff-cut { margin-inline-start: 2px; color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note, .orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; }\n.orbit-ui-diff-note {\n  gap: 6px; min-height: var(--orbit-ui-control); padding-inline: 8px; color: var(--text-muted);\n  font: 12px / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { padding: 4px 8px; font-family: var(--font-interface); }\n.orbit-ui-diff-empty {\n  padding: 12px 8px; color: var(--text-muted); font: 12px / 1.4 var(--font-interface);\n}\n:is(\n  .orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks,\n  .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk,\n  .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail,\n  .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty\n)[hidden],\nbody button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
-},
-"orbit-core/styles/changes.css": (module, exports) => {
-module.exports = "body .orbit-changes-view.view-content {\n  --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size;\n}\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body {\n  flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0;\n}\n.orbit-changes-rail {\n  min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px;\n  border-inline-end: var(--orbit-ui-hairline);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n}\n.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }\n.orbit-changes-note { margin: 0; }\n.orbit-changes-nodes {\n  position: relative; padding-inline-start: var(--orbit-changes-graph, 22px);\n  & > .orbit-ui-row {\n    grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px;\n    padding-inline: 6px 8px; user-select: none;\n    & > .mod-icon { grid-row: 1; }\n    & .orbit-person {\n      width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n      &.orbit-person-cjk { font-size: 9.5px; }\n    }\n    & > .mod-title { font-weight: 500; }\n    &.is-unseen > .mod-title { font-weight: 600; }\n    & > .mod-meta { font-variant-numeric: tabular-nums; }\n    & > .mod-detail {\n      grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px;\n      &:empty { display: block; }\n      & .orbit-ui-avatars > .orbit-person {\n        width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--orbit-ui-surface);\n      }\n    }\n  }\n}\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-detail-text, .orbit-changes-trail {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon {\n  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;\n  background: var(--orbit-ui-accent-soft); color: var(--text-accent);\n}\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats {\n  display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n  &:empty { display: none; }\n}\n.orbit-changes-edge {\n  fill: none; stroke: var(--orbit-ui-border-strong); stroke-width: 2; stroke-linecap: round;\n  &.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n}\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node {\n  --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease;\n  &.is-unknown { --orbit-changes-ink: var(--text-faint); }\n  &.is-since { --orbit-changes-ink: var(--interactive-accent); }\n  &.is-seen .orbit-changes-mark { fill: var(--orbit-ui-surface); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n  &.is-selected .orbit-changes-halo { opacity: 1; }\n  &.is-dimmed { opacity: .3; }\n}\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--orbit-ui-surface); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-diff {\n  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal);\n  font: 13px var(--font-text);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n}\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who {\n  display: inline-flex; align-items: center; gap: 6px;\n  & .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px;\n  border-bottom: var(--orbit-ui-hairline);\n}\n.orbit-changes-props-label {\n  margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface);\n}\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value {\n  min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums;\n}\n.orbit-changes-block {\n  margin-top: 6px;\n  &.is-pending {\n    background: repeating-linear-gradient(\n      transparent 0 var(--orbit-changes-line, 22px),\n      var(--orbit-ui-well) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)\n    );\n  }\n}\n.orbit-changes-context {\n  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted);\n  font: 500 12px / 1 var(--font-interface);\n  & > .orbit-ui-avatars { margin-inline-start: auto; }\n}\nbody .orbit-changes-context {\n  & > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n  & > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-line, .orbit-changes-half {\n  display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0;\n  line-height: var(--orbit-changes-line, 22px);\n}\n.orbit-changes-sign, .orbit-changes-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text {\n  min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere;\n  & :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n  & ins { background: rgba(var(--color-green-rgb), .28); }\n  & del { background: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-changes-line, .orbit-changes-half) {\n  &.is-added {\n    background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-changes-text {\n  & ins { background: rgba(var(--color-green-rgb), .32); }\n  & del { background: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half {\n  & + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background: var(--orbit-ui-well); }\n}\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0;\n  padding: 0 16px 0 22px; border: 0; border-radius: 0; background: var(--orbit-ui-well); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n  & > svg { flex: none; width: 14px; height: 14px; }\n}\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body {\n    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr);\n  }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  .orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail,\n  .orbit-changes-since-icon, .orbit-changes-stats, .orbit-changes-caption-who, .orbit-changes-props,\n  .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  .orbit-changes-notes, button.orbit-changes-fold\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/windowed-list.css": (module, exports) => {
-module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px;\n  border-radius: var(--orbit-ui-radius-s);\n  &:is(:hover, :focus-within) {\n    background: var(--orbit-ui-hover);\n    & > .orbit-ui-list-grip:not(.is-placeholder), & .orbit-ui-list-actions > button { opacity: 1; }\n  }\n  &.is-dragging { opacity: .4; }\n  &:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n  &.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n}\n.orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-people, .orbit-ui-list-actions {\n  flex: none; display: inline-flex; align-items: center;\n}\n.orbit-ui-list-grip {\n  justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-check, .orbit-ui-list-chip { flex: none; margin: 0; }\n.orbit-ui-list-icon { color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;\n  min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none;\n  color: var(--text-normal); font: 14px / 1.45 var(--font-interface); text-align: start; white-space: normal;\n  overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title {\n  cursor: pointer;\n  &:hover { background: none; }\n  &:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-text {\n  max-width: 100%;\n  & .markdown-rendered, & .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) {\n    display: inline; margin: 0; padding: 0; font: inherit;\n  }\n}\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-people {\n  gap: 2px;\n  & .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n}\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.4 var(--font-interface); cursor: pointer;\n  &:hover { background: none; color: var(--text-normal); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-actions {\n  gap: 2px;\n  &:empty { display: none; }\n  & > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n}\n@media (hover: none) {\n  .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n}\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line {\n  position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent);\n  pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;\n    background: var(--interactive-accent);\n  }\n}\n.is-drop-into {\n  outline: 2px solid var(--interactive-accent); outline-offset: -2px;\n  background-color: hsla(var(--interactive-accent-hsl), .06);\n}\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(\n  .orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title,\n  .orbit-ui-list-text .markdown-rendered, .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/trajectory.css": (module, exports) => {
-module.exports = "body {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));\n}\n.theme-dark {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 62%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 82%, #fff);\n}\n.orbit-review-steps {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;\n  &[hidden] { display: none; }\n}\n.orbit-review-glyph { display: inline-flex; flex: none; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve {\n  border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); color: #fff;\n  &:hover {\n    border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); filter: brightness(1.08);\n  }\n}\nhtml body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-review-approved-text); }\n.orbit-review-people {\n  display: inline-flex; align-items: center; gap: 4px; min-width: 0;\n  & .orbit-person {\n    width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n    & + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }\n  }\n}\n.orbit-review-people-label { color: var(--text-muted); white-space: nowrap; }\n.orbit-trajectory {\n  --orbit-trajectory-surface: var(--orbit-ui-surface); position: relative; min-width: 0; font-family: var(--font-interface);\n}\n.modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--orbit-ui-surface)); }\n.orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }\n.orbit-trajectory-empty { padding: 24px 12px; }\n.orbit-trajectory-body { position: relative; min-width: 0; }\n.orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }\n.orbit-trajectory-heads {\n  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;\n  padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: var(--orbit-ui-hairline);\n  background: var(--orbit-trajectory-surface);\n}\n.orbit-trajectory-modal .orbit-trajectory-heads { top: var(--orbit-ui-sticky-top, -14px); }\n.orbit-trajectory-head {\n  position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%);\n  & .orbit-person { box-shadow: 0 0 0 2px var(--orbit-trajectory-surface); }\n}\n.orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n}\nbody .orbit-person.orbit-trajectory-unknown {\n  --orbit-person-hue: 220; border-style: dashed; background: transparent; color: var(--text-faint);\n}\n.orbit-trajectory-legend {\n  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 12px; min-width: 0;\n  color: var(--text-muted); font-size: 11.5px;\n}\n.orbit-trajectory-legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }\n.orbit-trajectory-legend-glyph { flex: none; overflow: visible; }\n.orbit-trajectory-row {\n  position: absolute; inset-inline: calc(var(--orbit-trajectory-graph) + 2px) 0; display: flex; align-items: center; gap: 10px;\n  padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  &:is(:hover, :focus-visible) { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-action { cursor: pointer; &:is(:hover, :focus-visible) .orbit-trajectory-cue { opacity: 1; } }\n  &.is-done .orbit-trajectory-when { color: var(--orbit-review-approved-text); font-weight: 500; }\n  &.is-failed .orbit-trajectory-when {\n    max-width: 50%; overflow: hidden; color: var(--text-error); text-overflow: ellipsis;\n  }\n}\n.orbit-trajectory-who { display: inline-flex; flex: 0 0 120px; align-items: center; gap: 7px; min-width: 0; }\n.orbit-trajectory-name, .orbit-trajectory-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n.orbit-trajectory-name { font-weight: 550; white-space: nowrap; }\n.orbit-trajectory-what {\n  display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;\n  & .orbit-review-state.is-from { opacity: .7; }\n  & > .orbit-ui-chip { flex: none; }\n}\n.orbit-trajectory-verb { flex: none; color: var(--text-muted); }\n.orbit-trajectory-subject { color: var(--text-normal); }\n.orbit-trajectory-sha {\n  flex: none; padding: 1px 5px; border-radius: 4px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 500 11.5px / 1.4 var(--font-monospace);\n}\n.orbit-trajectory-stats {\n  display: inline-flex; flex: none; gap: 5px; font: 500 11.5px / 1 var(--font-monospace); font-variant-numeric: tabular-nums;\n  & > .is-added { color: var(--orbit-review-approved-text); }\n  & > .is-removed { color: var(--text-error); }\n}\n.orbit-trajectory-arrow, .orbit-trajectory-note, .orbit-trajectory-when { flex: none; color: var(--text-faint); }\n.orbit-trajectory-note, .orbit-trajectory-when { font-size: 12px; }\n.orbit-trajectory-when { font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-trajectory-cue {\n  display: inline-flex; flex: 0 0 14px; margin-inline-start: -4px; color: var(--text-faint); opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-trajectory-cue svg { width: 14px; height: 14px; }\n.orbit-trajectory-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.orbit-trajectory-rule {\n  position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; top: 50%; inset-inline: 0; border-top: 1px dashed var(--orbit-ui-border-strong);\n  }\n}\n.orbit-trajectory-rule-label {\n  position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;\n  background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted);\n  font: 600 11.5px / 1.4 var(--font-interface);\n}\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) {\n  --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%);\n  &.is-unknown { --orbit-trajectory-color: var(--text-faint); }\n}\n.theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) {\n  --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%);\n}\n.orbit-trajectory-node {\n  &.is-legend { --orbit-trajectory-color: var(--text-muted); }\n  &.is-active .orbit-trajectory-mark { transform: scale(1.3); }\n}\n.orbit-trajectory-lane { stroke: var(--orbit-trajectory-color); stroke-opacity: .2; stroke-width: 2; stroke-linecap: round; }\n.orbit-trajectory-edge {\n  fill: none; stroke: var(--orbit-trajectory-color); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;\n  &.is-unsynced { stroke-dasharray: 3 4; }\n}\n.orbit-trajectory-mark { transform-box: fill-box; transform-origin: center; transition: transform var(--orbit-ui-fast) ease; }\n.orbit-trajectory-dot { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-ring, .orbit-trajectory-square {\n  fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8;\n}\n.orbit-trajectory-spark, .orbit-trajectory-speech { fill: var(--orbit-trajectory-color); }\n.orbit-trajectory-state {\n  --orbit-review-color: var(--interactive-accent); fill: var(--orbit-review-color); stroke: var(--orbit-trajectory-surface);\n  stroke-width: 2.5;\n  &[data-state=\"changes-requested\"] { --orbit-review-color: rgb(var(--color-orange-rgb)); }\n  &[data-state=\"revised\"] { --orbit-review-color: rgb(var(--color-blue-rgb)); }\n  &[data-state=\"approved\"] { --orbit-review-color: rgb(var(--color-green-rgb)); }\n  &.is-unsynced {\n    fill: var(--orbit-trajectory-surface); stroke: var(--orbit-review-color); stroke-width: 2; stroke-dasharray: 3 2.4;\n  }\n}\n.orbit-trajectory-core { fill: var(--orbit-trajectory-surface); }\n.orbit-trajectory-diamond {\n  fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2;\n  &[data-choice=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n  &[data-choice=\"withdrawn\"] { fill: var(--text-faint); }\n}\n.orbit-trajectory-bubble { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.6; }\n.orbit-trajectory-square {\n  &[data-step=\"closed\"] {\n    fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2;\n    &[data-outcome=\"approve\"] { fill: rgb(var(--color-green-rgb)); }\n    &[data-outcome=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n  }\n  &[data-step=\"reopened\"] { stroke-dasharray: 2.5 2; }\n}\n.modal.orbit-trajectory-modal .modal-title {\n  color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em;\n}\n.orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; & > .orbit-review-steps { margin-top: 2px; } }\nbody button.orbit-trajectory-page {\n  display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; max-width: 100%; height: auto; min-height: 30px;\n  padding: 2px 6px; margin: 0 -6px; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent;\n  box-shadow: none; color: var(--text-normal); font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em;\n  text-align: start; white-space: normal; cursor: pointer;\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-trajectory-page .orbit-review-glyph { color: var(--text-muted); & svg { width: 18px; height: 18px; } }\n.orbit-trajectory-page-title { min-width: 0; overflow-wrap: anywhere; }\n.orbit-trajectory-meta { gap: 6px 10px; }\n.orbit-trajectory-status { margin: -4px 0 12px; &[hidden] { display: none; } }\n.orbit-trajectory-section { min-width: 0; }\n.orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }\n@media (max-width: 640px) {\n  .orbit-trajectory-who { flex-basis: auto; }\n  .orbit-trajectory-name, .orbit-trajectory-legend-item > span { display: none; }\n}\nbody :is(\n  .orbit-review-glyph, .orbit-review-people, .orbit-trajectory-heads, .orbit-trajectory-head,\n  .orbit-trajectory-legend, .orbit-trajectory-legend-item, .orbit-trajectory-row, .orbit-trajectory-who,\n  .orbit-trajectory-what, .orbit-trajectory-stats, .orbit-trajectory-cue, .orbit-trajectory-rule,\n  button.orbit-trajectory-page\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/pickers.css": (module, exports) => {
-module.exports = ".modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }\n.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }\n.orbit-picker {\n  & > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }\n  & [hidden] { display: none !important; }\n  & input.orbit-picker-search {\n    width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s); font-size: 14px;\n  }\n  &:has(.orbit-picker-search:focus) .orbit-picker-row[data-active=\"true\"] {\n    background: var(--orbit-ui-hover);\n  }\n}\n.orbit-picker-note, .orbit-picker-count { margin: 0; color: var(--text-muted); font-size: 12px; }\n.orbit-picker-list, .orbit-picker-text { display: flex; flex-direction: column; gap: 1px; min-height: 0; }\n.orbit-picker-list { max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }\n.orbit-picker-row, .orbit-picker-suggest-row {\n  display: flex; align-items: center; gap: 8px; border-radius: var(--orbit-ui-radius-s); cursor: pointer;\n}\n.orbit-picker-row {\n  min-height: 38px; padding: 6px 12px; color: var(--text-normal);\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-checked {\n    background: hsla(var(--interactive-accent-hsl), .08);\n    & .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }\n  }\n  &[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\n}\n.orbit-picker-check, .orbit-picker-glyph { display: inline-flex; flex: none; }\n.orbit-picker-check {\n  align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid var(--orbit-ui-border-strong);\n  border-radius: 4px; color: var(--text-on-accent);\n}\nbody .orbit-picker-check svg { width: 12px; height: 12px; }\n.orbit-picker-glyph { color: var(--text-muted); }\nbody .orbit-picker-glyph svg { width: 14px; height: 14px; }\n.orbit-picker-current { color: var(--text-accent); }\n.orbit-picker-text { flex: 1 1 auto; min-width: 0; }\n.orbit-picker-title, .orbit-picker-meta, .orbit-picker-suggest-text {\n  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-picker-title { font-size: 14px; }\n.orbit-picker-meta { color: var(--text-muted); font-size: 12px; }\n.orbit-picker-empty, .orbit-picker-more {\n  margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center;\n}\n.orbit-picker-more { padding: 8px 12px; font-size: 12px; }\n.orbit-picker-error:empty { display: none; }\n.orbit-picker-chips, .orbit-picker-frequency {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;\n}\n.orbit-picker-chips { min-height: 28px; }\n.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }\n.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }\n.orbit-picker-tokens, .orbit-picker-combo {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px;\n  border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-surface); cursor: text;\n  &.is-disabled { opacity: .6; cursor: default; }\n  & input:focus { box-shadow: none; }\n}\nbody .orbit-picker-tokens:focus-within,\nbody .orbit-picker-combo:focus-within {\n  border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25);\n}\n.orbit-picker-token-list { display: contents; }\n.orbit-picker-tokens input.orbit-picker-token-input,\n.orbit-picker-combo input.orbit-picker-combo-input {\n  flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent;\n  box-shadow: none; font-size: 14px;\n}\nbody .orbit-picker-suggest { min-width: 0; max-width: 360px; max-height: 260px; }\n.orbit-picker-suggest-row {\n  min-height: 30px; padding: 4px 8px; font-size: 13px;\n  &:is(.is-active, :hover) { background: var(--orbit-ui-hover); }\n}\n.orbit-picker-suggest-text { flex: 1 1 auto; }\n.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }\nbody :is(\n  .orbit-picker > .modal-content, .orbit-picker-list, .orbit-picker-row, .orbit-picker-check,\n  .orbit-picker-glyph, .orbit-picker-text, .orbit-picker-chips, .orbit-picker-tokens,\n  .orbit-picker-combo, .orbit-picker-token-list, .orbit-picker-suggest-row, .orbit-picker-frequency\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/date-picker.css": (module, exports) => {
-module.exports = "body button.orbit-ui-date-field {\n  display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0;\n  padding: 0 10px; margin: 0; border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s);\n  background: var(--background-modifier-form-field); box-shadow: none; color: var(--text-normal);\n  font: 13px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n  &:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &[aria-expanded=\"true\"] { border-color: hsla(var(--interactive-accent-hsl), .6); }\n  &:disabled { cursor: default; }\n  &.mod-quiet {\n    width: auto; max-width: 100%; height: 28px; padding: 0 8px; border-color: transparent; background: transparent;\n    font-weight: 500;\n    &:is(:hover:not(:disabled), [aria-expanded=\"true\"]) { background: var(--orbit-ui-hover); }\n    &[data-state=\"overdue\"]:hover:not(:disabled) { background: rgba(var(--color-red-rgb), .08); }\n  }\n}\n.orbit-ui-date-field-icon { display: inline-flex; flex: none; color: var(--text-faint); }\nbody .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }\n.orbit-ui-date-field-text {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;\n}\n.orbit-ui-date-field[data-state=\"set\"] .orbit-ui-date-field-icon { color: var(--text-muted); }\n.orbit-ui-date-field[data-state=\"empty\"] .orbit-ui-date-field-text { color: var(--text-faint); }\nbody .orbit-ui-date-field[data-state=\"overdue\"],\n.orbit-ui-date-field[data-state=\"overdue\"] .orbit-ui-date-field-icon { color: var(--text-error); }\n.orbit-ui-date-field-name {\n  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%);\n  white-space: nowrap; border: 0;\n}\nbody .orbit-ui-date-picker {\n  width: 476px; max-width: calc(100vw - 16px); padding: 0; overflow-x: hidden; overflow-y: auto; font-size: 13px;\n  & input.orbit-ui-date-picker-input {\n    width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s);\n    font-size: 13px;\n    &:focus { box-shadow: var(--orbit-ui-focus-ring); border-color: hsla(var(--interactive-accent-hsl), .6); }\n  }\n}\n.orbit-ui-date-picker [hidden] { display: none !important; }\n.orbit-ui-date-picker-entry, .orbit-ui-date-picker-quick, .orbit-ui-date-picker-grid {\n  display: flex; flex-direction: column;\n}\n.orbit-ui-date-picker-entry { gap: 4px; padding: 8px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-date-picker-preview {\n  display: flex; align-items: baseline; gap: 8px; min-height: 18px; padding: 0 var(--orbit-ui-inset); color: var(--text-muted);\n  font-size: 12px; line-height: 18px;\n  &[data-state=\"error\"] { color: var(--text-error); }\n}\n.orbit-ui-date-picker-preview-date { color: var(--text-normal); font-weight: 600; }\n.orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }\n.orbit-ui-date-picker-body { display: flex; min-height: 0; }\n.orbit-ui-date-picker-quick { flex: 0 0 200px; gap: 1px; padding: 8px; border-inline-end: var(--orbit-ui-hairline); }\n.orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }\n.orbit-ui-date-picker-month {\n  display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px;\n}\n.orbit-ui-date-picker-month-title {\n  color: var(--text-normal); font: 600 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-date-picker-grid { gap: 2px; }\n.orbit-ui-date-picker-row { display: flex; justify-content: space-between; gap: 2px; }\n.orbit-ui-date-picker-weekday {\n  width: 32px; height: 22px; color: var(--text-faint); font-size: 11.5px; line-height: 22px; text-align: center;\n}\nbody button.orbit-ui-date-picker-day {\n  width: 32px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent;\n  box-shadow: none; color: var(--text-normal); font: 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  cursor: pointer;\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-past { color: var(--text-muted); }\n  &.is-outside { color: var(--text-faint); }\n  &.is-today {\n    box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75); color: var(--text-accent); font-weight: 600;\n    &:focus-visible {\n      box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus-ring);\n    }\n  }\n  &.is-candidate { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }\n  &.is-selected {\n    background: var(--interactive-accent); color: var(--text-on-accent); font-weight: 600; box-shadow: none;\n    &:hover { background: var(--interactive-accent-hover); }\n    &:focus-visible { box-shadow: 0 0 0 2px var(--orbit-ui-surface), 0 0 0 4px var(--orbit-ui-focus-color); }\n  }\n  &:disabled { opacity: .3; cursor: default; }\n}\n@media (max-width: 540px) {\n  body .orbit-ui-date-picker { width: 300px; }\n  .orbit-ui-date-picker-body { flex-direction: column; }\n  .orbit-ui-date-picker-quick { flex: none; border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  button.orbit-ui-date-field, .orbit-ui-date-field-icon, .orbit-ui-date-picker, .orbit-ui-date-picker-entry,\n  .orbit-ui-date-picker-preview, .orbit-ui-date-picker-body, .orbit-ui-date-picker-quick,\n  .orbit-ui-date-picker-month, .orbit-ui-date-picker-grid, .orbit-ui-date-picker-row\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/stats.css": (module, exports) => {
-module.exports = ".orbit-notify-stats {\n  container: orbit-notify-stats / inline-size;\n  & .orbit-ui-widget-grid { --orbit-ui-widget-min: 166px; }\n  & .orbit-ui-widget.is-pointed { box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .55); }\n  & .orbit-ui-skeleton.orbit-notify-stats-skeleton {\n    grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: var(--orbit-ui-widget-row); grid-auto-flow: row dense;\n    gap: var(--orbit-ui-widget-gap);\n  }\n  & .orbit-ui-legend-icon > .orbit-person {\n    width: 16px; height: 16px; min-width: 16px; border-width: 0; font-size: 7px;\n    &.orbit-person-cjk { font-size: 8.5px; }\n  }\n  & .orbit-ui-net-icon {\n    container-type: size;\n    & > .orbit-person { width: 100%; height: 100%; min-width: 0; border-width: 0; font-size: 40cqh; }\n  }\n  & .orbit-notify-stats-bars .orbit-ui-segbar { height: 6px; }\n  & .orbit-ui-data-table > .orbit-ui-row.is-muted > .orbit-ui-cell { color: var(--text-muted); }\n}\n.orbit-notify-stats-coverage { margin: 14px 4px 0; color: var(--orbit-ui-caption); font-size: 12px; line-height: 1.5; }\n.orbit-notify-stats-skeleton > .orbit-ui-skeleton-tile {\n  grid-column: span 2; grid-row: span 2;\n  &[data-w=\"1\"] { grid-column: span 1; }\n  &[data-w=\"3\"] { grid-column: span 3; }\n  &:is([data-w=\"4\"], [data-w=\"5\"]) { grid-column: span 4; }\n  &:not([data-w=\"1\"], [data-w=\"2\"], [data-w=\"3\"], [data-w=\"4\"], [data-w=\"5\"]) { grid-column: span 6; }\n  &[data-h=\"1\"] { grid-row: span 1; }\n  &[data-h=\"3\"] { grid-row: span 3; }\n  &:is([data-h=\"4\"], [data-h=\"5\"], [data-h=\"6\"]) { grid-row: span 4; }\n}\n@container orbit-notify-stats (max-width: 1059px) {\n  .orbit-notify-stats .orbit-ui-skeleton.orbit-notify-stats-skeleton {\n    grid-template-columns: repeat(4, minmax(0, 1fr));\n  }\n  .orbit-notify-stats-skeleton > .orbit-ui-skeleton-tile:not([data-w=\"1\"], [data-w=\"2\"], [data-w=\"3\"], [data-w=\"4\"]) {\n    grid-column: span 4;\n  }\n}\n@container orbit-notify-stats (max-width: 699px) {\n  .orbit-notify-stats .orbit-ui-widget-grid { --orbit-ui-widget-min: 250px; }\n  .orbit-notify-stats .orbit-ui-skeleton.orbit-notify-stats-skeleton {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n  .orbit-notify-stats-skeleton > .orbit-ui-skeleton-tile:not([data-w=\"1\"]) { grid-column: span 2; }\n}\n.orbit-notify-stats-gallery {\n  & .orbit-ui-pop-row {\n    display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: \"icon label hint\" \". text text\";\n    align-items: center; gap: 2px 10px; padding-block: 7px;\n  }\n  & .orbit-ui-pop-icon { grid-area: icon; }\n  & .orbit-ui-pop-label { grid-area: label; font-weight: 500; }\n  & .orbit-ui-pop-hint { grid-area: hint; }\n  & .orbit-ui-pop-control { display: none; }\n}\n.orbit-notify-stats-gallery-text { grid-area: text; color: var(--text-muted); font-size: 12px; line-height: 1.4; white-space: normal; }\n.orbit-notify-stats-gallery-empty { margin: 6px 8px; color: var(--text-muted); font-size: 13px; }\n.orbit-notify-stats-explain { max-height: min(72vh, 620px); overflow: auto; }\n.orbit-notify-stats-explain-body, .orbit-notify-stats-rule, .orbit-notify-stats-figure,\n.orbit-notify-stats-figure-lead, .orbit-notify-stats-heat, .orbit-notify-stats-score,\n.orbit-notify-stats-score-lead, .orbit-notify-stats-overview, .orbit-notify-stats-tasks {\n  display: flex; flex-direction: column; min-width: 0;\n}\n.orbit-notify-stats-explain-body { gap: 10px; padding: 0 8px 8px; }\n.orbit-notify-stats-rule {\n  gap: 8px; padding: 0 8px 8px; color: var(--text-normal); font-size: 12.5px; line-height: 1.55;\n  & p { margin: 0; }\n}\n.orbit-notify-stats-figure.mod-wide {\n  display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 20px;\n  min-height: 0;\n  & > .orbit-ui-chart { align-self: stretch; }\n}\n.orbit-notify-stats-figure-lead { gap: 5px; }\n.orbit-notify-stats-figure-line { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; }\n.orbit-notify-stats-figure-detail {\n  min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font-size: 12px; text-overflow: ellipsis; white-space: nowrap;\n}\n@container orbit-ui-widget (max-width: 170px) {\n  .orbit-notify-stats .orbit-notify-stats-figure-line > .orbit-ui-delta { gap: 0; padding-inline: 6px; }\n  .orbit-notify-stats-figure-line > .orbit-ui-delta > .orbit-ui-delta-mark { display: none; }\n}\n.orbit-notify-stats-heat, .orbit-notify-stats-score, .orbit-notify-stats-overview { flex: 1 1 auto; min-height: 0; }\n.orbit-notify-stats-heat {\n  gap: 12px;\n  &.mod-side {\n    flex-direction: row-reverse; gap: 40px;\n    & > .orbit-ui-chart { flex: 1 1 auto; width: auto; min-width: 0; }\n    & > .orbit-notify-stats-facts {\n      flex: none; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 16px; width: 180px;\n    }\n  }\n}\n.orbit-notify-stats-facts { display: flex; flex: none; flex-wrap: wrap; gap: 8px 32px; min-width: 0; }\n.orbit-notify-stats-line { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; &.is-late { color: var(--text-error); } }\n.orbit-notify-stats-score {\n  gap: 14px;\n  &.mod-wide {\n    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); grid-template-rows: minmax(0, 1fr) auto;\n    gap: 10px 36px;\n    & > .orbit-notify-stats-score-lead { grid-row: 1 / 3; justify-content: space-between; }\n    & > .orbit-notify-stats-parts { align-content: center; }\n  }\n}\n.orbit-notify-stats-score-lead { gap: 16px; }\n.orbit-notify-stats-parts {\n  display: grid; grid-template-columns: max-content minmax(40px, 1fr) max-content; align-items: center; gap: 6px 12px;\n  min-width: 0;\n}\n.orbit-notify-stats-part {\n  display: contents;\n  & > .orbit-ui-legend { flex-wrap: nowrap; line-height: 16px; }\n  & > .orbit-ui-meter { height: 6px; }\n}\n.orbit-notify-stats-part-value {\n  color: var(--text-faint); font: 12px / 16px var(--font-interface); font-variant-numeric: tabular-nums; text-align: end;\n  white-space: nowrap;\n  & > strong { color: var(--text-normal); font-weight: 600; }\n}\n.orbit-notify-stats-note { margin: auto 0 0; color: var(--orbit-ui-caption); font-size: 12px; line-height: 1.4; }\n.orbit-notify-stats-bars {\n  --orbit-ui-row-h: 24px;\n  & .orbit-ui-cell.mod-detail { margin-top: -1px; padding-bottom: 8px; overflow: visible; }\n}\n.orbit-notify-stats-scopes .orbit-ui-pop-icon > .orbit-person {\n  width: 18px; height: 18px; min-width: 18px; border-width: 0; font-size: 7.5px;\n  &.orbit-person-cjk { font-size: 9px; }\n}\n.orbit-notify-stats-path { color: var(--text-muted); }\n.orbit-notify-stats-legend { margin-top: auto; }\n.orbit-notify-stats-overview {\n  gap: 10px;\n  &.mod-wide {\n    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto auto 1fr; gap: 10px 36px;\n    & > .orbit-notify-stats-tasks { grid-column: 2; grid-row: 1 / 4; align-self: center; }\n    & > :not(.orbit-notify-stats-tasks) { grid-column: 1; }\n    & > .orbit-notify-stats-release { align-self: end; }\n  }\n}\n.orbit-notify-stats-tasks { gap: 8px; }\n.orbit-notify-stats-tasks-head {\n  display: flex; align-items: baseline; gap: 6px; color: var(--text-muted); font-size: 12.5px;\n  & > .orbit-ui-spacer { flex: 1 1 auto; }\n}\n.orbit-notify-stats-tasks-count { color: var(--text-normal); font-weight: 600; font-variant-numeric: tabular-nums; }\n.orbit-notify-stats-tasks-rate { font-variant-numeric: tabular-nums; }\n.orbit-notify-stats-release { display: flex; gap: 6px; margin-top: auto; overflow: hidden; white-space: nowrap; }\n.orbit-notify-stats-release-label { flex: none; color: var(--orbit-ui-caption); }\n.orbit-notify-stats-release-title { overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; }\n.orbit-notify-stats-formula { flex: none; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }\n.orbit-notify-stats-keyed {\n  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;\n  & > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n}\n.orbit-notify-stats-estimate { margin-inline-end: 4px; color: var(--text-faint); }\n:is(\n  .orbit-notify-stats-frame, .orbit-notify-stats-coverage, .orbit-notify-stats-gallery .orbit-ui-pop-row,\n  .orbit-notify-stats-explain-body, .orbit-notify-stats-rule, .orbit-notify-stats-figure,\n  .orbit-notify-stats-figure-lead, .orbit-notify-stats-figure-line, .orbit-notify-stats-heat,\n  .orbit-notify-stats-facts, .orbit-notify-stats-score, .orbit-notify-stats-score-lead,\n  .orbit-notify-stats-parts, .orbit-notify-stats-part, .orbit-notify-stats-overview,\n  .orbit-notify-stats-tasks, .orbit-notify-stats-tasks-head, .orbit-notify-stats-release,\n  .orbit-notify-stats-keyed\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/charts.css": (module, exports) => {
-module.exports = "body {\n  --orbit-ui-widget-min: 164px; --orbit-ui-widget-row: 148px; --orbit-ui-widget-gap: 12px; --orbit-ui-widget-pad: 14px;\n  --orbit-ui-widget-tint: 4%;\n  --orbit-ui-widget-bg: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), transparent);\n  --orbit-ui-chart-surface: var(--orbit-ui-surface);\n  --orbit-ui-data-1: #2a78d6;\n  --orbit-ui-data-2: #eb6834;\n  --orbit-ui-data-3: #1baf7a;\n  --orbit-ui-data-4: #eda100;\n  --orbit-ui-data-5: #e87ba4;\n  --orbit-ui-data-6: #008300;\n  --orbit-ui-data-7: #6250d6;\n  --orbit-ui-data-8: #e34948;\n  --orbit-ui-data-accent: var(--interactive-accent);\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-data-axis: color-mix(in srgb, var(--text-normal) 22%, transparent);\n  --orbit-ui-data-muted: color-mix(in srgb, var(--text-muted) 45%, transparent); --orbit-ui-data-text: var(--text-muted);\n  --orbit-ui-caption: color-mix(in srgb, var(--text-muted) 62%, var(--text-faint)); --orbit-ui-data-link: var(--text-muted);\n  --orbit-ui-heat: var(--interactive-accent); --orbit-ui-good: var(--color-green); --orbit-ui-bad: var(--color-red);\n  --orbit-ui-good-text: color-mix(in srgb, var(--color-green) 60%, var(--text-normal));\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 80%, var(--text-normal)); --orbit-ui-hue-s: 70%;\n  --orbit-ui-hue-l: 42%;\n}\n.theme-dark {\n  --orbit-ui-widget-tint: 5.5%; --orbit-ui-hue-s: 60%; --orbit-ui-hue-l: 52%;\n  --orbit-ui-data-1: #3987e5;\n  --orbit-ui-data-2: #d95926;\n  --orbit-ui-data-3: #199e70;\n  --orbit-ui-data-4: #c98500;\n  --orbit-ui-data-5: #d55181;\n  --orbit-ui-data-6: #3fb950;\n  --orbit-ui-data-7: #9085e9;\n  --orbit-ui-data-8: #e66767;\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 10%, transparent); --orbit-ui-good-text: var(--color-green);\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 85%, var(--text-normal));\n}\nbody, .orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip {\n  --orbit-ui-heat-base: var(--orbit-ui-heat); --orbit-ui-heat-none: color-mix(in srgb, var(--text-normal) 3.5%, transparent);\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 8%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 30%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 52%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 76%, transparent);\n  --orbit-ui-heat-4: var(--orbit-ui-heat-base);\n}\n.theme-dark, .theme-dark :is(.orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip) {\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 32%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 54%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 78%, transparent);\n}\n@supports (color: oklch(from red l c h)) {\n  body { --orbit-ui-data-accent: oklch(from var(--interactive-accent) min(l, .66) c h); }\n  .theme-dark { --orbit-ui-data-accent: oklch(from var(--interactive-accent) max(l, .6) c h); }\n  body, .orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip {\n    --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) min(l, .68) c h);\n  }\n  .theme-dark, .theme-dark :is(.orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip) {\n    --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) max(l, .62) c h);\n  }\n}\n.orbit-ui-widget-grid, .orbit-ui-chart, .orbit-ui-segbar { --no-tooltip: true; }\n.orbit-ui-widget-grid {\n  --orbit-ui-widget-cols: 4; position: relative; display: grid;\n  grid-template-columns: repeat(var(--orbit-ui-widget-cols), minmax(0, 1fr)); grid-auto-rows: var(--orbit-ui-widget-row);\n  grid-auto-flow: row dense; gap: var(--orbit-ui-widget-gap); min-width: 0;\n  & > .orbit-ui-widget > .orbit-ui-widget-body { container-type: size; }\n  &.is-dragging { cursor: grabbing; }\n  &.is-editing > .orbit-ui-widget {\n    outline: 1px dashed var(--orbit-ui-border-strong); outline-offset: -1px; cursor: grab; user-select: none;\n    & > .orbit-ui-widget-body { pointer-events: none; }\n    & .orbit-ui-widget-grip { display: inline-flex; margin-inline: -5px -2px; cursor: grab; touch-action: none; }\n    & :is(.orbit-ui-widget-icon, .orbit-ui-widget-actions, .orbit-ui-widget-busy) { display: none; }\n    & .orbit-ui-widget-sizes { display: inline-flex; margin: -2px -4px -2px 0; }\n    & > button.orbit-ui-widget-remove { display: inline-flex; }\n    &.is-lifted {\n      z-index: 5; outline-color: transparent; background: var(--orbit-ui-chart-surface); box-shadow: var(--orbit-ui-shadow-pop);\n      cursor: grabbing;\n    }\n  }\n}\n.orbit-ui-widget {\n  --no-tooltip: false;\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), var(--orbit-ui-widget-page, var(--orbit-ui-surface)));\n  --orbit-ui-thead-bg: var(--orbit-ui-chart-surface); position: relative; display: flex; flex-direction: column; gap: 10px;\n  box-sizing: border-box; min-width: 0; min-height: 0; padding: var(--orbit-ui-widget-pad);\n  border-radius: var(--orbit-ui-radius-xl); background: var(--orbit-ui-widget-bg); color: var(--text-normal);\n  font: 13px / 1.4 var(--font-interface); text-align: start;\n  &[data-tone] {\n    --orbit-ui-widget-hue: var(--interactive-accent);\n    --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, var(--orbit-ui-widget-page, var(--orbit-ui-surface)));\n    background: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, transparent);\n  }\n  &[data-tone=\"blue\"] { --orbit-ui-widget-hue: var(--color-blue); }\n  &[data-tone=\"cyan\"] { --orbit-ui-widget-hue: var(--color-cyan); }\n  &[data-tone=\"green\"] { --orbit-ui-widget-hue: var(--color-green); }\n  &[data-tone=\"yellow\"] { --orbit-ui-widget-hue: var(--color-yellow); }\n  &[data-tone=\"orange\"] { --orbit-ui-widget-hue: var(--color-orange); }\n  &[data-tone=\"red\"] { --orbit-ui-widget-hue: var(--color-red); }\n  &[data-tone=\"purple\"] { --orbit-ui-widget-hue: var(--color-purple); }\n  &[data-tone=\"pink\"] { --orbit-ui-widget-hue: var(--color-pink); }\n  &:is(:hover, :focus-within) .orbit-ui-widget-actions { opacity: 1; }\n  &.is-empty > .orbit-ui-widget-body { display: none; }\n  & :is(.orbit-ui-widget-grip, .orbit-ui-widget-sizes, .orbit-ui-widget-remove) { display: none; }\n}\n.theme-dark .orbit-ui-widget[data-tone] {\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, var(--orbit-ui-widget-page, var(--orbit-ui-surface)));\n  background: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, transparent);\n}\n.orbit-ui-widget-head {\n  display: flex; flex: none; align-items: center; gap: 6px; height: 20px; min-width: 0; color: var(--text-muted);\n  & > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n}\n.orbit-ui-widget-icon, .orbit-ui-legend-icon { display: inline-flex; flex: none; }\n.orbit-ui-widget-icon { color: var(--text-muted); }\nbody :is(.orbit-ui-widget-icon, .orbit-ui-legend-icon) svg { width: 14px; height: 14px; }\n.orbit-ui-widget-caption, .orbit-ui-stat-label, .orbit-ui-stat-caption,\n.orbit-ui-legend-label, .orbit-ui-chart-tip-label {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\nbody .orbit-ui-widget-title {\n  flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; color: var(--text-muted);\n  font: 500 12.5px / 20px var(--font-interface); letter-spacing: 0; text-overflow: ellipsis; text-transform: none;\n  white-space: nowrap;\n}\n.orbit-ui-widget-caption {\n  flex: 0 100000 auto; color: var(--orbit-ui-caption); font: 12px / 20px var(--font-interface);\n  &::before { content: \"\u00b7\"; margin-inline-end: 6px; }\n}\n.orbit-ui-widget-actions {\n  display: inline-flex; flex: none; align-items: center; gap: 2px; margin: -2px -5px -2px 0; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n  &:empty { display: none; }\n  &:has([aria-expanded=\"true\"]) { opacity: 1; }\n}\n@media (hover: none) { .orbit-ui-widget-actions { opacity: 1; } }\n.orbit-ui-widget-body {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; min-height: 0;\n  margin: -3px; padding: 3px; overflow: hidden auto; scrollbar-width: thin; container: orbit-ui-widget / inline-size;\n  & > :is(.orbit-ui-data-table, .orbit-ui-rows) { margin-inline: -8px; }\n  & > :is(.orbit-ui-chart.mod-spark, .orbit-ui-meter, .orbit-ui-segbar):not(:first-child):is(:last-child, :has(+ .orbit-ui-legend:last-child)) {\n    margin-top: auto;\n  }\n}\n.orbit-ui-widget-empty {\n  display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; padding: 4px;\n  color: var(--text-faint); font-size: 12.5px; line-height: 1.4; text-align: center;\n}\n.orbit-ui-widget-foot {\n  display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 12px;\n  line-height: 1.35;\n  &:empty { display: none; }\n}\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button {\n  width: auto; min-width: 24px; height: 20px; padding: 0 5px; color: var(--text-faint);\n  &:hover:not(:disabled) { color: var(--text-muted); }\n  &[aria-checked=\"true\"] { color: var(--text-normal); }\n}\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove {\n  position: absolute; z-index: 2; top: -7px; inset-inline-start: -7px; width: 22px; height: 22px; min-width: 22px;\n  border-radius: 50%; background: var(--orbit-ui-pop-bg);\n  box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); cursor: pointer;\n  &:hover:not(:disabled) {\n    background: var(--orbit-ui-pop-bg); color: var(--text-error);\n    box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px rgba(var(--color-red-rgb), .45);\n  }\n  & svg { width: 12px; height: 12px; stroke-width: 2.5px; }\n}\n.orbit-ui-widget-slot {\n  position: absolute; z-index: 0; top: 0; left: 0; box-sizing: border-box;\n  border: 1.5px dashed hsla(var(--interactive-accent-hsl), .5); border-radius: var(--orbit-ui-radius-xl);\n  background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-stat {\n  --orbit-ui-stat-size: 28px; display: flex; flex-direction: column; gap: 6px; min-width: 0;\n  &.mod-s {\n    --orbit-ui-stat-size: 16px; gap: 3px;\n    & .orbit-ui-stat-label { font-size: 12px; font-weight: 400; }\n    & .orbit-ui-stat-value { letter-spacing: -.01em; }\n    & .orbit-ui-stat-unit { font-size: 12px; }\n  }\n  &.mod-l { --orbit-ui-stat-size: 40px; }\n  &.mod-hero { --orbit-ui-stat-size: 56px; gap: 8px; }\n}\n@container orbit-ui-widget (min-width: 240px) or (min-height: 150px) {\n  .orbit-ui-stat.mod-auto { --orbit-ui-stat-size: 40px; }\n}\n.orbit-ui-stat-label { color: var(--text-muted); font: 500 12.5px / 1.3 var(--font-interface); }\n.orbit-ui-stat-figure {\n  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0;\n  & > .orbit-ui-delta { align-self: center; }\n}\n.orbit-ui-stat-number { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; white-space: nowrap; }\n.orbit-ui-stat-value {\n  color: var(--text-normal); font: 600 var(--orbit-ui-stat-size) / 1 var(--font-interface);\n  font-variant-numeric: proportional-nums; letter-spacing: -.025em;\n}\n.orbit-ui-stat-unit { color: var(--text-muted); font: 500 max(12px, calc(var(--orbit-ui-stat-size) * .42)) / 1 var(--font-interface); }\n.orbit-ui-stat-caption { color: var(--orbit-ui-caption); font: 12px / 1.35 var(--font-interface); }\n.orbit-ui-delta {\n  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;\n  background: var(--orbit-ui-well); color: var(--text-muted); font: 600 11.5px / 1 var(--font-interface);\n  font-variant-numeric: tabular-nums; white-space: nowrap;\n  &:not([data-direction]) { padding-inline: 7px; }\n  &[data-trend=\"good\"] { background: color-mix(in srgb, var(--orbit-ui-good) 14%, transparent); color: var(--orbit-ui-good-text); }\n  &[data-trend=\"bad\"] { background: color-mix(in srgb, var(--orbit-ui-bad) 12%, transparent); color: var(--orbit-ui-bad-text); }\n}\n.orbit-ui-delta-mark { flex: none; }\n.orbit-ui-segbar {\n  display: flex; gap: 2px; min-width: 0; height: 8px;\n  &:hover > .orbit-ui-segbar-part:not(:hover),\n  &:has(> :focus-visible) > .orbit-ui-segbar-part:not(:focus-visible) { opacity: .45; }\n  &.mod-tall { height: 28px; & > .orbit-ui-segbar-part { border-radius: 4px; &::before { inset: 0; } } }\n}\n.orbit-ui-segbar-part {\n  --orbit-ui-part: var(--orbit-ui-data-accent); position: relative; display: flex; flex: 0 1 0; align-items: center;\n  min-width: 2px; border-radius: 2px; background: var(--orbit-ui-part); outline: none;\n  transition: opacity var(--orbit-ui-fast) ease;\n  &:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }\n  &:last-child { border-start-end-radius: 4px; border-end-end-radius: 4px; }\n  &::before { content: \"\"; position: absolute; inset: -8px 0; }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\n  &.is-light > .orbit-ui-segbar-text { color: #0b0b0b; }\n}\n.orbit-ui-segbar-text {\n  padding-inline: 7px; color: #fff; font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  &.is-clipped { visibility: hidden; }\n}\n.orbit-ui-meter {\n  --orbit-ui-meter: var(--orbit-ui-data-accent); position: relative; height: 8px; min-width: 0; overflow: hidden;\n  border-radius: 999px; background: color-mix(in srgb, var(--orbit-ui-meter) 18%, transparent);\n  &:dir(rtl) > .orbit-ui-meter-fill { transform: translateX(calc((1 - var(--orbit-ui-meter-ratio, 1)) * 100%)); }\n}\n.orbit-ui-meter-fill {\n  display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter);\n  transform: translateX(calc((var(--orbit-ui-meter-ratio, 1) - 1) * 100%));\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-legend {\n  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-muted);\n  font: 12px / 20px var(--font-interface);\n}\n.orbit-ui-legend-item {\n  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;\n  &[aria-pressed=\"false\"] > .orbit-ui-legend-key { opacity: .35; }\n}\nbody button.orbit-ui-legend-item {\n  height: 20px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n  &[aria-pressed=\"false\"] { color: var(--text-faint); }\n}\n.orbit-ui-legend-key {\n  --orbit-ui-key: var(--orbit-ui-data-accent); flex: none; width: 8px; height: 8px; border-radius: 2px;\n  background: var(--orbit-ui-key);\n  &[data-shape=\"line\"] { width: 12px; height: 3px; border-radius: 2px; }\n  &[data-shape=\"dash\"] {\n    width: 12px; height: 3px; border-radius: 0;\n    background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 8px, var(--orbit-ui-key) 8px);\n  }\n  &[data-shape=\"dot\"] { border-radius: 50%; }\n}\n.orbit-ui-legend-value { color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; }\n.orbit-ui-chart-tip {\n  position: fixed; z-index: var(--layer-tooltip, 70); top: 0; left: 0; display: flex; flex-direction: column; gap: 3px;\n  box-sizing: border-box; min-width: 112px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 10px;\n  border: var(--orbit-ui-hairline); border-radius: 8px; background: var(--orbit-ui-pop-bg);\n  box-shadow: var(--orbit-ui-shadow-pop); color: var(--text-normal); font: 12px / 1.35 var(--font-interface);\n  pointer-events: none;\n  &:not(:has(.orbit-ui-chart-tip-key:not(.is-empty))) {\n    & .orbit-ui-chart-tip-row { grid-template-columns: minmax(0, 1fr) auto; }\n    & .orbit-ui-chart-tip-key { display: none; }\n  }\n}\n.orbit-ui-chart-tip-title {\n  margin-bottom: 3px; overflow: hidden; color: var(--text-normal); font-weight: 600; text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-chart-tip-row {\n  display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 18px;\n  &.is-total { margin-top: 2px; padding-top: 4px; border-top: var(--orbit-ui-hairline); }\n}\n.orbit-ui-chart-tip-key {\n  --orbit-ui-key: var(--text-muted); width: 10px; height: 3px; border-radius: 2px; background: var(--orbit-ui-key);\n  &[data-shape=\"square\"] { width: 8px; height: 8px; border-radius: 2px; }\n  &[data-shape=\"dot\"] { width: 8px; height: 8px; border-radius: 50%; }\n  &[data-shape=\"dash\"] {\n    border-radius: 0;\n    background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 6px, var(--orbit-ui-key) 6px);\n  }\n  &.is-empty { visibility: hidden; }\n}\n.orbit-ui-chart-tip-label { color: var(--text-muted); }\n.orbit-ui-chart-tip-value {\n  color: var(--text-normal); font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap;\n}\n.orbit-ui-data-table {\n  min-width: 0;\n  &.mod-static > .orbit-ui-thead { position: static; }\n  & > .orbit-ui-row { font-size: 12.5px; }\n  & .orbit-ui-cell.mod-num { color: var(--text-normal); font-size: 12.5px; }\n  & .orbit-ui-cell.is-zero { color: var(--text-faint); }\n}\n.orbit-ui-th-cell {\n  display: flex; justify-content: flex-start; min-width: 0;\n  &.mod-num { justify-content: flex-end; }\n  & > .orbit-ui-th { justify-content: flex-start; max-width: calc(100% + 8px); }\n  &:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) > .orbit-ui-th {\n    color: var(--text-normal);\n    &::after {\n      content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n      border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;\n      transform: translateY(-1.5px) rotate(45deg);\n    }\n  }\n  &[aria-sort=\"ascending\"] > .orbit-ui-th::after { transform: translateY(1.5px) rotate(-135deg); }\n}\n.orbit-ui-th-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n.orbit-ui-chart {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%;\n  min-width: 0; min-height: 0; color: var(--orbit-ui-data-text); font: 11px / 1 var(--font-interface); outline: none;\n  &.has-height { flex: none; }\n  &:focus-visible { border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n  & > .orbit-ui-legend { margin-top: -2px; }\n  &.mod-heatmap > .orbit-ui-chart-plot { display: flex; flex-direction: column; justify-content: safe center; }\n}\n.orbit-ui-chart-plot { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }\n.orbit-ui-chart-svg {\n  position: absolute; inset: 0; display: block; overflow: visible;\n  &.mod-static { position: static; }\n  &.is-picked .orbit-ui-net-link.is-picked-on { stroke: var(--orbit-ui-net-pick); opacity: .75; }\n  &.is-focus {\n    & .orbit-ui-net-link {\n      opacity: .07;\n      &.is-focus-on { stroke: var(--orbit-ui-net-focus); opacity: .85; }\n    }\n    & .orbit-ui-net-node:not(.is-focus-near) { opacity: .3; }\n  }\n}\n.orbit-ui-chart-rule, .orbit-ui-chart-base, .orbit-ui-chart-crosshair, .orbit-ui-chart-selected {\n  stroke-width: 1px; shape-rendering: crispEdges;\n}\n.orbit-ui-chart-rule { stroke: var(--orbit-ui-data-grid); }\n.orbit-ui-chart-base, .orbit-ui-chart-crosshair { stroke: var(--orbit-ui-data-axis); }\n.orbit-ui-chart-selected { stroke: var(--orbit-ui-data-accent); }\n.orbit-ui-chart-tick {\n  fill: var(--orbit-ui-data-text); font-size: 11px; font-variant-numeric: tabular-nums;\n  &.mod-heat { font-size: 10.5px; }\n}\n.orbit-ui-chart-line {\n  fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round;\n  &.is-dashed { stroke-dasharray: 4 4; }\n}\n.orbit-ui-chart-area { stroke: none; }\n.orbit-ui-chart-dot, .orbit-ui-net-dot {\n  stroke: var(--orbit-ui-chart-surface); stroke-width: 4px; paint-order: stroke;\n}\n.orbit-ui-chart-dot.mod-spark { r: 3.5px; }\n.orbit-ui-chart-end { fill: var(--orbit-ui-data-text); font-size: 11.5px; }\n.orbit-ui-chart-leader { fill: none; stroke: var(--orbit-ui-data-axis); stroke-width: 1px; }\n.orbit-ui-chart-band {\n  fill: var(--orbit-ui-hover);\n  &.is-selected { visibility: visible; fill: var(--orbit-ui-accent-soft); }\n}\n.orbit-ui-chart-hit { fill: transparent; pointer-events: all; }\n:is(\n  .orbit-ui-chart-crosshair, .orbit-ui-chart-dot.is-hover, .orbit-ui-chart-band,\n  .orbit-ui-heat-ring, .orbit-ui-punch-ring\n):not(.is-shown, .is-selected) { visibility: hidden; }\n.orbit-ui-chart-empty {\n  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint);\n  font-size: 12.5px;\n}\n:is(.orbit-ui-heat-cell, .orbit-ui-heat-swatch) {\n  --orbit-heat-c: var(--orbit-ui-heat-0);\n  &[data-level=\"none\"] { --orbit-heat-c: var(--orbit-ui-heat-none); }\n  &[data-level=\"1\"] { --orbit-heat-c: var(--orbit-ui-heat-1); }\n  &[data-level=\"2\"] { --orbit-heat-c: var(--orbit-ui-heat-2); }\n  &[data-level=\"3\"] { --orbit-heat-c: var(--orbit-ui-heat-3); }\n  &[data-level=\"4\"] { --orbit-heat-c: var(--orbit-ui-heat-4); }\n}\n.orbit-ui-heat-cell { fill: var(--orbit-heat-c); }\n.orbit-ui-heat-ring {\n  fill: none;\n  stroke: var(--text-normal);\n  stroke-opacity: .6;\n  stroke-width: 1.5px;\n  &.is-selected {\n    stroke: var(--orbit-ui-data-accent);\n    stroke-opacity: 1;\n    stroke-width: 2px;\n  }\n}\n.orbit-ui-heat-foot {\n  display: flex;\n  flex: none;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 3px;\n  max-width: 100%;\n  margin-top: 6px;\n  color: var(--text-faint);\n  font: 11px / 1 var(--font-interface);\n}\n.orbit-ui-heat-word { padding-inline: 4px; }\n.orbit-ui-heat-swatch {\n  width: var(--orbit-ui-heat-cell, 10px);\n  height: var(--orbit-ui-heat-cell, 10px);\n  border-radius: 2px;\n  background: var(--orbit-heat-c);\n}\n.orbit-ui-punch-dots { --orbit-ui-punch: var(--orbit-ui-data-accent); }\n.orbit-ui-punch-dot { fill: var(--orbit-ui-punch); &.is-empty { fill: var(--orbit-ui-data-axis); } }\n.orbit-ui-punch-ring { fill: none; stroke: var(--text-normal); stroke-opacity: .55; stroke-width: 1.5px; }\n.orbit-ui-net-link {\n  fill: none; stroke: var(--orbit-ui-data-link); stroke-linecap: round; opacity: var(--orbit-ui-net-alpha, .3);\n  transition: opacity var(--orbit-ui-fast) ease, stroke var(--orbit-ui-fast) ease;\n}\n.orbit-ui-net-hit { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }\n.orbit-ui-net-node { cursor: pointer; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-net-target { fill: transparent; }\n.orbit-ui-net-label { fill: var(--text-normal); font-size: 11.5px; font-weight: 500; }\n.orbit-ui-net-selected { fill: none; stroke: var(--orbit-ui-data-accent); stroke-width: 2px; }\n.orbit-ui-net-icons {\n  position: absolute; inset: 0; pointer-events: none;\n  &.is-focus > .orbit-ui-net-icon:not(.is-focus-near) { opacity: .3; }\n}\n.orbit-ui-net-icon {\n  position: absolute; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%;\n  transition: opacity var(--orbit-ui-fast) ease;\n  & > * { flex: none; max-width: 100%; max-height: 100%; }\n}\n.orbit-ui-cloud { --orbit-ui-cloud: var(--orbit-ui-data-accent); position: absolute; inset: 0; }\n.orbit-ui-cloud-word {\n  position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 4px;\n  font-family: var(--font-interface); line-height: 1; letter-spacing: -.01em; white-space: nowrap;\n  transition: background-color var(--orbit-ui-feedback) ease;\n  &.is-tier-1 { color: var(--orbit-ui-cloud); }\n  &.is-tier-2 { color: color-mix(in oklab, var(--orbit-ui-cloud) 60%, var(--text-normal)); }\n  &.is-tier-3 { color: color-mix(in oklab, var(--orbit-ui-cloud) 32%, var(--text-muted)); }\n}\nbody button.orbit-ui-cloud-word {\n  padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; cursor: pointer;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n}\n@supports (color: oklch(from red l c h)) {\n  .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) min(l, .6) c h); }\n  .theme-dark .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) max(l, .72) c h); }\n}\nbody .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }\nbody :is(\n  .orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon,\n  .orbit-ui-widget-caption, .orbit-ui-widget-actions, .orbit-ui-widget-body, .orbit-ui-widget-empty,\n  .orbit-ui-widget-foot, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip,\n  .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes,\n  .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove,\n  .orbit-ui-stat, .orbit-ui-stat-label, .orbit-ui-stat-figure, .orbit-ui-stat-number,\n  .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta, .orbit-ui-segbar,\n  .orbit-ui-segbar-part, .orbit-ui-meter, .orbit-ui-meter-fill, .orbit-ui-legend,\n  .orbit-ui-legend-item, .orbit-ui-legend-icon, .orbit-ui-chart-tip, .orbit-ui-chart-tip-row,\n  .orbit-ui-th-cell, .orbit-ui-chart, .orbit-ui-chart-svg, .orbit-ui-chart-empty,\n  .orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot, .orbit-ui-heat-foot,\n  .orbit-ui-net-icon, .orbit-ui-cloud-word\n)[hidden] { display: none; }\n";
-},
-"orbit-core/styles/structures.css": (module, exports) => {
-module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(8px - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: 8px; }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: 13px; }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: 4px; }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\";\n  position: absolute;\n  inset-block: 10px;\n  inset-inline-start: -1px;\n  width: 3px;\n  border-radius: 0 3px 3px 0;\n  background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0;\n  color: var(--text-normal);\n  font: 650 20px / 1.3 var(--font-interface);\n  letter-spacing: -.01em;\n  overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: 17px; }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead {\n  margin: 0;\n  color: var(--text-muted);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.orbit-ui-dialog-body, .orbit-ui-clamped, .orbit-ui-list-wrap {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n.orbit-ui-dialog-status { margin-top: 16px; }\n.orbit-ui-dialog-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-section-note, .orbit-ui-pane-header > .orbit-ui-pane-name {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-section-note { color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.3 var(--font-interface); }\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body {\n  animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-meta > .has-sep::after {\n  content: \"\\2060\u00b7\";\n  margin-inline-start: 8px;\n  color: var(--text-faint);\n  font-style: normal;\n  font-weight: 400;\n}\n.orbit-ui-meta > .has-sep.is-box {\n  position: relative;\n  margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute;\n  top: 50%;\n  inset-inline-start: 100%;\n  transform: translateY(-50%);\n  font: var(--orbit-ui-meta-size) / 1 var(--font-interface);\n  letter-spacing: normal;\n}\n.orbit-ui-clamped { align-items: flex-start; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute;\n  top: 0;\n  inset-inline-start: 0;\n  width: 0;\n  height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden;\n  pointer-events: none;\n}\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: 4px 0 0; color: var(--text-error); font-size: 12px; line-height: 1.4; }\n.orbit-ui-list-trail, .orbit-ui-pane-actions {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 2px;\n}\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative;\n  z-index: var(--orbit-ui-z-float);\n  background-color: var(--orbit-ui-surface);\n  box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing;\n  will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n.orbit-ui-pane-bar {\n  display: flex;\n  flex: none;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto;\n  justify-content: flex-start;\n  width: auto;\n  height: auto;\n  min-width: 0;\n  margin: 0;\n  padding: 4px 8px 4px 0;\n  border: 0;\n  border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent;\n  box-shadow: none;\n  color: var(--text-muted);\n  font: 600 12px / 1.3 var(--font-interface);\n  letter-spacing: .02em;\n  text-align: start;\n  cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible {\n  outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header { transition: none; }\n}\n.orbit-ui-card-lead[hidden], .orbit-ui-dialog-body[hidden], .orbit-ui-dialog-actions[hidden],\n.orbit-ui-clamped[hidden], .orbit-ui-list-wrap[hidden], .orbit-ui-list-trail[hidden],\n.orbit-ui-pane-bar[hidden], .orbit-ui-pane-actions[hidden] { display: none; }\n";
-},
-"orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip {\n  position: relative; display: inline-flex; align-items: center;\n  &.is-removable { margin-inline-end: 4px; }\n}\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
 },
 "orbit-core/ui/kit-styles-runtime.js": (module, exports) => {
 "use strict";
@@ -3001,11 +2914,65 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 
 const safeNotePath = (p, excludedPattern = EXCLUDED_FOLDER_SEGMENT) => safePath(p, "md") && p.length > 3 && p.split("/").every(part => !excludedPattern.test(part));
 const parentFolders = p => { const parts = String(p || "").split("/").slice(0, -1); return parts.map((_, i) => parts.slice(0, i + 1).join("/")); };
+const WRITE_QUEUES = new Map();
+
+function statMtimeMs(info) {
+  if (!info || typeof info !== "object") return NaN;
+  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
+  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
+  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
+}
+
+async function ensureParentDirs(adapter, filePath) {
+  const slash = filePath.lastIndexOf("/");
+  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
+  const folder = filePath.slice(0, slash);
+  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
+  try { await adapter.mkdir(folder); return; } catch {}
+  const parts = folder.split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
+  }
+}
+
+function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
+  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
+  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
+  const next = (async () => {
+    if (prev) await prev.catch(() => {});
+    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+    if (base) {
+      assertPhysicalPath(base, filePath);
+      const fs = require("node:fs"), pathMod = require("node:path");
+      if (fs.existsSync(base)) {
+        const target = pathMod.join(base, ...filePath.split("/"));
+        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
+        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
+        let moved = false;
+        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
+        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
+        return;
+      }
+    }
+    const slash = filePath.lastIndexOf("/");
+    if (slash > 0 && typeof adapter.mkdir === "function") {
+      const folder = filePath.slice(0, slash);
+      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
+        try { await adapter.mkdir(folder); }
+        catch { await ensureParentDirs(adapter, filePath); }
+      }
+    }
+    await adapter.write(filePath, content);
+  })();
+  WRITE_QUEUES.set(key, next);
+  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
+}
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
   normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
-  forgetPhysicalPaths, assertPhysicalPath, parentFolders,
+  forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile,
 };
 
 },
@@ -5824,13 +5791,16 @@ const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const fieldValue = (k, v, f) => (has(v, f) ? v[f] : OPTIONAL[k]?.[f]);
 const clone = v => JSON.parse(JSON.stringify(v));
-const freeze = v => {
-  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
-    Object.freeze(v);
-    for (const i of Array.isArray(v) ? v : Object.values(v)) freeze(i);
+function freeze(v) {
+  if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
+  Object.freeze(v);
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) freeze(v[i]);
+  } else {
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) freeze(v[k]);
   }
   return v;
-};
+}
 const inBatches = async (items, size, work) => {
   for (let at = 0; at < items.length; at += size) {
     await Promise.all(items.slice(at, at + size).map(work));
@@ -5855,14 +5825,26 @@ const array = (v, max, check, name) => ensure(
   Array.isArray(v) && v.length <= max && v.every(check) && new Set(v.map(stable)).size === v.length,
   `Invalid ${name}.`,
 );
-const iso = v => {
-  try { return typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && new Date(v).toISOString() === v; }
-  catch { return false; }
-};
-const date = v => {
-  try { return /^\d{4}-\d\d-\d\d$/.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v; }
-  catch { return false; }
-};
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isDig = (s, i) => { const c = s.charCodeAt(i); return c >= 48 && c <= 57; };
+const dig2 = (s, i) => (s.charCodeAt(i) - 48) * 10 + (s.charCodeAt(i + 1) - 48);
+function validYmd(s) {
+  if (!isDig(s, 0) || !isDig(s, 1) || !isDig(s, 2) || !isDig(s, 3) || !isDig(s, 5) || !isDig(s, 6) || !isDig(s, 8) || !isDig(s, 9)) return false;
+  const y = dig2(s, 0) * 100 + dig2(s, 2), m = dig2(s, 5), d = dig2(s, 8);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxD = m === 2 && (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : MONTH_DAYS[m];
+  return d <= maxD;
+}
+function iso(v) {
+  if (typeof v !== "string" || v.length !== 24 || v.charCodeAt(4) !== 45 || v.charCodeAt(7) !== 45
+    || v.charCodeAt(10) !== 84 || v.charCodeAt(13) !== 58 || v.charCodeAt(16) !== 58
+    || v.charCodeAt(19) !== 46 || v.charCodeAt(23) !== 90) return false;
+  if (!validYmd(v)) return false;
+  if (!isDig(v, 11) || !isDig(v, 12) || !isDig(v, 14) || !isDig(v, 15) || !isDig(v, 17) || !isDig(v, 18)
+    || !isDig(v, 20) || !isDig(v, 21) || !isDig(v, 22)) return false;
+  return dig2(v, 11) <= 23 && dig2(v, 14) <= 59 && dig2(v, 17) <= 59;
+}
+const date = v => typeof v === "string" && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45 && validYmd(v);
 
 function stampAfter(...times) {
   const now = Date.now();
@@ -6377,7 +6359,12 @@ function safeSlice(text, start = 0, end = undefined) {
   if (b > a && b < len && s.charCodeAt(b - 1) >= 0xd800 && s.charCodeAt(b - 1) <= 0xdbff && s.charCodeAt(b) >= 0xdc00 && s.charCodeAt(b) <= 0xdfff) b--;
   return s.slice(a, b);
 }
+function isFastIsoUtc(s) {
+  return typeof s === "string" && s.length === 24 && s.charCodeAt(23) === 90 && s.charCodeAt(10) === 84
+    && s.charCodeAt(4) === 45 && s.charCodeAt(7) === 45 && s.charCodeAt(0) >= 48 && s.charCodeAt(0) <= 57;
+}
 function compareIsoTime(a, b) {
+  if (isFastIsoUtc(a) && isFastIsoUtc(b)) return a < b ? -1 : a > b ? 1 : 0;
   const ta = typeof a === "number" ? a : Date.parse(String(a ?? "")), tb = typeof b === "number" ? b : Date.parse(String(b ?? ""));
   const fa = Number.isFinite(ta), fb = Number.isFinite(tb);
   if (fa && fb) return ta - tb;
@@ -6584,16 +6571,42 @@ function parseSimpleFrontmatterYaml(yamlText) {
   return result;
 }
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
-  const source = String(raw ?? ""), clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const openMatch = /^---[ \t]*\r?\n/.exec(clean);
-  if (!openMatch) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: clean, prefix: "", offset: 0 };
-  const bomLen = source.length - clean.length, lines = clean.split(/\r?\n/);
-  const closeIdx = lines.findIndex((l, idx) => idx > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l));
-  if (closeIdx < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: clean, prefix: "", offset: 0 };
-  const fmText = lines.slice(1, closeIdx).join("\n");
-  let prefixEnd = openMatch[0].length;
-  for (let i = 1; i <= closeIdx; i++) { const nl = clean.indexOf("\n", prefixEnd); prefixEnd = nl >= 0 ? nl + 1 : clean.length; }
-  const prefix = source.slice(0, bomLen + prefixEnd), body = source.slice(bomLen + prefixEnd), offset = closeIdx + 1;
+  const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (source.charCodeAt(bomLen) !== 45 || source.charCodeAt(bomLen + 1) !== 45 || source.charCodeAt(bomLen + 2) !== 45) {
+    return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  }
+  const firstNl = source.indexOf("\n", bomLen);
+  if (firstNl < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  let firstEnd = firstNl;
+  if (firstEnd > bomLen && source.charCodeAt(firstEnd - 1) === 13) firstEnd--;
+  for (let i = bomLen + 3; i < firstEnd; i++) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  }
+  let at = firstNl + 1, lineIdx = 1, closeStart = -1, prefixEnd = -1;
+  while (at <= source.length) {
+    const nl = source.indexOf("\n", at), end = nl < 0 ? source.length : nl;
+    let trimEnd = end;
+    if (trimEnd > at && source.charCodeAt(trimEnd - 1) === 13) trimEnd--;
+    if (trimEnd - at >= 3) {
+      const c0 = source.charCodeAt(at);
+      if ((c0 === 45 && source.charCodeAt(at + 1) === 45 && source.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && source.charCodeAt(at + 1) === 46 && source.charCodeAt(at + 2) === 46)) {
+        let onlyWs = true;
+        for (let i = at + 3; i < trimEnd; i++) { const c = source.charCodeAt(i); if (c !== 32 && c !== 9) { onlyWs = false; break; } }
+        if (onlyWs) { closeStart = at; prefixEnd = nl < 0 ? source.length : nl + 1; break; }
+      }
+    }
+    if (nl < 0) break;
+    at = nl + 1;
+    lineIdx++;
+  }
+  if (closeStart < 0) return { properties: {}, frontmatter: "", hasFrontmatter: false, body: bomLen ? source.slice(1) : source, prefix: "", offset: 0 };
+  let fmSlice = source.slice(firstNl + 1, closeStart);
+  if (fmSlice.endsWith("\n")) fmSlice = fmSlice.slice(0, -1);
+  if (fmSlice.endsWith("\r")) fmSlice = fmSlice.slice(0, -1);
+  const fmText = fmSlice.includes("\r") ? fmSlice.replace(/\r\n/g, "\n") : fmSlice;
+  const prefix = source.slice(0, prefixEnd), body = source.slice(prefixEnd), offset = lineIdx + 1;
   if (!fmText) return { properties: {}, frontmatter: "", hasFrontmatter: true, body, prefix, offset };
   const properties = typeof parseYaml === "function" ? parseYaml(fmText) || {} : {};
   if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
@@ -7184,6 +7197,15 @@ function canonicalValue(key, value) {
   if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
+function samePropVal(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  return false;
+}
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
@@ -7192,24 +7214,35 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
     if (next === undefined) { kept.push(key); continue; }
     if ((next === null || (Array.isArray(next) && !next.length)) && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
     if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+    if (!samePropVal(next, fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
   }
   return { frontmatter: fm, changes, kept };
 }
 
 function frontMatterScan(text) {
   if (typeof text !== "string") return { block: null, overLimit: false };
-  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return { block: null, overLimit: false };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) return { block: null, overLimit: false };
+  const c3 = text.charCodeAt(bom + 3);
+  let eol, start;
+  if (c3 === 10) { eol = "\n"; start = bom + 4; }
+  else if (c3 === 13 && text.charCodeAt(bom + 4) === 10) { eol = "\r\n"; start = bom + 5; }
+  else return { block: null, overLimit: false };
   const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+  for (let at = start, count = 0; count <= MAX_LINES; count++) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---" || line === "...") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    const lineEnd = end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    if (lineEnd - at === 3) {
+      const c0 = text.charCodeAt(at);
+      if ((c0 === 45 && text.charCodeAt(at + 1) === 45 && text.charCodeAt(at + 2) === 45)
+        || (c0 === 46 && text.charCodeAt(at + 1) === 46 && text.charCodeAt(at + 2) === 46)) {
+        return { block: { bom: Boolean(bom), eol, to: at + 3, lines }, overLimit: false };
+      }
+    }
     if (last) return { block: null, overLimit: false };
-    lines.push(line);
+    lines.push(text.slice(at, lineEnd));
     at = end + 1;
   }
   return { block: null, overLimit: true };
@@ -7566,6 +7599,10 @@ const ROSTER_MENTION = /(?<=^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hir
 const LOGIN_MENTION = /(?<=^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
 const BROADCAST_MENTION = /(?<=^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu;
 const INLINE_SPACE = /[ \t]/;
+const HAS_LITERAL = /[`<[\]\\$~]|%%|https?:\/\//;
+const LINE_BLOCK_HINT = /[`~$]/;
+const INLINE_HIT = /[`\\$]|<!--|%%|https?:\/\/|!?\[/g;
+const MASK_CACHE = new Map(), MASK_CACHE_MAX = 32;
 
 const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
 const ownVoteLine = text => String(text ?? "").split("\n").some((line, i) => i > 0 && voteFenceLine(line));
@@ -7608,7 +7645,10 @@ function createInlineScanner(text) {
   };
   return function nextInline(from, lineEnd) {
     const len = text.length;
-    for (let i = from; i < lineEnd; i++) {
+    INLINE_HIT.lastIndex = from;
+    for (let hit; (hit = INLINE_HIT.exec(text));) {
+      const i = hit.index;
+      if (i >= lineEnd) return null;
       const ch = text[i];
       if (ch === "`") {
         let k = 1;
@@ -7625,14 +7665,14 @@ function createInlineScanner(text) {
           }
           failTicks.add(k);
         }
-        i += k - 1;
-      } else if (ch === "<" && text.startsWith("<!--", i)) {
+        INLINE_HIT.lastIndex = i + k;
+      } else if (ch === "<") {
         const close = text.indexOf("-->", i + 4);
         return { index: i, end: close < 0 ? len : close + 3, openComment: close < 0 };
-      } else if (ch === "%" && text[i + 1] === "%") {
+      } else if (ch === "%") {
         const close = text.indexOf("%%", i + 2);
         return { index: i, end: close < 0 ? len : close + 2, openComment: close < 0 };
-      } else if (ch === "h" && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
+      } else if (ch === "h") {
         let j = i + 7;
         while (j < lineEnd && !/\s/.test(text[j])) j++;
         return { index: i, end: j, openComment: false };
@@ -7640,12 +7680,19 @@ function createInlineScanner(text) {
         let j = i + 2;
         while (j < lineEnd && text[j] !== "[" && text[j] !== "]") j++;
         if (j + 1 < lineEnd && text[j] === "]" && text[j + 1] === "]") return { index: i, end: j + 2, openComment: false };
-      } else if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
+        const rb = text.indexOf("]", i + 1);
+        if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
+          const rp = text.indexOf(")", rb + 2);
+          if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
+        }
+        INLINE_HIT.lastIndex = i + 1;
+      } else if (ch === "[" || ch === "!") {
         const rb = text.indexOf("]", (ch === "!" ? i + 1 : i) + 1);
         if (rb >= 0 && rb < lineEnd && text[rb + 1] === "(") {
           const rp = text.indexOf(")", rb + 2);
           if (rp >= 0 && rp < lineEnd) return { index: i, end: rp + 1, openComment: false };
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "\\") {
         const next = text[i + 1];
         if (next === "@") return { index: i, end: i + 2, openComment: false };
@@ -7660,6 +7707,7 @@ function createInlineScanner(text) {
             noBMath = true;
           }
         }
+        INLINE_HIT.lastIndex = i + 1;
       } else if (ch === "$" && !oddBackslashes(text, i) && text[i - 1] !== "$") {
         if (text[i + 1] === "$") {
           if (text[i + 2] !== "$") {
@@ -7670,7 +7718,9 @@ function createInlineScanner(text) {
               noDMath = true;
             }
           }
-          while (i + 1 < lineEnd && text[i + 1] === "$") i++;
+          let k = i + 1;
+          while (k < lineEnd && text[k] === "$") k++;
+          INLINE_HIT.lastIndex = k;
         } else if (i + 1 < lineEnd && !/\s/.test(text[i + 1])) {
           for (let j = i + 1; j < lineEnd; j++) {
             if (text[j] === "\\") { j++; continue; }
@@ -7681,8 +7731,9 @@ function createInlineScanner(text) {
               break;
             }
           }
-        }
-      }
+          INLINE_HIT.lastIndex = i + 1;
+        } else INLINE_HIT.lastIndex = i + 1;
+      } else INLINE_HIT.lastIndex = i + 1;
     }
     return null;
   };
@@ -7703,14 +7754,17 @@ function literalLayout(text) {
       if (close >= 0) state.math = false;
       at = close < 0 ? end : close + 2;
     } else {
-      const line = stripCr(text.slice(start, end)), lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
-      const fence = fenceOpener(rest);
-      if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
-      else if (DISPLAY_MATH_OPEN.test(rest)) {
-        const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
-        masks.push([start, close < 0 ? end : close + 2]);
-        if (close < 0) state.math = true;
-        at = close < 0 ? end : close + 2;
+      const line = stripCr(text.slice(start, end));
+      if (LINE_BLOCK_HINT.test(line)) {
+        const lead = CONTAINER_LEAD.exec(line)[0].length, rest = line.slice(lead);
+        const fence = fenceOpener(rest);
+        if (fence) { state.fence = fence; masks.push([start, end]); at = end; }
+        else if (DISPLAY_MATH_OPEN.test(rest)) {
+          const close = displayMathClose(text, text.indexOf("$$", start + lead) + 2, end);
+          masks.push([start, close < 0 ? end : close + 2]);
+          if (close < 0) state.math = true;
+          at = close < 0 ? end : close + 2;
+        }
       }
     }
     while (at < end) {
@@ -7728,13 +7782,27 @@ function literalLayout(text) {
 }
 
 function maskLiterals(text) {
-  const source = String(text ?? ""), { masks } = literalLayout(source);
-  if (!masks.length) return source;
-  const parts = [];
-  let last = 0;
-  for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
-  parts.push(source.slice(last));
-  return parts.join("");
+  const source = String(text ?? "");
+  if (!source || !HAS_LITERAL.test(source)) return source;
+  const cacheable = source.length <= 65536;
+  if (cacheable) {
+    const hit = MASK_CACHE.get(source);
+    if (hit !== undefined) { MASK_CACHE.delete(source); MASK_CACHE.set(source, hit); return hit; }
+  }
+  const { masks } = literalLayout(source);
+  let out = source;
+  if (masks.length) {
+    const parts = [];
+    let last = 0;
+    for (const [from, to] of masks) { parts.push(source.slice(last, from), source.slice(from, to).replace(/[^\r\n]/g, " ")); last = to; }
+    parts.push(source.slice(last));
+    out = parts.join("");
+  }
+  if (cacheable) {
+    if (MASK_CACHE.size >= MASK_CACHE_MAX) MASK_CACHE.delete(MASK_CACHE.keys().next().value);
+    MASK_CACHE.set(source, out);
+  }
+  return out;
 }
 
 function literalContextAtEnd(text) {
@@ -7772,11 +7840,28 @@ function rosterFields(members) {
   }
   return f;
 }
+function rosterMatches(list, fields) {
+  let idx = 0;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (fields[idx++] !== m) return false;
+    if (!m || typeof m !== "object") continue;
+    const a = Array.isArray(m.aliases) ? m.aliases : null;
+    if (fields[idx++] !== m.id || fields[idx++] !== m.login || fields[idx++] !== m.label || fields[idx++] !== m.alias || fields[idx++] !== a) return false;
+    if (a) {
+      if (fields[idx++] !== a.length) return false;
+      for (let j = 0; j < a.length; j++) if (fields[idx++] !== a[j]) return false;
+    }
+  }
+  return idx === fields.length;
+}
 function rosterIndex(members = []) {
-  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list), fields = rosterFields(list);
-  if (cached && cached.fields.length === fields.length && cached.fields.every((v, i) => v === fields[i])) return cached.roster;
-  const roster = buildRoster(list);
-  rostersByList.set(list, { fields, roster });
+  if (members && !Array.isArray(members) && members.names instanceof Map && Array.isArray(members.everyone)) return members;
+  const list = Array.isArray(members) ? members : [], cached = rostersByList.get(list);
+  if (cached && (cached.frozen || rosterMatches(list, cached.fields))) return cached.roster;
+  const fields = rosterFields(list), roster = buildRoster(list);
+  const frozen = Object.isFrozen(list) && list.every(m => !m || typeof m !== "object" || (Object.isFrozen(m) && (!Array.isArray(m.aliases) || Object.isFrozen(m.aliases))));
+  rostersByList.set(list, { fields, roster, frozen });
   return roster;
 }
 
@@ -7802,6 +7887,7 @@ function resolveUnbracedPrefix(token, roster) {
 }
 
 function spansOfMasked(masked, roster) {
+  if (!masked || !masked.includes("@")) return [];
   const result = [];
   if (roster.size > 0) {
     ROSTER_MENTION.lastIndex = 0;
@@ -7856,7 +7942,7 @@ function mentionTokens(text) {
   return tokens;
 }
 
-const mentionSpans = (text, members = []) => spansOfMasked(maskLiterals(text), rosterIndex(members));
+const mentionSpans = (text, members = []) => (typeof text === "string" && text.includes("@") ? spansOfMasked(maskLiterals(text), rosterIndex(members)) : []);
 const loginsOfSpans = (spans, roster) => [...new Set(spans.flatMap(s => (s.all ? roster.everyone : [s.login])))];
 function ownPeopleOfSpans(spans) {
   const logins = [];
@@ -7864,7 +7950,7 @@ function ownPeopleOfSpans(spans) {
   for (const s of spans) { if (s.all) all = true; else if (!logins.includes(s.login)) logins.push(s.login); }
   return { logins, all };
 }
-const mentions = (text, members = []) => loginsOfSpans(mentionSpans(text, members), rosterIndex(members));
+const mentions = (text, members = []) => (typeof text === "string" && text.includes("@") ? loginsOfSpans(mentionSpans(text, members), rosterIndex(members)) : []);
 const ownPeople = (text, members = []) => ownPeopleOfSpans(mentionSpans(text, members));
 const assignmentLogin = token => { const id = token.normalize("NFKC").toLowerCase(); return LOGIN.test(id) ? id : null; };
 const entriesOf = v => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/,\s*/) : []);
@@ -7909,9 +7995,11 @@ function removedSpan(text, from, to) {
 
 function replaceMentions(text, members, roster = []) {
   let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) {
-    const [from, to] = removedSpan(result, span.from, span.to);
-    result = result.slice(0, from) + result.slice(to);
+  if (typeof text === "string" && text.includes("@")) {
+    for (const span of mentionSpans(text, roster).reverse()) {
+      const [from, to] = removedSpan(result, span.from, span.to);
+      result = result.slice(0, from) + result.slice(to);
+    }
   }
   const suffix = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result)?.[0] || "";
   if (suffix) result = result.slice(0, -suffix.length);
@@ -8200,11 +8288,12 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length, pPos = at - TAILS[0];
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end) && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pt = basis.prefix.slice(-TAILS[0]), sh = basis.suffix.slice(0, TAILS[0]);
+    const pLen = TAILS.find(s => s <= basis.prefix.length), sLen = TAILS.find(s => s <= basis.suffix.length);
+    if (!overflow && found.hits.length === 1 && !short && pLen && sLen) {
+      const at = found.hits[0], end = at + basis.quote.length, pPos = at - pLen;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length) && text.startsWith(basis.suffix, end)) {
+        const pt = basis.prefix.slice(-pLen), sh = basis.suffix.slice(0, sLen);
         if (text.indexOf(pt) === pPos && text.indexOf(pt, pPos + 1) === -1 && text.indexOf(sh) === end && text.indexOf(sh, end + 1) === -1) {
           const ctx = weightedLength(basis.prefix) + weightedLength(basis.suffix);
           return { found: { from: at, to: end, score: ctx + LIKENESS, strong: ctx >= 2 * STRONG, exact: true } };
@@ -12643,8 +12732,8 @@ module.exports = { whiteboardPanel };
 
 const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
 const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-let _uStore = null;
-const atomicWriteFile = (adapter, filePath, text, opts) => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).atomicWriteFile(adapter, filePath, text, opts);
+let _vp = null;
+const atomicWriteFile = (adapter, filePath, text, opts) => (_vp ||= __orbitUse("orbit-core/storage/vault-paths.js")).atomicWriteFile(adapter, filePath, text, opts);
 
 const VIEW_SNAPSHOT_MAX_BYTES = 262144, FILE_SNAPSHOT_MAX_BYTES = 4194304, SNAPSHOT_IDLE_TIMEOUT_MS = 2000;
 const SNAPSHOT_FORMAT = 1, VIEW_SNAPSHOT_KEY_PREFIX = "orbit-view-snapshot", FILE_SNAPSHOT_FOLDER = "snapshots";
@@ -12825,372 +12914,6 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
 }
 
 module.exports = { VIEW_SNAPSHOT_MAX_BYTES, FILE_SNAPSHOT_MAX_BYTES, SNAPSHOT_IDLE_TIMEOUT_MS, SNAPSHOT_FORMAT, VIEW_SNAPSHOT_KEY_PREFIX, FILE_SNAPSHOT_FOLDER, viewSnapshot, fileSnapshot };
-
-},
-"orbit-core/storage/unified-store.js": (module, exports) => {
-"use strict";
-
-const { createHash, randomUUID } = require("node:crypto");
-const { monthOf } = __orbitUse("orbit-core/storage/store-layout.js");
-const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
-
-const TASK_DB_SCHEMA = 1;
-const TASK_STATUSES = Object.freeze(["todo", "doing", "in-review", "done", "cancelled"]);
-const TASK_PRIORITIES = Object.freeze(["urgent", "high", "medium", "low", "none"]);
-const TASK_EVENT_OPS = Object.freeze(["create", "update", "archive", "restore", "delete", "migrate"]);
-const STATUS_ALIASES = Object.freeze({ backlog: "todo", "in-progress": "doing", canceled: "cancelled" });
-const WRITE_QUEUES = new Map(), MAX_LINE_BYTES = 131072;
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
-const MANAGED_START = /<!--\s*orbit-tasks:start\s*-->/i, MANAGED_END = /<!--\s*orbit-tasks:end\s*-->/i;
-
-function statMtimeMs(info) {
-  if (!info || typeof info !== "object") return NaN;
-  if (typeof info.mtimeMs === "number" && Number.isFinite(info.mtimeMs)) return info.mtimeMs;
-  if (typeof info.mtime === "number" && Number.isFinite(info.mtime)) return info.mtime;
-  return info.mtime instanceof Date && Number.isFinite(info.mtime.getTime()) ? info.mtime.getTime() : NaN;
-}
-function makeUuid(seed = "") {
-  if (seed) {
-    const h = createHash("sha256").update(String(seed)).digest("hex");
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-  }
-  return typeof randomUUID === "function" ? randomUUID() : makeUuid(`${Date.now()}:${Math.random()}`);
-}
-const cleanList = list => (Array.isArray(list) ? [...new Set(list.map(x => String(x || "").trim()).filter(Boolean))] : []);
-const str = (v, fb = "") => (typeof v === "string" ? v.trim() : fb);
-const validIso = (v, fb) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : fb);
-function validDateStr(value) {
-  const s = String(value || "").trim(), m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (!m) return "";
-  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3] ? s : "";
-}
-const normStatus = v => { const s = STATUS_ALIASES[String(v || "todo").trim().toLowerCase()] || String(v || "todo").trim().toLowerCase(); return TASK_STATUSES.includes(s) ? s : "todo"; };
-const normPriority = v => { const s = String(v || "none").trim().toLowerCase(); return TASK_PRIORITIES.includes(s) ? s : "none"; };
-
-function normalizeTaskRecord(raw, { now = new Date().toISOString(), actor = "", device = "" } = {}) {
-  if (!raw || typeof raw !== "object") return null;
-  const title = String(raw.title ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 300);
-  if (!title && !raw.deleted) return null;
-  const status = normStatus(raw.status), updatedAt = validIso(raw.updatedAt, now);
-  const src = raw.source && typeof raw.source === "object" ? raw.source : {};
-  return Object.freeze({
-    schema: TASK_DB_SCHEMA, id: String(raw.id || "").trim() || makeUuid(), title: title || "Untitled",
-    body: typeof raw.body === "string" ? raw.body.slice(0, 32768) : "", status, priority: normPriority(raw.priority),
-    due: validDateStr(raw.due), tags: Object.freeze(cleanList(raw.tags)), note: str(raw.note), parentId: str(raw.parentId),
-    relatedIds: Object.freeze(cleanList(raw.relatedIds)), blockedBy: Object.freeze(cleanList(raw.blockedBy)),
-    assignees: Object.freeze(cleanList(raw.assignees)), owner: str(raw.owner), createdBy: str(raw.createdBy, String(actor || "")),
-    createdAt: validIso(raw.createdAt, now), updatedAt, completedAt: status === "done" ? validIso(raw.completedAt, updatedAt) : "",
-    archived: raw.archived === true, deleted: raw.deleted === true,
-    source: Object.freeze({
-      kind: ["db", "migrated-md", "project", "note"].includes(src.kind) ? src.kind : "db",
-      path: typeof src.path === "string" ? src.path : "", line: Number.isInteger(src.line) ? src.line : -1,
-      ref: typeof src.ref === "string" ? src.ref : "",
-    }),
-    rev: Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 1,
-    device: typeof raw.device === "string" ? raw.device : String(device || ""),
-  });
-}
-
-function compareEventOrder(a, b) {
-  const ta = Date.parse(a?.at || "") || 0, tb = Date.parse(b?.at || "") || 0;
-  if (ta !== tb) return ta - tb;
-  const sa = Number(a?.seq) || 0, sb = Number(b?.seq) || 0;
-  if (sa !== sb) return sa - sb;
-  const ia = String(a?.eventId || a?.id || ""), ib = String(b?.eventId || b?.id || "");
-  return ia < ib ? -1 : ia > ib ? 1 : 0;
-}
-
-function foldTaskEvents(eventsIterable) {
-  const byId = new Map();
-  for (const ev of [...(eventsIterable || [])].filter(e => e && typeof e === "object" && e.kind !== "doc-meta").sort(compareEventOrder)) {
-    const id = String(ev.taskId || ev.patch?.id || ev.id || "").trim();
-    if (!id) continue;
-    const prev = byId.get(id), op = TASK_EVENT_OPS.includes(ev.op) ? ev.op : "update";
-    const merged = { ...(prev || {}), ...(ev.patch || {}), id, updatedAt: ev.at || prev?.updatedAt || new Date().toISOString(), rev: (prev?.rev || 0) + 1 };
-    if (op === "archive") merged.archived = true;
-    else if (op === "restore") { merged.archived = false; merged.deleted = false; }
-    else if (op === "delete") merged.deleted = true;
-    const rec = normalizeTaskRecord(merged, { now: ev.at || new Date().toISOString(), actor: ev.actor, device: ev.device });
-    if (rec) byId.set(id, rec);
-  }
-  return byId;
-}
-
-function foldDocMetaEvents(eventsIterable) {
-  const byPath = new Map();
-  for (const ev of [...(eventsIterable || [])].filter(e => e && e.kind === "doc-meta" && typeof e.path === "string" && e.path).sort(compareEventOrder)) {
-    const prev = byPath.get(ev.path) || {};
-    if (ev.op === "delete") byPath.delete(ev.path);
-    else byPath.set(ev.path, Object.freeze({ ...prev, ...(ev.patch || {}), path: ev.path, updatedAt: ev.at || prev.updatedAt || "" }));
-  }
-  return byPath;
-}
-
-function parseTaskJsonl(rawText) {
-  const events = [], text = String(rawText ?? "").replace(/^\uFEFF/, "");
-  let malformedLines = 0;
-  if (!text) return { events, malformedLines };
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) { malformedLines++; continue; }
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) events.push(parsed);
-      else malformedLines++;
-    } catch { malformedLines++; }
-  }
-  return { events, malformedLines };
-}
-const serializeTaskEvent = event => `${JSON.stringify({ schema: TASK_DB_SCHEMA, ...event })}\n`;
-
-async function ensureParentDirs(adapter, filePath) {
-  const slash = filePath.lastIndexOf("/");
-  if (slash <= 0 || typeof adapter?.mkdir !== "function") return;
-  const folder = filePath.slice(0, slash);
-  if (typeof adapter.exists === "function" && await adapter.exists(folder)) return;
-  try { await adapter.mkdir(folder); return; } catch {}
-  const parts = folder.split("/");
-  for (let i = 1; i <= parts.length; i++) {
-    const dir = parts.slice(0, i).join("/");
-    if (typeof adapter.exists !== "function" || !(await adapter.exists(dir))) try { await adapter.mkdir(dir); } catch {}
-  }
-}
-
-function atomicWriteFile(adapter, filePath, content, { queueKey = "" } = {}) {
-  if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
-  const key = queueKey || filePath, prev = WRITE_QUEUES.get(key);
-  const next = (async () => {
-    if (prev) await prev.catch(() => {});
-    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
-    if (base) {
-      assertPhysicalPath(base, filePath);
-      const fs = require("node:fs"), pathMod = require("node:path");
-      if (fs.existsSync(base)) {
-        const target = pathMod.join(base, ...filePath.split("/"));
-        await fs.promises.mkdir(pathMod.dirname(target), { recursive: true });
-        const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
-        let moved = false;
-        try { await fs.promises.writeFile(tmp, content, "utf8"); await fs.promises.rename(tmp, target); moved = true; }
-        finally { if (!moved) await fs.promises.rm(tmp, { force: true }).catch(() => {}); }
-        return;
-      }
-    }
-    const slash = filePath.lastIndexOf("/");
-    if (slash > 0 && typeof adapter.mkdir === "function") {
-      const folder = filePath.slice(0, slash);
-      if (typeof adapter.exists !== "function" || !(await adapter.exists(folder))) {
-        try { await adapter.mkdir(folder); }
-        catch { await ensureParentDirs(adapter, filePath); }
-      }
-    }
-    await adapter.write(filePath, content);
-  })();
-  WRITE_QUEUES.set(key, next);
-  return next.finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
-}
-
-function migrateMarkdownTasks(markdownText, { sourcePath = "", actor = "", device = "", now = new Date().toISOString() } = {}) {
-  const lines = String(markdownText ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), tasks = [], keptLines = [], seenIds = new Set();
-  let inManaged = false, preservedBlocks = 0, skipped = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (MANAGED_START.test(line)) { inManaged = true; continue; }
-    if (MANAGED_END.test(line)) { inManaged = false; continue; }
-    const m = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([^\]]?)\]\s+(.*)$/.exec(line);
-    if (!m) { if (!inManaged) { keptLines.push(line); if (line.trim()) preservedBlocks++; } continue; }
-    const box = m[2], body = m[3];
-    const explicitId = /(?:^|\s)\^orbit-([0-9a-f-]{36})\b/i.exec(body)?.[1] || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/i.exec(body)?.[1] || UUID_RE.exec(body)?.[0] || "";
-    const statusHint = /<!--\s*orbit-status:([a-z-]+)\s*-->/i.exec(body)?.[1] || "";
-    const due = validDateStr(/\ud83d\udcc5\s*(\d{4}-\d{2}-\d{2})/.exec(body)?.[1] || "");
-    const priority = body.includes("\u{1f53a}") ? "urgent" : body.includes("\u23eb") ? "high" : body.includes("\u{1f53c}") ? "medium" : (body.includes("\u{1f53d}") || body.includes("\u23ec")) ? "low" : "none";
-    const status = /x/i.test(box) ? "done" : box === "-" ? "cancelled" : box === "/" ? "doing" : normStatus(statusHint || "todo");
-    const cleanTitle = body.replace(/<!--[\s\S]*?-->/g, "").replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/g, "").replace(/\ud83d\udcc5\s*\d{4}-\d{2}-\d{2}/g, "").replace(/[\ud83d\udd3a\u23eb\ud83d\udd3c\ud83d\udd3d\u23ec]/g, "").replace(/\s+/g, " ").trim();
-    if (!cleanTitle) { skipped++; continue; }
-    const id = explicitId.toLowerCase() || makeUuid(`${sourcePath}\0${cleanTitle}\0${i}`);
-    if (seenIds.has(id)) { skipped++; continue; }
-    seenIds.add(id);
-    const rec = normalizeTaskRecord({
-      id, title: cleanTitle, status, priority, due, note: sourcePath, createdBy: actor, createdAt: now, updatedAt: now,
-      source: { kind: "migrated-md", path: sourcePath, line: i, ref: explicitId ? `^orbit-${explicitId}` : "" },
-    }, { now, actor, device });
-    if (rec) tasks.push(rec);
-  }
-  return { tasks, keptText: keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), stats: { imported: tasks.length, skipped, preservedBlocks } };
-}
-
-function createUnifiedStore({
-  adapter, folderOf, monthlyCollections = new Set(["tasksDb"]), actor = () => "", device = () => "local", cacheFile = "", onChange = () => {},
-} = {}) {
-  if (!adapter || typeof folderOf !== "function") throw new Error("createUnifiedStore requires adapter and folderOf.");
-  const fileCache = new Map();
-  let tasks = new Map(), docMeta = new Map(), byNoteIdx = new Map(), byStatusIdx = new Map(), rev = 0, seq = 0, disposed = false;
-  const safeSeg = v => String(v || "local").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "local";
-  const push = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(v); };
-
-  function refoldAll() {
-    const allEvents = [];
-    for (const entry of fileCache.values()) allEvents.push(...entry.events);
-    tasks = foldTaskEvents(allEvents);
-    docMeta = foldDocMetaEvents(allEvents);
-    byNoteIdx = new Map();
-    byStatusIdx = new Map();
-    for (const rec of tasks.values()) {
-      if (rec.deleted) continue;
-      if (rec.note) push(byNoteIdx, rec.note, rec);
-      push(byStatusIdx, rec.status, rec);
-    }
-  }
-  async function listJsonlFiles(root) {
-    const out = [];
-    if (!(await adapter.exists?.(root))) return out;
-    const walk = async dir => {
-      const listing = await adapter.list(dir);
-      for (const f of listing?.files || []) if (f.endsWith(".jsonl") || f.endsWith(".json")) out.push(f);
-      for (const sub of listing?.folders || []) await walk(sub);
-    };
-    await walk(root);
-    return out;
-  }
-  async function readOneFile(filePath) {
-    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-    const mtime = statMtimeMs(st), size = Number(st?.size), cached = fileCache.get(filePath);
-    if (cached && Number.isFinite(mtime) && cached.mtime === mtime && cached.size === size) return false;
-    const raw = await adapter.read(filePath);
-    let events = [];
-    if (filePath.endsWith(".jsonl")) events = parseTaskJsonl(raw).events;
-    else try { const p = JSON.parse(raw); events = Array.isArray(p?.events) ? p.events : Array.isArray(p) ? p : []; } catch {}
-    fileCache.set(filePath, { mtime, size, events });
-    return true;
-  }
-  async function load() {
-    if (disposed) return { revision: rev, count: tasks.size };
-    const files = await listJsonlFiles(folderOf("tasksDb")), present = new Set(files);
-    let changed = false;
-    for (const old of [...fileCache.keys()]) if (!present.has(old)) { fileCache.delete(old); changed = true; }
-    for (const f of files) try { if (await readOneFile(f)) changed = true; } catch {}
-    if (changed || rev === 0) { refoldAll(); rev++; }
-    return { revision: rev, count: tasks.size };
-  }
-  function ownWritePath(at) {
-    const root = folderOf("tasksDb"), name = `${safeSeg(actor())}--${safeSeg(device())}.jsonl`;
-    return monthlyCollections.has("tasksDb") ? `${root}/${monthOf(at) || monthOf(new Date().toISOString())}/${name}` : `${root}/${name}`;
-  }
-  async function appendEvent(event, { silent = false } = {}) {
-    const filePath = ownWritePath(event.at), line = serializeTaskEvent(event);
-    await ensureParentDirs(adapter, filePath);
-    if (typeof adapter.append === "function" && await adapter.exists?.(filePath)) await adapter.append(filePath, line);
-    else {
-      const existing = (await adapter.exists?.(filePath)) ? await adapter.read(filePath).catch(() => "") : "";
-      await atomicWriteFile(adapter, filePath, existing + line);
-    }
-    const cached = fileCache.get(filePath) || { mtime: NaN, size: NaN, events: [] };
-    cached.events = [...cached.events, event];
-    const st = typeof adapter.stat === "function" ? await adapter.stat(filePath).catch(() => null) : null;
-    cached.mtime = statMtimeMs(st);
-    cached.size = Number(st?.size);
-    fileCache.set(filePath, cached);
-    refoldAll();
-    rev++;
-    if (!silent) onChange({ collection: "tasksDb", changedIds: new Set([event.id || event.path || ""]), revision: rev });
-  }
-  async function upsert(patch, { op = "", dryRun = false, silent = false } = {}) {
-    if (disposed) throw new Error("UnifiedStore is disposed.");
-    const now = new Date().toISOString(), id = String(patch?.id || "").trim() || makeUuid(), prev = tasks.get(id);
-    const resolvedOp = TASK_EVENT_OPS.includes(op) ? op : (prev ? "update" : "create");
-    const candidate = normalizeTaskRecord({ ...(prev || {}), ...patch, id, updatedAt: now, rev: (prev?.rev || 0) + 1 }, { now, actor: actor(), device: device() });
-    if (!candidate) throw new Error("Invalid task record.");
-    if (dryRun) return candidate;
-    await appendEvent({ eventId: makeUuid(), op: resolvedOp, id, at: now, seq: ++seq, actor: actor(), device: device(), patch: { ...patch, id } }, { silent });
-    return tasks.get(id) || candidate;
-  }
-
-  return {
-    load, revision: () => rev,
-    list(filter = {}) {
-      const out = [];
-      for (const rec of tasks.values()) {
-        if ((rec.deleted && !filter.includeDeleted) || (rec.archived && !filter.includeArchived)) continue;
-        if ((filter.status && rec.status !== normStatus(filter.status)) || (filter.note && rec.note !== filter.note) || (filter.assignee && !rec.assignees.includes(filter.assignee))) continue;
-        out.push(rec);
-      }
-      return out;
-    },
-    get: id => { const r = tasks.get(String(id || "")); return r && !r.deleted ? r : null; },
-    byNote: notePath => [...(byNoteIdx.get(String(notePath || "")) || [])],
-    byStatus: status => [...(byStatusIdx.get(normStatus(status)) || [])],
-    upsert,
-    archive: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: true }, { ...opts, op: "archive" }) : Promise.resolve(null)),
-    restore: (id, opts = {}) => (tasks.has(id) ? upsert({ id, archived: false, deleted: false }, { ...opts, op: "restore" }) : Promise.resolve(null)),
-    remove: async (id, opts = {}) => (!tasks.has(id) ? false : (await upsert({ id, deleted: true }, { ...opts, op: "delete" }), true)),
-    getDocMeta: notePath => docMeta.get(String(notePath || "")) || null,
-    listDocMeta: () => [...docMeta.values()],
-    async setDocMeta(notePath, patch, { dryRun = false, silent = false } = {}) {
-      const p = String(notePath || "").trim();
-      if (!p) throw new Error("setDocMeta requires a note path.");
-      const now = new Date().toISOString(), next = Object.freeze({ ...(docMeta.get(p) || {}), ...patch, path: p, updatedAt: now });
-      if (dryRun) return next;
-      await appendEvent({ eventId: makeUuid(), kind: "doc-meta", op: "update", path: p, at: now, seq: ++seq, actor: actor(), device: device(), patch }, { silent });
-      return docMeta.get(p) || next;
-    },
-    async migrateFromMarkdown(sourcePath, raw, { dryRun = false, actor: mActor = actor(), device: mDevice = device() } = {}) {
-      const plan = migrateMarkdownTasks(raw, { sourcePath, actor: mActor, device: mDevice });
-      if (dryRun || !plan.tasks.length) return { ...plan, applied: false };
-      let imported = 0;
-      for (const rec of plan.tasks) { if (!tasks.has(rec.id)) { await upsert(rec, { op: "migrate", silent: true }); imported++; } }
-      if (imported > 0) onChange({ collection: "tasksDb", changedIds: new Set(plan.tasks.map(t => t.id)), revision: rev });
-      return { ...plan, stats: { ...plan.stats, imported }, applied: imported > 0 };
-    },
-    async invalidate(changedPaths = null) {
-      if (disposed) return { changedIds: new Set(), revision: rev };
-      const before = new Map(tasks), root = folderOf("tasksDb");
-      if (!Array.isArray(changedPaths) || !changedPaths.length) await load();
-      else {
-        let dirty = false;
-        for (const p of changedPaths) {
-          if (!within(p, root)) continue;
-          if (await adapter.exists?.(p)) { try { if (await readOneFile(p)) dirty = true; } catch {} }
-          else if (fileCache.delete(p)) dirty = true;
-        }
-        if (dirty) { refoldAll(); rev++; }
-      }
-      const changedIds = new Set();
-      for (const [id, rec] of tasks) if (before.get(id) !== rec) changedIds.add(id);
-      for (const id of before.keys()) if (!tasks.has(id)) changedIds.add(id);
-      if (changedIds.size) onChange({ collection: "tasksDb", changedIds, revision: rev });
-      return { changedIds, revision: rev };
-    },
-    async compact({ olderThanDays = 30 } = {}) {
-      const cutoff = Date.now() - Math.max(1, Number(olderThanDays) || 30) * 864e5, root = folderOf("tasksDb"), oldFiles = [], events = [];
-      for (const [f, entry] of fileCache) {
-        if (f.endsWith(".jsonl") && entry.events.length && entry.events.every(e => (Date.parse(e.at) || 0) < cutoff)) {
-          oldFiles.push(f);
-          events.push(...entry.events);
-        }
-      }
-      if (!oldFiles.length) return { packedFiles: 0, keptEvents: 0 };
-      const folded = [...foldTaskEvents(events).values()].map(rec => ({ eventId: makeUuid(), op: "update", id: rec.id, at: rec.updatedAt, actor: rec.createdBy, device: rec.device, patch: rec }));
-      const packPath = `${root}/packs/${makeUuid()}.json`;
-      await atomicWriteFile(adapter, packPath, `${JSON.stringify({ schema: TASK_DB_SCHEMA, events: folded })}\n`);
-      for (const f of oldFiles) { await adapter.remove?.(f).catch(() => {}); fileCache.delete(f); }
-      await readOneFile(packPath);
-      refoldAll();
-      rev++;
-      return { packedFiles: oldFiles.length, keptEvents: folded.length };
-    },
-    dispose() {
-      disposed = true;
-      for (const m of [fileCache, tasks, docMeta, byNoteIdx, byStatusIdx]) m.clear();
-      void cacheFile;
-    },
-  };
-}
-
-module.exports = {
-  TASK_DB_SCHEMA, TASK_STATUSES, TASK_PRIORITIES, TASK_EVENT_OPS, createUnifiedStore, normalizeTaskRecord,
-  foldTaskEvents, migrateMarkdownTasks, parseTaskJsonl, serializeTaskEvent, atomicWriteFile, statMtimeMs,
-};
 
 },
 "orbit-collab-core/pickers.js": (module, exports) => {
@@ -14116,6 +13839,9 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.
   "Save and scan": "\u4fdd\u5b58\u5e76\u626b\u63cf",
 });
 
+},
+"orbit-core/styles/pickers.css": (module, exports) => {
+module.exports = ".modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }\n.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }\n.orbit-picker {\n  & > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }\n  & [hidden] { display: none !important; }\n  & input.orbit-picker-search {\n    width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s); font-size: 14px;\n  }\n  &:has(.orbit-picker-search:focus) .orbit-picker-row[data-active=\"true\"] {\n    background: var(--orbit-ui-hover);\n  }\n}\n.orbit-picker-note, .orbit-picker-count { margin: 0; color: var(--text-muted); font-size: 12px; }\n.orbit-picker-list, .orbit-picker-text { display: flex; flex-direction: column; gap: 1px; min-height: 0; }\n.orbit-picker-list { max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }\n.orbit-picker-row, .orbit-picker-suggest-row {\n  display: flex; align-items: center; gap: 8px; border-radius: var(--orbit-ui-radius-s); cursor: pointer;\n}\n.orbit-picker-row {\n  min-height: 38px; padding: 6px 12px; color: var(--text-normal);\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-checked {\n    background: hsla(var(--interactive-accent-hsl), .08);\n    & .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }\n  }\n  &[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\n}\n.orbit-picker-check, .orbit-picker-glyph { display: inline-flex; flex: none; }\n.orbit-picker-check {\n  align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid var(--orbit-ui-border-strong);\n  border-radius: 4px; color: var(--text-on-accent);\n}\nbody .orbit-picker-check svg { width: 12px; height: 12px; }\n.orbit-picker-glyph { color: var(--text-muted); }\nbody .orbit-picker-glyph svg { width: 14px; height: 14px; }\n.orbit-picker-current { color: var(--text-accent); }\n.orbit-picker-text { flex: 1 1 auto; min-width: 0; }\n.orbit-picker-title, .orbit-picker-meta, .orbit-picker-suggest-text {\n  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-picker-title { font-size: 14px; }\n.orbit-picker-meta { color: var(--text-muted); font-size: 12px; }\n.orbit-picker-empty, .orbit-picker-more {\n  margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center;\n}\n.orbit-picker-more { padding: 8px 12px; font-size: 12px; }\n.orbit-picker-error:empty { display: none; }\n.orbit-picker-chips, .orbit-picker-frequency {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;\n}\n.orbit-picker-chips { min-height: 28px; }\n.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }\n.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }\n.orbit-picker-tokens, .orbit-picker-combo {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px;\n  border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-surface); cursor: text;\n  &.is-disabled { opacity: .6; cursor: default; }\n  & input:focus { box-shadow: none; }\n}\nbody .orbit-picker-tokens:focus-within,\nbody .orbit-picker-combo:focus-within {\n  border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25);\n}\n.orbit-picker-token-list { display: contents; }\n.orbit-picker-tokens input.orbit-picker-token-input,\n.orbit-picker-combo input.orbit-picker-combo-input {\n  flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent;\n  box-shadow: none; font-size: 14px;\n}\nbody .orbit-picker-suggest { min-width: 0; max-width: 360px; max-height: 260px; }\n.orbit-picker-suggest-row {\n  min-height: 30px; padding: 4px 8px; font-size: 13px;\n  &:is(.is-active, :hover) { background: var(--orbit-ui-hover); }\n}\n.orbit-picker-suggest-text { flex: 1 1 auto; }\n.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }\nbody :is(\n  .orbit-picker > .modal-content, .orbit-picker-list, .orbit-picker-row, .orbit-picker-check,\n  .orbit-picker-glyph, .orbit-picker-text, .orbit-picker-chips, .orbit-picker-tokens,\n  .orbit-picker-combo, .orbit-picker-token-list, .orbit-picker-suggest-row, .orbit-picker-frequency\n)[hidden] { display: none; }\n";
 },
 "orbit-core/runtime/capabilities.js": (module, exports) => {
 "use strict";
@@ -20383,6 +20109,7 @@ function taskBlockHead(fm, blockText) {
 function documentHashes(raw, known) {
   const documentHash = SHA256_HEX.test(known?.documentHash ?? "") ? known.documentHash : digest(raw);
   if (SHA256_HEX.test(known?.editorHash ?? "")) return { documentHash, editorHash: known.editorHash };
+  if (!raw.includes("\r") && raw.charCodeAt(0) !== 0xfeff) return { documentHash, editorHash: documentHash };
   const editorText = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
   return { documentHash, editorHash: editorText === raw ? documentHash : digest(editorText) };
 }
@@ -20392,7 +20119,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   if (hasConflictMarkers(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
   const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
   if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
-  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
+  const normBody = body.includes("\r") ? body.replace(/\r\n/g, "\n") : body;
+  const lines = normBody.split("\n"), records = [], provisional = [], duplicate = new Map();
   const { documentHash, editorHash } = documentHashes(raw, known), own = documentOwner(fm);
   const managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
   if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
@@ -20435,17 +20163,24 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     for (let i = Math.max(0, lineOf(personal.begin.start) - offset), end = lineOf(personal.end.start) - offset; i <= end && i < lines.length; i++) lines[i] = "";
   }
 
-  const nodes = structuralBlocks(lines), roster = rosterIndex(members), maskedBody = maskLiterals(lines.join("\n"));
-  let pos = 0;
-  const assignmentLines = lines.map(l => {
-    const m = maskedBody.slice(pos, pos + l.length);
-    pos += l.length + 1;
-    return m;
-  });
+  const nodes = structuralBlocks(lines), roster = rosterIndex(members);
+  const bodyForMask = personal ? lines.join("\n") : normBody;
+  const needMask = bodyForMask.includes("@") || bodyForMask.includes("#") || bodyForMask.includes("\u{1f4c5}") || /[\ud83d\udd3a\u23eb\ud83d\udd3c\ud83d\udd3d\u23ec]/.test(bodyForMask);
+  const maskedBody = needMask ? maskLiterals(bodyForMask) : bodyForMask;
+  let assignmentLines;
+  if (maskedBody === bodyForMask) assignmentLines = lines;
+  else {
+    let pos = 0;
+    assignmentLines = lines.map(l => {
+      const m = maskedBody.slice(pos, pos + l.length);
+      pos += l.length + 1;
+      return m;
+    });
+  }
   const assignedDocument = resolveAssignments(fm.orbit_assignees, members), firstLine = lines.findIndex(l => l.trim());
   const declaration = lines[firstLine] || "", declarationSpans = firstLine >= 0 ? spansOfMasked(assignmentLines[firstLine], roster) : [];
   const declared = loginsOfSpans(declarationSpans, roster);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,\uff0c;\uff1b\u3001]*$/.test(replaceMentions(declaration, [], members));
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,\uff0c;\uff1b\u3001]*$/.test(replaceMentions(declaration, [], roster));
   if (isDeclaration) assignedDocument.push(...declared.filter(l => !assignedDocument.includes(l)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
   if (isDeclaration) {
@@ -20466,12 +20201,15 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const n of nodes) n.lines = n.type === "document" ? [] : (n.type === "paragraph" || n.type === "table") ? Array.from({ length: n.end - n.start + 1 }, (_, i) => n.start + i) : [n.start];
   for (const n of nodes) if (n.type === "paragraph" && n.parent?.type === "list") n.parent.lines.push(...n.lines);
-  const textOf = nums => nums.map(l => assignmentLines[l]).join("\n");
+  const textOf = nums => (nums.length === 0 ? "" : nums.length === 1 ? assignmentLines[nums[0]] : nums.map(l => assignmentLines[l]).join("\n"));
   const claimed = (n, l) => { for (let p = n.parent; p; p = p.parent) if (p.lines.includes(l)) return true; return false; };
   const headingTexts = new Map();
   const headingLink = n => n.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
   const headingText = n => {
-    if (!headingTexts.has(n)) headingTexts.set(n, replaceMentions(headingLink(n), [], members).replace(/\s+/g, " ").trim());
+    if (!headingTexts.has(n)) {
+      const link = headingLink(n);
+      headingTexts.set(n, (link.includes("@") ? replaceMentions(link, [], roster) : link).replace(/\s+/g, " ").trim());
+    }
     return headingTexts.get(n);
   };
 
@@ -20480,8 +20218,11 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
 
   for (const node of nodes) {
     const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines);
-    const ownText = textOf(node.lines.filter(l => !claimed(node, l))), assignmentSpans = spansOfMasked(assignmentText, roster);
-    let ownSpans = null;
+    let hasClaimed = false;
+    for (let i = 0; i < node.lines.length; i++) if (claimed(node, node.lines[i])) { hasClaimed = true; break; }
+    const ownText = hasClaimed ? textOf(node.lines.filter(l => !claimed(node, l))) : assignmentText;
+    const assignmentSpans = spansOfMasked(assignmentText, roster);
+    let ownSpans = hasClaimed ? null : assignmentSpans;
     const ownSpansOf = () => (ownSpans ??= spansOfMasked(ownText, roster));
     const assigned = [...new Set([...inherited, ...loginsOfSpans(assignmentSpans, roster)])];
     node.assigned = assigned;
@@ -20582,7 +20323,8 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox), wholeTask = documentTask && node.type === "document";
     let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
     if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
-    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
+    const cleanLead = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "");
+    let lead = cleanLead.includes("@") ? replaceMentions(cleanLead, [], roster) : cleanLead;
     if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
     const title = safeSlice(String(managed ? fm.orbit_title || clean : lead.replace(/^[\s:\uff1a,\uff0c;\uff1b\u3001]+/, "")).replace(/\s+/g, " ").trim(), 0, 300) || "Assignment";
     const trail = [];
@@ -21838,6 +21580,9 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label, anchor = 
 module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
+"orbit-core/styles/windowed-list.css": (module, exports) => {
+module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px;\n  border-radius: var(--orbit-ui-radius-s);\n  &:is(:hover, :focus-within) {\n    background: var(--orbit-ui-hover);\n    & > .orbit-ui-list-grip:not(.is-placeholder), & .orbit-ui-list-actions > button { opacity: 1; }\n  }\n  &.is-dragging { opacity: .4; }\n  &:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n  &.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n}\n.orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-people, .orbit-ui-list-actions {\n  flex: none; display: inline-flex; align-items: center;\n}\n.orbit-ui-list-grip {\n  justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-check, .orbit-ui-list-chip { flex: none; margin: 0; }\n.orbit-ui-list-icon { color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;\n  min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none;\n  color: var(--text-normal); font: 14px / 1.45 var(--font-interface); text-align: start; white-space: normal;\n  overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title {\n  cursor: pointer;\n  &:hover { background: none; }\n  &:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-text {\n  max-width: 100%;\n  & .markdown-rendered, & .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) {\n    display: inline; margin: 0; padding: 0; font: inherit;\n  }\n}\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-people {\n  gap: 2px;\n  & .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n}\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.4 var(--font-interface); cursor: pointer;\n  &:hover { background: none; color: var(--text-normal); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-actions {\n  gap: 2px;\n  &:empty { display: none; }\n  & > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n}\n@media (hover: none) {\n  .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n}\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line {\n  position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent);\n  pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;\n    background: var(--interactive-accent);\n  }\n}\n.is-drop-into {\n  outline: 2px solid var(--interactive-accent); outline-offset: -2px;\n  background-color: hsla(var(--interactive-accent-hsl), .06);\n}\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(\n  .orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title,\n  .orbit-ui-list-text .markdown-rendered, .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel\n)[hidden] { display: none; }\n";
+},
 "orbit-core/collab/flash.js": (module, exports) => {
 "use strict";
 
@@ -21876,6 +21621,9 @@ module.exports = {
 };
 
 },
+"orbit-core/styles/flash.css": (module, exports) => {
+module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% {\n    background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent);\n    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);\n  }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n.orbit-reveal-flash {\n  animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px);\n}\n.orbit-change-flash {\n  animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px;\n  &.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n}\n.cm-line.orbit-reveal-flash, .cm-line.orbit-change-flash { border-radius: 0; }\n.cm-line.orbit-change-flash { box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word {\n    animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22);\n  }\n  .orbit-reveal-flash {\n    animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent);\n    outline: 2px solid var(--interactive-accent); outline-offset: 1px;\n  }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
+},
 "orbit-core/collab/decisions-tally.js": (module, exports) => {
 "use strict";
 
@@ -21892,8 +21640,9 @@ const {
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const historyChangeCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
+const tallyWeak = new WeakMap(), stateWeak = new WeakMap();
 const tallyCache = new Map(), stateCache = new Map();
-const CACHE_MAX = 256;
+const CACHE_MAX = 4096;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
 const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
@@ -21985,47 +21734,87 @@ function latestBallotAt(history) {
   return latest;
 }
 
+function allFrozen(bucket) {
+  for (let i = 0; i < bucket.length; i++) if (!Object.isFrozen(bucket[i])) return false;
+  return true;
+}
+function sameRefs(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function freezeTally(t) {
+  Object.freeze(t.counts);
+  for (const b of t.ballots) { Object.freeze(b.choices); Object.freeze(b); }
+  Object.freeze(t.ballots);
+  for (const v of t.void) { Object.freeze(v.choices); Object.freeze(v); }
+  Object.freeze(t.void);
+  if (t.result.tied) Object.freeze(t.result.tied);
+  Object.freeze(t.result);
+  return Object.freeze(t);
+}
+function freezeState(s) {
+  if (s.tally && !Object.isFrozen(s.tally)) freezeTally(s.tally);
+  return Object.freeze(s);
+}
+function weakGet(wmap, rec, key, bucket) {
+  const m = wmap.get(rec), hit = m?.get(key);
+  return hit && sameRefs(hit.bucket, bucket) ? hit.value : null;
+}
+function weakSet(wmap, rec, key, bucket, value) {
+  let m = wmap.get(rec);
+  if (!m) wmap.set(rec, (m = new Map()));
+  else if (m.size >= 16) m.clear();
+  m.set(key, { bucket: bucket.slice(), value });
+  return value;
+}
+
 function decisionSignatureKey(d) {
   const v = d.values || {}, hist = d.history || [], lastEv = hist.at(-1);
-  return JSON.stringify([
-    d.id, d.heads || [], d.conflicts ? Object.keys(d.conflicts).sort() : [], hist.length, lastEv?.id || "", lastEv?.at || "",
-    v.status || "", v.outcome || "", v.mode || "", Boolean(v.allowOther), v.quorum ?? null, v.closesAt || "", v.owner || "",
-    Array.isArray(v.options) ? v.options.map(o => [o?.id || "", o?.label || ""]) : [],
-    Array.isArray(v.eligible) ? v.eligible : [],
-    d.tiebreak ? [d.tiebreak.choice, d.tiebreak.actor, d.tiebreak.at, d.tiebreak.flag] : null,
-    d.extension ? [d.extension.extensions, d.extension.deadline, d.extension.since, d.extension.reason] : null,
-  ]);
+  const cKeys = d.conflicts ? Object.keys(d.conflicts) : [];
+  if (cKeys.length > 1) cKeys.sort();
+  let opts = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) opts += `${i ? "," : ""}${v.options[i]?.id || ""}:${v.options[i]?.label || ""}`;
+  }
+  const elig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = d.tiebreak ? `${d.tiebreak.choice}|${d.tiebreak.actor}|${d.tiebreak.at}|${d.tiebreak.flag}` : "";
+  const ex = d.extension ? `${d.extension.extensions}|${d.extension.deadline}|${d.extension.since}|${d.extension.reason}` : "";
+  const heads = Array.isArray(d.heads) ? d.heads.join(",") : "";
+  return `${d.id}\x1f${heads}\x1f${cKeys.join(",")}\x1f${hist.length}\x1f${lastEv?.id || ""}\x1f${lastEv?.at || ""}\x1f`
+    + `${v.status || ""}\x1f${v.outcome || ""}\x1f${v.mode || ""}\x1f${v.allowOther ? 1 : 0}\x1f${v.quorum ?? ""}\x1f`
+    + `${v.closesAt || ""}\x1f${v.owner || ""}\x1f${opts}\x1f${elig}\x1f${tb}\x1f${ex}`;
 }
 
 function ballotBucketSignature(bucket) {
-  if (!bucket.length) return "[]";
-  return JSON.stringify(bucket.map(b => {
-    const v = b.values || {}, h = b.history || [];
-    return [
-      b.id, b.heads || [], b.conflicts ? Object.keys(b.conflicts).length : 0, v.owner || "", v.decisionId || "",
-      Boolean(v.withdrawn), Array.isArray(v.choices) ? v.choices : [], v.otherText || "", h.length, latestBallotAt(h),
-    ];
-  }));
+  if (!bucket.length) return "";
+  let out = "";
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i], v = b.values || {}, h = b.history || [];
+    const heads = Array.isArray(b.heads) ? b.heads.join(",") : "";
+    const cc = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    const ch = Array.isArray(v.choices) ? v.choices.join(",") : "";
+    out += `${i ? "\x1d" : ""}${b.id}\x1f${heads}\x1f${cc}\x1f${v.owner || ""}\x1f${v.decisionId || ""}\x1f`
+      + `${v.withdrawn ? 1 : 0}\x1f${ch}\x1f${v.otherText || ""}\x1f${h.length}\x1f${latestBallotAt(h)}`;
+  }
+  return out;
 }
 
-const cloneTally = t => ({
-  counts: { ...t.counts }, voters: t.voters, quorumMet: t.quorumMet,
-  ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })), excluded: t.excluded, closed: t.closed,
-  void: t.void.map(v => ({ ...v, choices: [...v.choices] })), editedAt: t.editedAt,
-  result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
-});
-const cloneDecisionState = s => { const tally = s.tally ? cloneTally(s.tally) : null; return { ...s, tally, result: tally ? tally.result : null }; };
-const lruGet = (map, key, clone) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return clone(hit); };
-const lruSet = (map, key, value, clone) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return clone(value); };
+const lruGet = (map, key) => { const hit = map.get(key); if (!hit) return null; map.delete(key); map.set(key, hit); return hit; };
+const lruSet = (map, key, value) => { map.set(key, value); if (map.size > CACHE_MAX) map.delete(map.keys().next().value); return value; };
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "", _frozen = null } = {}) {
   const values = decision.values, ends = deadline === undefined ? values?.closesAt : deadline;
   const endsMs = ends ? Date.parse(ends) : NaN, nowNum = now instanceof Date ? now.getTime() : Number(now);
   const closedFlag = values?.status !== "open" || Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
   const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
-  const cacheKey = (!ends || Number.isFinite(endsMs)) && !(held > 0)
-    ? JSON.stringify([_decSig || decisionSignatureKey(decision), _balSig || ballotBucketSignature(bucket), ends || "", closedFlag, format]) : "";
-  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey, cloneTally); if (hit) return hit; }
+  const cacheable = (!ends || Number.isFinite(endsMs)) && !(held > 0);
+  const useWeak = cacheable && (_frozen !== null ? _frozen : Object.isFrozen(decision) && allFrozen(bucket));
+  const weakKey = useWeak ? `${ends || ""}\x1f${closedFlag ? 1 : 0}\x1f${format}` : "";
+  if (weakKey) { const hit = weakGet(tallyWeak, decision, weakKey, bucket); if (hit) return hit; }
+  const cacheKey = cacheable && !useWeak
+    ? `${_decSig || decisionSignatureKey(decision)}\x1e${_balSig || ballotBucketSignature(bucket)}\x1e${ends || ""}\x1e${closedFlag ? 1 : 0}\x1e${format}` : "";
+  if (cacheKey) { const hit = lruGet(tallyCache, cacheKey); if (hit) return hit; }
 
   const tally = {
     counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
@@ -22094,7 +21883,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     delete result.otherText;
     result.incomplete = true;
   }
-  return cacheKey ? lruSet(tallyCache, cacheKey, tally, cloneTally) : tally;
+  if (weakKey) return weakSet(tallyWeak, decision, weakKey, bucket, freezeTally(tally));
+  return cacheKey ? lruSet(tallyCache, cacheKey, freezeTally(tally)) : tally;
 }
 
 const laterIso = (a, b) => (!a ? b : !b ? a : compareIsoTime(a, b) >= 0 ? a : b);
@@ -22119,11 +21909,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "", _frozen = null) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
-  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig, _frozen }).ballots
     .map(b => Date.parse(b.at)).filter(Number.isFinite).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times.at(-1) : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
@@ -22206,26 +21996,33 @@ function stateTimeBucket(record, settings, time) {
 function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
   const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const held = heldOf(settings, record.id), bucket = getBallotsForDecision(ballots, record.id);
-  const tBucket = stateTimeBucket(record, settings, time), decSig = decisionSignatureKey(record), balSig = ballotBucketSignature(bucket);
-  const cacheKey = tBucket !== null && !(held > 0) ? JSON.stringify([decSig, balSig, settings.decisionFormat, settings.tieBreaker || "", tBucket]) : "";
-  if (cacheKey) { const hit = lruGet(stateCache, cacheKey, cloneDecisionState); if (hit) return hit; }
+  const tBucket = stateTimeBucket(record, settings, time), cacheable = tBucket !== null && !(held > 0);
+  const useWeak = cacheable && Object.isFrozen(record) && allFrozen(bucket);
+  const weakKey = useWeak ? `${settings.decisionFormat}\x1f${settings.tieBreaker || ""}\x1f${tBucket}` : "";
+  if (weakKey) { const hit = weakGet(stateWeak, record, weakKey, bucket); if (hit) return hit; }
+  const decSig = !useWeak && cacheable ? decisionSignatureKey(record) : "";
+  const balSig = !useWeak && cacheable ? ballotBucketSignature(bucket) : "";
+  const cacheKey = cacheable && !useWeak ? `${decSig}\x1e${balSig}\x1e${settings.decisionFormat}\x1e${settings.tieBreaker || ""}\x1e${tBucket}` : "";
+  if (cacheKey) { const hit = lruGet(stateCache, cacheKey); if (hit) return hit; }
+  const store = st => (weakKey ? weakSet(stateWeak, record, weakKey, bucket, freezeState(st))
+    : cacheKey ? lruSet(stateCache, cacheKey, freezeState(st)) : st);
 
   const state = {
     phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "",
     tally: null, result: null, outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0,
   };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
     state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
-    return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+    return store(state);
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig, useWeak));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -22237,7 +22034,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
-  return cacheKey ? lruSet(stateCache, cacheKey, state, cloneDecisionState) : state;
+  return store(state);
 }
 
 function tiedAt(record, ballots, team, time) {
@@ -23348,6 +23145,12 @@ const reviewSteps = (parent, row, { app, steps = row?.next || [], report = () =>
 module.exports = { reviewsApi, stateChip, doneText, performStep, reviewSteps, stepButtons, REVIEW_STATES, REVIEW_STEPS };
 
 },
+"orbit-core/styles/trajectory.css": (module, exports) => {
+module.exports = "body {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));\n}\n.theme-dark {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 62%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 82%, #fff);\n}\n.orbit-review-steps {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;\n  &[hidden] { display: none; }\n}\n.orbit-review-glyph { display: inline-flex; flex: none; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve {\n  border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); color: #fff;\n  &:hover {\n    border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); filter: brightness(1.08);\n  }\n}\nhtml body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-review-approved-text); }\n.orbit-review-people {\n  display: inline-flex; align-items: center; gap: 4px; min-width: 0;\n  & .orbit-person {\n    width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n    & + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }\n  }\n}\n.orbit-review-people-label { color: var(--text-muted); white-space: nowrap; }\n.orbit-trajectory {\n  --orbit-trajectory-surface: var(--orbit-ui-surface); position: relative; min-width: 0; font-family: var(--font-interface);\n}\n.modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--orbit-ui-surface)); }\n.orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }\n.orbit-trajectory-empty { padding: 24px 12px; }\n.orbit-trajectory-body { position: relative; min-width: 0; }\n.orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }\n.orbit-trajectory-heads {\n  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;\n  padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: var(--orbit-ui-hairline);\n  background: var(--orbit-trajectory-surface);\n}\n.orbit-trajectory-modal .orbit-trajectory-heads { top: var(--orbit-ui-sticky-top, -14px); }\n.orbit-trajectory-head {\n  position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%);\n  & .orbit-person { box-shadow: 0 0 0 2px var(--orbit-trajectory-surface); }\n}\n.orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n}\nbody .orbit-person.orbit-trajectory-unknown {\n  --orbit-person-hue: 220; border-style: dashed; background: transparent; color: var(--text-faint);\n}\n.orbit-trajectory-legend {\n  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 12px; min-width: 0;\n  color: var(--text-muted); font-size: 11.5px;\n}\n.orbit-trajectory-legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }\n.orbit-trajectory-legend-glyph { flex: none; overflow: visible; }\n.orbit-trajectory-row {\n  position: absolute; inset-inline: calc(var(--orbit-trajectory-graph) + 2px) 0; display: flex; align-items: center; gap: 10px;\n  padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  &:is(:hover, :focus-visible) { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-action { cursor: pointer; &:is(:hover, :focus-visible) .orbit-trajectory-cue { opacity: 1; } }\n  &.is-done .orbit-trajectory-when { color: var(--orbit-review-approved-text); font-weight: 500; }\n  &.is-failed .orbit-trajectory-when {\n    max-width: 50%; overflow: hidden; color: var(--text-error); text-overflow: ellipsis;\n  }\n}\n.orbit-trajectory-who { display: inline-flex; flex: 0 0 120px; align-items: center; gap: 7px; min-width: 0; }\n.orbit-trajectory-name, .orbit-trajectory-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n.orbit-trajectory-name { font-weight: 550; white-space: nowrap; }\n.orbit-trajectory-what {\n  display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;\n  & .orbit-review-state.is-from { opacity: .7; }\n  & > .orbit-ui-chip { flex: none; }\n}\n.orbit-trajectory-verb { flex: none; color: var(--text-muted); }\n.orbit-trajectory-subject { color: var(--text-normal); }\n.orbit-trajectory-sha {\n  flex: none; padding: 1px 5px; border-radius: 4px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 500 11.5px / 1.4 var(--font-monospace);\n}\n.orbit-trajectory-stats {\n  display: inline-flex; flex: none; gap: 5px; font: 500 11.5px / 1 var(--font-monospace); font-variant-numeric: tabular-nums;\n  & > .is-added { color: var(--orbit-review-approved-text); }\n  & > .is-removed { color: var(--text-error); }\n}\n.orbit-trajectory-arrow, .orbit-trajectory-note, .orbit-trajectory-when { flex: none; color: var(--text-faint); }\n.orbit-trajectory-note, .orbit-trajectory-when { font-size: 12px; }\n.orbit-trajectory-when { font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-trajectory-cue {\n  display: inline-flex; flex: 0 0 14px; margin-inline-start: -4px; color: var(--text-faint); opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-trajectory-cue svg { width: 14px; height: 14px; }\n.orbit-trajectory-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.orbit-trajectory-rule {\n  position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; top: 50%; inset-inline: 0; border-top: 1px dashed var(--orbit-ui-border-strong);\n  }\n}\n.orbit-trajectory-rule-label {\n  position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;\n  background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted);\n  font: 600 11.5px / 1.4 var(--font-interface);\n}\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) {\n  --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%);\n  &.is-unknown { --orbit-trajectory-color: var(--text-faint); }\n}\n.theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) {\n  --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%);\n}\n.orbit-trajectory-node {\n  &.is-legend { --orbit-trajectory-color: var(--text-muted); }\n  &.is-active .orbit-trajectory-mark { transform: scale(1.3); }\n}\n.orbit-trajectory-lane { stroke: var(--orbit-trajectory-color); stroke-opacity: .2; stroke-width: 2; stroke-linecap: round; }\n.orbit-trajectory-edge {\n  fill: none; stroke: var(--orbit-trajectory-color); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;\n  &.is-unsynced { stroke-dasharray: 3 4; }\n}\n.orbit-trajectory-mark { transform-box: fill-box; transform-origin: center; transition: transform var(--orbit-ui-fast) ease; }\n.orbit-trajectory-dot { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-ring, .orbit-trajectory-square {\n  fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8;\n}\n.orbit-trajectory-spark, .orbit-trajectory-speech { fill: var(--orbit-trajectory-color); }\n.orbit-trajectory-state {\n  --orbit-review-color: var(--interactive-accent); fill: var(--orbit-review-color); stroke: var(--orbit-trajectory-surface);\n  stroke-width: 2.5;\n  &[data-state=\"changes-requested\"] { --orbit-review-color: rgb(var(--color-orange-rgb)); }\n  &[data-state=\"revised\"] { --orbit-review-color: rgb(var(--color-blue-rgb)); }\n  &[data-state=\"approved\"] { --orbit-review-color: rgb(var(--color-green-rgb)); }\n  &.is-unsynced {\n    fill: var(--orbit-trajectory-surface); stroke: var(--orbit-review-color); stroke-width: 2; stroke-dasharray: 3 2.4;\n  }\n}\n.orbit-trajectory-core { fill: var(--orbit-trajectory-surface); }\n.orbit-trajectory-diamond {\n  fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2;\n  &[data-choice=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n  &[data-choice=\"withdrawn\"] { fill: var(--text-faint); }\n}\n.orbit-trajectory-bubble { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.6; }\n.orbit-trajectory-square {\n  &[data-step=\"closed\"] {\n    fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2;\n    &[data-outcome=\"approve\"] { fill: rgb(var(--color-green-rgb)); }\n    &[data-outcome=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n  }\n  &[data-step=\"reopened\"] { stroke-dasharray: 2.5 2; }\n}\n.modal.orbit-trajectory-modal .modal-title {\n  color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em;\n}\n.orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; & > .orbit-review-steps { margin-top: 2px; } }\nbody button.orbit-trajectory-page {\n  display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; max-width: 100%; height: auto; min-height: 30px;\n  padding: 2px 6px; margin: 0 -6px; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent;\n  box-shadow: none; color: var(--text-normal); font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em;\n  text-align: start; white-space: normal; cursor: pointer;\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-trajectory-page .orbit-review-glyph { color: var(--text-muted); & svg { width: 18px; height: 18px; } }\n.orbit-trajectory-page-title { min-width: 0; overflow-wrap: anywhere; }\n.orbit-trajectory-meta { gap: 6px 10px; }\n.orbit-trajectory-status { margin: -4px 0 12px; &[hidden] { display: none; } }\n.orbit-trajectory-section { min-width: 0; }\n.orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }\n@media (max-width: 640px) {\n  .orbit-trajectory-who { flex-basis: auto; }\n  .orbit-trajectory-name, .orbit-trajectory-legend-item > span { display: none; }\n}\nbody :is(\n  .orbit-review-glyph, .orbit-review-people, .orbit-trajectory-heads, .orbit-trajectory-head,\n  .orbit-trajectory-legend, .orbit-trajectory-legend-item, .orbit-trajectory-row, .orbit-trajectory-who,\n  .orbit-trajectory-what, .orbit-trajectory-stats, .orbit-trajectory-cue, .orbit-trajectory-rule,\n  button.orbit-trajectory-page\n)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/collab-people.css": (module, exports) => {
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip {\n  position: relative; display: inline-flex; align-items: center;\n  &.is-removable { margin-inline-end: 4px; }\n}\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
+},
 "orbit-core/collab/document-state.js": (module, exports) => {
 "use strict";
 
@@ -23472,8 +23275,8 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
-let _uStore = null;
-const mtimeOf = info => (_uStore ||= __orbitUse("orbit-core/storage/unified-store.js")).statMtimeMs(info);
+let _vp = null;
+const mtimeOf = info => (_vp ||= __orbitUse("orbit-core/storage/vault-paths.js")).statMtimeMs(info);
 let _docAst = null;
 const cmpTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
 
@@ -23703,7 +23506,7 @@ class HistoryStore {
     let record = null; try { record = JSON.parse(raw); } catch {}
     const prob = recordProblem(record, baseName(file).slice(0, -5));
     if (prob) { this.problems.set(file, prob); return null; }
-    return { record, bytes: Buffer.byteLength(raw) };
+    return { record, bytes: Buffer.byteLength(raw), raw };
   }
   ensureItemIndex() {
     if (!this.indexDirty && this.itemIndex) return this.itemIndex;
@@ -23727,7 +23530,7 @@ class HistoryStore {
     this.indexDirty = false;
     return idx;
   }
-  async refresh({ reuse = false } = {}) {
+  async refresh({ reuse = false, keepBodies = null } = {}) {
     const adapter = this.adapter;
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
     this.stale = false;
@@ -23748,8 +23551,10 @@ class HistoryStore {
       return false;
     });
     const span = fresh.length ? this.logger?.span?.("history.load") : null;
-    for (let s = 0; s < fresh.length; s += 16) await Promise.all(fresh.slice(s, s + 16).map(async f => {
-      const r = await this.readLoose(f);
+    for (let s = 0; s < fresh.length; s += 64) await Promise.all(fresh.slice(s, s + 64).map(async f => {
+      const sized = keepBodies ? await this.readLooseSized(f) : null;
+      const r = keepBodies ? (sized ? sized.record : sized) : await this.readLoose(f);
+      if (keepBodies && sized) keepBodies.set(f, sized);
       if (r !== undefined) { this.loose.set(f, r && { ...entryOf(r), observedBy: r.observedBy, file: f }); changed = true; }
     }));
     span?.end({ read: fresh.length, reused, files: files.length });
@@ -23957,7 +23762,7 @@ const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = 
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
-const HOUR_MS = 36e5, READ_BATCH = 16;
+const HOUR_MS = 36e5, READ_BATCH = 64;
 const plain = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 let _docAst = null;
@@ -23981,17 +23786,28 @@ function compactRecord(record) {
   if (!OBSERVATIONS.has(record.action) || (record.before === undefined && record.after === undefined)) return record;
   const before = sideOf(record.before), after = sideOf(record.after);
   if (!before || !after) return record;
-  const left = [], right = []; let pairs = false;
+  const left = [], right = [];
+  let pairs = false, changed = false;
   for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const old = before.has(id) ? observedItem(before.get(id)) : null, next = after.has(id) ? observedItem(after.get(id)) : null;
+    const rawOld = before.has(id) ? before.get(id) : null, rawNext = after.has(id) ? after.get(id) : null;
+    const old = rawOld ? observedItem(rawOld) : null, next = rawNext ? observedItem(rawNext) : null;
     if (old && next) {
       const [l, r] = changedPair(old, next);
-      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue;
+      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) { changed = true; continue; }
       left.push(l); right.push(r); pairs = true;
-    } else if (old) left.push(old); else right.push(next);
+      if (!changed && (Object.keys(l).length !== Object.keys(rawOld).length || Object.keys(r).length !== Object.keys(rawNext).length)) changed = true;
+    } else if (old) {
+      left.push(old);
+      if (!changed && old !== rawOld && Object.keys(old).length !== Object.keys(rawOld).length) changed = true;
+    } else {
+      right.push(next);
+      if (!changed && next !== rawNext && Object.keys(next).length !== Object.keys(rawNext).length) changed = true;
+    }
   }
+  if (pairs && record.changes !== "fields") changed = true;
   const compact = { ...record, before: left, after: right };
   if (pairs) compact.changes = "fields";
+  if (changed) return compact;
   return stable(compact) === stable(record) ? record : compact;
 }
 
@@ -24034,18 +23850,20 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
     const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
     const span = store.logger?.span?.("history.compact");
     try {
-      await store.refresh();
+      const keepBodies = new Map();
+      await store.refresh({ keepBodies });
       const files = [...store.loose].filter(([, e]) => e).map(([f]) => f);
       summary.records.skipped = store.loose.size - files.length;
       const packed = new Map();
       for (const p of store.packs.values()) if (p) p.entries.forEach((e, i) => { if (!packed.has(e.id)) packed.set(e.id, { pack: p, index: i }); });
       const plans = [];
       for (let s = 0; s < files.length; s += READ_BATCH) await Promise.all(files.slice(s, s + READ_BATCH).map(async file => {
-        const read = await store.readLooseSized(file);
+        const read = keepBodies.get(file) ?? await store.readLooseSized(file);
         if (!read) { if (read === null) summary.records.skipped++; return; }
-        const { record, bytes } = read, compact = compactRecord(record);
-        plans.push({ file, id: record.id, at: record.at, bytes, compact, digest: digest(stable(compact)), changed: compact !== record });
+        const { record, bytes, raw } = read, compact = compactRecord(record);
+        plans.push({ file, id: record.id, at: record.at, bytes, raw, record, compact, digest: "", changed: compact !== record });
       }));
+      keepBodies.clear();
       plans.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
       summary.records.loose = plans.length;
       for (const p of plans) summary.bytes.before += p.bytes;
@@ -24104,25 +23922,47 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         summary.bytes.after += w.pack.bytes + (w.indexBytes ?? Buffer.byteLength(await store.read(w.pack.file)));
         for (const r of w.records) stored.set(r.id, r);
       }
+      const toRemove = [];
       for (const p of plans) {
         if (loose.has(p.id)) { summary.bytes.after += p.bytes; continue; }
-        await check();
-        const cur = await store.readLoose(p.file);
-        if (cur === undefined) { store.loose.delete(p.file); continue; }
-        if (!cur || digest(stable(compactRecord(cur))) !== p.digest) throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+        toRemove.push(p);
+      }
+      const verifyRemove = async p => {
+        let curRaw;
+        try { curRaw = await store.read(p.file); }
+        catch (err) {
+          if (!await store.adapter.exists(p.file)) { store.loose.delete(p.file); return; }
+          throw err;
+        }
+        let cur = p.record;
+        if (p.raw === undefined || curRaw !== p.raw) {
+          cur = null;
+          try { cur = JSON.parse(curRaw); } catch {}
+          if (!cur || digest(stable(compactRecord(cur))) !== (p.digest ||= digest(stable(p.compact)))) {
+            throw new Error(`History record ${p.file} changed while it was compacted; the remaining loose files are kept.`);
+          }
+        }
         const earlier = packed.get(p.id);
         if (earlier) {
           const copy = await store.copy(earlier);
           if (!copy || !compactedFrom(copy, cur)) throw new Error(`History record ${p.file} differs from its packed copy; both are kept for review.`);
           await guard(earlier.pack);
-        } else if (kept.has(p.id) && stable(stored.get(p.id)) !== stable(kept.get(p.id))) {
-          throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+        } else if (kept.has(p.id)) {
+          const saved = stored.get(p.id), want = kept.get(p.id);
+          if (saved !== want && stable(saved) !== stable(want)) {
+            throw new Error(`History record ${p.file} is missing from the new packs; the remaining loose files are kept.`);
+          }
         }
         assertPhysicalPath(store.adapter.getBasePath?.(), p.file);
         await store.adapter.remove(p.file);
+        p.raw = "";
         store.loose.delete(p.file);
         store.indexDirty = true;
         summary.removed++;
+      };
+      for (let s = 0; s < toRemove.length; s += READ_BATCH) {
+        await check();
+        await Promise.all(toRemove.slice(s, s + READ_BATCH).map(verifyRemove));
       }
       store.saveCacheSoon();
       return summary;
@@ -24838,6 +24678,9 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
 
 module.exports = { openDatePicker, dateField, formatDate, parseDate };
 
+},
+"orbit-core/styles/date-picker.css": (module, exports) => {
+module.exports = "body button.orbit-ui-date-field {\n  display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0;\n  padding: 0 10px; margin: 0; border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s);\n  background: var(--background-modifier-form-field); box-shadow: none; color: var(--text-normal);\n  font: 13px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n  &:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &[aria-expanded=\"true\"] { border-color: hsla(var(--interactive-accent-hsl), .6); }\n  &:disabled { cursor: default; }\n  &.mod-quiet {\n    width: auto; max-width: 100%; height: 28px; padding: 0 8px; border-color: transparent; background: transparent;\n    font-weight: 500;\n    &:is(:hover:not(:disabled), [aria-expanded=\"true\"]) { background: var(--orbit-ui-hover); }\n    &[data-state=\"overdue\"]:hover:not(:disabled) { background: rgba(var(--color-red-rgb), .08); }\n  }\n}\n.orbit-ui-date-field-icon { display: inline-flex; flex: none; color: var(--text-faint); }\nbody .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }\n.orbit-ui-date-field-text {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;\n}\n.orbit-ui-date-field[data-state=\"set\"] .orbit-ui-date-field-icon { color: var(--text-muted); }\n.orbit-ui-date-field[data-state=\"empty\"] .orbit-ui-date-field-text { color: var(--text-faint); }\nbody .orbit-ui-date-field[data-state=\"overdue\"],\n.orbit-ui-date-field[data-state=\"overdue\"] .orbit-ui-date-field-icon { color: var(--text-error); }\n.orbit-ui-date-field-name {\n  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%);\n  white-space: nowrap; border: 0;\n}\nbody .orbit-ui-date-picker {\n  width: 476px; max-width: calc(100vw - 16px); padding: 0; overflow-x: hidden; overflow-y: auto; font-size: 13px;\n  & input.orbit-ui-date-picker-input {\n    width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s);\n    font-size: 13px;\n    &:focus { box-shadow: var(--orbit-ui-focus-ring); border-color: hsla(var(--interactive-accent-hsl), .6); }\n  }\n}\n.orbit-ui-date-picker [hidden] { display: none !important; }\n.orbit-ui-date-picker-entry, .orbit-ui-date-picker-quick, .orbit-ui-date-picker-grid {\n  display: flex; flex-direction: column;\n}\n.orbit-ui-date-picker-entry { gap: 4px; padding: 8px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-date-picker-preview {\n  display: flex; align-items: baseline; gap: 8px; min-height: 18px; padding: 0 var(--orbit-ui-inset); color: var(--text-muted);\n  font-size: 12px; line-height: 18px;\n  &[data-state=\"error\"] { color: var(--text-error); }\n}\n.orbit-ui-date-picker-preview-date { color: var(--text-normal); font-weight: 600; }\n.orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }\n.orbit-ui-date-picker-body { display: flex; min-height: 0; }\n.orbit-ui-date-picker-quick { flex: 0 0 200px; gap: 1px; padding: 8px; border-inline-end: var(--orbit-ui-hairline); }\n.orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }\n.orbit-ui-date-picker-month {\n  display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px;\n}\n.orbit-ui-date-picker-month-title {\n  color: var(--text-normal); font: 600 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-date-picker-grid { gap: 2px; }\n.orbit-ui-date-picker-row { display: flex; justify-content: space-between; gap: 2px; }\n.orbit-ui-date-picker-weekday {\n  width: 32px; height: 22px; color: var(--text-faint); font-size: 11.5px; line-height: 22px; text-align: center;\n}\nbody button.orbit-ui-date-picker-day {\n  width: 32px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent;\n  box-shadow: none; color: var(--text-normal); font: 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  cursor: pointer;\n  &:hover { background: var(--orbit-ui-hover); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n  &.is-past { color: var(--text-muted); }\n  &.is-outside { color: var(--text-faint); }\n  &.is-today {\n    box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75); color: var(--text-accent); font-weight: 600;\n    &:focus-visible {\n      box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus-ring);\n    }\n  }\n  &.is-candidate { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }\n  &.is-selected {\n    background: var(--interactive-accent); color: var(--text-on-accent); font-weight: 600; box-shadow: none;\n    &:hover { background: var(--interactive-accent-hover); }\n    &:focus-visible { box-shadow: 0 0 0 2px var(--orbit-ui-surface), 0 0 0 4px var(--orbit-ui-focus-color); }\n  }\n  &:disabled { opacity: .3; cursor: default; }\n}\n@media (max-width: 540px) {\n  body .orbit-ui-date-picker { width: 300px; }\n  .orbit-ui-date-picker-body { flex-direction: column; }\n  .orbit-ui-date-picker-quick { flex: none; border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  button.orbit-ui-date-field, .orbit-ui-date-field-icon, .orbit-ui-date-picker, .orbit-ui-date-picker-entry,\n  .orbit-ui-date-picker-preview, .orbit-ui-date-picker-body, .orbit-ui-date-picker-quick,\n  .orbit-ui-date-picker-month, .orbit-ui-date-picker-grid, .orbit-ui-date-picker-row\n)[hidden] { display: none; }\n";
 },
 "orbit-core/ui/dates.js": (module, exports) => {
 "use strict";
