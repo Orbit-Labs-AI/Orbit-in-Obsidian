@@ -17,7 +17,7 @@ import "../e2e/guide/vault.test.mjs";
 import { Aborted, createScope, assertActive, scopedSleep, whileActive } from "../e2e/scope.mjs";
 import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
-  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf,
+  runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf, LaunchFailure, pluginFailures, startProblems,
 } from "../e2e/runner.mjs";
 import { Cdp, cpuSecondsOf, createProcessSampler, mainProcessOf, ownsProcess, parseProcessTable, prepareAttachedTarget, recorderProblems } from "../e2e/host.mjs";
 import { createEnv, destroyEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
@@ -292,6 +292,28 @@ describe("e2e runner: choosing, loading and exiting", () => {
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
+  });
+});
+
+describe("e2e launches", () => {
+  const failure = 'Plugin failure: orbit-notify Error: Attempting to register an existing view type "orbit-notify-inbox"\n    at py.registerView (app://obsidian.md/app.js:505:84819)';
+
+  it("a Plugin failure in a device's console during the start fails the launch with the plugin's id and its message", () => {
+    assert.deepEqual(pluginFailures([failure, "Uncaught TypeError: not a plugin"]), [{ id: "orbit-notify", message: 'Error: Attempting to register an existing view type "orbit-notify-inbox"' }]);
+    assert.deepEqual(startProblems("bob1", { errors: [failure] }), ['bob1: Plugin failure in orbit-notify: Error: Attempting to register an existing view type "orbit-notify-inbox"']);
+  });
+
+  it("Notify that has not cycled after the wait fails the launch, and a clean start has no problem", () => {
+    assert.deepEqual(startProblems("bob1", { notify: "not cycled", waitedMs: 90000 }), ["bob1: Notify not cycled 90 s after the start"]);
+    assert.deepEqual(startProblems("maint", { errors: ["Uncaught TypeError: not a plugin"], notify: "cycled", waitedMs: 90000 }), []);
+    assert.deepEqual(startProblems("maint", { notify: "absent" }), []);
+  });
+
+  it("a launch failure carries every problem", () => {
+    const launch = new LaunchFailure(["bob1: one", "maint: two"]);
+    assert.ok(launch instanceof Error);
+    assert.equal(launch.message, "bob1: one; maint: two");
+    assert.deepEqual(launch.problems, ["bob1: one", "maint: two"]);
   });
 });
 

@@ -8,7 +8,7 @@ import { Host, onInterrupt, emergencyKill } from './host.mjs';
 import { syncNow, waitSynced, buildOf, DIAGNOSTICS_RING_FALLBACK } from './lib.mjs';
 import {
   USAGE, EXIT_USAGE, DEVICE_LOGINS, parseArguments, argumentProblems, loadScenarios, chooseScenarios, environmentOf, devicesOf,
-  exitCodeOf, settleAll, createInterruptHandler, pruneResults, runScenarios, launchesOf,
+  exitCodeOf, settleAll, createInterruptHandler, pruneResults, runScenarios, launchesOf, LaunchFailure, startProblems,
 } from './runner.mjs';
 import { createPerfRecorder, comparePerf, perfTable, machineInfo, PERF_CAVEATS } from './perf.mjs';
 import { PROBE_SCRIPT } from './probe.mjs';
@@ -57,28 +57,38 @@ let harnessError = false;
 say(`Scenarios: ${chosen.map(scenario => scenario.name).join(', ')}; devices: ${devices.join(', ')}`);
 if (broken.length) say(`Modules that did not load: ${broken.map(module => `${module.file} (${module.error})`).join('; ')}`);
 
+function failStart(host, side, tag, problems) {
+  if (!problems.length) return;
+  for (const problem of problems) say(`${tag}${problem}`);
+  side.setup[host.name] = { ...side.setup[host.name], problems };
+  throw new LaunchFailure(problems);
+}
+
 async function startDevice(host, env, side, tag) {
   const phases = {};
   const timed = async (phase, task) => { const startedAt = Date.now(); try { return await task(); } finally { phases[phase] = Date.now() - startedAt; } };
   await timed('launch', () => host.launch());
   await timed('vault', () => host.openVault());
   const enabled = await timed('plugins', () => host.enablePlugins(env.plugins));
+  side.setup[host.name] = { enabled, phases };
+  failStart(host, side, tag, startProblems(host.name, { errors: host.consoleErrors }));
   const recorder = await timed('recorder', () => host.verifyRecorder());
   const who = await timed('actor', () => host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } },
     [host.device.login], { timeout: IDENTITY_WAIT_MS, label: 'Identity actor' }).catch(error => error.message));
   const synced = await timed('sync', () => waitSynced(host, FIRST_SYNC_WAIT_MS).then(status => status.state).catch(error => error.message));
   side.setup[host.name] = { enabled, actor: who, sync: synced, recorder, phases };
-  const missing = enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : '';
+  const missing = enabled.missing.length ? ` (missing ${enabled.missing.join(', ')}${enabled.settled ? '' : `; Obsidian was still loading ${enabled.loading || 'plugins'}`})` : '';
   const errors = Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : '';
   say(`${tag}${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${missing}${errors}; actor ${who}; sync ${synced}`);
 }
 
-async function recordStart(host, side, tag) {
+async function recordStart(host, env, side, tag) {
   const phases = side.setup[host.name].phases;
   let startedAt = Date.now();
-  const notify = await host.waitFor(() => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? 'absent' : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
-    [], { timeout: NOTIFY_CYCLE_WAIT_MS, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
+  const notify = await host.waitFor(expected => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? (expected ? null : 'absent') : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
+    [env.plugins.includes('orbit-notify')], { timeout: NOTIFY_CYCLE_WAIT_MS, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
   phases.notify = Date.now() - startedAt;
+  failStart(host, side, tag, startProblems(host.name, { errors: host.consoleErrors, notify, waitedMs: NOTIFY_CYCLE_WAIT_MS }));
   startedAt = Date.now();
   await host.waitFor(() => { const guide = window.app.plugins.plugins['orbit-identity']?.guide; return !guide || guide.status().value !== null; },
     [], { timeout: GUIDE_WAIT_MS, label: 'the guide decided' }).catch(() => null);
@@ -94,7 +104,7 @@ async function recordStart(host, side, tag) {
 }
 
 async function runSide({ side, ref, scenarios }) {
-  const tag = side ? `${side}: ` : '', label = side || 'after';
+  const tag = side ? `${side}: ` : '', label = side || 'after', launchedAt = Date.now();
   const sideReport = { ref: ref || null, env: null, setup: {}, teardown: [] };
   if (side) report.sides[side] = sideReport;
   report.setup = sideReport.setup;
@@ -109,7 +119,7 @@ async function runSide({ side, ref, scenarios }) {
     for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(results, side ? `shots-${side}` : 'shots'), log: say, probe: perfRun ? PROBE_SCRIPT : '' });
     await settleAll(Object.values(hosts), host => startDevice(host, env, sideReport, tag));
     for (let round = 0; round < SETTLE_ROUNDS; round++) for (const host of Object.values(hosts)) await syncNow(host);
-    await Promise.all(Object.values(hosts).map(host => recordStart(host, sideReport, tag)));
+    await Promise.all(Object.values(hosts).map(host => recordStart(host, env, sideReport, tag)));
     const baselines = {};
     for (const host of Object.values(hosts)) baselines[host.name] = await host.captureBaseline();
     const recorder = perfRun ? createPerfRecorder({ side: label }) : null;
@@ -123,8 +133,16 @@ async function runSide({ side, ref, scenarios }) {
     if (notRun.length) say(`${tag}Not run: ${notRun.join(', ')}`);
     if (recorder) perf[label] = { ref: ref || 'this checkout', build: await buildOf(Object.values(hosts)[0]).catch(() => null), loadavg: os.loadavg(), ...recorder.toJSON() };
   } catch (error) {
-    say(`${tag}Harness error: ${error?.stack || error}`);
-    harnessError = true;
+    if (error instanceof LaunchFailure) {
+      const names = scenarios.map(scenario => scenario.name);
+      say(`${tag}Launch failed: ${error.message}. Not run: ${names.join(', ')}`);
+      report.scenarios.push({ name: 'launch', title: 'Every device of the launch started', status: 'FAIL', seconds: Number(((Date.now() - launchedAt) / 1000).toFixed(1)), error: error.message,
+        checks: error.problems.map(problem => ({ label: problem, ok: false, evidence: null })), notes: [], shots: [], steps: [], cleanups: [], reset: {}, ...(side ? { side } : {}) });
+      report.notRun.push(...names.map(name => (side ? `${side}: ${name}` : name)));
+    } else {
+      say(`${tag}Harness error: ${error?.stack || error}`);
+      harnessError = true;
+    }
   } finally {
     for (const host of Object.values(hosts)) {
       const prefix = side ? `${side}-` : '';

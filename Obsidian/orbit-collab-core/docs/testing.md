@@ -224,6 +224,15 @@ it is the active window, and every dialog and menu opens there instead of in the
 seemed not to render in test hosts. `enablePlugins` in `e2e/host.mjs` therefore closes it (`app.setting.close()`) after
 enabling the plugins, so dialogs and menus render in the vault window.
 
+Obsidian loads the plugins that `community-plugins.json` turns on by itself, at startup or after the trust dialog's
+button, one after the other, and registers a plugin in `app.plugins.plugins` only once its script has loaded. So
+`enablePlugins` enables only the plugins that are not in `enabledPlugins`. For the others it waits, at most 60 seconds,
+until each is registered and loaded and Obsidian is loading no plugin (`loadingPluginId`), and it lists a plugin that
+has not loaded by then as missing. It never starts a second load: in RC6 the harness enabled plugins that Obsidian was
+still loading, the second instance replaced the first, its `onload` threw (`Attempting to register an existing view
+type`), and bob1's Notify never cycled. The device reset between scenarios and `reloadPlugins` in `e2e/lib.mjs` also
+wait until no plugin is loading before they enable or reload one.
+
 Once every device has started (Orbit Sync synced, two settling sync rounds, Notify's first cycle, Identity's getting
 started guide decided), the harness keeps each device's start in `results.json` (`setup.<device>.start`: the warnings
 and errors it logged since its launch, the size of the diagnostics ring, and the guide's state: its value, whether this
@@ -231,6 +240,11 @@ session opened it and whether its dialog shows) and logs one `start —` line pe
 `ctx.setup`, so a claim about the start holds however late a scenario runs. Clicks that stand for a person's
 (`clickElement` in `e2e/lib.mjs`, the `kit` scenario's) hold the button down for 100 ms, so frames run between press and
 release as they do for a hand.
+
+A launch fails when a device's console shows `Plugin failure` during its start, or when Notify, if the launch's
+plugins include it, has not finished its first cycle 90 seconds after the start. The run log names the device, the
+plugin and its message, `results.json` holds a failed `launch` entry, and no scenario of that launch runs. The harness
+does not relaunch the device, because a relaunch would hide a defect that keeps Notify from cycling.
 
 Before any plugin loads, and again after every reload, `window.Notification` is replaced with a recorder
 (`window.__e2eBanners`), so no banner reaches the user's screen. After the plugins are enabled the harness checks that

@@ -3,7 +3,7 @@ import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
+import { Aborted, assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
 export const VISIBLE = process.env.ORBIT_E2E_VISIBLE === '1';
@@ -21,6 +21,8 @@ export const SIGNAL_WAIT_MS = 5000;
 export const PORT_CLOSE_WAIT_MS = 5000;
 export const RELOAD_WAIT_MS = 60000;
 export const RECORDER_BANNER_WAIT_MS = 5000;
+export const PLUGIN_LOAD_WAIT_MS = 60000;
+export const PLUGIN_LOAD_POLL_MS = 100;
 export const ESCAPE_PRESSES = 3;
 export const PS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 export const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
@@ -78,6 +80,12 @@ const STUB = `(() => {
   try { const clip = require('electron').clipboard; clip.writeText = text => keep(text); clip.readText = () => window.__e2eClipboard.at(-1) || ''; clip.write = data => keep(data?.text || ''); } catch {}
   window.__e2eRecorder = { at: performance.now(), plugins: Object.keys(window.app?.plugins?.plugins || {}).length };
 })();`;
+
+const pluginLoadsSettled = ids => {
+  const plugins = window.app.plugins;
+  return !plugins.loadingPluginId && ids.every(id => !plugins.enabledPlugins.has(id) || !plugins.manifests[id] || Boolean(plugins.plugins[id]?._loaded));
+};
+const noPluginLoading = () => !window.app.plugins.loadingPluginId;
 
 export class Cdp {
   static async connect(url, { timeoutMs = CDP_CONNECT_TIMEOUT_MS } = {}) {
@@ -376,20 +384,45 @@ export class Host {
     }
     throw new Error(`${this.name}: timed out waiting for ${label} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
   }
-  async enablePlugins(ids) {
-    return this.eval(async ids => {
+  async enablePlugins(ids, { timeout = PLUGIN_LOAD_WAIT_MS } = {}) {
+    const trusted = await this.eval(async () => {
       const plugins = window.app.plugins;
       const trust = [...document.querySelectorAll('.modal-container button')].find(b => /Trust author/i.test(b.textContent));
-      if (trust) { trust.click(); await new Promise(r => setTimeout(r, 1000)); }
-      if (!plugins.isEnabled()) await plugins.setEnable(true);
-      await plugins.loadManifests();
-      const errors = {};
-      for (const id of ids) if (!plugins.enabledPlugins.has(id) || !plugins.plugins[id]) { try { await plugins.enablePlugin(id); } catch (error) { errors[id] = String(error?.message || error); } }
+      if (trust) trust.click();
+      else if (!plugins.isEnabled()) await plugins.setEnable(true);
+      return Boolean(trust);
+    });
+    const settled = await this.waitForPluginLoads(ids, timeout);
+    const state = await this.eval(async (ids, settled) => {
+      const plugins = window.app.plugins, errors = {};
+      const absent = ids.filter(id => !plugins.enabledPlugins.has(id) && !plugins.plugins[id]);
+      if (settled && absent.some(id => !plugins.manifests[id])) await plugins.loadManifests();
+      for (const id of absent) { try { await plugins.enablePlugin(id); } catch (error) { errors[id] = String(error?.message || error); } }
       await new Promise(r => setTimeout(r, 500));
       try { window.app.setting?.close?.(); } catch {}
       return { enabled: ids.filter(id => Boolean(plugins.plugins[id]?._loaded ?? plugins.plugins[id])), missing: ids.filter(id => !plugins.plugins[id]), errors,
-        versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])) };
-    }, ids);
+        versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])), loading: plugins.loadingPluginId || null };
+    }, ids, settled);
+    return { ...state, trusted, settled };
+  }
+  async waitForPlugins(test, args, timeout) {
+    try { await this.waitFor(test, args, { timeout, interval: PLUGIN_LOAD_POLL_MS, label: 'the plugins Obsidian is loading' }); return true; }
+    catch (error) { if (error instanceof Aborted) throw error; return false; }
+  }
+  async waitForPluginLoads(ids, timeout = PLUGIN_LOAD_WAIT_MS) { return this.waitForPlugins(pluginLoadsSettled, [ids], timeout); }
+  async restorePlugins(ids, timeout = PLUGIN_LOAD_WAIT_MS) {
+    const absent = await this.eval(ids => ids.filter(id => !window.app.plugins.plugins[id]), ids);
+    if (!absent.length) return [];
+    await this.waitForPlugins(noPluginLoading, [], timeout);
+    return this.eval(async ids => {
+      const plugins = window.app.plugins, done = [];
+      for (const id of ids) {
+        if (plugins.plugins[id]) continue;
+        if (plugins.loadingPluginId === id) { done.push(`${id} is still loading`); continue; }
+        try { await plugins.enablePlugin(id); done.push(`enabled ${id}`); } catch (error) { done.push(`could not enable ${id}: ${error?.message || error}`); }
+      }
+      return done;
+    }, absent);
   }
   async captureBaseline() {
     return this.eval(() => {
@@ -423,8 +456,8 @@ export class Host {
       changed.push(open ? 'a dialog, menu or popover stays open' : `closed what Escape left open (${forced.kit} kit overlays, ${forced.modals} dialogs)`);
     }
     if (!baseline) return changed;
-    changed.push(...await this.eval(async baseline => {
-      const done = [], workspace = window.app.workspace, plugins = window.app.plugins;
+    changed.push(...await this.eval(baseline => {
+      const done = [], workspace = window.app.workspace;
       if (document.body.classList.contains('theme-dark') !== baseline.dark) {
         document.body.classList.toggle('theme-dark', baseline.dark); document.body.classList.toggle('theme-light', !baseline.dark);
         done.push(`theme ${baseline.dark ? 'dark' : 'light'}`);
@@ -436,12 +469,9 @@ export class Host {
         const size = Number(split.size) || (split.collapsed ? 0 : Math.round(split.containerEl?.getBoundingClientRect?.().width || 0));
         if (wanted.size && typeof split.setSize === 'function' && Math.abs(size - wanted.size) > 1) { split.setSize(wanted.size); done.push(`${name} sidebar width ${wanted.size}`); }
       }
-      for (const id of baseline.plugins) {
-        if (plugins.plugins[id]) continue;
-        try { await plugins.enablePlugin(id); done.push(`enabled ${id}`); } catch (error) { done.push(`could not enable ${id}: ${error?.message || error}`); }
-      }
       return done;
     }, baseline));
+    changed.push(...await this.restorePlugins(baseline.plugins));
     return changed;
   }
   async type(text) { await this.cdp.send('Input.insertText', { text }); }

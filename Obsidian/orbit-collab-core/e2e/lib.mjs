@@ -171,11 +171,12 @@ export async function installNextBuild(host, device, env) {
   return { commit, plugins: env.nextPlugins, added };
 }
 export async function reloadPlugins(host, ids) {
+  await host.waitForPluginLoads(ids);
   return host.eval(async ids => {
-    const plugins = window.app.plugins;
-    for (const id of ids) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
+    const plugins = window.app.plugins, reload = ids.filter(id => plugins.plugins[id] || plugins.loadingPluginId !== id);
+    for (const id of reload) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
     await plugins.loadManifests?.();
-    for (const id of ids) { try { await plugins.enablePluginAndSave(id); } catch {} }
+    for (const id of reload) { try { await plugins.enablePluginAndSave(id); } catch {} }
     await new Promise(resolve => setTimeout(resolve, 1500));
     return ids.filter(id => Boolean(plugins.plugins[id]));
   }, ids);
