@@ -6,6 +6,12 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
+## Unreleased
+
+### Fixed
+
+- **Orbit Diagrams** (`orbit-diagrams`): Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them at 2× resolution to valid PNG bytes before writing to the clipboard via shared `orbit-core/ui/image-clipboard.js`, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner toolbar and Full View modal.
+
 ## 0.0.10 — 2026-12-04
 
 Orbit in Obsidian Personal grows to eight plugins (six offline core + two optional network add-ons) while cutting its five original plugins' source footprint by over 40%: structured JSONL task storage with an inline detail pane, a single-user Choice Log, single-user Document Lifecycle with an automatic attachment registry, offline Diagrams, standalone Orbit PDF, and optional Personal Projects and Link Cards — all inside the single `Orbit/` store folder with zero accounts or team wording.

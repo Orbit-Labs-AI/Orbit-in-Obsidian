@@ -6,6 +6,12 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 更早的版本：[0.0.1 至 0.0.8](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
 
+## Unreleased
+
+### 修复
+
+- **Orbit Diagrams**（`orbit-diagrams`）：右键点击笔记内嵌入的非 PNG/JPEG 图片（SVG、WebP、GIF、AVIF、BMP、TIFF）并选择“复制图片”时，经共享模块 `orbit-core/ui/image-clipboard.js` 离屏 2× 栅格化为合法 PNG 再写入剪贴板，修复 Obsidian 1.15 弹出“Unable to copy to your clipboard”的问题；Mermaid、Pele 与热力图图表的悬停工具栏和全尺寸弹窗同步新增一键复制 2× 高清 PNG 按钮。
+
 ## 0.0.10 — 2026-12-04
 
 Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插件 + 两个可选网络插件），同时将原有五个核心插件的源码体积缩减超过 40%：引入结构化 JSONL 任务库与内联详情栏、单人选择记录（Choice Log）、免 Git 的文档生命周期与附件自动登记、离线图表、可独立运行的 Orbit PDF，以及可选的个人项目面板与链接卡片——所有数据仍统一保存在单个 `Orbit/` 目录中，不包含任何账号或多人概念。
