@@ -146,6 +146,7 @@ class FullView extends Modal {
       ['maximize', t.fit, () => this.fitView()],
       ['scan', t.actual, () => this.place(1)],
       ['zoom-in', t.zoomIn, () => this.zoom(1.25)],
+      ['copy', t.copyImage, () => { void this.plugin.copyDiagram(this.svg?.isConnected ? this.svg : this.view); }],
     ]) {
       this.plugin.iconBtn(bar, 'orbit-diagrams-icon-btn', icon, label, action);
     }

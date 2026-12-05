@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, PluginSettingTab, Setting, debounce, loadMermaid, moment, requireApiVersion, setIcon, setTooltip } = require('obsidian');
+const { Notice, Plugin, PluginSettingTab, Setting, debounce, loadMermaid, moment, requireApiVersion, setIcon, setTooltip } = require('obsidian');
 
 const LIVE = Symbol.for('orbit-diagrams.live');
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -14,6 +14,9 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const WORDS = {
   fullView: ['Full size', '全尺寸'],
+  copyImage: ['Copy image', '复制图片'],
+  copiedImage: ['Image copied to clipboard', '已复制图片到剪贴板'],
+  copyFailed: ['Unable to copy image to clipboard', '无法复制图片到剪贴板'],
   fit: ['Fit', '适应'],
   actual: ['Actual', '原尺寸'],
   zoomIn: ['Zoom in', '放大'],
@@ -465,6 +468,7 @@ class DiagramsPlugin extends Plugin {
     }, 400, true);
     this.register(() => this.redrawFolderMaps.cancel?.());
     on('orbit-split-view:changed', () => this.foldersChanged());
+    on('file-menu', (menu, file) => this.handleFileMenu(menu, file));
 
     this.watch(document);
     on('window-open', (win, opened) => {
@@ -643,7 +647,9 @@ class DiagramsPlugin extends Plugin {
     this.shownWords = words;
     if (this.redrawCmd) this.redrawCmd.name = (this.manifest?.name ? `${this.manifest.name}: ` : '') + words.redraw;
     for (const doc of this.documents()) {
-      for (const btn of doc.body.querySelectorAll('.orbit-diagrams-tools button')) btn.setAttribute('aria-label', words.fullView);
+      for (const btn of doc.body.querySelectorAll('.orbit-diagrams-tools button')) {
+        btn.setAttribute('aria-label', btn.getAttribute('data-action') === 'copy' ? words.copyImage : words.fullView);
+      }
     }
     for (const map of [...(this.folderMaps || [])]) map.changed();
     return true;
@@ -652,7 +658,15 @@ class DiagramsPlugin extends Plugin {
   settingsChanged(before) {
     const redraw = !before || before.theme !== this.settings.theme || (!this.peleMode && before.fit !== this.settings.fit);
     this.applySettings(redraw);
-    if (!redraw) for (const doc of this.documents()) this.scan(doc.body);
+    if (!redraw) {
+      for (const doc of this.documents()) {
+        if (this.peleMode) {
+          for (const div of doc.body.getElementsByClassName('mermaid')) this.decorate(div);
+        } else {
+          this.scan(doc.body);
+        }
+      }
+    }
     this.followLanguage();
   }
 
@@ -853,6 +867,32 @@ class DiagramsPlugin extends Plugin {
     this.syncTools(div, Boolean(div.querySelector(':scope > svg')));
   }
 
+  handleFileMenu(menu, file) {
+    if (this.unloaded || !file?.extension) return;
+    const ext = String(file.extension).toLowerCase();
+    if (ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'md') return;
+    const clip = require('../../orbit-core/ui/image-clipboard');
+    const doc = menu?.dom?.ownerDocument || document;
+    clip.patchImageCopyMenu(menu, file, {
+      doc,
+      win: doc.defaultView || window,
+      onCopied: () => new Notice(this.t().copiedImage),
+      onFailed: () => new Notice(this.t().copyFailed),
+    });
+  }
+
+  copyDiagram(svg) {
+    if (this.unloaded || !svg) return Promise.resolve(false);
+    const clip = require('../../orbit-core/ui/image-clipboard');
+    const doc = svg.ownerDocument || document;
+    return clip.copySvgElement(svg, {
+      doc,
+      win: winOf(svg),
+      onCopied: () => new Notice(this.t().copiedImage),
+      onFailed: () => new Notice(this.t().copyFailed),
+    });
+  }
+
   iconBtn(parent, cls, icon, label, onClick) {
     const btn = parent.createEl('button', { cls, attr: { type: 'button', 'aria-label': label } });
     setIcon(btn, icon);
@@ -861,20 +901,37 @@ class DiagramsPlugin extends Plugin {
   }
 
   syncTools(div, hasSvg) {
-    if (!hasSvg || !this.settings.fullView) return div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
-    if (div.querySelector(':scope > .orbit-diagrams-tools')) return;
-    const tools = div.createDiv({ cls: 'orbit-diagrams-tools' });
-    for (const event of ['pointerdown', 'dblclick']) tools.addEventListener(event, (e) => e.stopPropagation());
-    const open = this.iconBtn(tools, 'orbit-diagrams-icon-btn mod-small', 'maximize-2', this.t().fullView, (event) => {
+    if (!hasSvg) return div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
+    let tools = div.querySelector(':scope > .orbit-diagrams-tools');
+    if (!tools) {
+      tools = div.createDiv({ cls: 'orbit-diagrams-tools' });
+      for (const event of ['pointerdown', 'dblclick']) tools.addEventListener(event, (e) => e.stopPropagation());
+    }
+    const stopMouse = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const svg = div.querySelector(':scope > svg');
-      if (svg) new (require('./full-view').FullView)(this, svg).open();
-    });
-    open.addEventListener('mousedown', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
+    };
+    if (!tools.querySelector('[data-action="copy"]')) {
+      const copy = this.iconBtn(tools, 'orbit-diagrams-icon-btn mod-small', 'copy', this.t().copyImage, (event) => {
+        stopMouse(event);
+        const svg = div.querySelector(':scope > svg');
+        if (svg) void this.copyDiagram(svg);
+      });
+      copy.setAttribute('data-action', 'copy');
+      copy.addEventListener('mousedown', stopMouse);
+    }
+    const existingFull = tools.querySelector('[data-action="full"]');
+    if (this.settings.fullView && !existingFull) {
+      const open = this.iconBtn(tools, 'orbit-diagrams-icon-btn mod-small', 'maximize-2', this.t().fullView, (event) => {
+        stopMouse(event);
+        const svg = div.querySelector(':scope > svg');
+        if (svg) new (require('./full-view').FullView)(this, svg).open();
+      });
+      open.setAttribute('data-action', 'full');
+      open.addEventListener('mousedown', stopMouse);
+    } else if (!this.settings.fullView && existingFull) {
+      existingFull.remove();
+    }
   }
 
   redrawAll(all) {

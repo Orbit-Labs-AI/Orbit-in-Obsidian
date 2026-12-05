@@ -406,7 +406,7 @@ These three content plugins work effortlessly inside the suite while also standi
 
 - **Dual-engine compatibility (`OC-17` preserved)**: Seamlessly themes and sizes diagrams across both Obsidian `1.15+` Pele and slim, lazy-loaded Obsidian `1.14` Mermaid—loading renderer assets only when a note actually contains diagram blocks so plain notes stay instant.
 - **Theme-aware styling and live width adaptation**: Adapts node strokes, contrast, and palette cleanly across light and dark themes and automatically reflows diagram dimensions whenever the note's text-column width changes (including **Orbit Identity**'s text-width slider).
-- **Zoomable Full View**: Every diagram offers a full-screen modal with smooth wheel zoom, drag pan, fit-to-screen, and reset controls for inspecting dense system diagrams effortlessly.
+- **Zoomable Full View & 2× PNG copy**: Every diagram offers a one-click **Copy image** action in both its corner toolbar and its full-screen modal (alongside smooth wheel zoom, drag pan, fit-to-screen, and reset controls), and repairs Obsidian's right-click **Copy image** for embedded SVG, WebP, GIF, AVIF, BMP, and TIFF images by rasterizing them to crisp 2× PNGs.
 - **Vault-native visualization blocks**: Supports ` ```heatmap ` activity heatmap blocks and ` ```orbit-folders ` live folder-tree blocks with clean declarative syntax.
 - **Syntax validation API (`api.check`)**: Exposes deterministic syntax checking so humans and AI agents verify diagram blocks before publishing.
 

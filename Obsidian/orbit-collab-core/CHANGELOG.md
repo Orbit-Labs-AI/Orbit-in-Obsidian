@@ -393,6 +393,7 @@ The changes of this round are in preparation for members; when the next round st
 
 ### Fixes
 
+- **Diagrams**: Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them cleanly at 2× resolution to valid PNG bytes before writing to the clipboard, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner hover toolbar and the Full View modal (dev.20 hotfix).
 - **Suite**: Backlinks, Outgoing links and Outline no longer come back to the right sidebar at every start; one that you open on purpose stays (dev.19).
 - **Suite**: Reloading Orbit Notify or Orbit Comments while Obsidian runs, as Orbit Sync does when an update arrives, no longer adds a second Notify or Comments tab to the right sidebar; a device that already has two keeps the first and closes the other the next time the plugin starts (dev.19).
 - **Suite**: The overview says that the one-step installer refuses a team vault unless a maintainer passes `--team-vault` (dev.19).

@@ -393,6 +393,7 @@
 
 ### 问题修复
 
+- **Diagrams**：右键点击笔记内嵌入的非 PNG/JPEG 图片（SVG、WebP、GIF、AVIF、BMP、TIFF）并选择“复制图片”时，插件会自动将其离屏 2× 栅格化为合法 PNG 再写入剪贴板，修复 Obsidian 1.15 弹出“Unable to copy to your clipboard”的问题；Mermaid、Pele 与热力图图表的悬停工具栏和全尺寸弹窗同步新增一键复制 2× 高清 PNG 按钮（dev.20 热修）。
 - **套件**：反向链接、出链和大纲不再在每次启动时回到右侧栏；你主动打开的会保留（dev.19）。
 - **套件**：在 Obsidian 运行时重新加载 Orbit Notify 或 Orbit Comments（Orbit Sync 收到更新时会这样做）不再在右侧栏多出第二个 Notify 或 Comments 页面；已经有两个的设备会在插件下次启动时保留第一个、关闭另一个（dev.19）。
 - **套件**：总览写明一步安装程序会拒绝团队库，除非维护者加上 `--team-vault`（dev.19）。

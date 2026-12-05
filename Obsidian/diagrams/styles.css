@@ -225,7 +225,7 @@ body.orbit-diagrams-pele {
   .mermaid {
     position: relative;
     --pele-zoom-top: 8px;
-    --pele-zoom-right: 8px;
+    --pele-zoom-right: 40px;
     > svg.pele { display: block; margin-inline: auto; }
     > .orbit-diagrams-tools { top: 8px; right: 8px; }
     &:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) { opacity: 1; pointer-events: auto; }
@@ -251,12 +251,12 @@ body.orbit-diagrams-pele {
     }
   }
 
-  &.orbit-diagrams-full .mermaid { --pele-zoom-right: 40px; }
+  &.orbit-diagrams-full .mermaid { --pele-zoom-right: 68px; }
   .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
-    --pele-zoom-right: 40px;
+    --pele-zoom-right: 72px;
     > .orbit-diagrams-tools { right: 40px; }
   }
-  &.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid { --pele-zoom-right: 72px; }
+  &.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid { --pele-zoom-right: 100px; }
 }
 
 .orbit-folder-map { position: relative; }
