@@ -103,6 +103,8 @@ Each version shows its source, and the rail filters by source. A note without ve
 
 ### Comments
 
+Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
+
 You and your agents comment on a passage of a note: a sentence, several paragraphs across headings, a heading with its section, an image, a formula or a code block as a whole, or the whole note. Each comment starts a thread that you and your agents answer, resolve and reopen. A comment that an agent wrote carries the tags `@<harness>/<model>` and `@Agent`; yours show 你 (You) and no tag.
 
 - Select text and press the comment button beside it, or use **Comment on selected source text** (Mod+Shift+M) or the editor's menu. **Comment on a structure** (Mod+Shift+K) picks a whole paragraph, list, code block, table, formula or image with the arrow keys; Enter comments. **Comment on active document** comments on the whole note.

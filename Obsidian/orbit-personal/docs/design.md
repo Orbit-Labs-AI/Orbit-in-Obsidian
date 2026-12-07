@@ -148,6 +148,8 @@ The activity view has a second view, the statistics (动态 | 统计): a board o
 
 ## Comments
 
+Copy comment reads the displayed record’s original Markdown and writes it to the clipboard of its window. The preview length and the ability to edit the comment do not affect copying.
+
 The person comments on their own notes, and an agent comments, answers and resolves for the person. Each comment, reply and change is one JSON file, written once and never changed: `Orbit/data/comments/<YYYY-MM>/<event>.json` with `{schema: 1, id, entity: "comment", entityId, at, parents, patch}` (`plugins/orbit-personal/src/comment-store.js`). A device only adds files, so Obsidian Sync and Git never merge one; a temporary dot file, renamed into place, keeps a half-written file out of every reader.
 
 - **Records.** The events of a comment fold into the record that Orbit in Obsidian Team's read model reads (`orbit-core/collab/comment-read-model.js`): `values` with the fields of Collab's one comment format (`documentId`, `parentId`, `anchor`, `text`, `resolved`, `deleted`, `authors`, `agent`, `origin`, `range`), `history`, `heads` and `conflicts`. A thread's first comment holds the anchor (the note and the passage), its range by both ends and, for a structure, its fingerprint; every comment and reply holds its origin (the version of the note, SHA-256 and Git blob ID, and the passage as it stood). The shared validators check every file; a file that does not validate, or one of a newer build, is set aside and the rest loads.
