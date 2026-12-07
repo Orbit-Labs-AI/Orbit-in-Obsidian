@@ -6,6 +6,7 @@ Right-sidebar action inbox, native desktop notification banners, full-screen Tea
 
 ## Key capabilities
 
+- Page reviews show the full note title, wrapping it to fit the sidebar.
 - **Board-aligned inbox sections (`OC-37 B`, `OC-38 B`)**: Aligns all six shared entity queues (**Tasks**, **Decisions**, **Reviews**, **Mentions**, **Discussions**, **Notices**) 1:1 with Orbit Board while preserving standalone **Conflicts & Escalations** and **Changes** (opening **ChangesView** directly).
 - **Direct routing & cross-device state (`OC-39`)**: Clicking tasks or decisions routes straight into Orbit Board's embedded detail pane; read marks, snoozes, archived to-dos, and bulletin watermarks sync conflict-free across your devices via `AccountState`.
 - **Native OS banners & team notices**: Sends configurable macOS/Windows system banners with privacy preview toggles, supports multi-sender and agent-addressed notices, and delivers maintainer-committed suite release announcements.

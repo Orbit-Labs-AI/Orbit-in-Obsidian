@@ -1301,7 +1301,8 @@ class ReminderView extends ItemView {
     const state = row.kind === "page" && (!ended || moved) ? facts.review?.state || (moved ? "" : row.review) || "" : "";
     if (state) reviewUi().stateChip(top, state);
     else chip(top, row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(lbl), late ? "red" : tone, "orbit-notify-kind");
-    const name = plainTitle(facts.item || row.title || t(lbl), 120);
+    const title = facts.item || row.title || t(lbl);
+    const name = row.kind === "page" ? title : plainTitle(title, 120);
     this.label(item, node(top, "span", row.kind === "release" ? t("Update to {item}", { item: name }) : name, "orbit-notify-card-title"));
     phrase(
       node(meta, "span", undefined, "orbit-notify-phrase"),
