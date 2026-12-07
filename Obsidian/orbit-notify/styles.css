@@ -62,7 +62,7 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { overflow: hidden
 .orbit-notify-excerpt .orbit-ui-markdown { font-size: inherit; }
 .orbit-notify-excerpt.is-clamped { -webkit-mask-image: linear-gradient(#000 50%, transparent); mask-image: linear-gradient(#000 50%, transparent); }
 .orbit-notify-comment-text, .orbit-notify-summary { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; }
-.orbit-notify-comment-text { margin: 2px 0 0; color: var(--text-normal); font-size: 13px; line-height: 1.5; -webkit-line-clamp: 4; }
+.orbit-notify-comment-text { -webkit-user-select: text; user-select: text; cursor: text; margin: 2px 0 0; color: var(--text-normal); font-size: 13px; line-height: 1.5; -webkit-line-clamp: 4; }
 .orbit-notify-summary { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size, 12px); line-height: 1.45; white-space: normal; -webkit-line-clamp: 3; }
 .orbit-notify-comment-quote { margin: 4px 0 0; overflow-wrap: anywhere; }
 .orbit-notify-comment-place { margin-top: 2px; }

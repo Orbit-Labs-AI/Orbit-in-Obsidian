@@ -1015,6 +1015,7 @@ function renderDiscussion(parent, options = {}) {
     const tools = base.readOnly ? null : dNode(state.el, "div", "actions");
     if (conflicted(record) && !row.editing) dNode(main, "p", "note", "Comment has conflicting versions.");
     else if (!row.editing) {
+      require("../ui/comment-copy").copyCommentButton(tools || dNode(state.el, "div", "actions"), () => record.values.text);
       const shown = bodyFor(id, record.values.text);
       main.appendChild(shown.el);
       main.appendChild(shown.more);

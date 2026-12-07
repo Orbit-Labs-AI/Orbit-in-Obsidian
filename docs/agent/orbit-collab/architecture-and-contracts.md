@@ -129,6 +129,8 @@ In shared vaults where `.obsidian/plugins/<id>/data.json` may be tracked or copi
 
 ### 5.1 Standalone Degradation vs Fail-Closed Write Enforcement
 
+The **Copy comment** control reads the visible, non-conflicted comment’s stored Markdown and writes plain text to the clipboard of the invoking window. Copying MUST NOT modify the thread or mark a notification as read.
+
 - **Read/UI Degradation**: If `orbit-identity` is disabled or still loading, peer plugins MUST NOT crash. Views render an informational empty state or read-only local data.
 - **Write Enforcement (`V2-COMP-06`)**: Any action that mutates shared vault files, Collaboration records, or external GitHub publications (including `orbit-projects` note-to-PR publishing) MUST read the edit rules first, through Identity's `api.access.editRefusal(path)` or `api.access.can("edit", path)` read by the core leaf `orbit-core/collab/edit-refusal.js` (`editRefusal(verdict, { managed })`), and fail closed in a managed vault when the answer is missing, still loading or incomplete (agents use `access.check`).
 - **Protected and Hidden Paths**: Non-maintainers MUST NOT modify `AGENTS.md`, `Guides/`, `Tools/`, `Templates/`, `.obsidian/`, `.gitattributes` (OC-34 B maintainer-only), or another member's files under `Memory/Members/` (`Tools/obsidian/protection.json`, `Tools/obsidian/access.json`, and `orbit-sync` policy). Automated scans, notifications, search indexes, and bridge queries MUST skip `私有/` (`hiddenPath`) and `Archive/` (`archivedPath`) unless an archive file is explicitly targeted by a human command. `orbit-sync` automatically keeps `私有/` untracked and local.

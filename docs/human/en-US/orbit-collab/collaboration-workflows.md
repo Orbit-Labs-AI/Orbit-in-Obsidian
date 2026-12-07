@@ -71,6 +71,8 @@ Feedback belongs next to the exact sentence under discussion, not buried in a ch
 
 ### Comments Sidebar, Structures, Agents and Version History
 
+Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
+
 Every page shows two buttons at its right edge, also a page without comments: **Edit history** and **Comments**, with the number of open threads.
 
 **Comment on a passage.**

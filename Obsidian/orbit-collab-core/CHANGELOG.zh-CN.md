@@ -65,6 +65,8 @@
 
 #### 问题修复
 
+- **Orbit Comments 和 Orbit Notify** 支持拖选评论文字，也可复制一条评论或回复的完整 Markdown。
+
 - **套件（安全与 Markdown 解析）**：修复远程图片 `alt` 文本未转义 XSS、HTML 实体与跨行引用定义绕过远程跟踪像素拦截、CSS 转义/`image-set`/`position:fixed` 与 SVG 动画清洗缺口、YAML 属性 `__proto__` 原型污染、严格模式误杀本地 `app://local/` 图片、`\$$` 数学块卡死、Tab 缩进子任务被吞，以及 BOM/CRLF/多行块标量 Frontmatter 解析错乱（dev.20）。
 - **套件（共享界面、样式、统计与多语言）**：修复关闭独立弹出窗口永久劫持全 Obsidian `Escape` 键、重载插件后界面无样式（`styledDocuments` 未清）、每日统计表切换范围排序后显示错位数字（`fastCells`）、乐观更新并发回退闪烁与 `A→B→A` 误退役、中文生产漏翻（`Add`、`Not set`、`Show {count} more`）与跨插件词典传染、标签输入框截断中文输入法、差异对比劈断复合 Emoji/NFD 字符、矮屏日期选择器底部被裁切与周四/五/日快捷日期重复、深色与亮强调色对比度失效，以及弹窗、时间轴、列表与提示条的内存/观察器泄漏（dev.20）。
 - **Orbit Identity 与核心存储**：修复四大核心模块因比较 `Date` 对象而非 `mtimeMs` 导致的磁盘缓存全穿透、并发 `.tmp` 写盘竞态、启动早期误写入旧 `Agent/collaboration/` 目录、多实例/无头模式下维护者权限误拒、向人类笔记写入禁止 `orbit_*` 属性、`AccountState` 跨插件重载断联、Windows CRLF 历史冷包校验与属性识别失败、15 个 `comment.*` 桥接操作漏校验、关联只读文档至任务被错拦编辑权、中文无空格 `@提及` 及行内代码后 `@` 补全失效、跨插件高亮卡死、重复触发 `orbit-identity:loaded`、Git worktree 与 `reftable` 识别失灵、环形事件图栈溢出、慢加载引发历史提醒风暴、跨时区回执不互通、队友重开任务漏提醒，以及审阅横幅与日志状态脑裂（dev.20）。
