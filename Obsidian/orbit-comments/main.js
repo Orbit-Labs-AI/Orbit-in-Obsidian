@@ -92,6 +92,7 @@ const COMMENT_LOCAL_CATALOG = Object.freeze({
 });
 
 const COMMENT_CATALOGS = Object.freeze([
+  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
   () => __orbitUse("orbit-core/locales/collab/comments.js"),
   () => __orbitUse("orbit-core/locales/collab/common.js"),
   () => __orbitUse("orbit-core/locales/shared/board.js"),

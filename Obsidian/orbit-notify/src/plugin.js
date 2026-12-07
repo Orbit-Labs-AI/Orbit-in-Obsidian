@@ -84,6 +84,7 @@ const LOCAL_CATALOG = Object.freeze({
 });
 
 registerCatalogs([
+  () => require("../../orbit-core/locales/shared/comment-copy"),
   () => require("../../orbit-core/locales/collab/notify"),
   () => require("../../orbit-core/locales/collab/notify-sections"),
   () => require("../../orbit-core/locales/collab/stats"),

@@ -2,6 +2,7 @@ import { syncNow, waitSynced, sleep, pollUntil, pluginRequest, writeNote, afterF
 
 const NOTE = '产品与研发/评论测试/评论卡片.md';
 const QUOTE = '下周发布前要核对的数字。';
+const COMMENT = '@bob 请核对这些数字。\n\n' + '**数字** '.repeat(300) + '\n\nEnd of comment.';
 const AGENT = { harness: 'Claude Code', model: 'Opus 5.5' };
 const card = (host, text) => host.eval(text => {
   const row = [...document.querySelectorAll('.orbit-notify-row.is-comment:not(.is-leaving):not(.is-snapshot)')].find(node => node.querySelector('.orbit-notify-comment-text')?.textContent.includes(text));
@@ -19,12 +20,32 @@ export default {
     await writeNote(maint, NOTE, `---\nAuthor:\n  - maint\n---\n\n## 发布\n\n### 核对\n\n${QUOTE}\n`);
     await syncNow(maint);
     await bob.eval(async () => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setTab('activity'); await plugin.api.open(); return true; });
-    const posted = await pluginRequest(maint, 'orbit-identity', { operation: 'comment.post', path: NOTE, selector: { quote: QUOTE }, text: '@bob 请核对这些数字。', agent: AGENT });
+    const posted = await pluginRequest(maint, 'orbit-identity', { operation: 'comment.post', path: NOTE, selector: { quote: QUOTE }, text: COMMENT, agent: AGENT });
     ctx.check('an agent of maint comments on the passage through the bridge, naming bob', posted.ok, JSON.stringify(posted).slice(0, 200));
     await syncNow(maint); await syncNow(bob);
     const shown = await pollUntil(async () => { await syncNow(bob); return card(bob, '请核对这些数字'); }, { tries: 40, waitMs: 1500 });
     ctx.check('without a manual refresh, bob\'s second device shows the comment as a card: the three tags, the text, the passage and its place',
       Boolean(shown) && JSON.stringify(shown.tags) === JSON.stringify(['@Claude Code/Opus 5.5', '@Agent', '@maint']) && shown.quote.includes('下周发布前') && /发布 › 核对/.test(shown.place) && shown.reply, shown);
+    const copied = await bob.eval(async (id, expected) => {
+      const row = document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot)`);
+      const button = row?.querySelector('[data-action="copy-comment"]');
+      if (!button || row.querySelector('.orbit-notify-comment-text').textContent.includes('End of comment.')) return false;
+      const clipboard = button.ownerDocument.defaultView.navigator.clipboard;
+      const previous = Object.getOwnPropertyDescriptor(clipboard, 'writeText');
+      const captured = [];
+      const write = async text => { captured.push(text); };
+      Object.defineProperty(clipboard, 'writeText', { configurable: true, value: write });
+      try {
+        if (button.ownerDocument.defaultView.navigator.clipboard.writeText !== write) return false;
+        button.click();
+        await Promise.resolve();
+        return captured.length === 1 && captured[0] === expected;
+      } finally {
+        if (previous) Object.defineProperty(clipboard, 'writeText', previous);
+        else delete clipboard.writeText;
+      }
+    }, shown?.id, COMMENT);
+    ctx.check('Copy on a received comment preserves the entire Markdown beyond the notification preview', copied);
     await ctx.shot(bob, 'comment-card');
     await bob.eval(id => { document.querySelector(`.orbit-notify-row[data-id="${id}"]`)?.click(); return true; }, shown?.id);
     const opened = await pollUntil(() => bob.eval(path => {
