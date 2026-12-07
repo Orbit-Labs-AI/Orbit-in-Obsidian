@@ -92,7 +92,6 @@ const COMMENT_LOCAL_CATALOG = Object.freeze({
 });
 
 const COMMENT_CATALOGS = Object.freeze([
-  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
   () => __orbitUse("orbit-core/locales/collab/comments.js"),
   () => __orbitUse("orbit-core/locales/collab/common.js"),
   () => __orbitUse("orbit-core/locales/shared/board.js"),
@@ -106,6 +105,7 @@ const COMMENT_CATALOGS = Object.freeze([
   () => __orbitUse("orbit-core/locales/shared/loading.js"),
   () => __orbitUse("orbit-core/locales/shared/controls.js"),
   COMMENT_LOCAL_CATALOG,
+  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 useEdition(TEAM_ADAPTER);

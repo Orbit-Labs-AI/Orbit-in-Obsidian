@@ -112,7 +112,6 @@ const LOCAL_CATALOG = Object.freeze({
 });
 
 registerCatalogs([
-  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
   () => __orbitUse("orbit-core/locales/collab/notify.js"),
   () => __orbitUse("orbit-core/locales/collab/notify-sections.js"),
   () => __orbitUse("orbit-core/locales/collab/stats.js"),
@@ -125,6 +124,7 @@ registerCatalogs([
   () => __orbitUse("orbit-core/locales/shared/overlay.js"),
   () => __orbitUse("orbit-core/locales/shared/loading.js"),
   LOCAL_CATALOG,
+  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
 ]);
 
 const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
@@ -15087,6 +15087,15 @@ function parseTrailers(message) {
 module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
 
 },
+"orbit-core/locales/shared/comment-copy.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Copy comment": "\u590d\u5236\u8bc4\u8bba",
+  "Could not copy the comment.": "\u65e0\u6cd5\u590d\u5236\u8bc4\u8bba\u3002",
+};
+
+},
 "orbit-core/locales/shared/overlay.js": (module, exports) => {
 "use strict";
 
@@ -16485,15 +16494,6 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "This task cannot be read on this device.": "\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u6b64\u4efb\u52a1\u3002",
   "A newer Orbit build changed this task. Update Orbit to show it.": "\u66f4\u65b0\u7248\u672c\u7684 Orbit \u4fee\u6539\u4e86\u6b64\u4efb\u52a1\u3002\u8bf7\u66f4\u65b0 Orbit \u540e\u67e5\u770b\u3002",
 });
-
-},
-"orbit-core/locales/shared/comment-copy.js": (module, exports) => {
-"use strict";
-
-module.exports = {
-  "Copy comment": "\u590d\u5236\u8bc4\u8bba",
-  "Could not copy the comment.": "\u65e0\u6cd5\u590d\u5236\u8bc4\u8bba\u3002",
-};
 
 },
 "orbit-notify/src/excerpts.js": (module, exports) => {
