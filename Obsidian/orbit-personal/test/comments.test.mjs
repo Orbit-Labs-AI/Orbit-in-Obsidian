@@ -92,6 +92,36 @@ describe("comments in Orbit in Obsidian Personal: the agent interface", () => {
     assert.equal(await codeOf(service.request("comment.post", { path: "Missing.md", selector: { document: true }, text: "x", agent: AGENT })), "NOT_FOUND");
   });
 
+  it("binds concurrent and retried reply IDs to the original caller, target and text", async () => {
+    const { app, plugin, service, events } = setup();
+    await service.start();
+    const root = await service.request("comment.post", { path: NOTE, selector: { document: true }, text: "Question", agent: AGENT });
+    const heads = root.comments[0].heads;
+    const source = await service.select({ path: NOTE, selector: { document: true } });
+    const request = { threadId: root.id, requestId: "12345678-1234-4123-a123-123456789012", text: "Reply",
+      agent: { harness: "Antigravity", model: "Gemini Neon" }, expectedHeads: heads, expectedTopicHeads: heads, expectedSourceHash: source.documentHash };
+    const send = (args, backend = service) => backend.request("comment.reply", args);
+    for (const agent of [undefined, {}, { harness: "Codex" }])
+      assert.equal(await codeOf(send({ ...request, agent })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(send({ ...request, requestId: "" })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(send({ ...request, expectedTopicHeads: [request.requestId] })), "CONFLICT");
+    assert.equal(await codeOf(send({ ...request, expectedSourceHash: "0".repeat(64) })), "CONFLICT");
+    const results = await Promise.all([send(request), send(request)]);
+    for (const result of results) assert.deepEqual(result.comments.find(c => c.id === request.requestId)?.agent, request.agent);
+    const nested = { ...request, requestId: "12345678-1234-4123-b123-123456789013", parentId: request.requestId };
+    assert.equal(await codeOf(send(nested)), "CONFLICT");
+    await send({ ...nested, expectedHeads: results[0].comments.find(c => c.id === request.requestId).heads });
+    await service.request("comment.state", { id: root.id, resolved: true, expectedHeads: heads, agent: AGENT });
+    app.put(NOTE, "Changed after the reply.");
+    const fresh = new CommentService(plugin);
+    await fresh.start();
+    assert.equal((await send(request, fresh)).comments.length, 3);
+    for (const change of [{ text: "Different" }, { parentId: request.requestId }, { threadId: request.requestId },
+      { agent: { ...request.agent, model: "Another model" } }, { agent: { ...request.agent, harness: "Codex" } }])
+      assert.equal(await codeOf(send({ ...request, ...change }, fresh)), "CONFLICT");
+    assert.equal(events().length, 4);
+  });
+
   it("selects without writing, and refuses an ambiguous selector with its candidates", async () => {
     const { service, events } = setup({ files: { [NOTE]: "# A\n\nsame words here\n\nsame words here\n" } });
     await service.start();
@@ -227,5 +257,12 @@ describe("comments in Orbit in Obsidian Personal: the store", () => {
     await fresh.start();
     assert.equal((await fresh.thread(thread.id)).comments[0].body, "Kept");
     assert.deepEqual(fresh.setAside().map(item => item.reason).sort(), ["INVALID_EVENT", "NEWER_BUILD"]);
+    for (const path of ["Orbit/data/comments/2026-12", "Orbit/data/comments/2026-12/notes.txt", "Orbit/data/comments/2026-12/.buffer.json.part"])
+      assert.equal(await fresh.store.fileChanged(path), false);
+    assert.equal(fresh.setAside().length, 2);
+    const broken = "Orbit/data/comments/2026-12/20000000-0000-4000-8000-000000000001.json";
+    app.files.delete(broken);
+    await fresh.store.fileChanged(broken, true);
+    assert.deepEqual(fresh.setAside().map(item => item.reason), ["NEWER_BUILD"]);
   });
 });

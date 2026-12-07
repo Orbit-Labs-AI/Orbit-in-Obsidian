@@ -114,7 +114,12 @@ class CommentStore {
       rootIds: new Set(), repliesByRoot: new Map(), held: new Map(), setAside: new Map(), loaded: false, loading: null, revision: 0, writes: Promise.resolve() });
   }
   get adapter() { return this.app.vault.adapter; }
-  owns(p) { return typeof p === "string" && p.startsWith(`${place("comments")}/`); }
+  owns(p) {
+    const prefix = `${place("comments")}/`;
+    if (typeof p !== "string" || !p.startsWith(prefix)) return false;
+    const parts = p.slice(prefix.length).split("/");
+    return parts.length === 2 && monthFolder(parts[0]) && FILE.test(parts[1]);
+  }
   load() { return (this.loading ||= this.readAll().then(() => { this.loaded = true; }).catch(err => { this.loading = null; throw err; })); }
   indexEvent(event) {
     this.events.set(event.id, event);
@@ -202,6 +207,7 @@ class CommentStore {
   async fileChanged(p, removed = false, { reread = false } = {}) {
     if (!this.owns(p) || !this.loaded) return false;
     if (!removed && !reread && this.files.has(p)) return false;
+    if (removed) this.setAside.delete(p);
     const before = this.files.get(p) ? this.events.get(this.files.get(p))?.entityId : null;
     const entity = removed ? this.dropFile(p) : (await this.readFile(p))?.entityId || null;
     const touched = [...new Set([before, entity].filter(Boolean))];
@@ -220,23 +226,26 @@ class CommentStore {
     for (const id of ids) { const r = this.records.get(id); if (r) out.push(r); }
     return out;
   }
-  async append(entityId, patch, { parents = [] } = {}) {
-    const run = async () => {
-      const at = this.now().toISOString(), id = newId();
-      const event = validateEvent({ schema: 1, id, entity: "comment", entityId, at, parents: [...parents], patch });
-      const p = recordPath(1, "comments", id, at), folder = p.slice(0, p.lastIndexOf("/")), tmp = `${folder}/.${id}.json.part`;
-      await ensureFolder({ adapter: this.adapter }, folder);
-      await this.adapter.write(tmp, `${JSON.stringify(event, null, 2)}\n`);
-      try { await this.adapter.rename(tmp, p); } catch (error) { try { await this.adapter.remove(tmp); } catch {} throw error; }
-      this.files.set(p, id);
-      this.indexEvent(event);
-      this.rebuild([entityId]);
-      this.onChange({ entities: [entityId] });
-      return event;
-    };
+  enqueueWrite(run) {
     const next = this.writes.then(run, run);
     this.writes = next.catch(() => {});
     return next;
+  }
+  append(entityId, patch, { parents = [] } = {}) {
+    return this.enqueueWrite(() => this.writeEvent(entityId, patch, parents));
+  }
+  async writeEvent(entityId, patch, parents) {
+    const at = this.now().toISOString(), id = newId();
+    const event = validateEvent({ schema: 1, id, entity: "comment", entityId, at, parents: [...parents], patch });
+    const p = recordPath(1, "comments", id, at), folder = p.slice(0, p.lastIndexOf("/")), tmp = `${folder}/.${id}.json.part`;
+    await ensureFolder({ adapter: this.adapter }, folder);
+    await this.adapter.write(tmp, `${JSON.stringify(event, null, 2)}\n`);
+    try { await this.adapter.rename(tmp, p); } catch (error) { try { await this.adapter.remove(tmp); } catch {} throw error; }
+    this.files.set(p, id);
+    this.indexEvent(event);
+    this.rebuild([entityId]);
+    this.onChange({ entities: [entityId] });
+    return event;
   }
 }
 module.exports = { CommentStore, PERSON, FIELDS, validateEvent, validatePatch, fold, coded };

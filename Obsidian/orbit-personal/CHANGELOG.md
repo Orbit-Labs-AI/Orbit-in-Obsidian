@@ -10,6 +10,8 @@ Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product wa
 
 ### Fixed
 
+- **Orbit in Obsidian Personal** lets adapters retry a comment reply with its original request ID and caller-supplied harness and model. Reusing that ID with a different signature fails.
+
 - **Orbit Diagrams** (`orbit-diagrams`): Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them at 2× resolution to valid PNG bytes before writing to the clipboard via shared `orbit-core/ui/image-clipboard.js`, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner toolbar and Full View modal.
 
 ## 0.0.10 — 2026-12-04

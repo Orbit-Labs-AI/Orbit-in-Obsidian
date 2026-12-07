@@ -54,7 +54,15 @@ export async function run(env, built, run, results) {
     const blocks = {};
     for (const kind of ['embed', 'math', 'code']) blocks[kind] = await request(one, { operation: 'comment.post', path: NOTE, selector: { block: { kind } }, text: `About this ${kind}.`, agent: AGENT });
     run.check('An agent comments on an image, a formula and a code block as whole structures', Object.values(blocks).every(answer => answer.ok && answer.result.anchor.mode === 'structure') && blocks.embed.result.anchor.block === 'embed' && blocks.math.result.anchor.block === 'math' && blocks.code.result.anchor.block === 'code', Object.fromEntries(Object.entries(blocks).map(([kind, answer]) => [kind, answer.ok ? [answer.result.anchor.mode, answer.result.anchor.block] : answer])));
-    const reply = await request(one, { operation: 'comment.reply', threadId: across.result.id, text: 'The timeline risk is covered too.', agent: AGENT, expectedHeads: across.result.comments[0].heads });
+    const source = await request(one, { operation: 'comment.select', path: NOTE, selector: { document: true } });
+    const guarded = { operation: 'comment.reply', threadId: across.result.id, requestId: '79958441-aa63-4aa3-8906-8653c13ab688',
+      text: 'The timeline risk is covered too.', agent: { harness: 'Antigravity', model: 'Gemini Neon' },
+      expectedHeads: across.result.comments[0].heads, expectedTopicHeads: across.result.comments[0].heads, expectedSourceHash: source.result.documentHash };
+    const reply = await request(one, guarded);
+    const retry = await request(one, guarded), different = await request(one, { ...guarded, agent: AGENT });
+    run.check('A retried reply keeps the calling harness and model and refuses a different caller',
+      reply.ok && retry.ok && retry.result.comments.length === 2 && retry.result.comments.find(c => c.id === guarded.requestId)?.agent?.model === guarded.agent.model
+        && !different.ok && different.code === 'CONFLICT', { reply: reply.ok || reply.message, retry: retry.ok || retry.message, different: different.code });
     const resolved = reply.ok && await request(one, { operation: 'comment.state', id: across.result.id, resolved: true, agent: AGENT, expectedHeads: reply.result.comments[0].heads });
     const reopened = resolved.ok && await request(one, { operation: 'comment.state', id: across.result.id, resolved: false, agent: AGENT, expectedHeads: resolved.result.comments[0].heads });
     run.check('The agent replies, resolves and reopens with expectedHeads', reply.ok && reply.result.comments.length === 2 && resolved.ok && resolved.result.state === 'resolved' && reopened.ok && reopened.result.state === 'open', { reply: reply.ok, resolved: resolved?.result?.state, reopened: reopened?.result?.state });
@@ -71,6 +79,8 @@ export async function run(env, built, run, results) {
     }, [], { timeout: 20000, label: 'Notify rows of agent comments' }).catch(error => [{ error: error.message }]);
     const first = rows.find(row => row.text.startsWith('Is the budget final')) || {};
     run.check('Notify lists each comment and reply of the agent with who, the text, the selected text and its place', rows.length === 5 && first.quote.includes('First paragraph') && first.place.includes('Plan') && JSON.stringify(first.tags) === JSON.stringify(['model:@Claude Code/Opus 5.5', 'agent:@Agent']) && rows.every(row => row.unread), { count: rows.length, first });
+    const replyRow = rows.find(row => row.text === guarded.text);
+    run.check('Notify shows the persisted harness and model of the reply', replyRow?.tags.includes('model:@Antigravity/Gemini Neon'), replyRow?.tags);
     for (const dark of [false, true]) { await theme(one, dark); await run.shot(one, `comments-notify-${dark ? 'dark' : 'light'}`); }
     await theme(one, false);
     const ax = await axTree(one, '.orbit-notify-list');

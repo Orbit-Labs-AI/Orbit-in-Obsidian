@@ -5,7 +5,7 @@ const { captureOrigin, captureRange, resolveRange, versionOf, excerpt } = requir
 const { resolveSelector } = require("../../../../orbit-core/collab/comment-selector");
 const { threadModel, threadFilter, threadMatches, byActivity, afterCursor, cursorOf
 } = require("../../../../orbit-core/collab/comment-read-model");
-const { authorsFor, validateAgent } = require("../../../../orbit-core/collab/agent-identity");
+const { authorsFor, sameAgent, validateAgent } = require("../../../../orbit-core/collab/agent-identity");
 const { inStore } = require("../../../core/store-layout");
 const { revealInNote } = require("../../../core/reveal");
 const { newId } = require("../../../core/constants");
@@ -17,7 +17,7 @@ const OPERATIONS = Object.freeze({
   "comment.thread": ["id"],
   "comment.select": ["path", "selector"],
   "comment.post": ["path", "selector", "text", "agent"],
-  "comment.reply": ["threadId", "parentId", "text", "agent", "expectedHeads"],
+  "comment.reply": ["threadId", "parentId", "text", "agent", "expectedHeads", "requestId", "expectedTopicHeads", "expectedSourceHash"],
   "comment.state": ["id", "resolved", "deleted", "agent", "expectedHeads"],
   "comment.query": ["path", "text"],
   "comment.capture": ["path", "expectedHash", "from", "to", "mode"],
@@ -27,6 +27,8 @@ const OPERATIONS = Object.freeze({
   "comment.reattach": ["id", "anchor", "expectedHeads"],
   "comment.open": ["id", "topicId", "commentId"],
 });
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const suppliedHeads = v => Array.isArray(v) && v.length > 0 && v.every(head => typeof head === "string");
 const CHOSEN = Object.freeze(["authors", "author", "actor", "owner"]);
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 
@@ -182,15 +184,62 @@ class CommentService {
     if (!sameHeads(parent.heads, expectedHeads)) throw coded("The comment you answer changed. Read the thread again and give its current expectedHeads.", "CONFLICT");
     const path = this.pathOf(root), raw = await this.rawOf(path);
     if (raw === null) throw coded("The thread's note is gone; a reply needs the note.", "CONFLICT");
-    const { location } = await this.resolveLocation(root, path, raw);
-    const origin = root.values.anchor.kind === "document" ? captureOrigin(raw, { state: "document" })
-      : location.status === "attached" && location.to > location.from ? captureOrigin(raw, { state: "range", from: location.from, to: location.to })
-      : captureOrigin(raw, { state: "detached", line: Number.isInteger(location.lastLine) ? location.lastLine : 0 });
+    const origin = await this.replyOrigin(root, path, raw);
     await this.store.append(newId(), { documentId: threadId, parentId: parent.id, text, deleted: false, origin, authors: [...authorsFor(PERSON,
       agent)], ...(agent ? { agent: { harness: agent.harness, model: agent.model } } : {}) });
     return this.thread(threadId);
   }
-  async reply(input = {}) { this.refuseChosenAuthors(input); return this.answer({ ...input, agent: validateAgent(input.agent) }); }
+  async replyOrigin(root, path, raw) {
+    const { location } = await this.resolveLocation(root, path, raw);
+    return root.values.anchor.kind === "document" ? captureOrigin(raw, { state: "document" })
+      : location.status === "attached" && location.to > location.from ? captureOrigin(raw, { state: "range", from: location.from, to: location.to })
+      : captureOrigin(raw, { state: "detached", line: Number.isInteger(location.lastLine) ? location.lastLine : 0 });
+  }
+  async replyWithReceipt({ threadId, parentId, requestId, text, agent: supplied, expectedHeads, expectedTopicHeads, expectedSourceHash }) {
+    const agent = validateAgent(supplied);
+    if (typeof requestId !== "string" || !REQUEST_ID.test(requestId) || !suppliedHeads(expectedHeads) || !suppliedHeads(expectedTopicHeads)
+      || typeof expectedSourceHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedSourceHash) || typeof text !== "string" || !text.trim())
+      throw coded("Give a UUIDv4 requestId, reply text, expectedHeads, expectedTopicHeads and expectedSourceHash.", "INVALID_ARGUMENT");
+    const parentKey = parentId || threadId;
+    await this.store.enqueueWrite(async () => {
+      const checkStore = () => {
+        if (this.disposed || this.store.held.size || this.store.setAside.size)
+          throw coded("Review the comment store before replying.", "CONFLICT");
+      };
+      checkStore();
+      const existing = this.store.get(requestId);
+      if (existing) {
+        const first = existing.history.find(e => !e.parents.length)?.patch;
+        if (!sameAgent(first?.agent, agent) || first.documentId !== threadId || first.parentId !== parentKey || first.text !== text)
+          throw coded("This requestId belongs to a different reply or agent.", "CONFLICT");
+        return;
+      }
+      const root = this.rootOf(threadId), parent = this.store.get(parentKey);
+      if (!root || !parent || parent.values.documentId !== threadId) throw coded("No such thread or parent.", "NOT_FOUND");
+      const path = this.pathOf(root), file = this.page(path);
+      const checkTarget = () => {
+        checkStore();
+        if (!file || this.page(this.pathOf(root)) !== file || this.rootOf(threadId) !== root || this.store.get(parentKey) !== parent ||
+          root.values.resolved || root.values.deleted || parent.values.deleted || Object.keys(root.conflicts).length || Object.keys(parent.conflicts).length ||
+          !sameHeads(root.heads, expectedTopicHeads) || !sameHeads(parent.heads, expectedHeads) || this.store.get(requestId))
+          throw coded("The reply target changed. Read the thread again.", "CONFLICT");
+      };
+      checkTarget();
+      const raw = await this.app.vault.read(file);
+      if (versionOf(raw).hash !== expectedSourceHash) throw coded("The source changed. Read the note again.", "CONFLICT");
+      const origin = await this.replyOrigin(root, path, raw);
+      if (await this.app.vault.read(file) !== raw) throw coded("The source changed. Read the note again.", "CONFLICT");
+      checkTarget();
+      await this.store.writeEvent(requestId, { documentId: threadId, parentId: parent.id, text, deleted: false, origin,
+        authors: [...authorsFor(PERSON, agent)], agent }, []);
+    });
+    return this.thread(threadId);
+  }
+  async reply(input = {}) {
+    this.refuseChosenAuthors(input);
+    return ["requestId", "expectedTopicHeads", "expectedSourceHash"].some(key => Object.hasOwn(input, key))
+      ? this.replyWithReceipt(input) : this.answer({ ...input, agent: validateAgent(input.agent) });
+  }
   async change({ id, field, value, agent = null, expectedHeads }) {
     if (!Array.isArray(expectedHeads)) throw coded("Read the thread, then give expectedHeads of the comment you change.", "INVALID_ARGUMENT");
     const record = this.store.get(id);

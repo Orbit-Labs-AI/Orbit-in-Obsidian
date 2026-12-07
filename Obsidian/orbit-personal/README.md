@@ -226,6 +226,10 @@ The comment requests take Orbit in Obsidian Team's parameters and give its answe
 {"operation":"comment.post","path":"Notes/Plan.md","selector":{"start":{"quote":"First paragraph"},"end":{"quote":"Late delivery"}},"text":"Is the budget final?","agent":{"harness":"Claude Code","model":"Opus 5.5"}}
 ```
 
+When an adapter may retry a reply on the same device, send three extra fields together with the usual `comment.reply` arguments. Generate a UUIDv4 `requestId` for the reply, copy the root's heads into `expectedTopicHeads`, and use the note's `documentHash` from `comment.select` as `expectedSourceHash`. Keep the target comment's heads in `expectedHeads`. Pass the current caller's harness and model, for example `{"harness":"Antigravity","model":"Gemini Neon"}`. Read the reply with that ID in the returned thread to confirm its `agent`.
+
+After a timeout, retry on the same device with the original ID, thread, parent, text and agent. A matching saved reply is returned even if the note or thread has since changed. Reusing the ID for another writer or different content returns `CONFLICT`. A new write also returns `CONFLICT` if the note or either comment has changed.
+
 ## What it writes in your vault
 
 Everything Orbit keeps in the vault is in one folder at its top, `Orbit/`. What you open is at the top of that folder; what only the plugins read is in `Orbit/data/`.
