@@ -18,6 +18,10 @@ export default {
     const { maint, bob2: bob } = ctx.hosts;
     for (const host of [maint, ctx.hosts.bob1, bob]) await waitSynced(host);
     await writeNote(maint, NOTE, `---\nAuthor:\n  - maint\n---\n\n## 发布\n\n### 核对\n\n${QUOTE}\n`);
+    await maint.waitFor(path => {
+      const file = app.vault.getAbstractFileByPath(path);
+      return file && app.metadataCache.getFileCache(file)?.headings?.some(entry => entry.heading === '核对');
+    }, [NOTE], { label: 'indexed headings for the comment anchor' });
     await syncNow(maint);
     await bob.eval(async () => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setTab('activity'); await plugin.api.open(); return true; });
     const posted = await pluginRequest(maint, 'orbit-identity', { operation: 'comment.post', path: NOTE, selector: { quote: QUOTE }, text: COMMENT, agent: AGENT });
