@@ -116,6 +116,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 ### To-dos and banners
 
 - Orbit Notify's panel (the bell in the ribbon) has three tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Notices** lists what your agents sent. **Comments** lists what your agents commented and answered on your notes (see [Comments](#comments)).
+- Page reviews show the full note title and folder path. Both wrap to fit the sidebar.
 - A new to-do or notice raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
 - A task without a due date raises no to-do.
 

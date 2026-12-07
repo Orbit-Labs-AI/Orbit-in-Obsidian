@@ -532,17 +532,20 @@ describe("Phase 2 Personal Board & Notify regressions", () => {
     assert.equal(fired, false);
   });
 
-  it("skips commentList when rendering NotifyView on the todo tab", async () => {
+  it("renders complete page review titles on the todo tab without loading comments", async () => {
     let commentCalls = 0;
     const env = renderEnv();
     const root = env.element("div", { parent: env.doc.body });
+    const title = "__Review__" + "LongName".repeat(18);
+    const page = { id: "page-1", kind: "page", targetId: "Notes/" + title + ".md", title };
     const plugin = {
       tab: () => "todo",
       ensureStore: async () => {},
       snapshot: async () => ({ rows: [] }),
       commentList: async () => { commentCalls++; return []; },
-      todoList: () => ({ open: [], archived: [] }),
+      todoList: () => ({ open: [page], archived: [] }),
       noticeList: () => [],
+      snoozedUntil: () => 0,
       todoRead: () => false,
       failures: () => 0,
       paneOpen: () => true,
@@ -561,6 +564,9 @@ describe("Phase 2 Personal Board & Notify regressions", () => {
     });
     await view.render();
     assert.equal(commentCalls, 0);
+    const card = root.querySelector('.on-row[data-kind="page"]');
+    assert.equal(card.querySelector(".on-title").textContent, title);
+    assert.equal(card.getAttribute("aria-label"), title);
   });
 
   it("accepts due choice rows in validRows and deduplicates choiceRows by targetId (P0-2)", () => {

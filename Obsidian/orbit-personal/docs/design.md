@@ -110,6 +110,7 @@ The person approves or asks for changes with one click (Board's Reviews tab, Not
 - Notices: what an agent sends with `notify.review`.
 - One system banner for a new to-do or notice; due-date banners once a day.
 - The activity view lists what changed in the vault, as "Me" (changes made in Obsidian on this device) or "Outside" (everything else), from Notify's change log.
+- Notify renders page review titles as literal filenames. Titles and folder paths wrap to the inbox width.
 
 ## Statistics
 
