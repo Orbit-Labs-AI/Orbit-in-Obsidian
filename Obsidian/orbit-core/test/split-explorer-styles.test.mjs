@@ -44,7 +44,7 @@ describe("split-explorer pane fold button", () => {
     assert.deepEqual(declarationsFor(".split-explorer-row .split-explorer-pane-mark > *").map(item => [item.property, item.value]), [["visibility", "hidden"]]);
     const zone = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-pane-mark::after").map(item => [item.property, item.value]));
     assert.equal(zone.position, "absolute");
-    assert.equal(zone.inset, "0 0 0 calc(-1 * var(--size-4-2))");
+    assert.equal(zone.inset, "0 -2px 0 calc(-1 * var(--size-4-2))", "the zone reaches 2 px past the button's own place, so a pointer there finds it although it has no width");
     const wrap = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-switcher-wrap").map(item => [item.property, item.value]));
     assert.deepEqual([wrap["margin-inline-start"], wrap["padding-inline-start"]], ["calc(-1 * var(--size-4-2))", "var(--size-4-2)"]);
     for (const selector of [
