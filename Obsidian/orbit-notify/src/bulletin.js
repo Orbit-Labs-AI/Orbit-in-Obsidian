@@ -55,7 +55,11 @@ class BulletinView extends ItemView {
   async onOpen() {
     this.contentEl.classList.add("orbit-notify-bulletin");
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
-      this.reopenTimer = window.setTimeout(() => { this.reopenTimer = null; void this.plugin.openBulletin({ focus: false }).then(() => this.leaf.detach()); }, 0);
+      this.reopenTimer = window.setTimeout(() => {
+        this.reopenTimer = null;
+        const shared = sharedTab().sharedTabLeaf(this.app, BULLETIN), keepsBoard = Boolean(shared) && shared.view?.getViewType?.() !== BULLETIN;
+        void (keepsBoard ? Promise.resolve() : this.plugin.openBulletin({ focus: false })).then(() => this.leaf.detach());
+      }, 0);
       return;
     }
     const ws = this.app.workspace;

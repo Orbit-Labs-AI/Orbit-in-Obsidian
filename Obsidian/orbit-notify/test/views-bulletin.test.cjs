@@ -97,6 +97,24 @@ test("team activity's toolbar switches its tab to Board when Orbit Board is ther
   } finally { env.done(); }
 });
 
+test("team activity restored outside the main area closes there and leaves the shared tab on the Board", async () => {
+  const env = await viewsEnv();
+  try {
+    const { plugin } = boardPlugin(env, { data: () => new Promise(() => {}) });
+    const app = env.host.app, states = [];
+    const boardLeaf = { getRoot: () => app.workspace.rootSplit, view: { getViewType: () => "orbit-board" }, getViewState: () => ({ type: "orbit-board" }), setViewState: async state => { states.push(state.type); } };
+    Object.assign(app.workspace, { getLeavesOfType: type => (type === "orbit-board" ? [boardLeaf] : []), setActiveLeaf() {}, revealLeaf: async () => {}, getLeaf: () => { throw new Error("no new tab"); } });
+    const view = openView(env, env.BulletinView, plugin);
+    let detached = false;
+    Object.assign(view.leaf, { getRoot: () => ({ side: true }), detach: () => { detached = true; } });
+    await view.onOpen();
+    await env.advance(1);
+    assert.equal(detached, true);
+    assert.deepEqual(states, []);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("the newest 100 commits draw while the rest of the log is still being read", async () => {
   const env = await viewsEnv();
   try {
