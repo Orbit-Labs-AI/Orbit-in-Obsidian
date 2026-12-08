@@ -571,11 +571,12 @@ export default {
         const item = document.querySelector('.modal-container .orbit-identity-set-aside li');
         const row = document.querySelector('.modal-container .orbit-identity-member');
         const avatar = row?.querySelector('.orbit-person')?.getBoundingClientRect(), name = row?.querySelector('.orbit-identity-member-name')?.getBoundingClientRect();
+        const gap = avatar && name ? Math.round(name.left - avatar.right) : null;
         return {
           reason: item?.querySelector('.orbit-identity-set-aside-reason')?.textContent || '',
           actions: item ? [...item.querySelectorAll('[data-action]')].map(node => node.dataset.action) : [],
           again: Boolean(document.querySelector('.modal-container [data-action="recheck-set-aside"]')),
-          row: row ? { role: row.getAttribute('role'), kit: row.classList.contains('orbit-ui-row'), gap: avatar && name ? Math.round(name.left - avatar.right) : null, border: getComputedStyle(row).borderTopStyle } : null,
+          row: row ? { role: row.getAttribute('role'), kit: row.classList.contains('orbit-ui-row'), gap, border: getComputedStyle(row).borderTopStyle } : null,
         };
       });
       ctx.check('Identity and members explains the set-aside note with its line and offers Open at the line, Edit history and Check again',
@@ -661,8 +662,14 @@ export default {
           await sleep(300);
           hooks.discard = await host.eval(() => [...document.querySelectorAll('.modal-container .orbit-sync-discard button[data-action]')].map(node => node.dataset.action));
           await shots(ctx, host, 'sync-discard'); await sweep('sync discard', '.modal-container .orbit-sync-discard');
-          footers['sync-discard'] = [await host.eval(() => [...document.querySelectorAll('.modal-container .orbit-sync-discard .orbit-ui-modal-footer > *')]
-            .map(node => node.classList.contains('orbit-ui-spacer') ? 'spacer' : node.classList.contains('mod-primary') ? 'primary' : node.classList.contains('mod-quiet') ? 'quiet' : 'secondary').join(' '))];
+          footers['sync-discard'] = [await host.eval(() => {
+            const kind = node => {
+              if (node.classList.contains('orbit-ui-spacer')) return 'spacer';
+              if (node.classList.contains('mod-primary')) return 'primary';
+              return node.classList.contains('mod-quiet') ? 'quiet' : 'secondary';
+            };
+            return [...document.querySelectorAll('.modal-container .orbit-sync-discard .orbit-ui-modal-footer > *')].map(kind).join(' ');
+          })];
           await click(host, '.modal-container .orbit-sync-discard button[data-action="keep"]'); await sleep(300);
         } else ctx.note('Discard my change opened no confirmation');
       } else ctx.note('the sync panel did not open');
