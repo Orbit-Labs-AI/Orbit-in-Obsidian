@@ -104,7 +104,6 @@ module.exports = Object.assign({}, require("./common"), {
   "This alias belongs to another member or matches their login or a historical alias. Choose a unique alias.": "此别名属于另一位成员，或与其用户名、历史别名相同。请选择唯一的别名。",
   "{name} · @{login}": "{name} · @{login}",
   "Select members": "选择成员",
-  "Find members": "查找成员",
   "Cannot establish local-file provenance; attribution was not written.": "无法确认本地文件来源，未写入署名。",
   "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "请修复本机排除设置并重新加载 Orbit Identity，自动协作功能才会启动。",
   "New-note attribution requires an identified creator.": "为新笔记署名需要先识别你的身份。",

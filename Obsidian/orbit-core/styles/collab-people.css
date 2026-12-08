@@ -16,22 +16,20 @@ body button.orbit-person:hover {
   filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);
 }
 .orbit-author-control {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;
   &[hidden] { display: none !important; }
 }
-.orbit-author-chip {
-  position: relative; display: inline-flex; align-items: center;
-  &.is-removable { margin-inline-end: 4px; }
-}
+.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
+body .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }
 body button.orbit-author-remove {
-  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block; width: 24px; height: 24px;
-  min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;
+  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;
+  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;
   color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;
   &::before {
-    content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);
+    content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--orbit-ui-surface);
     box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);
   }
-  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }
+  & > svg { position: absolute; inset: 8px; width: 8px; height: 8px; stroke-width: 3px; }
   &:hover {
     color: var(--text-normal); background: transparent; box-shadow: none;
     &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }
@@ -50,8 +48,6 @@ body button.orbit-person-add:hover {
   border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);
   color: var(--text-normal); box-shadow: none; filter: none;
 }
-body .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }
-body .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }
 .orbit-property-person .metadata-property-value {
   min-height: 30px;
   & > :not(.orbit-author-control) { display: none !important; }

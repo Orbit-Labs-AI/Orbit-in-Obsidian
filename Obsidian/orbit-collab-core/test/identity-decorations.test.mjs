@@ -28,9 +28,10 @@ function harness(t) {
   t.after(() => { globalThis.MutationObserver = previous; });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   class MarkdownView {}
+  const opened = [];
   const base = {
     MarkdownView,
-    Modal: class { constructor(app) { this.app = app; } },
+    Modal: class { constructor(app) { this.app = app; } open() { opened.push(this); } },
     EditorSuggest: class { constructor(app) { this.app = app; } },
     setIcon() {},
     moment: Object.assign(() => ({}), { locale: () => "en" }),
@@ -104,7 +105,7 @@ function harness(t) {
     return taken.map(record => record.attributeName || record.type);
   };
   const control = (view, key) => view.containerEl.querySelector(`.metadata-property[data-property-key="${key}" i] .metadata-property-value > .orbit-author-control`);
-  return { env, ext, views, texts, files, fire, state, drawRows, flush, round, calls, watch, takeWrites, control };
+  return { env, ext, views, texts, files, fire, state, drawRows, flush, round, calls, watch, takeWrites, control, opened };
 }
 
 test("one page's change decorates that page once and leaves the other open pages untouched", async t => {
@@ -168,7 +169,7 @@ test("a change of the access rules or of the roster draws every open page again"
   assert.deepEqual([...h.calls].sort(), [A, B]);
 });
 
-test("a removable person carries a named remove button with an icon and no text, and the choose button is the quiet add button", async t => {
+test("a removable person carries a named remove button with an icon and no text, opens the member picker when clicked, and the choose button is the quiet add button", async t => {
   const h = harness(t);
   await h.round();
   const author = h.control(h.views[0], "Author");
@@ -179,6 +180,13 @@ test("a removable person carries a named remove button with an icon and no text,
   assert.equal(remove.getAttribute("aria-label"), "Remove Alice from the document authors");
   assert.equal(remove.textContent, "");
   assert.equal(remove.hasAttribute("title"), false);
+  const person = chip.querySelector(":scope > button.orbit-person");
+  assert.equal(person.getAttribute("aria-label"), "Alice · @alice");
+  assert.equal(person.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(person.hasAttribute("title"), false, "the circle has Obsidian's tooltip only, no native one beside it");
+  person.dispatchEvent({ type: "click", bubbles: true, preventDefault() {}, stopPropagation() { this.propagationStopped = true; } });
+  assert.deepEqual(h.env.errors, []);
+  assert.deepEqual(h.opened.map(picker => [...picker.selected]), [["alice"]]);
   const add = author.querySelector(":scope > button.orbit-person");
   assert.ok(add.classList.contains("orbit-person-add"));
   assert.equal(add.getAttribute("aria-label"), "Choose document authors");
@@ -186,10 +194,10 @@ test("a removable person carries a named remove button with an icon and no text,
   h.fire("orbit-access:changed");
   await h.round();
   const locked = h.control(h.views[0], "Author");
-  assert.equal(locked.querySelectorAll(".orbit-author-chip.is-removable, button.orbit-author-remove, button.orbit-person-add").length, 0);
+  assert.equal(locked.querySelectorAll(".orbit-author-chip.is-removable, button.orbit-author-remove, button.orbit-person-add, button.orbit-person").length, 0);
 });
 
-test("the remove control sits on its chip without taking room, shows on hover and keyboard focus, and out-specifies Obsidian's button rule", () => {
+test("the remove control sits on the top-right corner of its chip without taking room, shows on hover and keyboard focus, and out-specifies Obsidian's button rule", () => {
   const sheet = parseCss(fs.readFileSync(path.join(collabDir, "../orbit-core/styles/collab-people.css"), "utf8"));
   const rules = sheet.rules.filter(rule => !rule.context.length);
   const declared = (selector, property) => rules.filter(rule => rule.selectors.some(item => item.trim() === selector)).flatMap(rule => rule.declarations).filter(item => item.property === property).map(item => item.value).pop();
@@ -197,6 +205,8 @@ test("the remove control sits on its chip without taking room, shows on hover an
   const base = "body button.orbit-author-remove";
   assert.ok(compareSpecificity(specificity(base), obsidianButton) > 0);
   assert.equal(declared(base, "position"), "absolute");
+  assert.equal(declared(base, "top"), "-9px");
+  assert.equal(declared(base, "inset-inline-end"), "-9px");
   assert.equal(declared(base, "opacity"), "0");
   assert.equal(declared(base, "pointer-events"), "none");
   assert.equal(declared(base, "width"), "24px");
@@ -218,4 +228,15 @@ test("the remove control sits on its chip without taking room, shows on hover an
   assert.equal(declared(add, "box-shadow"), "none");
   assert.match(declared(add, "border"), /var\(--background-modifier-border-hover\)/);
   assert.match(declared(add, "color"), /^var\(--text-/);
+});
+
+test("the member circles and the add button of a people field are round, 26 px wide and close together, whatever Obsidian's button rule says", () => {
+  const sheet = parseCss(fs.readFileSync(path.join(collabDir, "../orbit-core/styles/collab-people.css"), "utf8"));
+  const rules = sheet.rules.filter(rule => !rule.context.length);
+  const declared = (selector, property) => rules.filter(rule => rule.selectors.some(item => item.trim() === selector)).flatMap(rule => rule.declarations).filter(item => item.property === property).map(item => item.value).pop();
+  const circle = "body .orbit-author-control button.orbit-person";
+  assert.ok(compareSpecificity(specificity(circle), specificity("button:not(.clickable-icon)")) > 0);
+  for (const [property, value] of [["width", "26px"], ["height", "26px"], ["min-width", "26px"], ["padding", "0"], ["border-radius", "50%"]]) assert.equal(declared(circle, property), value, property);
+  assert.equal(declared(".orbit-author-control", "gap"), "4px");
+  assert.equal(rules.some(rule => rule.selectors.some(item => /orbit-author-chip.*(margin|\+)/.test(item)) || (rule.selectors.some(item => item.includes("orbit-author-chip")) && rule.declarations.some(item => item.property.startsWith("margin")))), false, "no margin widens the gap between people");
 });

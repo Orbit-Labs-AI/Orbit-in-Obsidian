@@ -5469,7 +5469,13 @@ function personInitials(label, login) {
   return (words.length > 1 ? words.slice(0, 2).map(w => [...w][0]) : [...words[0]].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2)).join("").toUpperCase();
 }
 
-function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), emptyInitials = "+", mention = false, members } = {}) {
+function namePerson(node, name, { mention, hidden }) {
+  if (mention) node.title = name;
+  if (hidden) node.setAttribute("aria-hidden", "true");
+  else node.setAttribute("aria-label", name);
+}
+
+function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), emptyInitials = "+", mention = false, members, decorative = false } = {}) {
   ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
   const initials = login ? personInitials(label, login) : emptyInitials;
@@ -5478,8 +5484,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   node.textContent = mention ? `@${label || login}` : initials;
   node.dataset.initials = initials;
   node.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-  node.title = login ? personTitle(login, label) : emptyLabel;
-  node.setAttribute("aria-label", node.title);
+  namePerson(node, login ? personTitle(login, label) : emptyLabel, { mention, hidden: decorative && !onClick });
   if (onClick) node.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); onClick(login); });
   parent.appendChild(node);
   return node;
@@ -5510,9 +5515,9 @@ class PickerModal extends Modal {
     this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.search = this.contentEl.createEl("input", {
       type: "search", cls: "orbit-member-search",
-      attr: { placeholder: t("Find a member\u2026"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" },
+      attr: { placeholder: t("Find a member\u2026"), "aria-labelledby": this.titleEl.id, autocomplete: "off", spellcheck: "false", "data-field": "search" },
     });
-    this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
+    this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-labelledby": this.titleEl.id } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", e => {
@@ -5537,8 +5542,8 @@ class PickerModal extends Modal {
     } else if (e.key === "Home" || e.key === "End") { e.preventDefault(); controls[e.key === "Home" ? 0 : controls.length - 1].focus(); }
     else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); this.search.value += e.key; this.search.focus(); this.render(); }
   }
-  row(row, member, members) {
-    renderPerson(row, member.id, { label: member.label, members });
+  row(row, member) {
+    renderPerson(row, member.id, { label: member.label, decorative: true });
     const text = row.createSpan({ cls: "orbit-member-row-text" });
     text.createSpan({ cls: "orbit-member-row-name", text: member.label || member.id });
     text.createSpan({ cls: "orbit-member-row-login", text: `@${member.id}` });
@@ -5569,7 +5574,7 @@ class MemberPicker extends PickerModal {
     const rows = [...(this.allowEmpty && (!q || aliasKey(t("Unassigned")).includes(q)) ? [{ id: "", label: t("Unassigned") }] : []), ...this.visible(members)];
     for (const m of rows) {
       const row = this.list.createEl("button", { cls: "orbit-member-row orbit-member-control", attr: { type: "button", role: "option", "aria-selected": "false" } });
-      if (m.id) this.row(row, m, members);
+      if (m.id) this.row(row, m);
       else {
         const none = row.createSpan({ cls: "orbit-person orbit-member-none", attr: { "aria-hidden": "true" } });
         if (typeof setIcon === "function") setIcon(none, "user-x");
@@ -5604,7 +5609,7 @@ class MultiMemberPicker extends PickerModal {
       const box = row.createEl("input", { type: "checkbox", cls: "orbit-member-control" });
       box.checked = this.selected.has(m.id);
       box.addEventListener("change", () => { if (box.checked) this.selected.add(m.id); else this.selected.delete(m.id); this.counted(); });
-      this.row(row, m, members);
+      this.row(row, m);
     }
     if (!rows.length) this.empty(members.length);
     this.counted();
@@ -5650,7 +5655,7 @@ class MentionSuggest extends EditorSuggest {
       const text = el.createDiv(); text.createDiv({ text: t("@All") }); text.createEl("small", { text: t("Notify every member") });
       return;
     }
-    renderPerson(el, member.id, { label: member.label }); el.createSpan({ text: personTitle(member.id, member.label) });
+    renderPerson(el, member.id, { label: member.label, decorative: true }); el.createSpan({ text: personTitle(member.id, member.label) });
   }
   selectSuggestion(member) {
     if (!this.context) return;
@@ -5666,7 +5671,7 @@ module.exports = { renderPerson, membersOf, pickMember, pickMembers, MentionSugg
 
 },
 "orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip {\n  position: relative; display: inline-flex; align-items: center;\n  &.is-removable { margin-inline-end: 4px; }\n}\nbody button.orbit-author-remove {\n  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\nbody .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }\nbody .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\nbody .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }\nbody button.orbit-author-remove {\n  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 6px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 8px; width: 8px; height: 8px; stroke-width: 3px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
 },
 "orbit-core/collab/person-style.js": (module, exports) => {
 "use strict";
@@ -26311,7 +26316,8 @@ class IdentityExtension {
       const chip = doc.createElement("span");
       chip.className = "orbit-author-chip";
       parent.appendChild(chip);
-      renderPerson(chip, login, { label: field.label(login), members });
+      const person = renderPerson(chip, login, { label: field.label(login), members, onClick: field.editable ? () => field.choose() : undefined });
+      if (field.editable) person.setAttribute("aria-haspopup", "dialog");
       if (!field.editable || !field.remove) continue;
       chip.classList.add("is-removable");
       const rm = doc.createElement("button");
@@ -35322,7 +35328,6 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "This alias belongs to another member or matches their login or a historical alias. Choose a unique alias.": "\u6b64\u522b\u540d\u5c5e\u4e8e\u53e6\u4e00\u4f4d\u6210\u5458\uff0c\u6216\u4e0e\u5176\u7528\u6237\u540d\u3001\u5386\u53f2\u522b\u540d\u76f8\u540c\u3002\u8bf7\u9009\u62e9\u552f\u4e00\u7684\u522b\u540d\u3002",
   "{name} \u00b7 @{login}": "{name} \u00b7 @{login}",
   "Select members": "\u9009\u62e9\u6210\u5458",
-  "Find members": "\u67e5\u627e\u6210\u5458",
   "Cannot establish local-file provenance; attribution was not written.": "\u65e0\u6cd5\u786e\u8ba4\u672c\u5730\u6587\u4ef6\u6765\u6e90\uff0c\u672a\u5199\u5165\u7f72\u540d\u3002",
   "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "\u8bf7\u4fee\u590d\u672c\u673a\u6392\u9664\u8bbe\u7f6e\u5e76\u91cd\u65b0\u52a0\u8f7d Orbit Identity\uff0c\u81ea\u52a8\u534f\u4f5c\u529f\u80fd\u624d\u4f1a\u542f\u52a8\u3002",
   "New-note attribution requires an identified creator.": "\u4e3a\u65b0\u7b14\u8bb0\u7f72\u540d\u9700\u8981\u5148\u8bc6\u522b\u4f60\u7684\u8eab\u4efd\u3002",
