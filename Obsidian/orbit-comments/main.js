@@ -10375,6 +10375,7 @@ const { commentPath, normalized, anchorHash } = __orbitUse("orbit-collab-core/co
 const { place, within } = __orbitUse("orbit-collab-core/store-layout.js");
 
 const HINTS_ROOT_OF = () => place("anchors");
+const missingFolder = error => error?.code === "ENOENT" || /\bENOENT\b|no such file or directory/i.test(String(error?.message || ""));
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
@@ -10493,8 +10494,10 @@ class AnchorHints {
     if (!this.loading) {
       const epoch = this.epoch;
       this.loading = (async () => {
-        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
-        const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(p => FILE.test(fileName(p)));
+        const root = HINTS_ROOT_OF();
+        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(root)) return;
+        const listed = await this.adapter.list(root).catch(error => { if (missingFolder(error)) return { files: [] }; throw error; });
+        const files = (listed.files || []).filter(p => FILE.test(fileName(p)));
         for (let i = 0; i < files.length && !this.disposed && this.epoch === epoch; i += 16) {
           await Promise.all(files.slice(i, i + 16).map(p => this.read(p, false)));
         }
