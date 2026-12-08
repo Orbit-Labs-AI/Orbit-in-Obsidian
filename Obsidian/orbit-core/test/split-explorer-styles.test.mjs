@@ -34,12 +34,14 @@ describe("split-explorer explorer layer", () => {
 });
 
 describe("split-explorer pane fold button", () => {
-  it("the fold button of a pane head is hidden until the pointer nears the left edge or it has keyboard focus, keeps its place, and stays shown on a folded pane", () => {
+  it("the fold button of a pane head takes no room and stays hidden until the pointer nears the left edge or it has keyboard focus, then widens; a folded pane and a touch screen keep it shown", () => {
     const base = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-pane-mark").map(item => [item.property, item.value]));
     assert.equal(base.opacity, "0");
     assert.equal(base.display, "flex");
     assert.equal("visibility" in base, false);
     assert.equal(base.position, "relative");
+    assert.deepEqual([base.width, base["min-width"], base["padding-inline"]], ["0", "0", "0"]);
+    assert.deepEqual(declarationsFor(".split-explorer-row .split-explorer-pane-mark > *").map(item => [item.property, item.value]), [["visibility", "hidden"]]);
     const zone = Object.fromEntries(declarationsFor(".split-explorer-row .split-explorer-pane-mark::after").map(item => [item.property, item.value]));
     assert.equal(zone.position, "absolute");
     assert.equal(zone.inset, "0 0 0 calc(-1 * var(--size-4-2))");
@@ -50,6 +52,15 @@ describe("split-explorer pane fold button", () => {
       ".split-explorer-row .split-explorer-pane-mark:focus-visible",
       ".split-explorer-row .split-explorer-pane-mark.is-active",
       '.split-explorer-row .split-explorer-pane-mark[aria-expanded="false"]',
-    ]) assert.deepEqual(declarationsFor(selector).map(item => [item.property, item.value]), [["opacity", "1"]], selector);
+    ]) {
+      assert.deepEqual(declarationsFor(selector).map(item => [item.property, item.value]),
+        [["opacity", "1"], ["width", "26px"], ["min-width", "26px"], ["padding-inline", "5px"]], selector);
+    }
+    const shownIcon = SHEET.rules.filter(rule => !rule.context.length && rule.selectors.some(item => item.startsWith(":is(") && item.endsWith("> *")
+      && ["pane-mark:hover", "pane-mark:focus-visible", "pane-mark.is-active", 'pane-mark[aria-expanded="false"]'].every(state => item.includes(state))));
+    assert.deepEqual(shownIcon.flatMap(rule => rule.declarations).map(item => [item.property, item.value]), [["visibility", "visible"]]);
+    const touch = SHEET.rules.filter(rule => rule.context.some(prelude => prelude.includes("hover: none")) && rule.selectors.some(item => item.trim() === ".split-explorer-row .split-explorer-pane-mark"));
+    assert.deepEqual(Object.fromEntries(touch.flatMap(rule => rule.declarations).map(item => [item.property, item.value])),
+      { opacity: "1", width: "26px", "min-width": "26px", "padding-inline": "5px" });
   });
 });
