@@ -105,6 +105,7 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
     });
 
     await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    srv.unref();
     const { port } = srv.address();
 
     const { request: realTransportReq } = loadPlugin(["request"], {

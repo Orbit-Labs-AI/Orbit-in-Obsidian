@@ -185,6 +185,7 @@ test("singleHop decompresses gzip, deflate, and br responses from a real HTTP se
     res.end();
   });
   await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  srv.unref();
   const { port } = srv.address();
   const { request, fetchable } = loadPlugin(["request", "fetchable"], {
     overrides: {
