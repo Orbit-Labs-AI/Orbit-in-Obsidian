@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-12-04
+updated: 2026-12-08
 origin: agent
 status: review
 ---
@@ -140,7 +140,7 @@ Every decision stores its ballots as immutable collaboration events with referen
 Team vaults generate plenty of background Git commits, yet only a handful require your personal action. **Orbit Notify** splits work from news inside the right sidebar:
 
 - **To-do queue**: Surfaces work waiting specifically on *you*—task assignments, missing or upcoming deadlines, agent-page and document reviews, open votes awaiting your ballot, sync conflicts, and suite release updates—with inline actions that complete them. Page reviews show the full note title, wrapping it to fit the sidebar.
-- **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups.
+- **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups. Activity you read stays read: a row older than 30 days counts as read, so what you read last month does not come back as new.
 - **Pull requests from Orbit Projects**: With **Orbit Projects** connected to GitHub, pull requests that ask you for a review appear under **Reviews** in To-do with a **Review requested** chip and an **Open item** button, and news of your own pull requests appears in Activity as **Pull request**. These rows stay on this device.
 
 At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.
