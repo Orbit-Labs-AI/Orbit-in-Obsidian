@@ -15,6 +15,7 @@ const readModel = () => require("./read-model");
 const taskModals = () => require("./task-modals");
 const panelsModule = () => require("./panels");
 const viewOptionsMod = () => require("./view-options");
+const sharedTab = () => require("../../orbit-core/collab/shared-tab");
 
 const SECTION_TIPS = Object.freeze({
   tasks: "{count} task to-dos wait for you in Orbit Notify",
@@ -1416,10 +1417,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async openBoard() {
-    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
-    if (!leaf) { leaf = this.app.workspace.getLeaf("tab"); await leaf.setViewState({ type: VIEW_TYPE, active: true }); }
-    await this.app.workspace.revealLeaf(leaf);
-    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+    const leaf = await sharedTab().openInSharedTab(this.app, VIEW_TYPE);
     return typeof leaf.view?.selectTab === "function" ? leaf.view : null;
   }
 

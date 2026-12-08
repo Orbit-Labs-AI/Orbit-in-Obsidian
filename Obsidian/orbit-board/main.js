@@ -43,6 +43,7 @@ const readModel = () => __orbitUse("orbit-board/src/read-model.js");
 const taskModals = () => __orbitUse("orbit-board/src/task-modals.js");
 const panelsModule = () => __orbitUse("orbit-board/src/panels.js");
 const viewOptionsMod = () => __orbitUse("orbit-board/src/view-options.js");
+const sharedTab = () => __orbitUse("orbit-core/collab/shared-tab.js");
 
 const SECTION_TIPS = Object.freeze({
   tasks: "{count} task to-dos wait for you in Orbit Notify",
@@ -1444,10 +1445,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async openBoard() {
-    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
-    if (!leaf) { leaf = this.app.workspace.getLeaf("tab"); await leaf.setViewState({ type: VIEW_TYPE, active: true }); }
-    await this.app.workspace.revealLeaf(leaf);
-    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+    const leaf = await sharedTab().openInSharedTab(this.app, VIEW_TYPE);
     return typeof leaf.view?.selectTab === "function" ? leaf.view : null;
   }
 
@@ -17449,6 +17447,9 @@ const viewOptions = {
     const bar = this.bar = kit.toolbar(root);
     const end = bar.end;
     bar.el.classList.add("orbit-board-bar");
+    this.sharedTab = __orbitUse("orbit-core/collab/shared-tab.js").sharedTabSwitch(bar.start, {
+      app: this.app, current: "orbit-board", onError: error => this.showStatus(error?.message || String(error)),
+    });
     this.tabsControl = kit.segmented(bar.start, {
       label: t("Workspace lists"),
       value: this.mode,
@@ -23158,6 +23159,56 @@ module.exports = "body {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb
 "orbit-core/styles/collab-people.css": (module, exports) => {
 module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\nbody .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }\nbody button.orbit-author-remove {\n  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 6px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 8px; width: 8px; height: 8px; stroke-width: 3px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
 },
+"orbit-core/collab/shared-tab.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SHARED_TAB = Object.freeze([
+  Object.freeze({ type: "orbit-board", label: "Board", icon: "kanban-square" }),
+  Object.freeze({ type: "orbit-notify-bulletin", label: "Team activity", icon: "megaphone" }),
+]);
+
+const typeOf = leaf => leaf?.view?.getViewType?.() || leaf?.getViewState?.()?.type || "";
+const inMainArea = (app, leaf) => typeof leaf?.getRoot !== "function" || leaf.getRoot() === app.workspace.rootSplit;
+const available = (app, type) => typeof app?.viewRegistry?.getViewCreatorByType !== "function" || Boolean(app.viewRegistry.getViewCreatorByType(type));
+
+function sharedTabLeaf(app, prefer = "") {
+  const types = SHARED_TAB.map(view => view.type).sort((a, b) => (b === prefer) - (a === prefer));
+  for (const type of types) {
+    const leaf = (app.workspace.getLeavesOfType?.(type) || []).find(item => inMainArea(app, item));
+    if (leaf) return leaf;
+  }
+  return null;
+}
+
+async function openInSharedTab(app, type, { active = true } = {}) {
+  const ws = app.workspace;
+  const leaf = sharedTabLeaf(app, type) || ws.getLeaf("tab");
+  if (typeOf(leaf) !== type) await leaf.setViewState({ type, active });
+  if (active) {
+    ws.setActiveLeaf?.(leaf, { focus: true });
+    await ws.revealLeaf?.(leaf);
+  }
+  if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+  return leaf;
+}
+
+function sharedTabSwitch(parent, { app, current, onError = () => {} }) {
+  const views = SHARED_TAB.filter(view => view.type === current || available(app, view.type));
+  if (views.length < 2) return null;
+  const control = __orbitUse("orbit-core/ui/ui-kit.js").segmented(parent, {
+    iconsOnly: true, label: t("Board and team activity"), value: current,
+    options: views.map(view => ({ id: view.type, label: t(view.label), icon: view.icon })),
+    onChange: type => { if (type !== current) openInSharedTab(app, type).catch(onError); },
+  });
+  control.el.dataset.action = "shared-tab";
+  return control;
+}
+
+module.exports = { SHARED_TAB, sharedTabLeaf, openInSharedTab, sharedTabSwitch };
+
+},
 "orbit-core/collab/document-state.js": (module, exports) => {
 "use strict";
 
@@ -25660,6 +25711,9 @@ module.exports = {
 "use strict";
 
 module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.js"), {
+  "Board": "\u770b\u677f",
+  "Team activity": "\u56e2\u961f\u52a8\u6001",
+  "Board and team activity": "\u770b\u677f\u4e0e\u56e2\u961f\u52a8\u6001",
   "Mentions & requests": "\u63d0\u53ca",
   "Decisions": "\u51b3\u7b56",
   "Posts": "\u8ba8\u8bba",

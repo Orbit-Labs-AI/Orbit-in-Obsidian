@@ -1,6 +1,9 @@
 "use strict";
 
 module.exports = Object.assign({}, require("../shared/common"), {
+  "Board": "看板",
+  "Team activity": "团队动态",
+  "Board and team activity": "看板与团队动态",
   "Mentions & requests": "提及",
   "Decisions": "决策",
   "Posts": "讨论",
