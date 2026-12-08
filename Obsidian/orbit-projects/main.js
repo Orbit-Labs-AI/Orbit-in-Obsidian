@@ -16222,6 +16222,9 @@ module.exports = {
 "use strict";
 
 module.exports = Object.assign({}, __orbitUse("orbit-core/locales/shared/common.js"), {
+  "Board": "\u770b\u677f",
+  "Team activity": "\u56e2\u961f\u52a8\u6001",
+  "Board and team activity": "\u770b\u677f\u4e0e\u56e2\u961f\u52a8\u6001",
   "Mentions & requests": "\u63d0\u53ca",
   "Decisions": "\u51b3\u7b56",
   "Posts": "\u8ba8\u8bba",

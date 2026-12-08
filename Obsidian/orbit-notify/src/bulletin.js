@@ -18,6 +18,7 @@ const feed = require("./team-feed");
 const loadState = () => require("../../orbit-core/ui/load-state");
 const loading = () => require("../../orbit-core/ui/loading");
 const statsView = () => require("./stats-view");
+const sharedTab = () => require("../../orbit-core/collab/shared-tab");
 
 const sa = (el, k, v) => el.setAttribute(k, String(v));
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
@@ -54,7 +55,11 @@ class BulletinView extends ItemView {
   async onOpen() {
     this.contentEl.classList.add("orbit-notify-bulletin");
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
-      this.reopenTimer = window.setTimeout(() => { this.reopenTimer = null; void this.plugin.openBulletin({ focus: false }).then(() => this.leaf.detach()); }, 0);
+      this.reopenTimer = window.setTimeout(() => {
+        this.reopenTimer = null;
+        const shared = sharedTab().sharedTabLeaf(this.app, BULLETIN), keepsBoard = Boolean(shared) && shared.view?.getViewType?.() !== BULLETIN;
+        void (keepsBoard ? Promise.resolve() : this.plugin.openBulletin({ focus: false })).then(() => this.leaf.detach());
+      }, 0);
       return;
     }
     const ws = this.app.workspace;
@@ -124,6 +129,8 @@ class BulletinView extends ItemView {
     root.classList.toggle("is-stats", this.mode === "stats");
     const head = kit.el(root, "div", "orbit-notify-bulletin-head"), bar = this.bar = kit.toolbar(head);
     bar.title(t("Team activity"));
+    const views = sharedTab().sharedTabSwitch(bar.start, { app: this.app, current: BULLETIN, onError: e => { new Notice(t(e?.message || "Team activity is unavailable.")); } });
+    if (views) bar.start.insertBefore(views.el, bar.start.firstChild);
     this.viewSwitch = kit.segmented(bar.start, {
       options: [{ id: "feed", label: t("Activity"), icon: "list" }, { id: "stats", label: t("Statistics"), icon: "chart-column" }],
       value: this.mode, label: t("View"), onChange: m => this.setMode(m),
@@ -912,17 +919,12 @@ class Bulletin {
   }
   async openBulletin({ focus = true } = {}) {
     if (!this.active) return null;
-    const ws = this.app.workspace;
-    let leaf = ws.getLeavesOfType(BULLETIN).find(i => i.getRoot?.() === ws.rootSplit);
-    const open = leaf?.view instanceof BulletinView ? leaf.view : null;
+    const ws = this.app.workspace, shown = sharedTab().sharedTabLeaf(this.app, BULLETIN);
+    const open = shown?.view instanceof BulletinView ? shown.view : null;
     if (open && focus) void (open.mode === "stats" ? open.board?.read() : open.read());
-    if (!leaf) {
-      const prev = ws.getMostRecentLeaf?.(ws.rootSplit) || null;
-      leaf = ws.getLeaf("tab");
-      await leaf.setViewState({ type: BULLETIN, active: focus });
-      if (!focus && prev && prev !== leaf) safely(() => ws.setActiveLeaf(prev, { focus: false }));
-    }
-    if (focus) { ws.setActiveLeaf?.(leaf, { focus: true }); await ws.revealLeaf?.(leaf); }
+    const prev = focus || shown ? null : ws.getMostRecentLeaf?.(ws.rootSplit) || null;
+    const leaf = await sharedTab().openInSharedTab(this.app, BULLETIN, { active: focus });
+    if (prev && prev !== leaf) safely(() => ws.setActiveLeaf(prev, { focus: false }));
     return leaf.view;
   }
   bulletinStart() {
@@ -936,7 +938,7 @@ class Bulletin {
     const go = async () => {
       if (this.bulletinStarted || !this.active || !ready()) return;
       this.bulletinStarted = true;
-      if (this.app.workspace.getLeavesOfType(BULLETIN).length) { this.bulletinCheck = null; return; }
+      if (sharedTab().sharedTabLeaf(this.app)) { this.bulletinCheck = null; return; }
       let shows = false;
       try { shows = await this.bulletinShows(await this.bulletinData("visit")); } catch { this.bulletinStarted = false; return; }
       this.bulletinCheck = null;

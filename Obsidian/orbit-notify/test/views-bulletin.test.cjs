@@ -70,6 +70,51 @@ test("the team activity tab's onOpen returns before the Git log is read, and sho
   } finally { env.done(); }
 });
 
+test("team activity's toolbar switches its tab to Board when Orbit Board is there, and shows no switch without it", async () => {
+  const env = await viewsEnv();
+  try {
+    const { plugin } = boardPlugin(env, { data: () => new Promise(() => {}) });
+    const app = env.host.app, registered = new Set(["orbit-notify-bulletin"]);
+    app.viewRegistry = { getViewCreatorByType: type => (registered.has(type) ? () => null : undefined) };
+    let view = openView(env, env.BulletinView, plugin);
+    await view.onOpen();
+    assert.equal(view.contentEl.querySelector('[data-action="shared-tab"]'), null);
+    await view.onClose();
+    registered.add("orbit-board");
+    view = openView(env, env.BulletinView, plugin);
+    const states = [];
+    Object.assign(view.leaf, { getViewState: () => ({ type: "orbit-notify-bulletin" }), setViewState: async state => { states.push(state.type); } });
+    Object.assign(app.workspace, { getLeavesOfType: type => (type === "orbit-notify-bulletin" ? [view.leaf] : []), setActiveLeaf() {}, revealLeaf: async () => {} });
+    await view.onOpen();
+    const views = view.contentEl.querySelector('[data-action="shared-tab"]');
+    assert.ok(views, "the switch is in the toolbar");
+    assert.equal(views.parentNode.firstChild, views, "the switch leads the toolbar");
+    assert.deepEqual([...views.querySelectorAll("[data-id]")].map(item => [item.dataset.id, item.getAttribute("aria-checked")]), [["orbit-board", "false"], ["orbit-notify-bulletin", "true"]]);
+    views.querySelector('[data-id="orbit-board"]').click();
+    await env.drain();
+    assert.deepEqual(states, ["orbit-board"]);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("team activity restored outside the main area closes there and leaves the shared tab on the Board", async () => {
+  const env = await viewsEnv();
+  try {
+    const { plugin } = boardPlugin(env, { data: () => new Promise(() => {}) });
+    const app = env.host.app, states = [];
+    const boardLeaf = { getRoot: () => app.workspace.rootSplit, view: { getViewType: () => "orbit-board" }, getViewState: () => ({ type: "orbit-board" }), setViewState: async state => { states.push(state.type); } };
+    Object.assign(app.workspace, { getLeavesOfType: type => (type === "orbit-board" ? [boardLeaf] : []), setActiveLeaf() {}, revealLeaf: async () => {}, getLeaf: () => { throw new Error("no new tab"); } });
+    const view = openView(env, env.BulletinView, plugin);
+    let detached = false;
+    Object.assign(view.leaf, { getRoot: () => ({ side: true }), detach: () => { detached = true; } });
+    await view.onOpen();
+    await env.advance(1);
+    assert.equal(detached, true);
+    assert.deepEqual(states, []);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("the newest 100 commits draw while the rest of the log is still being read", async () => {
   const env = await viewsEnv();
   try {

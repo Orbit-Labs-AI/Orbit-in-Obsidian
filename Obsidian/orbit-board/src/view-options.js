@@ -219,6 +219,9 @@ const viewOptions = {
     const bar = this.bar = kit.toolbar(root);
     const end = bar.end;
     bar.el.classList.add("orbit-board-bar");
+    this.sharedTab = require("../../orbit-core/collab/shared-tab").sharedTabSwitch(bar.start, {
+      app: this.app, current: "orbit-board", onError: error => this.showStatus(error?.message || String(error)),
+    });
     this.tabsControl = kit.segmented(bar.start, {
       label: t("Workspace lists"),
       value: this.mode,

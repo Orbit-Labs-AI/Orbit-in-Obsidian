@@ -1,7 +1,7 @@
 {
   "startup": {
     "bytes": {
-      "main": 1572304,
+      "main": 1574650,
       "styles": 20939
     },
     "evaluation": {
@@ -56,7 +56,7 @@
   "render": {
     "board": {
       "open": {
-        "elements": 924,
+        "elements": 929,
         "layoutReads": 0,
         "threadsMounted": 0
       },
