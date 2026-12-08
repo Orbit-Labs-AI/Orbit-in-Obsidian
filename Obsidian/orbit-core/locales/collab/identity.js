@@ -201,7 +201,21 @@ module.exports = Object.assign({}, require("./common"), {
   "Open your member card and keep one alias to resolve them.": "打开成员名片，保留一个别名即可解决。",
   "{count} collaboration record(s) cannot be read.": "有 {count} 条协作记录无法读取。",
   "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "请在 Orbit 之外修复这些原始记录，然后刷新。Orbit 不会删除或悄悄修复历史记录。",
-  "Open profile of {name}": "查看 {name} 的资料",
+  "{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.":
+    "有 {count} 篇笔记无法读取任务。Orbit 继续使用上次从中读到的任务，不会改动这些笔记。",
+  "Open the note at the damaged line and put back what was lost, for example from its edit history, then choose Check again. Orbit reads a note again as soon as it changes.":
+    "打开笔记并定位到损坏的那一行，把丢失的内容补回来（例如从历史中找回），然后点“重新检查”。笔记一有改动，Orbit 也会重新读取。",
+  "Line {line}: {reason}": "第 {line} 行：{reason}",
+  "A task's hidden data line is damaged, usually because a link was written into the middle of it.": "某个任务的隐藏数据行已损坏，通常是有链接被写进了这一行的中间。",
+  "The markers that enclose the task list are missing or out of order.": "包住任务列表的起止标记缺失或顺序错乱。",
+  "A status heading of the task list was changed, removed or moved.": "任务列表的某个状态标题被改动、删除或移动了。",
+  "Two tasks carry the same ID, often after a task was copied.": "有两个任务使用了同一个 ID，通常是复制任务造成的。",
+  "The note is larger than 1 MiB.": "这篇笔记超过了 1 MiB。",
+  "Tasks name each other as parents in a loop.": "有几个任务互相把对方设为父任务，形成了循环。",
+  "The note disagrees with the task records about a task.": "这篇笔记中的任务与任务记录不一致。",
+  "Unknown error.": "未知错误。",
+  "Open at the line": "打开到该行",
+  "Check again": "重新检查",
   "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.":
     "队友会看到这个名字，并用它来 @ 你。别名会公开记录在协作日志和 Git 历史中，最多 60 个字符。你的成员文件夹和周报文件夹会随之改名，链接也会同步更新。",
   "Refresh your identity before editing your member card.": "请先刷新身份，再编辑成员名片。",

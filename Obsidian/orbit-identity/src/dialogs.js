@@ -38,6 +38,41 @@ function memberChips(parent, login, actor, member, plugin) {
 
 const isBlocked = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
 
+const SET_ASIDE_REASONS = Object.freeze([
+  [/metadata delimiter/i, "A task's hidden data line is damaged, usually because a link was written into the middle of it."],
+  [/task region/i, "The markers that enclose the task list are missing or out of order."],
+  [/status headings/i, "A status heading of the task list was changed, removed or moved."],
+  [/duplicate|primary anchors/i, "Two tasks carry the same ID, often after a task was copied."],
+  [/1 MiB/i, "The note is larger than 1 MiB."],
+  [/cycle/i, "Tasks name each other as parents in a loop."],
+]);
+function setAsideReason(entry) {
+  const known = SET_ASIDE_REASONS.find(([pattern]) => pattern.test(entry.message || ""));
+  const reason = known ? t(known[1]) : entry.stage === "reconcile" ? t("The note disagrees with the task records about a task.") : t(entry.message || "Unknown error.");
+  return Number.isInteger(entry.line) ? t("Line {line}: {reason}", { line: entry.line, reason }) : reason;
+}
+function setAsideBanner(parent, entries, { plugin, close, busy }) {
+  const body = banner(parent, "warning",
+    t("{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.", { count: entries.length }),
+    t("Open the note at the damaged line and put back what was lost, for example from its edit history, then choose Check again. Orbit reads a note again as soon as it changes."));
+  const list = body.createEl("ul", { cls: "orbit-identity-set-aside" });
+  for (const entry of entries.slice(0, 10)) {
+    const item = list.createEl("li");
+    div(item, "orbit-identity-set-aside-path", entry.path);
+    div(item, "orbit-identity-set-aside-reason", setAsideReason(entry));
+    const acts = div(item, "orbit-identity-set-aside-actions");
+    button(acts, t("Open at the line"), () => {
+      close();
+      void require("../../orbit-core/collab/reveal").openPlace(plugin.app, { path: entry.path, ...(Number.isInteger(entry.line) ? { line: entry.line - 1 } : {}) }).catch(e => plugin.notifyError(e));
+    }, { small: true, quiet: true, hook: "open-set-aside" });
+    button(acts, t("Edit history"), () => {
+      close();
+      void Promise.resolve().then(() => require("../../orbit-core/collab/changes").openChanges(plugin.app, entry.path)).catch(e => plugin.notifyError(e));
+    }, { small: true, quiet: true, hook: "history-set-aside" });
+  }
+  const again = button(body, t("Check again"), () => void busy(again, () => plugin.workspaceService.recheck(entries.map(e => e.path))), { small: true, hook: "recheck-set-aside" });
+}
+
 class IdentityModal extends OrbitModal {
   onOpen() { super.onOpen(); this.contentEl.addClass("orbit-identity-modal"); }
   frame(title, narrow = true) { super.frame(title, { narrow }); }
@@ -90,13 +125,18 @@ class IdentityOverviewModal extends IdentityModal {
     }
     const diagnostics = plugin.journal.errors();
     const problems = plugin.problems();
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) {
+    const setAside = typeof plugin.workspaceService?.setAside === "function" ? plugin.workspaceService.setAside() : [];
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.stage, e.message, e.line])])) {
       const fix = t("Set user.email as shown under How identity works, then refresh.");
       this.banners.empty();
       if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
       if (state === "unpublished") banner(this.banners, "info", t("Your member card is not published yet."), t("Publish it so teammates see your alias and can @-mention you."));
       if (state === "conflict") banner(this.banners, "warning", t("Your member card has conflicting changes."), t("Open your member card and keep one alias to resolve them."));
-      for (const p of problems) if (!(diagnostics.length && p === plugin.journalError)) banner(this.banners, "error", p, p === plugin.identityError ? fix : "");
+      if (setAside.length) setAsideBanner(this.banners, setAside, { plugin, close: () => this.close(), busy: (control, task) => this.runBusy(control, task) });
+      for (const p of problems) {
+        if ((diagnostics.length && p === plugin.journalError) || (setAside.length && p === plugin.issues?.quarantine)) continue;
+        banner(this.banners, "error", p, p === plugin.identityError ? fix : "");
+      }
       if (diagnostics.length) {
         const ul = banner(
           this.banners, "error",
@@ -113,19 +153,20 @@ class IdentityOverviewModal extends IdentityModal {
       span(head, "orbit-ui-count", String(members.length));
       if (!members.length) div(this.membersEl, "orbit-identity-empty", t("No members yet. Teammates appear here after they join and sync."));
       else {
-        const list = div(this.membersEl, "orbit-identity-members");
+        const kit = require("../../orbit-core/ui/ui-kit");
+        const list = kit.rows(this.membersEl, { cols: "auto minmax(0, 1fr) auto" });
+        list.classList.add("orbit-identity-members");
         for (const m of members) {
-          const name = m.label || m.id;
-          const row = list.createEl("button", { cls: "orbit-identity-member", attr: { "aria-label": t("Open profile of {name}", { name }) } });
-          row.type = "button";
-          renderPerson(row, m.id, { label: m.label, members });
-          const copy = span(row, "orbit-identity-member-copy");
-          span(copy, "orbit-identity-member-name", name);
+          const row = kit.row(list, { onOpen: () => { this.close(); plugin.openMemberProfile(m.id); } });
+          row.classList.add("orbit-identity-member");
+          row.dataset.member = m.id;
+          renderPerson(kit.cell(row, "mod-icon"), m.id, { label: m.label, members, decorative: true });
+          const copy = kit.cell(row, "orbit-identity-member-copy");
+          span(copy, "orbit-identity-member-name", m.label || m.id);
           span(copy, "orbit-identity-member-login", `@${m.id}`);
-          memberChips(row, m.id, actor, m, plugin);
-          row.addEventListener("click", () => { this.close(); plugin.openMemberProfile(m.id); });
+          memberChips(kit.cell(row, "mod-chips mod-end"), m.id, actor, m, plugin);
         }
-        arrowKeys(list, "button");
+        arrowKeys(list, ".orbit-identity-member");
       }
     }
     this.checkedEl.setText(plugin.lastChecked

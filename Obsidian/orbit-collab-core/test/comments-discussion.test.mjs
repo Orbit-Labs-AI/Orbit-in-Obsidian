@@ -576,6 +576,20 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(resolveAnchor(tinyAnchor, "完全无关的一段的文字").status, "detached");
   });
 
+  test("AnchorHints reads no hints, without an error, when the hints folder goes away between its check and its listing", async () => {
+    const errors = [], changes = [];
+    const adapter = {
+      exists: async () => true,
+      list: async p => { throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '<vault>\\${p}'`), { code: "ENOENT" }); },
+    };
+    const hints = new AnchorHints({ vault: { adapter } }, { onChange: () => changes.push(1), onError: error => errors.push(error) });
+    await hints.load();
+    assert.deepEqual(errors, []);
+    assert.equal(hints.failed, false);
+    assert.equal(changes.length, 1);
+    hints.dispose();
+  });
+
   test("S6-09: AnchorHints resets memory cache on layout switch, removes stale hint files, creates dirs recursively, and coalesces cleanup", async () => {
     const { makeHint, HINTS_ROOT } = require("../anchor-hints");
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-hints-test-"));

@@ -237,6 +237,8 @@ test("the member circles and the add button of a people field are round, 26 px w
   const circle = "body .orbit-author-control button.orbit-person";
   assert.ok(compareSpecificity(specificity(circle), specificity("button:not(.clickable-icon)")) > 0);
   for (const [property, value] of [["width", "26px"], ["height", "26px"], ["min-width", "26px"], ["padding", "0"], ["border-radius", "50%"]]) assert.equal(declared(circle, property), value, property);
+  assert.equal(declared("body button.orbit-person", "corner-shape"), "round", "Obsidian's superellipse corners of buttons would make a member circle a squircle");
+  assert.equal(declared("body button.orbit-author-remove", "corner-shape"), "round");
   assert.equal(declared(".orbit-author-control", "gap"), "4px");
   assert.equal(rules.some(rule => rule.selectors.some(item => /orbit-author-chip.*(margin|\+)/.test(item)) || (rule.selectors.some(item => item.includes("orbit-author-chip")) && rule.declarations.some(item => item.property.startsWith("margin")))), false, "no margin widens the gap between people");
 });

@@ -20,6 +20,7 @@ const NEWS_REASONS = {
 const KEY_RE = /^([^#\s/]+\/[^#\s/]+)#(\d+)$/;
 const lower = v => String(v || "").toLowerCase();
 const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error");
+const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
 const pTitle = (repo, n, title) => `${repo}#${n}${title ? ` ${title}` : ""}`.slice(0, MAX_PROVIDED_TITLE_LENGTH);
 const validRow = r => Boolean(r && typeof r.id === "string" && typeof r.repo === "string" && Number.isInteger(r.number) && NEWS_REASONS[r.kind] && Number.isFinite(r.at));
 
@@ -137,7 +138,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       if (!repos.length) return null;
       polling = plugin.data.reviewRequests({ repos }, { background: !force })
         .then(r => { if (r !== null) lastPollAt = now(); return r; })
-        .catch(e => { plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
+        .catch(e => { if (!QUIET_FAILURES.has(errCode(e))) plugin.logger?.warn?.("projects.inbox-failed", { code: errCode(e) }); return null; })
         .finally(() => { polling = null; });
       return polling;
     },

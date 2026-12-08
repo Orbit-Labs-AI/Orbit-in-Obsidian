@@ -26,6 +26,8 @@ Orbit Identity requires no separate account server, password prompt, or browser 
 
 ### Team Roster, Roles, and Authorship Attribution
 
+**Identity and members** (the status bar's person, or the command **Open identity and collaboration status**) lists the team as rows with each member's avatar, name, login and badges; choose a row to open the member's profile. When notes could not be read for tasks, it explains each one: why in plain words, on which line, and three ways out: **Open at the line** to repair it, **Edit history** to bring back what was lost, and **Check again** once it is fixed. Orbit keeps the tasks it read from such a note last and never changes the note itself.
+
 Maintainers manage the active roster through **Orbit Identity** settings or the command palette:
 
 - **Maintainers** can update workspace governance rules, folder access policies, team roster entries, and repository bindings. When a member's folder is moved outside Obsidian, a maintainer's device updates that member's folder record at its next start, so the member's own device does not have to start first.

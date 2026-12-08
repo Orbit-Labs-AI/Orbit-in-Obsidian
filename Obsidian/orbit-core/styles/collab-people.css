@@ -12,6 +12,7 @@
   background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);
 }
 button.orbit-person { cursor: pointer; }
+body button.orbit-person { corner-shape: round; }
 body button.orbit-person:hover {
   filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);
 }
@@ -23,13 +24,13 @@ body button.orbit-person:hover {
 body .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }
 body button.orbit-author-remove {
   position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;
-  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;
+  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; box-shadow: none;
   color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;
   &::before {
-    content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--orbit-ui-surface);
+    content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);
     box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);
   }
-  & > svg { position: absolute; inset: 8px; width: 8px; height: 8px; stroke-width: 3px; }
+  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }
   &:hover {
     color: var(--text-normal); background: transparent; box-shadow: none;
     &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }

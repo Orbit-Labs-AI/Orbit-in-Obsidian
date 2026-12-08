@@ -139,7 +139,7 @@
     width: 0; min-width: 0; padding-inline: 0;
     transition: opacity var(--orbit-ui-fast) ease;
     & > * { visibility: hidden; }
-    &::after { content: ""; position: absolute; inset: 0 0 0 calc(-1 * var(--size-4-2)); }
+    &::after { content: ""; position: absolute; inset: 0 -2px 0 calc(-1 * var(--size-4-2)); }
     &:hover, &:focus-visible, &.is-active, &[aria-expanded="false"] {
       opacity: 1; width: 26px; min-width: 26px; padding-inline: 5px;
       & > * { visibility: visible; }

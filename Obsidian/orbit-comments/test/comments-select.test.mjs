@@ -63,6 +63,20 @@ test("a selection that equals one structure is that structure; growing reaches t
   assert.equal(pick.exactBlock(parsed, list).kind, "list");
 });
 
+test("growing from an item that its list holds alone goes on to the section, past the list with the same lines, and reaches that list only when nothing is larger", () => {
+  const nested = parseStructure(["# Plan", "", "- top", "  - middle", "    - deep", "", "Tail"].join("\n"));
+  const at = line => pick.hitLine(nested, line);
+  const middle = pick.growSpan(nested, pick.spanOf(at(4)));
+  assert.deepEqual([middle.block.kind, middle.block.line], ["item", 3]);
+  const top = pick.growSpan(nested, middle);
+  assert.deepEqual([top.block.kind, top.block.line], ["item", 2]);
+  assert.equal(pick.growSpan(nested, top).block.kind, "heading");
+  const alone = parseStructure(["- only", "  - inner"].join("\n"));
+  const only = pick.growSpan(alone, pick.spanOf(pick.hitLine(alone, 1)));
+  assert.equal(only.block.kind, "item");
+  assert.equal(pick.growSpan(alone, only)?.block.kind, "list");
+});
+
 test("shrinking takes the first structure inside the selection", () => {
   const list = pick.growSpan(parsed, pick.growSpan(parsed, pick.spanOf(on(6))));
   assert.equal(pick.shrinkSpan(parsed, list).anchor.line, 5);

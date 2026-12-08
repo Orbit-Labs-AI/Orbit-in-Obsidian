@@ -26,7 +26,6 @@ const EXCEPTIONS = {
   'orbit-diagrams-btn': 'Diagrams\' own button with the kit\'s measures (Diagrams runs without Identity)',
   'orbit-comments-margin-chip': 'the folded margin\'s count marker (icon over the count) at the top of its marker strip',
   'orbit-comments-margin-changes': 'the marker strip\'s round changes button, as tall as the chip',
-  'orbit-identity-member': 'a member row in Identity and members (avatar, name, login and chips)',
   'orbit-sweep-config-sync': 'a button of Orbit Sync\'s team settings, drawn by config-sync.js, which the sweep leaves as committed (it decides what is written)',
 };
 
@@ -558,7 +557,33 @@ export default {
         return true;
       };
       const identity = 'orbit-identity';
+      const DAMAGED = '团队/损坏示例 (@sweeper)/已完成任务 2025 Q1.md';
+      const sections = ['backlog', 'todo', 'in-progress', 'in-review', 'done', 'canceled'].map(status => `## ${status} <!-- orbit-status-section:${status} -->\n`).join('\n');
+      const damaged = `<!-- orbit-tasks:begin -->\n\n${sections}\n<!-- orbit-task:{"id":"damaged" 文档：[周会](../周会.md) -->\n\n<!-- orbit-tasks:end -->\n`;
+      await writeNote(host, DAMAGED, damaged);
+      await ask(host, identity, { operation: 'workspace.scan' });
+      const held = await until(() => host.eval(id => (window.app.plugins.plugins[id].workspaceService?.setAside?.() || []).find(entry => entry.path.endsWith('已完成任务 2025 Q1.md')) || null, identity), 20, 500);
+      const written = await host.eval(path => window.app.vault.adapter.read(path), DAMAGED);
+      const brokenLine = String(written).split('\n').findIndex(line => line.startsWith('<!-- orbit-task:{')) + 1;
+      ctx.check('a task list whose task data line is damaged is set aside with that line', held?.stage === 'parse' && held?.line === brokenLine, { held, brokenLine });
       await dialog('identity-overview', id => window.app.plugins.plugins[id].openOverview(), identity);
+      const overview = await host.eval(() => {
+        const item = document.querySelector('.modal-container .orbit-identity-set-aside li');
+        const row = document.querySelector('.modal-container .orbit-identity-member');
+        const avatar = row?.querySelector('.orbit-person')?.getBoundingClientRect(), name = row?.querySelector('.orbit-identity-member-name')?.getBoundingClientRect();
+        return {
+          reason: item?.querySelector('.orbit-identity-set-aside-reason')?.textContent || '',
+          actions: item ? [...item.querySelectorAll('[data-action]')].map(node => node.dataset.action) : [],
+          again: Boolean(document.querySelector('.modal-container [data-action="recheck-set-aside"]')),
+          row: row ? { role: row.getAttribute('role'), kit: row.classList.contains('orbit-ui-row'), gap: avatar && name ? Math.round(name.left - avatar.right) : null, border: getComputedStyle(row).borderTopStyle } : null,
+        };
+      });
+      ctx.check('Identity and members explains the set-aside note with its line and offers Open at the line, Edit history and Check again',
+        /第 \d+ 行|Line \d+/.test(overview.reason) && overview.actions.includes('open-set-aside') && overview.actions.includes('history-set-aside') && overview.again, overview);
+      ctx.check('a member row of Identity and members is a kit row with room between the avatar and the name, without a button frame',
+        overview.row?.role === 'listitem' && overview.row.kit && overview.row.gap >= 6 && overview.row.border === 'none', overview.row);
+      await host.eval(path => { const file = window.app.vault.getAbstractFileByPath(path); return file ? window.app.vault.delete(file) : null; }, DAMAGED);
+      await ask(host, identity, { operation: 'workspace.scan' });
       if (await dialog('member-card', id => window.app.plugins.plugins[id].openMemberCard(), identity)) {
         hooks.aliases = await host.eval(() => {
           const modal = [...(window.app.plugins.plugins['orbit-identity'].dialogs || [])].find(item => typeof item.renderAliases === 'function');
