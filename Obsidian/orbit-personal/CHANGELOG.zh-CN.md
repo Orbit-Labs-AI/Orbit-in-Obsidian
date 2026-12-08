@@ -6,7 +6,9 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 更早的版本：[0.0.1 至 0.0.8](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
 
-## Unreleased
+## 0.0.11 — 2026-12-08
+
+Orbit in Obsidian 个人效率版 0.0.11 可以复制评论中的一段文字或整条评论的 Markdown，Agent 适配器也能安全地重试回复；同时修复了在历史中定位评论、评论存储、窄侧栏中的页面审阅标题、Diagrams 复制嵌入图片、Split View 的收起按钮和结构选择的问题。
 
 ### 新增
 

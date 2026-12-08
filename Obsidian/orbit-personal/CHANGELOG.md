@@ -6,7 +6,9 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
-## Unreleased
+## 0.0.11 — 2026-12-08
+
+Orbit in Obsidian Personal 0.0.11 lets you copy a passage of a comment or a whole comment as Markdown and lets an agent adapter retry a reply safely; it also fixes locating comments in the history, the comment store, page review titles in narrow sidebars, copying embedded images in Diagrams, the Split View fold button and structure selection.
 
 ### Added
 
