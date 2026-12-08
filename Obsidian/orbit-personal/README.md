@@ -99,7 +99,7 @@ Board's **Reviews** tab, a to-do in Notify and Split View's review list show the
 - **Obsidian Sync**: the versions that Sync keeps of the note, also across renames, each read when you open it. When Sync cannot answer, the page says so and shows the other sources.
 - **File recovery**: the snapshots of Obsidian's File recovery core plugin, when it is on.
 
-Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written.
+Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written. When locating a comment, Orbit skips snapshots whose text is unavailable and continues with the next readable version.
 
 ### Comments
 

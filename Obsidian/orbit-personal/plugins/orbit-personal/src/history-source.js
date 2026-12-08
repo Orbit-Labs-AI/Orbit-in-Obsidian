@@ -206,6 +206,20 @@ async function bindSnapshot(snapshots, { blob, hash, at, quote, locate }, baseId
   return null;
 }
 
+async function readablePage(later, next, limit, read) {
+  const versions = [];
+  for (let i = next; i < later.length; i += WALK_BATCH) {
+    const batch = later.slice(i, i + WALK_BATCH), textOf = await read(batch);
+    for (const item of batch) {
+      const text = textOf(item);
+      if (typeof text !== "string") continue;
+      if (versions.length >= limit) return { versions, more: true };
+      versions.push({ id: item.id, at: item.at, text });
+    }
+  }
+  return { versions, more: false };
+}
+
 function historyVersionSource(app, { open = null, now = () => Date.now() } = {}) {
   const lists = new Map(), texts = new Map();
   let sharedGit = null;
@@ -227,9 +241,11 @@ function historyVersionSource(app, { open = null, now = () => Date.now() } = {})
         const k = keyOf(item), entry = found.get(k);
         texts.set(k, typeof entry?.text === "string" ? entry.text : null);
       }
-      while (texts.size > TEXTS_MAX) texts.delete(texts.keys().next().value);
     }
-    return item => texts.get(keyOf(item));
+    if (texts.size <= TEXTS_MAX) return item => texts.get(keyOf(item));
+    const batch = new Map(list.map(item => [keyOf(item), texts.get(keyOf(item))]));
+    while (texts.size > TEXTS_MAX) texts.delete(texts.keys().next().value);
+    return item => batch.get(keyOf(item));
   };
   return Object.freeze({
     kind: "personal",
@@ -251,13 +267,12 @@ function historyVersionSource(app, { open = null, now = () => Date.now() } = {})
             start = later[found];
           } }
         else if (after) start = first;
-        const slice = later.slice(next, next + Math.max(0, limit)), text = await read([start || first, ...slice]);
-        if (typeof text(start || first) !== "string") return null;
-        const versions = slice.filter(x => typeof text(x) === "string").map(x => ({ id: x.id, at: x.at, text: text(x) }));
+        const checkpoint = start || first, text = (await read([checkpoint]))(checkpoint);
+        if (typeof text !== "string") return null;
+        const page = await readablePage(later, next, Math.max(0, limit), read);
         const base = {
-          id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text: text(first) }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
-        return { base, start: start ? {
-          id: start.id, at: start.at, text: text(start) } : null, versions, more: next + slice.length < later.length, total: later.length };
+          id: first.id, at: first.at, nearest: bound.nearest, ...(start ? {} : { text }), ...(bound.place ? { from: bound.place.from, to: bound.place.to } : {}) };
+        return { base, start: start ? { id: start.id, at: start.at, text } : null, ...page, total: later.length };
       } finally { session.dispose(); }
     },
   });
