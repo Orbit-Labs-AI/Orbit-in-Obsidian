@@ -1,4 +1,5 @@
 "use strict";
+const commentCopy = () => require("../ui/comment-copy");
 
 const { Component, setIcon } = require("obsidian");
 const { wordingOf, edition } = require("./edition");
@@ -73,6 +74,12 @@ class NoteCard {
     const head = cNode(el, "div", "note-head");
     this.author = cNode(head, "span", "note-author");
     this.time = cNode(head, "time", "note-time");
+    const showCopy = () => {
+      if (!this.copy && !this.expanded && this.text && !this.deleted && !this.state)
+        this.copy = commentCopy().copyCommentButton(head, () => this.text);
+    };
+    el.addEventListener("pointerenter", showCopy);
+    el.addEventListener("focusin", showCopy);
     this.body = cNode(el, "div", "note-body markdown-rendered");
     this.status = cNode(el, "p", "note-status");
     this.passage = cNode(el, "div", "note-passage", { hidden: true });
@@ -82,6 +89,7 @@ class NoteCard {
     this.undoLine = cNode(el, "div", "note-undo", { role: "status" });
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", e => {
+      if (commentCopy().hasSelectedText(this.el)) return;
       if (this.ghost && !this.expanded) rail.unfold();
       else if (rail.mode === "compact") rail.popover(id);
       else if (!this.expanded && !e.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
@@ -189,6 +197,7 @@ class NoteCard {
       Object.assign(this, { text: vals.text, state, deleted });
       this.status.hidden = !state;
       this.body.hidden = Boolean(state) || deleted;
+      if (this.copy) this.copy.hidden = this.body.hidden || !vals.text;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
       if (!state && !deleted) void this.preview.update(vals.text || "");
     }

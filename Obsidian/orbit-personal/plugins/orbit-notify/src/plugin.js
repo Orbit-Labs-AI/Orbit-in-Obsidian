@@ -24,6 +24,7 @@ registerCatalogs([
   () => require("./catalog"),
   () => require("../../../../orbit-core/locales/personal/common"),
   () => require("../../../../orbit-core/locales/personal/notify"),
+  () => require("../../../../orbit-core/locales/shared/comment-copy"),
   () => require("../../../../orbit-core/locales/personal/comments"),
   () => require("../../../../orbit-core/locales/shared/controls"),
   () => require("../../../../orbit-core/locales/shared/loading"),

@@ -8,6 +8,10 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 ## Unreleased
 
+### 新增
+
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）、**Orbit Notify**（`orbit-notify`）：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown。
+
 ### 修复
 
 - **Orbit in Obsidian 个人效率版**（`orbit-personal`）：定位评论时跳过读不到正文的历史快照，末尾快照无法读取时不再反复定位同一条评论、拖慢编辑器。

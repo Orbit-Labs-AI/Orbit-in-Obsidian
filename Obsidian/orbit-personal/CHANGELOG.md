@@ -8,6 +8,10 @@ Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product wa
 
 ## Unreleased
 
+### Added
+
+- **Orbit in Obsidian Personal** (`orbit-personal`), **Orbit Notify** (`orbit-notify`): Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification.
+
 ### Fixed
 
 - **Orbit in Obsidian Personal** (`orbit-personal`): Locating a comment skips history snapshots whose text is unavailable, so an unreadable final snapshot no longer keeps the editor busy retrying the same comment.
