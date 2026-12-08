@@ -61,6 +61,7 @@ The changes of this round, which members receive with this build; when the next 
 
 #### For developers and agents
 
+- **Suite**: The offline suite no longer fails about one run in ten on the Cards network test, whose test server the leak guard could still count after the test had closed it.
 - **Suite**: Development build 0.1.0-dev.21 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.21, after pull requests #8, #12, #13 and #14; `orbit-core/collab/shared-tab.js` adds `openInSharedTab` and `sharedTabSwitch`, the workspace service adds `setAside()` and `recheck(paths)`, and the e2e scenario `board-activity-tab` covers the shared tab.
 
 ### Major changes

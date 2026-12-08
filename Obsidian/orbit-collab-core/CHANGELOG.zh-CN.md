@@ -61,6 +61,7 @@
 
 #### 面向开发者与 Agent
 
+- **套件**：离线测试套件不再因 Cards 的网络测试大约每十次失败一次：测试关闭服务器后，泄漏检查有时仍会把它算作未释放。
 - **套件**：开发版 0.1.0-dev.21 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.21 标签的提交，包含拉取请求 #8、#12、#13 和 #14；`orbit-core/collab/shared-tab.js` 提供 `openInSharedTab` 和 `sharedTabSwitch`，工作区服务新增 `setAside()` 和 `recheck(paths)`，端到端场景 `board-activity-tab` 覆盖共用标签页。
 
 ### 重大更新
