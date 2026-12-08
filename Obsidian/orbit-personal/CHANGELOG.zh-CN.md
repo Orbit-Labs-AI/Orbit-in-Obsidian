@@ -15,6 +15,8 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 ### 修复
 
+- **Orbit Split View**（`orbit-split-explorer`）：栏头最左侧隐藏的收起按钮不再占位，文件夹图标从边缘开始排列；指针靠近栏头左边缘或键盘聚焦时它仍会出现。
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：结构选择中，在列表唯一的一项上按 ← 会直接扩到所在章节；以前会先选中只含这一项的列表，行范围完全相同，看起来像没有扩大。
 - **Orbit in Obsidian 个人效率版**（`orbit-personal`）：定位评论时跳过读不到正文的历史快照，末尾快照无法读取时不再反复定位同一条评论、拖慢编辑器。
 - **Orbit Notify**（`orbit-notify`）：窄侧栏中的页面审阅标题和文件夹路径会完整换行，没有空格的长文件名也一样。
 - **Orbit in Obsidian 个人效率版**（`orbit-personal`）：评论存储不再把月份文件夹或写入中的临时文件当作无法读取的评论文件搁置，被删除的搁置文件也会移出列表。

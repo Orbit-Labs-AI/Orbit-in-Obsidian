@@ -15,6 +15,8 @@ Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product wa
 
 ### Fixed
 
+- **Orbit Split View** (`orbit-split-explorer`): The hidden fold button at the start of a pane's head no longer keeps its room, so the folder icons start at the edge; it still appears when the pointer nears the head's left edge or it gets keyboard focus.
+- **Orbit in Obsidian Personal** (`orbit-personal`): In structure selection, Left from a list item that is its list's only item reaches the section; it used to select that list, which covers the same lines, so the selection seemed not to grow.
 - **Orbit in Obsidian Personal** (`orbit-personal`): Locating a comment skips history snapshots whose text is unavailable, so an unreadable final snapshot no longer keeps the editor busy retrying the same comment.
 - **Orbit Notify** (`orbit-notify`): Page review titles and folder paths wrap to the width of a narrow sidebar, including names without spaces.
 - **Orbit in Obsidian Personal** (`orbit-personal`): The comment store no longer sets aside a month folder or a temporary write file as an unreadable comment file, and forgets a set-aside file once it is deleted.
