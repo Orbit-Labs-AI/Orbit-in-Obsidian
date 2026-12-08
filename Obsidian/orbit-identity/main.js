@@ -22107,9 +22107,10 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
     let hit = null;
     try {
       const ws = ctx.app.workspace, act = globalThis.document?.activeElement || null;
+      const elsewhere = c => Boolean(act && c?.contains && !c.contains(act) && act !== act.ownerDocument?.body && !act.closest?.(".menu"));
       ws?.iterateAllLeaves?.(l => {
         const ds = l?.view?.tree?.selectedDoms, c = l?.view?.containerEl;
-        if (hit || !ds || ds.size < 2 || (act && c?.contains && !c.contains(act) && l !== ws.activeLeaf)) return;
+        if (hit || !ds || ds.size < 2 || (elsewhere(c) && l !== ws.activeLeaf)) return;
         const fs = [...ds].map(d => d?.file).filter(e => typeof e?.path === "string");
         if (fs.length > 1 && fs.some(e => e.path === f.path)) hit = fs;
       });
@@ -22121,15 +22122,18 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
       const p = f?.path;
       if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || okP(p)) return o.call(this, f, ...r);
       let out;
-      if (batch?.ps.has(p)) { batch.ps.delete(p); out = await batch.out; }
-      else {
+      if (batch?.ps.has(p)) {
+        const c = batch;
+        c.ps.delete(p);
+        out = await c.out;
+        if (!c.ps.size) drop(c);
+      } else {
         const g = sel(f);
         if (g) {
           const c = { ps: new Set(g.map(e => e.path).filter(x => x !== p)), out: ask("delete", g, {}) };
           batch = c;
           out = await c.out;
-          if (out === "applied" || out === "native") { clearTimeout(tm); tm = setTimeout(() => drop(c), 5000); }
-          else drop(c);
+          if (c.ps.size) { clearTimeout(tm); tm = setTimeout(() => drop(c), 5000); } else drop(c);
         } else out = await ask("delete", [f], {});
       }
       return out === "native" ? thru(p, () => o.call(this, f, ...r), 3e4) : out === "applied";
