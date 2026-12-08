@@ -8,9 +8,11 @@ Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product wa
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- **Orbit in Obsidian Personal** supports selecting a passage of a comment or copying its complete Markdown from the margin, thread or notification.
+- **Orbit in Obsidian Personal** (`orbit-personal`), **Orbit Notify** (`orbit-notify`): Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification.
+
+### Fixed
 
 - **Orbit Diagrams** (`orbit-diagrams`): Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them at 2× resolution to valid PNG bytes before writing to the clipboard via shared `orbit-core/ui/image-clipboard.js`, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner toolbar and Full View modal.
 
