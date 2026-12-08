@@ -172,6 +172,12 @@ test("a row of an archived page keeps the page's last name as its title and show
     assert.equal(row.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
     const listed = await plugin.listRequest();
     assert.equal(listed.activity.find(item => item.path === "Notes/Launch plan.md")?.state, "archived", "notify.list marks the row with its page's state");
+    const title = "__Review__" + "LongName".repeat(18);
+    const review = { id: hex(9), kind: "page", targetId: "Notes/" + title + ".md", category: "page-review", archivedAt: Date.now(), title };
+    const card = view.todoRow(review, { api, actor: api.getActor(), roster: [], todo: [] }).node;
+    const label = card.querySelector(".orbit-notify-card-title");
+    assert.equal(label.textContent, title);
+    assert.equal(card.getAttribute("aria-labelledby"), label.id);
     assert.equal(plugin.endState({ kind: "task", targetId: "t9" }, api, api.getActor()), "held");
     assert.equal(plugin.endState({ kind: "task", targetId: "t8" }, api, api.getActor()), "removed");
     assert.equal(plugin.gone(api, "task", "t9", true, "missing-event"), false, "a held item is never reported as deleted");

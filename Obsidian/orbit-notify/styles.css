@@ -49,6 +49,10 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { overflow: hidden
 .orbit-notify-card-title, .orbit-notify-crumb-page, .orbit-notify-crumb-folder, .orbit-notify-feed-actor, .orbit-notify-feed-item, .orbit-notify-meta > .orbit-notify-fluid { overflow: hidden; text-overflow: ellipsis; }
 .orbit-notify-card-title, .orbit-notify-crumb-page, .orbit-notify-time { white-space: nowrap; }
 .orbit-notify-card-title { flex: 1 1 auto; min-width: 0; color: var(--text-normal); font-size: 13.5px; font-weight: 600; }
+.orbit-notify-row.is-todo[data-kind="page"] {
+  & .orbit-notify-card-top { align-items: flex-start; }
+  & .orbit-notify-card-title { display: block; white-space: normal; overflow-wrap: anywhere; }
+}
 .orbit-notify-row.is-card:not(.is-todo).is-read .orbit-notify-card-title, .orbit-notify-feed-kind, .orbit-notify-bulletin-face > svg { color: var(--text-muted); }
 .orbit-notify-phrase { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .orbit-notify-time, .orbit-notify-size, .orbit-notify-feed-stats { font-variant-numeric: tabular-nums; }
