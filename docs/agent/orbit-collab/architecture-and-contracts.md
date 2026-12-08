@@ -56,7 +56,7 @@ Ten Obsidian plugins form the Orbit in Obsidian Team suite:
 | `orbit-board` | `Obsidian/orbit-board` | Orbit Board | List, Table, Kanban, and Canvas Whiteboard task views, task relations, reminders, and personal board projection. |
 | `orbit-comments` | `Obsidian/orbit-comments` | Orbit Comments | Margin-anchored sticky-note comment threads, reactions, review requests, and inline Git change history rail. |
 | `orbit-decisions` | `Obsidian/orbit-decisions` | Orbit Decisions | Single-choice and multiple-choice decentralized voting, Decision Format 1/2 in-place editing and tie-breaks, quorum rules, and change/review trajectories. |
-| `orbit-notify` | `Obsidian/orbit-notify` | Orbit Notify | Unified Activity and To-do inbox, deduplicated Git/collab feed, system banners, and calibrated team statistics dashboard. |
+| `orbit-notify` | `Obsidian/orbit-notify` | Orbit Notify | Unified Activity and To-do inbox, deduplicated Git/collab feed, system banners, and calibrated team statistics dashboard. Page review cards wrap the full filename to the inbox width. |
 | `orbit-projects` | `Obsidian/orbit-projects` | Orbit Projects | Folder-to-GitHub repository bindings, zero-config Git identity connection, PR/Issue review workspace, and sanitized note-to-PR export. |
 | `orbit-diagrams` | `Obsidian/diagrams` | Diagrams | Pele (1.8.0 in Obsidian 1.15.0, 1.13.0 in Obsidian 1.15.1) light/dark theme alignment for Mermaid, loaded lazily, SVG zoom/export toolbar, and vault-only `heatmap` and `orbit-folders` blocks. |
 | `orbit-tweet-card` | `Obsidian/tweet-card` | Orbit Cards | Rich reading/live-preview cards for X (Twitter), GitHub issues/PRs/repos, and web links with drag-resize width persistence. |
