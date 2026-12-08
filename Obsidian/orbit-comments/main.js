@@ -105,6 +105,7 @@ const COMMENT_CATALOGS = Object.freeze([
   () => __orbitUse("orbit-core/locales/shared/loading.js"),
   () => __orbitUse("orbit-core/locales/shared/controls.js"),
   COMMENT_LOCAL_CATALOG,
+  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
 ]);
 registerCatalogs(COMMENT_CATALOGS);
 useEdition(TEAM_ADAPTER);
@@ -13186,6 +13187,7 @@ function renderDiscussion(parent, options = {}) {
     const tools = base.readOnly ? null : dNode(state.el, "div", "actions");
     if (conflicted(record) && !row.editing) dNode(main, "p", "note", "Comment has conflicting versions.");
     else if (!row.editing) {
+      __orbitUse("orbit-core/ui/comment-copy.js").copyCommentButton(tools || dNode(state.el, "div", "actions"), () => record.values.text);
       const shown = bodyFor(id, record.values.text);
       main.appendChild(shown.el);
       main.appendChild(shown.more);
@@ -13546,6 +13548,50 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
 }
 
 module.exports = { renderDiscussion, openDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt };
+
+},
+"orbit-core/ui/comment-copy.js": (module, exports) => {
+"use strict";
+
+const { Notice } = require("obsidian");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { iconButton } = __orbitUse("orbit-core/ui/ui-kit.js");
+
+registerCatalogs([() => __orbitUse("orbit-core/locales/shared/comment-copy.js")]);
+
+function copyCommentButton(parent, textOf) {
+  const label = t("Copy comment");
+  const button = iconButton(parent, { icon: "copy", label, size: "small", onClick: async event => {
+    event.stopPropagation();
+    const text = textOf();
+    if (typeof text !== "string" || !text.length) return;
+    try {
+      await parent.ownerDocument.defaultView.navigator.clipboard.writeText(text);
+      new Notice(t("Copied"));
+    } catch {
+      new Notice(t("Could not copy the comment."));
+    }
+  } });
+  button.title = label;
+  button.dataset.action = "copy-comment";
+  return button;
+}
+
+function hasSelectedText(element) {
+  const selection = element?.ownerDocument.getSelection?.();
+  return Boolean(selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode));
+}
+
+module.exports = { copyCommentButton, hasSelectedText };
+
+},
+"orbit-core/locales/shared/comment-copy.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Copy comment": "\u590d\u5236\u8bc4\u8bba",
+  "Could not copy the comment.": "\u65e0\u6cd5\u590d\u5236\u8bc4\u8bba\u3002",
+};
 
 },
 "orbit-core/collab/agent-tags.js": (module, exports) => {
@@ -22623,6 +22669,7 @@ module.exports = {
 },
 "orbit-core/comments/margin.js": (module, exports) => {
 "use strict";
+const commentCopy = () => __orbitUse("orbit-core/ui/comment-copy.js");
 
 const { Component, setIcon } = require("obsidian");
 const { wordingOf, edition } = __orbitUse("orbit-core/comments/edition.js");
@@ -22697,6 +22744,12 @@ class NoteCard {
     const head = cNode(el, "div", "note-head");
     this.author = cNode(head, "span", "note-author");
     this.time = cNode(head, "time", "note-time");
+    const showCopy = () => {
+      if (!this.copy && !this.expanded && this.text && !this.deleted && !this.state)
+        this.copy = commentCopy().copyCommentButton(head, () => this.text);
+    };
+    el.addEventListener("pointerenter", showCopy);
+    el.addEventListener("focusin", showCopy);
     this.body = cNode(el, "div", "note-body markdown-rendered");
     this.status = cNode(el, "p", "note-status");
     this.passage = cNode(el, "div", "note-passage", { hidden: true });
@@ -22706,6 +22759,7 @@ class NoteCard {
     this.undoLine = cNode(el, "div", "note-undo", { role: "status" });
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", e => {
+      if (commentCopy().hasSelectedText(this.el)) return;
       if (this.ghost && !this.expanded) rail.unfold();
       else if (rail.mode === "compact") rail.popover(id);
       else if (!this.expanded && !e.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
@@ -22813,6 +22867,7 @@ class NoteCard {
       Object.assign(this, { text: vals.text, state, deleted });
       this.status.hidden = !state;
       this.body.hidden = Boolean(state) || deleted;
+      if (this.copy) this.copy.hidden = this.body.hidden || !vals.text;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
       if (!state && !deleted) void this.preview.update(vals.text || "");
     }

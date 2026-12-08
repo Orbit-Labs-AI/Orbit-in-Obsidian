@@ -1,4 +1,5 @@
 "use strict";
+const commentCopy = () => require("../../orbit-core/ui/comment-copy");
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
 const kit = require("../../orbit-core/collab/ui-kit");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
@@ -880,6 +881,7 @@ class ReminderView extends ItemView {
       if (idsList.length > 1) node(line, "span", t("+{count} more", { count: idsList.length - 1 }), "orbit-notify-more");
       if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
     }
+    if (c.body) commentCopy().copyCommentButton(bar, () => c.body);
     btn(bar, "Reply", () => this.openComposer(target, data, main, error, c), { variant: "primary", action: "reply" });
     if (!row.read) btn(bar, "Archive", archive, { action: "archive" });
     const resolved = thread.state === "resolved", root = thread.comments[0], owner = Boolean(root && (root.author === actor || root.authors?.includes(actor)));

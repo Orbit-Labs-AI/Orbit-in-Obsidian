@@ -124,6 +124,7 @@ registerCatalogs([
   () => __orbitUse("orbit-core/locales/shared/overlay.js"),
   () => __orbitUse("orbit-core/locales/shared/loading.js"),
   LOCAL_CATALOG,
+  () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
 ]);
 
 const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
@@ -15084,6 +15085,15 @@ function parseTrailers(message) {
 }
 
 module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
+
+},
+"orbit-core/locales/shared/comment-copy.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Copy comment": "\u590d\u5236\u8bc4\u8bba",
+  "Could not copy the comment.": "\u65e0\u6cd5\u590d\u5236\u8bc4\u8bba\u3002",
+};
 
 },
 "orbit-core/locales/shared/overlay.js": (module, exports) => {
@@ -30330,6 +30340,7 @@ module.exports = { Lists };
 },
 "orbit-notify/src/view.js": (module, exports) => {
 "use strict";
+const commentCopy = () => __orbitUse("orbit-core/ui/comment-copy.js");
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode } = __orbitUse("orbit-core/markdown/safe-markdown.js");
@@ -31211,6 +31222,7 @@ class ReminderView extends ItemView {
       if (idsList.length > 1) node(line, "span", t("+{count} more", { count: idsList.length - 1 }), "orbit-notify-more");
       if (people.length > 1) this.fitRow(line, agentTags().renderParticipants(line, people, { actor, members: data.roster, shown: people.length }));
     }
+    if (c.body) commentCopy().copyCommentButton(bar, () => c.body);
     btn(bar, "Reply", () => this.openComposer(target, data, main, error, c), { variant: "primary", action: "reply" });
     if (!row.read) btn(bar, "Archive", archive, { action: "archive" });
     const resolved = thread.state === "resolved", root = thread.comments[0], owner = Boolean(root && (root.author === actor || root.authors?.includes(actor)));
@@ -32998,6 +33010,41 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
 }
 
 module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escapeHtmlOutsideCode, safeUrl, splitPlainTextParagraphs, BLOCKED_TAGS };
+
+},
+"orbit-core/ui/comment-copy.js": (module, exports) => {
+"use strict";
+
+const { Notice } = require("obsidian");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { iconButton } = __orbitUse("orbit-core/ui/ui-kit.js");
+
+registerCatalogs([() => __orbitUse("orbit-core/locales/shared/comment-copy.js")]);
+
+function copyCommentButton(parent, textOf) {
+  const label = t("Copy comment");
+  const button = iconButton(parent, { icon: "copy", label, size: "small", onClick: async event => {
+    event.stopPropagation();
+    const text = textOf();
+    if (typeof text !== "string" || !text.length) return;
+    try {
+      await parent.ownerDocument.defaultView.navigator.clipboard.writeText(text);
+      new Notice(t("Copied"));
+    } catch {
+      new Notice(t("Could not copy the comment."));
+    }
+  } });
+  button.title = label;
+  button.dataset.action = "copy-comment";
+  return button;
+}
+
+function hasSelectedText(element) {
+  const selection = element?.ownerDocument.getSelection?.();
+  return Boolean(selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode));
+}
+
+module.exports = { copyCommentButton, hasSelectedText };
 
 },
 "orbit-notify/src/feed.js": (module, exports) => {

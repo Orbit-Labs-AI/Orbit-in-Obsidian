@@ -10,6 +10,7 @@ Margin-anchored discussion threads, multi-block structure selection, history-fol
 - **Margin rail, right sidebar & foldable quotes**: View discussions inline beside prose on wide panes or browse all open/resolved threads in the right Comments sidebar (accessible via the left ribbon button). Long quotes render current prose safely and fold/expand in place.
 - **History-following anchors (`C1–C7`, `E1–E4`, `R1–R3`)**: Tracks comments automatically across edits, rewrites, block moves, and file renames using batched Git history walks with compact persistent checkpoints, marking detached threads clearly with one-click reattachment and revision links in **ChangesView**.
 - **Reviews, reactions & Agent badges**: Connects with agent page review banners, supports emoji reactions, reversible deletion receipts, per-account unsent draft recovery, and three-part Agent identity badges.
+- **Selecting and copying comments**: Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
 
 ## Build, install and checks
 

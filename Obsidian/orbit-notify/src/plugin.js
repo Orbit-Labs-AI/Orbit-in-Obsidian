@@ -96,6 +96,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/loading"),
   LOCAL_CATALOG,
+  () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
 
 const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });

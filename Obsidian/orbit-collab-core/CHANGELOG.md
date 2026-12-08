@@ -52,6 +52,7 @@ The changes of this round are in preparation for members; when the next round st
 - **Suite**: Adds the complete bilingual Feature Catalog (`docs/human/en-US/orbit-collab/features.md` and `docs/human/zh-CN/orbit-collab/features.md`) documenting every capability across Team and Personal editions in plain language (dev.20).
 - **Orbit Board, Orbit Decisions**: Adds the cross-plugin navigation router `OrbitRouter` (`board.openTask`, `board.openDecision`, `board.openSection`, `changes.open`, `projects.openItem`) and `api.mountDecisionDetail` for unified in-place detail navigation across Board, Notify, Decisions, and Projects (dev.20).
 - **Suite**: Updates the one-step installers (`Obsidian/installer/`) for the expanded Personal edition (6 offline core plugins by default including standalone Orbit PDF and Diagrams, plus `--with-network` for optional Orbit Projects and Orbit Cards), direct `--version` tag resolution, paginated GitHub release queries beyond 100 releases, and BusyBox-safe archive extraction (dev.20).
+- **Orbit Comments, Orbit Notify**: Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification, leaving the notification unread.
 
 #### Improvements
 
