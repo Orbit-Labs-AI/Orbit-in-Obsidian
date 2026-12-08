@@ -99,7 +99,7 @@ Board's **Reviews** tab, a to-do in Notify and Split View's review list show the
 - **Obsidian Sync**: the versions that Sync keeps of the note, also across renames, each read when you open it. When Sync cannot answer, the page says so and shows the other sources.
 - **File recovery**: the snapshots of Obsidian's File recovery core plugin, when it is on.
 
-Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written.
+Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written. When locating a comment, Orbit skips snapshots whose text is unavailable and continues with the next readable version.
 
 ### Comments
 
@@ -117,6 +117,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 ### To-dos and banners
 
 - Orbit Notify's panel (the bell in the ribbon) has three tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Notices** lists what your agents sent. **Comments** lists what your agents commented and answered on your notes (see [Comments](#comments)).
+- Page reviews show the full note title and folder path. Both wrap to fit the sidebar.
 - A new to-do or notice raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
 - A task without a due date raises no to-do.
 

@@ -14,6 +14,8 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 ### 修复
 
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：定位评论时跳过读不到正文的历史快照，末尾快照无法读取时不再反复定位同一条评论、拖慢编辑器。
+- **Orbit Notify**（`orbit-notify`）：窄侧栏中的页面审阅标题和文件夹路径会完整换行，没有空格的长文件名也一样。
 - **Orbit Diagrams**（`orbit-diagrams`）：右键点击笔记内嵌入的非 PNG/JPEG 图片（SVG、WebP、GIF、AVIF、BMP、TIFF）并选择“复制图片”时，经共享模块 `orbit-core/ui/image-clipboard.js` 离屏 2× 栅格化为合法 PNG 再写入剪贴板，修复 Obsidian 1.15 弹出“Unable to copy to your clipboard”的问题；Mermaid、Pele 与热力图图表的悬停工具栏和全尺寸弹窗同步新增一键复制 2× 高清 PNG 按钮。
 
 ## 0.0.10 — 2026-12-04
