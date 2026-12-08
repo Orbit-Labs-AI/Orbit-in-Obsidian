@@ -52,6 +52,7 @@ The changes of this round are in preparation for members; when the next round st
 - **Suite**: Adds the complete bilingual Feature Catalog (`docs/human/en-US/orbit-collab/features.md` and `docs/human/zh-CN/orbit-collab/features.md`) documenting every capability across Team and Personal editions in plain language (dev.20).
 - **Orbit Board, Orbit Decisions**: Adds the cross-plugin navigation router `OrbitRouter` (`board.openTask`, `board.openDecision`, `board.openSection`, `changes.open`, `projects.openItem`) and `api.mountDecisionDetail` for unified in-place detail navigation across Board, Notify, Decisions, and Projects (dev.20).
 - **Suite**: Updates the one-step installers (`Obsidian/installer/`) for the expanded Personal edition (6 offline core plugins by default including standalone Orbit PDF and Diagrams, plus `--with-network` for optional Orbit Projects and Orbit Cards), direct `--version` tag resolution, paginated GitHub release queries beyond 100 releases, and BusyBox-safe archive extraction (dev.20).
+- **Orbit Comments, Orbit Notify**: Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification, leaving the notification unread.
 
 #### Improvements
 
@@ -64,8 +65,6 @@ The changes of this round are in preparation for members; when the next round st
 - **Orbit Core**: Introduces the shared runtime registry `app.orbit.shared`, single-pass OID-cached `doc-ast` (`10.0x` faster on 5k notes), persistent pooled `git cat-file --batch` (`3.73x` vs `catBlobs`, `~45x` vs per-blob `git show`), direct Git HEAD reads (`245x` sync / `108x` async, `0` spawns), event-driven `Journal` refresh (`47.2x`, I/O `-100%`), `UnifiedStore` batched `upsertMany` (`41.1x`) & 1k JSONL cold/warm loads (`11.2x` / `21.9x`, I/O `-99.8%`), `smart-bind` index (`58.1x`, Heap `-97.9%`), `store.query.10k` (`3.28x`, Heap `-97.7%`), `reminders.5k` (`2.86x`), and `history.compact.2k` (`2.39x`) (dev.20).
 
 #### Fixes
-
-- **Orbit Comments and Orbit Notify** support selecting comment text and copying the complete Markdown of one comment or reply.
 
 - **Suite (Security & Markdown parsing)**: Fixes remote-image `alt` XSS injection, HTML-entity and multi-line reference-definition SSRF tracking-pixel bypasses, CSS escape/`image-set`/`position:fixed` and SVG animation sanitization gaps, YAML frontmatter `__proto__` prototype pollution, strict policy stripping local `app://local/` images, `\$$` math-fence lockup, Tab-indented subtask loss, and BOM/CRLF/block-scalar frontmatter parsing bugs (dev.20).
 - **Suite (UI kit, styles, stats & localization)**: Fixes closing a Popout window permanently hijacking Obsidian's global `Escape` key, unstyled UI after plugin reload (`styledDocuments` cache), daily statistics table showing stale-range numbers after sorting (`fastCells`), optimistic-update rollback flicker and `A→B→A` premature retirement, missing Simplified Chinese translations (`Add`, `Not set`, `Show {count} more`) and cross-plugin locale contagion, Chinese IME interruption in tag pickers, Emoji/NFD grapheme splitting in diffs, clipped date pickers on short viewports and duplicate Thu/Fri/Sun quick dates, dark-mode/high-contrast regressions, and memory/observer leaks across dialogs, timelines, lists, and tooltips (dev.20).

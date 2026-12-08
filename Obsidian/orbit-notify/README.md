@@ -6,12 +6,11 @@ Right-sidebar action inbox, native desktop notification banners, full-screen Tea
 
 ## Key capabilities
 
-Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
-
 - **Board-aligned inbox sections (`OC-37 B`, `OC-38 B`)**: Aligns all six shared entity queues (**Tasks**, **Decisions**, **Reviews**, **Mentions**, **Discussions**, **Notices**) 1:1 with Orbit Board while preserving standalone **Conflicts & Escalations** and **Changes** (opening **ChangesView** directly).
 - **Direct routing & cross-device state (`OC-39`)**: Clicking tasks or decisions routes straight into Orbit Board's embedded detail pane; read marks, snoozes, archived to-dos, and bulletin watermarks sync conflict-free across your devices via `AccountState`.
 - **Native OS banners & team notices**: Sends configurable macOS/Windows system banners with privacy preview toggles, supports multi-sender and agent-addressed notices, and delivers maintainer-committed suite release announcements.
 - **Bulletin & 6-dimension Statistics Dashboard**: Deduplicates local Git commits into a filterable Team Activity feed and computes 12 interactive SVG widgets across six calibrated activity dimensions with Git-ignored local daily caching (`stats-cache/days-v1.json`).
+- **Copying discussion notifications**: Use **Copy comment** on a discussion notification to copy that comment’s complete Markdown, including any text beyond the preview.
 
 ## Build and install
 

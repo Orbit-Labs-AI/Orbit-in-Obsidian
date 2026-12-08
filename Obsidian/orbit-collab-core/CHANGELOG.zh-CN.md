@@ -52,6 +52,7 @@
 - **套件**：新增面向日常用户的中英文《功能全景手册》（`docs/human/zh-CN/orbit-collab/features.md` 与 `docs/human/en-US/orbit-collab/features.md`），按十二大功能领域系统梳理团队协作版与个人效率版的全部功能、入口、设置与数据归属（dev.20）。
 - **Orbit Board、Orbit Decisions**：新增跨插件导航路由 `OrbitRouter`（`board.openTask`、`board.openDecision`、`board.openSection`、`changes.open`、`projects.openItem`）与可嵌入决策详情接口 `api.mountDecisionDetail`，打通看板、通知、决策与项目之间的原地跳转（dev.20）。
 - **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持标签精准版本拉取、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）。
+- **Orbit Comments、Orbit Notify**：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown，通知保持未读。
 
 #### 改进
 
@@ -64,8 +65,6 @@
 - **Orbit Core**：引入运行期共享宿主注册表 `app.orbit.shared`、单遍 OID 缓存 `doc-ast`（5k 笔记提速 `10.0` 倍）、持久化池化 `git cat-file --batch`（对照 `catBlobs` 提速 `3.73` 倍、对照逐个 `git show` 约 `45` 倍）、直接读盘 Git HEAD（同步 `245` 倍 / 异步 `108` 倍，零子进程派生）、事件驱动 `Journal` 刷新（`47.2` 倍，I/O `-100%`）、`UnifiedStore` 批量写入 `upsertMany`（`41.1` 倍）与 1k JSONL 冷/热加载（`11.2` 倍 / `21.9` 倍，I/O `-99.8%`）、`smart-bind` 反向链接索引（`58.1` 倍，堆内存 `-97.9%`）、`store.query.10k`（`3.28` 倍，堆内存 `-97.7%`）、`reminders.5k`（`2.86` 倍）与 `history.compact.2k`（`2.39` 倍）（dev.20）。
 
 #### 问题修复
-
-- **Orbit Comments 和 Orbit Notify** 支持拖选评论文字，也可复制一条评论或回复的完整 Markdown。
 
 - **套件（安全与 Markdown 解析）**：修复远程图片 `alt` 文本未转义 XSS、HTML 实体与跨行引用定义绕过远程跟踪像素拦截、CSS 转义/`image-set`/`position:fixed` 与 SVG 动画清洗缺口、YAML 属性 `__proto__` 原型污染、严格模式误杀本地 `app://local/` 图片、`\$$` 数学块卡死、Tab 缩进子任务被吞，以及 BOM/CRLF/多行块标量 Frontmatter 解析错乱（dev.20）。
 - **套件（共享界面、样式、统计与多语言）**：修复关闭独立弹出窗口永久劫持全 Obsidian `Escape` 键、重载插件后界面无样式（`styledDocuments` 未清）、每日统计表切换范围排序后显示错位数字（`fastCells`）、乐观更新并发回退闪烁与 `A→B→A` 误退役、中文生产漏翻（`Add`、`Not set`、`Show {count} more`）与跨插件词典传染、标签输入框截断中文输入法、差异对比劈断复合 Emoji/NFD 字符、矮屏日期选择器底部被裁切与周四/五/日快捷日期重复、深色与亮强调色对比度失效，以及弹窗、时间轴、列表与提示条的内存/观察器泄漏（dev.20）。
