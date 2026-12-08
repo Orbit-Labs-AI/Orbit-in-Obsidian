@@ -23470,11 +23470,14 @@ class HistoryStore {
     }
     this.changed();
   }
-  async atomicWrite(target, body) {
+  async atomicWrite(target, body, { replace = false } = {}) {
     if (typeof this.adapter.rename !== "function") { await this.adapter.write(target, body); return; }
     const tmp = tmpOf(target);
-    try { await this.adapter.write(tmp, body); await this.adapter.rename(tmp, target); }
-    catch (err) { await this.adapter.remove?.(tmp).catch?.(() => {}); throw err; }
+    try {
+      await this.adapter.write(tmp, body);
+      if (replace && await this.adapter.exists(target)) await this.adapter.remove(target);
+      await this.adapter.rename(tmp, target);
+    } catch (err) { await this.adapter.remove?.(tmp).catch?.(() => {}); throw err; }
   }
   async loadCache() {
     if (this.cached) return this.cached;
@@ -23500,7 +23503,7 @@ class HistoryStore {
       try {
         const folder = this.cachePath.slice(0, this.cachePath.lastIndexOf("/"));
         if (folder && typeof this.adapter.mkdir === "function" && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
-        await this.atomicWrite(this.cachePath, `${JSON.stringify({ schema: 1, entries })}\n`);
+        await this.atomicWrite(this.cachePath, `${JSON.stringify({ schema: 1, entries })}\n`, { replace: true });
       } catch (e) { this.logger?.warn?.("history.cache-write-failed", { error: e?.message }); }
     });
     this.cacheLock = run.catch(() => {});
