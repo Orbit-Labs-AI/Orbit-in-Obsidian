@@ -193,8 +193,8 @@ class NotifyView extends ItemView {
       if (pg) stateChip(top, st);
       else chip(top, k === "provided" ? (r.category || t("Provided")) : r.due ? t(k === "choice" ? "Revisit {date}" : "Due {date}",
         { date: due(r.due) }) : t(k === "choice" ? "Choice" : "Task"), k === "provided" ? "green" : late ? "red" : "orange");
-      el(top, "span", "on-title", ttl(tk?.values?.title || r.title));
-      itemLabel = ttl(tk?.values?.title || r.title);
+      itemLabel = pg ? r.title || t("Untitled") : ttl(tk?.values?.title || r.title);
+      el(top, "span", "on-title", itemLabel);
       const phr = k === "provided" ? r.reason : t(k === "choice" ? "This choice is due for revisit" : pg ? (st === "revised"
         ? "This page was revised: please review it again" : "This page waits for your review") : late ? "This task is overdue" : "This task is due soon");
       if (phr) meta.push(["on-sub", phr]);

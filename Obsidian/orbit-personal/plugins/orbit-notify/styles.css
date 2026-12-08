@@ -3,7 +3,7 @@
   --bd: var(--background-modifier-border); display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important;
   & [hidden], & :is(.on-att, .on-err):empty { display: none !important; }
   & :is(.orbit-notify-header, .on-att, .on-bb, .orbit-notify-list, .on-rows, .on-main) { display: flex; flex-direction: column; }
-  & :is(.on-bb, .on-main, .on-top, .on-title) { min-width: 0; }
+  & :is(.orbit-ui-group-inner, .on-bb, .on-main, .on-top, .on-title) { min-width: 0; }
   & .orbit-notify-header { flex: none; gap: 6px; padding: 4px 12px 8px; border-bottom: 1px solid var(--bd); }
   & :is(.on-att, .on-reply) { gap: 6px; }
   & .on-bb { flex: 1; & p { margin: 0; } }
@@ -15,6 +15,10 @@
   & .on-main { position: relative; flex: 1; gap: 4px; }
   & .on-top { display: flex; align-items: center; gap: 6px; padding-inline-end: 26px; }
   & .on-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  & .on-row[data-kind="page"] {
+    & .on-top { align-items: flex-start; }
+    & :is(.on-title, .orbit-ui-meta) { white-space: normal; overflow-wrap: anywhere; }
+  }
   & .on-more { top: -2px; inset-inline-end: -4px; opacity: .6; }
   & :is(.on-sub, .on-cquote) { color: var(--text-muted); }
   & .on-time { color: var(--text-faint); }
