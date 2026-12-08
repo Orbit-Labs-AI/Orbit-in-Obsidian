@@ -137,7 +137,7 @@
     position: relative; display: flex; align-items: center; justify-content: center; color: var(--text-faint);
     --icon-size: var(--icon-xs, 14px); --icon-stroke: var(--icon-xs-stroke-width, 1.75px); opacity: 0;
     width: 0; min-width: 0; padding-inline: 0;
-    transition: opacity var(--orbit-ui-fast) ease, width var(--orbit-ui-fast) ease, min-width var(--orbit-ui-fast) ease, padding var(--orbit-ui-fast) ease;
+    transition: opacity var(--orbit-ui-fast) ease;
     & > * { visibility: hidden; }
     &::after { content: ""; position: absolute; inset: 0 0 0 calc(-1 * var(--size-4-2)); }
     &:hover, &:focus-visible, &.is-active, &[aria-expanded="false"] {
