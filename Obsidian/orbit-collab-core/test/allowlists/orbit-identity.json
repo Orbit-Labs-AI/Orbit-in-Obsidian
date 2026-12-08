@@ -1,8 +1,5 @@
 {
   "hand-made-button": {
-    "orbit-identity/src/dialogs.js": [
-      "createEl(\"button\")"
-    ],
     "orbit-identity/src/plugin.js": [
       "role=\"button\""
     ]

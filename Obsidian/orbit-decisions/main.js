@@ -17023,7 +17023,21 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Open your member card and keep one alias to resolve them.": "\u6253\u5f00\u6210\u5458\u540d\u7247\uff0c\u4fdd\u7559\u4e00\u4e2a\u522b\u540d\u5373\u53ef\u89e3\u51b3\u3002",
   "{count} collaboration record(s) cannot be read.": "\u6709 {count} \u6761\u534f\u4f5c\u8bb0\u5f55\u65e0\u6cd5\u8bfb\u53d6\u3002",
   "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "\u8bf7\u5728 Orbit \u4e4b\u5916\u4fee\u590d\u8fd9\u4e9b\u539f\u59cb\u8bb0\u5f55\uff0c\u7136\u540e\u5237\u65b0\u3002Orbit \u4e0d\u4f1a\u5220\u9664\u6216\u6084\u6084\u4fee\u590d\u5386\u53f2\u8bb0\u5f55\u3002",
-  "Open profile of {name}": "\u67e5\u770b {name} \u7684\u8d44\u6599",
+  "{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.":
+    "\u6709 {count} \u7bc7\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\u4efb\u52a1\u3002Orbit \u7ee7\u7eed\u4f7f\u7528\u4e0a\u6b21\u4ece\u4e2d\u8bfb\u5230\u7684\u4efb\u52a1\uff0c\u4e0d\u4f1a\u6539\u52a8\u8fd9\u4e9b\u7b14\u8bb0\u3002",
+  "Open the note at the damaged line and put back what was lost, for example from its edit history, then choose Check again. Orbit reads a note again as soon as it changes.":
+    "\u6253\u5f00\u7b14\u8bb0\u5e76\u5b9a\u4f4d\u5230\u635f\u574f\u7684\u90a3\u4e00\u884c\uff0c\u628a\u4e22\u5931\u7684\u5185\u5bb9\u8865\u56de\u6765\uff08\u4f8b\u5982\u4ece\u5386\u53f2\u4e2d\u627e\u56de\uff09\uff0c\u7136\u540e\u70b9\u201c\u91cd\u65b0\u68c0\u67e5\u201d\u3002\u7b14\u8bb0\u4e00\u6709\u6539\u52a8\uff0cOrbit \u4e5f\u4f1a\u91cd\u65b0\u8bfb\u53d6\u3002",
+  "Line {line}: {reason}": "\u7b2c {line} \u884c\uff1a{reason}",
+  "A task's hidden data line is damaged, usually because a link was written into the middle of it.": "\u67d0\u4e2a\u4efb\u52a1\u7684\u9690\u85cf\u6570\u636e\u884c\u5df2\u635f\u574f\uff0c\u901a\u5e38\u662f\u6709\u94fe\u63a5\u88ab\u5199\u8fdb\u4e86\u8fd9\u4e00\u884c\u7684\u4e2d\u95f4\u3002",
+  "The markers that enclose the task list are missing or out of order.": "\u5305\u4f4f\u4efb\u52a1\u5217\u8868\u7684\u8d77\u6b62\u6807\u8bb0\u7f3a\u5931\u6216\u987a\u5e8f\u9519\u4e71\u3002",
+  "A status heading of the task list was changed, removed or moved.": "\u4efb\u52a1\u5217\u8868\u7684\u67d0\u4e2a\u72b6\u6001\u6807\u9898\u88ab\u6539\u52a8\u3001\u5220\u9664\u6216\u79fb\u52a8\u4e86\u3002",
+  "Two tasks carry the same ID, often after a task was copied.": "\u6709\u4e24\u4e2a\u4efb\u52a1\u4f7f\u7528\u4e86\u540c\u4e00\u4e2a ID\uff0c\u901a\u5e38\u662f\u590d\u5236\u4efb\u52a1\u9020\u6210\u7684\u3002",
+  "The note is larger than 1 MiB.": "\u8fd9\u7bc7\u7b14\u8bb0\u8d85\u8fc7\u4e86 1 MiB\u3002",
+  "Tasks name each other as parents in a loop.": "\u6709\u51e0\u4e2a\u4efb\u52a1\u4e92\u76f8\u628a\u5bf9\u65b9\u8bbe\u4e3a\u7236\u4efb\u52a1\uff0c\u5f62\u6210\u4e86\u5faa\u73af\u3002",
+  "The note disagrees with the task records about a task.": "\u8fd9\u7bc7\u7b14\u8bb0\u4e2d\u7684\u4efb\u52a1\u4e0e\u4efb\u52a1\u8bb0\u5f55\u4e0d\u4e00\u81f4\u3002",
+  "Unknown error.": "\u672a\u77e5\u9519\u8bef\u3002",
+  "Open at the line": "\u6253\u5f00\u5230\u8be5\u884c",
+  "Check again": "\u91cd\u65b0\u68c0\u67e5",
   "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.":
     "\u961f\u53cb\u4f1a\u770b\u5230\u8fd9\u4e2a\u540d\u5b57\uff0c\u5e76\u7528\u5b83\u6765 @ \u4f60\u3002\u522b\u540d\u4f1a\u516c\u5f00\u8bb0\u5f55\u5728\u534f\u4f5c\u65e5\u5fd7\u548c Git \u5386\u53f2\u4e2d\uff0c\u6700\u591a 60 \u4e2a\u5b57\u7b26\u3002\u4f60\u7684\u6210\u5458\u6587\u4ef6\u5939\u548c\u5468\u62a5\u6587\u4ef6\u5939\u4f1a\u968f\u4e4b\u6539\u540d\uff0c\u94fe\u63a5\u4e5f\u4f1a\u540c\u6b65\u66f4\u65b0\u3002",
   "Refresh your identity before editing your member card.": "\u8bf7\u5148\u5237\u65b0\u8eab\u4efd\uff0c\u518d\u7f16\u8f91\u6210\u5458\u540d\u7247\u3002",

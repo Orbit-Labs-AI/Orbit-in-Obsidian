@@ -3058,6 +3058,41 @@ function memberChips(parent, login, actor, member, plugin) {
 
 const isBlocked = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
 
+const SET_ASIDE_REASONS = Object.freeze([
+  [/metadata delimiter/i, "A task's hidden data line is damaged, usually because a link was written into the middle of it."],
+  [/task region/i, "The markers that enclose the task list are missing or out of order."],
+  [/status headings/i, "A status heading of the task list was changed, removed or moved."],
+  [/duplicate|primary anchors/i, "Two tasks carry the same ID, often after a task was copied."],
+  [/1 MiB/i, "The note is larger than 1 MiB."],
+  [/cycle/i, "Tasks name each other as parents in a loop."],
+]);
+function setAsideReason(entry) {
+  const known = SET_ASIDE_REASONS.find(([pattern]) => pattern.test(entry.message || ""));
+  const reason = known ? t(known[1]) : entry.stage === "reconcile" ? t("The note disagrees with the task records about a task.") : t(entry.message || "Unknown error.");
+  return Number.isInteger(entry.line) ? t("Line {line}: {reason}", { line: entry.line, reason }) : reason;
+}
+function setAsideBanner(parent, entries, { plugin, close, busy }) {
+  const body = banner(parent, "warning",
+    t("{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.", { count: entries.length }),
+    t("Open the note at the damaged line and put back what was lost, for example from its edit history, then choose Check again. Orbit reads a note again as soon as it changes."));
+  const list = body.createEl("ul", { cls: "orbit-identity-set-aside" });
+  for (const entry of entries.slice(0, 10)) {
+    const item = list.createEl("li");
+    div(item, "orbit-identity-set-aside-path", entry.path);
+    div(item, "orbit-identity-set-aside-reason", setAsideReason(entry));
+    const acts = div(item, "orbit-identity-set-aside-actions");
+    button(acts, t("Open at the line"), () => {
+      close();
+      void __orbitUse("orbit-core/collab/reveal.js").openPlace(plugin.app, { path: entry.path, ...(Number.isInteger(entry.line) ? { line: entry.line - 1 } : {}) }).catch(e => plugin.notifyError(e));
+    }, { small: true, quiet: true, hook: "open-set-aside" });
+    button(acts, t("Edit history"), () => {
+      close();
+      void Promise.resolve().then(() => __orbitUse("orbit-core/collab/changes.js").openChanges(plugin.app, entry.path)).catch(e => plugin.notifyError(e));
+    }, { small: true, quiet: true, hook: "history-set-aside" });
+  }
+  const again = button(body, t("Check again"), () => void busy(again, () => plugin.workspaceService.recheck(entries.map(e => e.path))), { small: true, hook: "recheck-set-aside" });
+}
+
 class IdentityModal extends OrbitModal {
   onOpen() { super.onOpen(); this.contentEl.addClass("orbit-identity-modal"); }
   frame(title, narrow = true) { super.frame(title, { narrow }); }
@@ -3110,13 +3145,18 @@ class IdentityOverviewModal extends IdentityModal {
     }
     const diagnostics = plugin.journal.errors();
     const problems = plugin.problems();
-    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) {
+    const setAside = typeof plugin.workspaceService?.setAside === "function" ? plugin.workspaceService.setAside() : [];
+    if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText), setAside.map(e => [e.path, e.stage, e.message, e.line])])) {
       const fix = t("Set user.email as shown under How identity works, then refresh.");
       this.banners.empty();
       if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), fix);
       if (state === "unpublished") banner(this.banners, "info", t("Your member card is not published yet."), t("Publish it so teammates see your alias and can @-mention you."));
       if (state === "conflict") banner(this.banners, "warning", t("Your member card has conflicting changes."), t("Open your member card and keep one alias to resolve them."));
-      for (const p of problems) if (!(diagnostics.length && p === plugin.journalError)) banner(this.banners, "error", p, p === plugin.identityError ? fix : "");
+      if (setAside.length) setAsideBanner(this.banners, setAside, { plugin, close: () => this.close(), busy: (control, task) => this.runBusy(control, task) });
+      for (const p of problems) {
+        if ((diagnostics.length && p === plugin.journalError) || (setAside.length && p === plugin.issues?.quarantine)) continue;
+        banner(this.banners, "error", p, p === plugin.identityError ? fix : "");
+      }
       if (diagnostics.length) {
         const ul = banner(
           this.banners, "error",
@@ -3133,19 +3173,20 @@ class IdentityOverviewModal extends IdentityModal {
       span(head, "orbit-ui-count", String(members.length));
       if (!members.length) div(this.membersEl, "orbit-identity-empty", t("No members yet. Teammates appear here after they join and sync."));
       else {
-        const list = div(this.membersEl, "orbit-identity-members");
+        const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+        const list = kit.rows(this.membersEl, { cols: "auto minmax(0, 1fr) auto" });
+        list.classList.add("orbit-identity-members");
         for (const m of members) {
-          const name = m.label || m.id;
-          const row = list.createEl("button", { cls: "orbit-identity-member", attr: { "aria-label": t("Open profile of {name}", { name }) } });
-          row.type = "button";
-          renderPerson(row, m.id, { label: m.label, members });
-          const copy = span(row, "orbit-identity-member-copy");
-          span(copy, "orbit-identity-member-name", name);
+          const row = kit.row(list, { onOpen: () => { this.close(); plugin.openMemberProfile(m.id); } });
+          row.classList.add("orbit-identity-member");
+          row.dataset.member = m.id;
+          renderPerson(kit.cell(row, "mod-icon"), m.id, { label: m.label, members, decorative: true });
+          const copy = kit.cell(row, "orbit-identity-member-copy");
+          span(copy, "orbit-identity-member-name", m.label || m.id);
           span(copy, "orbit-identity-member-login", `@${m.id}`);
-          memberChips(row, m.id, actor, m, plugin);
-          row.addEventListener("click", () => { this.close(); plugin.openMemberProfile(m.id); });
+          memberChips(kit.cell(row, "mod-chips mod-end"), m.id, actor, m, plugin);
         }
-        arrowKeys(list, "button");
+        arrowKeys(list, ".orbit-identity-member");
       }
     }
     this.checkedEl.setText(plugin.lastChecked
@@ -4436,220 +4477,3200 @@ function languageResolver(app, { preferredBy = "" } = {}) {
 module.exports = { t, language, configureI18n, registerCatalogs, resetCatalogs, hasTranslation, languageResolver, normalizeLanguage };
 
 },
-"orbit-identity/src/ui.js": (module, exports) => {
+"orbit-core/collab/changes.js": (module, exports) => {
 "use strict";
 
-const { Modal } = require("obsidian");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { normalize } = __orbitUse("orbit-core/collab/excerpt.js");
+const { lineDiff, diffKeys, trimTrailingSpace, MAX_EDITS } = __orbitUse("orbit-core/ui/diff.js");
+const { GitHistory, gitBinary } = __orbitUse("orbit-core/node/git-history.js");
+const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
+const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-core/collab/reveal.js");
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
 
-const kitMod = () => __orbitUse("orbit-core/ui/ui-kit.js");
-const controlsMod = () => __orbitUse("orbit-core/ui/controls.js");
-const peopleMod = () => __orbitUse("orbit-collab-core/people.js");
-const listMod = () => __orbitUse("orbit-collab-core/windowed-list.js");
+registerCatalogs([__orbitUse("orbit-core/locales/shared/loading.js")]);
 
-const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
-const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const VIEW_GAP = 1800000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify", "orbit-personal"]);
+const SEEN_REG = Symbol.for("orbit.changesSeen.v1"), GIT_POOL_KEY = Symbol.for("orbit.changesGitPool.v1");
+const SEEN_SAVE_DELAY_MS = 1000, MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000;
+const gitPool = (globalThis[GIT_POOL_KEY] ||= new Map()), givenStates = new WeakMap();
+const headMarksCache = new WeakMap(), diffModelCache = new WeakMap();
 
-const refuse = (msg, code) => __orbitUse("orbit-core/runtime/request-errors.js").requestRefusal(msg, code);
-const fail = (msg, vars) => { throw new Error(t(msg, vars)); };
-const hasConflicts = r => Boolean(r && Object.keys(r.conflicts || {}).length);
-const memberLabel = (members, login) => members?.find(m => m.id === login)?.label || login;
-const setLabel = (el, text) => {
-  if (!el) return;
-  if (el.labelEl) { el.labelEl.textContent = text; el.labelEl.setText?.(text); }
-  else { el.textContent = text; el.setText?.(text); }
+const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+const validChange = c => Boolean(c) && typeof c === "object" && typeof c.path === "string" && c.path.length > 0
+  && (c.base === "" || SHA.test(c.base || "")) && SHA.test(c.head || "");
+const blobText = (blobs, spec) => { const b = spec ? blobs.get(spec) : null; return typeof b?.text === "string" ? normalize(b.text) : null; };
+const titleOf = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
+const keyOf = c => `${c.base}:${c.head}:${c.path}`;
+const timeOf = v => Date.parse(v || "") || 0;
+const identityApi = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
+const actorOf = app => { try { const l = identityApi(app)?.getActor?.(); return typeof l === "string" && LOGIN.test(l) ? l : ""; } catch { return ""; } };
+const report = (app, level, event, fields = {}) => {
+  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch {}
 };
-const nodeOpts = (cls, text, attr) => ({ ...(cls ? { cls } : {}), ...(text !== undefined ? { text } : {}), ...(attr ? { attr } : {}) });
-const div = (parent, cls, text, attr) => parent.createDiv(nodeOpts(cls, text, attr));
-const span = (parent, cls, text, attr) => parent.createSpan(nodeOpts(cls, text, attr));
-const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
-const runBusy = (btn, work) => __orbitUse("orbit-core/ui/loading.js").runBusy(btn, work);
-const openNote = (plugin, file) => void plugin.app.workspace.getLeaf(false).openFile(file).catch(e => plugin.notifyError(e));
 
-function fmtTime(val, lang, opts, fallback = "") {
-  const d = val instanceof Date ? val : new Date(val || "");
-  if (!Number.isFinite(d.getTime())) return fallback;
-  return d.toLocaleString(lang === "en" ? "en-US" : "zh-CN", opts);
+async function startupTurn(app, work) {
+  const slots = app && typeof app === "object" ? app[__orbitUse("orbit-core/runtime/startup.js").STARTUP_REGISTRY_KEY] : null;
+  if (!slots || typeof slots.gitSlot !== "function") return work();
+  let release = null;
+  try { release = await slots.gitSlot(); } catch {}
+  try { return await work(); } finally { release?.(); }
 }
 
-function teamSettings(app, id) {
-  try {
-    const v = pluginApi(app, "orbit-sync")?.teamSettings?.(id);
-    return v && typeof v === "object" ? v : null;
-  } catch { return null; }
-}
-
-function messageOf(error) {
-  if (typeof error === "string") return t(error);
-  const msg = typeof error?.message === "string" ? error.message : "An unexpected error occurred.";
-  return t(msg, error?.values && typeof error.values === "object" ? error.values : {});
-}
-
-function button(parent, text, action, { primary, quiet, danger, small, icon = "", hook = "" } = {}) {
-  const variant = [primary && "primary", quiet && "quiet", danger && "danger"].filter(Boolean).join(" ");
-  const el = kitMod().button(parent, {
-    label: text, icon: icon || undefined, variant, size: small ? "small" : undefined, onClick: action,
-  });
-  if (hook) el.dataset.action = hook;
-  el.labelEl = [...(el.children || [])].find(c => String(c.className || "").includes("btn-label")) || null;
-  return el;
-}
-
-const iconBtn = (parent, icon, label, action) => kitMod().iconButton(parent, { icon, label, size: "small", onClick: action });
-const chip = (parent, text, tone = "gray", icon = "") => controlsMod().chip(parent, { text, tone, icon: icon || undefined });
-
-function bannerBox(parent, tone, cls = "", attr = {}) {
-  const b = controlsMod().banner(parent, { tone, live: attr.role === "alert" || Boolean(attr["aria-live"]) });
-  if (cls) b.el.classList?.add(...cls.split(/\s+/).filter(Boolean));
-  for (const [k, v] of Object.entries(attr)) b.el.setAttribute(k, v);
-  b.el.hidden = true;
-  const mock = typeof globalThis.Element !== "function" || !(b.el instanceof globalThis.Element);
-  b.el.setText = text => {
-    const val = text || "";
-    b.set({ text: val });
-    if (mock) b.el.textContent = b.el.text = val;
-    b.el.hidden = !val;
-  };
-  b.el.empty = () => b.el.setText("");
-  return b.el;
-}
-
-const banner = (parent, tone, message, fix = "") => controlsMod().banner(parent, { tone, text: message, fix }).body;
-
-function personTag(parent, login, members, { note = "", remove = null, nameCls = "orbit-identity-person-name" } = {}) {
-  const label = memberLabel(members, login);
-  const tag = span(parent, "orbit-identity-person");
-  peopleMod().renderPerson(tag, login, { label, members });
-  span(tag, nameCls, label);
-  if (note) span(tag, "orbit-identity-person-note", note);
-  if (remove) iconBtn(tag, "x", t("Remove {name}", { name: label }), remove);
-  return tag;
-}
-
-function checkRow(parent, text, checked, onChange, { cls = "orbit-identity-check", disabled = false } = {}) {
-  const opt = parent.createEl("label", { cls });
-  const box = opt.createEl("input", { type: "checkbox" });
-  box.checked = Boolean(checked);
-  box.disabled = Boolean(disabled);
-  span(opt, "", text);
-  box.addEventListener("change", () => onChange(box.checked));
-  return box;
-}
-
-function listRow(list, title, meta = "", cls = "") {
-  const el = div(list, cls ? `orbit-ui-list-row ${cls}` : "orbit-ui-list-row");
-  const body = span(el, "orbit-ui-list-title");
-  if (title !== null) span(body, "orbit-ui-list-text", title);
-  if (meta) span(body, "orbit-ui-list-meta", meta);
-  return { el, body };
-}
-
-function windowed(parent, rows, draw, root) {
-  const { sentinel, nextCount } = listMod();
-  const list = div(parent, "orbit-ui-list");
-  let drawn = 0;
-  const fill = to => { for (; drawn < to; drawn++) draw(list, rows[drawn]); };
-  const end = sentinel(list, {
-    root,
-    more: () => { fill(nextCount(drawn, rows.length)); end.update(rows.length - drawn); },
-    label: left => t("Show {count} more", { count: left }),
-  });
-  fill(nextCount(0, rows.length));
-  end.update(rows.length - drawn);
-  return end;
-}
-
-function arrowKeys(list, selector) {
-  list.addEventListener("keydown", e => {
-    const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
-    if (!step) return;
-    const items = [...list.querySelectorAll(selector)];
-    const i = items.indexOf(e.target);
-    if (i < 0) return;
-    e.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, i + step))].focus();
-  });
-}
-
-function diagnosticText(d) {
-  const msg = typeof d === "string" ? d : d?.message || d?.reason || "Invalid collaboration record.";
-  return `${t(msg)}${typeof d?.path === "string" ? ` (${d.path})` : ""}`;
-}
-
-class OrbitModal extends (Modal || class {}) {
-  constructor(plugin) { super(plugin.app); Object.assign(this, { plugin, busy: false, closed: false, revisions: {}, ends: [], refs: [] }); }
-  onOpen() { this.closed = false; this.plugin.dialogs?.add(this); }
-  frame(title, { narrow = false, cls = "" } = {}) {
-    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog");
-    if (narrow) this.modalEl.addClass("mod-narrow");
-    if (cls) this.modalEl.addClass(cls);
-    this.titleEl.setText(title);
-    if (typeof this.submit === "function") {
-      this.contentEl.addEventListener("keydown", e => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); }
+function enqueueRun(state, app, task) {
+  if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+  state.leases++;
+  let held = true;
+  const release = () => { if (!held) return; held = false; state.leases--; state.onIdle?.(); };
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      state.active++;
+      Promise.resolve().then(() => startupTurn(app, task)).then(resolve, reject).finally(() => {
+        state.active--;
+        const next = state.queue.shift();
+        if (next) next();
+        release();
       });
+    };
+    if (state.active < MAX_GIT_CONCURRENCY) start();
+    else state.queue.push(start);
+  });
+}
+
+function poolFor(root, gitPath) {
+  const key = `${root}\0${gitPath || ""}`;
+  let entry = gitPool.get(key);
+  if (!entry || entry.git?.closed || entry.git?.disposed) {
+    entry = {
+      key, git: new GitHistory({ root, gitPath }), active: 0, leases: 0, queue: [], timer: null,
+      onIdle() {
+        if (this.active > 0 || this.queue.length > 0 || this.leases > 0) return;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          if (!this.active && !this.queue.length && !this.leases && gitPool.get(key) === this) {
+            gitPool.delete(key);
+            try { this.git?.dispose(); } catch {}
+          }
+        }, GIT_IDLE_MS);
+        this.timer.unref?.();
+      },
+    };
+    gitPool.set(key, entry);
+  }
+  return entry;
+}
+
+async function resolveGitState(app, given) {
+  if (given) {
+    let state = givenStates.get(given);
+    if (!state) givenStates.set(given, (state = { active: 0, leases: 0, queue: [], timer: null, onIdle: null }));
+    return { state, git: given, pooled: null };
+  }
+  const root = app?.vault?.adapter?.getBasePath?.();
+  if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
+  const entry = poolFor(root, await gitBinary(app));
+  return { state: entry, git: entry.git, pooled: entry };
+}
+
+function runPooled(app, state, git, pooled, work) {
+  return enqueueRun(state, app, async () => {
+    try { return await work(git); }
+    catch (err) {
+      if (pooled && (err?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) gitPool.delete(pooled.key);
+      throw err;
+    }
+  });
+}
+
+async function withGit(app, work, given = null) {
+  if (given) return work(given);
+  const { state, git, pooled } = await resolveGitState(app, null);
+  return runPooled(app, state, git, pooled, work);
+}
+
+function movedPaths(app, from) {
+  return withGit(app, async git => {
+    const head = await git.head();
+    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
+    if (!(await git.exists(from))) return { head, paths: null };
+    const paths = new Set();
+    for (const e of await git.diff(from, head)) { paths.add(e.path); if (e.oldPath) paths.add(e.oldPath); }
+    return { head, paths };
+  });
+}
+
+function computeChanges(commits, path) {
+  const changes = [];
+  let open = null;
+  for (const c of commits) {
+    const entry = c.paths[0] || { status: "M", path, oldPath: path }, editor = c.login || "";
+    const session = parseTrailers(c.message).find(i => i.path === entry.path)?.session || "";
+    const joins = open && open.editor === editor && editor && c.parents[0] === open.head
+      && (c.at - open.last < VIEW_GAP || (session && session === open.session));
+    if (!joins) {
+      open = {
+        path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path,
+        base: entry.status === "A" ? "" : c.parents[0] || "", head: c.sha, editor,
+        at: c.at, firstAt: c.at, last: c.at, session, commits: 0,
+      };
+      changes.push(open);
+    }
+    open.path = entry.path;
+    open.head = c.sha;
+    open.last = open.at = c.at;
+    open.session ||= session;
+    open.commits++;
+    if (entry.status === "D") open = null;
+  }
+  return changes.reverse().map(({ last: _l, session: _s, at, firstAt, ...ch }) => ({
+    ...ch, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString(),
+  }));
+}
+
+async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
+  const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
+  const { state, git, pooled } = await resolveGitState(app, given);
+  return runPooled(app, state, git, pooled, async r => {
+    const commits = await r.noteLog(path, count);
+    return { changes: computeChanges(commits, path), full: commits.length >= count };
+  });
+}
+const listChanges = async (app, path, options = {}) => (await readHistory(app, path, options)).changes;
+
+async function readChange(app, change, { git: given = null } = {}) {
+  if (!validChange(change)) throw new Error(t("This change is unavailable."));
+  return withGit(app, async git => {
+    let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    let blobs = await git.blobs(specs);
+    if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
+      let resolved = "";
+      if (typeof git.noteLog === "function") {
+        try {
+          for (const c of await git.noteLog(change.path, 50)) {
+            const p = c.paths?.[0];
+            if (p?.status === "R" && p.oldPath) { resolved = p.oldPath; break; }
+            if (c.sha === change.base) break;
+          }
+        } catch {}
+      }
+      if (!resolved && typeof git.diff === "function") {
+        resolved = (await git.diff(change.base, change.head)).find(e => e.path === change.path && e.status === "R")?.oldPath || "";
+      }
+      oldPath = resolved;
+      if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
+    }
+    const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
+    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    return { before: before ?? "", after, oldPath };
+  }, given);
+}
+
+async function readTexts(git, changes) {
+  const sides = c => [c.base && c.oldPath ? `${c.base}:${c.oldPath}` : "", `${c.head}:${c.path}`];
+  const blobs = await git.blobs(changes.flatMap(c => sides(c).filter(Boolean))), result = new Map();
+  for (const c of changes) {
+    const [a, b] = sides(c), before = a ? blobText(blobs, a) : "", after = blobText(blobs, b);
+    if (before !== null && after !== null) { result.set(c, { before, after }); continue; }
+    try { const r = await readChange(null, c, { git }); if (r.after !== null) result.set(c, { before: r.before, after: r.after }); } catch {}
+  }
+  return result;
+}
+
+function sizes(diff) {
+  let added = 0, removed = 0;
+  for (const h of diff.hunks) {
+    for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim()) removed++;
+    for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim()) added++;
+  }
+  return { added, removed };
+}
+function frontmatterEnd(lines) {
+  if (lines[0] !== "---") return -1;
+  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
+  return -1;
+}
+function headMarks(diff) {
+  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
+  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {
+    return cached.value;
+  }
+  const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
+  for (const h of diff.hunks) {
+    if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
+    const paired = new Map((h.words || []).map(p => [p.b, p]));
+    for (let j = h.b0; j < h.b1; j++) {
+      if (j <= skip || !diff.b[j].trim()) continue;
+      const pair = paired.get(j);
+      if (pair && pair.added.length && pair.added.every(([f, to]) => to - f < diff.b[j].length)) {
+        for (const [f, to] of pair.added) marks.push({ line: j, from: f, to });
+      } else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
     }
   }
-  section(title = "", cls = "") {
-    const el = div(this.contentEl, `orbit-ui-modal-section${cls ? ` ${cls}` : ""}`);
-    if (title) el.createEl("h3", { cls: "orbit-ui-modal-section-title", text: title });
-    return el;
+  const value = { lines: [...lines], marks, gaps: gaps.filter(l => l > skip) };
+  if (diff?.hunks) headMarksCache.set(diff.hunks, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, wordsReady: ready, value });
+  return value;
+}
+
+function lineMap(head, current) {
+  const map = new Map();
+  let prefix = 0;
+  while (prefix < head.length && prefix < current.length && head[prefix] === current[prefix]) { map.set(prefix, prefix); prefix++; }
+  if (prefix === head.length && prefix === current.length) return map;
+  let a = prefix, b = prefix;
+  for (const h of diffKeys(head, current, MAX_EDITS, trimTrailingSpace)) {
+    while (a < h.a0 && b < h.b0) map.set(a++, b++);
+    a = h.a1;
+    b = h.b1;
   }
-  footer() { return div(this.contentEl, "orbit-ui-modal-footer"); }
-  closeFooter(extra = null, label = "Close") {
-    const f = this.footer();
-    extra?.(f);
-    div(f, "orbit-ui-spacer");
-    button(f, t(label), () => this.close(), { quiet: true });
-    return f;
+  while (a < head.length && b < current.length) map.set(a++, b++);
+  return map;
+}
+
+function laneLayout(changes, gap = VIEW_GAP) {
+  const lane = changes.map(() => 0), edges = [], spans = [], last = new Map();
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const c = changes[i], ed = c.editor || "", start = timeOf(c.firstAt || c.at), end = Math.max(start, timeOf(c.at));
+    let sp = last.get(ed);
+    if (!sp || start - sp.end >= gap) { sp = { start, end, members: [] }; spans.push(sp); last.set(ed, sp); }
+    sp.end = Math.max(sp.end, end);
+    sp.members.push(i);
   }
-  cancelSave(primaryText, onLeft = null) { return button(this.closeFooter(onLeft, "Cancel"), primaryText, () => void this.submit(), { primary: true }); }
-  textField(parent, { id, label, placeholder = "", value = "", field, onInput, help = "", cls = "orbit-ui-field", attr = {}, enterSubmit = false } = {}) {
-    const box = div(parent, cls);
-    box.createEl("label", { cls: "orbit-ui-field-label", text: label, attr: { for: id } });
-    const inp = box.createEl("input", { type: "text", attr: { id, autocomplete: "off", placeholder, "data-field": field, ...attr } });
-    inp.value = value;
-    inp.addEventListener("input", () => { onInput(inp.value); this.render(); });
-    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); } });
-    if (help) this.help(box, help);
-    return { box, inp };
+  const ends = [];
+  for (const sp of spans.sort((a, b) => a.start - b.start || b.members[0] - a.members[0])) {
+    let free = ends.findIndex(e => e < sp.start);
+    if (free < 0) free = ends.push(0) - 1;
+    ends[free] = sp.end;
+    sp.lane = free;
+    for (const i of sp.members) lane[i] = free;
   }
-  empty(parent, text) { return div(parent, "orbit-ui-empty", text); }
-  help(parent, text, attr) { return div(parent, "orbit-ui-field-help", text, attr); }
-  errorArea() { return bannerBox(this.contentEl, "error", "orbit-identity-error", { role: "alert", "aria-live": "polite" }); }
-  showError(err) { if (!this.closed && this.errorEl) this.errorEl.setText(messageOf(err)); else this.plugin.notifyError(err); }
-  changedSince(key, val) {
-    const rev = JSON.stringify(val);
-    if (this.revisions[key] === rev) return false;
-    this.revisions[key] = rev;
-    return true;
+  const trunk = changes.map((_, i) => i).filter(i => lane[i] === 0);
+  for (let k = 0; k < trunk.length; k++) edges.push({ from: trunk[k], to: k ? trunk[k - 1] : -1, branch: -1 });
+  for (const sp of spans.filter(s => s.lane > 0)) {
+    const m = sp.members, oldest = m[0], newest = m.at(-1);
+    const before = trunk.find(i => i > oldest), after = trunk.findLast(i => i < newest);
+    if (before !== undefined) edges.push({ from: before, to: oldest, branch: oldest });
+    for (let k = 1; k < m.length; k++) edges.push({ from: m[k - 1], to: m[k], branch: oldest });
+    edges.push({ from: newest, to: after ?? -1, branch: oldest });
   }
-  watch(cb) { this.unsubscribe = this.plugin.subscribe(() => { if (!this.closed) cb(); }); cb(); }
-  focusAfterOpen(el) { void Promise.resolve().then(() => { if (!this.closed) el?.focus?.(); }); }
-  async runBusy(btn, work, onUpdate = () => this.render()) {
-    if (this.busy) return undefined;
-    this.busy = true;
-    this.errorEl?.empty?.();
-    onUpdate();
-    try { return await runBusy(btn, work); }
-    catch (err) { this.showError(err); return undefined; }
-    finally { this.busy = false; if (!this.closed) onUpdate(); }
+  return { lanes: Math.max(1, ends.length), lane, edges };
+}
+
+function rangeKeys(keys, anchor, target, extend = false) {
+  const from = keys.indexOf(anchor), to = keys.indexOf(target);
+  return to < 0 ? [] : !extend || from < 0 ? [keys[to]] : keys.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+function netChange(changes) {
+  const s = [...changes].sort((a, b) => timeOf(a.at) - timeOf(b.at)), o = s[0], n = s.at(-1);
+  return { path: n.path, oldPath: o.oldPath ?? o.path, base: o.base, head: n.head, editor: n.editor, at: n.at, firstAt: o.firstAt || o.at };
+}
+const plainLine = text => String(text || "")
+  .replace(/^\s*(?:>\s*)*(?:[-*+]\s+(?:\[.\]\s+)?|\d{1,9}[.)]\s+|#{1,6}\s+)?/, "")
+  .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/!?\[\[([^\]]*)\]\]/g, "$1")
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/==|\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
+const clip = (text, limit = 40) => (text.length > limit ? `${text.slice(0, limit - 1)}\u2026` : text);
+const fragment = text => plainLine(text).replace(/^[\s\p{Ps}\p{Pd}\p{Po}]+|[\s\p{Pe}]+$/gu, "");
+
+function frontmatterKeys(lines, end, from, to, into) {
+  for (let idx = Math.max(from, 1), hi = Math.min(to, end); idx < hi; idx++) {
+    for (let i = idx; i > 0; i--) {
+      const k = /^([^\s#:-][^:]*):/.exec(lines[i])?.[1]?.trim();
+      if (k) { into.add(k); break; }
+    }
   }
-  clear() { for (const end of this.ends.splice(0)) end.disconnect(); this.contentEl.empty(); }
-  onClose() {
-    this.closed = true;
-    this.unsubscribe?.();
-    for (const ref of this.refs.splice(0)) this.app.workspace.offref(ref);
-    this.clear();
-    this.plugin.dialogs?.delete(this);
+}
+function changeSummary(diff, change = {}) {
+  if (!change.base) return { kind: "created", text: "", keys: [] };
+  const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b), keys = new Set();
+  let removed = "";
+  for (const h of diff.hunks) {
+    const pairs = new Map((h.words || []).map(p => [p.b, p])), gone = new Map((h.words || []).map(p => [p.a, p]));
+    frontmatterKeys(diff.b, endB, h.b0, h.b1, keys);
+    frontmatterKeys(diff.a, endA, h.a0, h.a1, keys);
+    for (let j = Math.max(h.b0, endB + 1); j < h.b1; j++) {
+      const pair = pairs.get(j), line = diff.b[j];
+      const text = pair ? fragment(pair.added.map(([f, to]) => line.slice(f, to)).join(" \u2026 ")) : plainLine(line);
+      if (text) return { kind: pair && pair.removed.length ? "changed" : "added", text: clip(text), keys: [] };
+    }
+    for (let i = Math.max(h.a0, endA + 1); i < h.a1 && !removed; i++) {
+      const pair = gone.get(i), line = diff.a[i];
+      removed = pair ? fragment(pair.removed.map(([f, to]) => line.slice(f, to)).join(" \u2026 ")) : plainLine(line);
+    }
   }
+  if (removed) return { kind: "removed", text: clip(removed), keys: [] };
+  if (keys.size) return { kind: "properties", text: "", keys: [...keys] };
+  if (change.oldPath && change.oldPath !== change.path) return { kind: "renamed", text: titleOf(change.path), keys: [] };
+  return { kind: "none", text: "", keys: [] };
+}
+
+function propertyChanges(before, after) {
+  const a = before && typeof before === "object" ? before : {}, b = after && typeof after === "object" ? after : {}, list = [];
+  const text = v => clip(v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v), 28);
+  const items = v => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).map(text);
+  for (const key of [...new Set([...Object.keys(b), ...Object.keys(a)])]) {
+    const had = Object.hasOwn(a, key), has = Object.hasOwn(b, key);
+    if (had && has && JSON.stringify(a[key]) === JSON.stringify(b[key])) continue;
+    if (Array.isArray(a[key]) || Array.isArray(b[key])) {
+      const from = items(a[key]), to = items(b[key]);
+      const added = to.filter(i => !from.includes(i)), removed = from.filter(i => !to.includes(i));
+      list.push(added.length || removed.length ? { key, kind: "list", added, removed } : { key, kind: "changed", from: from.join(", "), to: to.join(", ") });
+    } else if (!had) list.push({ key, kind: "added", to: text(b[key]) });
+    else if (!has) list.push({ key, kind: "removed", from: text(a[key]) });
+    else {
+      let from = text(a[key]), to = text(b[key]);
+      const yr = /^(\d{4})-\d{2}-\d{2}/, yf = yr.exec(from)?.[1];
+      if (yf && yf === yr.exec(to)?.[1]) { from = from.slice(5); to = to.slice(5); }
+      list.push({ key, kind: "changed", from, to });
+    }
+  }
+  return list;
+}
+
+function headingsOf(lines, after = -1) {
+  const list = [];
+  let fence = null;
+  for (let i = after + 1; i < lines.length; i++) {
+    const m = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
+    if (m) {
+      if (!fence) fence = m[1];
+      else if (m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const h = fence ? null : /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(lines[i]);
+    if (h) list.push({ line: i, level: h[1].length, text: plainLine(h[2]) });
+  }
+  return list;
+}
+function trailAt(headings, line) {
+  const trail = [];
+  let level = 7;
+  for (let i = headings.length - 1; i >= 0 && level > 1; i--) {
+    if (headings[i].line < line && headings[i].level < level) { trail.unshift(headings[i].text); level = headings[i].level; }
+  }
+  return trail;
+}
+function lineOwners(steps, { added = new Map(), removed = new Map() } = {}) {
+  for (const s of steps) {
+    const a = String(s.before ?? "").split("\n"), b = String(s.after ?? "").split("\n");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), s.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), s.editor || "");
+    }
+  }
+  return { added, removed };
+}
+function hunkOwners(diff, h, owners) {
+  const found = new Set();
+  const scan = (lines, from, to, map) => {
+    for (let i = from; i < to; i++) {
+      if (!lines[i].trim()) continue;
+      const k = trimTrailingSpace(lines[i]);
+      if (map.has(k)) found.add(map.get(k));
+    }
+  };
+  scan(diff.a, h.a0, h.a1, owners.removed);
+  scan(diff.b, h.b0, h.b1, owners.added);
+  return [...found];
+}
+
+function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
+  const fullHunks = hunks === diff.hunks, optKey = `${props ? 1 : 0}:${context}:${minFold}`;
+  if (fullHunks && diff?.hunks) {
+    const e = diffModelCache.get(diff.hunks)?.get(optKey);
+    if (e && e.aLen === diff.a.length && e.bLen === diff.b.length && e.hunksLen === diff.hunks.length && e.firstB === diff.b[0] && e.lastB === diff.b.at(-1)) {
+      return e.result;
+    }
+  }
+  const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
+  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
+  const old = new Int32Array(diff.b.length).fill(-1);
+  let a = 0, b = 0;
+  for (const h of diff.hunks) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
+  while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
+  const shown = hunks.map(h => {
+    const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start);
+    return { h, a0, b0, a1: Math.max(a0, h.a1), b1: Math.max(b0, Math.min(h.b1, endB)) };
+  }).filter(s => s.a1 > s.a0 || s.b1 > s.b0);
+  const segments = [], headings = headingsOf(diff.b, skipB), result = { segments, headings, old };
+  if (shown.length) {
+    let block = null;
+    const open = line => segments.push((block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }));
+    const same = (f, to) => { for (let j = f; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
+    for (let k = 0; k <= shown.length; k++) {
+      const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
+      const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
+      if (prev) same(g0, head);
+      if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
+      else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
+      if (!next) break;
+      if (!block) open(next.b0);
+      same(tail, g1);
+      block.rows.push({ kind: "change", removed: range(next.a0, next.a1), added: range(next.b0, next.b1) });
+      block.hunks.push(next.h);
+    }
+  }
+  if (fullHunks && diff?.hunks) {
+    let bucket = diffModelCache.get(diff.hunks);
+    if (!bucket) diffModelCache.set(diff.hunks, (bucket = new Map()));
+    bucket.set(optKey, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b.at(-1), result });
+  }
+  return result;
+}
+
+function storedSeen(app) {
+  let v = null;
+  try { v = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch {}
+  if (!v || typeof v !== "object" || !Number.isSafeInteger(v.since)) return null;
+  const notes = new Map();
+  if (v.notes && typeof v.notes === "object") {
+    for (const [k, at] of Object.entries(v.notes)) if (Number.isSafeInteger(at)) notes.set(k, at);
+  }
+  return { since: v.since, notes };
+}
+function seenRegistry(app) {
+  if (!app || typeof app !== "object") return null;
+  if (app[SEEN_REG]) return app[SEEN_REG];
+  const reg = { since: null, marks: new Map(), timer: null };
+  try { Object.defineProperty(app, SEEN_REG, { value: reg, configurable: true, enumerable: false, writable: false }); } catch {}
+  return reg;
+}
+function scheduleSeenSave(app, reg) {
+  if (reg.timer) return;
+  reg.timer = setTimeout(() => { reg.timer = null; flushSeen(app, reg); }, SEEN_SAVE_DELAY_MS);
+  reg.timer.unref?.();
+}
+function flushSeen(app, reg = app?.[SEEN_REG]) {
+  if (!reg) return;
+  if (reg.timer) { clearTimeout(reg.timer); reg.timer = null; }
+  if (!reg.marks.size && reg.since === null) return;
+  const stored = storedSeen(app), notes = stored?.notes || new Map();
+  for (const [k, at] of reg.marks) if (!(notes.get(k) >= at)) notes.set(k, at);
+  const since = stored?.since ?? reg.since ?? Date.now(), kept = [...notes].sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
+  try { app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept) }); reg.marks.clear(); reg.since = null; }
+  catch { scheduleSeenSave(app, reg); }
+}
+function lastSeen(app, actor, path) {
+  const reg = seenRegistry(app), stored = storedSeen(app);
+  if (!stored && reg && reg.since === null) { reg.since = Date.now(); scheduleSeenSave(app, reg); }
+  const base = stored || { since: reg?.since ?? Date.now(), notes: new Map() };
+  const marks = [...new Set([`${actor || ""}\0${path}`, `\0${path}`])].flatMap(k => [base.notes.get(k), reg?.marks.get(k)]).filter(Number.isSafeInteger);
+  return marks.length ? Math.max(...marks) : base.since;
+}
+function markSeen(app, actor, path, at = Date.now()) {
+  const reg = seenRegistry(app);
+  if (!reg || typeof path !== "string" || !path || !Number.isSafeInteger(at)) return;
+  const k = `${actor || ""}\0${path}`;
+  if (!(reg.marks.get(k) >= at)) reg.marks.set(k, at);
+  scheduleSeenSave(app, reg);
+}
+
+async function revealChange(app, change, options = {}) {
+  const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
+  const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
+  const open = { focus: options?.focus !== false, ...(options?.newLeaf ? { newLeaf: options.newLeaf } : {}) };
+  const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
+  const fallback = async () => { try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); } catch {} return false; };
+  if (!(typeof options?.valid === "function" ? options.valid : validChange)(change) || !file()) return fallback();
+  let texts;
+  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); }
+  catch { return fallback(); }
+  if (texts.after === null) return fallback();
+  const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
+  if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
+  const place = current => {
+    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(i => map.get(i)).filter(Number.isInteger);
+    for (const g of found.gaps) {
+      const at = map.get(Math.min(g, diff.b.length - 1)) ?? map.get(g - 1);
+      if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at);
+    }
+    const marks = found.marks.map(m => ({ ...m, line: map.get(m.line) })).filter(m => Number.isInteger(m.line));
+    return { lines, marks, first: Math.min(...lines, ...marks.map(m => m.line)) };
+  };
+  let saved;
+  try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
+  let spot = place(saved);
+  if (!Number.isFinite(spot.first)) return fallback();
+  let opened;
+  try { opened = await revealInNote(app, { path, line: spot.first, flash: false }, open); } catch { return fallback(); }
+  if (!opened?.ok) return fallback();
+  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(i => i.view?.file?.path === path)?.view;
+  const mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const live = normalize(view.editor.cm.state.doc.toString());
+    if (live !== saved) spot = place(live);
+  }
+  const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
+  try {
+    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
+    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(m => m.line)], ms)) > 0;
+  } catch {}
+  return false;
+}
+
+function compareStamps(a, b) {
+  const parts = v => {
+    if (typeof v === "number" && Number.isFinite(v)) return [v, 0, 0, ""];
+    const m = String(v || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+    return m ? [+m[1], +m[2], +m[3], m[4] || "~"] : [0, 0, 0, ""];
+  };
+  const pa = parts(a), pb = parts(b);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return pa[3] === pb[3] ? 0 : String(pa[3]).localeCompare(String(pb[3]), "en", { numeric: true });
+}
+const hubOf = app => (app[HUB] == null ? (app[HUB] = { version: 1, owners: [], active: null }) : app[HUB]?.version === 1 && Array.isArray(app[HUB].owners) ? app[HUB] : null);
+let ChangesView = null;
+const viewClass = () => (ChangesView ||= __orbitUse("orbit-core/collab/changes-view.js").ChangesView);
+
+function activate(app, hub, owner) {
+  const saved = [];
+  for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch {}
+  if (hub.active && hub.active !== owner) try { app.viewRegistry.unregisterView?.(VIEW); } catch {}
+  hub.active = owner;
+  if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
+  for (const e of saved) if (e.state) try { if (!e.leaf.getViewState?.()?.state?.path && e.state?.state?.path) void e.leaf.setViewState?.(e.state); } catch {}
+}
+function release(app, owner) {
+  const hub = app[HUB];
+  if (hub?.version !== 1 || !Array.isArray(hub.owners)) return;
+  hub.owners = hub.owners.filter(i => i !== owner);
+  if (hub.active !== owner) return;
+  hub.active = null;
+  try { app.viewRegistry.unregisterView(VIEW); } catch {}
+  const next = [...hub.owners].filter(i => i.plugin?._loaded !== false).sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
+  if (next) { activate(app, hub, next); return; }
+  if (owner.plugin?._userDisabled) try { app.workspace.detachLeavesOfType(VIEW); } catch {}
+  delete app[HUB];
+}
+function registerChangesView(plugin, options = {}) {
+  const app = plugin?.app, hub = typeof app?.viewRegistry?.registerView === "function" && typeof plugin.register === "function" ? hubOf(app) : null;
+  if (!hub) return false;
+  const stamp = options.stamp || plugin?.manifest?.version || "0.0.0";
+  let owner = hub.owners.find(i => i.plugin === plugin);
+  if (!owner) {
+    owner = { plugin, stamp, create: leaf => new (viewClass())(leaf) };
+    plugin.register(() => flushSeen(app));
+    hub.owners.push(owner);
+    plugin.register(() => release(app, owner));
+  } else owner.stamp = stamp;
+  if (!hub.active || compareStamps(owner.stamp, hub.active.stamp) > 0) activate(app, hub, owner);
+  return true;
+}
+function followPath(app, path) {
+  if (app?.vault?.getAbstractFileByPath?.(path)) return path;
+  try {
+    const cap = getCapability(app, "moves")?.resolve?.(path);
+    if (typeof cap === "string" && cap) return cap;
+    const next = identityApi(app)?.moves?.resolve?.(path);
+    return typeof next === "string" && next ? next : path;
+  } catch { return path; }
+}
+const leafPath = (app, leaf) => { try { const s = leaf?.getViewState?.()?.state?.path; return typeof s === "string" && s ? followPath(app, s) : ""; } catch { return ""; } };
+async function openChanges(app, path, options = {}) {
+  if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
+  const where = followPath(app, path), actor = actorOf(app), ws = app.workspace;
+  const since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, where);
+  const find = () => ws.getLeavesOfType(VIEW).find(l => leafPath(app, l) === where), existing = find();
+  if (!app?.[HUB]?.active && !app?.viewRegistry?.getViewCreatorByType?.(VIEW)) {
+    const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(p => p && p._loaded !== false);
+    if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
+  }
+  const leaf = existing || find() || ws.getLeaf("tab");
+  await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(validChange(options?.change) ? { change: options.change } : {}) } });
+  try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
+  markSeen(app, actor, where);
+  try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
+  return leaf;
 }
 
 module.exports = {
-  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal,
-  refuse, fail, div, span, pluginApi, openNote, runBusy, fmtTime, teamSettings, messageOf, hasConflicts, memberLabel,
-  button, iconBtn, setLabel, chip, bannerBox, banner, personTag, checkRow, listRow, windowed, arrowKeys, diagnosticText,
+  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen,
+  headMarks, lineMap, sizes, validChange, laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf,
+  trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW, readHistory, readTexts, computeChanges, startupTurn,
+  followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf, NOTE_CHANGES_LIMIT: LIMIT,
+  VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS,
 };
+
+},
+"orbit-core/collab/changes-view.js": (module, exports) => {
+"use strict";
+
+const { ItemView, Notice, parseYaml, setIcon } = require("obsidian");
+const {
+  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange,
+  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
+  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
+  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
+} = __orbitUse("orbit-core/collab/changes.js");
+const {
+  el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
+  button, avatarStack, relativeTime,
+} = __orbitUse("orbit-core/collab/ui-kit.js");
+const { lineDiff, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
+const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
+const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
+const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js");
+function ensureKitStyles(target, layer) {
+  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
+  if (!rt.KIT_LAYER_SOURCES.diff.length) {
+    rt.registerKitLayer("diff", [() => __orbitUse("orbit-core/styles/changes.css"), () => __orbitUse("orbit-core/styles/diff-view.css")]);
+  }
+  if (!rt.KIT_LAYER_SOURCES.people.length) {
+    rt.registerKitLayer("people", [() => __orbitUse("orbit-core/styles/collab-people.css")]);
+  }
+  return rt.ensureKitStyles(target, layer);
+}
+const { loadSurface, runBusy } = __orbitUse("orbit-core/ui/loading.js");
+const { sliceWork } = __orbitUse("orbit-core/runtime/frame.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, DISPLAY_KEY = "orbit-changes-display", DAY_MS = 86400000;
+const ROW_PX = 44, LANE_GAP = 14, GRAPH_PAD = 11, SPLIT_W = 900, LINE_PX = 22, HEAD_PX = 34;
+const EAGER_ROWS = 160, UNFOLD = 20, TEXT_BATCH = 16, CHANGES_TEXT_CACHE_BYTES = 16 * 1048576;
+const HEAD_SETTLE = 1500, LAZY_MARGIN = 600, UNKNOWN_ED = "\u0000unknown", SVG_NS = "http://www.w3.org/2000/svg";
+const PLAIN_LANES = Object.freeze({
+  title: () => "",
+  name: ed => ed || t("Unknown"),
+  only: name => t("Only changes by {name}", { name }),
+  render: (p, ed) => el(p, "span", "orbit-person orbit-changes-unknown", ed ? ed.slice(0, 2).toUpperCase() : "?"),
+  author() {},
+});
+
+const sep = () => (language() === "en" ? ", " : "\u3001");
+const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}\u2026` : s);
+const specOf = (c, p) => `${c}:${p}`;
+const baseSpecOf = ch => (ch.base && (ch.oldPath ?? ch.path) ? specOf(ch.base, ch.oldPath ?? ch.path) : "EMPTY");
+const textBytes = p => 2 * (String(p.before ?? "").length + String(p.after ?? "").length);
+const errData = err => ({ data: { error: err?.name || "Error" } });
+const changesCap = app => { try { const v = getCapability(app, "changes"); return v && typeof v === "object" ? v : null; } catch { return null; } };
+const displayOf = app => { try { const v = app.loadLocalStorage?.(DISPLAY_KEY); return { props: v?.props === true, split: v?.split === true }; } catch { return { props: false, split: false }; } };
+
+function shownError(err, fb) {
+  if (err?.code === "ORBIT_LOAD_TIMEOUT") return err;
+  const msg = typeof err?.message === "string" ? err.message : "";
+  const known = [
+    t("Changes need a desktop vault that is a Git repository."),
+    t("This change is unavailable."),
+    t("This note is over 1 MiB, so its changes are not shown."),
+  ];
+  return known.includes(msg) ? err : new Error(fb);
+}
+function renamedPath(cur, to, from) {
+  if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
+  return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
+}
+function exactTime(at) {
+  const ms = timeOf(at);
+  if (!ms) return "";
+  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
+  catch { return new Date(ms).toLocaleString(); }
+}
+function stats(parent, size) {
+  const box = el(parent, "span", "orbit-changes-stats");
+  if (size) {
+    el(box, "span", "is-added", `+${size.added}`);
+    el(box, "span", "is-removed", `\u2212${size.removed}`);
+  }
+  return box;
+}
+function summaryText(s) {
+  if (!s) return "";
+  const map = {
+    created: () => t("Created the note"),
+    added: () => t("Added: {text}", { text: s.text }),
+    changed: () => t("Changed to: {text}", { text: s.text }),
+    removed: () => t("Removed: {text}", { text: s.text }),
+    properties: () => t("Changed properties: {keys}", { keys: s.keys.join(sep()) }),
+    renamed: () => t("Renamed to: {name}", { name: s.text }),
+  };
+  return (map[s.kind] || (() => t("No difference")))();
+}
+function lineText(parent, text, ranges, tag) {
+  const doc = parent.ownerDocument, span = el(parent, "span", "orbit-changes-text");
+  const marked = (ranges || []).reduce((sum, [f, to]) => sum + to - f, 0);
+  let at = 0;
+  if (marked && marked < text.trim().length) {
+    for (const [f, to] of ranges) {
+      if (f > at) span.append(text.slice(at, f));
+      const m = doc.createElement(tag);
+      m.textContent = text.slice(f, to);
+      span.appendChild(m);
+      at = to;
+    }
+  }
+  if (at < text.length) span.append(text.slice(at));
+  if (!text) span.append("\u200B");
+  return span;
+}
+function matterOf(lines, end, parse) {
+  if (end < 0) return {};
+  try { const v = parse(lines.slice(1, end).join("\n")); return v == null ? {} : typeof v === "object" && !Array.isArray(v) ? v : null; }
+  catch { return null; }
+}
+function edgePath(x1, y1, x2, y2, fork) {
+  if (x1 === x2) return `M${x1} ${y1}V${y2}`;
+  const b = Math.min(y1 - y2, ROW_PX), m = fork ? y1 - b / 2 : y2 + b / 2;
+  return fork ? `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y1 - b}V${y2}` : `M${x1} ${y1}V${y2 + b}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`;
+}
+function svg(parent, tag, attrs = {}, cls = "") {
+  const n = parent.ownerDocument.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  if (cls) n.setAttribute("class", cls);
+  parent.appendChild(n);
+  return n;
+}
+function uniqueChanges(list) {
+  const seen = new Map();
+  for (const c of list) if (c && !seen.has(keyOf(c))) seen.set(keyOf(c), c);
+  return [...seen.values()];
+}
+
+class ChangesView extends ItemView {
+  constructor(leaf) {
+    super(leaf);
+    Object.assign(this, {
+      path: "", since: 0, wanted: null, all: null, head: "", full: false, historyLimit: 0,
+      unseen: [], sinceChange: null, sinceSteps: [], appliedHistory: null, range: "all",
+      filter: new Set(), selected: [], anchor: "", display: displayOf(this.app), wide: null,
+      texts: new Map(), textCacheBytes: 0, facts: new Map(), factsPending: new Set(),
+      model: null, closed: false, rowSignatures: new WeakMap(), changes: [], offset: 0,
+      drawn: 0, layout: null, nodesEl: null, graph: null, more: null, headTimer: null,
+      stopHead: null, stopBus: null, git: null, lazy: new Map(), old: null, source: null,
+      session: null, lanes: PLAIN_LANES, historyState: null, historyNotes: [], notesEl: null,
+    });
+  }
+  getViewType() { return VIEW_TYPE; }
+  getIcon() { return "git-compare"; }
+  getDisplayText() { return this.path ? t("Changes to {name}", { name: titleOf(this.path) }) : t("Changes"); }
+  getState() { return { path: this.path, since: this.since }; }
+  _setPath(next) {
+    this.path = next;
+    this.retitle();
+    this.app.workspace?.requestSaveLayout?.();
+  }
+  _report(level, event, err) { report(this.app, level, event, err ? errData(err) : {}); }
+  _defer(prop, ms, fn) {
+    if (this.closed) return;
+    clearTimeout(this[prop]);
+    this[prop] = setTimeout(() => { this[prop] = null; fn(); }, ms);
+  }
+  _rows() { return [...this.rail.querySelectorAll(".orbit-changes-node-row")]; }
+  _rowEl(key) { return this._rows().find(r => r.dataset.key === key) || null; }
+
+  async setState(state, result) {
+    const rawPath = typeof state?.path === "string" ? state.path : "", path = rawPath ? followPath(this.app, rawPath) : "";
+    const fresh = path !== this.path, hasSince = Number.isSafeInteger(state?.since);
+    this.path = path;
+    if (hasSince) this.since = state.since;
+    this.wanted = validChange(state?.change) ? state.change : null;
+    await super.setState(state, result);
+    this.retitle();
+    if (rawPath && path !== rawPath) this.app.workspace?.requestSaveLayout?.();
+    if (path && (fresh || hasSince || this.wanted)) void this.read({ fresh });
+  }
+  async onOpen() {
+    const root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
+    this.closed = false;
+    root.replaceChildren();
+    root.classList.add("orbit-changes-view");
+    ensureKitStyles(doc, "diff");
+    ensureKitStyles(doc, "people");
+    root.style.setProperty("--orbit-changes-row", `${ROW_PX}px`);
+    root.style.setProperty("--orbit-changes-line", `${LINE_PX}px`);
+    this.bar = toolbar(el(root, "div", "orbit-changes-head"));
+    this.heading = this.bar.title("", { className: "orbit-changes-title" });
+    const cap = changesCap(this.app);
+    this.source = typeof cap?.open === "function" ? cap : null;
+    this.lanes = cap?.lanes || PLAIN_LANES;
+    const editorOf = k => (k === UNKNOWN_ED ? "" : k);
+    this.peopleIds = ed => ed || UNKNOWN_ED;
+    this.peopleFilter = avatarFilter(this.bar.end, {
+      title: this.lanes.title(), max: 6,
+      renderPerson: (p, k, o) => this.lanes.render(p, editorOf(k), o),
+      name: k => this.lanes.name(editorOf(k)),
+      label: k => this.lanes.only(this.lanes.name(editorOf(k))),
+      onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); },
+    });
+    this.people = this.peopleFilter.el;
+    this.people.classList.add("orbit-changes-people");
+    const addSeg = (opts, fold) => { const c = segmented(this.bar.end, opts); c.el.dataset.fold = fold; return c; };
+    this.rangeControl = addSeg({
+      label: t("Range"), value: this.range, onChange: id => this.setRange(id),
+      options: [{ id: "since", label: t("Since last look") }, { id: "week", label: t("Last 7 days") }, { id: "all", label: t("All") }],
+    }, "3");
+    this.contentControl = addSeg({
+      label: t("Content"), value: this.display.props ? "props" : "text",
+      onChange: id => this.setDisplay({ props: id === "props" }),
+      options: [{ id: "text", label: t("Body text") }, { id: "props", label: t("With properties") }],
+    }, "2");
+    this.layoutControl = addSeg({
+      label: t("Diff layout"), iconsOnly: true, value: this.display.split ? "split" : "unified",
+      onChange: id => this.setDisplay({ split: id === "split" }),
+      options: [{ id: "unified", icon: "rows-2", label: t("Unified") }, { id: "split", icon: "columns-2", label: t("Side by side") }],
+    }, "1");
+    this.highlightButton = button(this.bar.end, {
+      label: t("Highlight in the note"), icon: "highlighter", variant: "primary",
+      onClick: () => { void this.highlight(); },
+    });
+    this.highlightButton.dataset.action = "highlight";
+    const body = el(root, "div", "orbit-changes-body");
+    this.rail = el(body, "nav", "orbit-changes-rail");
+    this.rail.setAttribute("aria-label", t("History of changes"));
+    this.rail.addEventListener("keydown", e => this.railKey(e));
+    this.pane = el(body, "section", "orbit-changes-diff");
+    this.pane.setAttribute("aria-label", t("Changes"));
+    const timers = { setTimer: (fn, ms) => win.setTimeout(fn, ms), clearTimer: h => win.clearTimeout(h) };
+    this.railSurface = loadSurface(this.rail, {
+      skeleton: { shape: "rows", count: 8, avatar: true }, label: t("History of changes"),
+      render: h => this.renderRail(h),
+      renderEmpty: h => empty(h, { icon: "git-compare", text: t("No changes to this note yet.") }),
+      retry: () => { void this.historyLoad?.retry(); },
+    });
+    this.historyLoad = createLoadState({ ...timers, isEmpty: v => !v?.all?.length, onChange: snap => this.historyChanged(snap) });
+    this.diffSurface = loadSurface(this.pane, {
+      skeleton: { shape: "text", count: 10 }, label: t("Changes"),
+      render: (h, m) => this.renderDiff({ host: h, model: m, top: true }),
+      renderEmpty: h => this.renderPaneEmpty(h),
+      retry: () => { void this.diffLoad?.retry(); },
+    });
+    this.diffLoad = createLoadState({ ...timers, isEmpty: v => !v, onChange: snap => this.diffSurface?.update(snap) });
+    this.observer = new win.IntersectionObserver(e => this.reveal(e), { root: this.pane, rootMargin: `${LAZY_MARGIN}px 0px` });
+    this.resizer = new win.ResizeObserver(() => this.onResize());
+    this.resizer.observe(root);
+    this.registerEvent(this.app.vault.on("rename", (f, old) => {
+      const next = renamedPath(this.path, f?.path, old);
+      if (!next || next === this.path) return;
+      this._setPath(next);
+      if (!this.all) void this.read();
+    }));
+    const followMoved = () => {
+      if (this.closed || !this.path) return;
+      const moved = followPath(this.app, this.path);
+      if (moved && moved !== this.path) { this._setPath(moved); void this.read({ keep: true }); }
+    };
+    this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
+    this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
+    if (!this.source) {
+      try { this.stopBus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).subscribe(["git.head"], d => this.headChanged(d)); }
+      catch (err) { this.stopBus = null; this._report("info", "changes.bus-unavailable", err); }
+    }
+    this.renderTitle();
+  }
+  async onClose() {
+    this.closed = true;
+    clearTimeout(this.headTimer);
+    clearTimeout(this.commentsTimer);
+    this.headTimer = this.commentsTimer = this.versionComments = this.blobVersions = null;
+    for (const stop of [this.stopHead, this.stopBus]) {
+      try { stop?.(); } catch (err) { this._report("info", "changes.stop-failed", err); }
+    }
+    this.stopHead = this.stopBus = null;
+    for (const obj of [this.historyLoad, this.diffLoad, this.railSurface, this.diffSurface]) obj?.destroy();
+    for (const obs of [this.observer, this.resizer, this.more]) obs?.disconnect();
+    this.more = null;
+    for (const res of [this.git, this.session]) {
+      try { res?.dispose?.(); } catch (err) { this._report("info", "changes.dispose-failed", err); }
+    }
+    this.git = this.session = this.notesEl = this.model = null;
+    this.texts.clear();
+    this.textCacheBytes = 0;
+    this.facts.clear();
+    this.factsPending.clear();
+    this.lazy = new Map();
+    this.contentEl.replaceChildren();
+  }
+  onResize() {
+    if (this.closed || !this.layoutControl) return;
+    const w = this.contentEl.clientWidth;
+    if (!w || (w >= SPLIT_W) === this.wide) return;
+    this.wide = w >= SPLIT_W;
+    this.layoutControl.el.hidden = !this.wide;
+    this.bar.fit();
+    if (this.model && this.display.split) this.renderDiff();
+  }
+  get split() { return this.display.split && this.wide === true; }
+  glyph(name) {
+    const h = this.contentEl.ownerDocument.createElement("span");
+    try { setIcon(h, name); } catch {}
+    const g = h.querySelector("svg") || h;
+    g.setAttribute("aria-hidden", "true");
+    return g;
+  }
+  async reader() {
+    if (this.git) return this.git;
+    const root = this.app.vault.adapter?.getBasePath?.();
+    if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
+    const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+    if (this.closed || this.git) {
+      git.dispose();
+      if (this.git) return this.git;
+      throw new Error(t("This change is unavailable."));
+    }
+    this.git = git;
+    let bus = null;
+    try { bus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app); } catch {}
+    try { this.stopHead = watchHead({ app: this.app, bus, root, onChange: () => this.queueHeadCheck() }); }
+    catch { this.stopHead = null; }
+    return git;
+  }
+  async sourceSession() {
+    if (this.session) return this.session;
+    const s = await this.source.open(this.app, { onChange: () => this.sourceChanged() });
+    if (this.closed || this.session) {
+      try { s?.dispose?.(); } catch {}
+      if (this.session) return this.session;
+      throw new Error(t("This change is unavailable."));
+    }
+    return (this.session = s);
+  }
+  sourceChanged() { if (this.all) this._defer("headTimer", HEAD_SETTLE, () => { void this.read({ keep: true }); }); }
+  async textReader() {
+    if (this.source) { const s = await this.sourceSession(); return cs => s.texts(cs); }
+    const git = await this.reader();
+    return cs => startupTurn(this.app, () => readTexts(git, cs));
+  }
+  async changeReader() {
+    if (this.source) { const s = await this.sourceSession(); return c => s.read(c); }
+    const git = await this.reader();
+    return c => startupTurn(this.app, () => readChange(this.app, c, { git }));
+  }
+  failedText() { return this.source?.failed?.() || t("Git could not read this note's history."); }
+  queueHeadCheck() { this._defer("headTimer", HEAD_SETTLE, () => { void this.headMoved(); }); }
+  queueComments() { this._defer("commentsTimer", 150, () => { void this.loadComments(); }); }
+  noteNames() { return new Set([this.path, ...(this.all || []).flatMap(c => [c.path, c.oldPath])].filter(p => typeof p === "string" && p)); }
+  headChanged(detail) {
+    if (this.closed || !SHA.test(this.head) || !SHA.test(detail?.after || "") || detail.after === this.head) return;
+    if (detail.before !== this.head) { this.queueHeadCheck(); return; }
+    const names = this.noteNames();
+    const hit = ["added", "modified", "deleted"].some(f => Array.isArray(detail[f]) && detail[f].some(p => names.has(p)));
+    if (hit) void this.read({ keep: true });
+    else this.head = detail.after;
+  }
+  async headMoved() {
+    if (this.closed || !this.git || !SHA.test(this.head)) return;
+    try {
+      const head = await this.git.head();
+      if (!head || head === this.head || this.closed) return;
+      const from = this.head, touched = await startupTurn(this.app, () => this.git.diff(from, head, [...this.noteNames()]));
+      if (this.closed || this.head !== from) return;
+      if (touched.length) await this.read({ keep: true });
+      else this.head = head;
+    } catch (err) { this._report("info", "changes.head-check-failed", err); }
+  }
+  read({ fresh = false, keep = false } = {}) {
+    const resolved = this.path ? followPath(this.app, this.path) : "";
+    if (resolved && resolved !== this.path) this._setPath(resolved);
+    if (fresh) {
+      this.filter.clear();
+      this.selected = [];
+      this.anchor = "";
+      this.facts.clear();
+      this.factsPending.clear();
+      this.all = this.model = this.appliedHistory = null;
+      this.drawn = 0;
+    }
+    if (!this.historyLoad || !this.path) return Promise.resolve(null);
+    const path = this.path, quiet = keep && Boolean(this.all);
+    const limit = keep && this.historyLimit > NOTE_CHANGES_LIMIT ? this.historyLimit : NOTE_CHANGES_LIMIT;
+    const history = this.historyLoad.request(({ signal }) => this.loadHistory({ path, limit, keep, signal }), { quiet });
+    if (!this.model) this.diffLoad.request(async ({ signal }) => { await history; return signal.aborted ? null : this.model; });
+    return history;
+  }
+  async loadHistory({ path, limit, keep, signal }) {
+    const started = Date.now();
+    try {
+      let found, head, extra = {};
+      if (this.source) {
+        found = await (await this.sourceSession()).history(path, { limit, signal });
+        head = String(found.revision || "");
+        extra = { state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
+      } else {
+        const git = await this.reader();
+        [found, head] = await Promise.all([readHistory(this.app, path, { limit, git }), git.head()]);
+        head ||= "";
+      }
+      if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
+      return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      this._report("warn", "changes.read-failed", err);
+      throw shownError(err, this.failedText());
+    }
+  }
+  historyChanged(snap) {
+    if (!this.closed && (snap.phase === "ready" || snap.phase === "empty") && snap.value) this.applyHistory(snap.value);
+    this.railSurface?.update(snap);
+  }
+  applyHistory(value) {
+    if (value === this.appliedHistory || value.path !== this.path) return;
+    this.appliedHistory = value;
+    this.historyState = value.state ?? null;
+    this.historyNotes = value.notes || [];
+    let all = value.all;
+    const wanted = this.wanted;
+    this.wanted = null;
+    let pick = wanted ? all.find(c => c.head === wanted.head && c.base === wanted.base) || all.find(c => c.head === wanted.head) : null;
+    let run = null;
+    if (wanted && pick && pick.base !== wanted.base) {
+      const real = all.filter(c => !c.extra), byHead = new Map(real.map(c => [c.head, c]));
+      const heads = new Set((Array.isArray(wanted.heads) ? wanted.heads : []).filter(h => typeof h === "string" && SHA.test(h)));
+      const covered = () => heads.size > 1 && [...heads].every(h => run.some(c => c.head === h));
+      run = [pick];
+      for (let n = byHead.get(pick.base); n && !run.includes(n) && !covered(); n = byHead.get(n.base)) {
+        run.push(n);
+        if (n.base === wanted.base) break;
+      }
+      if (run.at(-1).base !== wanted.base && !covered()) {
+        const from = real.indexOf(pick), first = real.findIndex(c => c.base === wanted.base);
+        const to = first >= 0 ? first + 1 : real.findIndex(c => c.head === wanted.base);
+        run = from >= 0 && to > from ? real.slice(from, to) : null;
+      }
+    }
+    if (wanted && !pick) {
+      pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true };
+      all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at));
+    }
+    const unchanged = value.keep && !pick && this.all && value.head === this.head
+      && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n");
+    this.full = value.full;
+    this.historyLimit = value.limit;
+    if (!unchanged) {
+      const before = this.selectionKey();
+      this.all = all;
+      this.head = value.head;
+      const actor = actorOf(this.app);
+      this.unseen = all.filter(c => this.isUnseen(c, actor));
+      const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
+      this.sinceChange = oldest && newest ? {
+        path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base,
+        head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
+      } : null;
+      this.sinceSteps = oldest ? all.filter(c => !c.extra && timeOf(c.at) >= timeOf(oldest.at)) : [];
+      const keys = new Set(all.map(keyOf)), valid = k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k));
+      if (pick) {
+        this.range = "all";
+        this.selected = (run || [pick]).map(keyOf);
+        this.anchor = this.selected[0];
+      } else if (!value.keep || !this.selected.length || !this.selected.every(valid)) {
+        const other = all.find(c => c.editor !== actor) || all[0];
+        this.range = this.sinceChange ? "since" : "all";
+        this.selected = this.sinceChange ? ["since"] : other ? [keyOf(other)] : [];
+        this.anchor = this.selected[0] || "";
+      }
+      this.renderTitle();
+      this.renderPeople();
+      if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
+      this.queueComments();
+    }
+    if (value.full && value.limit < VIEW_HISTORY_LIMIT) void Promise.resolve().then(() => this.extendHistory(value));
+  }
+  extendHistory(value) {
+    if (this.closed || this.appliedHistory !== value || value.path !== this.path) return null;
+    return this.historyLoad.request(({ signal }) => this.loadHistory({ path: this.path, limit: VIEW_HISTORY_LIMIT, keep: true, signal }), { quiet: true });
+  }
+  selectionKey() { const c = this.selection(); return c ? `${keyOf(c.change)}\n${c.steps.map(keyOf).join("\n")}` : ""; }
+  isUnseen(c, actor = actorOf(this.app)) { return !c.extra && (c.editor || "") !== actor && timeOf(c.at) > this.since; }
+  renderTitle() {
+    if (!this.heading) return;
+    this.heading.textContent = t("Changes to {name}", { name: titleOf(this.path) });
+    this.heading.title = this.path;
+  }
+  retitle() {
+    this.leaf.updateHeader?.();
+    this.titleEl?.setText?.(this.getDisplayText());
+    this.renderTitle();
+  }
+  nodesOf() {
+    const cut = this.range === "since" ? this.since : this.range === "week" ? Date.now() - 7 * DAY_MS : -Infinity;
+    return (this.all || []).filter(c => timeOf(c.at) > cut);
+  }
+  setRange(id) {
+    if (id === this.range || !this.all) return;
+    this.range = id;
+    const nodes = this.nodesOf(), keys = new Set(nodes.map(keyOf));
+    const kept = this.selected.length > 0 && this.selected.every(k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k)));
+    if (!kept) {
+      this.selected = this.sinceChange ? ["since"] : nodes[0] ? [keyOf(nodes[0])] : [];
+      this.anchor = this.selected[0] || "";
+    }
+    this.drawn = 0;
+    this.renderRail();
+    if (!kept) this.renderSelection();
+  }
+  setDisplay(patch) {
+    this.display = { ...this.display, ...patch };
+    try { this.app.saveLocalStorage?.(DISPLAY_KEY, this.display); } catch {}
+    if (this.model) this.renderDiff();
+  }
+  renderPeople() {
+    const eds = [...new Set((this.all || []).map(c => c.editor || ""))];
+    for (const l of [...this.filter]) if (!eds.includes(l)) this.filter.delete(l);
+    this.peopleFilter.update(eds.map(this.peopleIds));
+    this.peopleFilter.set([...this.filter].map(this.peopleIds));
+    this.people.hidden = eds.length < 2 || !this.lanes.title();
+    this.bar.fit();
+  }
+  dimmed(k, ed) { return this.filter.size > 0 && k !== "since" && !this.filter.has(ed); }
+  applyFilter() {
+    for (const r of this._rows()) r.classList.toggle("is-dimmed", this.dimmed(r.dataset.key, r.dataset.editor));
+    for (const n of this.graph?.querySelectorAll(".orbit-changes-node") || []) n.classList.toggle("is-dimmed", this.dimmed(n.dataset.key, n.dataset.editor));
+    if (this.model) this.renderDiff();
+  }
+  renderRail(host = this.railSurface?.content) {
+    if (!host || !this.all || this.closed) return;
+    const all = this.all, weekCut = Date.now() - 7 * DAY_MS;
+    this.rangeControl.setCount("since", all.filter(c => timeOf(c.at) > this.since).length);
+    this.rangeControl.setCount("week", all.filter(c => timeOf(c.at) > weekCut).length);
+    this.rangeControl.setCount("all", all.length);
+    this.rangeControl.set(this.range);
+    this.bar.fit();
+    this.changes = this.nodesOf();
+    this.offset = this.sinceChange ? 1 : 0;
+    if (!this.changes.length && !this.offset) {
+      this.more?.disconnect();
+      this.more = this.nodesEl = this.graph = null;
+      this.drawn = 0;
+      host.replaceChildren();
+      const emptyText = !all.length ? t("No changes to this note yet.")
+        : t(this.range === "since" ? "Nothing changed since you last looked." : "Nothing changed in the last 7 days.");
+      empty(host, {
+        icon: "git-compare", text: emptyText,
+        ...(all.length ? { action: { label: t("Show all changes"), variant: "quiet", size: "small", onClick: () => this.setRange("all") } } : {}),
+      });
+      return;
+    }
+    if (!this.nodesEl || this.nodesEl.parentNode !== host) {
+      host.replaceChildren();
+      this.more?.disconnect();
+      this.nodesEl = makeRows(host, { cols: "20px minmax(0, 1fr) auto auto" });
+      this.nodesEl.classList.add("orbit-changes-nodes");
+      this.nodesEl.setAttribute("role", "listbox");
+      this.nodesEl.setAttribute("aria-multiselectable", "true");
+      this.nodesEl.setAttribute("aria-label", t("History of changes"));
+      this.graph = svg(this.nodesEl, "svg", { width: GRAPH_PAD * 2, height: ROW_PX, "aria-hidden": "true" }, "orbit-changes-graph");
+      this.more = sentinel(host, { root: this.rail, more: () => this.drawMore(), label: left => t("Show {count} older changes", { count: left }) });
+    }
+    this.layout = laneLayout(this.changes);
+    const width = GRAPH_PAD * 2 + (this.layout.lanes - 1) * LANE_GAP;
+    this.nodesEl.style.setProperty("--orbit-changes-graph", `${width}px`);
+    this.graph.setAttribute("width", String(width));
+    this.syncRows(Math.max(this.drawn, nextCount(0, this.changes.length)));
+    if (!this.historyNotes.length) { this.notesEl?.remove(); this.notesEl = null; }
+    else {
+      if (!this.notesEl || this.notesEl.parentNode !== host) this.notesEl = el(host, "div", "orbit-changes-notes");
+      else host.appendChild(this.notesEl);
+      this.notesEl.replaceChildren();
+      for (const note of this.historyNotes) el(this.notesEl, "p", "orbit-ui-meta orbit-changes-note", String(note));
+    }
+  }
+  drawMore() { if (this.nodesEl && !this.closed) this.syncRows(nextCount(this.drawn, this.changes.length)); }
+  syncRows(count) {
+    const total = this.changes.length, drawn = Math.min(total, count);
+    const keys = [...(this.offset ? ["since"] : []), ...this.changes.slice(0, drawn).map(keyOf)];
+    const existing = new Map(this._rows().map(r => [r.dataset.key, r]));
+    let prev = this.graph;
+    keys.forEach((key, pos) => {
+      const idx = this.offset ? pos - 1 : pos;
+      let row = existing.get(key);
+      if (row) existing.delete(key);
+      else {
+        row = makeRow(this.nodesEl, { selected: this.selected.includes(key), onOpen: e => this.pick(key, Boolean(e?.shiftKey)) });
+        row.classList.add("orbit-changes-node-row");
+        row.removeAttribute("aria-current");
+        row.setAttribute("role", "option");
+      }
+      this.fillNode(row, idx);
+      if (prev.nextSibling !== row) this.nodesEl.insertBefore(row, prev.nextSibling);
+      prev = row;
+    });
+    for (const r of existing.values()) r.remove();
+    this.drawn = drawn;
+    this.markSelection();
+    this.drawGraph();
+    this.more?.update(total - drawn);
+    const missing = this.changes.slice(0, drawn).filter(c => !this.facts.has(keyOf(c)));
+    if (this.offset && !this.facts.has(keyOf(this.sinceChange))) missing.push(this.sinceChange);
+    void this.loadFacts(missing);
+  }
+  nodeSignature(idx) {
+    const since = idx < 0, c = since ? this.sinceChange : this.changes[idx], f = this.facts.get(keyOf(c));
+    const shown = f ? [f.added, f.removed, summaryText(f.summary)] : [];
+    if (since) return JSON.stringify(["since", keyOf(c), ...shown, this.unseen.map(i => [i.editor || "", this.lanes.name(i.editor || "")])]);
+    return JSON.stringify([keyOf(c), ...shown, this.lanes.name(c.editor || ""), relativeTime(timeOf(c.at)), this.versionComments?.get(keyOf(c))?.length || 0, language()]);
+  }
+  async loadComments() {
+    const path = this.path, comments = this.source ? null : identityApi(this.app)?.comments;
+    let threads = [];
+    try {
+      if (path && typeof this.source?.threads === "function") threads = await this.source.threads(this.app, path);
+      else if (path && typeof comments?.pathThreads === "function") threads = await comments.pathThreads(path);
+    } catch {}
+    if (this.closed || path !== this.path) return;
+    const ordered = (this.all || []).filter(c => !c.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at));
+    const recorded = threads.some(th => (th.comments || []).some(c => c.origin?.recorded && c.origin.version?.blob));
+    const versions = recorded ? await this.versionBlobs(ordered) : null;
+    if (this.closed || path !== this.path) return;
+    const byKey = new Map();
+    for (const thread of threads) {
+      for (const c of thread.comments || []) {
+        const at = Date.parse(c.origin?.at || c.createdAt || "");
+        if (!Number.isFinite(at) || c.deleted) continue;
+        const blob = c.origin?.recorded ? c.origin.version?.blob || "" : "";
+        let owner = blob && versions ? versions.get(blob) || ordered.find(ch => timeOf(ch.at) >= at) || null : null;
+        if (!blob || !versions) {
+          for (const ch of ordered) { if (timeOf(ch.at) <= at) owner = ch; else break; }
+        }
+        if (!owner) continue;
+        const k = keyOf(owner);
+        if (!byKey.has(k)) byKey.set(k, []);
+        byKey.get(k).push({ thread, comment: c });
+      }
+    }
+    const sig = JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])]));
+    if (sig === this.commentsSignature) return;
+    this.commentsSignature = sig;
+    this.versionComments = byKey;
+    if (this.nodesEl) this.syncRows(this.drawn);
+    if (this.model) this.renderDiff();
+  }
+  async versionBlobs(ordered) {
+    const key = ordered.map(c => specOf(c.head, c.path)).join("\n");
+    if (this.blobVersions?.key === key) return this.blobVersions.map;
+    let found = null;
+    try {
+      if (this.source) {
+        const s = await this.sourceSession(), m = typeof s.versions === "function" ? await s.versions(ordered) : null;
+        if (m instanceof Map) found = m;
+      } else {
+        const git = await this.reader(), specs = ordered.filter(c => SHA.test(c.head) && c.path).map(c => [specOf(c.head, c.path), c]);
+        const res = await git.blobs(specs.map(([s]) => s), { check: true });
+        found = new Map();
+        for (const [s, c] of specs) { const id = res.get(s)?.id; if (id && !found.has(id)) found.set(id, c); }
+      }
+    } catch {}
+    if (found) this.blobVersions = { key, map: found };
+    return found;
+  }
+  versionNotes(host) {
+    const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];
+    if (!list.length) return;
+    const box = el(host, "section", "orbit-changes-comments");
+    box.setAttribute("aria-label", t("Comments written on this version"));
+    el(box, "h4", "orbit-changes-comments-title", t("Comments written on this version ({count})", { count: list.length }));
+    for (const { thread, comment } of list) {
+      const item = el(box, "article", "orbit-changes-comment"), head = el(item, "div", "orbit-changes-comment-head");
+      this.lanes.author(head, comment);
+      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      el(item, "p", "orbit-changes-comment-body", clip(String(comment.body || ""), 240));
+      const quote = String(comment.origin?.quote || "");
+      if (quote) el(item, "blockquote", "orbit-changes-comment-quote", clip(quote, 300));
+      button(item, {
+        label: t("Open the thread"), icon: "message-square", variant: "link", size: "small",
+        onClick: () => {
+          const api = this.app.plugins?.plugins?.["orbit-comments"]?.api, target = { topicId: thread.id, commentId: comment.id };
+          const fail = e => new Notice(shownError(e, t("This change is unavailable.")));
+          const call = typeof this.source?.reveal === "function" ? this.source.reveal(this.app, target)
+            : typeof api?.reveal === "function" ? api.reveal(target) : null;
+          if (call) void Promise.resolve(call).catch(fail);
+        },
+      }).dataset.action = "open-thread";
+    }
+  }
+  fillNode(row, idx) {
+    const since = idx < 0, c = since ? this.sinceChange : this.changes[idx], key = since ? "since" : keyOf(c);
+    const ed = since ? "" : c.editor || "", facts = this.facts.get(keyOf(c));
+    Object.assign(row.dataset, { key, change: since ? "since" : c.head, editor: ed, lane: String(since ? 0 : this.layout.lane[idx]) });
+    if (!since) {
+      row.classList.toggle("is-unseen", this.isUnseen(c));
+      row.classList.toggle("is-dimmed", this.dimmed(key, ed));
+    }
+    const sig = this.nodeSignature(idx);
+    if (this.rowSignatures.get(row) === sig) return row;
+    this.rowSignatures.set(row, sig);
+    row.replaceChildren();
+    const lead = cell(row, "mod-icon");
+    if (since) {
+      el(lead, "span", "orbit-changes-since-icon").appendChild(this.glyph("history"));
+      cell(row, "mod-title", t("Since you last looked"));
+      cell(row, "mod-meta");
+      stats(cell(row, "mod-num"), facts);
+      const detail = cell(row, "mod-detail"), eds = [...new Set(this.unseen.map(i => i.editor || ""))];
+      avatarStack(detail, eds, { renderPerson: (p, l) => this.lanes.render(p, l, {}) });
+      el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} \u00b7 ${eds.map(l => this.lanes.name(l)).join(sep())}`);
+      return row;
+    }
+    this.lanes.render(lead, ed, {});
+    cell(row, "mod-title", this.lanes.name(ed));
+    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(c.at);
+    stats(cell(row, "mod-num"), facts);
+    const detail = cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
+    detail.title = detail.textContent;
+    const notes = this.versionComments?.get(key)?.length || 0;
+    if (notes) {
+      const mark = el(detail, "span", "orbit-changes-comment-mark");
+      const label = t("{count} comments were written on this version", { count: notes });
+      mark.appendChild(this.glyph("message-square"));
+      el(mark, "span", "", String(notes));
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", label);
+      mark.title = label;
+      detail.prepend(mark);
+    }
+    return row;
+  }
+  drawGraph() {
+    if (!this.graph || !this.layout) return;
+    const { lane, edges } = this.layout, offset = this.offset, graph = this.graph;
+    const w = Number(graph.getAttribute("width")), h = (this.drawn + offset) * ROW_PX;
+    const x = i => GRAPH_PAD + (i < 0 ? 0 : lane[i]) * LANE_GAP;
+    const y = i => (i < 0 ? 0 : i + offset) * ROW_PX + ROW_PX / 2;
+    const hueOf = typeof this.lanes.hue === "function" ? this.lanes.hue : personColor;
+    const tint = (n, l) => { if (l) n.style.setProperty("--orbit-person-hue", String(hueOf(l))); else n.classList.add("is-unknown"); return n; };
+    graph.replaceChildren();
+    graph.setAttribute("height", String(h));
+    graph.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    for (const e of edges) {
+      if (e.to >= this.drawn || (e.to < 0 && !offset)) continue;
+      const y1 = e.from < this.drawn ? y(e.from) : h + ROW_PX, br = e.branch >= 0;
+      const p = svg(graph, "path", { d: edgePath(x(e.from), y1, x(e.to), y(e.to), br && e.to === e.branch) }, `orbit-changes-edge${br ? " is-branch" : ""}`);
+      if (br) tint(p, this.changes[e.branch].editor || "");
+    }
+    const node = (i, key, ed, state) => {
+      const g = svg(graph, "g", { transform: `translate(${x(i)} ${y(i)})` }, `orbit-changes-node ${state}`);
+      if (i >= 0) tint(g, ed);
+      Object.assign(g.dataset, { key, editor: ed });
+      g.classList.toggle("is-selected", this.selected.includes(key));
+      g.classList.toggle("is-dimmed", this.dimmed(key, ed));
+      svg(g, "circle", { r: 8.5 }, "orbit-changes-halo");
+      if (i < 0) svg(g, "rect", { x: -4.5, y: -4.5, width: 9, height: 9, rx: 1.5, transform: "rotate(45)" }, "orbit-changes-mark");
+      else svg(g, "circle", { r: 4.5 }, "orbit-changes-mark");
+    };
+    if (offset) node(-1, "since", "", "is-since");
+    for (let i = 0; i < this.drawn; i++) {
+      const c = this.changes[i];
+      node(i, keyOf(c), c.editor || "", this.isUnseen(c) ? "is-unseen" : "is-seen");
+    }
+  }
+  async loadFacts(list) {
+    const wanted = uniqueChanges(list).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
+    if (!wanted.length || this.closed) return;
+    for (const c of wanted) this.factsPending.add(keyOf(c));
+    let texts;
+    try { texts = await (await this.textReader())(wanted); }
+    catch (err) { for (const c of wanted) this.factsPending.delete(keyOf(c)); this._report("info", "changes.facts-failed", err); return; }
+    if (this.closed) return;
+    await sliceWork([...texts], ([c, pair]) => {
+      const k = keyOf(c), diff = lineDiff(pair.before, pair.after, { words: false, oidA: baseSpecOf(c), oidB: specOf(c.head, c.path) });
+      this.facts.set(k, { ...sizes(diff), summary: changeSummary(diff, c) });
+      this.factsPending.delete(k);
+      if (this.closed || !this.nodesEl) return;
+      if (this.sinceChange && k === keyOf(this.sinceChange)) { const s = this._rowEl("since"); if (s) this.fillNode(s, -1); }
+      const idx = this.changes.findIndex(i => keyOf(i) === k), r = idx >= 0 ? this._rowEl(k) : null;
+      if (r) this.fillNode(r, idx);
+    }, { win: this.contentEl.ownerDocument.defaultView });
+    for (const c of wanted) this.factsPending.delete(keyOf(c));
+  }
+  pick(key, extend = false) {
+    const order = this._rows().map(r => r.dataset.key).filter(i => i !== "since");
+    if (extend && key !== "since" && this.anchor) this.selected = rangeKeys(order, this.anchor === "since" ? order[0] : this.anchor, key, true);
+    else { this.selected = [key]; this.anchor = key; }
+    this.markSelection(key);
+    this.renderSelection();
+  }
+  markSelection(focus = this.anchor) {
+    const rows = this._rows();
+    const stop = rows.find(r => r.dataset.key === focus) || rows.find(r => this.selected.includes(r.dataset.key)) || rows[0] || null;
+    for (const r of rows) {
+      const on = this.selected.includes(r.dataset.key);
+      r.classList.toggle("is-selected", on);
+      r.setAttribute("aria-selected", String(on));
+      r.tabIndex = r === stop ? 0 : -1;
+    }
+    for (const n of this.graph?.querySelectorAll(".orbit-changes-node") || []) n.classList.toggle("is-selected", this.selected.includes(n.dataset.key));
+  }
+  railKey(e) {
+    const rows = this._rows(), at = rows.indexOf(e.target.closest?.(".orbit-changes-node-row"));
+    if (at < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const idx = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+    rows[idx].focus();
+    this.pick(rows[idx].dataset.key, e.shiftKey);
+  }
+  selection() {
+    if (this.selected[0] === "since") return this.sinceChange ? { since: true, steps: this.sinceSteps, change: this.sinceChange } : null;
+    const steps = (this.all || []).filter(c => this.selected.includes(keyOf(c)));
+    return steps.length ? { since: false, steps, change: steps.length === 1 ? steps[0] : netChange(steps) } : null;
+  }
+  renderSelection() {
+    if (!this.diffLoad) return Promise.resolve(null);
+    const chosen = this.selection();
+    if (!chosen) { this.model = null; return this.diffLoad.request(async () => null, { keepValue: false }); }
+    return this.diffLoad.request(({ signal, progress }) => this.loadModel(chosen, { signal, progress }));
+  }
+  keepText(key, pair) {
+    const bytes = textBytes(pair);
+    if (this.texts.has(key)) { this.textCacheBytes -= this.texts.get(key).bytes; this.texts.delete(key); }
+    if (bytes > CHANGES_TEXT_CACHE_BYTES) return;
+    this.texts.set(key, { before: pair.before, after: pair.after, bytes });
+    this.textCacheBytes += bytes;
+    for (const [old, e] of this.texts) {
+      if (this.textCacheBytes <= CHANGES_TEXT_CACHE_BYTES) break;
+      this.texts.delete(old);
+      this.textCacheBytes -= e.bytes;
+    }
+  }
+  async loadModel(chosen, { signal, progress }) {
+    const started = Date.now();
+    try {
+      const readMany = await this.textReader(), readOne = await this.changeReader();
+      const eds = new Set(chosen.steps.map(s => s.editor || ""));
+      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])]), local = new Map();
+      for (const c of needed) { const kept = this.texts.get(keyOf(c)); if (kept) local.set(keyOf(c), kept); }
+      const missing = needed.filter(c => !local.has(keyOf(c)));
+      for (let i = 0; i < missing.length; i += TEXT_BATCH) {
+        if (signal.aborted || this.closed) return null;
+        for (const [c, pair] of await readMany(missing.slice(i, i + TEXT_BATCH))) { local.set(keyOf(c), pair); this.keepText(keyOf(c), pair); }
+        if (missing.length > TEXT_BATCH) progress({ done: Math.min(i + TEXT_BATCH, missing.length), total: missing.length });
+      }
+      if (signal.aborted || this.closed) return null;
+      let texts = local.get(keyOf(chosen.change));
+      if (!texts) {
+        const s = await readOne(chosen.change);
+        texts = { before: s.before, after: s.after ?? "" };
+        local.set(keyOf(chosen.change), texts);
+        this.keepText(keyOf(chosen.change), texts);
+      }
+      const owners = eds.size > 1 ? await this.lineOwnersOf(chosen.steps, local, signal) : { only: [...eds][0] ?? "" };
+      if (!owners || signal.aborted || this.closed) return null;
+      const diff = lineDiff(texts.before, texts.after, { words: false, oidA: baseSpecOf(chosen.change), oidB: specOf(chosen.change.head, chosen.change.path) });
+      report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
+      return { chosen, diff, owners, size: sizes(diff), hunkOwnersCache: new WeakMap() };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      this._report("warn", "changes.diff-failed", err);
+      throw shownError(err, this.failedText());
+    }
+  }
+  async lineOwnersOf(steps, local, signal) {
+    const owners = { added: new Map(), removed: new Map() };
+    const ordered = [...steps].reverse().map(s => {
+      const p = local.get(keyOf(s));
+      return p && typeof p.after === "string" ? { before: p.before, after: p.after, editor: s.editor || "" } : null;
+    }).filter(Boolean);
+    const { done } = await sliceWork(ordered, s => { lineOwners([s], owners); }, { win: this.contentEl.ownerDocument.defaultView, signal });
+    return done ? owners : null;
+  }
+  ownersOf(h) {
+    const { owners, diff, hunkOwnersCache } = this.model;
+    if (owners.only !== undefined) return [owners.only];
+    let c = hunkOwnersCache?.get(h);
+    if (!c) { c = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, c); }
+    return c;
+  }
+  renderPaneEmpty(host) {
+    if (!this.all || this.all.length) return;
+    if (typeof this.source?.empty === "function") this.source.empty(host, this.historyState);
+    else empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
+  }
+  renderDiff({ host = this.diffSurface?.content, model = this.model, top = false } = {}) {
+    if (!host || !model || this.closed) return;
+    this.model = model;
+    const { diff } = model, scroll = top ? 0 : this.pane.scrollTop;
+    this.observer.disconnect();
+    this.lazy = new Map();
+    host.replaceChildren();
+    this.pane.classList.toggle("is-split", this.split);
+    this.caption(host);
+    this.versionNotes(host);
+    const hunks = this.filter.size ? diff.hunks.filter(h => this.ownersOf(h).some(l => this.filter.has(l))) : diff.hunks;
+    let props = this.display.props;
+    if (!props) {
+      const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b);
+      if (hunks.some(h => h.a0 <= endA || h.b0 <= endB)) {
+        const before = matterOf(diff.a, endA, parseYaml), after = matterOf(diff.b, endB, parseYaml);
+        if (before && after) this.properties(host, propertyChanges(before, after));
+        else props = true;
+      }
+    }
+    const shown = diffModel(diff, { hunks, props });
+    this.old = shown.old;
+    if (!diff.hunks.length) empty(host, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
+    else if (!shown.segments.length) {
+      empty(host, this.filter.size && !hunks.length ? this.lanes.none() : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
+    }
+    let rows = 0;
+    for (const seg of shown.segments) {
+      if (seg.type === "fold") { this.fold(host, seg); continue; }
+      const box = el(host, "div", "orbit-changes-block");
+      const count = seg.rows.reduce((s, r) => s + (r.kind === "change" ? (this.split ? Math.max(r.removed.length, r.added.length) : r.removed.length + r.added.length) : 1), 0);
+      box.dataset.owners = [...new Set(seg.hunks.flatMap(h => this.ownersOf(h)))].join(" ");
+      if (rows < EAGER_ROWS) this.fillBlock(box, seg);
+      else {
+        box.classList.add("is-pending");
+        box.style.minHeight = `${count * LINE_PX + HEAD_PX}px`;
+        this.lazy.set(box, seg);
+        this.observer.observe(box);
+      }
+      rows += count;
+    }
+    this.pane.scrollTop = scroll;
+  }
+  reveal(entries) {
+    for (const e of entries) {
+      const seg = e.isIntersecting ? this.lazy?.get(e.target) : null;
+      if (!seg) continue;
+      this.lazy.delete(e.target);
+      this.observer.unobserve(e.target);
+      e.target.classList.remove("is-pending");
+      e.target.style.minHeight = "";
+      this.fillBlock(e.target, seg);
+    }
+  }
+  caption(host) {
+    const { chosen, size } = this.model, line = el(host, "div", "orbit-ui-meta orbit-changes-caption");
+    if (chosen.since) el(line, "span", "orbit-changes-caption-title", t("Changes since you last looked"));
+    else if (chosen.steps.length === 1) {
+      const who = el(line, "span", "orbit-ui-meta-plain orbit-changes-caption-who");
+      this.lanes.render(who, chosen.change.editor || "", {});
+      el(who, "span", "orbit-changes-caption-title", this.lanes.name(chosen.change.editor || ""));
+    } else el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(s => this.lanes.name(s.editor || "")))].join(sep()));
+    const count = chosen.since ? this.unseen.length : chosen.steps.length, first = chosen.steps.at(-1), last = chosen.steps[0];
+    if (count > 1) el(line, "span", "", t("{count} changes", { count }));
+    const span = count > 1 && first !== last, startAt = first?.firstAt || first?.at;
+    const time = el(line, "time", "", span ? `${relativeTime(timeOf(startAt))} \u2013 ${relativeTime(timeOf(last.at))}` : relativeTime(timeOf(chosen.change.at)));
+    time.title = span ? `${exactTime(startAt)} \u2013 ${exactTime(last.at)}` : exactTime(chosen.change.at);
+    stats(line, size);
+  }
+  properties(host, list) {
+    if (!list.length) return;
+    const row = el(host, "div", "orbit-changes-props"), { chip } = __orbitUse("orbit-core/ui/controls.js");
+    el(row, "span", "orbit-changes-props-label", t("Properties"));
+    for (const i of list) {
+      const val = i.kind === "list" ? [...i.added.map(x => `+ ${x}`), ...i.removed.map(x => `\u2212 ${x}`)].join(" ")
+        : i.kind === "added" ? `+ ${i.to}` : i.kind === "removed" ? `\u2212 ${i.from}` : `${i.from} \u2192 ${i.to}`;
+      const node = chip(row, { text: i.key, tone: "gray", title: `${i.key}: ${val}` });
+      node.classList.add("orbit-changes-prop");
+      node.dataset.key = i.key;
+      node.firstElementChild?.classList.add("orbit-changes-prop-key");
+      el(node, "span", "orbit-changes-prop-value", val);
+    }
+  }
+  fillBlock(box, seg) {
+    const { diff } = this.model, head = el(box, "div", "orbit-changes-context"), trail = seg.trail;
+    head.appendChild(this.glyph("hash"));
+    el(head, "span", "orbit-changes-trail", trail.length ? `${trail.length > 2 ? "\u2026 \u203a " : ""}${trail.slice(-2).join(" \u203a ")}` : titleOf(this.path));
+    const owners = [...new Set(seg.hunks.flatMap(h => this.ownersOf(h)))];
+    if (this.model.owners.only === undefined && owners.length) avatarStack(head, owners, { renderPerson: (p, l) => this.lanes.render(p, l, {}) });
+    const added = new Map(), removed = new Map();
+    for (const h of seg.hunks) for (const pair of hunkWords(diff, h) || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
+    for (const row of seg.rows) {
+      if (row.kind === "context") { this.line(box, "context", row.a, row.b, diff.b[row.b]); continue; }
+      if (!this.split) {
+        for (const a of row.removed) this.line(box, "removed", a, -1, diff.a[a], removed.get(a));
+        for (const b of row.added) this.line(box, "added", -1, b, diff.b[b], added.get(b));
+        continue;
+      }
+      for (let k = 0; k < Math.max(row.removed.length, row.added.length); k++) {
+        const a = row.removed[k], b = row.added[k], pair = el(box, "div", "orbit-changes-pair");
+        this._cell(pair, "orbit-changes-half", a === undefined ? "empty" : "removed", a, diff.a[a], removed.get(a));
+        this._cell(pair, "orbit-changes-half", b === undefined ? "empty" : "added", b, diff.b[b], added.get(b));
+      }
+    }
+  }
+  _cell(parent, cls, kind, idx, text = "", ranges = null, showNum = true) {
+    const node = el(parent, "div", `${cls} is-${kind}`);
+    el(node, "span", "orbit-changes-sign", kind === "added" ? "+" : kind === "removed" ? "\u2212" : "");
+    el(node, "span", "orbit-changes-num", showNum && kind !== "empty" && Number.isInteger(idx) && idx >= 0 ? String(idx + 1) : "");
+    if (kind === "empty") el(node, "span", "orbit-changes-text");
+    else lineText(node, text ?? "", ranges, kind === "added" ? "ins" : "del");
+  }
+  line(parent, kind, a, b, text, ranges) {
+    if (this.split) {
+      const p = el(parent, "div", "orbit-changes-pair");
+      this._cell(p, "orbit-changes-half", "context", a, text);
+      this._cell(p, "orbit-changes-half", "context", b, text);
+      return;
+    }
+    this._cell(parent, "orbit-changes-line", kind, b, text, ranges, kind !== "removed");
+  }
+  fold(host, seg) {
+    const { diff } = this.model, holder = el(host, "div", "orbit-changes-fold-run");
+    const upper = el(holder, "div", "orbit-changes-unfolded");
+    const btn = button(holder, { icon: "unfold-vertical", label: " ", variant: "quiet" });
+    const lower = el(holder, "div", "orbit-changes-unfolded");
+    btn.classList.add("orbit-changes-fold");
+    btn.dataset.action = "unfold";
+    const label = btn.lastChild;
+    label?.classList?.add("orbit-changes-fold-label");
+    let from = seg.from, to = seg.to;
+    const show = (p, s, e, before = null) => {
+      const frag = p.ownerDocument.createDocumentFragment();
+      for (let j = s; j < e; j++) this.line(frag, "context", this.old[j], j, diff.b[j]);
+      p.insertBefore(frag, before);
+    };
+    const update = () => {
+      const left = to - from;
+      label.textContent = t("{count} unchanged lines", { count: left });
+      btn.dataset.hidden = String(left);
+      btn.setAttribute("aria-label", t("{count} unchanged lines. Show {more} more.", { count: left, more: Math.min(UNFOLD, left) }));
+    };
+    btn.addEventListener("click", () => {
+      if (to - from <= UNFOLD) { show(upper, from, to); holder.replaceChildren(...upper.childNodes, ...lower.childNodes); return; }
+      if (seg.leading) { show(lower, to - UNFOLD, to, lower.firstChild); to -= UNFOLD; }
+      else if (seg.trailing) { show(upper, from, from + UNFOLD); from += UNFOLD; }
+      else { show(upper, from, from + UNFOLD / 2); show(lower, to - UNFOLD / 2, to, lower.firstChild); from += UNFOLD / 2; to -= UNFOLD / 2; }
+      update();
+    });
+    update();
+  }
+  async highlight() {
+    const chosen = this.selection();
+    if (!chosen) return false;
+    let ok = false;
+    const read = this.source ? { read: c => this.sourceSession().then(s => s.read(c)), valid: c => this.source.valid(c) } : {};
+    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null, ...read })); }
+    catch (err) { this._report("info", "changes.highlight-failed", err); }
+    if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
+    return ok;
+  }
+}
+
+module.exports = { ChangesView, renamedPath, CHANGES_TEXT_CACHE_BYTES };
+
+},
+"orbit-core/ui/controls.js": (module, exports) => {
+"use strict";
+const { Platform } = require("obsidian");
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+
+const CONTROLS_CATALOG = () => __orbitUse("orbit-core/locales/shared/controls.js");
+registerCatalogs?.([CONTROLS_CATALOG]);
+
+const LIVE_TIME_INTERVAL_MS = 60000, LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
+const MENU_SEARCH_MIN_OPTIONS = 9, MENU_TYPEAHEAD_RESET_MS = 700;
+const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
+const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
+const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
+const MARK_TONES = new Set(["muted", "accent", "success", "warning", "error"]);
+const BANNER_ICONS = { info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" };
+const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192" };
+const MAC_KEYS = { ...ARROWS, Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Backspace: "\u232b", Delete: "\u2326", Tab: "\u21e5" };
+const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
+
+const ensureStyles = doc => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, "controls");
+const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
+const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
+const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
+const toneOf = (tone, fb) => (CONTROL_TONES.includes(tone) ? tone : fb);
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+const nextId = (doc, p) => `${p}-${++uiState(doc).pickerSerial}`;
+const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase();
+
+function toneTriple(hex) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
+  if (!m) return "";
+  const d = m[1].length === 3 ? [...m[1]].map(c => c + c).join("") : m[1];
+  return [0, 2, 4].map(i => parseInt(d.slice(i, i + 2), 16)).join(", ");
+}
+
+function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", `orbit-ui-chip${size === "s" ? " mod-small" : ""}${outline ? " mod-outline" : ""}`);
+  const triple = toneTriple(hex);
+  if (triple) { el.dataset.tone = "hex"; el.style.setProperty("--orbit-ui-tone", triple); }
+  else el.dataset.tone = toneOf(tone, "gray");
+  if (icon) iconSlot(el, icon, "orbit-ui-chip-icon");
+  kit.el(el, "span", "orbit-ui-chip-label", text);
+  if (title) el.title = String(title);
+  return el;
+}
+
+function count(parent, value, { accent = false } = {}) {
+  ensureStyles(parent.ownerDocument);
+  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value == null || value === false ? "" : String(value));
+}
+
+function dot(parent, { tone = "accent", label = "" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", "orbit-ui-dot");
+  el.dataset.tone = toneOf(tone, "accent");
+  kit.setAttrs(el, label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" });
+  return el;
+}
+
+function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
+  if (!Array.isArray(keys)) return String(keys ?? "");
+  const names = mac ? MAC_KEYS : OTHER_KEYS;
+  return keys.map(k => names[k] ?? (String(k).length === 1 ? String(k).toUpperCase() : String(k))).join(mac ? "" : "+");
+}
+function kbd(parent, keys) { ensureStyles(parent.ownerDocument); return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys)); }
+
+function kind(parent, { icon, label = "", tone = "gray" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "span", "orbit-ui-kind");
+  let shownIcon;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "icon") && next.icon !== shownIcon) { el.replaceChildren(); drawIcon(el, next.icon); shownIcon = next.icon; }
+    if (Object.hasOwn(next, "tone")) el.dataset.tone = toneOf(next.tone, "gray");
+    if (Object.hasOwn(next, "label")) {
+      const name = String(next.label ?? "");
+      if (name) { el.setAttribute("role", "img"); el.setAttribute("aria-label", name); el.removeAttribute("aria-hidden"); }
+      else { el.removeAttribute("role"); el.removeAttribute("aria-label"); el.setAttribute("aria-hidden", "true"); }
+    }
+  }
+  set({ icon, label, tone });
+  return { el, set };
+}
+
+function liveTime(el, at, { format, now = Date.now } = {}) {
+  const doc = el.ownerDocument, win = doc.defaultView;
+  const reg = typeof doc[LIVE_TIME_REGISTRY_KEY]?.entries?.set === "function"
+    ? doc[LIVE_TIME_REGISTRY_KEY] : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
+  let time = at;
+  const stopTimer = () => { if (reg.timer) win?.clearInterval?.(reg.timer); reg.timer = 0; };
+  const refresh = () => {
+    const rel = kit.relativeTime(time, now()), text = rel && typeof format === "function" ? format(rel) : rel;
+    if (el.textContent !== text) el.textContent = text;
+  };
+  const stamp = () => {
+    if (el.tagName !== "TIME") return;
+    const ms = typeof time === "string" ? Date.parse(time) : Number(time);
+    if (Number.isFinite(ms) && ms > 0) el.setAttribute("datetime", new Date(ms).toISOString());
+    else el.removeAttribute("datetime");
+  };
+  const start = () => {
+    reg.entries.set(el, refresh);
+    if (!reg.timer && typeof win?.setInterval === "function") {
+      reg.timer = win.setInterval(() => {
+        for (const [node, fn] of reg.entries) {
+          if (!node.isConnected) { reg.entries.delete(node); continue; }
+          try { fn(); } catch { reg.entries.delete(node); }
+        }
+        if (!reg.entries.size) stopTimer();
+      }, LIVE_TIME_INTERVAL_MS);
+    }
+  };
+  const stop = () => { if (reg.entries.get(el) === refresh) reg.entries.delete(el); if (!reg.entries.size) stopTimer(); };
+  stamp();
+  refresh();
+  start();
+  return { el, stop, set(next) { time = next; stamp(); refresh(); if (reg.entries.get(el) !== refresh) start(); } };
+}
+
+function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const cur = { state: "fresh", at: undefined, text: "" };
+  const btn = kit.iconButton(parent, { icon: "refresh-cw", label: label || t("Refresh"), expand: true, size, onClick: e => { if (cur.state !== "loading") onRefresh?.(e); } });
+  btn.classList.add("orbit-ui-freshness");
+  btn.dataset.action = "refresh";
+  const labelEl = [...btn.children].find(c => c.classList?.contains("orbit-ui-btn-label")) || kit.el(btn, "span", "orbit-ui-btn-label");
+  kit.el(btn, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
+  let clock = null;
+  const labels = { loading: () => t("Updating\u2026"), offline: () => t("Offline"), limited: () => t("Request limit reached"), error: () => t("Couldn't update"), waiting: () => t("Waiting\u2026") };
+  function set(next = {}) {
+    if (Object.hasOwn(next, "state")) cur.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
+    if (Object.hasOwn(next, "at")) cur.at = next.at;
+    if (Object.hasOwn(next, "text")) cur.text = String(next.text ?? "");
+    else if (Object.hasOwn(next, "state")) cur.text = "";
+    btn.dataset.state = cur.state;
+    btn.classList.toggle("is-open", cur.state === "offline" || cur.state === "limited" || cur.state === "error");
+    if (cur.state === "loading") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
+    const ms = typeof cur.at === "string" ? Date.parse(cur.at) : Number(cur.at);
+    if ((cur.state === "fresh" || cur.state === "stale") && Number.isFinite(ms) && ms > 0) {
+      if (clock) clock.set(cur.at); else clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now });
+      return;
+    }
+    clock?.stop();
+    clock = null;
+    labelEl.textContent = cur.text || labels[cur.state]?.() || label || t("Refresh");
+  }
+  set({ state, at, text });
+  return { el: btn, set, destroy: () => { clock?.stop(); clock = null; } };
+}
+
+function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "button", "orbit-ui-new-items");
+  el.type = "button";
+  el.dataset.action = "new-items";
+  if (icon) iconSlot(el, icon, "orbit-ui-new-items-icon");
+  const labelEl = kit.el(el, "span", "orbit-ui-new-items-label");
+  el.addEventListener("click", e => { e.stopPropagation(); onClick?.(e); });
+  const set = next => {
+    const v = Math.max(0, Math.floor(Number(next) || 0));
+    el.hidden = v === 0;
+    el.dataset.count = String(v);
+    labelEl.textContent = v ? (typeof text === "function" ? text(v) : t("{count} new", { count: v })) : "";
+  };
+  set(initial);
+  return { el, set };
+}
+
+function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const name = String(label || id || ""), el = kit.el(parent, "span", "orbit-ui-person-chip");
+  el.dataset.id = String(id ?? "");
+  let body = el;
+  if (typeof onClick === "function") {
+    body = kit.button(el, { variant: "quiet", onClick: e => onClick(e, id) });
+    body.classList.remove("mod-icon");
+    body.classList.add("orbit-ui-person-chip-open");
+    body.dataset.action = "open";
+    el.classList.add("mod-action");
+  }
+  const face = kit.el(body, "span", "orbit-ui-person-chip-avatar");
+  face.setAttribute("aria-hidden", "true");
+  if (typeof avatar === "function") avatar(face, id);
+  if (!face.childElementCount) face.remove();
+  kit.el(body, "span", "orbit-ui-person-chip-name", name);
+  if (note) kit.el(body, "span", "orbit-ui-person-chip-note", note);
+  if (typeof onRemove === "function") {
+    el.classList.add("mod-removable");
+    const rm = kit.iconButton(el, { icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small", onClick: e => { e.stopPropagation(); onRemove(e, id); } });
+    rm.classList.add("orbit-ui-person-chip-remove");
+    rm.dataset.action = "remove";
+  }
+  return el;
+}
+
+function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const act = typeof onClick === "function", el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
+  if (act) { el.type = "button"; el.addEventListener("click", e => { e.stopPropagation(); onClick(e, el); }); }
+  if (icon) iconSlot(el, icon, "orbit-ui-mark-icon");
+  if (text != null && text !== "") kit.el(el, "span", "orbit-ui-mark-text", text);
+  if (MARK_TONES.has(tone)) el.dataset.tone = tone;
+  if (action) el.dataset.action = action;
+  if (label) { el.setAttribute("aria-label", label); if (!act) el.setAttribute("role", "img"); }
+  return el;
+}
+
+function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", `orbit-ui-action-bar${float ? " mod-float" : ""}`);
+  kit.setAttrs(el, { role: "group", "aria-label": label || null });
+  el.dataset.reveal = reveal === "always" ? "always" : "hover";
+  if (float) parent.classList.add("orbit-ui-action-host");
+  const buttons = new Map();
+  const add = ({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) => {
+    const btn = kit.iconButton(el, { icon, label: name, size: "small", pressed, onClick: e => { e.stopPropagation(); onClick?.(e, btn); } });
+    if (action) { btn.dataset.action = action; buttons.set(action, btn); }
+    btn.disabled = Boolean(disabled);
+    return btn;
+  };
+  for (const a of actions) add(a);
+  return { el, add, buttons };
+}
+
+function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", "orbit-ui-banner"), lead = kit.el(el, "span", "orbit-ui-banner-icon");
+  lead.setAttribute("aria-hidden", "true");
+  const body = kit.el(el, "div", "orbit-ui-banner-body"), textEl = kit.el(body, "div", "orbit-ui-banner-text");
+  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix"), bar = kit.el(body, "div", "orbit-ui-banner-actions");
+  for (const a of actions) {
+    const btn = kit.button(bar, { label: a.label, icon: a.icon, variant: a.variant || "", size: "small", disabled: a.disabled, onClick: e => a.onClick?.(e) });
+    if (a.action) btn.dataset.action = a.action;
+  }
+  bar.hidden = !bar.childElementCount;
+  if (typeof onClose === "function") {
+    const close = kit.iconButton(el, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: e => onClose(e) });
+    close.classList.add("orbit-ui-banner-close");
+    close.dataset.action = "dismiss";
+  }
+  let shownTone = "", chosenIcon, drawnIcon;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "tone")) {
+      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
+      el.dataset.tone = shownTone;
+      if (live) el.setAttribute("role", shownTone === "error" ? "alert" : "status");
+    }
+    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
+    const wanted = chosenIcon || BANNER_ICONS[shownTone];
+    if (wanted !== drawnIcon) { lead.replaceChildren(); drawIcon(lead, copyIcon(wanted)); drawnIcon = wanted; }
+    if (Object.hasOwn(next, "text")) {
+      textEl.replaceChildren();
+      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l != null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
+    }
+    if (Object.hasOwn(next, "fix")) { fixEl.textContent = String(next.fix ?? ""); fixEl.hidden = !fixEl.textContent; }
+  }
+  set({ tone, icon, text, fix });
+  return { el, body, set, remove: () => el.remove() };
+}
+
+function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  ensureStyles(parent.ownerDocument);
+  const el = kit.el(parent, "div", "orbit-ui-error-state");
+  if (announce) el.setAttribute("role", "alert");
+  iconSlot(el, icon, "orbit-ui-error-state-icon");
+  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title"), detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
+  if (typeof retry === "function") kit.button(el, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: e => retry(e) }).dataset.action = "retry";
+  const box = kit.el(el, "details", "orbit-ui-error-state-details");
+  kit.el(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
+  const detailsEl = kit.el(box, "div", "orbit-ui-error-state-trace");
+  const set = (next = {}) => {
+    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
+    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
+    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
+  };
+  set({ title, detail, details });
+  return { el, set, remove: () => el.remove() };
+}
+
+function menuButton(parent, {
+  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size,
+  placement = "bottom-start", width, search, placeholder = "", field = "", disabled = false,
+} = {}) {
+  registerCatalogs?.([CONTROLS_CATALOG]);
+  const doc = parent.ownerDocument;
+  ensureStyles(doc);
+  let choices = [...options], current = value, menu = null;
+  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
+  trigger.classList.remove("mod-icon");
+  trigger.classList.add("orbit-ui-menu-button");
+  if (quiet && flush) trigger.classList.add("mod-flush");
+  kit.setAttrs(trigger, { "aria-haspopup": "listbox", "aria-expanded": "false" });
+  if (field) trigger.dataset.field = field;
+  const chevron = trigger.firstChild;
+  const name = label && !showLabel ? kit.el(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
+  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"), text = kit.el(trigger, "span", "orbit-ui-btn-label");
+  lead.setAttribute("aria-hidden", "true");
+  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
+
+  const selected = () => choices.find(o => sameId(o.id, current)) || null;
+  function render() {
+    const opt = selected();
+    trigger.dataset.value = opt ? String(opt.id) : "";
+    lead.replaceChildren();
+    const leadIcon = opt ? opt.icon ?? icon : icon;
+    if (leadIcon) drawIcon(lead, copyIcon(leadIcon));
+    else if (opt?.tone) kit.el(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(opt.tone, "gray");
+    if (opt?.tone) lead.dataset.tone = toneOf(opt.tone, "gray"); else delete lead.dataset.tone;
+    lead.hidden = !lead.childElementCount;
+    const valText = opt ? String(opt.label ?? opt.id) : placeholder || t("Choose\u2026");
+    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valText }) : valText;
+    trigger.classList.toggle("is-placeholder", !opt);
+  }
+  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
+  function close({ focus = true } = {}) {
+    const cur = menu;
+    menu = null;
+    if (cur?.handle?.el?.isConnected) cur.handle.close(focus ? "close" : "quiet");
+    trigger.setAttribute("aria-expanded", "false");
+    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
+  }
+  function choose(opt) {
+    if (!opt || opt.disabled) return;
+    const changed = !sameId(opt.id, current);
+    current = opt.id;
+    render();
+    close();
+    if (changed) onChange?.(opt.id);
+  }
+  function open({ from = "selected" } = {}) {
+    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
+    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
+    const state = { handle: null, fill: null, focusTarget: null };
+    menu = state;
+    state.handle = __orbitUse("orbit-core/ui/floating.js").floating(trigger, panel => {
+      if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
+      let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
+      const byEl = new Map(), listId = nextId(doc, "orbit-ui-menu");
+      if (searchable) {
+        input = kit.el(panel, "input", "orbit-ui-menu-search");
+        Object.assign(input, { type: "search", placeholder: t("Search\u2026"), spellcheck: false, autocomplete: "off" });
+        kit.setAttrs(input, { "aria-label": t("Search\u2026"), role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": listId });
+        input.dataset.field = "search";
+        list = kit.el(panel, "div", "orbit-ui-menu-list");
+        list.id = listId;
+        kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
+        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches"));
+        empty.hidden = true;
+      }
+      const pool = () => rows.filter(r => !r.el.hidden && !r.option.disabled);
+      const activate = (row, { scroll = true, focus = true } = {}) => {
+        if (active) active.el.classList.remove("is-active");
+        active = row || null;
+        if (!input) for (const r of rows) r.el.tabIndex = r === active ? 0 : -1;
+        if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
+        active.el.classList.add("is-active");
+        if (input) input.setAttribute("aria-activedescendant", active.el.id);
+        if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
+        if (focus && !input) active.el.focus?.({ preventScroll: true });
+      };
+      const move = step => {
+        const en = pool();
+        if (!en.length) return;
+        const i = en.indexOf(active);
+        activate(i < 0 ? (step > 0 ? en[0] : en.at(-1)) : en[kit.clampNum(i + step, 0, en.length - 1)]);
+      };
+      const filter = () => {
+        const needle = norm(input?.value).trim();
+        for (const r of rows) r.el.hidden = Boolean(needle) && !r.haystack.includes(needle);
+        const vis = rows.filter(r => !r.el.hidden);
+        if (empty) empty.hidden = vis.length > 0;
+        if (!active || active.el.hidden) activate(vis.find(r => !r.option.disabled) || null, { focus: false });
+      };
+      const fill = () => {
+        const hadFocus = !input && rows.some(r => r.el === doc.activeElement);
+        for (const r of rows) r.el.remove();
+        byEl.clear();
+        active = null;
+        const withIcons = choices.some(o => o.icon || o.tone);
+        rows = choices.map((option, i) => {
+          const el = kit.el(list, "div", "orbit-ui-menu-option");
+          el.id = `${listId}-${i}`;
+          el.dataset.id = String(option.id);
+          el.tabIndex = -1;
+          kit.setAttrs(el, { role: "option", "aria-selected": String(sameId(option.id, current)), "aria-disabled": option.disabled || null });
+          if (withIcons) {
+            const slot = iconSlot(el, copyIcon(option.icon), "orbit-ui-menu-option-icon");
+            if (option.tone) {
+              slot.dataset.tone = toneOf(option.tone, "gray");
+              if (!option.icon) kit.el(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
+            }
+          }
+          const words = String(option.label ?? option.id);
+          kit.el(el, "span", "orbit-ui-menu-option-label", words);
+          if (option.hint) kit.el(el, "span", "orbit-ui-menu-option-hint", option.hint);
+          iconSlot(el, "check", "orbit-ui-menu-option-check");
+          const rec = { el, option, words: norm(words), haystack: norm([words, option.hint || "", String(option.id)].join("\n")) };
+          byEl.set(el, rec);
+          return rec;
+        });
+        filter();
+        const en = pool(), start = en.find(r => sameId(r.option.id, current));
+        activate(from === "last" ? en.at(-1) : from === "first" ? en[0] : start || en[0] || null, { focus: false });
+        if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
+      };
+      const typeahead = (ch, stamp) => {
+        typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? ch : typed + ch;
+        typedAt = stamp;
+        const en = pool(), i = Math.max(0, en.indexOf(active)), needle = norm(typed);
+        const order = typed.length === 1 ? [...en.slice(i + 1), ...en.slice(0, i + 1)] : [...en.slice(i), ...en.slice(0, i)];
+        const hit = order.find(r => r.words.startsWith(needle));
+        if (hit) activate(hit);
+      };
+      const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
+      const onKey = e => {
+        if (e.isComposing || composing) return;
+        const k = e.key;
+        if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
+        if (k === "PageDown" || k === "PageUp") { e.preventDefault(); move(k === "PageDown" ? 10 : -10); return; }
+        if ((k === "Home" || k === "End") && !input) { e.preventDefault(); const en = pool(); activate(k === "Home" ? en[0] : en.at(-1)); return; }
+        const stamp = Number.isFinite(e.timeStamp) ? e.timeStamp : 0;
+        if (k === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) { e.preventDefault(); typeahead(k, stamp); return; }
+        if (k === "Enter" || (k === " " && !input)) { e.preventDefault(); if (active) choose(active.option); return; }
+        if (k === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+        if (!input && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(k, stamp);
+      };
+      list.addEventListener("keydown", onKey);
+      list.addEventListener("mousedown", e => e.preventDefault());
+      list.addEventListener("pointermove", e => { const r = rowOf(e.target); if (r && r !== active && !r.option.disabled) activate(r, { scroll: false, focus: false }); });
+      list.addEventListener("click", e => { const r = rowOf(e.target); if (r) choose(r.option); });
+      if (input) {
+        input.addEventListener("keydown", onKey);
+        input.addEventListener("compositionstart", () => { composing = true; });
+        input.addEventListener("compositionend", () => { composing = false; filter(); });
+        input.addEventListener("input", () => { if (!composing) filter(); });
+      }
+      fill();
+      Object.assign(state, { fill, focusTarget: () => input || active?.el || null });
+    }, {
+      kind: searchable ? "dialog" : "listbox", label: label || t("Choose\u2026"), placement, className: "orbit-ui-menu",
+      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null, onClose: () => { if (menu === state) menu = null; },
+    });
+  }
+  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
+  trigger.addEventListener("keydown", e => { if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isOpen()) { e.preventDefault(); open({ from: e.key === "ArrowUp" ? "last" : "selected" }); } });
+  render();
+  return {
+    el: trigger, open,
+    get value() { return current; },
+    set(next) { current = next; render(); if (isOpen()) menu.fill?.(); },
+    setOptions(next) { choices = [...(next || [])]; render(); if (isOpen()) menu.fill?.(); },
+    setDisabled(on) { trigger.disabled = Boolean(on); if (on && menu) close({ focus: false }); },
+    close: () => { if (menu) close(); },
+    destroy: () => { if (menu) close({ focus: false }); },
+  };
+}
+
+module.exports = {
+  LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS,
+  CONTROL_TONES, BANNER_TONES, FRESHNESS_STATES,
+  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar,
+};
+
+},
+"orbit-core/locales/shared/controls.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Refresh": "\u5237\u65b0",
+  "Updated {time}": "\u66f4\u65b0\u4e8e {time}",
+  "Updating\u2026": "\u6b63\u5728\u66f4\u65b0\u2026",
+  "Offline": "\u79bb\u7ebf",
+  "Request limit reached": "\u5df2\u8fbe\u8bf7\u6c42\u4e0a\u9650",
+  "Couldn't update": "\u66f4\u65b0\u5931\u8d25",
+  "Waiting\u2026": "\u7b49\u5f85\u4e2d\u2026",
+  "{count} new": "\u65b0\u589e {count} \u6761",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "Retry": "\u91cd\u8bd5",
+  "Details": "\u8be6\u60c5",
+  "Choose\u2026": "\u9009\u62e9\u2026",
+  "{field}:": "{field}\uff1a",
+  "{field}: {value}": "{field}\uff1a{value}",
+  "Search\u2026": "\u641c\u7d22\u2026",
+  "No matches": "\u6ca1\u6709\u5339\u914d\u9879",
+};
+
+},
+"orbit-core/runtime/change-bus.js": (module, exports) => {
+"use strict";
+
+const { frameScheduler, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { windowHidden, windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
+
+const CHANGES_REGISTRY_KEY = Symbol.for("orbit.changes.v1");
+const CHANGES_REVISION = 1;
+const CHANGE_KINDS = Object.freeze(["vault.content", "vault.metadata", "store.records", "git.head", "sync.state", "sync.delivery", "identity.actor", "settings"]);
+const CHANGE_BUS_FALLBACK_MS = 100;
+const CHANGE_LISTENER_REPORT_INTERVAL_MS = 60000;
+const LIST_FIELDS = Object.freeze({ "vault.content": ["paths"], "vault.metadata": ["paths"], "store.records": ["keys", "places"], "git.head": ["added", "modified", "deleted"] });
+const PATH_FIELDS = Object.freeze({ "vault.content": ["paths"], "vault.metadata": ["paths"], "git.head": ["added", "modified", "deleted"], "sync.delivery": ["paths"] });
+const HEAD_FIELD = Object.freeze({ A: "added", M: "modified", D: "deleted" });
+const HEAD_AFTER = Object.freeze({ A: { A: "A", M: "A", D: null }, M: { A: "M", M: "M", D: "D" }, D: { A: "M", M: "M", D: "D" } });
+
+const stringList = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x))] : null);
+const unionLists = (a, b) => (a === null || b === null ? null : [...new Set([...a, ...b])]);
+const normPrefix = p => String(p).replace(/^\/+/, "").replace(/\/+$/, "");
+const underPrefix = (p, pref) => pref === "" || p === pref || p.startsWith(`${pref}/`);
+
+function normalizedDetail(kind, detail) {
+  const src = detail && typeof detail === "object" ? detail : {}, out = { ...src };
+  if (kind === "git.head") { out.before = typeof src.before === "string" ? src.before : ""; out.after = typeof src.after === "string" ? src.after : ""; out.own = src.own === true; }
+  const lists = LIST_FIELDS[kind] || [];
+  for (const f of lists) out[f] = stringList(src[f]);
+  for (const [f, v] of Object.entries(out)) if (Array.isArray(v) && !lists.includes(f)) out[f] = [...new Set(v)];
+  return out;
+}
+
+function mergeDetails(kind, earlier, later) {
+  if (kind === "git.head") {
+    const out = { ...earlier, ...later, before: earlier.before || later.before, after: later.after || earlier.after, own: earlier.own && later.own };
+    if (!earlier.after || earlier.after !== later.before || !["added", "modified", "deleted"].every(f => Array.isArray(earlier[f]) && Array.isArray(later[f]))) {
+      out.added = out.modified = out.deleted = null;
+      return out;
+    }
+    const net = new Map();
+    for (const [c, f] of Object.entries(HEAD_FIELD)) for (const p of earlier[f]) net.set(p, c);
+    for (const [c, f] of Object.entries(HEAD_FIELD)) for (const p of later[f]) {
+      const prev = net.get(p), next = prev ? HEAD_AFTER[prev][c] : c;
+      if (next) net.set(p, next); else net.delete(p);
+    }
+    out.added = []; out.modified = []; out.deleted = [];
+    for (const [p, c] of net) out[HEAD_FIELD[c]].push(p);
+    return out;
+  }
+  const out = { ...earlier }, lists = LIST_FIELDS[kind] || [];
+  for (const [f, v] of Object.entries(later)) {
+    out[f] = lists.includes(f) ? unionLists(earlier[f], v) : (Array.isArray(v) && Array.isArray(earlier[f]) ? [...new Set([...earlier[f], ...v])] : v);
+  }
+  return out;
+}
+
+function frozenDetail(detail) {
+  const copy = {};
+  for (const [f, v] of Object.entries(detail)) copy[f] = Array.isArray(v) ? Object.freeze([...v]) : v;
+  return Object.freeze(copy);
+}
+
+function narrowedDetail(kind, detail, prefixes) {
+  const fields = PATH_FIELDS[kind];
+  if (!prefixes || !fields) return detail;
+  let matched = false, narrowed = null;
+  for (const f of fields) {
+    const list = detail[f];
+    if (!Array.isArray(list)) { matched = true; continue; }
+    const kept = list.filter(p => prefixes.some(pref => underPrefix(p, pref)));
+    if (kept.length) matched = true;
+    if (kept.length !== list.length) (narrowed ||= { ...detail })[f] = Object.freeze(kept);
+  }
+  return matched ? (narrowed ? Object.freeze(narrowed) : detail) : null;
+}
+
+function createChangeBus(app) {
+  const timing = windowTiming(windowOf(app)), subscribers = new Set();
+  let pending = new Map(), cancelFrame = null, cancelTimer = null, disposed = false;
+
+  const cancelDispatch = () => { cancelFrame?.(); cancelTimer?.(); cancelFrame = cancelTimer = null; };
+
+  function requestDispatch() {
+    if (disposed || cancelFrame || cancelTimer) return;
+    if (timing.win && !windowHidden(timing.win)) cancelFrame = frameScheduler(timing.win).write(dispatch);
+    cancelTimer = timing.later(dispatch, CHANGE_BUS_FALLBACK_MS);
+  }
+
+  function publish(kind, detail) {
+    if (typeof kind !== "string" || !kind) throw new TypeError("publish needs a change kind.");
+    if (disposed || !subscribers.size) return;
+    if (kind === "sync.delivery") {
+      const paths = stringList(detail?.paths), state = typeof detail?.state === "string" ? detail.state : "";
+      if (!paths?.length || !state) return;
+      let bucket = pending.get("sync.delivery");
+      if (!bucket) pending.set("sync.delivery", (bucket = { kind: "sync.delivery", states: new Map() }));
+      for (const p of paths) { bucket.states.delete(p); bucket.states.set(p, state); }
+      requestDispatch();
+      return;
+    }
+    const norm = normalizedDetail(kind, detail);
+    const key = kind === "settings" ? `settings\u0000${String(norm.plugin ?? "")}` : kind;
+    const bucket = pending.get(key);
+    if (bucket) bucket.detail = mergeDetails(kind, bucket.detail, norm);
+    else pending.set(key, { kind, detail: norm });
+    requestDispatch();
+  }
+
+  function dispatch() {
+    cancelDispatch();
+    if (disposed) return;
+    const buckets = pending;
+    pending = new Map();
+    const batch = [];
+    for (const b of buckets.values()) {
+      if (b.kind !== "sync.delivery") { batch.push([b.kind, frozenDetail(b.detail)]); continue; }
+      const byState = new Map();
+      for (const [p, s] of b.states) { let l = byState.get(s); if (!l) byState.set(s, (l = [])); l.push(p); }
+      for (const [s, paths] of byState) batch.push([b.kind, frozenDetail({ paths, state: s })]);
+    }
+    const listeners = [...subscribers];
+    for (const [kind, detail] of batch) {
+      for (const sub of listeners) {
+        if (!sub.active || !sub.kinds.has(kind)) continue;
+        const shown = narrowedDetail(kind, detail, sub.prefixes);
+        if (!shown) continue;
+        try { sub.listener(shown, kind); }
+        catch (error) {
+          const t = timing.monotonicNow();
+          if (sub.reportedAt !== null && t - sub.reportedAt < CHANGE_LISTENER_REPORT_INTERVAL_MS) { sub.suppressed += 1; continue; }
+          if (app && typeof app === "object") {
+            try {
+              const d = __orbitUse("orbit-core/runtime/diagnostics.js");
+              d.sinkOf(app).push({ plugin: "orbit", level: "error", event: "changes.listener-failed", data: { kind, suppressed: sub.suppressed, error: d.errorFields(error) } });
+            } catch {}
+          }
+          sub.reportedAt = t; sub.suppressed = 0;
+        }
+      }
+    }
+  }
+
+  function subscribe(kinds, listener, { paths = null } = {}) {
+    const names = (Array.isArray(kinds) ? kinds : [kinds]).filter(k => typeof k === "string" && k);
+    if (!names.length) throw new TypeError("subscribe needs at least one change kind.");
+    if (typeof listener !== "function") throw new TypeError("subscribe needs a listener function.");
+    const list = paths == null ? null : (Array.isArray(paths) ? paths : [paths]).filter(p => typeof p === "string");
+    const sub = { kinds: new Set(names), listener, prefixes: list ? [...new Set(list.map(normPrefix))] : null, active: true, reportedAt: null, suppressed: 0 };
+    subscribers.add(sub);
+    return () => {
+      sub.active = false;
+      subscribers.delete(sub);
+      if (!subscribers.size) { cancelDispatch(); pending = new Map(); }
+    };
+  }
+
+  function dispose() {
+    disposed = true; cancelDispatch(); pending = new Map();
+    for (const s of subscribers) s.active = false;
+    subscribers.clear();
+  }
+
+  return { publish, subscribe, dispose };
+}
+
+function changeBus(app) {
+  if (!app || typeof app !== "object") throw new TypeError("changeBus needs the Obsidian app.");
+  const existing = app[CHANGES_REGISTRY_KEY];
+  if (existing && typeof existing.publish === "function" && typeof existing.subscribe === "function") return existing;
+  const bus = createChangeBus(app);
+  const shared = Object.freeze({ revision: CHANGES_REVISION, kinds: CHANGE_KINDS, publish: bus.publish, subscribe: bus.subscribe });
+  try { Object.defineProperty(app, CHANGES_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
+  catch { app[CHANGES_REGISTRY_KEY] = shared; }
+  return shared;
+}
+
+module.exports = { CHANGE_KINDS, CHANGE_BUS_FALLBACK_MS, CHANGE_LISTENER_REPORT_INTERVAL_MS, changeBus, createChangeBus };
+
+},
+"orbit-core/runtime/diagnostics.js": (module, exports) => {
+"use strict";
+
+const SINK_VERSION = 2;
+const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
+const DEFAULTS = Object.freeze({ slowMs: 250, ringSize: 500, flushMs: 1800000, urgentMs: 60000, maxPerFlush: 200, maxPending: 1000, writeDeadlineMs: 30000 });
+const MAX_STRING = 300, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30, SLOWEST = 3;
+const FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, FILE_URGENT_RESERVE_BYTES = 1048576, KEEP_MONTHS = 3;
+const SLEEP_MS = 60000, HEARTBEAT_MS = 15000, MISSING_FILE = -1;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
+const CONTENT_KEY = /^(?:text|content|body|markdown|excerpt|note)$/i;
+const LOCAL_TIER = "local";
+const URGENT_LEVELS = Object.freeze(["error", "warn"]);
+const DIAGNOSTICS_FULL_CODE = "ORBIT_DIAGNOSTICS_FULL";
+const DIAGNOSTICS_WRITE_TIMEOUT_CODE = "ORBIT_DIAGNOSTICS_WRITE_TIMEOUT";
+
+const now = () => Date.now();
+const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
+const defaultSuiteBuild = () => (typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : undefined);
+const iso = time => new Date(time).toISOString();
+const monthOf = time => iso(time).slice(0, 7);
+const cut = (v, limit) => (v.length > limit ? `${v.slice(0, limit - 1)}\u2026` : v);
+const errorFields = error => __orbitUse("orbit-core/runtime/error-fields.js").errorFields(error);
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
+const TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
+
+function homeDirectory() {
+  try { const h = require("os").homedir(); if (typeof h === "string" && h.length > 1) return h; } catch {}
+  try { const h = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof h === "string" && h.length > 1) return h; } catch {}
+  return "";
+}
+
+function tryPowerMonitor() {
+  try {
+    const e = require("electron"), pm = e?.powerMonitor || e?.remote?.powerMonitor;
+    return pm && typeof pm.on === "function" ? pm : null;
+  } catch { return null; }
+}
+
+function pathForms(value) {
+  if (typeof value !== "string" || value.length < 2) return [];
+  const trimmed = value.replace(/[\\/]+$/, "");
+  return [...new Set([trimmed, trimmed.replace(/\\/g, "/")])].filter(f => f.length > 1);
+}
+
+function redactor(base, home) {
+  const pairs = [];
+  const baseForms = pathForms(base), homeForms = pathForms(home);
+  for (const f of baseForms) pairs.push([f, "<vault>"]);
+  const homeRel = new Set();
+  for (const b of baseForms) for (const h of homeForms) {
+    const sep = b[h.length];
+    if (b.startsWith(h) && (sep === "/" || sep === "\\")) homeRel.add(`~${b.slice(h.length)}`);
+  }
+  for (const f of homeRel) pairs.push([f, "<vault>"]);
+  for (const f of homeForms) pairs.push([f, "~"]);
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  return text => {
+    let out = text;
+    for (const [p, mark] of pairs) if (out.includes(p)) out = out.split(p).join(mark);
+    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
+    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
+    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
+  };
+}
+
+function scrubDeep(value, scrub) {
+  if (typeof value === "string") return scrub(value);
+  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v, scrub);
+    return out;
+  }
+  return value;
+}
+
+function clean(value, depth = 0) {
+  if (value === null || value === undefined) return value === null ? null : undefined;
+  if (typeof value === "string") return cut(value, MAX_STRING);
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+  if (typeof value === "boolean") return value;
+  if (value instanceof Error) return errorFields(value);
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{\u2026}";
+  if (Array.isArray(value)) {
+    const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
+    if (value.length > MAX_ITEMS) items.push(`\u2026 ${value.length - MAX_ITEMS} more`);
+    return items;
+  }
+  if (typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value).slice(0, MAX_KEYS)) {
+      if (v !== undefined) out[cut(k, 60)] = CONTENT_KEY.test(k) ? "<redacted>" : clean(v, depth + 1);
+    }
+    return out;
+  }
+  return cut(String(value), MAX_STRING);
+}
+
+function thin(records) {
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const r of records) {
+    if (r?.level !== "perf") continue;
+    if (r.event === "perf.summary") { summaries.push(r); continue; }
+    let list = byEvent.get(r.event);
+    if (!list) byEvent.set(r.event, (list = []));
+    list.push(r);
+  }
+  let data = null;
+  const count = (event, entry) => {
+    data ||= {};
+    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
+    sum.n += Number(entry.n) || 0;
+    sum.total += Number(entry.total) || 0;
+    sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
+  };
+  for (const s of summaries) for (const [ev, entry] of Object.entries(s.data || {})) count(ev, entry || {});
+  for (const [ev, list] of byEvent) {
+    for (const r of [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST)) kept.add(r);
+    for (const r of list) if (!kept.has(r)) count(ev, { n: 1, total: r.ms || 0, max: r.ms || 0, slow: 1 });
+  }
+  const out = records.filter(r => r?.level !== "perf" || kept.has(r));
+  const from = summaries.at(-1) || records.at(-1);
+  if (data) {
+    const summaryEntry = { v: 1, ts: from.ts, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data };
+    const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
+    if (summaryBuild) summaryEntry.build = summaryBuild;
+    if (from.login) summaryEntry.login = from.login;
+    out.push(summaryEntry);
+  }
+  return out;
+}
+
+function capWithSummary(records, limit) {
+  if (records.length <= limit) return { batch: records, droppedCount: 0 };
+  let lastSummary = null;
+  const regular = [];
+  for (const r of records) {
+    if (r?.level === "perf" && r?.event === "perf.summary") lastSummary = r;
+    else regular.push(r);
+  }
+  const batch = regular.slice(0, Math.max(0, limit - (lastSummary ? 1 : 0)));
+  if (lastSummary) batch.push(lastSummary);
+  return { batch, droppedCount: Math.max(0, records.length - batch.length) };
+}
+
+function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
+  const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
+  const isCustom = wallClock !== now || ticks !== defaultMonoTicks;
+  const pm = options?.powerMonitor !== undefined ? options.powerMonitor : (!isCustom ? tryPowerMonitor() : null);
+  let wall = wallClock(), mono = ticks(), lastBeat = wall, sleep = null, suspendAt = NaN, intervalId = null;
+
+  const mark = (until, gap) => {
+    const eff = Math.max(sleepMs, Number(gap) || 0);
+    if (!sleep || until >= sleep.until) sleep = { until, ms: eff };
+  };
+  const onSuspend = () => { suspendAt = wallClock(); };
+  const onResume = () => { const r = wallClock(); mark(r, Number.isFinite(suspendAt) ? r - suspendAt : sleepMs); suspendAt = NaN; };
+  if (pm?.on) { try { pm.on("suspend", onSuspend); pm.on("resume", onResume); } catch {} }
+  if ((options?.heartbeat ?? !isCustom) && typeof setInterval === "function") {
+    const beatMs = Number.isFinite(options?.heartbeatMs) && options.heartbeatMs > 0 ? options.heartbeatMs : HEARTBEAT_MS;
+    intervalId = setInterval(() => {
+      const cur = wallClock(), jumped = cur - lastBeat;
+      if (jumped >= beatMs + sleepMs) mark(cur, jumped - beatMs);
+      lastBeat = cur;
+    }, beatMs);
+    intervalId?.unref?.();
+  }
+  const guard = ms => {
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= sleepMs) mark(nextWall, gap);
+    if (!intervalId && !isCustom && nextWall - lastBeat >= HEARTBEAT_MS + sleepMs) mark(nextWall, nextWall - lastBeat - HEARTBEAT_MS);
+    wall = nextWall; mono = nextMono; lastBeat = nextWall;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
+  guard.stop = () => {
+    if (intervalId !== null) { clearInterval(intervalId); intervalId = null; }
+    const off = pm?.removeListener || pm?.off;
+    if (off) { try { off.call(pm, "suspend", onSuspend); off.call(pm, "resume", onResume); } catch {} }
+  };
+  return guard;
+}
+
+function withinDeadline(work, deadlineMs) {
+  const limitMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : DEFAULTS.writeDeadlineMs;
+  let timer = null;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("A diagnostics write did not finish in time."), { code: DIAGNOSTICS_WRITE_TIMEOUT_CODE })), limitMs);
+    timer?.unref?.();
+  });
+  return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
+}
+
+function createSink(options = {}) {
+  const settings = { ...DEFAULTS, ...options };
+  const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
+  const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
+  const createSleepGuard = typeof options.createSleepGuard === "function" ? options.createSleepGuard : () => sleepGuard();
+  const home = homeDirectory();
+  let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
+  let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
+  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home);
+  const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
+
+  const writable = () => Boolean(writer || perfWriter);
+  const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; timerAt = 0; };
+  const ringRecords = () => Array.from({ length: ringLength }, (_, i) => ringSlots[(ringStart + i) % capacity]);
+
+  function schedule(delay) {
+    if (!writable() || (!pending.length && !summary.size)) return;
+    const at = now() + delay;
+    if (timer && timerAt <= at) return;
+    clearTimer();
+    timerAt = at;
+    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
+    timer?.unref?.();
+  }
+
+  function remember(record) {
+    if (ringLength < capacity) { ringSlots[(ringStart + ringLength++) % capacity] = record; return; }
+    ringSlots[ringStart] = record;
+    ringStart = (ringStart + 1) % capacity;
+  }
+
+  function keep(record) {
+    pending.push(record);
+    if (pending.length > settings.maxPending) {
+      dropped += pending.length - settings.maxPending;
+      pending.splice(0, pending.length - settings.maxPending);
+    }
+  }
+
+  function count(event, ms) {
+    const e = summary.get(event) || { n: 0, total: 0, max: 0 };
+    e.n += 1; e.total += ms; e.max = Math.max(e.max, ms);
+    summary.set(event, e);
+  }
+
+  const sysEntry = (level, event, data, ts = now(), withActor = false) => ({
+    v: 1, ts: iso(ts), ...(withActor ? { login: login || undefined, device: device || undefined } : {}),
+    plugin: "orbit", level, event, data,
+  });
+  const resetHost = () => {
+    sink.host = null;
+    if ("orbitOwner" in sink) sink.orbitOwner = null;
+    sink.configure({});
+  };
+
+  function noteWriteFailure(error, month) {
+    if (error?.code === DIAGNOSTICS_FULL_CODE) {
+      if (fullMonth === month) return;
+      fullMonth = month;
+      remember(sysEntry("warn", "diagnostics.file-full", { month }));
+      return;
+    }
+    remember(sysEntry("warn", "diagnostics.write-failed", scrubDeep(errorFields(error), scrub)));
+  }
+
+  async function writeWith(fn, batch, requeueOnTransient = false) {
+    if (!fn || !batch.length) return 0;
+    const byMonth = new Map();
+    for (const entry of batch) {
+      const month = monthOf(Date.parse(entry.ts) || now());
+      let g = byMonth.get(month);
+      if (!g) byMonth.set(month, (g = { text: "", records: [] }));
+      g.text += `${JSON.stringify(entry)}\n`;
+      g.records.push(entry);
+    }
+    let written = 0;
+    for (const [month, { text, records }] of byMonth) {
+      try {
+        const n = await withinDeadline(() => fn(month, text, records), settings.writeDeadlineMs);
+        written += Number.isInteger(n) ? n : records.length;
+      } catch (error) {
+        noteWriteFailure(error, month);
+        const permanent = error?.code === DIAGNOSTICS_FULL_CODE || error?.code === DIAGNOSTICS_WRITE_TIMEOUT_CODE;
+        if (requeueOnTransient && !permanent) {
+          for (const rec of records) {
+            if (URGENT_LEVELS.includes(rec.level) && !rec._retried) {
+              rec._retried = 1;
+              keep(rec);
+            }
+          }
+        }
+      }
+    }
+    return written;
+  }
+
+  const sink = {
+    version: SINK_VERSION,
+    settings,
+    capacity,
+    push(record) {
+      const level = LEVELS.includes(record?.level) ? record.level : "info";
+      const rawBuild = record?.build || defaultSuiteBuild();
+      const build = rawBuild ? cut(String(rawBuild), 64) : undefined;
+      if (build) latestBuild = build;
+      const ms = Number.isFinite(record?.ms) ? Math.round(record.ms) : undefined;
+      const fastPerf = level === "perf" && !record?.keep && (ms || 0) < settings.slowMs;
+      const entry = {
+        v: 1, ts: iso(now()), login: login || undefined, device: device || undefined,
+        plugin: cut(String(record?.plugin || "orbit"), 40), build, level, event: cut(String(record?.event || "event"), 80),
+      };
+      if (typeof record?.version === "string" && record.version && record.version !== build) entry.version = cut(record.version, 64);
+      if (ms !== undefined) entry.ms = ms;
+      if (record?.data !== undefined && !fastPerf) entry.data = scrubDeep(clean(record.data), scrub);
+      counts[level] += 1;
+      remember(entry);
+      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
+      else if (level === "perf") {
+        if (!fastPerf) { keep(entry); schedule(settings.flushMs); }
+        else count(entry.event, ms || 0);
+      } else if (record?.keep) {
+        if (record.keep === LOCAL_TIER) localTierRecords.add(entry);
+        keep(entry);
+        schedule(settings.flushMs);
+      }
+      return entry;
+    },
+    configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
+      login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
+      device = typeof id === "string" ? id.slice(0, 8) : "";
+      writer = typeof write === "function" ? write : null;
+      perfWriter = typeof writePerf === "function" ? writePerf : null;
+      sharedMode = Boolean(shared || perfWriter);
+      if (host !== undefined) sink.host = host || null;
+      if (typeof base === "string" && base) {
+        scrub = redactor(base, home);
+        for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
+      }
+      for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
+      if (writable()) schedule(settings.urgentMs); else clearTimer();
+    },
+    configured: () => writable(),
+    attach(plugin) {
+      const name = String(plugin);
+      attachments.set(name, (attachments.get(name) || 0) + 1);
+      sleepDetector ||= createSleepGuard();
+    },
+    async detach(plugin) {
+      const name = String(plugin), n = attachments.get(name) || 0;
+      if (n > 1) attachments.set(name, n - 1); else attachments.delete(name);
+      if (attachments.size) return;
+      sleepDetector?.stop?.(); sleepDetector = null;
+      clearTimer();
+      try { await sink.flush(); }
+      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
+    },
+    sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
+    async detachHost(host) {
+      if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
+      clearTimer();
+      const flushed = await sink.flush().catch(() => 0);
+      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
+      return flushed;
+    },
+    async flush({ includePerf = false } = {}) {
+      if (flushing) return flushing;
+      if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
+      flushing = (async () => {
+        const time = now(), waiting = pending.splice(0);
+        if (summary.size) {
+          const data = {};
+          for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
+          summary.clear();
+          const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
+          const rec = sysEntry("perf", "perf.summary", data, time, true);
+          if (summaryBuild) rec.build = summaryBuild;
+          waiting.push(rec);
+        }
+        const thinned = thin(waiting);
+        for (const e of thinned) if (e.event === "perf.summary") e.data = clean(e.data);
+        let sharedQueue = [];
+        const localQueue = [];
+        if (perfWriter || sharedMode) {
+          for (const e of thinned) {
+            if (e.level === "perf" || localTierRecords.has(e)) {
+              if (perfWriter) localQueue.push(e);
+              if (includePerf && writer) sharedQueue.push(e);
+            } else sharedQueue.push(e);
+          }
+        } else if (writer) sharedQueue = thinned;
+        let writtenShared = 0, writtenLocal = 0;
+        if (writer && (sharedQueue.length || dropped)) {
+          const { batch, droppedCount } = capWithSummary(sharedQueue, settings.maxPerFlush);
+          dropped += droppedCount;
+          if (dropped) {
+            batch.push(sysEntry("warn", "diagnostics.dropped", { count: dropped }, time, true));
+            counts.dropped += dropped; dropped = 0;
+          }
+          writtenShared = await writeWith(writer, batch, true);
+          counts.written += writtenShared;
+        }
+        if (perfWriter && localQueue.length) {
+          const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
+          if (droppedCount) counts.dropped += droppedCount;
+          writtenLocal = await writeWith(perfWriter, batch, false);
+          counts.writtenLocal += writtenLocal;
+        }
+        return writtenShared + writtenLocal;
+      })();
+      try { return await flushing; } finally { flushing = null; }
+    },
+    exportToShared: () => sink.flush({ includePerf: true }),
+    recent(limit = 100, filter = {}) {
+      const since = filter.since ? Date.parse(filter.since) : NaN;
+      const wanted = Math.max(1, Math.min(Number(limit) || 100, capacity)), rows = [];
+      for (let i = ringLength - 1; i >= 0 && rows.length < wanted; i--) {
+        const e = ringSlots[(ringStart + i) % capacity];
+        if ((!filter.level || e.level === filter.level) && (!filter.plugin || e.plugin === filter.plugin)
+          && (!filter.event || e.event.startsWith(filter.event)) && (!Number.isFinite(since) || Date.parse(e.ts) >= since)) rows.push(e);
+      }
+      return rows.reverse();
+    },
+    stats: () => ({
+      ...counts, pending: pending.length, summarized: summary.size, plugins: [...attachments.keys()],
+      configured: writable(), localPerfConfigured: Boolean(perfWriter), capacity,
+      full: fullMonth && fullMonth === monthOf(now()) ? fullMonth : null,
+    }),
+  };
+
+  Object.defineProperty(sink, DIAG_STATE, {
+    enumerable: false, configurable: false,
+    value: {
+      get ring() { return ringRecords(); }, pending, summary, get plugins() { return new Set(attachments.keys()); }, counts, clearTimer,
+      seedFromLegacy(oldSink) {
+        if (!oldSink || typeof oldSink !== "object") return;
+        try {
+          for (const e of oldSink.recent?.(capacity) || []) remember(e);
+          for (const p of oldSink.stats?.()?.plugins || []) attachments.set(String(p), (attachments.get(String(p)) || 0) + 1);
+        } catch {}
+      },
+    },
+  });
+  return sink;
+}
+
+function sinkOf(app) {
+  const holder = app && typeof app === "object" ? app : null;
+  const existing = holder?.orbitDiagnostics;
+  if (existing && Number(existing.version) >= SINK_VERSION) return existing;
+  const sink = createSink();
+  if (existing && typeof existing === "object") {
+    sink[DIAG_STATE].seedFromLegacy(existing);
+    if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;
+    if (existing.host) sink.host = existing.host;
+  }
+  if (holder) {
+    try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
+    catch { holder.orbitDiagnostics = sink; }
+  }
+  return sink;
+}
+
+function createLogger(app, { plugin, build } = {}) {
+  const sink = sinkOf(app), name = String(plugin || "orbit");
+  const declaredBuild = typeof build === "string" && build ? build : undefined;
+  const recordBuild = defaultSuiteBuild() || declaredBuild;
+  const pluginVersion = declaredBuild && declaredBuild !== recordBuild ? declaredBuild : undefined;
+  sink.attach(name);
+  const sinkKeepsLocal = typeof sink.sleptWithin === "function";
+  const ownSleepGuard = sinkKeepsLocal ? null : sleepGuard();
+  const slept = ms => (ownSleepGuard ? ownSleepGuard(ms) : sink.sleptWithin(ms));
+  let disposed = false;
+
+  const push = (level, event, extra = {}) =>
+    (level === "perf" && slept(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build: recordBuild, version: pluginVersion, level, event, ...extra }));
+  const info = (event, data, { keep = false } = {}) => push("info", event, { data, keep: keep === LOCAL_TIER && !sinkKeepsLocal ? false : keep });
+
+  return {
+    sink, info,
+    local: (event, data) => info(event, data, { keep: LOCAL_TIER }),
+    warn: (event, data) => push("warn", event, { data }),
+    error: (event, error, data) => push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }),
+    perf: (event, ms, data, { keep = false } = {}) => push("perf", event, { ms, data, keep }),
+    span(event, data, { keep = false } = {}) {
+      const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
+      let ended = false;
+      return {
+        end(extra) {
+          if (ended) return 0;
+          ended = true;
+          const ms = (typeof performance !== "undefined" && performance.now ? performance.now() : now()) - start;
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
+          return ms;
+        },
+      };
+    },
+    async time(event, work, data) {
+      const span = this.span(event, data);
+      try { return await work(); }
+      catch (error) { this.error(`${event}.failed`, error, data); throw error; }
+      finally { span.end(); }
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      ownSleepGuard?.stop?.();
+      await sink.detach(name);
+    },
+  };
+}
+
+const safeSegment = (value, fallback) => String(value || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || fallback;
+
+function diagnosticsFile(month, login, device) {
+  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  return login ? `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl` : `diagnostics/${month}.jsonl`;
+}
+
+const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
+
+function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
+  let pruned = "";
+  const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
+  const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
+
+  return async (month, text, given) => {
+    const root = folder(), target = `${root}/${relPathFor(month)}`;
+    await check(target);
+    let size = knownSizes.get(target);
+    if (size === undefined) {
+      const found = await adapter.exists(target);
+      size = !found ? MISSING_FILE : typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
+    }
+    const exists = size !== MISSING_FILE, bytes = Math.max(0, size);
+    if (bytes > FILE_BYTES + FILE_URGENT_RESERVE_BYTES) throw Object.assign(new Error("This month's diagnostics file is full."), { code: DIAGNOSTICS_FULL_CODE });
+    let parsed = given;
+    if (!Array.isArray(parsed)) {
+      parsed = [];
+      for (const line of String(text).split("\n")) if (line) { try { parsed.push(JSON.parse(line)); } catch {} }
+    }
+    const urgentOnly = bytes > FILE_BYTES;
+    const records = thin(parsed).filter(r => (bytes < PERF_BYTES || r.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(r.level)));
+    const lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
+    if (lines) {
+      try {
+        if (exists) await adapter.append(target, lines);
+        else { await mkdir(target); await adapter.write(target, lines); }
+        knownSizes.set(target, bytes + utf8Length(lines));
+      } catch (error) { knownSizes.delete(target); throw error; }
+    }
+    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
+      pruned = month;
+      try {
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS;
+        const oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        const baseOf = p => p.slice(p.lastIndexOf("/") + 1);
+        if (hasIdentity) {
+          const ownPrefix = `${safeSegment(login, "user")}--`, ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
+          for (const dir of (await adapter.list(root)).folders || []) {
+            const folderName = baseOf(dir);
+            if (!MONTH.test(folderName) || folderName >= oldest) continue;
+            for (const file of (await adapter.list(dir)).files || []) {
+              const name = baseOf(file);
+              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
+            }
+          }
+        } else {
+          for (const file of (await adapter.list(root)).files || []) {
+            const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
+            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
+          }
+        }
+      } catch {}
+    }
+    return records.length;
+  };
+}
+
+module.exports = {
+  SINK_VERSION, DEFAULTS, DIAGNOSTICS_FULL_CODE, DIAGNOSTICS_WRITE_TIMEOUT_CODE, FILE_URGENT_RESERVE_BYTES,
+  sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, capWithSummary, sleepGuard, fileWriter, FILE_BYTES, KEEP_MONTHS,
+};
+
+},
+"orbit-core/runtime/visibility.js": (module, exports) => {
+"use strict";
+
+const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+
+const VISIBILITY_WORKSPACE_EVENTS = Object.freeze(["layout-change", "active-leaf-change", "resize"]);
+const POLL_MIN_INTERVAL_MS = 100;
+const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), noop = () => {};
+
+const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
+const isDoc = v => Boolean(v) && typeof v === "object" && v.nodeType === 9;
+const isWin = v => { try { return Boolean(v) && typeof v === "object" && isDoc(v.document) && v.document.defaultView === v; } catch { return false; } };
+
+function elementOf(t) {
+  if (!t || typeof t !== "object") return null;
+  if (isEl(t)) return t;
+  for (const c of [t.containerEl, t.contentEl, t.view?.containerEl, t.workspace?.containerEl]) if (isEl(c)) return c;
+  return null;
+}
+
+function documentOf(t) {
+  if (!t || typeof t !== "object") return null;
+  if (isDoc(t)) return t;
+  if (isWin(t)) return t.document;
+  const el = elementOf(t);
+  return el && isDoc(el.ownerDocument) ? el.ownerDocument : null;
+}
+
+function windowOf(t) {
+  if (isWin(t)) return t;
+  const v = documentOf(t)?.defaultView;
+  return v && typeof v === "object" ? v : null;
+}
+
+const appOf = t => (!t || typeof t !== "object" ? null : t.workspace && typeof t.workspace === "object" ? t : t.app || t.view?.app || t.plugin?.app || null);
+const registerCleanup = (c, fn) => { if (typeof c?.register !== "function") return false; try { c.register(fn); return true; } catch { return false; } };
+const windowHidden = t => { const d = documentOf(t); if (!d) return false; try { return d.visibilityState === "hidden" || d.hidden === true; } catch { return false; } };
+
+function reportFailure(app, event, error) {
+  if (!app || typeof app !== "object") return;
+  try { const d = __orbitUse("orbit-core/runtime/diagnostics.js"); d.sinkOf(app).push({ plugin: "orbit", level: "error", event, data: { error: d.errorFields(error) } }); } catch {}
+}
+
+function leafVisible(view) {
+  const el = elementOf(view);
+  if (!el) return false;
+  try {
+    if (el.isConnected === false || windowHidden(el)) return false;
+    const leaf = view?.leaf && typeof view.leaf === "object" ? view.leaf : (typeof view?.getRoot === "function" ? view : null);
+    if (leaf?.getRoot?.()?.collapsed === true) return false;
+    return typeof el.isShown === "function" ? el.isShown() !== false : true;
+  } catch { return true; }
+}
+
+const shownNow = t => (elementOf(t) ? leafVisible(t) : !windowHidden(t));
+
+function attachWatcher(target, watcher) {
+  const el = elementOf(target), doc = documentOf(target), ws = appOf(target)?.workspace;
+  const check = () => watcher.check(), detachers = [];
+  if (typeof ws?.on === "function") for (const name of VISIBILITY_WORKSPACE_EVENTS) { const ref = ws.on(name, check); detachers.push(() => { try { ws.offref?.(ref); } catch {} }); }
+  if (typeof doc?.addEventListener === "function") { doc.addEventListener("visibilitychange", check); detachers.push(() => doc.removeEventListener?.("visibilitychange", check)); }
+  const RO = windowOf(target)?.ResizeObserver;
+  if (el && typeof RO === "function") { const obs = new RO(check); obs.observe(el); detachers.push(() => obs.disconnect()); }
+  return () => { for (const d of detachers.splice(0)) d(); };
+}
+
+function watcherFor(target) {
+  const anchor = elementOf(target) || documentOf(target);
+  if (!anchor) return null;
+  let w = pendingWatchers.get(anchor);
+  if (w) return w;
+  w = {
+    works: new Map(), detach: null,
+    add(fn) { w.works.set(fn, (w.works.get(fn) || 0) + 1); if (!w.detach) w.detach = attachWatcher(target, w); },
+    remove(fn) { const n = w.works.get(fn) || 0; if (n > 1) w.works.set(fn, n - 1); else w.works.delete(fn); if (!w.works.size) w.stop(); },
+    stop() { w.works.clear(); const d = w.detach; w.detach = null; pendingWatchers.delete(anchor); d?.(); },
+    check() {
+      if (!w.works.size || !shownNow(target)) return;
+      const list = [...w.works.keys()];
+      w.stop();
+      for (const fn of list) { try { fn(); } catch (error) { reportFailure(appOf(target), "visibility.work-failed", error); } }
+    },
+  };
+  pendingWatchers.set(anchor, w);
+  if (!closeHooked.has(target) && registerCleanup(target, () => pendingWatchers.get(anchor)?.stop())) closeHooked.add(target);
+  return w;
+}
+
+function whenVisible(view, work) {
+  if (typeof work !== "function") throw new TypeError("whenVisible needs the work to run.");
+  if (shownNow(view)) { work(); return noop; }
+  const w = watcherFor(view);
+  if (!w) return noop;
+  w.add(work);
+  let cancelled = false;
+  return () => { if (cancelled) return; cancelled = true; if (pendingWatchers.get(elementOf(view) || documentOf(view)) === w) w.remove(work); };
+}
+
+function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, win = null } = {}) {
+  if (typeof work !== "function") throw new TypeError("pollWhileVisible needs the work to run.");
+  if (!Number.isFinite(intervalMs) || intervalMs < POLL_MIN_INTERVAL_MS) throw new RangeError(`pollWhileVisible needs intervalMs of at least ${POLL_MIN_INTERVAL_MS}.`);
+  const target = view || win, timing = windowTiming(windowOf(target));
+  const hiddenPeriod = Number.isFinite(idleIntervalMs) && idleIntervalMs >= POLL_MIN_INTERVAL_MS ? idleIntervalMs : 0;
+  const visible = () => (target ? shownNow(target) : true);
+  let stopped = false, running = false, lastRunAt = timing.monotonicNow(), cancelTimer = null, cancelShow = null;
+
+  const clearTimer = () => { cancelTimer?.(); cancelTimer = null; };
+  const clearShow = () => { cancelShow?.(); cancelShow = null; };
+
+  const arm = () => {
+    clearTimer();
+    if (stopped || running) return;
+    const shown = visible();
+    if (shown) clearShow(); else if (!cancelShow && target) cancelShow = whenVisible(target, onShown);
+    const period = shown ? intervalMs : hiddenPeriod;
+    if (period) cancelTimer = timing.later(tick, Math.max(0, lastRunAt + period - timing.monotonicNow()));
+  };
+
+  const run = async () => {
+    if (stopped || running) return;
+    running = true; clearTimer();
+    try { await work({ visible: visible() }); }
+    catch (error) { reportFailure(appOf(target), "visibility.poll-failed", error); }
+    finally { running = false; lastRunAt = timing.monotonicNow(); arm(); }
+  };
+
+  function tick() { cancelTimer = null; if (!stopped) { if (!visible() && !hiddenPeriod) arm(); else void run(); } }
+  function onShown() { cancelShow = null; if (!stopped && !running) { if (timing.monotonicNow() - lastRunAt >= intervalMs) void run(); else arm(); } }
+
+  const stop = () => { if (stopped) return; stopped = true; clearTimer(); clearShow(); };
+  registerCleanup(view, stop);
+  arm();
+  return stop;
+}
+
+module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
+
+},
+"orbit-core/collab/person-style.js": (module, exports) => {
+"use strict";
+function personHue(login) { let hue = 0; for (const c of (login || "").toLowerCase()) hue = (hue * 31 + c.charCodeAt(0)) % 360; return hue; }
+const PERSON_HUES = Object.freeze([212, 28, 140, 280, 352, 180, 45, 320, 100, 248]);
+let slots = { key: null, source: null, map: new Map() };
+let turnRoster = null;
+
+function liveRoster() {
+  if (turnRoster) return turnRoster;
+  let members = [];
+  try { members = globalThis.app?.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.() || []; } catch { members = []; }
+  turnRoster = Array.isArray(members) ? members : [];
+  queueMicrotask(() => { turnRoster = null; });
+  return turnRoster;
+}
+
+function slotMap(members) {
+  const roster = Array.isArray(members) ? members : liveRoster();
+  if (roster === slots.source) return slots.map;
+  const ids = [...new Set(roster.map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(Boolean))].sort();
+  const key = ids.join("\n");
+  slots = slots.key === key ? { ...slots, source: roster } : { key, source: roster, map: new Map(ids.map((value, index) => [value, index])) };
+  return slots.map;
+}
+
+function personColor(login, members) {
+  const id = String(login || "").toLowerCase();
+  if (!id) return personHue(id);
+  const slot = slotMap(members).get(id);
+  return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
+}
+module.exports = { personHue, personColor };
+
+},
+"orbit-core/runtime/capabilities.js": (module, exports) => {
+"use strict";
+
+const MODES = Object.freeze(["collab", "standalone", "personal"]);
+const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
+const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
+
+function freezeCapabilityMap(entries) {
+  const view = {};
+  for (const [name, entry] of entries) {
+    Object.defineProperty(view, name, { enumerable: true, configurable: false, value: entry.value });
+  }
+  return Object.freeze(view);
+}
+
+function makeOrbitHandle(state) {
+  return Object.freeze({
+    get mode() { return state.mode; },
+    get modes() { return MODES; },
+    get capabilities() {
+      if (!state.cachedMap) state.cachedMap = freezeCapabilityMap(state.entries);
+      return state.cachedMap;
+    },
+    has(name) { return state.entries.has(String(name || "")); },
+    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
+    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
+    list() {
+      if (!state.cachedKeys) state.cachedKeys = Object.freeze([...state.entries.keys()]);
+      return state.cachedKeys;
+    },
+    isCollab() { return state.mode === "collab"; },
+    isStandalone() { return state.mode === "standalone"; },
+    isPersonal() { return state.mode === "personal"; },
+  });
+}
+
+function stateFor(holder) {
+  let state = REGISTRY.get(holder);
+  if (!state) {
+    state = { mode: "standalone", modeOwner: null, modeProvider: null, entries: new Map(), cachedMap: null, cachedKeys: null, handle: null };
+    state.handle = makeOrbitHandle(state);
+    REGISTRY.set(holder, state);
+    try { Object.defineProperty(holder, "orbit", { enumerable: true, configurable: false, get() { return state.handle; } }); }
+    catch { if (!holder.orbit) holder.orbit = state.handle; }
+  }
+  return state;
+}
+
+function orbitOf(app) {
+  if (!app || typeof app !== "object") {
+    return makeOrbitHandle({ mode: "standalone", modeOwner: null, entries: new Map(), cachedMap: null, cachedKeys: null });
+  }
+  return stateFor(app).handle;
+}
+
+function capabilityValue(rawValue) {
+  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
+  const proto = Object.getPrototypeOf(rawValue);
+  if (proto !== Object.prototype && proto !== null) return rawValue;
+  return Object.freeze(Object.create(proto, Object.getOwnPropertyDescriptors(rawValue)));
+}
+
+function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
+  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
+  const state = stateFor(app);
+  const pid = String(providerId || "").trim();
+  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
+  const token = ownerToken || Symbol(pid);
+  if (mode) {
+    if (!MODES.includes(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
+    const sameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
+    if (state.modeOwner && state.modeOwner !== token && !sameProvider && state.mode !== mode) {
+      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
+    }
+  }
+  const additions = [];
+  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key) throw new Error("Capability name must not be empty.");
+    if (rawValue === undefined || rawValue === null) continue;
+    const existing = state.entries.get(key);
+    if (existing && existing.token !== token && existing.providerId !== pid) {
+      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
+    }
+    additions.push([key, capabilityValue(rawValue)]);
+  }
+  if (mode) { state.mode = mode; state.modeOwner = token; state.modeProvider = { token, providerId: pid }; }
+  const ownedKeys = [];
+  for (const [key, value] of additions) { state.entries.set(key, { providerId: pid, token, value }); ownedKeys.push(key); }
+  const invalidate = () => { state.cachedMap = state.cachedKeys = null; };
+  invalidate();
+  return function unregister() {
+    for (const key of ownedKeys) if (state.entries.get(key)?.token === token) state.entries.delete(key);
+    if (state.modeOwner === token) { state.modeOwner = state.modeProvider = null; state.mode = "standalone"; }
+    invalidate();
+  };
+}
+
+const getCapability = (app, name) => orbitOf(app).capability(name);
+
+module.exports = { MODES, orbitOf, getCapability, registerCapabilities };
 
 },
 "orbit-core/ui/loading.js": (module, exports) => {
@@ -5283,64 +8304,14 @@ function createLoadState({
 module.exports = { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, createLoadState, loadTimeoutError, isBusyPhase, isSettledPhase };
 
 },
-"orbit-core/runtime/request-errors.js": (module, exports) => {
-"use strict";
-
-const REQUEST_CODES = Object.freeze({
-  INVALID_ARGUMENT: "A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again.",
-  UNKNOWN_OPERATION: "No plugin of this build answers the operation.",
-  FORBIDDEN: "The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide.",
-  HIDDEN_PATH: "The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude.",
-  NOT_FOUND: "The item does not exist, or no longer exists.",
-  CONFLICT: "The item changed during the request, or its state does not allow the action now. Read it again, then decide.",
-  NOT_READY: "The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair.",
-  PLUGIN_DISABLED: "The plugin that answers the operation is disabled, or older than the operation needs.",
-  TRANSPORT_ERROR: "The request did not reach the plugin, or its result did not come back. Do not repeat a write before you read its state.",
-  FAILED: "Any other failure. Read the message; do not repeat a write whose result is unknown.",
-});
-const DETAIL_CODES = Object.freeze({
-  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous"]),
-  UNKNOWN_OPERATION: Object.freeze(["ORBIT_REQUEST_UNKNOWN_OPERATION"]),
-  FORBIDDEN: Object.freeze(["not-owner", "owner", "not-tiebreaker", "access", "review", "not-editable", "refused"]),
-  NOT_FOUND: Object.freeze(["not-found", "deleted"]),
-  CONFLICT: Object.freeze(["stale", "conflict", "running", "counting", "decided", "not-open", "ended", "archived", "empty", "below-quorum", "tie", "not-tied"]),
-  PLUGIN_DISABLED: Object.freeze(["ORBIT_COMMENTS_OUTDATED", "ORBIT_BOARD_LAYOUT_UNSUPPORTED"]),
-  TRANSPORT_ERROR: Object.freeze(["damaged"]),
-});
-const STABLE = new Set(Object.keys(REQUEST_CODES));
-
-function requestRefusal(message, code, extra = {}) {
-  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", ...extra });
-}
-
-function stableCode(code) {
-  if (typeof code !== "string" || !code) return "";
-  if (STABLE.has(code)) return code;
-  for (const [stable, details] of Object.entries(DETAIL_CODES)) if (details.includes(code)) return stable;
-  return "";
-}
-
-function requestError(error) {
-  const failure = error instanceof Error ? error : new Error(String(error ?? "Unknown error"));
-  const original = typeof failure.code === "string" ? failure.code : "";
-  const code = stableCode(original) || "FAILED";
-  try {
-    if (original && original !== code && failure.detail === undefined) failure.detail = original;
-    failure.code = code;
-    return failure;
-  } catch {
-    return Object.assign(new Error(failure.message), { code, ...(original && original !== code ? { detail: original } : {}) });
-  }
-}
-
-module.exports = { REQUEST_CODES, DETAIL_CODES, requestRefusal, stableCode, requestError };
-
+"orbit-core/styles/collab-people.css": (module, exports) => {
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person { corner-shape: round; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\nbody .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }\nbody button.orbit-author-remove {\n  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
 },
-"orbit-collab-core/windowed-list.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
-
+"orbit-core/styles/diff-view.css": (module, exports) => {
+module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px; --orbit-ui-diff-sign: 18px; --orbit-ui-diff-surface: var(--orbit-ui-surface); min-width: 0;\n  color: var(--text-normal); font: 12px / 1.4 var(--font-interface);\n  &.mod-bare {\n    & .orbit-ui-diff-body { padding-block-end: 0; }\n    & .orbit-ui-diff-file { border-bottom: 0; }\n  }\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff {\n  --orbit-ui-diff-surface: var(--orbit-ui-surface-alt);\n}\n.orbit-ui-diff-file {\n  min-width: 0; border-bottom: var(--orbit-ui-hairline);\n  &:last-child { border-bottom: 0; }\n  &.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n}\n.orbit-ui-diff-file-head {\n  position: sticky; top: 0; z-index: var(--orbit-ui-z-sticky); display: flex; align-items: center; gap: 4px; min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0;\n  height: var(--orbit-ui-row); margin: 0; padding: 0 8px; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-normal); font: 500 13px / 1.3 var(--font-interface);\n  text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n  &:hover { background-color: var(--orbit-ui-hover); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n}\n.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\n.orbit-ui-diff-chevron { transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody :is(.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon) > svg {\n  width: 14px; height: 14px;\n}\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir, .orbit-ui-diff-context {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis;\n}\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; color: var(--text-faint); }\n.orbit-ui-diff-arrow { flex: none; padding-inline: 4px; color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat, .orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-diff-stat {\n  gap: 4px; margin-inline-start: auto; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: 2px; }\n.orbit-ui-diff-block {\n  width: 7px; height: 7px; background-color: var(--orbit-ui-border);\n  &.is-added { background-color: rgb(var(--color-green-rgb)); }\n  &.is-removed { background-color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-file-actions { gap: 2px; padding-inline-end: 4px; }\n.orbit-ui-diff-body {\n  min-width: 0; padding-block-end: 8px; font: 12px / var(--orbit-ui-diff-line) var(--font-monospace);\n  &[data-numbers=\"both\"] > .orbit-ui-diff-line {\n    grid-template-columns:\n      var(--orbit-ui-diff-sign)\n      repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px))\n      minmax(0, 1fr);\n  }\n}\n.orbit-ui-diff-hunk {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--orbit-ui-diff-line); padding-inline: 8px;\n  background-color: var(--orbit-ui-well); color: var(--text-faint);\n  font: 11.5px / var(--orbit-ui-diff-line) var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { color: var(--text-muted); font-family: var(--font-monospace); white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns:\n    var(--orbit-ui-diff-sign)\n    calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px)\n    minmax(0, 1fr);\n  align-items: start; min-width: 0; min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: 8px; text-align: end; }\n.orbit-ui-diff-text {\n  min-width: 0; padding-inline-end: 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;\n  & :is(ins, del) { border-radius: 4px; color: inherit; text-decoration: none; }\n  & ins { background-color: rgba(var(--color-green-rgb), .28); }\n  & del { background-color: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half) {\n  &.is-added {\n    background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-ui-diff-text {\n  & ins { background-color: rgba(var(--color-green-rgb), .32); }\n  & del { background-color: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half {\n  & + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background-color: var(--orbit-ui-well); }\n}\n.orbit-ui-diff-eof {\n  display: inline-flex; margin-inline-start: 4px; color: rgb(var(--color-red-rgb)); vertical-align: -2px;\n}\nbody .orbit-ui-diff-eof > svg { width: 12px; height: 12px; }\n.orbit-ui-diff-cut { margin-inline-start: 2px; color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note, .orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; }\n.orbit-ui-diff-note {\n  gap: 6px; min-height: var(--orbit-ui-control); padding-inline: 8px; color: var(--text-muted);\n  font: 12px / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { padding: 4px 8px; font-family: var(--font-interface); }\n.orbit-ui-diff-empty {\n  padding: 12px 8px; color: var(--text-muted); font: 12px / 1.4 var(--font-interface);\n}\n:is(\n  .orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks,\n  .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk,\n  .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail,\n  .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty\n)[hidden],\nbody button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
+},
+"orbit-core/styles/changes.css": (module, exports) => {
+module.exports = "body .orbit-changes-view.view-content {\n  --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size;\n}\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body {\n  flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0;\n}\n.orbit-changes-rail {\n  min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px;\n  border-inline-end: var(--orbit-ui-hairline);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n}\n.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }\n.orbit-changes-note { margin: 0; }\n.orbit-changes-nodes {\n  position: relative; padding-inline-start: var(--orbit-changes-graph, 22px);\n  & > .orbit-ui-row {\n    grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px;\n    padding-inline: 6px 8px; user-select: none;\n    & > .mod-icon { grid-row: 1; }\n    & .orbit-person {\n      width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n      &.orbit-person-cjk { font-size: 9.5px; }\n    }\n    & > .mod-title { font-weight: 500; }\n    &.is-unseen > .mod-title { font-weight: 600; }\n    & > .mod-meta { font-variant-numeric: tabular-nums; }\n    & > .mod-detail {\n      grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px;\n      &:empty { display: block; }\n      & .orbit-ui-avatars > .orbit-person {\n        width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--orbit-ui-surface);\n      }\n    }\n  }\n}\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-detail-text, .orbit-changes-trail {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon {\n  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;\n  background: var(--orbit-ui-accent-soft); color: var(--text-accent);\n}\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats {\n  display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n  &:empty { display: none; }\n}\n.orbit-changes-edge {\n  fill: none; stroke: var(--orbit-ui-border-strong); stroke-width: 2; stroke-linecap: round;\n  &.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n}\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node {\n  --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease;\n  &.is-unknown { --orbit-changes-ink: var(--text-faint); }\n  &.is-since { --orbit-changes-ink: var(--interactive-accent); }\n  &.is-seen .orbit-changes-mark { fill: var(--orbit-ui-surface); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n  &.is-selected .orbit-changes-halo { opacity: 1; }\n  &.is-dimmed { opacity: .3; }\n}\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--orbit-ui-surface); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-diff {\n  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal);\n  font: 13px var(--font-text);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n}\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who {\n  display: inline-flex; align-items: center; gap: 6px;\n  & .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px;\n  border-bottom: var(--orbit-ui-hairline);\n}\n.orbit-changes-props-label {\n  margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface);\n}\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value {\n  min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums;\n}\n.orbit-changes-block {\n  margin-top: 6px;\n  &.is-pending {\n    background: repeating-linear-gradient(\n      transparent 0 var(--orbit-changes-line, 22px),\n      var(--orbit-ui-well) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)\n    );\n  }\n}\n.orbit-changes-context {\n  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted);\n  font: 500 12px / 1 var(--font-interface);\n  & > .orbit-ui-avatars { margin-inline-start: auto; }\n}\nbody .orbit-changes-context {\n  & > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n  & > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-line, .orbit-changes-half {\n  display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0;\n  line-height: var(--orbit-changes-line, 22px);\n}\n.orbit-changes-sign, .orbit-changes-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text {\n  min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere;\n  & :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n  & ins { background: rgba(var(--color-green-rgb), .28); }\n  & del { background: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-changes-line, .orbit-changes-half) {\n  &.is-added {\n    background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-changes-text {\n  & ins { background: rgba(var(--color-green-rgb), .32); }\n  & del { background: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half {\n  & + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background: var(--orbit-ui-well); }\n}\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0;\n  padding: 0 16px 0 22px; border: 0; border-radius: 0; background: var(--orbit-ui-well); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n  & > svg { flex: none; width: 14px; height: 14px; }\n}\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body {\n    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr);\n  }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  .orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail,\n  .orbit-changes-since-icon, .orbit-changes-stats, .orbit-changes-caption-who, .orbit-changes-props,\n  .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  .orbit-changes-notes, button.orbit-changes-fold\n)[hidden] { display: none; }\n";
 },
 "orbit-core/ui/windowed-list.js": (module, exports) => {
 "use strict";
@@ -5406,6 +8377,3130 @@ module.exports = { PAGE, MARGIN, nextCount, sentinel };
 },
 "orbit-core/styles/windowed-list.css": (module, exports) => {
 module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px;\n  border-radius: var(--orbit-ui-radius-s);\n  &:is(:hover, :focus-within) {\n    background: var(--orbit-ui-hover);\n    & > .orbit-ui-list-grip:not(.is-placeholder), & .orbit-ui-list-actions > button { opacity: 1; }\n  }\n  &.is-dragging { opacity: .4; }\n  &:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n  &.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n}\n.orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-people, .orbit-ui-list-actions {\n  flex: none; display: inline-flex; align-items: center;\n}\n.orbit-ui-list-grip {\n  justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0;\n  transition: opacity var(--orbit-ui-fast) ease;\n}\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-check, .orbit-ui-list-chip { flex: none; margin: 0; }\n.orbit-ui-list-icon { color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px;\n  min-width: 0; height: auto; min-height: 32px; margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none;\n  color: var(--text-normal); font: 14px / 1.45 var(--font-interface); text-align: start; white-space: normal;\n  overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title {\n  cursor: pointer;\n  &:hover { background: none; }\n  &:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-text {\n  max-width: 100%;\n  & .markdown-rendered, & .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) {\n    display: inline; margin: 0; padding: 0; font: inherit;\n  }\n}\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-people {\n  gap: 2px;\n  & .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n}\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: var(--orbit-ui-meta-size) / 1.4 var(--font-interface); cursor: pointer;\n  &:hover { background: none; color: var(--text-normal); }\n  &:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n}\n.orbit-ui-list-actions {\n  gap: 2px;\n  &:empty { display: none; }\n  & > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n}\n@media (hover: none) {\n  .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n}\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line {\n  position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent);\n  pointer-events: none;\n  &::before {\n    content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;\n    background: var(--interactive-accent);\n  }\n}\n.is-drop-into {\n  outline: 2px solid var(--interactive-accent); outline-offset: -2px;\n  background-color: hsla(var(--interactive-accent-hsl), .06);\n}\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(\n  .orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title,\n  .orbit-ui-list-text .markdown-rendered, .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel\n)[hidden] { display: none; }\n";
+},
+"orbit-core/node/git-history.js": (module, exports) => {
+"use strict";
+
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { StringDecoder } = require("node:string_decoder");
+const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
+const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const RAW_RE = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/;
+const HDR_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/;
+const MARK = "ORBIT//COMMIT";
+const FMT_BASE = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+const LOG_CLEAN = ["--no-color", "--no-show-signature"];
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000, PASTE_MS = 3600000;
+const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
+const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+const MARKDOWN = ":(glob,icase)**/*.md";
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const MOVES_INDEX_VERSION = 1;
+const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
+const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576, GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
+const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
+const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
+const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
+const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
+const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
+const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000, BATCH_IDLE_MS = 30000;
+
+const revision = (v, head = true) => { if ((head && v === "HEAD") || (typeof v === "string" && SHA.test(v))) return v; throw new TypeError("Invalid Git revision."); };
+const repoPath = v => {
+  if (typeof v !== "string" || !v || v.length > 4096 || /[\0\r\n]/.test(v) || v.startsWith("/") || v.split("/").some(p => !p || p === "." || p === "..")) {
+    throw new TypeError("Invalid repository path.");
+  }
+  return v;
+};
+const excludePathspec = entry => {
+  if (typeof entry !== "string" || !entry || entry.length > 4096 || /[\0\r\n]/.test(entry) || entry.startsWith("/")) throw new TypeError("Invalid exclusion path.");
+  const clean = entry.replace(/\/+$/, "");
+  if (!clean || clean.split("/").some(p => !p || p === "." || p === "..")) throw new TypeError("Invalid exclusion path.");
+  return clean.includes("*") ? `:(exclude)${clean}` : `:(exclude,literal,icase)${clean}`;
+};
+const blobSpec = v => {
+  const at = typeof v === "string" ? v.indexOf(":") : -1;
+  if (at < 0) return revision(v, false);
+  const rev = v.slice(0, at);
+  revision(rev.endsWith("^") ? rev.slice(0, -1) : rev);
+  repoPath(v.slice(at + 1));
+  return v;
+};
+const litSpecs = list => [...new Set(Array.from(list || [], repoPath))].map(p => `:(literal)${p}`);
+const exclSpecs = list => [...new Set(Array.from(list || [], excludePathspec))];
+const statusOf = ch => (ch === "C" ? "A" : "ADMRT".includes(ch) ? ch : "");
+const zero = sha => (/^0+$/.test(sha) ? "" : sha);
+const isSigpipe = (err, stderr = "") => err?.signal === "SIGPIPE" || err?.code === "EPIPE" || err?.code === 141
+  || (Number.isInteger(err?.code) && err.code > 0 && /sigpipe|broken pipe/i.test(String(stderr || "")));
+const disposedErr = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const abortedErr = () => Object.assign(new Error("The Git read was cancelled."), { code: "ORBIT_GIT_ABORTED" });
+const isAbort = err => err?.name === "AbortError" || err?.code === "ABORT_ERR";
+const unexpected = cmd => new Error(`Unexpected git ${cmd} output.`);
+const makeCommit = (sha, email = "", time = "") => {
+  if (!SHA.test(sha || "")) throw unexpected("log");
+  return { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0 };
+};
+
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  let reason, timedOut = false;
+  if (error?.code === "ENOENT") reason = "could not start Git";
+  else if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reason = "exceeded its output limit";
+  else if (isSigpipe(error, stderr) && !error?.timedOut) reason = "ended early (SIGPIPE)";
+  else if (error?.timedOut || error?.killed) { reason = "timed out"; timedOut = true; }
+  else if (error?.signal) reason = `ended with signal ${error.signal}`;
+  else reason = `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null, signal: error?.signal ?? null, timedOut });
+}
+
+function onAbort(signal, stop) {
+  if (!signal || typeof signal.addEventListener !== "function") return () => {};
+  const fn = () => stop();
+  signal.addEventListener("abort", fn, { once: true });
+  return () => signal.removeEventListener("abort", fn);
+}
+
+function parseRawEntry(m, first, second, full = false) {
+  const two = "RC".includes(m[5]);
+  if (!first || second === undefined || (two && !second)) throw unexpected(full ? "diff" : "log");
+  if (full) {
+    const status = statusOf(m[5]), copy = m[5] === "C";
+    return status ? { status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : m[1], newMode: m[2], oldBlob: copy ? "" : zero(m[3]), newBlob: zero(m[4]) } : null;
+  }
+  const letter = m[5] === "C" ? "A" : m[5];
+  return "ADR".includes(letter) ? { status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first, oldBlob: letter === "A" ? "" : zero(m[3]), newBlob: letter === "D" ? "" : zero(m[4]) } : null;
+}
+
+function parseMarkLog(text, extraCount, onHead, onToken) {
+  const tokens = text.split("\0"), out = [];
+  let cur = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (!tok) continue;
+    if (tok === MARK) {
+      const fields = tokens.slice(i + 1, i + 4 + extraCount);
+      i += 3 + extraCount;
+      cur = onHead(fields);
+      out.push(cur);
+      continue;
+    }
+    i = onToken(tok, tokens, i, cur);
+  }
+  return out;
+}
+
+function parseLog(text, details = false) {
+  return parseMarkLog(text, details ? 2 : 0, ([sha, email, time, parents = "", message = ""]) => ({
+    ...makeCommit(sha, email, time), paths: [],
+    ...(details ? { parents: parents.split(" ").filter(p => SHA.test(p)), message: String(message).slice(0, 65536) } : {}),
+  }), (tok, tokens, i, cur) => {
+    const m = /^([ACDMRTUXB])\d*$/.exec(tok), two = m && "RC".includes(m[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!m || !cur || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(m[1]);
+    if (status) cur.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+    return i;
+  });
+}
+
+function parseFileLog(text) {
+  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => ({
+    ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "",
+  }), (tok, tokens, i, cur) => {
+    const m = /^([ACDMRT])\d*$/.exec(tok);
+    if (!m || !cur) return i;
+    const two = "RC".includes(m[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!cur.path) { cur.path = two ? second : first; cur.oldPath = two ? first : ""; }
+    return i;
+  });
+}
+
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map();
+  let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (tok === MARK) { sha = tokens[++i] || ""; continue; }
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
+    if (!m || !SHA.test(sha)) continue;
+    if (!m[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
+  }
+  return counts;
+}
+
+function parseRaw(text) {
+  const tokens = text.split("\0"), out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i].replace(/^\n+/, "");
+    if (!tok) continue;
+    const m = RAW_RE.exec(tok);
+    if (!m) throw unexpected("diff");
+    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
+    const entry = parseRawEntry(m, first, second, true);
+    if (entry) out.push(entry);
+  }
+  return out;
+}
+
+function parseRawLog(text) {
+  return parseMarkLog(text, 0, ([sha, email, time]) => ({ ...makeCommit(sha, email, time), changes: [] }), (tok, tokens, i, cur) => {
+    const m = RAW_RE.exec(tok);
+    if (!m || !cur) throw unexpected("log");
+    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
+    const entry = parseRawEntry(m, first, second, false);
+    if (entry) cur.changes.push(entry);
+    return i;
+  });
+}
+
+function trackMoves(commits, state = null) {
+  const moves = [], open = new Map();
+  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
+    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => ({ ...x })));
+  }
+  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
+  commits.forEach((c, pos) => {
+    const index = offset + pos, added = new Map(), deleted = new Map();
+    for (const ch of c.changes) {
+      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from: ch.oldPath, to: ch.path });
+      else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
+      else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
+    }
+    for (const [blob, found] of added) {
+      const here = deleted.get(blob) || [];
+      const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
+      let from = "";
+      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== found[0]) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from, to: found[0], inferred: true });
+    }
+    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index }]);
+    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(x => c.at - x.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+  });
+  return { moves, state: { open: [...open], count: offset + commits.length } };
+}
+const movesOf = commits => trackMoves(commits).moves;
+
+function createMovesIndex({ git, store = null }) {
+  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
+  const load = () => (loaded ||= (async () => {
+    try {
+      const v = await store?.read?.();
+      if (v && v.version === MOVES_INDEX_VERSION && SHA.test(v.head || "") && Array.isArray(v.moves) && v.state && Array.isArray(v.state.open) && Number.isSafeInteger(v.state.count)) {
+        const ok = v.moves.filter(m => m && SHA.test(m.sha || "") && typeof m.from === "string" && typeof m.to === "string");
+        if (ok.length === v.moves.length) { head = v.head; moves = ok; state = v.state; fromStore = true; }
+      }
+    } catch {}
+  })());
+  return {
+    async update(target = null) {
+      await load();
+      const first = !current; current = true;
+      const next = target || await git.head();
+      if (!next || next === head) return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
+      const base = head && await git.isAncestor(head, next) ? head : null;
+      const commits = await git.changes(base, next);
+      const tracked = trackMoves(commits, base ? state : null);
+      moves = base ? moves.concat(tracked.moves) : tracked.moves;
+      head = next; state = tracked.state;
+      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
+      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
+    },
+    moves: () => moves,
+    head: () => head,
+  };
+}
+
+function windowArgs(since, until) {
+  const args = [];
+  if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
+  if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
+  return args;
+}
+
+function unquote(text) {
+  if (!text.startsWith("\"")) return text;
+  const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\"") break;
+    if (ch !== "\\") {
+      const cp = text.codePointAt(i);
+      for (const b of Buffer.from(String.fromCodePoint(cp), "utf8")) bytes.push(b);
+      if (cp > 0xffff) i++;
+      continue;
+    }
+    const next = text[++i];
+    if (/[0-7]/.test(next || "")) { const d = /^[0-7]{1,3}/.exec(text.slice(i))[0]; bytes.push(parseInt(d, 8) & 255); i += d.length - 1; }
+    else if (next !== undefined) bytes.push(Object.hasOwn(simple, next) ? simple[next] : next.charCodeAt(0) & 255);
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+function headerPath(rest, prefix) {
+  const v = unquote(rest.replace(/\t$/, ""));
+  return v === "/dev/null" ? null : v.startsWith(prefix) ? v.slice(prefix.length) : v;
+}
+
+function diffGitPath(rest) {
+  if (rest.startsWith("\"")) { const m = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return m ? headerPath(m[2], "b/") || "" : ""; }
+  const size = (rest.length - 5) / 2;
+  if (!Number.isInteger(size) || size < 1 || !rest.startsWith("a/")) return "";
+  const first = rest.slice(2, 2 + size);
+  return rest.slice(2 + size, 5 + size) === " b/" && first === rest.slice(5 + size) ? first : "";
+}
+
+function cloneCached(val) {
+  if (val instanceof Map) {
+    const out = new Map();
+    for (const [k, v] of val) out.set(k, Array.isArray(v) ? v.map(x => (x && typeof x === "object" ? { ...x } : x)) : v);
+    return out;
+  }
+  if (Array.isArray(val)) {
+    return val.map(x => (x && typeof x === "object"
+      ? { ...x, ...(Array.isArray(x.paths) ? { paths: x.paths.map(p => ({ ...p })) } : {}), ...(Array.isArray(x.changes) ? { changes: x.changes.map(c => ({ ...c })) } : {}) }
+      : x));
+  }
+  if (val && typeof val === "object" && Array.isArray(val.commits)) return { ...val, commits: cloneCached(val.commits) };
+  return val;
+}
+
+const createGitResultCache = () => ({ ring: new Map(), inflight: new Map(), toplevel: new Map(), bytes: 0 });
+function sharedResultCache(rootKey) {
+  const reg = (globalThis[GIT_RESULTS_KEY] ||= new Map());
+  let cache = reg.get(rootKey);
+  if (!cache) { if (reg.size >= 32) reg.clear(); cache = createGitResultCache(); reg.set(rootKey, cache); }
+  return cache;
+}
+function rememberResult(cache, key, value, bytes) {
+  const size = Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
+  if (size > GIT_RESULT_ENTRY_MAX_BYTES) return;
+  const prev = cache.ring.get(key);
+  if (prev) { cache.bytes -= prev.bytes; cache.ring.delete(key); }
+  cache.ring.set(key, { value, bytes: size });
+  cache.bytes += size;
+  for (const [oldest, entry] of cache.ring) {
+    if (cache.bytes <= GIT_RESULT_CACHE_MAX_BYTES) break;
+    cache.ring.delete(oldest); cache.bytes -= entry.bytes;
+  }
+}
+
+function createCatFileParser({ onHeader, onBody, maxHeader = 65536 }) {
+  let pending = null, body = null;
+  return {
+    hasBody: () => Boolean(body),
+    push(chunk) {
+      const data = pending ? Buffer.concat([pending, chunk]) : chunk;
+      pending = null;
+      let at = 0;
+      while (at < data.length) {
+        if (body) {
+          const n = Math.min(body.remaining, data.length - at);
+          const wanted = body.cap !== null && body.size > body.cap ? Math.max(0, Math.min(n, body.cap - body.kept)) : n;
+          if (body.keep && wanted) { body.parts.push(data.subarray(at, at + wanted)); body.kept += wanted; }
+          body.remaining -= n; at += n;
+          if (!body.remaining) { const done = body; body = null; onBody(done); }
+          continue;
+        }
+        const nl = data.indexOf(10, at);
+        if (nl < 0) {
+          pending = data.subarray(at);
+          if (pending.length > maxHeader) throw unexpected("cat-file");
+          return;
+        }
+        const header = data.toString("utf8", at, nl);
+        at = nl + 1;
+        body = onHeader(header) || null;
+      }
+    },
+  };
+}
+
+let gitLogger = null;
+const useGitLogger = logger => { gitLogger = logger || null; };
+const headIo = files => files.promises || { stat: async f => files.statSync(f), readFile: async (f, enc) => files.readFileSync(f, enc) };
+
+async function resolveGitDirs(root, io) {
+  const read = f => io.readFile(f, "utf8").catch(() => null);
+  const dot = paths.join(root, ".git");
+  let dir = null, worktree = false;
+  try { if ((await io.stat(dot)).isDirectory()) dir = dot; } catch { return null; }
+  if (!dir) {
+    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    if (!ptr) return null;
+    dir = paths.resolve(root, ptr);
+    worktree = true;
+  }
+  const common = await read(paths.join(dir, "commondir"));
+  return { dir, commonDir: common?.trim() ? paths.resolve(dir, common.trim()) : dir, worktree };
+}
+
+async function readHeadState(root, io, { gitFallback = false } = {}) {
+  const read = f => io.readFile(f, "utf8").catch(() => null);
+  const stat = async f => { try { const i = await io.stat(f); return `${i.mtimeMs}:${i.size}`; } catch { return "-"; } };
+  const dirs = await resolveGitDirs(root, io);
+  if (!dirs) return { signature: "none", sha: "", ref: "", unborn: false, worktree: false, commonDir: "" };
+  const { dir, commonDir, worktree } = dirs, headFile = paths.join(dir, "HEAD"), head = await read(headFile);
+  const ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1] || "";
+  const safe = Boolean(ref) && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..");
+  const parts = [dir, await stat(headFile), head];
+  let sha = SHA.test((head || "").trim()) ? head.trim() : "";
+  if (safe) {
+    for (const folder of new Set([dir, commonDir])) {
+      const f = paths.join(folder, ...ref.split("/")), content = await read(f);
+      parts.push(await stat(f), content);
+      if (!sha && SHA.test((content || "").trim())) sha = content.trim();
+    }
+  }
+  const packed = await stat(paths.join(commonDir, "packed-refs"));
+  const reftable = await stat(paths.join(commonDir, "reftable", "tables.list"));
+  parts.push(packed, reftable);
+  if (!sha && safe && packed !== "-") {
+    for (const line of String(await read(paths.join(commonDir, "packed-refs")) || "").split("\n")) {
+      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/.exec(line.trim());
+      if (m && m[2] === ref) {
+        sha = m[1];
+        break;
+      }
+    }
+  }
+  if (!sha && reftable !== "-" && gitFallback) {
+    try {
+      const out = await new Promise((res, rej) => childProcess.execFile(
+        resolveGitShim("git"), ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        { encoding: "utf8", env: gitEnv(), timeout: 5000, windowsHide: true }, (e, s) => (e ? rej(e) : res(s)),
+      ));
+      if (SHA.test(String(out || "").trim())) sha = String(out).trim();
+    } catch {}
+  }
+  return { signature: JSON.stringify(parts), sha, ref, unborn: Boolean(ref && !sha), worktree, commonDir };
+}
+
+async function readHeadOid(repoDir) {
+  const { sha, ref, unborn, worktree, commonDir } = await readHeadState(repoDir, headIo(fs), { gitFallback: true });
+  return { sha, ref, unborn, worktree, commonDir };
+}
+
+async function readGitConfig(repoDir, keys = null) {
+  const io = headIo(fs), dirs = await resolveGitDirs(repoDir, io);
+  if (!dirs) return {};
+  const cfgPath = paths.join(dirs.commonDir, "config"), cache = (globalThis[CONFIG_CACHE_KEY] ||= new Map());
+  let stamp = "";
+  try { const st = await io.stat(cfgPath); stamp = `${st.mtimeMs}:${st.size}`; } catch { return {}; }
+  let parsed = cache.get(cfgPath);
+  if (!parsed || parsed.stamp !== stamp) {
+    const out = {};
+    let sec = "";
+    for (const rawLine of String(await io.readFile(cfgPath, "utf8").catch(() => "")).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+      const m = /^\[([A-Za-z0-9-]+)(?:\s+"([^"]+)")?\]$/.exec(line);
+      if (m) {
+        sec = m[2] ? `${m[1].toLowerCase()}.${m[2]}` : m[1].toLowerCase();
+        continue;
+      }
+      const eq = line.indexOf("=");
+      if (eq <= 0 || !sec) continue;
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+      out[`${sec}.${line.slice(0, eq).trim().toLowerCase()}`] = val;
+    }
+    parsed = { stamp, map: out };
+    if (cache.size > 64) cache.clear();
+    cache.set(cfgPath, parsed);
+  }
+  if (!Array.isArray(keys) || !keys.length) return { ...parsed.map };
+  const picked = {};
+  for (const k of keys) {
+    const l = String(k || "").toLowerCase();
+    if (Object.hasOwn(parsed.map, l)) picked[k] = parsed.map[l];
+  }
+  return picked;
+}
+
+class GitHistory {
+  constructor({ root, gitPath = "", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true, resultCache = null } = {}) {
+    Object.assign(this, {
+      root, gitPath: gitPath || resolveGitShim("git"), execFile, spawn, logger,
+      timeout: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000,
+      maxBlob: Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576,
+      children: new Set(), streams: new Set(), disposed: false,
+      answers: remember ? new Map() : null,
+      shareCache: Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn),
+      resultCache, _resolvedRoot: null, _batch: null,
+    });
+  }
+
+  _rootKey() {
+    if (!this._resolvedRoot) {
+      try { this._resolvedRoot = fs.realpathSync(paths.resolve(this.root)); } catch { this._resolvedRoot = paths.resolve(String(this.root || "")); }
+    }
+    return this._resolvedRoot;
+  }
+  _results() { return this.resultCache || (this.shareCache ? sharedResultCache(this._rootKey()) : null); }
+  invalidateCache() {
+    const c = this._results();
+    if (!c) return;
+    c.ring.clear();
+    c.bytes = 0;
+  }
+
+  async _withHeadRing(kind, headArg, paramsKey, produce) {
+    const sha = SHA.test(headArg || "") ? headArg : await this.head(), cache = this._results();
+    if (!sha || !cache) return (await produce(sha || headArg))[0];
+    const key = `${kind}\0${sha}\0${paramsKey}`, hit = cache.ring.get(key);
+    if (hit) {
+      cache.ring.delete(key);
+      cache.ring.set(key, hit);
+      return cloneCached(hit.value);
+    }
+    const flight = cache.inflight.get(key);
+    if (flight && !flight.owner.disposed) {
+      try { return cloneCached(await flight.promise); }
+      catch (err) { if (this.disposed || err?.code !== "ORBIT_GIT_DISPOSED") throw err; }
+    }
+    const promise = (async () => {
+      const [value, bytes] = await produce(sha);
+      if (!this.disposed) rememberResult(cache, key, value, bytes);
+      return value;
+    })();
+    const entry = { promise, owner: this };
+    cache.inflight.set(key, entry);
+    try { return cloneCached(await promise); }
+    finally { if (cache.inflight.get(key) === entry) cache.inflight.delete(key); }
+  }
+
+  async remembered(name, a, b, ask) {
+    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
+    const key = `${name}\0${a}\0${b}`;
+    if (this.answers.has(key)) return this.answers.get(key);
+    const ans = await ask();
+    if (this.answers.size >= 512) this.answers.clear();
+    this.answers.set(key, ans);
+    return ans;
+  }
+
+  ready() {
+    if (this.disposed) throw disposedErr();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
+  }
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+
+  run(args, { maxBuffer = SMALL, codes = [], signal = null } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (err) { reject(err); return; }
+      if (signal?.aborted) {
+        reject(abortedErr());
+        return;
+      }
+      let child = null;
+      const started = Date.now();
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
+          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) {
+            this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+          }
+        }
+        if (this.disposed) return reject(disposedErr());
+        if (isAbort(error) || (error && signal?.aborted)) return reject(abortedErr());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try {
+        child = this.execFile(
+          this.gitPath, this.argv(args),
+          { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true, ...(signal ? { signal } : {}) },
+          done,
+        );
+      } catch (err) {
+        reject(gitFailure(args[0], err));
+        return;
+      }
+      if (child && !this.disposed) this.children.add(child);
+    });
+  }
+
+  async _shaCmd(args, codes = []) {
+    const { code, stdout } = await this.run(args, { codes });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+
+  async available() {
+    this.ready();
+    try {
+      const cache = this._results();
+      if (cache?.toplevel.get(this.gitPath) !== true) {
+        const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+        if (!top || fs.realpathSync(paths.resolve(top)) !== this._rootKey()) return false;
+        cache?.toplevel.set(this.gitPath, true);
+      }
+      return Boolean(await this.head());
+    } catch (err) { if (this.disposed) throw err; return false; }
+  }
+
+  async head() {
+    if (this.run === GitHistory.prototype.run && this.execFile === childProcess.execFile && this.spawn === childProcess.spawn
+      && typeof this.root === "string" && paths.isAbsolute(this.root)) {
+      try { const s = await readHeadState(this.root, headIo(fs)); if (SHA.test(s.sha)) return s.sha; } catch {}
+    }
+    return this._shaCmd(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [1]);
+  }
+  async exists(sha) { return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0; }
+  async isAncestor(a, b) { return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0); }
+  async mergeBase(a, b) { return this.remembered("mergeBase", a, b, () => this._shaCmd(["merge-base", revision(a), revision(b)], [1])); }
+  async upstream() { return this._shaCmd(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], [1, 128]); }
+  async ignored(p) { return (await this.run(["check-ignore", "-q", "--", `./${repoPath(p)}`], { codes: [1] })).code === 0; }
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    return this._shaCmd(["log", "-1", "--first-parent", ...LOG_CLEAN, `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+  }
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", ...LOG_CLEAN, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
+  }
+
+  async log(base, head, { details = false, paths: only = [] } = {}) {
+    const fmt = details ? `${FMT_BASE}%x00%P%x00%B` : FMT_BASE;
+    const args = ["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", ...LOG_CLEAN, fmt, `${revision(base)}..${revision(head)}`, "--", ...litSpecs(only)];
+    const { stdout } = await this.run(args, { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+
+  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
+    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
+    const rev = revision(head), from = base ? revision(base) : "";
+    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async sha => {
+      const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
+      const args = ["log", "--no-merges", "--name-status", "-z", "-M", ...LOG_CLEAN, `-n${count + 1}`, `${FMT_BASE}%x00%P%x00`, ...after, from ? `${from}..${sha}` : sha, "--", MARKDOWN];
+      const { stdout } = await this.run(args, { maxBuffer: LARGE });
+      const commits = parseLog(stdout.toString("utf8"), true);
+      return [{ commits: commits.slice(0, count).reverse(), more: commits.length > count }, stdout.length];
+    });
+  }
+
+  async graph(base, head) {
+    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
+    const g = new Map();
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const [sha, ...ps] = line.trim().split(" ");
+      if (SHA.test(sha || "")) g.set(sha, ps.filter(p => SHA.test(p)));
+    }
+    return g;
+  }
+
+  async folderHistory(folder) {
+    const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
+    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
+    return out;
+  }
+
+  async histories(spec) {
+    return this._withHeadRing("histories", "HEAD", spec, async sha => {
+      const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
+      const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
+      const [plain, merges] = await Promise.all([
+        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", ...tail], { maxBuffer: LARGE }),
+        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", ...tail], { maxBuffer: LARGE }),
+      ]);
+      for (const c of parseLog(plain.stdout.toString("utf8"))) for (const e of c.paths) add(e.path, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: e.status || "" });
+      const merged = parseMarkLog(merges.stdout.toString("utf8"), 0, ([s, email, time]) => ({ ...makeCommit(s, email, time), paths: new Set() }), (tok, _t, i, cur) => { if (cur) cur.paths.add(tok); return i; });
+      for (const c of merged) for (const p of c.paths) add(p, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: "merge" });
+      for (const l of found.values()) l.sort((a, b) => a.at - b.at);
+      return [found, plain.stdout.length + merges.stdout.length];
+    });
+  }
+
+  async changes(base, head, { firstParent = false, merges = false } = {}) {
+    const from = base ? revision(base) : "", to = revision(head);
+    const mode = firstParent && merges ? "fpm" : firstParent ? "fp" : merges ? "m" : "";
+    const modeFlags = firstParent && merges ? ["--first-parent", "-m"] : firstParent ? ["--first-parent", "--no-merges"] : merges ? ["-m"] : ["--no-merges"];
+    return this._withHeadRing("changes", to, mode ? `${from}\0${mode}` : from, async sha => {
+      const args = [
+        "log", ...modeFlags, "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`,
+        "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE, from ? `${from}..${sha}` : sha, "--",
+      ];
+      const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
+      return [parseRawLog(stdout.toString("utf8")), stdout.length];
+    });
+  }
+  async renames(base, head) { return movesOf(await this.changes(base, head)); }
+
+  async reachable(base, head) {
+    const { stdout } = await this.run(["rev-list", "--no-merges", base ? `${revision(base)}..${revision(head)}` : revision(head), "--"], { maxBuffer: LARGE });
+    return new Set(stdout.toString("utf8").split("\n").map(l => l.trim()).filter(s => SHA.test(s)));
+  }
+
+  async fileLog(p, limit = 60) {
+    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", ...LOG_CLEAN];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `${FMT_BASE}%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const c of commits) Object.assign(c, counts.get(c.sha) || { added: 0, removed: 0 });
+    return commits;
+  }
+
+  async noteLog(p, limit = 200, { moves = null } = {}) {
+    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
+    const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
+    const fmt = `${FMT_BASE}%x00%P%x00%B`;
+    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
+      if (!chain) {
+        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
+        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
+      }
+      const newest = [];
+      let cur = file, rev = sha, rem = count, bytes = 0;
+      for (let step = 0; step < 8 && rem > 0; step++) {
+        const { stdout } = await this.run(["log", "--no-merges", `-n${rem}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, rev, "--", `:(literal)${cur}`], { maxBuffer: LARGE });
+        bytes += stdout.length;
+        const commits = parseLog(stdout.toString("utf8"), true);
+        newest.push(...commits); rem -= commits.length;
+        const oldest = commits.at(-1), entry = oldest?.paths.find(i => i.path === cur);
+        if (rem <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
+        const move = chain.find(i => i.to === cur && i.sha === oldest.sha);
+        if (!move) break;
+        entry.status = "R"; entry.oldPath = move.from; rev = oldest.parents[0]; cur = move.from;
+      }
+      return [newest.reverse(), bytes];
+    });
+  }
+
+  async diff(base, head, only = []) {
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...litSpecs(only)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  async diffTree(fromSha, toSha, { only = [] } = {}) {
+    const { stdout } = await this.run(["diff-tree", "-r", "--raw", "--no-abbrev", "-z", "-M", "--no-color", revision(fromSha), revision(toSha), "--", ...litSpecs(only)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", ...LOG_CLEAN, "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(p => SHA.test(p)));
+    }
+    const chain = [], seen = new Set();
+    let cur = to;
+    while (cur && cur !== from && parents.has(cur) && !seen.has(cur)) {
+      seen.add(cur); chain.push(cur);
+      cur = parents.get(cur).find(p => p === from || parents.has(p));
+    }
+    return cur === from ? chain.reverse() : [];
+  }
+
+  _ensureBatchWorker() {
+    if (this._batch && !this._batch.dead) return this._batch;
+    this.ready();
+    const child = this.spawn(this.gitPath, this.argv(["cat-file", "--batch"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    this.children.add(child);
+    const worker = { child, queue: [], dead: false, idle: null };
+    const kill = err => {
+      if (worker.dead) return;
+      worker.dead = true; clearTimeout(worker.idle); this.children.delete(child);
+      if (this._batch === worker) this._batch = null;
+      try { child.kill(); } catch {}
+      const pending = worker.queue.splice(0);
+      if (worker.curReq) { pending.unshift(worker.curReq); worker.curReq = null; }
+      for (const req of pending) req.reject(err || disposedErr());
+    };
+    const armIdle = () => {
+      clearTimeout(worker.idle);
+      if (!worker.queue.length && !worker.curReq) { worker.idle = setTimeout(() => kill(null), BATCH_IDLE_MS); worker.idle?.unref?.(); }
+    };
+    const parser = createCatFileParser({
+      onHeader: header => {
+        const req = worker.queue.shift();
+        if (!req) return null;
+        if (/ (?:missing|ambiguous)$/.test(header)) { req.resolve(null); armIdle(); return null; }
+        const m = HDR_RE.exec(header);
+        if (!m) { kill(unexpected("cat-file")); return null; }
+        const size = Number(m[3]);
+        worker.curReq = req;
+        return { req, type: m[2], size, remaining: size + 1, keep: m[2] === "blob" && size <= this.maxBlob, parts: [], cap: null, kept: 0 };
+      },
+      onBody: b => {
+        worker.curReq = null;
+        b.req.resolve(b.type === "blob" && b.keep ? Buffer.concat(b.parts).subarray(0, b.size) : null);
+        armIdle();
+      },
+    });
+    child.stdout.on("data", chunk => { try { parser.push(chunk); } catch (err) { kill(err); } });
+    child.stdin.on("error", () => {});
+    child.on("error", err => kill(gitFailure("cat-file", err)));
+    child.on("close", () => kill(gitFailure("cat-file", { code: 1 })));
+    worker.close = () => kill(disposedErr());
+    return (this._batch = worker);
+  }
+
+  readBlob(spec) {
+    const valid = blobSpec(spec), worker = this._ensureBatchWorker();
+    clearTimeout(worker.idle);
+    return new Promise((resolve, reject) => { worker.queue.push({ resolve, reject }); worker.child.stdin.write(`${valid}\n`); });
+  }
+  async readBlobs(specs) {
+    const list = [...new Set(Array.from(specs || [], blobSpec))], out = new Map();
+    if (!list.length) return out;
+    const bufs = await Promise.all(list.map(s => this.readBlob(s)));
+    list.forEach((s, i) => out.set(s, bufs[i]));
+    return out;
+  }
+
+  blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (err) { reject(err); return; }
+      if (signal?.aborted) { reject(abortedErr()); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (err) { reject(gitFailure("cat-file", err)); return; }
+      this.children.add(child);
+      let index = 0, stderr = "", settled = false, timer = null, release = () => {};
+      const finish = error => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
+        if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
+      };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedErr()));
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
+      const head = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : null;
+      const parser = createCatFileParser({
+        onHeader: header => {
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; return null; }
+          const m = HDR_RE.exec(header);
+          if (!m) throw unexpected("cat-file");
+          const type = m[2], size = Number(m[3]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: m[1] } : { missing: true }); index++; return null; }
+          return { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], cap: head, kept: 0 };
+        },
+        onBody: ({ spec, type, size, keep, parts }) => {
+          index++;
+          if (type !== "blob") results.set(spec, { missing: true });
+          else if (head !== null && size > head) results.set(spec, { text: new StringDecoder("utf8").write(Buffer.concat(parts).subarray(0, head)), truncated: true, size });
+          else results.set(spec, keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+        },
+      });
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { parser.push(chunk); } catch (err) { finish(err); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", err => finish(gitFailure("cat-file", err, stderr)));
+      child.on("close", (code, sig) => {
+        if (this.disposed) finish(disposedErr());
+        else if (index < list.length || parser.hasBody()) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: sig || null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => {});
+      arm();
+      child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+
+  async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const rev = revision(head), skip = exclSpecs(exclude);
+    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async sha => {
+      const { stdout } = await this.run(["log", "--no-merges", "--full-history", ...LOG_CLEAN, "--format=%H %at", ...windowArgs(since, until), sha, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
+      const out = [];
+      for (const line of stdout.toString("utf8").split("\n")) {
+        const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
+        if (m) out.push({ sha: m[1], at: Number(m[2]) * 1000 });
+      }
+      return [out, stdout.length];
+    });
+  }
+
+  _streamGit(args, { stdinText = "", signal = null, perfName = "log", onText, onEnd, onDrainReady = null }) {
+    return new Promise((resolve, reject) => {
+      let child;
+      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [stdinText ? "pipe" : "ignore", "pipe", "pipe"] }); }
+      catch (err) { reject(gitFailure("log", err)); return; }
+      this.children.add(child);
+      if (stdinText) { child.stdin.on("error", () => {}); child.stdin.end(stdinText); }
+      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [];
+      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now(), release = () => {};
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
+        if (this.logger) {
+          this.logger.perf?.(`git.${perfName}`, Date.now() - started);
+          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: perfName, code: error.code ?? null, signal: error.signal ?? null });
+        }
+        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedErr() : error); }
+        else resolve(result);
+      };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedErr()));
+      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
+      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
+      const pump = async () => {
+        if (working || settled) return;
+        working = true;
+        try {
+          while (!settled && (queue.length || onDrainReady?.has())) {
+            if (onDrainReady?.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); continue; }
+            const chunk = queue.shift(); queued -= chunk.length;
+            onText(decoder.write(chunk));
+            await pace();
+            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
+          }
+          if (!settled && exit) {
+            if (this.disposed) return finish(disposedErr());
+            if (exit.code !== 0) return finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr));
+            onText(decoder.end());
+            const result = onEnd();
+            if (onDrainReady) while (!settled && onDrainReady.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); }
+            finish(null, result);
+          }
+        } catch (err) { finish(err); } finally { working = false; }
+        if (!settled && (queue.length || onDrainReady?.has() || exit)) void pump();
+      };
+      child.stdout.on("data", chunk => {
+        if (settled) return;
+        queue.push(chunk); queued += chunk.length;
+        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
+        void pump();
+      });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", err => finish(gitFailure("log", err, stderr)));
+      child.on("close", (code, sig) => { exit = { code: Number.isInteger(code) ? code : sig ? null : 0, signal: sig || null }; clearTimeout(timer); void pump(); });
+      arm();
+    });
+  }
+
+  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES, signal = null } = {}, onCommit) {
+    let args, listed = null;
+    try {
+      this.ready();
+      if (signal?.aborted) return Promise.reject(abortedErr());
+      if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
+      if (commits !== null) listed = [...new Set(Array.from(commits || [], s => revision(s, false)))];
+      const skip = exclSpecs(exclude);
+      const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", ...LOG_CLEAN, "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", `${FMT_BASE}%x00%B%x00`];
+      args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN, ...skip] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN, ...skip]);
+    } catch (err) { return Promise.reject(err); }
+    if (listed && !listed.length) return Promise.resolve({ commits: 0 });
+    const ready = [];
+    let count = 0, partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
+    const closeFile = () => {
+      if (file && commit) {
+        const { kept: _k, ...entry } = file;
+        entry.path ||= entry.oldPath || "";
+        entry.oldPath = entry.status === "A" ? "" : entry.status === "R" ? entry.oldPath : entry.path;
+        if (entry.path) commit.files.push(entry);
+      }
+      file = hunk = null;
+    };
+    const closeCommit = () => { closeFile(); if (commit) { ready.push(commit); count++; } commit = null; };
+    const keepLine = (list, text, cut) => {
+      if (cut) file.cut = (file.cut || 0) + 1;
+      if (file.kept >= PATCH_LINES) { file.dropped = (file.dropped || 0) + 1; return; }
+      file.kept++; list.push(text);
+    };
+    const startHeader = f => { commit = { ...makeCommit(f[2], f[3], f[4]), message: (f[5] || "").slice(0, 65536), files: [] }; };
+    const line = (text, cut) => {
+      if (header !== null) {
+        header += `\n${text}`;
+        if (header.length > PATCH_HEADER) throw unexpected("log");
+        const f = header.split("\0");
+        if (f.length >= 7) { header = null; startHeader(f); }
+        return;
+      }
+      if (text.startsWith(`\0${MARK}\0`)) { closeCommit(); const f = text.split("\0"); if (f.length >= 7) startHeader(f); else header = text; return; }
+      if (!commit) return;
+      if (hunk && (hunk.rem > 0 || hunk.add > 0)) {
+        const s = text[0];
+        if (s === "-" && hunk.rem > 0) { hunk.rem--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
+        if (s === "+" && hunk.add > 0) { hunk.add--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
+        if (s === "\\" || s === " ") return;
+        hunk = null;
+      }
+      if (text.startsWith("\\")) return;
+      if (text.startsWith("diff --git ")) { closeFile(); file = { path: diffGitPath(text.slice(11)), oldPath: "", status: "M", hunks: [], kept: 0 }; return; }
+      if (!file) return;
+      const m = HUNK.exec(text);
+      if (m) {
+        const entry = { start: Number(m[3]), oldStart: Number(m[1]), removed: [], added: [] };
+        file.hunks.push(entry);
+        hunk = { entry, rem: m[2] === undefined ? 1 : Number(m[2]), add: m[4] === undefined ? 1 : Number(m[4]) };
+        return;
+      }
+      if (text.startsWith("new file mode")) file.status = "A";
+      else if (text.startsWith("deleted file mode")) file.status = "D";
+      else if (text.startsWith("rename from ")) { file.status = "R"; file.oldPath = unquote(text.slice(12)); }
+      else if (text.startsWith("rename to ")) { file.status = "R"; file.path = unquote(text.slice(10)); }
+      else if (text.startsWith("index ")) { const b = /^index ([0-9a-f]{40,64})\.\.([0-9a-f]{40,64})(?: |$)/.exec(text); if (b) { file.oldBlob = zero(b[1]); file.newBlob = zero(b[2]); } }
+      else if (text.startsWith("Binary files ") || text.startsWith("GIT binary patch")) file.binary = true;
+      else if (text.startsWith("--- ")) { const p = headerPath(text.slice(4), "a/"); if (p && file.status !== "R") file.oldPath = p; if (p && !file.path) file.path = p; }
+      else if (text.startsWith("+++ ")) { const p = headerPath(text.slice(4), "b/"); if (p) file.path = p; else if (file.status !== "R") file.status = "D"; }
+    };
+    return this._streamGit(args, {
+      stdinText: listed ? `${listed.join("\n")}\n` : "", signal, perfName: "log-patch",
+      onDrainReady: { has: () => ready.length > 0, next: () => onCommit(ready.shift()) },
+      onText(text) {
+        for (let at = 0; at < text.length;) {
+          const nl = text.indexOf("\n", at), end = nl < 0 ? text.length : nl;
+          if (!cutting) {
+            partial += text.slice(at, end);
+            if (partial.length > PATCH_LINE + 1) {
+              if (header === null && partial.charCodeAt(0) !== 0) { partial = partial.slice(0, PATCH_LINE + 1); cutting = true; }
+              else if (partial.length > PATCH_HEADER) throw unexpected("log");
+            }
+          }
+          if (nl < 0) break;
+          const val = header === null && partial.endsWith("\r") ? partial.slice(0, -1) : partial, wasCut = cutting;
+          partial = ""; cutting = false; at = nl + 1;
+          line(val, wasCut);
+        }
+      },
+      onEnd() {
+        if (header !== null) throw unexpected("log");
+        if (partial) { const v = partial; partial = ""; line(v, cutting); }
+        closeCommit();
+        return { commits: count };
+      },
+    });
+  }
+
+  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES, signal = null } = {}) {
+    let args;
+    try {
+      this.ready();
+      if (signal?.aborted) return Promise.reject(abortedErr());
+      args = this.argv([
+        "log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M",
+        `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE,
+        ...windowArgs(since, until), revision(head), "--", ...exclSpecs(exclude),
+      ]);
+    } catch (err) { return Promise.reject(err); }
+    const commits = [];
+    let pending = "", cur = null, expected = null;
+    const pushToken = raw => {
+      if (expected) {
+        expected.buf.push(raw);
+        if (expected.buf.length < expected.need) return;
+        const { kind, buf } = expected; expected = null;
+        if (kind === "commit") { cur = { ...makeCommit(buf[0], buf[1], buf[2]), changes: [] }; commits.push(cur); }
+        else { const e = parseRawEntry(kind, buf[0], "RC".includes(kind[5]) ? buf[1] : "", false); if (e) cur.changes.push(e); }
+        return;
+      }
+      const tok = raw.replace(/^\n+/, "");
+      if (!tok) return;
+      if (tok === MARK) { expected = { kind: "commit", need: 3, buf: [] }; return; }
+      const m = RAW_RE.exec(tok);
+      if (!m || !cur) throw unexpected("log");
+      expected = { kind: m, need: "RC".includes(m[5]) ? 2 : 1, buf: [] };
+    };
+    return this._streamGit(args, {
+      signal, perfName: "file-events",
+      onText(text) {
+        for (let from = 0; from < text.length;) {
+          const nul = text.indexOf("\0", from);
+          if (nul < 0) { pending += text.slice(from); if (pending.length > PATCH_HEADER) throw unexpected("log"); break; }
+          const tok = pending + text.slice(from, nul); pending = ""; pushToken(tok); from = nul + 1;
+        }
+      },
+      onEnd() { if (pending) { pushToken(pending); pending = ""; } if (expected) throw unexpected("log"); return commits; },
+    });
+  }
+
+  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const args = [
+      "log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z",
+      ...LOG_CLEAN, `${FMT_BASE}%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...exclSpecs(exclude),
+    ];
+    const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
+    const parsed = parseMarkLog(
+      stdout.toString("utf8"), 0,
+      ([sha, email, time]) => ({ ...makeCommit(sha, email, time), paths: [] }),
+      (tok, _t, i, cur) => { if (cur && !/\.md$/i.test(tok)) cur.paths.push(tok); return i; },
+    );
+    return parsed.filter(c => c.paths.length);
+  }
+
+  async blame(rev, p, lines) {
+    const target = revision(rev), file = repoPath(p), result = new Map();
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(l => Number.isSafeInteger(l) && l > 0))].sort((a, b) => a - b);
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const l of wanted) { const last = ranges.at(-1); if (last && l === last[1] + 1) last[1] = l; else ranges.push([l, l]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([a, b]) => ["-L", `${a},${b}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map();
+    let cur = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const h = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (h) {
+        cur = h[1];
+        owners.set(Number(h[2]), cur);
+      } else if (cur && line.startsWith("author-mail ")) {
+        emails.set(cur, line.slice(12).trim().replace(/^<|>$/g, ""));
+      }
+    }
+    for (const l of wanted) {
+      const sha = owners.get(l);
+      if (sha) {
+        const email = emails.get(sha) || "";
+        result.set(l, { sha, email, login: loginFromEmail(email) });
+      }
+    }
+    return result;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this._batch?.close?.();
+    this._batch = null;
+    for (const finish of [...this.streams]) finish(disposedErr());
+    for (const child of this.children) try { child.kill(); } catch {}
+    this.children.clear();
+  }
+}
+
+const sysClock = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), now: () => Date.now() });
+const sigReg = () => (globalThis[HEAD_SIGNATURES_KEY] ||= new Map());
+const saveHead = (root, s, at) => sigReg().set(root, { ...(sigReg().get(root) || {}), value: s.signature, sha: s.sha, at });
+
+async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: files = fs, now = Date.now } = {}) {
+  if (typeof root !== "string" || !root) return "";
+  const reg = sigReg(), entry = reg.get(root);
+  if (entry?.value !== undefined && now() - entry.at <= maxAgeMs) return entry.value;
+  if (entry?.pending) return entry.pending;
+  const pending = readHeadState(root, headIo(files)).then(s => { saveHead(root, s, now()); return s.signature; })
+    .finally(() => { const cur = reg.get(root); if (cur?.pending === pending) delete cur.pending; });
+  reg.set(root, { ...entry, pending });
+  return pending;
+}
+
+function watchHead({ root, fs: files = fs, interval = HEAD_POLL_ACTIVE_MS, onChange, app = null, bus = null, timers = null }) {
+  const period = Number.isFinite(interval) && interval >= HEAD_POLL_MIN_MS ? interval : HEAD_POLL_ACTIVE_MS;
+  const shared = files === fs && !timers ? (globalThis[HEAD_WATCHERS_KEY] ||= new Map()) : null;
+  let watcher = shared?.get(root);
+  if (!watcher) {
+    const created = headPoller({ root, files, clock: timers || sysClock, onStop: () => { if (shared?.get(root) === created) shared.delete(root); } });
+    watcher = created;
+    shared?.set(root, watcher);
+  }
+  watcher.attach({ app, bus });
+  return watcher.subscribe(onChange, period);
+}
+
+function headPoller({ root, files, clock, onStop }) {
+  const io = headIo(files), subs = new Map(), announced = new Set(), detachers = [], outside = new Set(), channels = new Set(), apps = new Set();
+  let stopped = false, busy = false, again = false, last = null, lastSha = "", timer = null, fsDeb = null;
+  let base = HEAD_POLL_ACTIVE_MS, period = HEAD_POLL_ACTIVE_MS, quiet = clock.now(), pubTo = null;
+
+  const recalc = () => {
+    base = Math.min(HEAD_POLL_ACTIVE_MS, ...subs.values());
+    if (period > Math.max(HEAD_POLL_IDLE_MS, base) || period < base) period = base;
+  };
+  const remember = sha => {
+    if (!sha) return;
+    announced.delete(sha);
+    announced.add(sha);
+    if (announced.size > 64) announced.delete(announced.values().next().value);
+  };
+  const connect = () => {
+    if (pubTo || stopped) return;
+    const found = [...channels, ...[...apps].map(a => a?.[CHANGE_BUS_KEY])]
+      .find(c => typeof c?.subscribe === "function" && typeof c?.publish === "function");
+    if (!found) return;
+    pubTo = found;
+    detachers.push(found.subscribe("git.head", d => {
+      if (d?.after && announced.has(d.after)) return;
+      remember(d?.after);
+      wake();
+    }));
+  };
+  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
+  const schedule = () => {
+    if (timer !== null) clock.clearTimeout(timer);
+    timer = null;
+    if (stopped) return;
+    period = clock.now() - quiet >= HEAD_POLL_IDLE_AFTER_MS
+      ? Math.min(Math.max(period * 2, base), Math.max(HEAD_POLL_IDLE_MS, base))
+      : base;
+    timer = clock.setTimeout(() => {
+      timer = null;
+      void tick(false);
+    }, period);
+    timer?.unref?.();
+  };
+  const tick = async woken => {
+    if (stopped) return;
+    connect();
+    if (busy) {
+      again = true;
+      return;
+    }
+    if (!woken && hidden()) {
+      schedule();
+      return;
+    }
+    busy = true;
+    try {
+      const s = await readHeadState(root, io, { gitFallback: files === fs });
+      if (stopped) return;
+      if (files === fs) saveHead(root, s, clock.now());
+      const changed = last !== null && s.signature !== last, before = lastSha;
+      last = s.signature;
+      lastSha = s.sha;
+      if (changed) {
+        quiet = clock.now();
+        period = base;
+        const move = Object.freeze({ before, after: s.sha, own: false });
+        for (const fn of [...subs.keys()]) {
+          try {
+            const r = fn?.(move);
+            if (typeof r?.catch === "function") r.catch(() => {});
+          } catch {}
+        }
+        if (pubTo && s.sha && s.sha !== before) {
+          const id = clock.setTimeout(() => {
+            outside.delete(id);
+            if (stopped || announced.has(move.after)) return;
+            remember(move.after);
+            try { pubTo.publish("git.head", { before: move.before, after: move.after, own: false }); } catch {}
+          }, HEAD_OUTSIDE_GRACE_MS);
+          outside.add(id);
+        }
+      }
+    } catch {
+      schedule();
+      return;
+    } finally {
+      busy = false;
+    }
+    if (again && !stopped) {
+      again = false;
+      void tick(true);
+      return;
+    }
+    schedule();
+  };
+  const wake = () => {
+    if (stopped) return;
+    quiet = clock.now();
+    period = base;
+    void tick(true);
+  };
+  const listening = typeof document !== "undefined" && typeof document.addEventListener === "function";
+  const visible = () => { if (!document.hidden) wake(); };
+  if (listening) document.addEventListener("visibilitychange", visible);
+  if (files === fs && typeof fs.watch === "function") {
+    void resolveGitDirs(root, io).then(dirs => {
+      if (!dirs || stopped) return;
+      const trigger = () => {
+        if (stopped || fsDeb !== null) return;
+        fsDeb = clock.setTimeout(() => {
+          fsDeb = null;
+          wake();
+        }, 250);
+        fsDeb?.unref?.();
+      };
+      for (const wp of new Set([dirs.dir, paths.join(dirs.commonDir, "refs", "heads")])) {
+        try {
+          const w = fs.watch(wp, { persistent: false }, trigger);
+          w.on?.("error", () => {});
+          detachers.push(() => { try { w.close(); } catch {} });
+        } catch {}
+      }
+    }).catch(() => {});
+  }
+  void tick(true);
+  return {
+    attach({ app = null, bus = null } = {}) {
+      if (stopped) return;
+      if (bus) channels.add(bus);
+      if (app && !apps.has(app)) {
+        apps.add(app);
+        if (typeof app.workspace?.on === "function") {
+          const ref = app.workspace.on("orbit-sync:pulled", wake);
+          detachers.push(() => app.workspace.offref?.(ref));
+        }
+      }
+      connect();
+    },
+    subscribe(listener, wanted) {
+      subs.set(listener, wanted);
+      recalc();
+      if (!busy) schedule();
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        subs.delete(listener);
+        if (subs.size) {
+          recalc();
+          if (!busy) schedule();
+          return;
+        }
+        stopped = true;
+        if (timer !== null) clock.clearTimeout(timer);
+        if (fsDeb !== null) clock.clearTimeout(fsDeb);
+        timer = fsDeb = null;
+        for (const id of outside) clock.clearTimeout(id);
+        outside.clear();
+        for (const d of detachers.splice(0)) try { d(); } catch {}
+        onStop?.();
+        if (listening) document.removeEventListener("visibilitychange", visible);
+      };
+    },
+  };
+}
+
+function getGitClient(appOrCwd, options = {}) {
+  const isApp = appOrCwd && typeof appOrCwd === "object" && appOrCwd.vault;
+  const repoDir = isApp ? appOrCwd.vault.adapter?.getBasePath?.() || "" : String(appOrCwd || "");
+  if (!repoDir) throw new Error("getGitClient requires a vault app or repository directory.");
+  const shared = isApp ? __orbitUse("orbit-core/runtime/shared.js").getShared(appOrCwd) : null;
+  const pool = shared ? shared.gitClients : (globalThis[Symbol.for("orbit.gitClients.v1")] ||= new Map());
+  const key = paths.resolve(repoDir);
+  let client = pool.get(key);
+  if (client && !client._history.disposed) return client;
+  const h = new GitHistory({ root: key, ...options });
+  client = {
+    _history: h, readHead: () => readHeadOid(key), readBlob: s => h.readBlob(s), readBlobs: s => h.readBlobs(s),
+    diffTree: (f, t, o) => h.diffTree(f, t, o), logFile: (p, o) => h.fileLog(p, o?.limit), config: ks => readGitConfig(key, ks),
+    watchHead: (l, o = {}) => watchHead({ root: key, onChange: l, app: isApp ? appOrCwd : null, ...o }),
+    dispose() { if (pool.get(key) === client) pool.delete(key); h.dispose(); },
+  };
+  pool.set(key, client);
+  return client;
+}
+
+module.exports = {
+  GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
+  HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
+  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
+  MOVES_INDEX_VERSION, createMovesIndex, trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
+};
+
+},
+"orbit-core/runtime/shared.js": (module, exports) => {
+"use strict";
+
+const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
+const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
+
+const dropSlot = (shared, slot, owner) => {
+  if (shared.slots.get(slot)?.owner !== owner) return;
+  shared.slots.delete(slot);
+  if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
+};
+
+function getShared(app) {
+  const host = app && typeof app === "object" ? app : globalThis;
+  const existing = host[ORBIT_SHARED_KEY];
+  if (existing && existing.slots instanceof Map) return existing;
+  const registry = {
+    layout: null, accountStates: new Set(), router: null, sidebarGuards: null, flash: null,
+    gitClients: new Map(), kitRuntime: Object.create(null), slots: new Map(), owners: new Map(),
+  };
+  try { Object.defineProperty(host, ORBIT_SHARED_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
+  catch { host[ORBIT_SHARED_KEY] = registry; }
+  return registry;
+}
+
+function registerShared(app, slot, value, owner = null) {
+  const shared = getShared(app), token = owner || Symbol(String(slot));
+  shared.slots.set(slot, { value, owner: token });
+  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
+  let owned = shared.owners.get(token);
+  if (!owned) shared.owners.set(token, (owned = new Set()));
+  owned.add(slot);
+  return () => {
+    dropSlot(shared, slot, token);
+    const held = shared.owners.get(token);
+    if (held) { held.delete(slot); if (!held.size) shared.owners.delete(token); }
+  };
+}
+
+function releaseSharedOwner(app, owner) {
+  if (!owner) return;
+  const shared = getShared(app), held = shared.owners.get(owner);
+  if (held) {
+    for (const slot of held) dropSlot(shared, slot, owner);
+    shared.owners.delete(owner);
+  }
+  shared.router?.releaseOwner?.(owner);
+}
+
+module.exports = { ORBIT_SHARED_KEY, getShared, registerShared, releaseSharedOwner };
+
+},
+"orbit-core/node/git-binary.js": (module, exports) => {
+"use strict";
+
+const fs = require("node:fs");
+const paths = require("node:path");
+
+const INHERITED_GIT_ENV = Object.freeze(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]);
+const POSIX_PREFIXES = [
+  "/usr/bin/", "/usr/local/bin/", "/bin/", "/opt/homebrew/bin/", "/opt/homebrew/cellar/git/",
+  "/usr/local/cellar/git/", "/opt/local/bin/", "/library/developer/commandlinetools/",
+  "/applications/xcode.app/", "/run/current-system/sw/bin/", "/nix/store/", "/home/linuxbrew/.linuxbrew/",
+];
+const WIN_PREFIXES = [
+  /^[a-z]:\/program files(?: \(x86\))?\/git\//i,
+  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
+  /^[a-z]:\/windows\/system32\//i,
+];
+const GIT_BINARY_MEMO_MS = 60000;
+const GIT_SHIM_PATH = "/usr/bin/git";
+const DARWIN_DEV_DIRS = Object.freeze(["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]);
+const GIT_SHIM_KEY = Symbol.for("orbit.gitHistory.gitShim.v1");
+const gitBinaryMemo = new WeakMap();
+
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED_GIT_ENV) delete env[name];
+  return env;
+}
+
+function inside(folder, target) {
+  const rel = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !rel || (rel !== ".." && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel));
+}
+
+function isStandardGitLocation(target) {
+  const norm = String(target || "").replace(/\\/g, "/");
+  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(norm) || /(?:^|\/)\.\.(?:$|\/)/.test(norm)) return false;
+  if (/^[a-z]:\//i.test(norm)) return WIN_PREFIXES.some(re => re.test(norm));
+  if (!norm.startsWith("/")) return false;
+  const lower = norm.toLowerCase();
+  return POSIX_PREFIXES.some(p => lower.startsWith(p));
+}
+
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const cand = value.trim();
+  if (/^(?:\\\\|\/\/)/.test(cand) || /^\\\\\?\\UNC\\/i.test(cand)) return null;
+  if (!/^git(?:\.exe)?$/i.test(cand.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(cand)) return cand;
+  if (!(paths.posix.isAbsolute(cand) || paths.win32.isAbsolute(cand)) || !isStandardGitLocation(cand)) return null;
+  let resolved = null;
+  try {
+    if (fs.existsSync(cand)) {
+      resolved = fs.realpathSync(cand);
+      if (!isStandardGitLocation(resolved)) return null;
+    }
+  } catch { return null; }
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = e => { try { return fs.realpathSync(e); } catch { return e; } };
+      const targets = resolved ? [cand, resolved] : [cand];
+      if (targets.some(t => [base, real(base)].some(f => inside(f, t)))) return null;
+    }
+  } catch { return null; }
+  return cand;
+}
+
+const executable = (files, file) => { try { files.accessSync(file, files.constants?.X_OK ?? 1); return true; } catch { return false; } };
+
+function resolveGitShim(value, { platform = process.platform, env = process.env, files = fs, memo = (globalThis[GIT_SHIM_KEY] ||= new Map()) } = {}) {
+  if (platform !== "darwin" || (value !== "git" && value !== GIT_SHIM_PATH)) return value;
+  const once = (k, fn) => {
+    if (!memo.has(k)) { let f = null; try { f = fn(); } catch {} memo.set(k, f); }
+    return memo.get(k);
+  };
+  const pathHit = () => {
+    for (const f of String(env.PATH || "").split(":")) {
+      if (f && paths.posix.isAbsolute(f) && executable(files, paths.posix.join(f, "git"))) return paths.posix.join(f, "git");
+    }
+    return null;
+  };
+  const devHit = () => {
+    let dirs = typeof env.DEVELOPER_DIR === "string" && env.DEVELOPER_DIR ? [env.DEVELOPER_DIR] : null;
+    if (!dirs) try { dirs = [files.readlinkSync("/var/db/xcode_select_link")]; } catch { dirs = DARWIN_DEV_DIRS; }
+    for (const d of dirs) {
+      const c = paths.posix.join(d, "usr", "bin", "git");
+      if (isStandardGitLocation(c) && executable(files, c)) return c;
+    }
+    return null;
+  };
+  const shim = value === GIT_SHIM_PATH || once("path", pathHit) === GIT_SHIM_PATH;
+  return (shim && once("developer", devHit)) || value;
+}
+
+async function gitBinary(app, { now = Date.now, resolve = resolveGitShim } = {}) {
+  const key = app && typeof app === "object" ? app : null;
+  const cached = key ? gitBinaryMemo.get(key) : null;
+  if (cached && now() - cached.at <= GIT_BINARY_MEMO_MS) return cached.value;
+  const value = (async () => {
+    try {
+      let v = null;
+      try { v = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch {}
+      if (typeof v !== "string" || !v.trim()) {
+        const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+        if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+          try { v = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch {}
+        }
+      }
+      return resolve((typeof v === "string" && v.trim() && trustedGit(v, app)) || "git");
+    } catch { return "git"; }
+  })();
+  if (key) gitBinaryMemo.set(key, { value, at: now() });
+  return value;
+}
+
+module.exports = { GIT_BINARY_MEMO_MS, INHERITED_GIT_ENV, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit };
+
+},
+"orbit-core/runtime/login.js": (module, exports) => {
+"use strict";
+
+const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const validLogin = value => typeof value === "string" && LOGIN_RE.test(value);
+
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const login = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim())?.[1]?.toLowerCase();
+  return login && validLogin(login) ? login : null;
+}
+
+module.exports = { LOGIN_RE, validLogin, loginFromEmail };
+
+},
+"orbit-core/ui/diff.js": (module, exports) => {
+"use strict";
+
+const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
+const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
+const SCRATCH_KEEP = 65536;
+const SCRATCH_DEF = 256;
+
+let sA = new Int32Array(SCRATCH_DEF), sB = new Int32Array(SCRATCH_DEF);
+let sVf = new Int32Array(SCRATCH_DEF * 2), sVb = new Int32Array(SCRATCH_DEF * 2);
+const sSnake = new Int32Array(6);
+let sBusy = false, nextCacheId = 1, cacheChars = 0;
+const cache = new Map();
+
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c === 32 || (c >= 9 && c <= 13) || (c >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
+}
+
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  const len = str.length, step = len > 128 ? Math.max(1, (len / 64) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len) h1 = Math.imul(h1 ^ str.charCodeAt(len - 1), 0x01000193);
+  return `${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, out) {
+  const n = a1 - a0, m = b1 - b0, delta = n - m, odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
+  vf[off + 1] = 0; vb[off + 1] = 0;
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const xs0 = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])) ? vf[off + k + 1] : vf[off + k - 1] + 1;
+      let x = xs0, y = xs0 - k;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) { x++; y++; }
+      vf[off + k] = x;
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[off + c]) {
+          if (2 * d - 1 > budget) return false;
+          out[0] = a0 + xs0; out[1] = b0 + xs0 - k; out[2] = a0 + x; out[3] = b0 + y; out[4] = d; out[5] = d - 1;
+          return true;
+        }
+      }
+    }
+    if (2 * d > budget) continue;
+    for (let c = -d; c <= d; c += 2) {
+      const us0 = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1])) ? vb[off + c + 1] : vb[off + c - 1] + 1;
+      let u = us0, v = us0 - c;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) { u++; v++; }
+      vb[off + c] = u;
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[off + k] >= n - u) {
+          out[0] = a0 + n - u; out[1] = b0 + m - v; out[2] = a0 + n - us0; out[3] = b0 + m - (us0 - c); out[4] = d; out[5] = d;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.at(-1);
+  if (last && last.a1 === a0 && last.b1 === b0) { last.a1 = a1; last.b1 = b1; }
+  else out.push({ a0, a1, b0, b1 });
+}
+
+function bisect(A, B, a0, a1, b0, b1, vf, vb, off, budget, out, snake, sftA, sftB) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0, m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0 + sftA, a1 + sftA, b0 + sftB, b1 + sftB);
+    return true;
+  }
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, snake)) return false;
+  const [x0, y0, x1, y1, lb, rb] = snake;
+  return bisect(A, B, a0, x0, b0, y0, vf, vb, off, lb, out, snake, sftA, sftB)
+    && bisect(A, B, x1, a1, y1, b1, vf, vb, off, rb, out, snake, sftA, sftB);
+}
+
+function growInt32(buf, need) {
+  if (buf.length >= need) return buf;
+  let sz = buf.length || SCRATCH_DEF;
+  while (sz < need) sz *= 2;
+  return new Int32Array(sz);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
+  let start = 0, endA = a.length, endB = b.length;
+  const eq = keyOf ? (x, y) => x === y || keyOf(x) === keyOf(y) : (x, y) => x === y;
+  while (start < endA && start < endB && eq(a[start], b[start])) start++;
+  while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
+  const n = endA - start, m = endB - start;
+  if (!n && !m) return [];
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
+  const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
+  const use = !sBusy;
+  if (use) sBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (use) {
+      A = sA = growInt32(sA, n); B = sB = growInt32(sB, m);
+      vf = sVf = growInt32(sVf, vLen); vb = sVb = growInt32(sVb, vLen); snake = sSnake;
+    } else {
+      A = new Int32Array(n); B = new Int32Array(m); vf = new Int32Array(vLen); vb = new Int32Array(vLen); snake = new Int32Array(6);
+    }
+    const ids = new Map();
+    let nextId = 0;
+    const intern = (src, dst, count) => {
+      for (let i = 0; i < count; i++) {
+        const k = keyOf ? keyOf(src[start + i]) : src[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        dst[i] = id;
+      }
+    };
+    intern(a, A, n); intern(b, B, m);
+    const out = [];
+    return bisect(A, B, 0, n, 0, m, vf, vb, off, limit, out, snake, start, start) ? out : whole;
+  } finally {
+    if (use) {
+      sBusy = false;
+      if (sA.length > SCRATCH_KEEP || sB.length > SCRATCH_KEEP || sVf.length > SCRATCH_KEEP) {
+        sA = new Int32Array(SCRATCH_DEF); sB = new Int32Array(SCRATCH_DEF);
+        sVf = new Int32Array(SCRATCH_DEF * 2); sVb = new Int32Array(SCRATCH_DEF * 2);
+      }
+    }
+  }
+}
+
+const EMOJI_PART = "\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?";
+const WORD = new RegExp([
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]\\p{M}*",
+  "[\\p{L}\\p{N}_\\p{M}]+",
+  "\\s+",
+  `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*`,
+  "[^\\s\\p{L}\\p{N}_\\p{M}]\\p{M}*",
+].join("|"), "gu");
+const ASCII_WORD = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
+function isAscii(s) {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false;
+  return true;
+}
+const words = text => {
+  const s = String(text ?? "");
+  return s ? (isAscii(s) ? s.match(ASCII_WORD) : s.match(WORD)) || [] : [];
+};
+
+function wordRanges(a, b, maxEdits = 400) {
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const offsets = list => { const s = new Int32Array(list.length + 1); for (let i = 0; i < list.length; i++) s[i + 1] = s[i] + list[i].length; return s; };
+  const sa = offsets(left), sb = offsets(right);
+  const push = (list, starts, toks, from, to) => {
+    while (from < to && !toks[from].trim()) from++;
+    while (to > from && !toks[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+
+function hunkWords(diff, h) {
+  if (!diff || !h) return null;
+  if (h.words != null) return h.words;
+  const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
+  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
+  const pairs = [];
+  for (let i = 0; i < Math.min(gone, fresh); i++) pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
+  return (h.words = pairs);
+}
+
+function splitLines(raw) {
+  const s = String(raw ?? "");
+  return (s.includes("\r") ? s.replace(/\r\n?/g, "\n") : s).split("\n");
+}
+
+function rememberDiff(key, entry) {
+  const prev = cache.get(key);
+  if (prev) { cacheChars -= prev.chars; cache.delete(key); }
+  cache.set(key, entry);
+  cacheChars += entry.chars;
+  while (cache.size > 1 && (cache.size > LINE_DIFF_CACHE_MAX || cacheChars > LINE_DIFF_CACHE_MAX_CHARS)) {
+    const old = cache.keys().next().value;
+    cacheChars -= cache.get(old).chars;
+    cache.delete(old);
+  }
+}
+
+const lineDiffCacheUsage = () => ({ entries: cache.size, chars: cacheChars });
+
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "", cache: useCache = true } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? ""), byBlob = Boolean(oidA && oidB);
+  const key = useCache && sA.length + sB.length <= MAX_CACHE_CHARS
+    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (key) {
+    const hit = cache.get(key);
+    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
+      cache.delete(key); cache.set(key, hit);
+      if (computeWords && !hit.wordsComputed) { for (const h of hit.hunks) hunkWords(hit, h); hit.wordsComputed = true; }
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
+    }
+  }
+  const a = splitLines(sA), b = splitLines(sB), list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextCacheId++ };
+  for (const h of list) { h.words = null; if (computeWords) hunkWords(diff, h); }
+  if (key) rememberDiff(key, { rawA: byBlob ? "" : sA, rawB: byBlob ? "" : sB, a, b, hunks: list, wordsComputed: Boolean(computeWords), _cacheId: diff._cacheId, chars: (sA.length + sB.length) * (byBlob ? 1 : 2) });
+  return diff;
+}
+
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };
+
+},
+"orbit-core/collab/ui-kit.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+
+const { el, button, popover, popSection, popRow } = kit;
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title);
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+module.exports = {
+  ...kit,
+  avatarStack,
+  avatarFilter,
+};
+
+},
+"orbit-core/runtime/startup.js": (module, exports) => {
+"use strict";
+
+const { sliceWork, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
+const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
+
+const STARTUP_REGISTRY_KEY = Symbol.for("orbit.startup.v1");
+const STARTUP_REVISION = 1;
+const STARTUP_MILESTONES = Object.freeze(["layout", "identity:actor", "identity:journal", "identity:workspace", "identity:reminders", "sync:first-cycle", "personal:started", "idle"]);
+const STARTUP_PRIORITIES = Object.freeze(["visible", "user", "background", "idle"]);
+const STARTUP_GIT_SLOTS = 2;
+const STARTUP_MILESTONE_WAIT_MS = 60000;
+const STARTUP_IDLE_DEADLINE_MS = 30000;
+const STARTUP_IDLE_WAIT_MS = 1000;
+const STARTUP_SLICE_BUDGET_MS = 8;
+const STARTUP_MARK_PREFIX = "orbit:";
+const STARTUP_TASK_EVENT_PREFIX = "startup.task.";
+const STARTUP_MILESTONE_EVENT_PREFIX = "startup.milestone.";
+const BEFORE_IDLE = Object.freeze(["visible", "user", "background"]);
+const OWN_MILESTONES = Object.freeze(["layout", "idle"]);
+const noop = () => {};
+
+function abortReasonOf(signal) {
+  if (signal?.reason !== undefined) return signal.reason;
+  const error = new Error("The task was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function reportStartup(app, level, event, data, failure) {
+  if (!app || typeof app !== "object") return;
+  try {
+    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
+    sinkOf(app).push({ plugin: "orbit", level, event, data: level === "error" ? { ...data, error: errorFields(failure) } : data });
+  } catch {}
+}
+
+function reportSpan(app, event, ms, data) {
+  if (!app || typeof app !== "object" || !Number.isFinite(ms)) return;
+  try {
+    const sink = __orbitUse("orbit-core/runtime/diagnostics.js").sinkOf(app);
+    if (typeof sink.sleptWithin === "function" && sink.sleptWithin(ms)) return;
+    sink.push({ plugin: "orbit", level: "perf", event, ms, data, keep: true });
+  } catch {}
+}
+
+const milestoneNames = after => [...new Set((Array.isArray(after) ? after : after == null ? [] : [after]).filter(n => typeof n === "string" && n))];
+const waitOf = ms => (ms == null ? STARTUP_MILESTONE_WAIT_MS : Number.isFinite(Number(ms)) && Number(ms) >= 0 ? Number(ms) : STARTUP_MILESTONE_WAIT_MS);
+
+function watchAbort(signal, onAbort) {
+  if (!signal || typeof signal.addEventListener !== "function") return noop;
+  signal.addEventListener("abort", onAbort, { once: true });
+  let live = true;
+  return () => { if (!live) return; live = false; signal.removeEventListener?.("abort", onAbort); };
+}
+
+function createStartupScheduler(app) {
+  const timing = windowTiming(windowOf(app));
+  const reachedMilestones = new Set(), reportedMissing = new Set(), milestoneWaiters = new Map();
+  const queues = new Map(STARTUP_PRIORITIES.map(p => [p, []])), gitWaiters = [];
+  let seq = 0, layoutReached = false, disposed = false, runningBeforeIdle = 0, gitSlotsInUse = 0;
+  let cancelPump = null, cancelIdleDeadline = null, idleDeadlineAt = 0, cancelIdleWait = null, cancelIdleTask = null;
+
+  const idleReached = () => reachedMilestones.has("idle");
+  const afterSatisfied = e => e.waitOver || e.after.every(n => reachedMilestones.has(n));
+  const stopWait = h => { h.cancelWait?.(); h.cancelWait = null; };
+  const hasRunnable = list => list.some(p => queues.get(p).some(afterSatisfied));
+
+  function takeRunnable(list) {
+    for (const p of list) {
+      const q = queues.get(p), i = q.findIndex(afterSatisfied);
+      if (i >= 0) return q.splice(i, 1)[0];
+    }
+    return null;
+  }
+
+  function mark(label) {
+    if (typeof label !== "string" || !label) return;
+    const tl = typeof timing.win?.performance?.mark === "function" ? timing.win.performance : globalThis.performance;
+    try { tl?.mark?.(`${STARTUP_MARK_PREFIX}${label}`); } catch {}
+  }
+
+  function reportMissed(names, label) {
+    const fresh = names.filter(n => !reportedMissing.has(n));
+    if (!fresh.length) return;
+    for (const n of fresh) reportedMissing.add(n);
+    reportStartup(app, "warn", "startup.milestones-missed", label ? { milestones: fresh, label } : { milestones: fresh });
+  }
+
+  function removeWaiter(waiter) {
+    const set = milestoneWaiters.get(waiter.name);
+    if (!set?.delete(waiter)) return false;
+    if (!set.size) milestoneWaiters.delete(waiter.name);
+    return true;
+  }
+
+  function armWaiter(waiter) {
+    if (waiter.cancelWait || disposed) return;
+    waiter.cancelWait = timing.later(() => {
+      waiter.cancelWait = null;
+      if (!removeWaiter(waiter)) return;
+      waiter.detachAbort();
+      reportMissed([waiter.name], "");
+      waiter.resolve(false);
+    }, waiter.waitMs);
+  }
+
+  function armEntry(entry) {
+    if (entry.cancelWait || entry.waitOver || !entry.after.length || disposed) return;
+    entry.cancelWait = timing.later(() => {
+      entry.cancelWait = null;
+      if (!queues.get(entry.priority).includes(entry)) return;
+      entry.waitOver = true;
+      const missed = entry.after.filter(n => !reachedMilestones.has(n));
+      if (missed.length) reportMissed(missed, entry.labelled ? entry.label : "");
+      if (entry.priority === "idle") requestIdleTask(); else requestPump();
+    }, entry.waitMs);
+  }
+
+  function holdIdleDeadline() {
+    if (disposed || !layoutReached || idleReached()) return;
+    const work = runningBeforeIdle > 0 || BEFORE_IDLE.some(p => queues.get(p).length > 0);
+    if (!work) { cancelIdleDeadline?.(); cancelIdleDeadline = null; return; }
+    if (!cancelIdleDeadline) cancelIdleDeadline = timing.later(() => { cancelIdleDeadline = null; reachMilestone("idle"); }, Math.max(0, idleDeadlineAt - timing.monotonicNow()));
+  }
+
+  function considerIdle() {
+    if (disposed || idleReached() || cancelIdleWait || runningBeforeIdle > 0 || hasRunnable(BEFORE_IDLE)) return;
+    cancelIdleWait = timing.whenIdle(() => {
+      cancelIdleWait = null;
+      if (!disposed && !idleReached() && runningBeforeIdle === 0 && !hasRunnable(BEFORE_IDLE)) reachMilestone("idle");
+    }, STARTUP_IDLE_WAIT_MS);
+  }
+
+  function requestPump() {
+    if (disposed || !layoutReached) return;
+    holdIdleDeadline();
+    if (!hasRunnable(BEFORE_IDLE)) { cancelPump?.(); cancelPump = null; considerIdle(); return; }
+    if (!cancelPump) cancelPump = timing.nextTurn(pump);
+  }
+
+  function pump() {
+    cancelPump = null;
+    if (disposed || !layoutReached) return;
+    const entry = takeRunnable(BEFORE_IDLE);
+    if (entry) start(entry);
+    requestPump();
+  }
+
+  function requestIdleTask() {
+    if (disposed || !idleReached() || cancelIdleTask || !hasRunnable(["idle"])) return;
+    cancelIdleTask = timing.whenIdle(() => {
+      cancelIdleTask = null;
+      if (disposed) return;
+      const entry = takeRunnable(["idle"]);
+      if (entry) start(entry);
+      requestIdleTask();
+    }, STARTUP_IDLE_WAIT_MS);
+  }
+
+  function settle(entry, outcome) {
+    if (entry.countsBeforeIdle) runningBeforeIdle -= 1;
+    if (entry.labelled && !idleReached()) {
+      mark(entry.label);
+      reportSpan(app, `${STARTUP_TASK_EVENT_PREFIX}${entry.label}`, timing.monotonicNow() - entry.startedAt, { priority: entry.priority });
+    }
+    if (outcome.failed) {
+      reportStartup(app, "error", "startup.task-failed", { label: entry.label, priority: entry.priority }, outcome.error);
+      entry.reject(outcome.error);
+    } else entry.resolve(outcome.value);
+    if (entry.countsBeforeIdle) requestPump();
+  }
+
+  function start(entry) {
+    stopWait(entry);
+    entry.detachAbort();
+    if (entry.signal?.aborted) { entry.reject(abortReasonOf(entry.signal)); return; }
+    entry.countsBeforeIdle = entry.priority !== "idle";
+    if (entry.countsBeforeIdle) runningBeforeIdle += 1;
+    entry.startedAt = timing.monotonicNow();
+    const missed = entry.after.filter(n => !reachedMilestones.has(n));
+    let result;
+    try { result = entry.task({ signal: entry.signal || null, missed }); }
+    catch (error) { settle(entry, { failed: true, error }); return; }
+    Promise.resolve(result).then(value => settle(entry, { value }), error => settle(entry, { failed: true, error }));
+  }
+
+  function schedule(task, { priority = "background", after = [], label = "", signal: abortSignal = null, waitMs } = {}) {
+    if (typeof task !== "function") throw new TypeError("schedule needs a task function.");
+    if (!STARTUP_PRIORITIES.includes(priority)) throw new RangeError(`Unknown startup priority "${priority}"; use ${STARTUP_PRIORITIES.join(", ")}.`);
+    let resolve, reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    promise.catch(noop);
+    if (disposed || abortSignal?.aborted) { reject(abortReasonOf(disposed ? null : abortSignal)); return promise; }
+    const labelled = typeof label === "string" && label.length > 0;
+    const entry = {
+      id: ++seq, task, priority, after: milestoneNames(after), label: labelled ? label : "task", labelled,
+      signal: abortSignal, resolve, reject, waitMs: waitOf(waitMs), waitOver: false, cancelWait: null, countsBeforeIdle: false, startedAt: 0, detachAbort: noop,
+    };
+    entry.detachAbort = watchAbort(abortSignal, () => {
+      const q = queues.get(entry.priority), idx = q.indexOf(entry);
+      if (idx < 0) return;
+      q.splice(idx, 1); stopWait(entry); entry.detachAbort(); entry.reject(abortReasonOf(abortSignal));
+      if (entry.priority === "idle") { if (cancelIdleTask && !hasRunnable(["idle"])) { cancelIdleTask(); cancelIdleTask = null; } }
+      else requestPump();
+    });
+    queues.get(priority).push(entry);
+    if (layoutReached) armEntry(entry);
+    if (priority === "idle") requestIdleTask(); else requestPump();
+    return promise;
+  }
+
+  function makeGitRelease() {
+    let released = false;
+    return () => { if (released) return; released = true; gitSlotsInUse = Math.max(0, gitSlotsInUse - 1); handOffGitSlots(); };
+  }
+
+  function handOffGitSlots() {
+    while (gitWaiters.length && (idleReached() || gitSlotsInUse < STARTUP_GIT_SLOTS)) {
+      const w = gitWaiters.shift();
+      w.detachAbort();
+      if (idleReached()) w.resolve(noop);
+      else { gitSlotsInUse += 1; w.resolve(makeGitRelease()); }
+    }
+  }
+
+  function reachMilestone(name) {
+    if (disposed || typeof name !== "string" || !name || reachedMilestones.has(name)) return;
+    const marked = !idleReached();
+    reachedMilestones.add(name);
+    reportedMissing.delete(name);
+    if (marked) { mark(name); reportSpan(app, `${STARTUP_MILESTONE_EVENT_PREFIX}${name}`, timing.monotonicNow()); }
+    if (name === "layout") {
+      layoutReached = true;
+      idleDeadlineAt = timing.monotonicNow() + STARTUP_IDLE_DEADLINE_MS;
+      for (const ws of milestoneWaiters.values()) for (const w of ws) armWaiter(w);
+      for (const q of queues.values()) for (const e of q) armEntry(e);
+    }
+    if (name === "idle") {
+      cancelIdleDeadline?.(); cancelIdleDeadline = null;
+      cancelIdleWait?.(); cancelIdleWait = null;
+      handOffGitSlots();
+    }
+    const waiters = milestoneWaiters.get(name);
+    milestoneWaiters.delete(name);
+    for (const w of waiters || []) { stopWait(w); w.detachAbort(); w.resolve(true); }
+    requestPump();
+    requestIdleTask();
+  }
+
+  function signal(name) {
+    if (OWN_MILESTONES.includes(name)) { reportStartup(app, "warn", "startup.signal-refused", { milestone: name }); return; }
+    reachMilestone(name);
+  }
+
+  function reset(name) {
+    if (OWN_MILESTONES.includes(name)) { reportStartup(app, "warn", "startup.reset-refused", { milestone: name }); return; }
+    if (!disposed && typeof name === "string") reachedMilestones.delete(name);
+  }
+
+  function when(name, { waitMs, signal: abortSignal = null } = {}) {
+    if (typeof name === "string" && reachedMilestones.has(name)) return Promise.resolve(true);
+    if (disposed || typeof name !== "string" || !name || abortSignal?.aborted) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null, detachAbort: noop };
+      const set = milestoneWaiters.get(name) || new Set();
+      set.add(waiter); milestoneWaiters.set(name, set);
+      waiter.detachAbort = watchAbort(abortSignal, () => {
+        if (!removeWaiter(waiter)) return;
+        stopWait(waiter); waiter.detachAbort(); resolve(false);
+      });
+      if (layoutReached) armWaiter(waiter);
+    });
+  }
+
+  function gitSlot({ signal: abortSignal = null } = {}) {
+    if (idleReached() || disposed) return Promise.resolve(noop);
+    if (abortSignal?.aborted) return Promise.reject(abortReasonOf(abortSignal));
+    if (gitSlotsInUse < STARTUP_GIT_SLOTS && !gitWaiters.length) { gitSlotsInUse += 1; return Promise.resolve(makeGitRelease()); }
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, detachAbort: noop };
+      waiter.detachAbort = watchAbort(abortSignal, () => {
+        const idx = gitWaiters.indexOf(waiter);
+        if (idx < 0) return;
+        gitWaiters.splice(idx, 1); waiter.detachAbort(); reject(abortReasonOf(abortSignal));
+      });
+      gitWaiters.push(waiter);
+    });
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const c of [cancelPump, cancelIdleDeadline, cancelIdleWait, cancelIdleTask]) c?.();
+    cancelPump = cancelIdleDeadline = cancelIdleWait = cancelIdleTask = null;
+    const stopped = abortReasonOf(null);
+    for (const q of queues.values()) for (const e of q.splice(0)) { stopWait(e); e.detachAbort(); e.reject(stopped); }
+    for (const w of gitWaiters.splice(0)) { w.detachAbort(); w.resolve(noop); }
+    const waiting = [...milestoneWaiters.values()];
+    milestoneWaiters.clear();
+    for (const ws of waiting) for (const w of ws) { stopWait(w); w.detachAbort(); w.resolve(false); }
+  }
+
+  const ws = app?.workspace;
+  if (typeof ws?.onLayoutReady === "function") { try { ws.onLayoutReady(() => reachMilestone("layout")); } catch { reachMilestone("layout"); } }
+  else reachMilestone("layout");
+
+  return {
+    schedule, signal, reset, when, reached: name => reachedMilestones.has(name),
+    slice: (items, step, { budgetMs = STARTUP_SLICE_BUDGET_MS, signal: abortSignal = null } = {}) => {
+      if (typeof step !== "function") throw new TypeError("slice needs a step function.");
+      const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS;
+      return sliceWork(Array.isArray(items) ? items : Array.from(items || []), step, { win: timing.win, signal: abortSignal, budgetMs: budget });
+    },
+    gitSlot, mark, dispose,
+  };
+}
+
+function startupScheduler(app) {
+  if (!app || typeof app !== "object") throw new TypeError("startupScheduler needs the Obsidian app.");
+  const existing = app[STARTUP_REGISTRY_KEY];
+  if (existing && typeof existing.schedule === "function") return existing;
+  const { schedule, signal, reset, when, reached, slice, gitSlot, mark } = createStartupScheduler(app);
+  const shared = Object.freeze({
+    revision: STARTUP_REVISION, milestones: STARTUP_MILESTONES,
+    schedule, signal, reset, when, reached, slice, gitSlot, mark,
+  });
+  try { Object.defineProperty(app, STARTUP_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
+  catch { app[STARTUP_REGISTRY_KEY] = shared; }
+  return shared;
+}
+
+module.exports = {
+  STARTUP_REGISTRY_KEY, STARTUP_MILESTONES, STARTUP_PRIORITIES, STARTUP_GIT_SLOTS,
+  STARTUP_MILESTONE_WAIT_MS, STARTUP_IDLE_DEADLINE_MS, STARTUP_IDLE_WAIT_MS, STARTUP_SLICE_BUDGET_MS,
+  startupScheduler, createStartupScheduler,
+};
+
+},
+"orbit-core/collab/reveal.js": (module, exports) => {
+"use strict";
+
+const { createHash } = require("node:crypto");
+const { normalize, lineAt, noteModel, startsOf, blocksOf, widenModelLines } = __orbitUse("orbit-core/collab/excerpt.js");
+const { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement } = __orbitUse("orbit-core/collab/flash.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SECTION_WAIT_MS = 1000, SECTION_SETTLE_MS = 300, SECTION_FALLBACK_MS = 600;
+const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const KEY = /^[0-9a-f]{16}$/;
+const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
+const SHARED_FLASH_KEY = Symbol.for("orbit.revealFlash.v1");
+const FLASH_CLEAR_PROPERTY = Symbol.for("orbit.revealFlashClear.v1");
+
+const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
+const lineKey = line => {
+  const s = keyText(line);
+  return s ? hash(s) : "";
+};
+const blockKey = lines => {
+  const s = (Array.isArray(lines) ? lines : String(lines ?? "").split("\n")).map(keyText).filter(Boolean).join("\n");
+  return s ? hash(s) : "";
+};
+const integer = v => Number.isSafeInteger(v) && v >= 0;
+const nearest = (hits, line, key = h => h) => (hits.length ? hits.reduce((best, h) => (Math.abs(key(h) - line) < Math.abs(key(best) - line) ? h : best)) : null);
+const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
+
+function contentKeys(text, start, end = start) {
+  const model = noteModel(text), lines = model.lines;
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
+  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
+  let first = start;
+  while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
+  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
+  if (line) result.lineKey = line;
+  if (block) result.blockKey = block;
+  return result;
+}
+
+function topLine(lines) {
+  let start = 0;
+  if (lines[0] === "---") {
+    let end = 1;
+    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
+    if (end < lines.length) start = end + 1;
+  }
+  while (start < lines.length - 1 && !lines[start].trim()) start++;
+  return start;
+}
+
+const modelKeys = new WeakMap();
+const keysOf = m => {
+  let k = modelKeys.get(m);
+  if (!k) modelKeys.set(m, (k = { lines: new Map(), spans: new Map() }));
+  return k;
+};
+const lineKeyAt = (m, i) => {
+  const { lines } = keysOf(m);
+  if (!lines.has(i)) lines.set(i, lineKey(m.lines[i]));
+  return lines.get(i);
+};
+const spanKeyOf = (m, s, e) => {
+  const { spans } = keysOf(m), id = `${s}:${e}`;
+  if (!spans.has(id)) spans.set(id, blockKey(m.lines.slice(s, e + 1)));
+  return spans.get(id);
+};
+
+function resolveTarget(text, target = {}) {
+  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model), last = lines.length - 1;
+  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
+  const span = (lineFrom, lineTo, found, exact) => {
+    const w = widenModelLines(model, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
+    const start = Math.min(w.start, lineFrom), end = Math.max(w.end, lineTo);
+    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
+  };
+  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
+  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
+  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
+
+  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
+    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
+  }
+  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
+  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
+    const anchor = `^${blockId}`;
+    const hits = lines.map((l, i) => {
+      const s = l.trimEnd();
+      return s.endsWith(anchor) && (s.length === anchor.length || /\s/u.test(s[s.length - anchor.length - 1])) ? i : -1;
+    }).filter(i => i >= 0);
+    const hit = nearest(hits, hint);
+    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
+  }
+  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
+  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
+  if (wantLine && integer(target.line) && target.line < lines.length && lineKeyAt(model, target.line) === wantLine) {
+    const block = wantBlock ? blocksOf(model).find(b => b.start <= target.line && b.end >= target.line && spanKeyOf(model, b.start, b.end) === wantBlock) : null;
+    if (!wantBlock || block) return block ? span(target.line, Math.max(target.line, block.end), "key", true) : span(target.line, target.line + Math.min(length, last - target.line), "key", true);
+  }
+  if (wantLine || wantBlock) {
+    const list = blocksOf(model), blockOf = new Map(), blockHits = [];
+    if (wantBlock) {
+      for (const b of list) if (spanKeyOf(model, b.start, b.end) === wantBlock) blockHits.push(b);
+      if (!blockHits.length) for (let i = 0; i + 1 < list.length; i++) if (spanKeyOf(model, list[i].start, list[i + 1].end) === wantBlock) blockHits.push({ start: list[i].start, end: list[i + 1].end });
+      for (const b of blockHits) for (let l = b.start; l <= b.end; l++) blockOf.set(l, b);
+    }
+    if (wantLine) {
+      const hits = lines.map((_, i) => (lineKeyAt(model, i) === wantLine ? i : -1)).filter(i => i >= 0);
+      const inBlock = hits.filter(i => blockOf.has(i)), hit = nearest(inBlock.length ? inBlock : hits, hint);
+      if (hit !== null) {
+        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
+        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
+      }
+    }
+    if (blockHits.length) {
+      const hit = nearest(blockHits, hint, b => b.start);
+      return span(hit.start, hit.end, "key", hit.start === target.line);
+    }
+  }
+  if (quote) {
+    const hits = [];
+    for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    if (hits.length) {
+      const at = nearest(hits, hint, h => lineAt(starts, h));
+      return ranged(at, at + quote.length, "quote", false);
+    }
+  }
+  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
+  if (integer(target.line)) {
+    let line = Math.min(target.line, last);
+    while (line < last && !lines[line].trim()) line++;
+    while (line > 0 && !lines[line].trim()) line--;
+    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
+  }
+  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
+  if (heading) {
+    const hit = lines.findIndex(l => { const m = HEADING.exec(l); return m && m[2].replace(MARKERS, "").trim() === heading; });
+    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
+  }
+  const top = topLine(lines);
+  return span(top, top, "top", false);
+}
+
+function flashKit() {
+  const { StateEffect, StateField } = require("@codemirror/state");
+  const { EditorView, Decoration } = require("@codemirror/view");
+  const shared = globalThis[SHARED_FLASH_KEY];
+  if (shared && shared.StateField === StateField && shared.Decoration === Decoration) return shared;
+  const set = StateEffect.define();
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(value, tr) {
+      value = value.map(tr.changes);
+      for (const e of tr.effects) if (e.is(set)) value = e.value;
+      return value;
+    },
+    provide: src => EditorView.decorations.from(src),
+  });
+  return (globalThis[SHARED_FLASH_KEY] = { set, field, EditorView, Decoration, StateEffect, StateField, installed: new WeakSet() });
+}
+
+function prepareFlash(cm, flashMs) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureFlashStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  return { kit, doc, shift, style: { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } } };
+}
+
+function commitFlash(cm, kit, decorations, scrollPos, center, flashMs) {
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(scrollPos, { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm[FLASH_TIMER_PROPERTY]);
+  if (cm[FLASH_CLEAR_PROPERTY] && cm[FLASH_CLEAR_PROPERTY].kit !== kit) try { cm[FLASH_CLEAR_PROPERTY].clear(); } catch {}
+  const clear = () => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} };
+  cm[FLASH_CLEAR_PROPERTY] = { kit, clear };
+  cm[FLASH_TIMER_PROPERTY] = setTimeout(() => {
+    clear();
+    if (cm[FLASH_CLEAR_PROPERTY]?.clear === clear) cm[FLASH_CLEAR_PROPERTY] = null;
+  }, flashMs);
+}
+
+function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
+  const { kit, doc, shift, style } = prepareFlash(cm, flashMs);
+  const clamp = v => Math.max(0, Math.min(doc.length, v + shift));
+  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
+  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
+  else for (let n = first; n <= lastLine; n++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(n).from));
+  const startPos = clamp(range ? from : doc.line(first).from), endPos = clamp(range ? to : doc.line(lastLine).to);
+  commitFlash(cm, kit, decorations, startPos, center, flashMs);
+  __orbitUse("orbit-core/runtime/frame.js").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, () => {
+    for (const w of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
+      let pos = -1;
+      try { pos = cm.posAtDOM(w); } catch { continue; }
+      if (pos >= startPos && pos <= endPos) flashElement(w, { flashMs, scroll: false });
+    }
+  });
+}
+
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const { kit, doc, shift, style } = prepareFlash(cm, flashMs), decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from));
+    starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) {
+      decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to));
+      starts.push(from);
+    }
+  }
+  if (!decorations.length) return 0;
+  commitFlash(cm, kit, decorations, Math.min(...starts), center, flashMs);
+  return decorations.length;
+}
+
+function sectionTiming(view) {
+  const { windowTiming, hiddenWindow } = __orbitUse("orbit-core/runtime/frame.js");
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis, timing = windowTiming(win);
+  return { hidden: hiddenWindow(win), now: timing.monotonicNow, frame: () => new Promise(r => timing.nextFrame(r)) };
+}
+const sectionLines = s => {
+  const a = Number.isInteger(s?.lineStart) ? s.lineStart : s?.start?.line, b = Number.isInteger(s?.lineEnd) ? s.lineEnd : s?.end?.line;
+  return Number.isInteger(a) ? { start: a, end: Number.isInteger(b) ? b : a } : null;
+};
+const previewSections = view => (view.previewMode?.renderer?.sections || []).map(s => ({ el: s?.el, span: sectionLines(s) })).filter(i => i.el && i.span);
+
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const timing = sectionTiming(view);
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch {}
+  if (timing.hidden) return 0;
+  ensureFlashStyle(view.containerEl?.ownerDocument);
+  const started = timing.now(), done = new Set();
+  let first = true;
+  while (timing.now() - started < SECTION_WAIT_MS) {
+    await timing.frame();
+    for (const { el, span } of previewSections(view)) {
+      if (done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(l => l >= span.start && l <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE });
+      first = false;
+    }
+    if (done.size && timing.now() - started > SECTION_SETTLE_MS) break;
+  }
+  return done.size;
+}
+
+async function flashPreview(view, { line, endLine }, flashMs) {
+  const timing = sectionTiming(view);
+  try { view.previewMode?.applyScroll?.(line); } catch {}
+  if (timing.hidden) return false;
+  const started = timing.now();
+  let sections = [];
+  while (timing.now() - started < SECTION_WAIT_MS) {
+    await timing.frame();
+    const visible = previewSections(view).filter(s => s.el.isConnected && s.el.offsetHeight > 0);
+    sections = visible.filter(s => s.span.end >= line && s.span.start <= endLine);
+    if (sections.length) break;
+    if (timing.now() - started > SECTION_FALLBACK_MS && visible.length) {
+      const best = nearest(visible, line, s => s.span.start);
+      if (best) {
+        sections = [best];
+        break;
+      }
+    }
+  }
+  sections.forEach((s, i) => flashElement(s.el, { flashMs, scroll: i === 0, block: "center" }));
+  return sections.length > 0;
+}
+
+const leafMode = n => (n === true ? "tab" : MODES.has(n) ? n : "reuse");
+function leafFor(app, file, newLeaf) {
+  const ws = app.workspace, mode = leafMode(newLeaf);
+  if (mode === "reuse") {
+    const showing = (ws.getLeavesOfType?.("markdown") || []).filter(l => l.view?.file?.path === file.path || (() => { try { return l.getViewState?.()?.state?.file === file.path; } catch { return false; } })());
+    const main = showing.find(l => l.getRoot?.() === ws.rootSplit);
+    if (main || showing[0]) return main || showing[0];
+  }
+  if (mode === "reuse" || mode === "current") {
+    const recent = ws.getMostRecentLeaf?.(ws.rootSplit) || ws.getMostRecentLeaf?.();
+    const type = recent?.view?.getViewType?.(), pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
+    if (recent && !pinned && recent.getRoot?.() === ws.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
+  }
+  return ws.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
+}
+function clickMode(event, setting = "reuse") {
+  if (event?.button === 1) return "tab";
+  let mod = false;
+  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch {}
+  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
+  return MODES.has(setting) ? setting : "reuse";
+}
+const openPlace = (app, target, { mode = "reuse", event = null, ...opts } = {}) => revealInNote(app, target, { ...opts, newLeaf: clickMode(event, mode) });
+
+function expandCallouts(root, match) {
+  for (const c of root?.querySelectorAll?.(".callout.is-collapsed") || []) if (match(c)) try { c.querySelector(".callout-title")?.click(); } catch {}
+}
+function unfoldEditor(cm, from, to) {
+  try {
+    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
+    foldedRanges(cm.state).between(0, cm.state.doc.length, (s, e) => { if (s <= to && e >= from) effects.push(unfoldEffect.of({ from: s, to: e })); });
+    if (effects.length) cm.dispatch({ effects });
+  } catch {}
+  expandCallouts(cm.contentDOM, el => { try { const pos = cm.posAtDOM(el); return pos >= from - 1 && pos <= to; } catch { return false; } });
+}
+function unfoldPreview(view, line) {
+  const sections = previewSections(view), own = sections.find(i => i.span.start <= line && i.span.end >= line);
+  if (own && !own.el.offsetHeight) {
+    const folded = sections.filter(i => i.span.start < line && i.el.offsetHeight > 0
+      && i.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch {}
+  }
+  if (own) expandCallouts(own.el, () => true);
+}
+
+async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
+  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
+  if (!file || file.children !== undefined || typeof file.extension !== "string") {
+    throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  }
+  const leaf = leafFor(app, file, newLeaf);
+  try { await leaf.loadIfDeferred?.(); } catch {}
+  const already = leaf.view?.file?.path === file.path;
+  let text;
+  try { text = await app.vault.cachedRead(file); }
+  catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
+  let found = resolveTarget(text, target);
+  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
+  if (focus) try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch {}
+  try { await app.workspace.revealLeaf?.(leaf); } catch {}
+  const view = leaf.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
+    if (live !== noteModel(text).source) found = resolveTarget(live, target);
+    const span = () => { const d = cm.state.doc; return [d.line(Math.min(d.lines, found.line + 1)).from, d.line(Math.min(d.lines, found.endLine + 1)).to]; };
+    try { unfoldEditor(cm, ...span()); } catch {}
+    const pos = () => Math.min(cm.state.doc.length, found.range ? found.from : span()[0]);
+    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(pos(), { y: "center" }) });
+    if (flash) flashEditor(cm, found, flashMs);
+    else scroll();
+    await new Promise(r => __orbitUse("orbit-core/runtime/frame.js").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, r));
+    try { const at = cm.coordsAtPos(pos()), box = cm.scrollDOM.getBoundingClientRect(); if (at && (at.top < box.top || at.bottom > box.bottom)) scroll(); } catch {}
+  } else if (mode === "preview") {
+    if (already) try { view.setEphemeralState?.({ line: found.line }); } catch {}
+    try { unfoldPreview(view, found.line); } catch {}
+    if (flash) await flashPreview(view, found, flashMs);
+    else try { view.previewMode?.applyScroll?.(found.line); } catch {}
+  } else if (already) try { view?.setEphemeralState?.({ line: found.line }); } catch {}
+  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
+  return result;
+}
+
+module.exports = {
+  revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections,
+  resolveTarget, lineKey, blockKey, contentKeys, keyText, CHANGE_MS, SECTION_WAIT_MS,
+};
+
+},
+"orbit-core/collab/flash.js": (module, exports) => {
+"use strict";
+
+const FLASH_MS = 1800, CHANGE_MS = 6000;
+const FLASH = "orbit-reveal-flash", CHANGE = "orbit-change-flash";
+const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms", FLASH_TIMER_PROPERTY = "__orbitRevealTimer", FLASH_LAYER = "flash";
+
+function ensureFlashStyle(doc) {
+  if (!doc || typeof doc.createElement !== "function") return null;
+  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
+  if (!rt.KIT_LAYER_SOURCES[FLASH_LAYER].length) {
+    rt.registerKitLayer(FLASH_LAYER, [() => __orbitUse("orbit-core/styles/flash.css")]);
+  }
+  return rt.ensureKitStyles(doc, FLASH_LAYER);
+}
+
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
+  if (!element?.classList) return false;
+  ensureFlashStyle(element.ownerDocument);
+  if (scroll) { try { element.scrollIntoView?.({ block, behavior: "auto" }); } catch {} }
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.style?.setProperty?.(FLASH_DURATION_PROPERTY, `${flashMs}ms`);
+  element.classList.add(className);
+  clearTimeout(element[FLASH_TIMER_PROPERTY]);
+  element[FLASH_TIMER_PROPERTY] = setTimeout(() => {
+    element.classList.remove(className);
+    element.style?.removeProperty?.(FLASH_DURATION_PROPERTY);
+  }, flashMs);
+  return true;
+}
+
+module.exports = {
+  FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER,
+  FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement,
+};
+
+},
+"orbit-core/styles/flash.css": (module, exports) => {
+module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% {\n    background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent);\n    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);\n  }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n.orbit-reveal-flash {\n  animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px);\n}\n.orbit-change-flash {\n  animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px;\n  &.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n}\n.cm-line.orbit-reveal-flash, .cm-line.orbit-change-flash { border-radius: 0; }\n.cm-line.orbit-change-flash { box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word {\n    animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22);\n  }\n  .orbit-reveal-flash {\n    animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent);\n    outline: 2px solid var(--interactive-accent); outline-offset: 1px;\n  }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
+},
+"orbit-core/collab/excerpt.js": (module, exports) => {
+"use strict";
+
+const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/, CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
+const DISPLAY_MATH = /(?<!\\)\$\$/;
+
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+const lineStarts = text => { const s = [0]; for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.push(i + 1); return s; };
+function lineAt(starts, offset) {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+function columns(line) { let w = 0; for (const c of line) { if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; } return w; }
+function dedentLine(line, count) {
+  let w = 0, i = 0;
+  while (i < line.length && w < count) { const c = line[i]; if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; i++; }
+  return " ".repeat(Math.max(0, w - count)) + line.slice(i);
+}
+const blank = line => !line.trim();
+const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
+const mathClosedOnLine = line => DISPLAY_MATH.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIM.test(lines[i + 1]);
+const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
+
+function parseBlocks(lines) {
+  const out = [], n = lines.length;
+  let i = 0, itemIndent = -1;
+  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
+  const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
+  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
+  while (i < n) {
+    const line = lines[i];
+    if (blank(line)) { i++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const m = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${m[0]}{${m.length},}\\s*$`);
+      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
+      push("code", i, Math.min(j, n - 1)); continue;
+    }
+    if (mathOpens(line)) {
+      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
+      let j = i + 1; while (j < n && !DISPLAY_MATH.test(lines[j])) j++;
+      push("math", i, Math.min(j, n - 1)); continue;
+    }
+    if (/^\s*<!--/.test(line) && !line.includes("-->")) { let j = i + 1; while (j < n && !lines[j].includes("-->")) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !lines[j].includes("%%")) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; itemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { itemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; itemIndent = -1; push("table", i, j); continue; }
+    const item = LIST.exec(line);
+    if (item) { itemIndent = columns(item[1]); push("item", i, scanText(i), { indent: itemIndent }); continue; }
+    const ind = columns(line);
+    if (itemIndent >= 0 && ind > itemIndent) { push("continuation", i, scanText(i), { indent: itemIndent }); continue; }
+    if (ind >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    itemIndent = -1; push("paragraph", i, scanText(i));
+  }
+  return Object.freeze(out);
+}
+
+const noteModels = new Map();
+let noteModelChars = 0;
+function noteModel(text) {
+  const key = String(text ?? ""), hit = noteModels.get(key);
+  if (hit) { noteModels.delete(key); noteModels.set(key, hit); return hit; }
+  const source = normalize(key), model = { source, lines: source.split("\n"), starts: null, blocks: null };
+  if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
+  noteModels.set(key, model); noteModelChars += key.length;
+  for (const [oldest] of noteModels) {
+    if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
+    noteModels.delete(oldest); noteModelChars -= oldest.length;
+  }
+  return model;
+}
+const startsOf = m => (m.starts ??= lineStarts(m.source));
+const blocksOf = m => (m.blocks ??= parseBlocks(m.lines));
+const blocks = text => blocksOf(noteModel(text));
+
+function widenModelLines(model, start, end = start) {
+  const from = Math.min(start, end), to = Math.max(start, end), hit = blocksOf(model).filter(b => b.end >= from && b.start <= to);
+  return hit.length ? { start: hit[0].start, end: hit[hit.length - 1].end, types: [...new Set(hit.map(b => b.type))] } : null;
+}
+const widenLines = (text, start, end = start) => widenModelLines(noteModel(text), start, end);
+
+function balance(md) {
+  let open = null, math = 0;
+  for (const line of md.split("\n")) {
+    const f = FENCE.exec(line);
+    if (open) { if (f && f[2][0] === open[0] && f[2].length >= open.length && !line.slice(f[0].length).trim()) open = null; continue; }
+    if (f) { open = f[2]; continue; }
+    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
+  }
+  return open ? `${md}\n${open}` : math % 2 ? `${md}\n$$` : md;
+}
+function cap(md, maxChars) {
+  if (md.length <= maxChars) return md;
+  const cut = md.lastIndexOf("\n", maxChars);
+  return `${balance(md.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
+}
+function dedent(lines) {
+  const ind = Math.min(...lines.filter(l => !blank(l)).map(columns));
+  return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
+}
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
+  let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
+    out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));
+  }
+  return balance(dedent(out).join("\n").replace(/\s+$/, ""));
+}
+
+function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
+  const model = noteModel(text), lines = model.lines;
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
+  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
+  if (!span) return null;
+  const slice = lines.slice(span.start, span.end + 1), markdown = cap(displayLines(slice, span.types), maxChars), from = startsOf(model)[span.start];
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + slice.join("\n").length, types: span.types } : null;
+}
+
+function inlineSpans(line) {
+  const spans = [], n = line.length, ws = c => !c || /\s/.test(c), word = c => /[\w]/.test(c || "");
+  for (let i = 0; i < n; i++) {
+    const ch = line[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") {
+      let r = 1; while (line[i + r] === "`") r++;
+      for (let j = i + r; j <= n - r; j++) if (line[j] === "`") {
+        let m = 0; while (line[j + m] === "`") m++;
+        if (m === r) { spans.push([i, j + m]); i = j + m - 1; break; }
+        j += m - 1;
+      }
+      continue;
+    }
+    if (ch === "$") {
+      if (line[i + 1] === "$") {
+        const k = line.indexOf("$$", i + 2);
+        if (k > i + 1) { spans.push([i, k + 2]); i = k + 1; }
+      } else if (line[i - 1] !== "$" && !ws(line[i + 1])) {
+        for (let j = i + 1; j < n; j++) { if (line[j] === "\\") j++; else if (line[j] === "$" && !ws(line[j - 1]) && !/\d/.test(line[j + 1] || "")) { spans.push([i, j + 1]); i = j; break; } }
+      }
+      continue;
+    }
+    if (ch === "[" || (ch === "!" && line[i + 1] === "[")) {
+      const s = ch === "!" ? i + 1 : i;
+      if (line[s + 1] === "[") {
+        const k = line.indexOf("]]", s + 2);
+        if (k !== -1 && line.indexOf("]", s + 2) === k) { spans.push([i, k + 2]); i = k + 1; continue; }
+      } else {
+        const k = line.indexOf("]", s + 1);
+        if (k !== -1 && line[k + 1] === "(") { const p = line.indexOf(")", k + 2); if (p !== -1) { spans.push([i, p + 1]); i = p; continue; } }
+      }
+    }
+    if ((ch === "=" || ch === "~" || ch === "*" || ch === "_") && line[i + 1] === ch) {
+      if ((ch === "*" || ch === "_") && (line[i - 1] === ch || ws(line[i + 2]) || line[i + 2] === ch || (ch === "_" && word(line[i - 1])))) continue;
+      if (ch === "~" && ws(line[i + 2])) continue;
+      const tok = ch + ch;
+      let k = line.indexOf(tok, i + 2);
+      while (k !== -1 && (line[k - 1] === "\\" || (ch !== "=" && (ws(line[k - 1]) || line[k - 1] === ch)) || (ch === "*" && line[k + 2] === "*") || (ch === "_" && word(line[k + 2])))) k = line.indexOf(tok, k + 1);
+      if (k !== -1) { spans.push([i, k + 2]); continue; }
+    }
+    if ((ch === "*" || ch === "_") && line[i + 1] !== ch && line[i - 1] !== ch && !ws(line[i + 1]) && !(ch === "_" && word(line[i - 1]))) {
+      let k = line.indexOf(ch, i + 1);
+      while (k !== -1 && (line[k - 1] === "\\" || ws(line[k - 1]) || line[k + 1] === ch || (ch === "_" && word(line[k + 1])))) k = line.indexOf(ch, k + 1);
+      if (k !== -1) spans.push([i, k + 1]);
+    }
+  }
+  return spans;
+}
+
+function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
+  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
+  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
+  const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
+  const grow = (line, off, side) => {
+    const base = starts[line], col = off - base;
+    let g = col;
+    for (const [s, e] of inlineSpans(lines[line])) if (s < col && col < e) g = side < 0 ? Math.min(g, s) : Math.max(g, e);
+    return base + g;
+  };
+  let start = grow(first, from, -1), end = grow(last, to, 1);
+  const parsed = blocksOf(model), owner = parsed.find(b => b.start <= first && b.end >= last && (b.type === "code" || b.type === "math"));
+  const findKind = (type, line) => parsed.find(b => b.type === type && b.start <= line && b.end >= line) || null;
+  const head = [], startTable = findKind("table", first), endTable = findKind("table", last);
+  if (startTable) {
+    start = starts[first <= startTable.start + 1 ? startTable.start : first];
+    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
+  }
+  if (endTable) end = starts[last] + lines[last].length;
+  const startQuote = !startTable && !owner ? findKind("quote", first) : null;
+  if (startQuote) {
+    if (/^\s{0,3}(?:>\s?)*$/.test(lines[first].slice(0, start - starts[first]))) start = starts[first];
+    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
+  }
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(l => l.replace(ORBIT_BLOCK_ID, ""));
+  if (owner && (owner.start < first || owner.end > last)) {
+    if (owner.type === "code") {
+      const f = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(f[0].length).trim();
+      const hasOpen = first === owner.start && FENCE.test(body[0]), hasClose = last === owner.end && body.length > (hasOpen ? 1 : 0) && FENCE.test(body[body.length - 1]);
+      return cap(`${hasOpen ? "" : `${f[2]}${info}\n`}${body.join("\n")}${hasClose ? "" : `\n${f[2]}`}`, maxChars);
+    }
+    const hasOpen = first === owner.start && mathOpens(body[0]), hasClose = last === owner.end && (body.length > 1 || mathClosedOnLine(body[0])) && DISPLAY_MATH.test(body[body.length - 1]);
+    return cap(`${hasOpen ? "" : "$$\n"}${hasOpen || hasClose ? body.join("\n") : body.join("\n").trim()}${hasClose ? "" : "\n$$"}`, maxChars);
+  }
+  if (startQuote) {
+    const quoted = [...head, ...body.map((l, idx) => idx === 0 && !QUOTE.test(l) ? `> ${l.replace(/^\s+/, "")}` : l)];
+    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
+  }
+  if (head.length) body = [...head, ...body];
+  let rest = body.slice(1);
+  if (rest.length) {
+    if (rest.filter(l => !blank(l)).every(l => QUOTE.test(l))) rest = rest.map(l => l.replace(/^\s{0,3}>\s?/, ""));
+    rest = dedent(rest);
+  }
+  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
+}
+
+module.exports = { NOTE_MODEL_CACHE_ENTRIES, NOTE_MODEL_CACHE_MAX_CHARS, normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, quoteMarkdown, displayLines, noteModel, widenModelLines, startsOf, blocksOf };
+
+},
+"orbit-core/collab/editing.js": (module, exports) => {
+"use strict";
+
+const TRAILER = "Orbit-Editing";
+const SESSION = /^[0-9a-f]{12}$/;
+const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
+const SESSION_IDLE_MS = 2 * 60000;
+const HOLD_MS = 60000;
+const STALE_MS = 15 * 60000;
+const GROUP_GAP_MS = 5 * 60000;
+const PRESENCE_MS = 3 * 60000;
+
+function newSessionId() {
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
+  const bytes = require("node:crypto").randomBytes(6);
+  return bytes.toString("hex");
+}
+const encode = text => String(text).replace(/[%#\s\u0000-\u001f\u007f]/g, char => encodeURIComponent(char));
+function decode(text) { try { return decodeURIComponent(text); } catch { return null; } }
+
+function formatTrailer({ session, path, section = "" }) {
+  if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
+  return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
+}
+function trailerBlock(sessions) {
+  const seen = new Set(), lines = [];
+  for (const item of sessions || []) {
+    const line = formatTrailer(item);
+    if (!line) continue;
+    const key = `${item.session}\0${item.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key); lines.push(line);
+  }
+  return lines.join("\n");
+}
+function parseTrailers(message) {
+  const out = [];
+  for (const line of String(message || "").split(/\r?\n/)) {
+    const match = LINE.exec(line.trim());
+    if (!match) continue;
+    const path = decode(match[2]), section = match[3] ? decode(match[3]) : "";
+    if (path === null || section === null || !path) continue;
+    out.push({ session: match[1], path, section });
+  }
+  return out;
+}
+
+module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
+
+},
+"orbit-identity/src/ui.js": (module, exports) => {
+"use strict";
+
+const { Modal } = require("obsidian");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const kitMod = () => __orbitUse("orbit-core/ui/ui-kit.js");
+const controlsMod = () => __orbitUse("orbit-core/ui/controls.js");
+const peopleMod = () => __orbitUse("orbit-collab-core/people.js");
+const listMod = () => __orbitUse("orbit-collab-core/windowed-list.js");
+
+const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
+const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
+
+const refuse = (msg, code) => __orbitUse("orbit-core/runtime/request-errors.js").requestRefusal(msg, code);
+const fail = (msg, vars) => { throw new Error(t(msg, vars)); };
+const hasConflicts = r => Boolean(r && Object.keys(r.conflicts || {}).length);
+const memberLabel = (members, login) => members?.find(m => m.id === login)?.label || login;
+const setLabel = (el, text) => {
+  if (!el) return;
+  if (el.labelEl) { el.labelEl.textContent = text; el.labelEl.setText?.(text); }
+  else { el.textContent = text; el.setText?.(text); }
+};
+const nodeOpts = (cls, text, attr) => ({ ...(cls ? { cls } : {}), ...(text !== undefined ? { text } : {}), ...(attr ? { attr } : {}) });
+const div = (parent, cls, text, attr) => parent.createDiv(nodeOpts(cls, text, attr));
+const span = (parent, cls, text, attr) => parent.createSpan(nodeOpts(cls, text, attr));
+const pluginApi = (app, id) => app?.plugins?.plugins?.[id]?.api || null;
+const runBusy = (btn, work) => __orbitUse("orbit-core/ui/loading.js").runBusy(btn, work);
+const openNote = (plugin, file) => void plugin.app.workspace.getLeaf(false).openFile(file).catch(e => plugin.notifyError(e));
+
+function fmtTime(val, lang, opts, fallback = "") {
+  const d = val instanceof Date ? val : new Date(val || "");
+  if (!Number.isFinite(d.getTime())) return fallback;
+  return d.toLocaleString(lang === "en" ? "en-US" : "zh-CN", opts);
+}
+
+function teamSettings(app, id) {
+  try {
+    const v = pluginApi(app, "orbit-sync")?.teamSettings?.(id);
+    return v && typeof v === "object" ? v : null;
+  } catch { return null; }
+}
+
+function messageOf(error) {
+  if (typeof error === "string") return t(error);
+  const msg = typeof error?.message === "string" ? error.message : "An unexpected error occurred.";
+  return t(msg, error?.values && typeof error.values === "object" ? error.values : {});
+}
+
+function button(parent, text, action, { primary, quiet, danger, small, icon = "", hook = "" } = {}) {
+  const variant = [primary && "primary", quiet && "quiet", danger && "danger"].filter(Boolean).join(" ");
+  const el = kitMod().button(parent, {
+    label: text, icon: icon || undefined, variant, size: small ? "small" : undefined, onClick: action,
+  });
+  if (hook) el.dataset.action = hook;
+  el.labelEl = [...(el.children || [])].find(c => String(c.className || "").includes("btn-label")) || null;
+  return el;
+}
+
+const iconBtn = (parent, icon, label, action) => kitMod().iconButton(parent, { icon, label, size: "small", onClick: action });
+const chip = (parent, text, tone = "gray", icon = "") => controlsMod().chip(parent, { text, tone, icon: icon || undefined });
+
+function bannerBox(parent, tone, cls = "", attr = {}) {
+  const b = controlsMod().banner(parent, { tone, live: attr.role === "alert" || Boolean(attr["aria-live"]) });
+  if (cls) b.el.classList?.add(...cls.split(/\s+/).filter(Boolean));
+  for (const [k, v] of Object.entries(attr)) b.el.setAttribute(k, v);
+  b.el.hidden = true;
+  const mock = typeof globalThis.Element !== "function" || !(b.el instanceof globalThis.Element);
+  b.el.setText = text => {
+    const val = text || "";
+    b.set({ text: val });
+    if (mock) b.el.textContent = b.el.text = val;
+    b.el.hidden = !val;
+  };
+  b.el.empty = () => b.el.setText("");
+  return b.el;
+}
+
+const banner = (parent, tone, message, fix = "") => controlsMod().banner(parent, { tone, text: message, fix }).body;
+
+function personTag(parent, login, members, { note = "", remove = null, nameCls = "orbit-identity-person-name" } = {}) {
+  const label = memberLabel(members, login);
+  const tag = span(parent, "orbit-identity-person");
+  peopleMod().renderPerson(tag, login, { label, members });
+  span(tag, nameCls, label);
+  if (note) span(tag, "orbit-identity-person-note", note);
+  if (remove) iconBtn(tag, "x", t("Remove {name}", { name: label }), remove);
+  return tag;
+}
+
+function checkRow(parent, text, checked, onChange, { cls = "orbit-identity-check", disabled = false } = {}) {
+  const opt = parent.createEl("label", { cls });
+  const box = opt.createEl("input", { type: "checkbox" });
+  box.checked = Boolean(checked);
+  box.disabled = Boolean(disabled);
+  span(opt, "", text);
+  box.addEventListener("change", () => onChange(box.checked));
+  return box;
+}
+
+function listRow(list, title, meta = "", cls = "") {
+  const el = div(list, cls ? `orbit-ui-list-row ${cls}` : "orbit-ui-list-row");
+  const body = span(el, "orbit-ui-list-title");
+  if (title !== null) span(body, "orbit-ui-list-text", title);
+  if (meta) span(body, "orbit-ui-list-meta", meta);
+  return { el, body };
+}
+
+function windowed(parent, rows, draw, root) {
+  const { sentinel, nextCount } = listMod();
+  const list = div(parent, "orbit-ui-list");
+  let drawn = 0;
+  const fill = to => { for (; drawn < to; drawn++) draw(list, rows[drawn]); };
+  const end = sentinel(list, {
+    root,
+    more: () => { fill(nextCount(drawn, rows.length)); end.update(rows.length - drawn); },
+    label: left => t("Show {count} more", { count: left }),
+  });
+  fill(nextCount(0, rows.length));
+  end.update(rows.length - drawn);
+  return end;
+}
+
+function arrowKeys(list, selector) {
+  list.addEventListener("keydown", e => {
+    const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
+    if (!step) return;
+    const items = [...list.querySelectorAll(selector)];
+    const i = items.indexOf(e.target);
+    if (i < 0) return;
+    e.preventDefault();
+    items[Math.max(0, Math.min(items.length - 1, i + step))].focus();
+  });
+}
+
+function diagnosticText(d) {
+  const msg = typeof d === "string" ? d : d?.message || d?.reason || "Invalid collaboration record.";
+  return `${t(msg)}${typeof d?.path === "string" ? ` (${d.path})` : ""}`;
+}
+
+class OrbitModal extends (Modal || class {}) {
+  constructor(plugin) { super(plugin.app); Object.assign(this, { plugin, busy: false, closed: false, revisions: {}, ends: [], refs: [] }); }
+  onOpen() { this.closed = false; this.plugin.dialogs?.add(this); }
+  frame(title, { narrow = false, cls = "" } = {}) {
+    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog");
+    if (narrow) this.modalEl.addClass("mod-narrow");
+    if (cls) this.modalEl.addClass(cls);
+    this.titleEl.setText(title);
+    if (typeof this.submit === "function") {
+      this.contentEl.addEventListener("keydown", e => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); }
+      });
+    }
+  }
+  section(title = "", cls = "") {
+    const el = div(this.contentEl, `orbit-ui-modal-section${cls ? ` ${cls}` : ""}`);
+    if (title) el.createEl("h3", { cls: "orbit-ui-modal-section-title", text: title });
+    return el;
+  }
+  footer() { return div(this.contentEl, "orbit-ui-modal-footer"); }
+  closeFooter(extra = null, label = "Close") {
+    const f = this.footer();
+    extra?.(f);
+    div(f, "orbit-ui-spacer");
+    button(f, t(label), () => this.close(), { quiet: true });
+    return f;
+  }
+  cancelSave(primaryText, onLeft = null) { return button(this.closeFooter(onLeft, "Cancel"), primaryText, () => void this.submit(), { primary: true }); }
+  textField(parent, { id, label, placeholder = "", value = "", field, onInput, help = "", cls = "orbit-ui-field", attr = {}, enterSubmit = false } = {}) {
+    const box = div(parent, cls);
+    box.createEl("label", { cls: "orbit-ui-field-label", text: label, attr: { for: id } });
+    const inp = box.createEl("input", { type: "text", attr: { id, autocomplete: "off", placeholder, "data-field": field, ...attr } });
+    inp.value = value;
+    inp.addEventListener("input", () => { onInput(inp.value); this.render(); });
+    if (enterSubmit) inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!this.problem) void this.submit(); } });
+    if (help) this.help(box, help);
+    return { box, inp };
+  }
+  empty(parent, text) { return div(parent, "orbit-ui-empty", text); }
+  help(parent, text, attr) { return div(parent, "orbit-ui-field-help", text, attr); }
+  errorArea() { return bannerBox(this.contentEl, "error", "orbit-identity-error", { role: "alert", "aria-live": "polite" }); }
+  showError(err) { if (!this.closed && this.errorEl) this.errorEl.setText(messageOf(err)); else this.plugin.notifyError(err); }
+  changedSince(key, val) {
+    const rev = JSON.stringify(val);
+    if (this.revisions[key] === rev) return false;
+    this.revisions[key] = rev;
+    return true;
+  }
+  watch(cb) { this.unsubscribe = this.plugin.subscribe(() => { if (!this.closed) cb(); }); cb(); }
+  focusAfterOpen(el) { void Promise.resolve().then(() => { if (!this.closed) el?.focus?.(); }); }
+  async runBusy(btn, work, onUpdate = () => this.render()) {
+    if (this.busy) return undefined;
+    this.busy = true;
+    this.errorEl?.empty?.();
+    onUpdate();
+    try { return await runBusy(btn, work); }
+    catch (err) { this.showError(err); return undefined; }
+    finally { this.busy = false; if (!this.closed) onUpdate(); }
+  }
+  clear() { for (const end of this.ends.splice(0)) end.disconnect(); this.contentEl.empty(); }
+  onClose() {
+    this.closed = true;
+    this.unsubscribe?.();
+    for (const ref of this.refs.splice(0)) this.app.workspace.offref(ref);
+    this.clear();
+    this.plugin.dialogs?.delete(this);
+  }
+}
+
+module.exports = {
+  PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal,
+  refuse, fail, div, span, pluginApi, openNote, runBusy, fmtTime, teamSettings, messageOf, hasConflicts, memberLabel,
+  button, iconBtn, setLabel, chip, bannerBox, banner, personTag, checkRow, listRow, windowed, arrowKeys, diagnosticText,
+};
+
+},
+"orbit-core/runtime/request-errors.js": (module, exports) => {
+"use strict";
+
+const REQUEST_CODES = Object.freeze({
+  INVALID_ARGUMENT: "A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again.",
+  UNKNOWN_OPERATION: "No plugin of this build answers the operation.",
+  FORBIDDEN: "The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide.",
+  HIDDEN_PATH: "The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude.",
+  NOT_FOUND: "The item does not exist, or no longer exists.",
+  CONFLICT: "The item changed during the request, or its state does not allow the action now. Read it again, then decide.",
+  NOT_READY: "The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair.",
+  PLUGIN_DISABLED: "The plugin that answers the operation is disabled, or older than the operation needs.",
+  TRANSPORT_ERROR: "The request did not reach the plugin, or its result did not come back. Do not repeat a write before you read its state.",
+  FAILED: "Any other failure. Read the message; do not repeat a write whose result is unknown.",
+});
+const DETAIL_CODES = Object.freeze({
+  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous"]),
+  UNKNOWN_OPERATION: Object.freeze(["ORBIT_REQUEST_UNKNOWN_OPERATION"]),
+  FORBIDDEN: Object.freeze(["not-owner", "owner", "not-tiebreaker", "access", "review", "not-editable", "refused"]),
+  NOT_FOUND: Object.freeze(["not-found", "deleted"]),
+  CONFLICT: Object.freeze(["stale", "conflict", "running", "counting", "decided", "not-open", "ended", "archived", "empty", "below-quorum", "tie", "not-tied"]),
+  PLUGIN_DISABLED: Object.freeze(["ORBIT_COMMENTS_OUTDATED", "ORBIT_BOARD_LAYOUT_UNSUPPORTED"]),
+  TRANSPORT_ERROR: Object.freeze(["damaged"]),
+});
+const STABLE = new Set(Object.keys(REQUEST_CODES));
+
+function requestRefusal(message, code, extra = {}) {
+  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", ...extra });
+}
+
+function stableCode(code) {
+  if (typeof code !== "string" || !code) return "";
+  if (STABLE.has(code)) return code;
+  for (const [stable, details] of Object.entries(DETAIL_CODES)) if (details.includes(code)) return stable;
+  return "";
+}
+
+function requestError(error) {
+  const failure = error instanceof Error ? error : new Error(String(error ?? "Unknown error"));
+  const original = typeof failure.code === "string" ? failure.code : "";
+  const code = stableCode(original) || "FAILED";
+  try {
+    if (original && original !== code && failure.detail === undefined) failure.detail = original;
+    failure.code = code;
+    return failure;
+  } catch {
+    return Object.assign(new Error(failure.message), { code, ...(original && original !== code ? { detail: original } : {}) });
+  }
+}
+
+module.exports = { REQUEST_CODES, DETAIL_CODES, requestRefusal, stableCode, requestError };
+
+},
+"orbit-collab-core/windowed-list.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
+
 },
 "orbit-collab-core/people.js": (module, exports) => {
 "use strict";
@@ -5668,129 +11763,6 @@ const pickMember = (app, choose, allowEmpty = false, options = {}) => new Member
 const pickMembers = (app, initial, choose, options = {}) => new MultiMemberPicker(app, initial, choose, options).open();
 
 module.exports = { renderPerson, membersOf, pickMember, pickMembers, MentionSuggest, aliasKey, memberTokens, validateAlias, mentionToken, personHue, personColor, personInitials, personTitle, MAX_ALIAS_LENGTH };
-
-},
-"orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px;\n  height: 26px; min-width: 26px; padding: 0; border-radius: 50%; border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%); box-shadow: none;\n  font: 600 10px / 1 var(--font-interface); letter-spacing: .02em; vertical-align: middle; user-select: none;\n  text-decoration: none;\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n  &.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n  &:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\n}\n.theme-dark .orbit-person {\n  background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);\n}\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person { corner-shape: round; }\nbody button.orbit-person:hover {\n  filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);\n}\n.orbit-author-control {\n  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;\n  &[hidden] { display: none !important; }\n}\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\nbody .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }\nbody button.orbit-author-remove {\n  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;\n  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;\n  &::before {\n    content: \"\"; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);\n    box-shadow: 0 0 0 1px var(--orbit-ui-border-strong);\n  }\n  & > svg { position: absolute; inset: 7px; width: 10px; height: 10px; stroke-width: 2.5px; }\n  &:hover {\n    color: var(--text-normal); background: transparent; box-shadow: none;\n    &::before { box-shadow: 0 0 0 1px var(--background-modifier-border-focus); }\n  }\n  &:focus-visible {\n    opacity: 1; pointer-events: auto; outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; box-shadow: none;\n  }\n}\nbody .orbit-author-chip:hover > button.orbit-author-remove { opacity: 1; pointer-events: auto; }\n@media (hover: none) { body button.orbit-author-remove { opacity: 1; pointer-events: auto; } }\nbody button.orbit-person-add, body.theme-dark button.orbit-person-add {\n  border: 1px dashed var(--background-modifier-border-hover); background: transparent; box-shadow: none;\n  color: var(--text-muted); font-size: 15px; font-weight: 400;\n}\nbody button.orbit-person-add:hover {\n  border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);\n  color: var(--text-normal); box-shadow: none; filter: none;\n}\n.orbit-property-person .metadata-property-value {\n  min-height: 30px;\n  & > :not(.orbit-author-control) { display: none !important; }\n}\n.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%); border-radius: 999px; vertical-align: baseline;\n  line-height: inherit; background: hsl(var(--orbit-person-hue) 60% 92%); color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;\n  box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark :is(.orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live) {\n  background: hsl(var(--orbit-person-hue) 30% 26%); color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover, .cm-content .orbit-mention-pill:hover {\n  border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none;\n}\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person {\n  width: 24px; height: 24px; min-width: 24px; font-size: calc(24px * .4);\n  &.orbit-person-cjk { font-size: calc(24px * .44); }\n}\nbody .orbit-ui-composer-lead > .orbit-person {\n  width: 20px; height: 20px; min-width: 20px; font-size: calc(20px * .4);\n  &.orbit-person-cjk { font-size: calc(20px * .475); }\n}\nbody :is(\n  .orbit-person, .orbit-author-chip, button.orbit-author-remove,\n  .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option\n)[hidden] { display: none; }\n";
-},
-"orbit-core/collab/person-style.js": (module, exports) => {
-"use strict";
-function personHue(login) { let hue = 0; for (const c of (login || "").toLowerCase()) hue = (hue * 31 + c.charCodeAt(0)) % 360; return hue; }
-const PERSON_HUES = Object.freeze([212, 28, 140, 280, 352, 180, 45, 320, 100, 248]);
-let slots = { key: null, source: null, map: new Map() };
-let turnRoster = null;
-
-function liveRoster() {
-  if (turnRoster) return turnRoster;
-  let members = [];
-  try { members = globalThis.app?.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.() || []; } catch { members = []; }
-  turnRoster = Array.isArray(members) ? members : [];
-  queueMicrotask(() => { turnRoster = null; });
-  return turnRoster;
-}
-
-function slotMap(members) {
-  const roster = Array.isArray(members) ? members : liveRoster();
-  if (roster === slots.source) return slots.map;
-  const ids = [...new Set(roster.map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(Boolean))].sort();
-  const key = ids.join("\n");
-  slots = slots.key === key ? { ...slots, source: roster } : { key, source: roster, map: new Map(ids.map((value, index) => [value, index])) };
-  return slots.map;
-}
-
-function personColor(login, members) {
-  const id = String(login || "").toLowerCase();
-  if (!id) return personHue(id);
-  const slot = slotMap(members).get(id);
-  return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
-}
-module.exports = { personHue, personColor };
-
-},
-"orbit-core/collab/ui-kit.js": (module, exports) => {
-"use strict";
-
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-
-const { el, button, popover, popSection, popRow } = kit;
-
-function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
-  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
-  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
-  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
-  return stack;
-}
-
-function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
-  const root = el(parent, "div", "orbit-ui-avatar-filter");
-  root.setAttribute("role", "group");
-  if (title) root.setAttribute("aria-label", title);
-  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
-  const sync = () => {
-    root.classList.toggle("is-filtered", chosen.size > 0);
-    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
-    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
-    if (clear) clear.hidden = chosen.size === 0;
-  };
-  const changed = () => { sync(); onChange?.([...chosen]); };
-  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
-  const render = () => {
-    root.replaceChildren(); avatars = new Map();
-    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
-    rest = list.slice(shown.length);
-    for (const login of shown) {
-      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
-      if (!node) continue;
-      node.removeAttribute("title"); node.dataset.login = login;
-      if (label) node.setAttribute("aria-label", label(login));
-      avatars.set(login, node);
-    }
-    more = null;
-    if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
-      more.classList.add("orbit-ui-avatar-filter-more");
-      const anchor = more;
-      anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title);
-        for (const login of rest) {
-          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
-          item.dataset.login = login;
-        }
-      }, { placement: "bottom-end" }));
-    }
-    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
-    sync();
-  };
-  const update = next => {
-    list = [...new Set((next || []).filter(Boolean))];
-    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
-    render();
-  };
-  update(logins);
-  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
-}
-
-module.exports = {
-  ...kit,
-  avatarStack,
-  avatarFilter,
-};
-
-},
-"orbit-core/runtime/login.js": (module, exports) => {
-"use strict";
-
-const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const validLogin = value => typeof value === "string" && LOGIN_RE.test(value);
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const login = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim())?.[1]?.toLowerCase();
-  return login && validLogin(login) ? login : null;
-}
-
-module.exports = { LOGIN_RE, validLogin, loginFromEmail };
 
 },
 "orbit-core/collab/markdown.js": (module, exports) => {
@@ -6273,231 +12245,6 @@ const newId = () => globalThis.crypto.randomUUID();
 const isUuid = value => typeof value === "string" && UUID_RE.test(value);
 
 module.exports = { newId, isUuid, UUID_RE };
-
-},
-"orbit-core/collab/excerpt.js": (module, exports) => {
-"use strict";
-
-const TAB = 4, MAX_CHARS = 4000, NOTE_MODEL_CACHE_ENTRIES = 4, NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/, FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/, HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
-const QUOTE = /^\s{0,3}>/, DELIM = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
-const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/, CALLOUT_HEAD = /^\s{0,3}>\s*\[![^\]\s]+\]/;
-const DISPLAY_MATH = /(?<!\\)\$\$/;
-
-const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
-const lineStarts = text => { const s = [0]; for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) s.push(i + 1); return s; };
-function lineAt(starts, offset) {
-  let lo = 0, hi = starts.length - 1;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= offset) lo = mid; else hi = mid - 1; }
-  return lo;
-}
-function columns(line) { let w = 0; for (const c of line) { if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; } return w; }
-function dedentLine(line, count) {
-  let w = 0, i = 0;
-  while (i < line.length && w < count) { const c = line[i]; if (c === " ") w++; else if (c === "\t") w += TAB - (w % TAB); else break; i++; }
-  return " ".repeat(Math.max(0, w - count)) + line.slice(i);
-}
-const blank = line => !line.trim();
-const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-const mathClosedOnLine = line => DISPLAY_MATH.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
-const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIM.test(lines[i + 1]);
-const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
-
-function parseBlocks(lines) {
-  const out = [], n = lines.length;
-  let i = 0, itemIndent = -1;
-  const push = (type, start, end, extra) => { out.push(Object.freeze(extra ? { type, start, end, ...extra } : { type, start, end })); i = end + 1; };
-  const scanText = from => { let j = from; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++; return j; };
-  if (lines[0] === "---") { let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++; if (j < n) push("frontmatter", 0, j); }
-  while (i < n) {
-    const line = lines[i];
-    if (blank(line)) { i++; continue; }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const m = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${m[0]}{${m.length},}\\s*$`);
-      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
-      push("code", i, Math.min(j, n - 1)); continue;
-    }
-    if (mathOpens(line)) {
-      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !DISPLAY_MATH.test(lines[j])) j++;
-      push("math", i, Math.min(j, n - 1)); continue;
-    }
-    if (/^\s*<!--/.test(line) && !line.includes("-->")) { let j = i + 1; while (j < n && !lines[j].includes("-->")) j++; push("html", i, Math.min(j, n - 1)); continue; }
-    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !lines[j].includes("%%")) j++; push("comment", i, Math.min(j, n - 1)); continue; }
-    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; itemIndent = -1; push("quote", i, j); continue; }
-    if (HEADING.test(line)) { itemIndent = -1; push("heading", i, i); continue; }
-    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; itemIndent = -1; push("table", i, j); continue; }
-    const item = LIST.exec(line);
-    if (item) { itemIndent = columns(item[1]); push("item", i, scanText(i), { indent: itemIndent }); continue; }
-    const ind = columns(line);
-    if (itemIndent >= 0 && ind > itemIndent) { push("continuation", i, scanText(i), { indent: itemIndent }); continue; }
-    if (ind >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
-    itemIndent = -1; push("paragraph", i, scanText(i));
-  }
-  return Object.freeze(out);
-}
-
-const noteModels = new Map();
-let noteModelChars = 0;
-function noteModel(text) {
-  const key = String(text ?? ""), hit = noteModels.get(key);
-  if (hit) { noteModels.delete(key); noteModels.set(key, hit); return hit; }
-  const source = normalize(key), model = { source, lines: source.split("\n"), starts: null, blocks: null };
-  if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
-  noteModels.set(key, model); noteModelChars += key.length;
-  for (const [oldest] of noteModels) {
-    if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
-    noteModels.delete(oldest); noteModelChars -= oldest.length;
-  }
-  return model;
-}
-const startsOf = m => (m.starts ??= lineStarts(m.source));
-const blocksOf = m => (m.blocks ??= parseBlocks(m.lines));
-const blocks = text => blocksOf(noteModel(text));
-
-function widenModelLines(model, start, end = start) {
-  const from = Math.min(start, end), to = Math.max(start, end), hit = blocksOf(model).filter(b => b.end >= from && b.start <= to);
-  return hit.length ? { start: hit[0].start, end: hit[hit.length - 1].end, types: [...new Set(hit.map(b => b.type))] } : null;
-}
-const widenLines = (text, start, end = start) => widenModelLines(noteModel(text), start, end);
-
-function balance(md) {
-  let open = null, math = 0;
-  for (const line of md.split("\n")) {
-    const f = FENCE.exec(line);
-    if (open) { if (f && f[2][0] === open[0] && f[2].length >= open.length && !line.slice(f[0].length).trim()) open = null; continue; }
-    if (f) { open = f[2]; continue; }
-    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
-  }
-  return open ? `${md}\n${open}` : math % 2 ? `${md}\n$$` : md;
-}
-function cap(md, maxChars) {
-  if (md.length <= maxChars) return md;
-  const cut = md.lastIndexOf("\n", maxChars);
-  return `${balance(md.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
-}
-function dedent(lines) {
-  const ind = Math.min(...lines.filter(l => !blank(l)).map(columns));
-  return Number.isFinite(ind) && ind > 0 ? lines.map(l => dedentLine(l, ind)) : lines;
-}
-function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(l => !/^(?:---|\.\.\.)$/.test(l)).join("\n") + "\n```";
-  let out = lines.map(l => l.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
-  if (out.filter(l => !blank(l)).every(l => QUOTE.test(l))) {
-    out = out.map(l => l.replace(/^\s{0,3}>\s?/, "").replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (_, k, t) => `**${(t || k).trim()}**`));
-  }
-  return balance(dedent(out).join("\n").replace(/\s+$/, ""));
-}
-
-function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
-  const model = noteModel(text), lines = model.lines;
-  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
-  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
-  if (!span) return null;
-  const slice = lines.slice(span.start, span.end + 1), markdown = cap(displayLines(slice, span.types), maxChars), from = startsOf(model)[span.start];
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + slice.join("\n").length, types: span.types } : null;
-}
-
-function inlineSpans(line) {
-  const spans = [], n = line.length, ws = c => !c || /\s/.test(c), word = c => /[\w]/.test(c || "");
-  for (let i = 0; i < n; i++) {
-    const ch = line[i];
-    if (ch === "\\") { i++; continue; }
-    if (ch === "`") {
-      let r = 1; while (line[i + r] === "`") r++;
-      for (let j = i + r; j <= n - r; j++) if (line[j] === "`") {
-        let m = 0; while (line[j + m] === "`") m++;
-        if (m === r) { spans.push([i, j + m]); i = j + m - 1; break; }
-        j += m - 1;
-      }
-      continue;
-    }
-    if (ch === "$") {
-      if (line[i + 1] === "$") {
-        const k = line.indexOf("$$", i + 2);
-        if (k > i + 1) { spans.push([i, k + 2]); i = k + 1; }
-      } else if (line[i - 1] !== "$" && !ws(line[i + 1])) {
-        for (let j = i + 1; j < n; j++) { if (line[j] === "\\") j++; else if (line[j] === "$" && !ws(line[j - 1]) && !/\d/.test(line[j + 1] || "")) { spans.push([i, j + 1]); i = j; break; } }
-      }
-      continue;
-    }
-    if (ch === "[" || (ch === "!" && line[i + 1] === "[")) {
-      const s = ch === "!" ? i + 1 : i;
-      if (line[s + 1] === "[") {
-        const k = line.indexOf("]]", s + 2);
-        if (k !== -1 && line.indexOf("]", s + 2) === k) { spans.push([i, k + 2]); i = k + 1; continue; }
-      } else {
-        const k = line.indexOf("]", s + 1);
-        if (k !== -1 && line[k + 1] === "(") { const p = line.indexOf(")", k + 2); if (p !== -1) { spans.push([i, p + 1]); i = p; continue; } }
-      }
-    }
-    if ((ch === "=" || ch === "~" || ch === "*" || ch === "_") && line[i + 1] === ch) {
-      if ((ch === "*" || ch === "_") && (line[i - 1] === ch || ws(line[i + 2]) || line[i + 2] === ch || (ch === "_" && word(line[i - 1])))) continue;
-      if (ch === "~" && ws(line[i + 2])) continue;
-      const tok = ch + ch;
-      let k = line.indexOf(tok, i + 2);
-      while (k !== -1 && (line[k - 1] === "\\" || (ch !== "=" && (ws(line[k - 1]) || line[k - 1] === ch)) || (ch === "*" && line[k + 2] === "*") || (ch === "_" && word(line[k + 2])))) k = line.indexOf(tok, k + 1);
-      if (k !== -1) { spans.push([i, k + 2]); continue; }
-    }
-    if ((ch === "*" || ch === "_") && line[i + 1] !== ch && line[i - 1] !== ch && !ws(line[i + 1]) && !(ch === "_" && word(line[i - 1]))) {
-      let k = line.indexOf(ch, i + 1);
-      while (k !== -1 && (line[k - 1] === "\\" || ws(line[k - 1]) || line[k + 1] === ch || (ch === "_" && word(line[k + 1])))) k = line.indexOf(ch, k + 1);
-      if (k !== -1) spans.push([i, k + 1]);
-    }
-  }
-  return spans;
-}
-
-function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
-  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
-  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
-  const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
-  const grow = (line, off, side) => {
-    const base = starts[line], col = off - base;
-    let g = col;
-    for (const [s, e] of inlineSpans(lines[line])) if (s < col && col < e) g = side < 0 ? Math.min(g, s) : Math.max(g, e);
-    return base + g;
-  };
-  let start = grow(first, from, -1), end = grow(last, to, 1);
-  const parsed = blocksOf(model), owner = parsed.find(b => b.start <= first && b.end >= last && (b.type === "code" || b.type === "math"));
-  const findKind = (type, line) => parsed.find(b => b.type === type && b.start <= line && b.end >= line) || null;
-  const head = [], startTable = findKind("table", first), endTable = findKind("table", last);
-  if (startTable) {
-    start = starts[first <= startTable.start + 1 ? startTable.start : first];
-    if (first > startTable.start + 1) head.push(lines[startTable.start], lines[startTable.start + 1]);
-  }
-  if (endTable) end = starts[last] + lines[last].length;
-  const startQuote = !startTable && !owner ? findKind("quote", first) : null;
-  if (startQuote) {
-    if (/^\s{0,3}(?:>\s?)*$/.test(lines[first].slice(0, start - starts[first]))) start = starts[first];
-    if (first > startQuote.start && CALLOUT_HEAD.test(lines[startQuote.start])) head.push(lines[startQuote.start]);
-  }
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(l => l.replace(ORBIT_BLOCK_ID, ""));
-  if (owner && (owner.start < first || owner.end > last)) {
-    if (owner.type === "code") {
-      const f = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(f[0].length).trim();
-      const hasOpen = first === owner.start && FENCE.test(body[0]), hasClose = last === owner.end && body.length > (hasOpen ? 1 : 0) && FENCE.test(body[body.length - 1]);
-      return cap(`${hasOpen ? "" : `${f[2]}${info}\n`}${body.join("\n")}${hasClose ? "" : `\n${f[2]}`}`, maxChars);
-    }
-    const hasOpen = first === owner.start && mathOpens(body[0]), hasClose = last === owner.end && (body.length > 1 || mathClosedOnLine(body[0])) && DISPLAY_MATH.test(body[body.length - 1]);
-    return cap(`${hasOpen ? "" : "$$\n"}${hasOpen || hasClose ? body.join("\n") : body.join("\n").trim()}${hasClose ? "" : "\n$$"}`, maxChars);
-  }
-  if (startQuote) {
-    const quoted = [...head, ...body.map((l, idx) => idx === 0 && !QUOTE.test(l) ? `> ${l.replace(/^\s+/, "")}` : l)];
-    return cap(balance(quoted.join("\n").replace(/\s+$/, "")), maxChars);
-  }
-  if (head.length) body = [...head, ...body];
-  let rest = body.slice(1);
-  if (rest.length) {
-    if (rest.filter(l => !blank(l)).every(l => QUOTE.test(l))) rest = rest.map(l => l.replace(/^\s{0,3}>\s?/, ""));
-    rest = dedent(rest);
-  }
-  body = [startTable ? body[0] : body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
-  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
-}
-
-module.exports = { NOTE_MODEL_CACHE_ENTRIES, NOTE_MODEL_CACHE_MAX_CHARS, normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, quoteMarkdown, displayLines, noteModel, widenModelLines, startsOf, blocksOf };
 
 },
 "orbit-core/markdown/doc-ast.js": (module, exports) => {
@@ -8320,6 +14067,7 @@ const hash = t => createHash("sha256").update(t).digest("hex");
 const eolOf = raw => (raw.includes("\r\n") ? "\r\n" : "\n");
 const commentHash = t => hash(String(t || "").replace(/\r\n?/g, "\n"));
 const lineEndAfter = (raw, pos) => pos + (raw.startsWith("\r\n", pos) ? 2 : raw[pos] === "\n" ? 1 : 0);
+const lineError = (message, raw, at) => Object.assign(new Error(message), { line: raw.slice(0, at).split("\n").length });
 const localOffsetMs = ms => -new Date(ms).getTimezoneOffset() * 60000;
 const isLiveTaskPath = p => typeof p === "string" && TASK_FILE.test(p);
 const isRolledTaskPath = p => typeof p === "string" && ROLLED_FILE.test(p);
@@ -8564,8 +14312,10 @@ function parsePersonalTasks(raw) {
   }
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) {
-    throw new Error("Invalid personal task metadata delimiter.");
+  const opened = [...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)];
+  if (opened.length !== markers.length) {
+    const sound = new Set(markers.map(m => m.index)), broken = opened.find(m => !sound.has(m.index));
+    throw lineError("Invalid personal task metadata delimiter.", raw, begin.end + (broken?.index ?? 0));
   }
   const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
   const outsideEnd = /^<!-- orbit-task:end /m.test(masked.slice(0, begin.end))
@@ -8790,501 +14540,6 @@ module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
   emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments,
-};
-
-},
-"orbit-core/ui/controls.js": (module, exports) => {
-"use strict";
-const { Platform } = require("obsidian");
-const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-const { uiState } = __orbitUse("orbit-core/ui/state.js");
-
-const CONTROLS_CATALOG = () => __orbitUse("orbit-core/locales/shared/controls.js");
-registerCatalogs?.([CONTROLS_CATALOG]);
-
-const LIVE_TIME_INTERVAL_MS = 60000, LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
-const MENU_SEARCH_MIN_OPTIONS = 9, MENU_TYPEAHEAD_RESET_MS = 700;
-const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
-const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
-const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
-const MARK_TONES = new Set(["muted", "accent", "success", "warning", "error"]);
-const BANNER_ICONS = { info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" };
-const ARROWS = { Escape: "Esc", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192" };
-const MAC_KEYS = { ...ARROWS, Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Backspace: "\u232b", Delete: "\u2326", Tab: "\u21e5" };
-const OTHER_KEYS = { ...ARROWS, Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Backspace: "Backspace", Delete: "Del", Tab: "Tab" };
-
-const ensureStyles = doc => __orbitUse("orbit-core/ui/kit-styles-runtime.js").ensureKitStyles(doc, "controls");
-const drawIcon = (holder, icon) => (typeof icon === "string" && icon ? kit.fillIcon(holder, icon) : icon?.nodeType === 1 ? (holder.appendChild(icon), true) : false);
-const iconSlot = (parent, icon, cls) => { const s = kit.el(parent, "span", cls); s.setAttribute("aria-hidden", "true"); drawIcon(s, icon); return s; };
-const copyIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
-const toneOf = (tone, fb) => (CONTROL_TONES.includes(tone) ? tone : fb);
-const sameId = (a, b) => a != null && b != null && String(a) === String(b);
-const nextId = (doc, p) => `${p}-${++uiState(doc).pickerSerial}`;
-const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase();
-
-function toneTriple(hex) {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
-  if (!m) return "";
-  const d = m[1].length === 3 ? [...m[1]].map(c => c + c).join("") : m[1];
-  return [0, 2, 4].map(i => parseInt(d.slice(i, i + 2), 16)).join(", ");
-}
-
-function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", `orbit-ui-chip${size === "s" ? " mod-small" : ""}${outline ? " mod-outline" : ""}`);
-  const triple = toneTriple(hex);
-  if (triple) { el.dataset.tone = "hex"; el.style.setProperty("--orbit-ui-tone", triple); }
-  else el.dataset.tone = toneOf(tone, "gray");
-  if (icon) iconSlot(el, icon, "orbit-ui-chip-icon");
-  kit.el(el, "span", "orbit-ui-chip-label", text);
-  if (title) el.title = String(title);
-  return el;
-}
-
-function count(parent, value, { accent = false } = {}) {
-  ensureStyles(parent.ownerDocument);
-  return kit.el(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", value == null || value === false ? "" : String(value));
-}
-
-function dot(parent, { tone = "accent", label = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", "orbit-ui-dot");
-  el.dataset.tone = toneOf(tone, "accent");
-  kit.setAttrs(el, label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" });
-  return el;
-}
-
-function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
-  if (!Array.isArray(keys)) return String(keys ?? "");
-  const names = mac ? MAC_KEYS : OTHER_KEYS;
-  return keys.map(k => names[k] ?? (String(k).length === 1 ? String(k).toUpperCase() : String(k))).join(mac ? "" : "+");
-}
-function kbd(parent, keys) { ensureStyles(parent.ownerDocument); return kit.el(parent, "kbd", "orbit-ui-kbd", keyText(keys)); }
-
-function kind(parent, { icon, label = "", tone = "gray" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "span", "orbit-ui-kind");
-  let shownIcon;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "icon") && next.icon !== shownIcon) { el.replaceChildren(); drawIcon(el, next.icon); shownIcon = next.icon; }
-    if (Object.hasOwn(next, "tone")) el.dataset.tone = toneOf(next.tone, "gray");
-    if (Object.hasOwn(next, "label")) {
-      const name = String(next.label ?? "");
-      if (name) { el.setAttribute("role", "img"); el.setAttribute("aria-label", name); el.removeAttribute("aria-hidden"); }
-      else { el.removeAttribute("role"); el.removeAttribute("aria-label"); el.setAttribute("aria-hidden", "true"); }
-    }
-  }
-  set({ icon, label, tone });
-  return { el, set };
-}
-
-function liveTime(el, at, { format, now = Date.now } = {}) {
-  const doc = el.ownerDocument, win = doc.defaultView;
-  const reg = typeof doc[LIVE_TIME_REGISTRY_KEY]?.entries?.set === "function"
-    ? doc[LIVE_TIME_REGISTRY_KEY] : (doc[LIVE_TIME_REGISTRY_KEY] = { entries: new Map(), timer: 0 });
-  let time = at;
-  const stopTimer = () => { if (reg.timer) win?.clearInterval?.(reg.timer); reg.timer = 0; };
-  const refresh = () => {
-    const rel = kit.relativeTime(time, now()), text = rel && typeof format === "function" ? format(rel) : rel;
-    if (el.textContent !== text) el.textContent = text;
-  };
-  const stamp = () => {
-    if (el.tagName !== "TIME") return;
-    const ms = typeof time === "string" ? Date.parse(time) : Number(time);
-    if (Number.isFinite(ms) && ms > 0) el.setAttribute("datetime", new Date(ms).toISOString());
-    else el.removeAttribute("datetime");
-  };
-  const start = () => {
-    reg.entries.set(el, refresh);
-    if (!reg.timer && typeof win?.setInterval === "function") {
-      reg.timer = win.setInterval(() => {
-        for (const [node, fn] of reg.entries) {
-          if (!node.isConnected) { reg.entries.delete(node); continue; }
-          try { fn(); } catch { reg.entries.delete(node); }
-        }
-        if (!reg.entries.size) stopTimer();
-      }, LIVE_TIME_INTERVAL_MS);
-    }
-  };
-  const stop = () => { if (reg.entries.get(el) === refresh) reg.entries.delete(el); if (!reg.entries.size) stopTimer(); };
-  stamp();
-  refresh();
-  start();
-  return { el, stop, set(next) { time = next; stamp(); refresh(); if (reg.entries.get(el) !== refresh) start(); } };
-}
-
-function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const cur = { state: "fresh", at: undefined, text: "" };
-  const btn = kit.iconButton(parent, { icon: "refresh-cw", label: label || t("Refresh"), expand: true, size, onClick: e => { if (cur.state !== "loading") onRefresh?.(e); } });
-  btn.classList.add("orbit-ui-freshness");
-  btn.dataset.action = "refresh";
-  const labelEl = [...btn.children].find(c => c.classList?.contains("orbit-ui-btn-label")) || kit.el(btn, "span", "orbit-ui-btn-label");
-  kit.el(btn, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
-  let clock = null;
-  const labels = { loading: () => t("Updating\u2026"), offline: () => t("Offline"), limited: () => t("Request limit reached"), error: () => t("Couldn't update"), waiting: () => t("Waiting\u2026") };
-  function set(next = {}) {
-    if (Object.hasOwn(next, "state")) cur.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
-    if (Object.hasOwn(next, "at")) cur.at = next.at;
-    if (Object.hasOwn(next, "text")) cur.text = String(next.text ?? "");
-    else if (Object.hasOwn(next, "state")) cur.text = "";
-    btn.dataset.state = cur.state;
-    btn.classList.toggle("is-open", cur.state === "offline" || cur.state === "limited" || cur.state === "error");
-    if (cur.state === "loading") btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
-    const ms = typeof cur.at === "string" ? Date.parse(cur.at) : Number(cur.at);
-    if ((cur.state === "fresh" || cur.state === "stale") && Number.isFinite(ms) && ms > 0) {
-      if (clock) clock.set(cur.at); else clock = liveTime(labelEl, cur.at, { format: s => t("Updated {time}", { time: s }), now });
-      return;
-    }
-    clock?.stop();
-    clock = null;
-    labelEl.textContent = cur.text || labels[cur.state]?.() || label || t("Refresh");
-  }
-  set({ state, at, text });
-  return { el: btn, set, destroy: () => { clock?.stop(); clock = null; } };
-}
-
-function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "button", "orbit-ui-new-items");
-  el.type = "button";
-  el.dataset.action = "new-items";
-  if (icon) iconSlot(el, icon, "orbit-ui-new-items-icon");
-  const labelEl = kit.el(el, "span", "orbit-ui-new-items-label");
-  el.addEventListener("click", e => { e.stopPropagation(); onClick?.(e); });
-  const set = next => {
-    const v = Math.max(0, Math.floor(Number(next) || 0));
-    el.hidden = v === 0;
-    el.dataset.count = String(v);
-    labelEl.textContent = v ? (typeof text === "function" ? text(v) : t("{count} new", { count: v })) : "";
-  };
-  set(initial);
-  return { el, set };
-}
-
-function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const name = String(label || id || ""), el = kit.el(parent, "span", "orbit-ui-person-chip");
-  el.dataset.id = String(id ?? "");
-  let body = el;
-  if (typeof onClick === "function") {
-    body = kit.button(el, { variant: "quiet", onClick: e => onClick(e, id) });
-    body.classList.remove("mod-icon");
-    body.classList.add("orbit-ui-person-chip-open");
-    body.dataset.action = "open";
-    el.classList.add("mod-action");
-  }
-  const face = kit.el(body, "span", "orbit-ui-person-chip-avatar");
-  face.setAttribute("aria-hidden", "true");
-  if (typeof avatar === "function") avatar(face, id);
-  if (!face.childElementCount) face.remove();
-  kit.el(body, "span", "orbit-ui-person-chip-name", name);
-  if (note) kit.el(body, "span", "orbit-ui-person-chip-note", note);
-  if (typeof onRemove === "function") {
-    el.classList.add("mod-removable");
-    const rm = kit.iconButton(el, { icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small", onClick: e => { e.stopPropagation(); onRemove(e, id); } });
-    rm.classList.add("orbit-ui-person-chip-remove");
-    rm.dataset.action = "remove";
-  }
-  return el;
-}
-
-function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const act = typeof onClick === "function", el = kit.el(parent, act ? "button" : "span", "orbit-ui-mark");
-  if (act) { el.type = "button"; el.addEventListener("click", e => { e.stopPropagation(); onClick(e, el); }); }
-  if (icon) iconSlot(el, icon, "orbit-ui-mark-icon");
-  if (text != null && text !== "") kit.el(el, "span", "orbit-ui-mark-text", text);
-  if (MARK_TONES.has(tone)) el.dataset.tone = tone;
-  if (action) el.dataset.action = action;
-  if (label) { el.setAttribute("aria-label", label); if (!act) el.setAttribute("role", "img"); }
-  return el;
-}
-
-function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", `orbit-ui-action-bar${float ? " mod-float" : ""}`);
-  kit.setAttrs(el, { role: "group", "aria-label": label || null });
-  el.dataset.reveal = reveal === "always" ? "always" : "hover";
-  if (float) parent.classList.add("orbit-ui-action-host");
-  const buttons = new Map();
-  const add = ({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) => {
-    const btn = kit.iconButton(el, { icon, label: name, size: "small", pressed, onClick: e => { e.stopPropagation(); onClick?.(e, btn); } });
-    if (action) { btn.dataset.action = action; buttons.set(action, btn); }
-    btn.disabled = Boolean(disabled);
-    return btn;
-  };
-  for (const a of actions) add(a);
-  return { el, add, buttons };
-}
-
-function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", "orbit-ui-banner"), lead = kit.el(el, "span", "orbit-ui-banner-icon");
-  lead.setAttribute("aria-hidden", "true");
-  const body = kit.el(el, "div", "orbit-ui-banner-body"), textEl = kit.el(body, "div", "orbit-ui-banner-text");
-  const fixEl = kit.el(body, "div", "orbit-ui-banner-fix"), bar = kit.el(body, "div", "orbit-ui-banner-actions");
-  for (const a of actions) {
-    const btn = kit.button(bar, { label: a.label, icon: a.icon, variant: a.variant || "", size: "small", disabled: a.disabled, onClick: e => a.onClick?.(e) });
-    if (a.action) btn.dataset.action = a.action;
-  }
-  bar.hidden = !bar.childElementCount;
-  if (typeof onClose === "function") {
-    const close = kit.iconButton(el, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: e => onClose(e) });
-    close.classList.add("orbit-ui-banner-close");
-    close.dataset.action = "dismiss";
-  }
-  let shownTone = "", chosenIcon, drawnIcon;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "tone")) {
-      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
-      el.dataset.tone = shownTone;
-      if (live) el.setAttribute("role", shownTone === "error" ? "alert" : "status");
-    }
-    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
-    const wanted = chosenIcon || BANNER_ICONS[shownTone];
-    if (wanted !== drawnIcon) { lead.replaceChildren(); drawIcon(lead, copyIcon(wanted)); drawnIcon = wanted; }
-    if (Object.hasOwn(next, "text")) {
-      textEl.replaceChildren();
-      for (const line of (Array.isArray(next.text) ? next.text : [next.text]).filter(l => l != null && l !== "")) kit.el(textEl, "div", "orbit-ui-banner-line", line);
-    }
-    if (Object.hasOwn(next, "fix")) { fixEl.textContent = String(next.fix ?? ""); fixEl.hidden = !fixEl.textContent; }
-  }
-  set({ tone, icon, text, fix });
-  return { el, body, set, remove: () => el.remove() };
-}
-
-function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  ensureStyles(parent.ownerDocument);
-  const el = kit.el(parent, "div", "orbit-ui-error-state");
-  if (announce) el.setAttribute("role", "alert");
-  iconSlot(el, icon, "orbit-ui-error-state-icon");
-  const titleEl = kit.el(el, "p", "orbit-ui-error-state-title"), detailEl = kit.el(el, "p", "orbit-ui-error-state-text");
-  if (typeof retry === "function") kit.button(el, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: e => retry(e) }).dataset.action = "retry";
-  const box = kit.el(el, "details", "orbit-ui-error-state-details");
-  kit.el(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
-  const detailsEl = kit.el(box, "div", "orbit-ui-error-state-trace");
-  const set = (next = {}) => {
-    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
-    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
-    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
-  };
-  set({ title, detail, details });
-  return { el, set, remove: () => el.remove() };
-}
-
-function menuButton(parent, {
-  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size,
-  placement = "bottom-start", width, search, placeholder = "", field = "", disabled = false,
-} = {}) {
-  registerCatalogs?.([CONTROLS_CATALOG]);
-  const doc = parent.ownerDocument;
-  ensureStyles(doc);
-  let choices = [...options], current = value, menu = null;
-  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
-  trigger.classList.remove("mod-icon");
-  trigger.classList.add("orbit-ui-menu-button");
-  if (quiet && flush) trigger.classList.add("mod-flush");
-  kit.setAttrs(trigger, { "aria-haspopup": "listbox", "aria-expanded": "false" });
-  if (field) trigger.dataset.field = field;
-  const chevron = trigger.firstChild;
-  const name = label && !showLabel ? kit.el(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
-  const lead = kit.el(trigger, "span", "orbit-ui-menu-button-icon"), text = kit.el(trigger, "span", "orbit-ui-btn-label");
-  lead.setAttribute("aria-hidden", "true");
-  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
-
-  const selected = () => choices.find(o => sameId(o.id, current)) || null;
-  function render() {
-    const opt = selected();
-    trigger.dataset.value = opt ? String(opt.id) : "";
-    lead.replaceChildren();
-    const leadIcon = opt ? opt.icon ?? icon : icon;
-    if (leadIcon) drawIcon(lead, copyIcon(leadIcon));
-    else if (opt?.tone) kit.el(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(opt.tone, "gray");
-    if (opt?.tone) lead.dataset.tone = toneOf(opt.tone, "gray"); else delete lead.dataset.tone;
-    lead.hidden = !lead.childElementCount;
-    const valText = opt ? String(opt.label ?? opt.id) : placeholder || t("Choose\u2026");
-    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valText }) : valText;
-    trigger.classList.toggle("is-placeholder", !opt);
-  }
-  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
-  function close({ focus = true } = {}) {
-    const cur = menu;
-    menu = null;
-    if (cur?.handle?.el?.isConnected) cur.handle.close(focus ? "close" : "quiet");
-    trigger.setAttribute("aria-expanded", "false");
-    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
-  }
-  function choose(opt) {
-    if (!opt || opt.disabled) return;
-    const changed = !sameId(opt.id, current);
-    current = opt.id;
-    render();
-    close();
-    if (changed) onChange?.(opt.id);
-  }
-  function open({ from = "selected" } = {}) {
-    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
-    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
-    const state = { handle: null, fill: null, focusTarget: null };
-    menu = state;
-    state.handle = __orbitUse("orbit-core/ui/floating.js").floating(trigger, panel => {
-      if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
-      let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
-      const byEl = new Map(), listId = nextId(doc, "orbit-ui-menu");
-      if (searchable) {
-        input = kit.el(panel, "input", "orbit-ui-menu-search");
-        Object.assign(input, { type: "search", placeholder: t("Search\u2026"), spellcheck: false, autocomplete: "off" });
-        kit.setAttrs(input, { "aria-label": t("Search\u2026"), role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": listId });
-        input.dataset.field = "search";
-        list = kit.el(panel, "div", "orbit-ui-menu-list");
-        list.id = listId;
-        kit.setAttrs(list, { role: "listbox", "aria-label": label || null });
-        empty = kit.el(panel, "div", "orbit-ui-menu-empty", t("No matches"));
-        empty.hidden = true;
-      }
-      const pool = () => rows.filter(r => !r.el.hidden && !r.option.disabled);
-      const activate = (row, { scroll = true, focus = true } = {}) => {
-        if (active) active.el.classList.remove("is-active");
-        active = row || null;
-        if (!input) for (const r of rows) r.el.tabIndex = r === active ? 0 : -1;
-        if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
-        active.el.classList.add("is-active");
-        if (input) input.setAttribute("aria-activedescendant", active.el.id);
-        if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
-        if (focus && !input) active.el.focus?.({ preventScroll: true });
-      };
-      const move = step => {
-        const en = pool();
-        if (!en.length) return;
-        const i = en.indexOf(active);
-        activate(i < 0 ? (step > 0 ? en[0] : en.at(-1)) : en[kit.clampNum(i + step, 0, en.length - 1)]);
-      };
-      const filter = () => {
-        const needle = norm(input?.value).trim();
-        for (const r of rows) r.el.hidden = Boolean(needle) && !r.haystack.includes(needle);
-        const vis = rows.filter(r => !r.el.hidden);
-        if (empty) empty.hidden = vis.length > 0;
-        if (!active || active.el.hidden) activate(vis.find(r => !r.option.disabled) || null, { focus: false });
-      };
-      const fill = () => {
-        const hadFocus = !input && rows.some(r => r.el === doc.activeElement);
-        for (const r of rows) r.el.remove();
-        byEl.clear();
-        active = null;
-        const withIcons = choices.some(o => o.icon || o.tone);
-        rows = choices.map((option, i) => {
-          const el = kit.el(list, "div", "orbit-ui-menu-option");
-          el.id = `${listId}-${i}`;
-          el.dataset.id = String(option.id);
-          el.tabIndex = -1;
-          kit.setAttrs(el, { role: "option", "aria-selected": String(sameId(option.id, current)), "aria-disabled": option.disabled || null });
-          if (withIcons) {
-            const slot = iconSlot(el, copyIcon(option.icon), "orbit-ui-menu-option-icon");
-            if (option.tone) {
-              slot.dataset.tone = toneOf(option.tone, "gray");
-              if (!option.icon) kit.el(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
-            }
-          }
-          const words = String(option.label ?? option.id);
-          kit.el(el, "span", "orbit-ui-menu-option-label", words);
-          if (option.hint) kit.el(el, "span", "orbit-ui-menu-option-hint", option.hint);
-          iconSlot(el, "check", "orbit-ui-menu-option-check");
-          const rec = { el, option, words: norm(words), haystack: norm([words, option.hint || "", String(option.id)].join("\n")) };
-          byEl.set(el, rec);
-          return rec;
-        });
-        filter();
-        const en = pool(), start = en.find(r => sameId(r.option.id, current));
-        activate(from === "last" ? en.at(-1) : from === "first" ? en[0] : start || en[0] || null, { focus: false });
-        if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
-      };
-      const typeahead = (ch, stamp) => {
-        typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? ch : typed + ch;
-        typedAt = stamp;
-        const en = pool(), i = Math.max(0, en.indexOf(active)), needle = norm(typed);
-        const order = typed.length === 1 ? [...en.slice(i + 1), ...en.slice(0, i + 1)] : [...en.slice(i), ...en.slice(0, i)];
-        const hit = order.find(r => r.words.startsWith(needle));
-        if (hit) activate(hit);
-      };
-      const rowOf = target => { const optEl = target?.closest?.("[role='option']"); return optEl ? byEl.get(optEl) || null : null; };
-      const onKey = e => {
-        if (e.isComposing || composing) return;
-        const k = e.key;
-        if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
-        if (k === "PageDown" || k === "PageUp") { e.preventDefault(); move(k === "PageDown" ? 10 : -10); return; }
-        if ((k === "Home" || k === "End") && !input) { e.preventDefault(); const en = pool(); activate(k === "Home" ? en[0] : en.at(-1)); return; }
-        const stamp = Number.isFinite(e.timeStamp) ? e.timeStamp : 0;
-        if (k === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) { e.preventDefault(); typeahead(k, stamp); return; }
-        if (k === "Enter" || (k === " " && !input)) { e.preventDefault(); if (active) choose(active.option); return; }
-        if (k === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
-        if (!input && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(k, stamp);
-      };
-      list.addEventListener("keydown", onKey);
-      list.addEventListener("mousedown", e => e.preventDefault());
-      list.addEventListener("pointermove", e => { const r = rowOf(e.target); if (r && r !== active && !r.option.disabled) activate(r, { scroll: false, focus: false }); });
-      list.addEventListener("click", e => { const r = rowOf(e.target); if (r) choose(r.option); });
-      if (input) {
-        input.addEventListener("keydown", onKey);
-        input.addEventListener("compositionstart", () => { composing = true; });
-        input.addEventListener("compositionend", () => { composing = false; filter(); });
-        input.addEventListener("input", () => { if (!composing) filter(); });
-      }
-      fill();
-      Object.assign(state, { fill, focusTarget: () => input || active?.el || null });
-    }, {
-      kind: searchable ? "dialog" : "listbox", label: label || t("Choose\u2026"), placement, className: "orbit-ui-menu",
-      ...(width ? { width } : {}), initialFocus: () => state.focusTarget?.() || null, onClose: () => { if (menu === state) menu = null; },
-    });
-  }
-  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
-  trigger.addEventListener("keydown", e => { if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isOpen()) { e.preventDefault(); open({ from: e.key === "ArrowUp" ? "last" : "selected" }); } });
-  render();
-  return {
-    el: trigger, open,
-    get value() { return current; },
-    set(next) { current = next; render(); if (isOpen()) menu.fill?.(); },
-    setOptions(next) { choices = [...(next || [])]; render(); if (isOpen()) menu.fill?.(); },
-    setDisabled(on) { trigger.disabled = Boolean(on); if (on && menu) close({ focus: false }); },
-    close: () => { if (menu) close(); },
-    destroy: () => { if (menu) close({ focus: false }); },
-  };
-}
-
-module.exports = {
-  LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS,
-  CONTROL_TONES, BANNER_TONES, FRESHNESS_STATES,
-  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark, actionBar,
-};
-
-},
-"orbit-core/locales/shared/controls.js": (module, exports) => {
-"use strict";
-
-module.exports = {
-  "Refresh": "\u5237\u65b0",
-  "Updated {time}": "\u66f4\u65b0\u4e8e {time}",
-  "Updating\u2026": "\u6b63\u5728\u66f4\u65b0\u2026",
-  "Offline": "\u79bb\u7ebf",
-  "Request limit reached": "\u5df2\u8fbe\u8bf7\u6c42\u4e0a\u9650",
-  "Couldn't update": "\u66f4\u65b0\u5931\u8d25",
-  "Waiting\u2026": "\u7b49\u5f85\u4e2d\u2026",
-  "{count} new": "\u65b0\u589e {count} \u6761",
-  "Remove {name}": "\u79fb\u9664 {name}",
-  "Dismiss": "\u5173\u95ed\u63d0\u793a",
-  "Retry": "\u91cd\u8bd5",
-  "Details": "\u8be6\u60c5",
-  "Choose\u2026": "\u9009\u62e9\u2026",
-  "{field}:": "{field}\uff1a",
-  "{field}: {value}": "{field}\uff1a{value}",
-  "Search\u2026": "\u641c\u7d22\u2026",
-  "No matches": "\u6ca1\u6709\u5339\u914d\u9879",
 };
 
 },
@@ -13552,587 +18807,6 @@ const catalogText = layout => `${JSON.stringify(catalogOf(layout), null, 2)}\n`;
 module.exports = { catalogOf, catalogText, LIFECYCLE_KEYS };
 
 },
-"orbit-core/runtime/diagnostics.js": (module, exports) => {
-"use strict";
-
-const SINK_VERSION = 2;
-const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
-const DEFAULTS = Object.freeze({ slowMs: 250, ringSize: 500, flushMs: 1800000, urgentMs: 60000, maxPerFlush: 200, maxPending: 1000, writeDeadlineMs: 30000 });
-const MAX_STRING = 300, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30, SLOWEST = 3;
-const FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, FILE_URGENT_RESERVE_BYTES = 1048576, KEEP_MONTHS = 3;
-const SLEEP_MS = 60000, HEARTBEAT_MS = 15000, MISSING_FILE = -1;
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
-const CONTENT_KEY = /^(?:text|content|body|markdown|excerpt|note)$/i;
-const LOCAL_TIER = "local";
-const URGENT_LEVELS = Object.freeze(["error", "warn"]);
-const DIAGNOSTICS_FULL_CODE = "ORBIT_DIAGNOSTICS_FULL";
-const DIAGNOSTICS_WRITE_TIMEOUT_CODE = "ORBIT_DIAGNOSTICS_WRITE_TIMEOUT";
-
-const now = () => Date.now();
-const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
-const defaultSuiteBuild = () => (typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : undefined);
-const iso = time => new Date(time).toISOString();
-const monthOf = time => iso(time).slice(0, 7);
-const cut = (v, limit) => (v.length > limit ? `${v.slice(0, limit - 1)}\u2026` : v);
-const errorFields = error => __orbitUse("orbit-core/runtime/error-fields.js").errorFields(error);
-
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
-const TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
-
-function homeDirectory() {
-  try { const h = require("os").homedir(); if (typeof h === "string" && h.length > 1) return h; } catch {}
-  try { const h = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof h === "string" && h.length > 1) return h; } catch {}
-  return "";
-}
-
-function tryPowerMonitor() {
-  try {
-    const e = require("electron"), pm = e?.powerMonitor || e?.remote?.powerMonitor;
-    return pm && typeof pm.on === "function" ? pm : null;
-  } catch { return null; }
-}
-
-function pathForms(value) {
-  if (typeof value !== "string" || value.length < 2) return [];
-  const trimmed = value.replace(/[\\/]+$/, "");
-  return [...new Set([trimmed, trimmed.replace(/\\/g, "/")])].filter(f => f.length > 1);
-}
-
-function redactor(base, home) {
-  const pairs = [];
-  const baseForms = pathForms(base), homeForms = pathForms(home);
-  for (const f of baseForms) pairs.push([f, "<vault>"]);
-  const homeRel = new Set();
-  for (const b of baseForms) for (const h of homeForms) {
-    const sep = b[h.length];
-    if (b.startsWith(h) && (sep === "/" || sep === "\\")) homeRel.add(`~${b.slice(h.length)}`);
-  }
-  for (const f of homeRel) pairs.push([f, "<vault>"]);
-  for (const f of homeForms) pairs.push([f, "~"]);
-  pairs.sort((a, b) => b[0].length - a[0].length);
-  return text => {
-    let out = text;
-    for (const [p, mark] of pairs) if (out.includes(p)) out = out.split(p).join(mark);
-    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
-    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
-    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
-  };
-}
-
-function scrubDeep(value, scrub) {
-  if (typeof value === "string") return scrub(value);
-  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v, scrub);
-    return out;
-  }
-  return value;
-}
-
-function clean(value, depth = 0) {
-  if (value === null || value === undefined) return value === null ? null : undefined;
-  if (typeof value === "string") return cut(value, MAX_STRING);
-  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
-  if (typeof value === "boolean") return value;
-  if (value instanceof Error) return errorFields(value);
-  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{\u2026}";
-  if (Array.isArray(value)) {
-    const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
-    if (value.length > MAX_ITEMS) items.push(`\u2026 ${value.length - MAX_ITEMS} more`);
-    return items;
-  }
-  if (typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value).slice(0, MAX_KEYS)) {
-      if (v !== undefined) out[cut(k, 60)] = CONTENT_KEY.test(k) ? "<redacted>" : clean(v, depth + 1);
-    }
-    return out;
-  }
-  return cut(String(value), MAX_STRING);
-}
-
-function thin(records) {
-  const byEvent = new Map(), kept = new Set(), summaries = [];
-  for (const r of records) {
-    if (r?.level !== "perf") continue;
-    if (r.event === "perf.summary") { summaries.push(r); continue; }
-    let list = byEvent.get(r.event);
-    if (!list) byEvent.set(r.event, (list = []));
-    list.push(r);
-  }
-  let data = null;
-  const count = (event, entry) => {
-    data ||= {};
-    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
-    sum.n += Number(entry.n) || 0;
-    sum.total += Number(entry.total) || 0;
-    sum.max = Math.max(sum.max, Number(entry.max) || 0);
-    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
-  };
-  for (const s of summaries) for (const [ev, entry] of Object.entries(s.data || {})) count(ev, entry || {});
-  for (const [ev, list] of byEvent) {
-    for (const r of [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST)) kept.add(r);
-    for (const r of list) if (!kept.has(r)) count(ev, { n: 1, total: r.ms || 0, max: r.ms || 0, slow: 1 });
-  }
-  const out = records.filter(r => r?.level !== "perf" || kept.has(r));
-  const from = summaries.at(-1) || records.at(-1);
-  if (data) {
-    const summaryEntry = { v: 1, ts: from.ts, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data };
-    const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
-    if (summaryBuild) summaryEntry.build = summaryBuild;
-    if (from.login) summaryEntry.login = from.login;
-    out.push(summaryEntry);
-  }
-  return out;
-}
-
-function capWithSummary(records, limit) {
-  if (records.length <= limit) return { batch: records, droppedCount: 0 };
-  let lastSummary = null;
-  const regular = [];
-  for (const r of records) {
-    if (r?.level === "perf" && r?.event === "perf.summary") lastSummary = r;
-    else regular.push(r);
-  }
-  const batch = regular.slice(0, Math.max(0, limit - (lastSummary ? 1 : 0)));
-  if (lastSummary) batch.push(lastSummary);
-  return { batch, droppedCount: Math.max(0, records.length - batch.length) };
-}
-
-function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
-  const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
-  const isCustom = wallClock !== now || ticks !== defaultMonoTicks;
-  const pm = options?.powerMonitor !== undefined ? options.powerMonitor : (!isCustom ? tryPowerMonitor() : null);
-  let wall = wallClock(), mono = ticks(), lastBeat = wall, sleep = null, suspendAt = NaN, intervalId = null;
-
-  const mark = (until, gap) => {
-    const eff = Math.max(sleepMs, Number(gap) || 0);
-    if (!sleep || until >= sleep.until) sleep = { until, ms: eff };
-  };
-  const onSuspend = () => { suspendAt = wallClock(); };
-  const onResume = () => { const r = wallClock(); mark(r, Number.isFinite(suspendAt) ? r - suspendAt : sleepMs); suspendAt = NaN; };
-  if (pm?.on) { try { pm.on("suspend", onSuspend); pm.on("resume", onResume); } catch {} }
-  if ((options?.heartbeat ?? !isCustom) && typeof setInterval === "function") {
-    const beatMs = Number.isFinite(options?.heartbeatMs) && options.heartbeatMs > 0 ? options.heartbeatMs : HEARTBEAT_MS;
-    intervalId = setInterval(() => {
-      const cur = wallClock(), jumped = cur - lastBeat;
-      if (jumped >= beatMs + sleepMs) mark(cur, jumped - beatMs);
-      lastBeat = cur;
-    }, beatMs);
-    intervalId?.unref?.();
-  }
-  const guard = ms => {
-    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
-    if (gap >= sleepMs) mark(nextWall, gap);
-    if (!intervalId && !isCustom && nextWall - lastBeat >= HEARTBEAT_MS + sleepMs) mark(nextWall, nextWall - lastBeat - HEARTBEAT_MS);
-    wall = nextWall; mono = nextMono; lastBeat = nextWall;
-    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
-  };
-  guard.stop = () => {
-    if (intervalId !== null) { clearInterval(intervalId); intervalId = null; }
-    const off = pm?.removeListener || pm?.off;
-    if (off) { try { off.call(pm, "suspend", onSuspend); off.call(pm, "resume", onResume); } catch {} }
-  };
-  return guard;
-}
-
-function withinDeadline(work, deadlineMs) {
-  const limitMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : DEFAULTS.writeDeadlineMs;
-  let timer = null;
-  const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(Object.assign(new Error("A diagnostics write did not finish in time."), { code: DIAGNOSTICS_WRITE_TIMEOUT_CODE })), limitMs);
-    timer?.unref?.();
-  });
-  return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
-}
-
-function createSink(options = {}) {
-  const settings = { ...DEFAULTS, ...options };
-  const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
-  const ringSlots = new Array(capacity), pending = [], summary = new Map(), attachments = new Map(), localTierRecords = new WeakSet();
-  const createSleepGuard = typeof options.createSleepGuard === "function" ? options.createSleepGuard : () => sleepGuard();
-  const home = homeDirectory();
-  let ringStart = 0, ringLength = 0, sleepDetector = null, writer = null, perfWriter = null, sharedMode = false;
-  let device = "", login = "", timer = null, timerAt = 0, flushing = null, dropped = 0, fullMonth = "";
-  let latestBuild = defaultSuiteBuild(), scrub = redactor("", home);
-  const counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
-
-  const writable = () => Boolean(writer || perfWriter);
-  const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; timerAt = 0; };
-  const ringRecords = () => Array.from({ length: ringLength }, (_, i) => ringSlots[(ringStart + i) % capacity]);
-
-  function schedule(delay) {
-    if (!writable() || (!pending.length && !summary.size)) return;
-    const at = now() + delay;
-    if (timer && timerAt <= at) return;
-    clearTimer();
-    timerAt = at;
-    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
-    timer?.unref?.();
-  }
-
-  function remember(record) {
-    if (ringLength < capacity) { ringSlots[(ringStart + ringLength++) % capacity] = record; return; }
-    ringSlots[ringStart] = record;
-    ringStart = (ringStart + 1) % capacity;
-  }
-
-  function keep(record) {
-    pending.push(record);
-    if (pending.length > settings.maxPending) {
-      dropped += pending.length - settings.maxPending;
-      pending.splice(0, pending.length - settings.maxPending);
-    }
-  }
-
-  function count(event, ms) {
-    const e = summary.get(event) || { n: 0, total: 0, max: 0 };
-    e.n += 1; e.total += ms; e.max = Math.max(e.max, ms);
-    summary.set(event, e);
-  }
-
-  const sysEntry = (level, event, data, ts = now(), withActor = false) => ({
-    v: 1, ts: iso(ts), ...(withActor ? { login: login || undefined, device: device || undefined } : {}),
-    plugin: "orbit", level, event, data,
-  });
-  const resetHost = () => {
-    sink.host = null;
-    if ("orbitOwner" in sink) sink.orbitOwner = null;
-    sink.configure({});
-  };
-
-  function noteWriteFailure(error, month) {
-    if (error?.code === DIAGNOSTICS_FULL_CODE) {
-      if (fullMonth === month) return;
-      fullMonth = month;
-      remember(sysEntry("warn", "diagnostics.file-full", { month }));
-      return;
-    }
-    remember(sysEntry("warn", "diagnostics.write-failed", scrubDeep(errorFields(error), scrub)));
-  }
-
-  async function writeWith(fn, batch, requeueOnTransient = false) {
-    if (!fn || !batch.length) return 0;
-    const byMonth = new Map();
-    for (const entry of batch) {
-      const month = monthOf(Date.parse(entry.ts) || now());
-      let g = byMonth.get(month);
-      if (!g) byMonth.set(month, (g = { text: "", records: [] }));
-      g.text += `${JSON.stringify(entry)}\n`;
-      g.records.push(entry);
-    }
-    let written = 0;
-    for (const [month, { text, records }] of byMonth) {
-      try {
-        const n = await withinDeadline(() => fn(month, text, records), settings.writeDeadlineMs);
-        written += Number.isInteger(n) ? n : records.length;
-      } catch (error) {
-        noteWriteFailure(error, month);
-        const permanent = error?.code === DIAGNOSTICS_FULL_CODE || error?.code === DIAGNOSTICS_WRITE_TIMEOUT_CODE;
-        if (requeueOnTransient && !permanent) {
-          for (const rec of records) {
-            if (URGENT_LEVELS.includes(rec.level) && !rec._retried) {
-              rec._retried = 1;
-              keep(rec);
-            }
-          }
-        }
-      }
-    }
-    return written;
-  }
-
-  const sink = {
-    version: SINK_VERSION,
-    settings,
-    capacity,
-    push(record) {
-      const level = LEVELS.includes(record?.level) ? record.level : "info";
-      const rawBuild = record?.build || defaultSuiteBuild();
-      const build = rawBuild ? cut(String(rawBuild), 64) : undefined;
-      if (build) latestBuild = build;
-      const ms = Number.isFinite(record?.ms) ? Math.round(record.ms) : undefined;
-      const fastPerf = level === "perf" && !record?.keep && (ms || 0) < settings.slowMs;
-      const entry = {
-        v: 1, ts: iso(now()), login: login || undefined, device: device || undefined,
-        plugin: cut(String(record?.plugin || "orbit"), 40), build, level, event: cut(String(record?.event || "event"), 80),
-      };
-      if (typeof record?.version === "string" && record.version && record.version !== build) entry.version = cut(record.version, 64);
-      if (ms !== undefined) entry.ms = ms;
-      if (record?.data !== undefined && !fastPerf) entry.data = scrubDeep(clean(record.data), scrub);
-      counts[level] += 1;
-      remember(entry);
-      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
-      else if (level === "perf") {
-        if (!fastPerf) { keep(entry); schedule(settings.flushMs); }
-        else count(entry.event, ms || 0);
-      } else if (record?.keep) {
-        if (record.keep === LOCAL_TIER) localTierRecords.add(entry);
-        keep(entry);
-        schedule(settings.flushMs);
-      }
-      return entry;
-    },
-    configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
-      login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
-      device = typeof id === "string" ? id.slice(0, 8) : "";
-      writer = typeof write === "function" ? write : null;
-      perfWriter = typeof writePerf === "function" ? writePerf : null;
-      sharedMode = Boolean(shared || perfWriter);
-      if (host !== undefined) sink.host = host || null;
-      if (typeof base === "string" && base) {
-        scrub = redactor(base, home);
-        for (const entry of [...pending, ...ringRecords()]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
-      }
-      for (const entry of pending) { if (login) entry.login ??= login; entry.device ??= device || undefined; }
-      if (writable()) schedule(settings.urgentMs); else clearTimer();
-    },
-    configured: () => writable(),
-    attach(plugin) {
-      const name = String(plugin);
-      attachments.set(name, (attachments.get(name) || 0) + 1);
-      sleepDetector ||= createSleepGuard();
-    },
-    async detach(plugin) {
-      const name = String(plugin), n = attachments.get(name) || 0;
-      if (n > 1) attachments.set(name, n - 1); else attachments.delete(name);
-      if (attachments.size) return;
-      sleepDetector?.stop?.(); sleepDetector = null;
-      clearTimer();
-      try { await sink.flush(); }
-      finally { if (!attachments.size) { resetHost(); latestBuild = defaultSuiteBuild(); } }
-    },
-    sleptWithin: ms => (sleepDetector ? sleepDetector(Number(ms) || 0) : false),
-    async detachHost(host) {
-      if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
-      clearTimer();
-      const flushed = await sink.flush().catch(() => 0);
-      if (!host || sink.host === host || sink.orbitOwner === host) resetHost();
-      return flushed;
-    },
-    async flush({ includePerf = false } = {}) {
-      if (flushing) return flushing;
-      if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
-      flushing = (async () => {
-        const time = now(), waiting = pending.splice(0);
-        if (summary.size) {
-          const data = {};
-          for (const [ev, e] of summary) data[ev] = { n: e.n, total: Math.round(e.total), max: Math.round(e.max) };
-          summary.clear();
-          const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
-          const rec = sysEntry("perf", "perf.summary", data, time, true);
-          if (summaryBuild) rec.build = summaryBuild;
-          waiting.push(rec);
-        }
-        const thinned = thin(waiting);
-        for (const e of thinned) if (e.event === "perf.summary") e.data = clean(e.data);
-        let sharedQueue = [];
-        const localQueue = [];
-        if (perfWriter || sharedMode) {
-          for (const e of thinned) {
-            if (e.level === "perf" || localTierRecords.has(e)) {
-              if (perfWriter) localQueue.push(e);
-              if (includePerf && writer) sharedQueue.push(e);
-            } else sharedQueue.push(e);
-          }
-        } else if (writer) sharedQueue = thinned;
-        let writtenShared = 0, writtenLocal = 0;
-        if (writer && (sharedQueue.length || dropped)) {
-          const { batch, droppedCount } = capWithSummary(sharedQueue, settings.maxPerFlush);
-          dropped += droppedCount;
-          if (dropped) {
-            batch.push(sysEntry("warn", "diagnostics.dropped", { count: dropped }, time, true));
-            counts.dropped += dropped; dropped = 0;
-          }
-          writtenShared = await writeWith(writer, batch, true);
-          counts.written += writtenShared;
-        }
-        if (perfWriter && localQueue.length) {
-          const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
-          if (droppedCount) counts.dropped += droppedCount;
-          writtenLocal = await writeWith(perfWriter, batch, false);
-          counts.writtenLocal += writtenLocal;
-        }
-        return writtenShared + writtenLocal;
-      })();
-      try { return await flushing; } finally { flushing = null; }
-    },
-    exportToShared: () => sink.flush({ includePerf: true }),
-    recent(limit = 100, filter = {}) {
-      const since = filter.since ? Date.parse(filter.since) : NaN;
-      const wanted = Math.max(1, Math.min(Number(limit) || 100, capacity)), rows = [];
-      for (let i = ringLength - 1; i >= 0 && rows.length < wanted; i--) {
-        const e = ringSlots[(ringStart + i) % capacity];
-        if ((!filter.level || e.level === filter.level) && (!filter.plugin || e.plugin === filter.plugin)
-          && (!filter.event || e.event.startsWith(filter.event)) && (!Number.isFinite(since) || Date.parse(e.ts) >= since)) rows.push(e);
-      }
-      return rows.reverse();
-    },
-    stats: () => ({
-      ...counts, pending: pending.length, summarized: summary.size, plugins: [...attachments.keys()],
-      configured: writable(), localPerfConfigured: Boolean(perfWriter), capacity,
-      full: fullMonth && fullMonth === monthOf(now()) ? fullMonth : null,
-    }),
-  };
-
-  Object.defineProperty(sink, DIAG_STATE, {
-    enumerable: false, configurable: false,
-    value: {
-      get ring() { return ringRecords(); }, pending, summary, get plugins() { return new Set(attachments.keys()); }, counts, clearTimer,
-      seedFromLegacy(oldSink) {
-        if (!oldSink || typeof oldSink !== "object") return;
-        try {
-          for (const e of oldSink.recent?.(capacity) || []) remember(e);
-          for (const p of oldSink.stats?.()?.plugins || []) attachments.set(String(p), (attachments.get(String(p)) || 0) + 1);
-        } catch {}
-      },
-    },
-  });
-  return sink;
-}
-
-function sinkOf(app) {
-  const holder = app && typeof app === "object" ? app : null;
-  const existing = holder?.orbitDiagnostics;
-  if (existing && Number(existing.version) >= SINK_VERSION) return existing;
-  const sink = createSink();
-  if (existing && typeof existing === "object") {
-    sink[DIAG_STATE].seedFromLegacy(existing);
-    if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;
-    if (existing.host) sink.host = existing.host;
-  }
-  if (holder) {
-    try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
-    catch { holder.orbitDiagnostics = sink; }
-  }
-  return sink;
-}
-
-function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit");
-  const declaredBuild = typeof build === "string" && build ? build : undefined;
-  const recordBuild = defaultSuiteBuild() || declaredBuild;
-  const pluginVersion = declaredBuild && declaredBuild !== recordBuild ? declaredBuild : undefined;
-  sink.attach(name);
-  const sinkKeepsLocal = typeof sink.sleptWithin === "function";
-  const ownSleepGuard = sinkKeepsLocal ? null : sleepGuard();
-  const slept = ms => (ownSleepGuard ? ownSleepGuard(ms) : sink.sleptWithin(ms));
-  let disposed = false;
-
-  const push = (level, event, extra = {}) =>
-    (level === "perf" && slept(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build: recordBuild, version: pluginVersion, level, event, ...extra }));
-  const info = (event, data, { keep = false } = {}) => push("info", event, { data, keep: keep === LOCAL_TIER && !sinkKeepsLocal ? false : keep });
-
-  return {
-    sink, info,
-    local: (event, data) => info(event, data, { keep: LOCAL_TIER }),
-    warn: (event, data) => push("warn", event, { data }),
-    error: (event, error, data) => push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }),
-    perf: (event, ms, data, { keep = false } = {}) => push("perf", event, { ms, data, keep }),
-    span(event, data, { keep = false } = {}) {
-      const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
-      let ended = false;
-      return {
-        end(extra) {
-          if (ended) return 0;
-          ended = true;
-          const ms = (typeof performance !== "undefined" && performance.now ? performance.now() : now()) - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
-          return ms;
-        },
-      };
-    },
-    async time(event, work, data) {
-      const span = this.span(event, data);
-      try { return await work(); }
-      catch (error) { this.error(`${event}.failed`, error, data); throw error; }
-      finally { span.end(); }
-    },
-    async dispose() {
-      if (disposed) return;
-      disposed = true;
-      ownSleepGuard?.stop?.();
-      await sink.detach(name);
-    },
-  };
-}
-
-const safeSegment = (value, fallback) => String(value || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || fallback;
-
-function diagnosticsFile(month, login, device) {
-  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
-  return login ? `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl` : `diagnostics/${month}.jsonl`;
-}
-
-const utf8Length = text => (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
-
-function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
-  let pruned = "";
-  const knownSizes = new Map(), hasIdentity = Boolean(String(login || "").trim());
-  const relPathFor = month => (hasIdentity ? diagnosticsFile(month, login, device) : diagnosticsFile(month).slice("diagnostics/".length));
-
-  return async (month, text, given) => {
-    const root = folder(), target = `${root}/${relPathFor(month)}`;
-    await check(target);
-    let size = knownSizes.get(target);
-    if (size === undefined) {
-      const found = await adapter.exists(target);
-      size = !found ? MISSING_FILE : typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
-    }
-    const exists = size !== MISSING_FILE, bytes = Math.max(0, size);
-    if (bytes > FILE_BYTES + FILE_URGENT_RESERVE_BYTES) throw Object.assign(new Error("This month's diagnostics file is full."), { code: DIAGNOSTICS_FULL_CODE });
-    let parsed = given;
-    if (!Array.isArray(parsed)) {
-      parsed = [];
-      for (const line of String(text).split("\n")) if (line) { try { parsed.push(JSON.parse(line)); } catch {} }
-    }
-    const urgentOnly = bytes > FILE_BYTES;
-    const records = thin(parsed).filter(r => (bytes < PERF_BYTES || r.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(r.level)));
-    const lines = records.map(r => `${JSON.stringify(r)}\n`).join("");
-    if (lines) {
-      try {
-        if (exists) await adapter.append(target, lines);
-        else { await mkdir(target); await adapter.write(target, lines); }
-        knownSizes.set(target, bytes + utf8Length(lines));
-      } catch (error) { knownSizes.delete(target); throw error; }
-    }
-    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
-      pruned = month;
-      try {
-        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS;
-        const oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
-        const baseOf = p => p.slice(p.lastIndexOf("/") + 1);
-        if (hasIdentity) {
-          const ownPrefix = `${safeSegment(login, "user")}--`, ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
-          for (const dir of (await adapter.list(root)).folders || []) {
-            const folderName = baseOf(dir);
-            if (!MONTH.test(folderName) || folderName >= oldest) continue;
-            for (const file of (await adapter.list(dir)).files || []) {
-              const name = baseOf(file);
-              if (name.startsWith(ownPrefix) && name.endsWith(ownSuffix)) { await check(file); await adapter.remove(file); }
-            }
-          }
-        } else {
-          for (const file of (await adapter.list(root)).files || []) {
-            const name = baseOf(file), m = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
-            if (m && MONTH.test(m[1]) && m[1] < oldest) { const old = `${root}/${name}`; await check(old); await adapter.remove(old); }
-          }
-        }
-      } catch {}
-    }
-    return records.length;
-  };
-}
-
-module.exports = {
-  SINK_VERSION, DEFAULTS, DIAGNOSTICS_FULL_CODE, DIAGNOSTICS_WRITE_TIMEOUT_CODE, FILE_URGENT_RESERVE_BYTES,
-  sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, capWithSummary, sleepGuard, fileWriter, FILE_BYTES, KEEP_MONTHS,
-};
-
-},
 "orbit-collab-core/account-state.js": (module, exports) => {
 "use strict";
 
@@ -16952,1641 +21626,10 @@ function fileSnapshot(app, { plugin, name, version, account = "", device, maxByt
 module.exports = { VIEW_SNAPSHOT_MAX_BYTES, FILE_SNAPSHOT_MAX_BYTES, SNAPSHOT_IDLE_TIMEOUT_MS, SNAPSHOT_FORMAT, VIEW_SNAPSHOT_KEY_PREFIX, FILE_SNAPSHOT_FOLDER, viewSnapshot, fileSnapshot };
 
 },
-"orbit-core/runtime/visibility.js": (module, exports) => {
-"use strict";
-
-const { windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
-
-const VISIBILITY_WORKSPACE_EVENTS = Object.freeze(["layout-change", "active-leaf-change", "resize"]);
-const POLL_MIN_INTERVAL_MS = 100;
-const pendingWatchers = new WeakMap(), closeHooked = new WeakSet(), noop = () => {};
-
-const isEl = v => Boolean(v) && typeof v === "object" && v.nodeType === 1;
-const isDoc = v => Boolean(v) && typeof v === "object" && v.nodeType === 9;
-const isWin = v => { try { return Boolean(v) && typeof v === "object" && isDoc(v.document) && v.document.defaultView === v; } catch { return false; } };
-
-function elementOf(t) {
-  if (!t || typeof t !== "object") return null;
-  if (isEl(t)) return t;
-  for (const c of [t.containerEl, t.contentEl, t.view?.containerEl, t.workspace?.containerEl]) if (isEl(c)) return c;
-  return null;
-}
-
-function documentOf(t) {
-  if (!t || typeof t !== "object") return null;
-  if (isDoc(t)) return t;
-  if (isWin(t)) return t.document;
-  const el = elementOf(t);
-  return el && isDoc(el.ownerDocument) ? el.ownerDocument : null;
-}
-
-function windowOf(t) {
-  if (isWin(t)) return t;
-  const v = documentOf(t)?.defaultView;
-  return v && typeof v === "object" ? v : null;
-}
-
-const appOf = t => (!t || typeof t !== "object" ? null : t.workspace && typeof t.workspace === "object" ? t : t.app || t.view?.app || t.plugin?.app || null);
-const registerCleanup = (c, fn) => { if (typeof c?.register !== "function") return false; try { c.register(fn); return true; } catch { return false; } };
-const windowHidden = t => { const d = documentOf(t); if (!d) return false; try { return d.visibilityState === "hidden" || d.hidden === true; } catch { return false; } };
-
-function reportFailure(app, event, error) {
-  if (!app || typeof app !== "object") return;
-  try { const d = __orbitUse("orbit-core/runtime/diagnostics.js"); d.sinkOf(app).push({ plugin: "orbit", level: "error", event, data: { error: d.errorFields(error) } }); } catch {}
-}
-
-function leafVisible(view) {
-  const el = elementOf(view);
-  if (!el) return false;
-  try {
-    if (el.isConnected === false || windowHidden(el)) return false;
-    const leaf = view?.leaf && typeof view.leaf === "object" ? view.leaf : (typeof view?.getRoot === "function" ? view : null);
-    if (leaf?.getRoot?.()?.collapsed === true) return false;
-    return typeof el.isShown === "function" ? el.isShown() !== false : true;
-  } catch { return true; }
-}
-
-const shownNow = t => (elementOf(t) ? leafVisible(t) : !windowHidden(t));
-
-function attachWatcher(target, watcher) {
-  const el = elementOf(target), doc = documentOf(target), ws = appOf(target)?.workspace;
-  const check = () => watcher.check(), detachers = [];
-  if (typeof ws?.on === "function") for (const name of VISIBILITY_WORKSPACE_EVENTS) { const ref = ws.on(name, check); detachers.push(() => { try { ws.offref?.(ref); } catch {} }); }
-  if (typeof doc?.addEventListener === "function") { doc.addEventListener("visibilitychange", check); detachers.push(() => doc.removeEventListener?.("visibilitychange", check)); }
-  const RO = windowOf(target)?.ResizeObserver;
-  if (el && typeof RO === "function") { const obs = new RO(check); obs.observe(el); detachers.push(() => obs.disconnect()); }
-  return () => { for (const d of detachers.splice(0)) d(); };
-}
-
-function watcherFor(target) {
-  const anchor = elementOf(target) || documentOf(target);
-  if (!anchor) return null;
-  let w = pendingWatchers.get(anchor);
-  if (w) return w;
-  w = {
-    works: new Map(), detach: null,
-    add(fn) { w.works.set(fn, (w.works.get(fn) || 0) + 1); if (!w.detach) w.detach = attachWatcher(target, w); },
-    remove(fn) { const n = w.works.get(fn) || 0; if (n > 1) w.works.set(fn, n - 1); else w.works.delete(fn); if (!w.works.size) w.stop(); },
-    stop() { w.works.clear(); const d = w.detach; w.detach = null; pendingWatchers.delete(anchor); d?.(); },
-    check() {
-      if (!w.works.size || !shownNow(target)) return;
-      const list = [...w.works.keys()];
-      w.stop();
-      for (const fn of list) { try { fn(); } catch (error) { reportFailure(appOf(target), "visibility.work-failed", error); } }
-    },
-  };
-  pendingWatchers.set(anchor, w);
-  if (!closeHooked.has(target) && registerCleanup(target, () => pendingWatchers.get(anchor)?.stop())) closeHooked.add(target);
-  return w;
-}
-
-function whenVisible(view, work) {
-  if (typeof work !== "function") throw new TypeError("whenVisible needs the work to run.");
-  if (shownNow(view)) { work(); return noop; }
-  const w = watcherFor(view);
-  if (!w) return noop;
-  w.add(work);
-  let cancelled = false;
-  return () => { if (cancelled) return; cancelled = true; if (pendingWatchers.get(elementOf(view) || documentOf(view)) === w) w.remove(work); };
-}
-
-function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, win = null } = {}) {
-  if (typeof work !== "function") throw new TypeError("pollWhileVisible needs the work to run.");
-  if (!Number.isFinite(intervalMs) || intervalMs < POLL_MIN_INTERVAL_MS) throw new RangeError(`pollWhileVisible needs intervalMs of at least ${POLL_MIN_INTERVAL_MS}.`);
-  const target = view || win, timing = windowTiming(windowOf(target));
-  const hiddenPeriod = Number.isFinite(idleIntervalMs) && idleIntervalMs >= POLL_MIN_INTERVAL_MS ? idleIntervalMs : 0;
-  const visible = () => (target ? shownNow(target) : true);
-  let stopped = false, running = false, lastRunAt = timing.monotonicNow(), cancelTimer = null, cancelShow = null;
-
-  const clearTimer = () => { cancelTimer?.(); cancelTimer = null; };
-  const clearShow = () => { cancelShow?.(); cancelShow = null; };
-
-  const arm = () => {
-    clearTimer();
-    if (stopped || running) return;
-    const shown = visible();
-    if (shown) clearShow(); else if (!cancelShow && target) cancelShow = whenVisible(target, onShown);
-    const period = shown ? intervalMs : hiddenPeriod;
-    if (period) cancelTimer = timing.later(tick, Math.max(0, lastRunAt + period - timing.monotonicNow()));
-  };
-
-  const run = async () => {
-    if (stopped || running) return;
-    running = true; clearTimer();
-    try { await work({ visible: visible() }); }
-    catch (error) { reportFailure(appOf(target), "visibility.poll-failed", error); }
-    finally { running = false; lastRunAt = timing.monotonicNow(); arm(); }
-  };
-
-  function tick() { cancelTimer = null; if (!stopped) { if (!visible() && !hiddenPeriod) arm(); else void run(); } }
-  function onShown() { cancelShow = null; if (!stopped && !running) { if (timing.monotonicNow() - lastRunAt >= intervalMs) void run(); else arm(); } }
-
-  const stop = () => { if (stopped) return; stopped = true; clearTimer(); clearShow(); };
-  registerCleanup(view, stop);
-  arm();
-  return stop;
-}
-
-module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
-
-},
 "orbit-collab-core/git-history.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/node/git-history.js");
-
-},
-"orbit-core/node/git-history.js": (module, exports) => {
-"use strict";
-
-const childProcess = require("node:child_process");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { StringDecoder } = require("node:string_decoder");
-const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
-const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const RAW_RE = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/;
-const HDR_RE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/;
-const MARK = "ORBIT//COMMIT";
-const FMT_BASE = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
-const LOG_CLEAN = ["--no-color", "--no-show-signature"];
-const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200, RENAME_LIMIT = 4000, PASTE_MS = 3600000;
-const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
-const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
-const MARKDOWN = ":(glob,icase)**/*.md";
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const MOVES_INDEX_VERSION = 1;
-const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
-const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576, GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
-const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
-const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
-const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
-const CONFIG_CACHE_KEY = Symbol.for("orbit.gitHistory.configCache.v1");
-const HEAD_POLL_ACTIVE_MS = 2000, HEAD_POLL_IDLE_MS = 16000, HEAD_POLL_IDLE_AFTER_MS = 30000, HEAD_POLL_MIN_MS = 100;
-const HEAD_OUTSIDE_GRACE_MS = 1500, HEAD_SIGNATURE_MAX_AGE_MS = 1000, BATCH_IDLE_MS = 30000;
-
-const revision = (v, head = true) => { if ((head && v === "HEAD") || (typeof v === "string" && SHA.test(v))) return v; throw new TypeError("Invalid Git revision."); };
-const repoPath = v => {
-  if (typeof v !== "string" || !v || v.length > 4096 || /[\0\r\n]/.test(v) || v.startsWith("/") || v.split("/").some(p => !p || p === "." || p === "..")) {
-    throw new TypeError("Invalid repository path.");
-  }
-  return v;
-};
-const excludePathspec = entry => {
-  if (typeof entry !== "string" || !entry || entry.length > 4096 || /[\0\r\n]/.test(entry) || entry.startsWith("/")) throw new TypeError("Invalid exclusion path.");
-  const clean = entry.replace(/\/+$/, "");
-  if (!clean || clean.split("/").some(p => !p || p === "." || p === "..")) throw new TypeError("Invalid exclusion path.");
-  return clean.includes("*") ? `:(exclude)${clean}` : `:(exclude,literal,icase)${clean}`;
-};
-const blobSpec = v => {
-  const at = typeof v === "string" ? v.indexOf(":") : -1;
-  if (at < 0) return revision(v, false);
-  const rev = v.slice(0, at);
-  revision(rev.endsWith("^") ? rev.slice(0, -1) : rev);
-  repoPath(v.slice(at + 1));
-  return v;
-};
-const litSpecs = list => [...new Set(Array.from(list || [], repoPath))].map(p => `:(literal)${p}`);
-const exclSpecs = list => [...new Set(Array.from(list || [], excludePathspec))];
-const statusOf = ch => (ch === "C" ? "A" : "ADMRT".includes(ch) ? ch : "");
-const zero = sha => (/^0+$/.test(sha) ? "" : sha);
-const isSigpipe = (err, stderr = "") => err?.signal === "SIGPIPE" || err?.code === "EPIPE" || err?.code === 141
-  || (Number.isInteger(err?.code) && err.code > 0 && /sigpipe|broken pipe/i.test(String(stderr || "")));
-const disposedErr = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
-const abortedErr = () => Object.assign(new Error("The Git read was cancelled."), { code: "ORBIT_GIT_ABORTED" });
-const isAbort = err => err?.name === "AbortError" || err?.code === "ABORT_ERR";
-const unexpected = cmd => new Error(`Unexpected git ${cmd} output.`);
-const makeCommit = (sha, email = "", time = "") => {
-  if (!SHA.test(sha || "")) throw unexpected("log");
-  return { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0 };
-};
-
-function gitFailure(command, error, stderr = "") {
-  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
-  let reason, timedOut = false;
-  if (error?.code === "ENOENT") reason = "could not start Git";
-  else if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reason = "exceeded its output limit";
-  else if (isSigpipe(error, stderr) && !error?.timedOut) reason = "ended early (SIGPIPE)";
-  else if (error?.timedOut || error?.killed) { reason = "timed out"; timedOut = true; }
-  else if (error?.signal) reason = `ended with signal ${error.signal}`;
-  else reason = `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
-  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null, signal: error?.signal ?? null, timedOut });
-}
-
-function onAbort(signal, stop) {
-  if (!signal || typeof signal.addEventListener !== "function") return () => {};
-  const fn = () => stop();
-  signal.addEventListener("abort", fn, { once: true });
-  return () => signal.removeEventListener("abort", fn);
-}
-
-function parseRawEntry(m, first, second, full = false) {
-  const two = "RC".includes(m[5]);
-  if (!first || second === undefined || (two && !second)) throw unexpected(full ? "diff" : "log");
-  if (full) {
-    const status = statusOf(m[5]), copy = m[5] === "C";
-    return status ? { status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : m[1], newMode: m[2], oldBlob: copy ? "" : zero(m[3]), newBlob: zero(m[4]) } : null;
-  }
-  const letter = m[5] === "C" ? "A" : m[5];
-  return "ADR".includes(letter) ? { status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first, oldBlob: letter === "A" ? "" : zero(m[3]), newBlob: letter === "D" ? "" : zero(m[4]) } : null;
-}
-
-function parseMarkLog(text, extraCount, onHead, onToken) {
-  const tokens = text.split("\0"), out = [];
-  let cur = null;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (!tok) continue;
-    if (tok === MARK) {
-      const fields = tokens.slice(i + 1, i + 4 + extraCount);
-      i += 3 + extraCount;
-      cur = onHead(fields);
-      out.push(cur);
-      continue;
-    }
-    i = onToken(tok, tokens, i, cur);
-  }
-  return out;
-}
-
-function parseLog(text, details = false) {
-  return parseMarkLog(text, details ? 2 : 0, ([sha, email, time, parents = "", message = ""]) => ({
-    ...makeCommit(sha, email, time), paths: [],
-    ...(details ? { parents: parents.split(" ").filter(p => SHA.test(p)), message: String(message).slice(0, 65536) } : {}),
-  }), (tok, tokens, i, cur) => {
-    const m = /^([ACDMRTUXB])\d*$/.exec(tok), two = m && "RC".includes(m[1]);
-    const first = tokens[++i], second = two ? tokens[++i] : "";
-    if (!m || !cur || !first || second === undefined || (two && !second)) throw unexpected("log");
-    const status = statusOf(m[1]);
-    if (status) cur.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
-    return i;
-  });
-}
-
-function parseFileLog(text) {
-  return parseMarkLog(text, 2, ([sha, email, time, subject = "", body = ""]) => ({
-    ...makeCommit(sha, email, time), subject: subject.trim(), assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "",
-  }), (tok, tokens, i, cur) => {
-    const m = /^([ACDMRT])\d*$/.exec(tok);
-    if (!m || !cur) return i;
-    const two = "RC".includes(m[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
-    if (!cur.path) { cur.path = two ? second : first; cur.oldPath = two ? first : ""; }
-    return i;
-  });
-}
-
-function parseNumstat(text) {
-  const tokens = text.split("\0"), counts = new Map();
-  let sha = "";
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (tok === MARK) { sha = tokens[++i] || ""; continue; }
-    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tok);
-    if (!m || !SHA.test(sha)) continue;
-    if (!m[3]) i += 2;
-    if (!counts.has(sha)) counts.set(sha, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
-  }
-  return counts;
-}
-
-function parseRaw(text) {
-  const tokens = text.split("\0"), out = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i].replace(/^\n+/, "");
-    if (!tok) continue;
-    const m = RAW_RE.exec(tok);
-    if (!m) throw unexpected("diff");
-    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
-    const entry = parseRawEntry(m, first, second, true);
-    if (entry) out.push(entry);
-  }
-  return out;
-}
-
-function parseRawLog(text) {
-  return parseMarkLog(text, 0, ([sha, email, time]) => ({ ...makeCommit(sha, email, time), changes: [] }), (tok, tokens, i, cur) => {
-    const m = RAW_RE.exec(tok);
-    if (!m || !cur) throw unexpected("log");
-    const two = "RC".includes(m[5]), first = tokens[++i], second = two ? tokens[++i] : "";
-    const entry = parseRawEntry(m, first, second, false);
-    if (entry) cur.changes.push(entry);
-    return i;
-  });
-}
-
-function trackMoves(commits, state = null) {
-  const moves = [], open = new Map();
-  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
-    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => ({ ...x })));
-  }
-  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
-  commits.forEach((c, pos) => {
-    const index = offset + pos, added = new Map(), deleted = new Map();
-    for (const ch of c.changes) {
-      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from: ch.oldPath, to: ch.path });
-      else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
-      else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
-    }
-    for (const [blob, found] of added) {
-      const here = deleted.get(blob) || [];
-      const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
-      let from = "";
-      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
-      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
-      if (from && from !== found[0]) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from, to: found[0], inferred: true });
-    }
-    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index }]);
-    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(x => c.at - x.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
-  });
-  return { moves, state: { open: [...open], count: offset + commits.length } };
-}
-const movesOf = commits => trackMoves(commits).moves;
-
-function createMovesIndex({ git, store = null }) {
-  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
-  const load = () => (loaded ||= (async () => {
-    try {
-      const v = await store?.read?.();
-      if (v && v.version === MOVES_INDEX_VERSION && SHA.test(v.head || "") && Array.isArray(v.moves) && v.state && Array.isArray(v.state.open) && Number.isSafeInteger(v.state.count)) {
-        const ok = v.moves.filter(m => m && SHA.test(m.sha || "") && typeof m.from === "string" && typeof m.to === "string");
-        if (ok.length === v.moves.length) { head = v.head; moves = ok; state = v.state; fromStore = true; }
-      }
-    } catch {}
-  })());
-  return {
-    async update(target = null) {
-      await load();
-      const first = !current; current = true;
-      const next = target || await git.head();
-      if (!next || next === head) return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
-      const base = head && await git.isAncestor(head, next) ? head : null;
-      const commits = await git.changes(base, next);
-      const tracked = trackMoves(commits, base ? state : null);
-      moves = base ? moves.concat(tracked.moves) : tracked.moves;
-      head = next; state = tracked.state;
-      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
-      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
-    },
-    moves: () => moves,
-    head: () => head,
-  };
-}
-
-function windowArgs(since, until) {
-  const args = [];
-  if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
-  if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
-  return args;
-}
-
-function unquote(text) {
-  if (!text.startsWith("\"")) return text;
-  const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
-  for (let i = 1; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "\"") break;
-    if (ch !== "\\") {
-      const cp = text.codePointAt(i);
-      for (const b of Buffer.from(String.fromCodePoint(cp), "utf8")) bytes.push(b);
-      if (cp > 0xffff) i++;
-      continue;
-    }
-    const next = text[++i];
-    if (/[0-7]/.test(next || "")) { const d = /^[0-7]{1,3}/.exec(text.slice(i))[0]; bytes.push(parseInt(d, 8) & 255); i += d.length - 1; }
-    else if (next !== undefined) bytes.push(Object.hasOwn(simple, next) ? simple[next] : next.charCodeAt(0) & 255);
-  }
-  return Buffer.from(bytes).toString("utf8");
-}
-
-function headerPath(rest, prefix) {
-  const v = unquote(rest.replace(/\t$/, ""));
-  return v === "/dev/null" ? null : v.startsWith(prefix) ? v.slice(prefix.length) : v;
-}
-
-function diffGitPath(rest) {
-  if (rest.startsWith("\"")) { const m = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return m ? headerPath(m[2], "b/") || "" : ""; }
-  const size = (rest.length - 5) / 2;
-  if (!Number.isInteger(size) || size < 1 || !rest.startsWith("a/")) return "";
-  const first = rest.slice(2, 2 + size);
-  return rest.slice(2 + size, 5 + size) === " b/" && first === rest.slice(5 + size) ? first : "";
-}
-
-function cloneCached(val) {
-  if (val instanceof Map) {
-    const out = new Map();
-    for (const [k, v] of val) out.set(k, Array.isArray(v) ? v.map(x => (x && typeof x === "object" ? { ...x } : x)) : v);
-    return out;
-  }
-  if (Array.isArray(val)) {
-    return val.map(x => (x && typeof x === "object"
-      ? { ...x, ...(Array.isArray(x.paths) ? { paths: x.paths.map(p => ({ ...p })) } : {}), ...(Array.isArray(x.changes) ? { changes: x.changes.map(c => ({ ...c })) } : {}) }
-      : x));
-  }
-  if (val && typeof val === "object" && Array.isArray(val.commits)) return { ...val, commits: cloneCached(val.commits) };
-  return val;
-}
-
-const createGitResultCache = () => ({ ring: new Map(), inflight: new Map(), toplevel: new Map(), bytes: 0 });
-function sharedResultCache(rootKey) {
-  const reg = (globalThis[GIT_RESULTS_KEY] ||= new Map());
-  let cache = reg.get(rootKey);
-  if (!cache) { if (reg.size >= 32) reg.clear(); cache = createGitResultCache(); reg.set(rootKey, cache); }
-  return cache;
-}
-function rememberResult(cache, key, value, bytes) {
-  const size = Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
-  if (size > GIT_RESULT_ENTRY_MAX_BYTES) return;
-  const prev = cache.ring.get(key);
-  if (prev) { cache.bytes -= prev.bytes; cache.ring.delete(key); }
-  cache.ring.set(key, { value, bytes: size });
-  cache.bytes += size;
-  for (const [oldest, entry] of cache.ring) {
-    if (cache.bytes <= GIT_RESULT_CACHE_MAX_BYTES) break;
-    cache.ring.delete(oldest); cache.bytes -= entry.bytes;
-  }
-}
-
-function createCatFileParser({ onHeader, onBody, maxHeader = 65536 }) {
-  let pending = null, body = null;
-  return {
-    hasBody: () => Boolean(body),
-    push(chunk) {
-      const data = pending ? Buffer.concat([pending, chunk]) : chunk;
-      pending = null;
-      let at = 0;
-      while (at < data.length) {
-        if (body) {
-          const n = Math.min(body.remaining, data.length - at);
-          const wanted = body.cap !== null && body.size > body.cap ? Math.max(0, Math.min(n, body.cap - body.kept)) : n;
-          if (body.keep && wanted) { body.parts.push(data.subarray(at, at + wanted)); body.kept += wanted; }
-          body.remaining -= n; at += n;
-          if (!body.remaining) { const done = body; body = null; onBody(done); }
-          continue;
-        }
-        const nl = data.indexOf(10, at);
-        if (nl < 0) {
-          pending = data.subarray(at);
-          if (pending.length > maxHeader) throw unexpected("cat-file");
-          return;
-        }
-        const header = data.toString("utf8", at, nl);
-        at = nl + 1;
-        body = onHeader(header) || null;
-      }
-    },
-  };
-}
-
-let gitLogger = null;
-const useGitLogger = logger => { gitLogger = logger || null; };
-const headIo = files => files.promises || { stat: async f => files.statSync(f), readFile: async (f, enc) => files.readFileSync(f, enc) };
-
-async function resolveGitDirs(root, io) {
-  const read = f => io.readFile(f, "utf8").catch(() => null);
-  const dot = paths.join(root, ".git");
-  let dir = null, worktree = false;
-  try { if ((await io.stat(dot)).isDirectory()) dir = dot; } catch { return null; }
-  if (!dir) {
-    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
-    if (!ptr) return null;
-    dir = paths.resolve(root, ptr);
-    worktree = true;
-  }
-  const common = await read(paths.join(dir, "commondir"));
-  return { dir, commonDir: common?.trim() ? paths.resolve(dir, common.trim()) : dir, worktree };
-}
-
-async function readHeadState(root, io, { gitFallback = false } = {}) {
-  const read = f => io.readFile(f, "utf8").catch(() => null);
-  const stat = async f => { try { const i = await io.stat(f); return `${i.mtimeMs}:${i.size}`; } catch { return "-"; } };
-  const dirs = await resolveGitDirs(root, io);
-  if (!dirs) return { signature: "none", sha: "", ref: "", unborn: false, worktree: false, commonDir: "" };
-  const { dir, commonDir, worktree } = dirs, headFile = paths.join(dir, "HEAD"), head = await read(headFile);
-  const ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1] || "";
-  const safe = Boolean(ref) && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..");
-  const parts = [dir, await stat(headFile), head];
-  let sha = SHA.test((head || "").trim()) ? head.trim() : "";
-  if (safe) {
-    for (const folder of new Set([dir, commonDir])) {
-      const f = paths.join(folder, ...ref.split("/")), content = await read(f);
-      parts.push(await stat(f), content);
-      if (!sha && SHA.test((content || "").trim())) sha = content.trim();
-    }
-  }
-  const packed = await stat(paths.join(commonDir, "packed-refs"));
-  const reftable = await stat(paths.join(commonDir, "reftable", "tables.list"));
-  parts.push(packed, reftable);
-  if (!sha && safe && packed !== "-") {
-    for (const line of String(await read(paths.join(commonDir, "packed-refs")) || "").split("\n")) {
-      const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/.exec(line.trim());
-      if (m && m[2] === ref) {
-        sha = m[1];
-        break;
-      }
-    }
-  }
-  if (!sha && reftable !== "-" && gitFallback) {
-    try {
-      const out = await new Promise((res, rej) => childProcess.execFile(
-        resolveGitShim("git"), ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        { encoding: "utf8", env: gitEnv(), timeout: 5000, windowsHide: true }, (e, s) => (e ? rej(e) : res(s)),
-      ));
-      if (SHA.test(String(out || "").trim())) sha = String(out).trim();
-    } catch {}
-  }
-  return { signature: JSON.stringify(parts), sha, ref, unborn: Boolean(ref && !sha), worktree, commonDir };
-}
-
-async function readHeadOid(repoDir) {
-  const { sha, ref, unborn, worktree, commonDir } = await readHeadState(repoDir, headIo(fs), { gitFallback: true });
-  return { sha, ref, unborn, worktree, commonDir };
-}
-
-async function readGitConfig(repoDir, keys = null) {
-  const io = headIo(fs), dirs = await resolveGitDirs(repoDir, io);
-  if (!dirs) return {};
-  const cfgPath = paths.join(dirs.commonDir, "config"), cache = (globalThis[CONFIG_CACHE_KEY] ||= new Map());
-  let stamp = "";
-  try { const st = await io.stat(cfgPath); stamp = `${st.mtimeMs}:${st.size}`; } catch { return {}; }
-  let parsed = cache.get(cfgPath);
-  if (!parsed || parsed.stamp !== stamp) {
-    const out = {};
-    let sec = "";
-    for (const rawLine of String(await io.readFile(cfgPath, "utf8").catch(() => "")).split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-      const m = /^\[([A-Za-z0-9-]+)(?:\s+"([^"]+)")?\]$/.exec(line);
-      if (m) {
-        sec = m[2] ? `${m[1].toLowerCase()}.${m[2]}` : m[1].toLowerCase();
-        continue;
-      }
-      const eq = line.indexOf("=");
-      if (eq <= 0 || !sec) continue;
-      let val = line.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-      out[`${sec}.${line.slice(0, eq).trim().toLowerCase()}`] = val;
-    }
-    parsed = { stamp, map: out };
-    if (cache.size > 64) cache.clear();
-    cache.set(cfgPath, parsed);
-  }
-  if (!Array.isArray(keys) || !keys.length) return { ...parsed.map };
-  const picked = {};
-  for (const k of keys) {
-    const l = String(k || "").toLowerCase();
-    if (Object.hasOwn(parsed.map, l)) picked[k] = parsed.map[l];
-  }
-  return picked;
-}
-
-class GitHistory {
-  constructor({ root, gitPath = "", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true, resultCache = null } = {}) {
-    Object.assign(this, {
-      root, gitPath: gitPath || resolveGitShim("git"), execFile, spawn, logger,
-      timeout: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000,
-      maxBlob: Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576,
-      children: new Set(), streams: new Set(), disposed: false,
-      answers: remember ? new Map() : null,
-      shareCache: Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn),
-      resultCache, _resolvedRoot: null, _batch: null,
-    });
-  }
-
-  _rootKey() {
-    if (!this._resolvedRoot) {
-      try { this._resolvedRoot = fs.realpathSync(paths.resolve(this.root)); } catch { this._resolvedRoot = paths.resolve(String(this.root || "")); }
-    }
-    return this._resolvedRoot;
-  }
-  _results() { return this.resultCache || (this.shareCache ? sharedResultCache(this._rootKey()) : null); }
-  invalidateCache() {
-    const c = this._results();
-    if (!c) return;
-    c.ring.clear();
-    c.bytes = 0;
-  }
-
-  async _withHeadRing(kind, headArg, paramsKey, produce) {
-    const sha = SHA.test(headArg || "") ? headArg : await this.head(), cache = this._results();
-    if (!sha || !cache) return (await produce(sha || headArg))[0];
-    const key = `${kind}\0${sha}\0${paramsKey}`, hit = cache.ring.get(key);
-    if (hit) {
-      cache.ring.delete(key);
-      cache.ring.set(key, hit);
-      return cloneCached(hit.value);
-    }
-    const flight = cache.inflight.get(key);
-    if (flight && !flight.owner.disposed) {
-      try { return cloneCached(await flight.promise); }
-      catch (err) { if (this.disposed || err?.code !== "ORBIT_GIT_DISPOSED") throw err; }
-    }
-    const promise = (async () => {
-      const [value, bytes] = await produce(sha);
-      if (!this.disposed) rememberResult(cache, key, value, bytes);
-      return value;
-    })();
-    const entry = { promise, owner: this };
-    cache.inflight.set(key, entry);
-    try { return cloneCached(await promise); }
-    finally { if (cache.inflight.get(key) === entry) cache.inflight.delete(key); }
-  }
-
-  async remembered(name, a, b, ask) {
-    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
-    const key = `${name}\0${a}\0${b}`;
-    if (this.answers.has(key)) return this.answers.get(key);
-    const ans = await ask();
-    if (this.answers.size >= 512) this.answers.clear();
-    this.answers.set(key, ans);
-    return ans;
-  }
-
-  ready() {
-    if (this.disposed) throw disposedErr();
-    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
-    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
-  }
-  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
-
-  run(args, { maxBuffer = SMALL, codes = [], signal = null } = {}) {
-    return new Promise((resolve, reject) => {
-      try { this.ready(); } catch (err) { reject(err); return; }
-      if (signal?.aborted) {
-        reject(abortedErr());
-        return;
-      }
-      let child = null;
-      const started = Date.now();
-      const done = (error, stdout, stderr) => {
-        if (child) this.children.delete(child);
-        if (this.logger) {
-          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
-          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) {
-            this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
-          }
-        }
-        if (this.disposed) return reject(disposedErr());
-        if (isAbort(error) || (error && signal?.aborted)) return reject(abortedErr());
-        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
-        if (!error) return resolve({ code: 0, stdout: output });
-        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
-        reject(gitFailure(args[0], error, stderr));
-      };
-      try {
-        child = this.execFile(
-          this.gitPath, this.argv(args),
-          { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true, ...(signal ? { signal } : {}) },
-          done,
-        );
-      } catch (err) {
-        reject(gitFailure(args[0], err));
-        return;
-      }
-      if (child && !this.disposed) this.children.add(child);
-    });
-  }
-
-  async _shaCmd(args, codes = []) {
-    const { code, stdout } = await this.run(args, { codes });
-    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
-    return SHA.test(sha) ? sha : null;
-  }
-
-  async available() {
-    this.ready();
-    try {
-      const cache = this._results();
-      if (cache?.toplevel.get(this.gitPath) !== true) {
-        const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
-        if (!top || fs.realpathSync(paths.resolve(top)) !== this._rootKey()) return false;
-        cache?.toplevel.set(this.gitPath, true);
-      }
-      return Boolean(await this.head());
-    } catch (err) { if (this.disposed) throw err; return false; }
-  }
-
-  async head() {
-    if (this.run === GitHistory.prototype.run && this.execFile === childProcess.execFile && this.spawn === childProcess.spawn
-      && typeof this.root === "string" && paths.isAbsolute(this.root)) {
-      try { const s = await readHeadState(this.root, headIo(fs)); if (SHA.test(s.sha)) return s.sha; } catch {}
-    }
-    return this._shaCmd(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], [1]);
-  }
-  async exists(sha) { return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0; }
-  async isAncestor(a, b) { return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0); }
-  async mergeBase(a, b) { return this.remembered("mergeBase", a, b, () => this._shaCmd(["merge-base", revision(a), revision(b)], [1])); }
-  async upstream() { return this._shaCmd(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], [1, 128]); }
-  async ignored(p) { return (await this.run(["check-ignore", "-q", "--", `./${repoPath(p)}`], { codes: [1] })).code === 0; }
-  async commitBefore(head, atMs) {
-    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
-    return this._shaCmd(["log", "-1", "--first-parent", ...LOG_CLEAN, `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
-  }
-  async rootOf(head) {
-    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", ...LOG_CLEAN, "--format=%H", revision(head), "--"]);
-    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
-    return SHA.test(sha || "") ? sha : null;
-  }
-
-  async log(base, head, { details = false, paths: only = [] } = {}) {
-    const fmt = details ? `${FMT_BASE}%x00%P%x00%B` : FMT_BASE;
-    const args = ["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", ...LOG_CLEAN, fmt, `${revision(base)}..${revision(head)}`, "--", ...litSpecs(only)];
-    const { stdout } = await this.run(args, { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"), details);
-  }
-
-  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
-    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
-    const rev = revision(head), from = base ? revision(base) : "";
-    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async sha => {
-      const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
-      const args = ["log", "--no-merges", "--name-status", "-z", "-M", ...LOG_CLEAN, `-n${count + 1}`, `${FMT_BASE}%x00%P%x00`, ...after, from ? `${from}..${sha}` : sha, "--", MARKDOWN];
-      const { stdout } = await this.run(args, { maxBuffer: LARGE });
-      const commits = parseLog(stdout.toString("utf8"), true);
-      return [{ commits: commits.slice(0, count).reverse(), more: commits.length > count }, stdout.length];
-    });
-  }
-
-  async graph(base, head) {
-    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
-    const g = new Map();
-    for (const line of stdout.toString("utf8").split("\n")) {
-      const [sha, ...ps] = line.trim().split(" ");
-      if (SHA.test(sha || "")) g.set(sha, ps.filter(p => SHA.test(p)));
-    }
-    return g;
-  }
-
-  async folderHistory(folder) {
-    const spec = repoPath(folder), prefix = `${spec}/`, out = new Map();
-    for (const [p, list] of await this.histories(spec)) if (p.startsWith(prefix)) out.set(p, list);
-    return out;
-  }
-
-  async histories(spec) {
-    return this._withHeadRing("histories", "HEAD", spec, async sha => {
-      const found = new Map(), add = (p, e) => { let l = found.get(p); if (!l) found.set(p, (l = [])); l.push(e); };
-      const tail = ["-z", "--no-renames", ...LOG_CLEAN, FMT_BASE, sha, "--", `:(literal)${spec}`];
-      const [plain, merges] = await Promise.all([
-        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", ...tail], { maxBuffer: LARGE }),
-        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", ...tail], { maxBuffer: LARGE }),
-      ]);
-      for (const c of parseLog(plain.stdout.toString("utf8"))) for (const e of c.paths) add(e.path, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: e.status || "" });
-      const merged = parseMarkLog(merges.stdout.toString("utf8"), 0, ([s, email, time]) => ({ ...makeCommit(s, email, time), paths: new Set() }), (tok, _t, i, cur) => { if (cur) cur.paths.add(tok); return i; });
-      for (const c of merged) for (const p of c.paths) add(p, { sha: c.sha, email: c.email, login: c.login, at: c.at, status: "merge" });
-      for (const l of found.values()) l.sort((a, b) => a.at - b.at);
-      return [found, plain.stdout.length + merges.stdout.length];
-    });
-  }
-
-  async changes(base, head, { firstParent = false, merges = false } = {}) {
-    const from = base ? revision(base) : "", to = revision(head);
-    const mode = firstParent && merges ? "fpm" : firstParent ? "fp" : merges ? "m" : "";
-    const modeFlags = firstParent && merges ? ["--first-parent", "-m"] : firstParent ? ["--first-parent", "--no-merges"] : merges ? ["-m"] : ["--no-merges"];
-    return this._withHeadRing("changes", to, mode ? `${from}\0${mode}` : from, async sha => {
-      const args = [
-        "log", ...modeFlags, "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`,
-        "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE, from ? `${from}..${sha}` : sha, "--",
-      ];
-      const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
-      return [parseRawLog(stdout.toString("utf8")), stdout.length];
-    });
-  }
-  async renames(base, head) { return movesOf(await this.changes(base, head)); }
-
-  async reachable(base, head) {
-    const { stdout } = await this.run(["rev-list", "--no-merges", base ? `${revision(base)}..${revision(head)}` : revision(head), "--"], { maxBuffer: LARGE });
-    return new Set(stdout.toString("utf8").split("\n").map(l => l.trim()).filter(s => SHA.test(s)));
-  }
-
-  async fileLog(p, limit = 60) {
-    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
-    const common = ["log", "--follow", `-n${count}`, "-M", "-z", ...LOG_CLEAN];
-    const [names, stats] = await Promise.all([
-      this.run([...common, "--name-status", `${FMT_BASE}%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
-      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
-    ]);
-    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
-    for (const c of commits) Object.assign(c, counts.get(c.sha) || { added: 0, removed: 0 });
-    return commits;
-  }
-
-  async noteLog(p, limit = 200, { moves = null } = {}) {
-    const file = repoPath(p), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    const chain = Array.isArray(moves) ? moves.flatMap(m => { try { return m && SHA.test(m.sha || "") ? [{ from: repoPath(m.from), to: repoPath(m.to), sha: m.sha }] : []; } catch { return []; } }) : null;
-    const chainKey = chain ? chain.map(m => `${m.sha}:${m.from}>${m.to}`).join("\0") : "follow";
-    const fmt = `${FMT_BASE}%x00%P%x00%B`;
-    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
-      if (!chain) {
-        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, sha, "--", file], { maxBuffer: LARGE });
-        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
-      }
-      const newest = [];
-      let cur = file, rev = sha, rem = count, bytes = 0;
-      for (let step = 0; step < 8 && rem > 0; step++) {
-        const { stdout } = await this.run(["log", "--no-merges", `-n${rem}`, "-M", "--name-status", "-z", ...LOG_CLEAN, fmt, rev, "--", `:(literal)${cur}`], { maxBuffer: LARGE });
-        bytes += stdout.length;
-        const commits = parseLog(stdout.toString("utf8"), true);
-        newest.push(...commits); rem -= commits.length;
-        const oldest = commits.at(-1), entry = oldest?.paths.find(i => i.path === cur);
-        if (rem <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
-        const move = chain.find(i => i.to === cur && i.sha === oldest.sha);
-        if (!move) break;
-        entry.status = "R"; entry.oldPath = move.from; rev = oldest.parents[0]; cur = move.from;
-      }
-      return [newest.reverse(), bytes];
-    });
-  }
-
-  async diff(base, head, only = []) {
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...litSpecs(only)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
-  async diffTree(fromSha, toSha, { only = [] } = {}) {
-    const { stdout } = await this.run(["diff-tree", "-r", "--raw", "--no-abbrev", "-z", "-M", "--no-color", revision(fromSha), revision(toSha), "--", ...litSpecs(only)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
-
-  async ancestry(base, head) {
-    const from = revision(base, false), to = revision(head, false);
-    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", ...LOG_CLEAN, "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
-    const parents = new Map();
-    for (const entry of stdout.toString("utf8").split("\0")) {
-      const [sha, ...rest] = entry.trim().split(" ");
-      if (SHA.test(sha || "")) parents.set(sha, rest.filter(p => SHA.test(p)));
-    }
-    const chain = [], seen = new Set();
-    let cur = to;
-    while (cur && cur !== from && parents.has(cur) && !seen.has(cur)) {
-      seen.add(cur); chain.push(cur);
-      cur = parents.get(cur).find(p => p === from || parents.has(p));
-    }
-    return cur === from ? chain.reverse() : [];
-  }
-
-  _ensureBatchWorker() {
-    if (this._batch && !this._batch.dead) return this._batch;
-    this.ready();
-    const child = this.spawn(this.gitPath, this.argv(["cat-file", "--batch"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    this.children.add(child);
-    const worker = { child, queue: [], dead: false, idle: null };
-    const kill = err => {
-      if (worker.dead) return;
-      worker.dead = true; clearTimeout(worker.idle); this.children.delete(child);
-      if (this._batch === worker) this._batch = null;
-      try { child.kill(); } catch {}
-      const pending = worker.queue.splice(0);
-      if (worker.curReq) { pending.unshift(worker.curReq); worker.curReq = null; }
-      for (const req of pending) req.reject(err || disposedErr());
-    };
-    const armIdle = () => {
-      clearTimeout(worker.idle);
-      if (!worker.queue.length && !worker.curReq) { worker.idle = setTimeout(() => kill(null), BATCH_IDLE_MS); worker.idle?.unref?.(); }
-    };
-    const parser = createCatFileParser({
-      onHeader: header => {
-        const req = worker.queue.shift();
-        if (!req) return null;
-        if (/ (?:missing|ambiguous)$/.test(header)) { req.resolve(null); armIdle(); return null; }
-        const m = HDR_RE.exec(header);
-        if (!m) { kill(unexpected("cat-file")); return null; }
-        const size = Number(m[3]);
-        worker.curReq = req;
-        return { req, type: m[2], size, remaining: size + 1, keep: m[2] === "blob" && size <= this.maxBlob, parts: [], cap: null, kept: 0 };
-      },
-      onBody: b => {
-        worker.curReq = null;
-        b.req.resolve(b.type === "blob" && b.keep ? Buffer.concat(b.parts).subarray(0, b.size) : null);
-        armIdle();
-      },
-    });
-    child.stdout.on("data", chunk => { try { parser.push(chunk); } catch (err) { kill(err); } });
-    child.stdin.on("error", () => {});
-    child.on("error", err => kill(gitFailure("cat-file", err)));
-    child.on("close", () => kill(gitFailure("cat-file", { code: 1 })));
-    worker.close = () => kill(disposedErr());
-    return (this._batch = worker);
-  }
-
-  readBlob(spec) {
-    const valid = blobSpec(spec), worker = this._ensureBatchWorker();
-    clearTimeout(worker.idle);
-    return new Promise((resolve, reject) => { worker.queue.push({ resolve, reject }); worker.child.stdin.write(`${valid}\n`); });
-  }
-  async readBlobs(specs) {
-    const list = [...new Set(Array.from(specs || [], blobSpec))], out = new Map();
-    if (!list.length) return out;
-    const bufs = await Promise.all(list.map(s => this.readBlob(s)));
-    list.forEach((s, i) => out.set(s, bufs[i]));
-    return out;
-  }
-
-  blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
-    return new Promise((resolve, reject) => {
-      let list;
-      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (err) { reject(err); return; }
-      if (signal?.aborted) { reject(abortedErr()); return; }
-      const results = new Map();
-      if (!list.length) { resolve(results); return; }
-      let child;
-      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
-      catch (err) { reject(gitFailure("cat-file", err)); return; }
-      this.children.add(child);
-      let index = 0, stderr = "", settled = false, timer = null, release = () => {};
-      const finish = error => {
-        if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
-        if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
-      };
-      this.streams.add(finish);
-      release = onAbort(signal, () => finish(abortedErr()));
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
-      const head = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : null;
-      const parser = createCatFileParser({
-        onHeader: header => {
-          if (index >= list.length) throw unexpected("cat-file");
-          const spec = list[index];
-          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; return null; }
-          const m = HDR_RE.exec(header);
-          if (!m) throw unexpected("cat-file");
-          const type = m[2], size = Number(m[3]);
-          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: m[1] } : { missing: true }); index++; return null; }
-          return { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], cap: head, kept: 0 };
-        },
-        onBody: ({ spec, type, size, keep, parts }) => {
-          index++;
-          if (type !== "blob") results.set(spec, { missing: true });
-          else if (head !== null && size > head) results.set(spec, { text: new StringDecoder("utf8").write(Buffer.concat(parts).subarray(0, head)), truncated: true, size });
-          else results.set(spec, keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
-        },
-      });
-      child.stdout.on("data", chunk => { if (settled) return; arm(); try { parser.push(chunk); } catch (err) { finish(err); } });
-      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
-      child.on("error", err => finish(gitFailure("cat-file", err, stderr)));
-      child.on("close", (code, sig) => {
-        if (this.disposed) finish(disposedErr());
-        else if (index < list.length || parser.hasBody()) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: sig || null }, stderr));
-        else finish();
-      });
-      child.stdin.on("error", () => {});
-      arm();
-      child.stdin.end(`${list.join("\n")}\n`);
-    });
-  }
-
-  async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
-    const rev = revision(head), skip = exclSpecs(exclude);
-    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async sha => {
-      const { stdout } = await this.run(["log", "--no-merges", "--full-history", ...LOG_CLEAN, "--format=%H %at", ...windowArgs(since, until), sha, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
-      const out = [];
-      for (const line of stdout.toString("utf8").split("\n")) {
-        const m = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
-        if (m) out.push({ sha: m[1], at: Number(m[2]) * 1000 });
-      }
-      return [out, stdout.length];
-    });
-  }
-
-  _streamGit(args, { stdinText = "", signal = null, perfName = "log", onText, onEnd, onDrainReady = null }) {
-    return new Promise((resolve, reject) => {
-      let child;
-      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [stdinText ? "pipe" : "ignore", "pipe", "pipe"] }); }
-      catch (err) { reject(gitFailure("log", err)); return; }
-      this.children.add(child);
-      if (stdinText) { child.stdin.on("error", () => {}); child.stdin.end(stdinText); }
-      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [];
-      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now(), release = () => {};
-      const finish = (error, result) => {
-        if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
-        if (this.logger) {
-          this.logger.perf?.(`git.${perfName}`, Date.now() - started);
-          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: perfName, code: error.code ?? null, signal: error.signal ?? null });
-        }
-        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedErr() : error); }
-        else resolve(result);
-      };
-      this.streams.add(finish);
-      release = onAbort(signal, () => finish(abortedErr()));
-      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
-      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
-      const pump = async () => {
-        if (working || settled) return;
-        working = true;
-        try {
-          while (!settled && (queue.length || onDrainReady?.has())) {
-            if (onDrainReady?.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); continue; }
-            const chunk = queue.shift(); queued -= chunk.length;
-            onText(decoder.write(chunk));
-            await pace();
-            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
-          }
-          if (!settled && exit) {
-            if (this.disposed) return finish(disposedErr());
-            if (exit.code !== 0) return finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr));
-            onText(decoder.end());
-            const result = onEnd();
-            if (onDrainReady) while (!settled && onDrainReady.has()) { clearTimeout(timer); await onDrainReady.next(); slice = Date.now(); await pace(); }
-            finish(null, result);
-          }
-        } catch (err) { finish(err); } finally { working = false; }
-        if (!settled && (queue.length || onDrainReady?.has() || exit)) void pump();
-      };
-      child.stdout.on("data", chunk => {
-        if (settled) return;
-        queue.push(chunk); queued += chunk.length;
-        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
-        void pump();
-      });
-      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
-      child.on("error", err => finish(gitFailure("log", err, stderr)));
-      child.on("close", (code, sig) => { exit = { code: Number.isInteger(code) ? code : sig ? null : 0, signal: sig || null }; clearTimeout(timer); void pump(); });
-      arm();
-    });
-  }
-
-  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES, signal = null } = {}, onCommit) {
-    let args, listed = null;
-    try {
-      this.ready();
-      if (signal?.aborted) return Promise.reject(abortedErr());
-      if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
-      if (commits !== null) listed = [...new Set(Array.from(commits || [], s => revision(s, false)))];
-      const skip = exclSpecs(exclude);
-      const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", ...LOG_CLEAN, "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", `${FMT_BASE}%x00%B%x00`];
-      args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN, ...skip] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN, ...skip]);
-    } catch (err) { return Promise.reject(err); }
-    if (listed && !listed.length) return Promise.resolve({ commits: 0 });
-    const ready = [];
-    let count = 0, partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
-    const closeFile = () => {
-      if (file && commit) {
-        const { kept: _k, ...entry } = file;
-        entry.path ||= entry.oldPath || "";
-        entry.oldPath = entry.status === "A" ? "" : entry.status === "R" ? entry.oldPath : entry.path;
-        if (entry.path) commit.files.push(entry);
-      }
-      file = hunk = null;
-    };
-    const closeCommit = () => { closeFile(); if (commit) { ready.push(commit); count++; } commit = null; };
-    const keepLine = (list, text, cut) => {
-      if (cut) file.cut = (file.cut || 0) + 1;
-      if (file.kept >= PATCH_LINES) { file.dropped = (file.dropped || 0) + 1; return; }
-      file.kept++; list.push(text);
-    };
-    const startHeader = f => { commit = { ...makeCommit(f[2], f[3], f[4]), message: (f[5] || "").slice(0, 65536), files: [] }; };
-    const line = (text, cut) => {
-      if (header !== null) {
-        header += `\n${text}`;
-        if (header.length > PATCH_HEADER) throw unexpected("log");
-        const f = header.split("\0");
-        if (f.length >= 7) { header = null; startHeader(f); }
-        return;
-      }
-      if (text.startsWith(`\0${MARK}\0`)) { closeCommit(); const f = text.split("\0"); if (f.length >= 7) startHeader(f); else header = text; return; }
-      if (!commit) return;
-      if (hunk && (hunk.rem > 0 || hunk.add > 0)) {
-        const s = text[0];
-        if (s === "-" && hunk.rem > 0) { hunk.rem--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
-        if (s === "+" && hunk.add > 0) { hunk.add--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
-        if (s === "\\" || s === " ") return;
-        hunk = null;
-      }
-      if (text.startsWith("\\")) return;
-      if (text.startsWith("diff --git ")) { closeFile(); file = { path: diffGitPath(text.slice(11)), oldPath: "", status: "M", hunks: [], kept: 0 }; return; }
-      if (!file) return;
-      const m = HUNK.exec(text);
-      if (m) {
-        const entry = { start: Number(m[3]), oldStart: Number(m[1]), removed: [], added: [] };
-        file.hunks.push(entry);
-        hunk = { entry, rem: m[2] === undefined ? 1 : Number(m[2]), add: m[4] === undefined ? 1 : Number(m[4]) };
-        return;
-      }
-      if (text.startsWith("new file mode")) file.status = "A";
-      else if (text.startsWith("deleted file mode")) file.status = "D";
-      else if (text.startsWith("rename from ")) { file.status = "R"; file.oldPath = unquote(text.slice(12)); }
-      else if (text.startsWith("rename to ")) { file.status = "R"; file.path = unquote(text.slice(10)); }
-      else if (text.startsWith("index ")) { const b = /^index ([0-9a-f]{40,64})\.\.([0-9a-f]{40,64})(?: |$)/.exec(text); if (b) { file.oldBlob = zero(b[1]); file.newBlob = zero(b[2]); } }
-      else if (text.startsWith("Binary files ") || text.startsWith("GIT binary patch")) file.binary = true;
-      else if (text.startsWith("--- ")) { const p = headerPath(text.slice(4), "a/"); if (p && file.status !== "R") file.oldPath = p; if (p && !file.path) file.path = p; }
-      else if (text.startsWith("+++ ")) { const p = headerPath(text.slice(4), "b/"); if (p) file.path = p; else if (file.status !== "R") file.status = "D"; }
-    };
-    return this._streamGit(args, {
-      stdinText: listed ? `${listed.join("\n")}\n` : "", signal, perfName: "log-patch",
-      onDrainReady: { has: () => ready.length > 0, next: () => onCommit(ready.shift()) },
-      onText(text) {
-        for (let at = 0; at < text.length;) {
-          const nl = text.indexOf("\n", at), end = nl < 0 ? text.length : nl;
-          if (!cutting) {
-            partial += text.slice(at, end);
-            if (partial.length > PATCH_LINE + 1) {
-              if (header === null && partial.charCodeAt(0) !== 0) { partial = partial.slice(0, PATCH_LINE + 1); cutting = true; }
-              else if (partial.length > PATCH_HEADER) throw unexpected("log");
-            }
-          }
-          if (nl < 0) break;
-          const val = header === null && partial.endsWith("\r") ? partial.slice(0, -1) : partial, wasCut = cutting;
-          partial = ""; cutting = false; at = nl + 1;
-          line(val, wasCut);
-        }
-      },
-      onEnd() {
-        if (header !== null) throw unexpected("log");
-        if (partial) { const v = partial; partial = ""; line(v, cutting); }
-        closeCommit();
-        return { commits: count };
-      },
-    });
-  }
-
-  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES, signal = null } = {}) {
-    let args;
-    try {
-      this.ready();
-      if (signal?.aborted) return Promise.reject(abortedErr());
-      args = this.argv([
-        "log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M",
-        `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z", ...LOG_CLEAN, FMT_BASE,
-        ...windowArgs(since, until), revision(head), "--", ...exclSpecs(exclude),
-      ]);
-    } catch (err) { return Promise.reject(err); }
-    const commits = [];
-    let pending = "", cur = null, expected = null;
-    const pushToken = raw => {
-      if (expected) {
-        expected.buf.push(raw);
-        if (expected.buf.length < expected.need) return;
-        const { kind, buf } = expected; expected = null;
-        if (kind === "commit") { cur = { ...makeCommit(buf[0], buf[1], buf[2]), changes: [] }; commits.push(cur); }
-        else { const e = parseRawEntry(kind, buf[0], "RC".includes(kind[5]) ? buf[1] : "", false); if (e) cur.changes.push(e); }
-        return;
-      }
-      const tok = raw.replace(/^\n+/, "");
-      if (!tok) return;
-      if (tok === MARK) { expected = { kind: "commit", need: 3, buf: [] }; return; }
-      const m = RAW_RE.exec(tok);
-      if (!m || !cur) throw unexpected("log");
-      expected = { kind: m, need: "RC".includes(m[5]) ? 2 : 1, buf: [] };
-    };
-    return this._streamGit(args, {
-      signal, perfName: "file-events",
-      onText(text) {
-        for (let from = 0; from < text.length;) {
-          const nul = text.indexOf("\0", from);
-          if (nul < 0) { pending += text.slice(from); if (pending.length > PATCH_HEADER) throw unexpected("log"); break; }
-          const tok = pending + text.slice(from, nul); pending = ""; pushToken(tok); from = nul + 1;
-        }
-      },
-      onEnd() { if (pending) { pushToken(pending); pending = ""; } if (expected) throw unexpected("log"); return commits; },
-    });
-  }
-
-  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
-    const args = [
-      "log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z",
-      ...LOG_CLEAN, `${FMT_BASE}%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...exclSpecs(exclude),
-    ];
-    const { stdout } = await this.run(args, { maxBuffer: 4 * LARGE });
-    const parsed = parseMarkLog(
-      stdout.toString("utf8"), 0,
-      ([sha, email, time]) => ({ ...makeCommit(sha, email, time), paths: [] }),
-      (tok, _t, i, cur) => { if (cur && !/\.md$/i.test(tok)) cur.paths.push(tok); return i; },
-    );
-    return parsed.filter(c => c.paths.length);
-  }
-
-  async blame(rev, p, lines) {
-    const target = revision(rev), file = repoPath(p), result = new Map();
-    const wanted = [...new Set(Array.from(lines || [], Number).filter(l => Number.isSafeInteger(l) && l > 0))].sort((a, b) => a - b);
-    if (!wanted.length) return result;
-    let ranges = [];
-    for (const l of wanted) { const last = ranges.at(-1); if (last && l === last[1] + 1) last[1] = l; else ranges.push([l, l]); }
-    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
-    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([a, b]) => ["-L", `${a},${b}`]), target, "--", file], { maxBuffer: LARGE });
-    const owners = new Map(), emails = new Map();
-    let cur = null;
-    for (const line of stdout.toString("utf8").split("\n")) {
-      if (line.startsWith("\t")) continue;
-      const h = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
-      if (h) {
-        cur = h[1];
-        owners.set(Number(h[2]), cur);
-      } else if (cur && line.startsWith("author-mail ")) {
-        emails.set(cur, line.slice(12).trim().replace(/^<|>$/g, ""));
-      }
-    }
-    for (const l of wanted) {
-      const sha = owners.get(l);
-      if (sha) {
-        const email = emails.get(sha) || "";
-        result.set(l, { sha, email, login: loginFromEmail(email) });
-      }
-    }
-    return result;
-  }
-
-  dispose() {
-    this.disposed = true;
-    this._batch?.close?.();
-    this._batch = null;
-    for (const finish of [...this.streams]) finish(disposedErr());
-    for (const child of this.children) try { child.kill(); } catch {}
-    this.children.clear();
-  }
-}
-
-const sysClock = Object.freeze({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), now: () => Date.now() });
-const sigReg = () => (globalThis[HEAD_SIGNATURES_KEY] ||= new Map());
-const saveHead = (root, s, at) => sigReg().set(root, { ...(sigReg().get(root) || {}), value: s.signature, sha: s.sha, at });
-
-async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: files = fs, now = Date.now } = {}) {
-  if (typeof root !== "string" || !root) return "";
-  const reg = sigReg(), entry = reg.get(root);
-  if (entry?.value !== undefined && now() - entry.at <= maxAgeMs) return entry.value;
-  if (entry?.pending) return entry.pending;
-  const pending = readHeadState(root, headIo(files)).then(s => { saveHead(root, s, now()); return s.signature; })
-    .finally(() => { const cur = reg.get(root); if (cur?.pending === pending) delete cur.pending; });
-  reg.set(root, { ...entry, pending });
-  return pending;
-}
-
-function watchHead({ root, fs: files = fs, interval = HEAD_POLL_ACTIVE_MS, onChange, app = null, bus = null, timers = null }) {
-  const period = Number.isFinite(interval) && interval >= HEAD_POLL_MIN_MS ? interval : HEAD_POLL_ACTIVE_MS;
-  const shared = files === fs && !timers ? (globalThis[HEAD_WATCHERS_KEY] ||= new Map()) : null;
-  let watcher = shared?.get(root);
-  if (!watcher) {
-    const created = headPoller({ root, files, clock: timers || sysClock, onStop: () => { if (shared?.get(root) === created) shared.delete(root); } });
-    watcher = created;
-    shared?.set(root, watcher);
-  }
-  watcher.attach({ app, bus });
-  return watcher.subscribe(onChange, period);
-}
-
-function headPoller({ root, files, clock, onStop }) {
-  const io = headIo(files), subs = new Map(), announced = new Set(), detachers = [], outside = new Set(), channels = new Set(), apps = new Set();
-  let stopped = false, busy = false, again = false, last = null, lastSha = "", timer = null, fsDeb = null;
-  let base = HEAD_POLL_ACTIVE_MS, period = HEAD_POLL_ACTIVE_MS, quiet = clock.now(), pubTo = null;
-
-  const recalc = () => {
-    base = Math.min(HEAD_POLL_ACTIVE_MS, ...subs.values());
-    if (period > Math.max(HEAD_POLL_IDLE_MS, base) || period < base) period = base;
-  };
-  const remember = sha => {
-    if (!sha) return;
-    announced.delete(sha);
-    announced.add(sha);
-    if (announced.size > 64) announced.delete(announced.values().next().value);
-  };
-  const connect = () => {
-    if (pubTo || stopped) return;
-    const found = [...channels, ...[...apps].map(a => a?.[CHANGE_BUS_KEY])]
-      .find(c => typeof c?.subscribe === "function" && typeof c?.publish === "function");
-    if (!found) return;
-    pubTo = found;
-    detachers.push(found.subscribe("git.head", d => {
-      if (d?.after && announced.has(d.after)) return;
-      remember(d?.after);
-      wake();
-    }));
-  };
-  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
-  const schedule = () => {
-    if (timer !== null) clock.clearTimeout(timer);
-    timer = null;
-    if (stopped) return;
-    period = clock.now() - quiet >= HEAD_POLL_IDLE_AFTER_MS
-      ? Math.min(Math.max(period * 2, base), Math.max(HEAD_POLL_IDLE_MS, base))
-      : base;
-    timer = clock.setTimeout(() => {
-      timer = null;
-      void tick(false);
-    }, period);
-    timer?.unref?.();
-  };
-  const tick = async woken => {
-    if (stopped) return;
-    connect();
-    if (busy) {
-      again = true;
-      return;
-    }
-    if (!woken && hidden()) {
-      schedule();
-      return;
-    }
-    busy = true;
-    try {
-      const s = await readHeadState(root, io, { gitFallback: files === fs });
-      if (stopped) return;
-      if (files === fs) saveHead(root, s, clock.now());
-      const changed = last !== null && s.signature !== last, before = lastSha;
-      last = s.signature;
-      lastSha = s.sha;
-      if (changed) {
-        quiet = clock.now();
-        period = base;
-        const move = Object.freeze({ before, after: s.sha, own: false });
-        for (const fn of [...subs.keys()]) {
-          try {
-            const r = fn?.(move);
-            if (typeof r?.catch === "function") r.catch(() => {});
-          } catch {}
-        }
-        if (pubTo && s.sha && s.sha !== before) {
-          const id = clock.setTimeout(() => {
-            outside.delete(id);
-            if (stopped || announced.has(move.after)) return;
-            remember(move.after);
-            try { pubTo.publish("git.head", { before: move.before, after: move.after, own: false }); } catch {}
-          }, HEAD_OUTSIDE_GRACE_MS);
-          outside.add(id);
-        }
-      }
-    } catch {
-      schedule();
-      return;
-    } finally {
-      busy = false;
-    }
-    if (again && !stopped) {
-      again = false;
-      void tick(true);
-      return;
-    }
-    schedule();
-  };
-  const wake = () => {
-    if (stopped) return;
-    quiet = clock.now();
-    period = base;
-    void tick(true);
-  };
-  const listening = typeof document !== "undefined" && typeof document.addEventListener === "function";
-  const visible = () => { if (!document.hidden) wake(); };
-  if (listening) document.addEventListener("visibilitychange", visible);
-  if (files === fs && typeof fs.watch === "function") {
-    void resolveGitDirs(root, io).then(dirs => {
-      if (!dirs || stopped) return;
-      const trigger = () => {
-        if (stopped || fsDeb !== null) return;
-        fsDeb = clock.setTimeout(() => {
-          fsDeb = null;
-          wake();
-        }, 250);
-        fsDeb?.unref?.();
-      };
-      for (const wp of new Set([dirs.dir, paths.join(dirs.commonDir, "refs", "heads")])) {
-        try {
-          const w = fs.watch(wp, { persistent: false }, trigger);
-          w.on?.("error", () => {});
-          detachers.push(() => { try { w.close(); } catch {} });
-        } catch {}
-      }
-    }).catch(() => {});
-  }
-  void tick(true);
-  return {
-    attach({ app = null, bus = null } = {}) {
-      if (stopped) return;
-      if (bus) channels.add(bus);
-      if (app && !apps.has(app)) {
-        apps.add(app);
-        if (typeof app.workspace?.on === "function") {
-          const ref = app.workspace.on("orbit-sync:pulled", wake);
-          detachers.push(() => app.workspace.offref?.(ref));
-        }
-      }
-      connect();
-    },
-    subscribe(listener, wanted) {
-      subs.set(listener, wanted);
-      recalc();
-      if (!busy) schedule();
-      let done = false;
-      return () => {
-        if (done) return;
-        done = true;
-        subs.delete(listener);
-        if (subs.size) {
-          recalc();
-          if (!busy) schedule();
-          return;
-        }
-        stopped = true;
-        if (timer !== null) clock.clearTimeout(timer);
-        if (fsDeb !== null) clock.clearTimeout(fsDeb);
-        timer = fsDeb = null;
-        for (const id of outside) clock.clearTimeout(id);
-        outside.clear();
-        for (const d of detachers.splice(0)) try { d(); } catch {}
-        onStop?.();
-        if (listening) document.removeEventListener("visibilitychange", visible);
-      };
-    },
-  };
-}
-
-function getGitClient(appOrCwd, options = {}) {
-  const isApp = appOrCwd && typeof appOrCwd === "object" && appOrCwd.vault;
-  const repoDir = isApp ? appOrCwd.vault.adapter?.getBasePath?.() || "" : String(appOrCwd || "");
-  if (!repoDir) throw new Error("getGitClient requires a vault app or repository directory.");
-  const shared = isApp ? __orbitUse("orbit-core/runtime/shared.js").getShared(appOrCwd) : null;
-  const pool = shared ? shared.gitClients : (globalThis[Symbol.for("orbit.gitClients.v1")] ||= new Map());
-  const key = paths.resolve(repoDir);
-  let client = pool.get(key);
-  if (client && !client._history.disposed) return client;
-  const h = new GitHistory({ root: key, ...options });
-  client = {
-    _history: h, readHead: () => readHeadOid(key), readBlob: s => h.readBlob(s), readBlobs: s => h.readBlobs(s),
-    diffTree: (f, t, o) => h.diffTree(f, t, o), logFile: (p, o) => h.fileLog(p, o?.limit), config: ks => readGitConfig(key, ks),
-    watchHead: (l, o = {}) => watchHead({ root: key, onChange: l, app: isApp ? appOrCwd : null, ...o }),
-    dispose() { if (pool.get(key) === client) pool.delete(key); h.dispose(); },
-  };
-  pool.set(key, client);
-  return client;
-}
-
-module.exports = {
-  GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
-  HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
-  resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
-  MOVES_INDEX_VERSION, createMovesIndex, trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
-};
-
-},
-"orbit-core/runtime/shared.js": (module, exports) => {
-"use strict";
-
-const ORBIT_SHARED_KEY = Symbol.for("orbit.shared.v1");
-const RESERVED_SLOTS = new Set(["slots", "owners", "__proto__", "constructor", "prototype"]);
-
-const dropSlot = (shared, slot, owner) => {
-  if (shared.slots.get(slot)?.owner !== owner) return;
-  shared.slots.delete(slot);
-  if (!RESERVED_SLOTS.has(slot)) delete shared[slot];
-};
-
-function getShared(app) {
-  const host = app && typeof app === "object" ? app : globalThis;
-  const existing = host[ORBIT_SHARED_KEY];
-  if (existing && existing.slots instanceof Map) return existing;
-  const registry = {
-    layout: null, accountStates: new Set(), router: null, sidebarGuards: null, flash: null,
-    gitClients: new Map(), kitRuntime: Object.create(null), slots: new Map(), owners: new Map(),
-  };
-  try { Object.defineProperty(host, ORBIT_SHARED_KEY, { value: registry, configurable: true, enumerable: false, writable: false }); }
-  catch { host[ORBIT_SHARED_KEY] = registry; }
-  return registry;
-}
-
-function registerShared(app, slot, value, owner = null) {
-  const shared = getShared(app), token = owner || Symbol(String(slot));
-  shared.slots.set(slot, { value, owner: token });
-  if (!RESERVED_SLOTS.has(slot)) shared[slot] = value;
-  let owned = shared.owners.get(token);
-  if (!owned) shared.owners.set(token, (owned = new Set()));
-  owned.add(slot);
-  return () => {
-    dropSlot(shared, slot, token);
-    const held = shared.owners.get(token);
-    if (held) { held.delete(slot); if (!held.size) shared.owners.delete(token); }
-  };
-}
-
-function releaseSharedOwner(app, owner) {
-  if (!owner) return;
-  const shared = getShared(app), held = shared.owners.get(owner);
-  if (held) {
-    for (const slot of held) dropSlot(shared, slot, owner);
-    shared.owners.delete(owner);
-  }
-  shared.router?.releaseOwner?.(owner);
-}
-
-module.exports = { ORBIT_SHARED_KEY, getShared, registerShared, releaseSharedOwner };
-
-},
-"orbit-core/node/git-binary.js": (module, exports) => {
-"use strict";
-
-const fs = require("node:fs");
-const paths = require("node:path");
-
-const INHERITED_GIT_ENV = Object.freeze(["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]);
-const POSIX_PREFIXES = [
-  "/usr/bin/", "/usr/local/bin/", "/bin/", "/opt/homebrew/bin/", "/opt/homebrew/cellar/git/",
-  "/usr/local/cellar/git/", "/opt/local/bin/", "/library/developer/commandlinetools/",
-  "/applications/xcode.app/", "/run/current-system/sw/bin/", "/nix/store/", "/home/linuxbrew/.linuxbrew/",
-];
-const WIN_PREFIXES = [
-  /^[a-z]:\/program files(?: \(x86\))?\/git\//i,
-  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
-  /^[a-z]:\/windows\/system32\//i,
-];
-const GIT_BINARY_MEMO_MS = 60000;
-const GIT_SHIM_PATH = "/usr/bin/git";
-const DARWIN_DEV_DIRS = Object.freeze(["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]);
-const GIT_SHIM_KEY = Symbol.for("orbit.gitHistory.gitShim.v1");
-const gitBinaryMemo = new WeakMap();
-
-function gitEnv() {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
-  for (const name of INHERITED_GIT_ENV) delete env[name];
-  return env;
-}
-
-function inside(folder, target) {
-  const rel = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
-  return !rel || (rel !== ".." && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel));
-}
-
-function isStandardGitLocation(target) {
-  const norm = String(target || "").replace(/\\/g, "/");
-  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(norm) || /(?:^|\/)\.\.(?:$|\/)/.test(norm)) return false;
-  if (/^[a-z]:\//i.test(norm)) return WIN_PREFIXES.some(re => re.test(norm));
-  if (!norm.startsWith("/")) return false;
-  const lower = norm.toLowerCase();
-  return POSIX_PREFIXES.some(p => lower.startsWith(p));
-}
-
-function trustedGit(value, app) {
-  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
-  const cand = value.trim();
-  if (/^(?:\\\\|\/\/)/.test(cand) || /^\\\\\?\\UNC\\/i.test(cand)) return null;
-  if (!/^git(?:\.exe)?$/i.test(cand.split(/[\\/]/).at(-1))) return null;
-  if (/^git(?:\.exe)?$/i.test(cand)) return cand;
-  if (!(paths.posix.isAbsolute(cand) || paths.win32.isAbsolute(cand)) || !isStandardGitLocation(cand)) return null;
-  let resolved = null;
-  try {
-    if (fs.existsSync(cand)) {
-      resolved = fs.realpathSync(cand);
-      if (!isStandardGitLocation(resolved)) return null;
-    }
-  } catch { return null; }
-  try {
-    const base = app?.vault?.adapter?.getBasePath?.();
-    if (typeof base === "string" && base) {
-      const real = e => { try { return fs.realpathSync(e); } catch { return e; } };
-      const targets = resolved ? [cand, resolved] : [cand];
-      if (targets.some(t => [base, real(base)].some(f => inside(f, t)))) return null;
-    }
-  } catch { return null; }
-  return cand;
-}
-
-const executable = (files, file) => { try { files.accessSync(file, files.constants?.X_OK ?? 1); return true; } catch { return false; } };
-
-function resolveGitShim(value, { platform = process.platform, env = process.env, files = fs, memo = (globalThis[GIT_SHIM_KEY] ||= new Map()) } = {}) {
-  if (platform !== "darwin" || (value !== "git" && value !== GIT_SHIM_PATH)) return value;
-  const once = (k, fn) => {
-    if (!memo.has(k)) { let f = null; try { f = fn(); } catch {} memo.set(k, f); }
-    return memo.get(k);
-  };
-  const pathHit = () => {
-    for (const f of String(env.PATH || "").split(":")) {
-      if (f && paths.posix.isAbsolute(f) && executable(files, paths.posix.join(f, "git"))) return paths.posix.join(f, "git");
-    }
-    return null;
-  };
-  const devHit = () => {
-    let dirs = typeof env.DEVELOPER_DIR === "string" && env.DEVELOPER_DIR ? [env.DEVELOPER_DIR] : null;
-    if (!dirs) try { dirs = [files.readlinkSync("/var/db/xcode_select_link")]; } catch { dirs = DARWIN_DEV_DIRS; }
-    for (const d of dirs) {
-      const c = paths.posix.join(d, "usr", "bin", "git");
-      if (isStandardGitLocation(c) && executable(files, c)) return c;
-    }
-    return null;
-  };
-  const shim = value === GIT_SHIM_PATH || once("path", pathHit) === GIT_SHIM_PATH;
-  return (shim && once("developer", devHit)) || value;
-}
-
-async function gitBinary(app, { now = Date.now, resolve = resolveGitShim } = {}) {
-  const key = app && typeof app === "object" ? app : null;
-  const cached = key ? gitBinaryMemo.get(key) : null;
-  if (cached && now() - cached.at <= GIT_BINARY_MEMO_MS) return cached.value;
-  const value = (async () => {
-    try {
-      let v = null;
-      try { v = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch {}
-      if (typeof v !== "string" || !v.trim()) {
-        const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
-        if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
-          try { v = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch {}
-        }
-      }
-      return resolve((typeof v === "string" && v.trim() && trustedGit(v, app)) || "git");
-    } catch { return "git"; }
-  })();
-  if (key) gitBinaryMemo.set(key, { value, at: now() });
-  return value;
-}
-
-module.exports = { GIT_BINARY_MEMO_MS, INHERITED_GIT_ENV, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit };
 
 },
 "orbit-collab-core/document-lifecycle.js": (module, exports) => {
@@ -20444,109 +23487,6 @@ module.exports = {
 };
 
 },
-"orbit-core/runtime/capabilities.js": (module, exports) => {
-"use strict";
-
-const MODES = Object.freeze(["collab", "standalone", "personal"]);
-const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
-const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
-
-function freezeCapabilityMap(entries) {
-  const view = {};
-  for (const [name, entry] of entries) {
-    Object.defineProperty(view, name, { enumerable: true, configurable: false, value: entry.value });
-  }
-  return Object.freeze(view);
-}
-
-function makeOrbitHandle(state) {
-  return Object.freeze({
-    get mode() { return state.mode; },
-    get modes() { return MODES; },
-    get capabilities() {
-      if (!state.cachedMap) state.cachedMap = freezeCapabilityMap(state.entries);
-      return state.cachedMap;
-    },
-    has(name) { return state.entries.has(String(name || "")); },
-    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
-    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
-    list() {
-      if (!state.cachedKeys) state.cachedKeys = Object.freeze([...state.entries.keys()]);
-      return state.cachedKeys;
-    },
-    isCollab() { return state.mode === "collab"; },
-    isStandalone() { return state.mode === "standalone"; },
-    isPersonal() { return state.mode === "personal"; },
-  });
-}
-
-function stateFor(holder) {
-  let state = REGISTRY.get(holder);
-  if (!state) {
-    state = { mode: "standalone", modeOwner: null, modeProvider: null, entries: new Map(), cachedMap: null, cachedKeys: null, handle: null };
-    state.handle = makeOrbitHandle(state);
-    REGISTRY.set(holder, state);
-    try { Object.defineProperty(holder, "orbit", { enumerable: true, configurable: false, get() { return state.handle; } }); }
-    catch { if (!holder.orbit) holder.orbit = state.handle; }
-  }
-  return state;
-}
-
-function orbitOf(app) {
-  if (!app || typeof app !== "object") {
-    return makeOrbitHandle({ mode: "standalone", modeOwner: null, entries: new Map(), cachedMap: null, cachedKeys: null });
-  }
-  return stateFor(app).handle;
-}
-
-function capabilityValue(rawValue) {
-  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
-  const proto = Object.getPrototypeOf(rawValue);
-  if (proto !== Object.prototype && proto !== null) return rawValue;
-  return Object.freeze(Object.create(proto, Object.getOwnPropertyDescriptors(rawValue)));
-}
-
-function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
-  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
-  const state = stateFor(app);
-  const pid = String(providerId || "").trim();
-  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
-  const token = ownerToken || Symbol(pid);
-  if (mode) {
-    if (!MODES.includes(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
-    const sameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
-    if (state.modeOwner && state.modeOwner !== token && !sameProvider && state.mode !== mode) {
-      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
-    }
-  }
-  const additions = [];
-  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
-    const key = String(rawKey || "").trim();
-    if (!key) throw new Error("Capability name must not be empty.");
-    if (rawValue === undefined || rawValue === null) continue;
-    const existing = state.entries.get(key);
-    if (existing && existing.token !== token && existing.providerId !== pid) {
-      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
-    }
-    additions.push([key, capabilityValue(rawValue)]);
-  }
-  if (mode) { state.mode = mode; state.modeOwner = token; state.modeProvider = { token, providerId: pid }; }
-  const ownedKeys = [];
-  for (const [key, value] of additions) { state.entries.set(key, { providerId: pid, token, value }); ownedKeys.push(key); }
-  const invalidate = () => { state.cachedMap = state.cachedKeys = null; };
-  invalidate();
-  return function unregister() {
-    for (const key of ownedKeys) if (state.entries.get(key)?.token === token) state.entries.delete(key);
-    if (state.modeOwner === token) { state.modeOwner = state.modeProvider = null; state.mode = "standalone"; }
-    invalidate();
-  };
-}
-
-const getCapability = (app, name) => orbitOf(app).capability(name);
-
-module.exports = { MODES, orbitOf, getCapability, registerCapabilities };
-
-},
 "orbit-identity/src/access.js": (module, exports) => {
 "use strict";
 
@@ -21721,2902 +24661,6 @@ module.exports = { sanitizeRenderedDom, renderSafeMarkdown, liveMarkdown, escape
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/changes.js");
-
-},
-"orbit-core/collab/changes.js": (module, exports) => {
-"use strict";
-
-const { normalize } = __orbitUse("orbit-core/collab/excerpt.js");
-const { lineDiff, diffKeys, trimTrailingSpace, MAX_EDITS } = __orbitUse("orbit-core/ui/diff.js");
-const { GitHistory, gitBinary } = __orbitUse("orbit-core/node/git-history.js");
-const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
-const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-core/collab/reveal.js");
-const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
-const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
-const { LOGIN_RE: LOGIN } = __orbitUse("orbit-core/runtime/login.js");
-
-registerCatalogs([__orbitUse("orbit-core/locales/shared/loading.js")]);
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const VIEW_GAP = 1800000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
-const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify", "orbit-personal"]);
-const SEEN_REG = Symbol.for("orbit.changesSeen.v1"), GIT_POOL_KEY = Symbol.for("orbit.changesGitPool.v1");
-const SEEN_SAVE_DELAY_MS = 1000, MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000;
-const gitPool = (globalThis[GIT_POOL_KEY] ||= new Map()), givenStates = new WeakMap();
-const headMarksCache = new WeakMap(), diffModelCache = new WeakMap();
-
-const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
-const validChange = c => Boolean(c) && typeof c === "object" && typeof c.path === "string" && c.path.length > 0
-  && (c.base === "" || SHA.test(c.base || "")) && SHA.test(c.head || "");
-const blobText = (blobs, spec) => { const b = spec ? blobs.get(spec) : null; return typeof b?.text === "string" ? normalize(b.text) : null; };
-const titleOf = p => String(p || "").split("/").at(-1).replace(/\.md$/i, "");
-const keyOf = c => `${c.base}:${c.head}:${c.path}`;
-const timeOf = v => Date.parse(v || "") || 0;
-const identityApi = app => { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; };
-const actorOf = app => { try { const l = identityApi(app)?.getActor?.(); return typeof l === "string" && LOGIN.test(l) ? l : ""; } catch { return ""; } };
-const report = (app, level, event, fields = {}) => {
-  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch {}
-};
-
-async function startupTurn(app, work) {
-  const slots = app && typeof app === "object" ? app[__orbitUse("orbit-core/runtime/startup.js").STARTUP_REGISTRY_KEY] : null;
-  if (!slots || typeof slots.gitSlot !== "function") return work();
-  let release = null;
-  try { release = await slots.gitSlot(); } catch {}
-  try { return await work(); } finally { release?.(); }
-}
-
-function enqueueRun(state, app, task) {
-  if (state.timer) { clearTimeout(state.timer); state.timer = null; }
-  state.leases++;
-  let held = true;
-  const release = () => { if (!held) return; held = false; state.leases--; state.onIdle?.(); };
-  return new Promise((resolve, reject) => {
-    const start = () => {
-      state.active++;
-      Promise.resolve().then(() => startupTurn(app, task)).then(resolve, reject).finally(() => {
-        state.active--;
-        const next = state.queue.shift();
-        if (next) next();
-        release();
-      });
-    };
-    if (state.active < MAX_GIT_CONCURRENCY) start();
-    else state.queue.push(start);
-  });
-}
-
-function poolFor(root, gitPath) {
-  const key = `${root}\0${gitPath || ""}`;
-  let entry = gitPool.get(key);
-  if (!entry || entry.git?.closed || entry.git?.disposed) {
-    entry = {
-      key, git: new GitHistory({ root, gitPath }), active: 0, leases: 0, queue: [], timer: null,
-      onIdle() {
-        if (this.active > 0 || this.queue.length > 0 || this.leases > 0) return;
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => {
-          this.timer = null;
-          if (!this.active && !this.queue.length && !this.leases && gitPool.get(key) === this) {
-            gitPool.delete(key);
-            try { this.git?.dispose(); } catch {}
-          }
-        }, GIT_IDLE_MS);
-        this.timer.unref?.();
-      },
-    };
-    gitPool.set(key, entry);
-  }
-  return entry;
-}
-
-async function resolveGitState(app, given) {
-  if (given) {
-    let state = givenStates.get(given);
-    if (!state) givenStates.set(given, (state = { active: 0, leases: 0, queue: [], timer: null, onIdle: null }));
-    return { state, git: given, pooled: null };
-  }
-  const root = app?.vault?.adapter?.getBasePath?.();
-  if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
-  const entry = poolFor(root, await gitBinary(app));
-  return { state: entry, git: entry.git, pooled: entry };
-}
-
-function runPooled(app, state, git, pooled, work) {
-  return enqueueRun(state, app, async () => {
-    try { return await work(git); }
-    catch (err) {
-      if (pooled && (err?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) gitPool.delete(pooled.key);
-      throw err;
-    }
-  });
-}
-
-async function withGit(app, work, given = null) {
-  if (given) return work(given);
-  const { state, git, pooled } = await resolveGitState(app, null);
-  return runPooled(app, state, git, pooled, work);
-}
-
-function movedPaths(app, from) {
-  return withGit(app, async git => {
-    const head = await git.head();
-    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
-    if (!(await git.exists(from))) return { head, paths: null };
-    const paths = new Set();
-    for (const e of await git.diff(from, head)) { paths.add(e.path); if (e.oldPath) paths.add(e.oldPath); }
-    return { head, paths };
-  });
-}
-
-function computeChanges(commits, path) {
-  const changes = [];
-  let open = null;
-  for (const c of commits) {
-    const entry = c.paths[0] || { status: "M", path, oldPath: path }, editor = c.login || "";
-    const session = parseTrailers(c.message).find(i => i.path === entry.path)?.session || "";
-    const joins = open && open.editor === editor && editor && c.parents[0] === open.head
-      && (c.at - open.last < VIEW_GAP || (session && session === open.session));
-    if (!joins) {
-      open = {
-        path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path,
-        base: entry.status === "A" ? "" : c.parents[0] || "", head: c.sha, editor,
-        at: c.at, firstAt: c.at, last: c.at, session, commits: 0,
-      };
-      changes.push(open);
-    }
-    open.path = entry.path;
-    open.head = c.sha;
-    open.last = open.at = c.at;
-    open.session ||= session;
-    open.commits++;
-    if (entry.status === "D") open = null;
-  }
-  return changes.reverse().map(({ last: _l, session: _s, at, firstAt, ...ch }) => ({
-    ...ch, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString(),
-  }));
-}
-
-async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
-  const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
-  const { state, git, pooled } = await resolveGitState(app, given);
-  return runPooled(app, state, git, pooled, async r => {
-    const commits = await r.noteLog(path, count);
-    return { changes: computeChanges(commits, path), full: commits.length >= count };
-  });
-}
-const listChanges = async (app, path, options = {}) => (await readHistory(app, path, options)).changes;
-
-async function readChange(app, change, { git: given = null } = {}) {
-  if (!validChange(change)) throw new Error(t("This change is unavailable."));
-  return withGit(app, async git => {
-    let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
-    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
-    let blobs = await git.blobs(specs);
-    if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
-      let resolved = "";
-      if (typeof git.noteLog === "function") {
-        try {
-          for (const c of await git.noteLog(change.path, 50)) {
-            const p = c.paths?.[0];
-            if (p?.status === "R" && p.oldPath) { resolved = p.oldPath; break; }
-            if (c.sha === change.base) break;
-          }
-        } catch {}
-      }
-      if (!resolved && typeof git.diff === "function") {
-        resolved = (await git.diff(change.base, change.head)).find(e => e.path === change.path && e.status === "R")?.oldPath || "";
-      }
-      oldPath = resolved;
-      if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
-    }
-    const baseSpec = change.base && oldPath ? `${change.base}:${oldPath}` : "";
-    const before = baseSpec ? blobText(blobs, baseSpec) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-    if (before === null && blobs.get(baseSpec)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
-    return { before: before ?? "", after, oldPath };
-  }, given);
-}
-
-async function readTexts(git, changes) {
-  const sides = c => [c.base && c.oldPath ? `${c.base}:${c.oldPath}` : "", `${c.head}:${c.path}`];
-  const blobs = await git.blobs(changes.flatMap(c => sides(c).filter(Boolean))), result = new Map();
-  for (const c of changes) {
-    const [a, b] = sides(c), before = a ? blobText(blobs, a) : "", after = blobText(blobs, b);
-    if (before !== null && after !== null) { result.set(c, { before, after }); continue; }
-    try { const r = await readChange(null, c, { git }); if (r.after !== null) result.set(c, { before: r.before, after: r.after }); } catch {}
-  }
-  return result;
-}
-
-function sizes(diff) {
-  let added = 0, removed = 0;
-  for (const h of diff.hunks) {
-    for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim()) removed++;
-    for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim()) added++;
-  }
-  return { added, removed };
-}
-function frontmatterEnd(lines) {
-  if (lines[0] !== "---") return -1;
-  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
-  return -1;
-}
-function headMarks(diff) {
-  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null, ready = diff.hunks.length === 0 || diff.hunks[0].words !== null;
-  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length && cached.wordsReady === ready) {
-    return cached.value;
-  }
-  const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
-  for (const h of diff.hunks) {
-    if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
-    const paired = new Map((h.words || []).map(p => [p.b, p]));
-    for (let j = h.b0; j < h.b1; j++) {
-      if (j <= skip || !diff.b[j].trim()) continue;
-      const pair = paired.get(j);
-      if (pair && pair.added.length && pair.added.every(([f, to]) => to - f < diff.b[j].length)) {
-        for (const [f, to] of pair.added) marks.push({ line: j, from: f, to });
-      } else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
-    }
-  }
-  const value = { lines: [...lines], marks, gaps: gaps.filter(l => l > skip) };
-  if (diff?.hunks) headMarksCache.set(diff.hunks, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, wordsReady: ready, value });
-  return value;
-}
-
-function lineMap(head, current) {
-  const map = new Map();
-  let prefix = 0;
-  while (prefix < head.length && prefix < current.length && head[prefix] === current[prefix]) { map.set(prefix, prefix); prefix++; }
-  if (prefix === head.length && prefix === current.length) return map;
-  let a = prefix, b = prefix;
-  for (const h of diffKeys(head, current, MAX_EDITS, trimTrailingSpace)) {
-    while (a < h.a0 && b < h.b0) map.set(a++, b++);
-    a = h.a1;
-    b = h.b1;
-  }
-  while (a < head.length && b < current.length) map.set(a++, b++);
-  return map;
-}
-
-function laneLayout(changes, gap = VIEW_GAP) {
-  const lane = changes.map(() => 0), edges = [], spans = [], last = new Map();
-  for (let i = changes.length - 1; i >= 0; i--) {
-    const c = changes[i], ed = c.editor || "", start = timeOf(c.firstAt || c.at), end = Math.max(start, timeOf(c.at));
-    let sp = last.get(ed);
-    if (!sp || start - sp.end >= gap) { sp = { start, end, members: [] }; spans.push(sp); last.set(ed, sp); }
-    sp.end = Math.max(sp.end, end);
-    sp.members.push(i);
-  }
-  const ends = [];
-  for (const sp of spans.sort((a, b) => a.start - b.start || b.members[0] - a.members[0])) {
-    let free = ends.findIndex(e => e < sp.start);
-    if (free < 0) free = ends.push(0) - 1;
-    ends[free] = sp.end;
-    sp.lane = free;
-    for (const i of sp.members) lane[i] = free;
-  }
-  const trunk = changes.map((_, i) => i).filter(i => lane[i] === 0);
-  for (let k = 0; k < trunk.length; k++) edges.push({ from: trunk[k], to: k ? trunk[k - 1] : -1, branch: -1 });
-  for (const sp of spans.filter(s => s.lane > 0)) {
-    const m = sp.members, oldest = m[0], newest = m.at(-1);
-    const before = trunk.find(i => i > oldest), after = trunk.findLast(i => i < newest);
-    if (before !== undefined) edges.push({ from: before, to: oldest, branch: oldest });
-    for (let k = 1; k < m.length; k++) edges.push({ from: m[k - 1], to: m[k], branch: oldest });
-    edges.push({ from: newest, to: after ?? -1, branch: oldest });
-  }
-  return { lanes: Math.max(1, ends.length), lane, edges };
-}
-
-function rangeKeys(keys, anchor, target, extend = false) {
-  const from = keys.indexOf(anchor), to = keys.indexOf(target);
-  return to < 0 ? [] : !extend || from < 0 ? [keys[to]] : keys.slice(Math.min(from, to), Math.max(from, to) + 1);
-}
-function netChange(changes) {
-  const s = [...changes].sort((a, b) => timeOf(a.at) - timeOf(b.at)), o = s[0], n = s.at(-1);
-  return { path: n.path, oldPath: o.oldPath ?? o.path, base: o.base, head: n.head, editor: n.editor, at: n.at, firstAt: o.firstAt || o.at };
-}
-const plainLine = text => String(text || "")
-  .replace(/^\s*(?:>\s*)*(?:[-*+]\s+(?:\[.\]\s+)?|\d{1,9}[.)]\s+|#{1,6}\s+)?/, "")
-  .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/!?\[\[([^\]]*)\]\]/g, "$1")
-  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/==|\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
-const clip = (text, limit = 40) => (text.length > limit ? `${text.slice(0, limit - 1)}\u2026` : text);
-const fragment = text => plainLine(text).replace(/^[\s\p{Ps}\p{Pd}\p{Po}]+|[\s\p{Pe}]+$/gu, "");
-
-function frontmatterKeys(lines, end, from, to, into) {
-  for (let idx = Math.max(from, 1), hi = Math.min(to, end); idx < hi; idx++) {
-    for (let i = idx; i > 0; i--) {
-      const k = /^([^\s#:-][^:]*):/.exec(lines[i])?.[1]?.trim();
-      if (k) { into.add(k); break; }
-    }
-  }
-}
-function changeSummary(diff, change = {}) {
-  if (!change.base) return { kind: "created", text: "", keys: [] };
-  const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b), keys = new Set();
-  let removed = "";
-  for (const h of diff.hunks) {
-    const pairs = new Map((h.words || []).map(p => [p.b, p])), gone = new Map((h.words || []).map(p => [p.a, p]));
-    frontmatterKeys(diff.b, endB, h.b0, h.b1, keys);
-    frontmatterKeys(diff.a, endA, h.a0, h.a1, keys);
-    for (let j = Math.max(h.b0, endB + 1); j < h.b1; j++) {
-      const pair = pairs.get(j), line = diff.b[j];
-      const text = pair ? fragment(pair.added.map(([f, to]) => line.slice(f, to)).join(" \u2026 ")) : plainLine(line);
-      if (text) return { kind: pair && pair.removed.length ? "changed" : "added", text: clip(text), keys: [] };
-    }
-    for (let i = Math.max(h.a0, endA + 1); i < h.a1 && !removed; i++) {
-      const pair = gone.get(i), line = diff.a[i];
-      removed = pair ? fragment(pair.removed.map(([f, to]) => line.slice(f, to)).join(" \u2026 ")) : plainLine(line);
-    }
-  }
-  if (removed) return { kind: "removed", text: clip(removed), keys: [] };
-  if (keys.size) return { kind: "properties", text: "", keys: [...keys] };
-  if (change.oldPath && change.oldPath !== change.path) return { kind: "renamed", text: titleOf(change.path), keys: [] };
-  return { kind: "none", text: "", keys: [] };
-}
-
-function propertyChanges(before, after) {
-  const a = before && typeof before === "object" ? before : {}, b = after && typeof after === "object" ? after : {}, list = [];
-  const text = v => clip(v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v), 28);
-  const items = v => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).map(text);
-  for (const key of [...new Set([...Object.keys(b), ...Object.keys(a)])]) {
-    const had = Object.hasOwn(a, key), has = Object.hasOwn(b, key);
-    if (had && has && JSON.stringify(a[key]) === JSON.stringify(b[key])) continue;
-    if (Array.isArray(a[key]) || Array.isArray(b[key])) {
-      const from = items(a[key]), to = items(b[key]);
-      const added = to.filter(i => !from.includes(i)), removed = from.filter(i => !to.includes(i));
-      list.push(added.length || removed.length ? { key, kind: "list", added, removed } : { key, kind: "changed", from: from.join(", "), to: to.join(", ") });
-    } else if (!had) list.push({ key, kind: "added", to: text(b[key]) });
-    else if (!has) list.push({ key, kind: "removed", from: text(a[key]) });
-    else {
-      let from = text(a[key]), to = text(b[key]);
-      const yr = /^(\d{4})-\d{2}-\d{2}/, yf = yr.exec(from)?.[1];
-      if (yf && yf === yr.exec(to)?.[1]) { from = from.slice(5); to = to.slice(5); }
-      list.push({ key, kind: "changed", from, to });
-    }
-  }
-  return list;
-}
-
-function headingsOf(lines, after = -1) {
-  const list = [];
-  let fence = null;
-  for (let i = after + 1; i < lines.length; i++) {
-    const m = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (m) {
-      if (!fence) fence = m[1];
-      else if (m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
-      continue;
-    }
-    const h = fence ? null : /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(lines[i]);
-    if (h) list.push({ line: i, level: h[1].length, text: plainLine(h[2]) });
-  }
-  return list;
-}
-function trailAt(headings, line) {
-  const trail = [];
-  let level = 7;
-  for (let i = headings.length - 1; i >= 0 && level > 1; i--) {
-    if (headings[i].line < line && headings[i].level < level) { trail.unshift(headings[i].text); level = headings[i].level; }
-  }
-  return trail;
-}
-function lineOwners(steps, { added = new Map(), removed = new Map() } = {}) {
-  for (const s of steps) {
-    const a = String(s.before ?? "").split("\n"), b = String(s.after ?? "").split("\n");
-    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), s.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), s.editor || "");
-    }
-  }
-  return { added, removed };
-}
-function hunkOwners(diff, h, owners) {
-  const found = new Set();
-  const scan = (lines, from, to, map) => {
-    for (let i = from; i < to; i++) {
-      if (!lines[i].trim()) continue;
-      const k = trimTrailingSpace(lines[i]);
-      if (map.has(k)) found.add(map.get(k));
-    }
-  };
-  scan(diff.a, h.a0, h.a1, owners.removed);
-  scan(diff.b, h.b0, h.b1, owners.added);
-  return [...found];
-}
-
-function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
-  const fullHunks = hunks === diff.hunks, optKey = `${props ? 1 : 0}:${context}:${minFold}`;
-  if (fullHunks && diff?.hunks) {
-    const e = diffModelCache.get(diff.hunks)?.get(optKey);
-    if (e && e.aLen === diff.a.length && e.bLen === diff.b.length && e.hunksLen === diff.hunks.length && e.firstB === diff.b[0] && e.lastB === diff.b.at(-1)) {
-      return e.result;
-    }
-  }
-  const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
-  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
-  const old = new Int32Array(diff.b.length).fill(-1);
-  let a = 0, b = 0;
-  for (const h of diff.hunks) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
-  while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
-  const shown = hunks.map(h => {
-    const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start);
-    return { h, a0, b0, a1: Math.max(a0, h.a1), b1: Math.max(b0, Math.min(h.b1, endB)) };
-  }).filter(s => s.a1 > s.a0 || s.b1 > s.b0);
-  const segments = [], headings = headingsOf(diff.b, skipB), result = { segments, headings, old };
-  if (shown.length) {
-    let block = null;
-    const open = line => segments.push((block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }));
-    const same = (f, to) => { for (let j = f; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
-    for (let k = 0; k <= shown.length; k++) {
-      const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
-      const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
-      if (prev) same(g0, head);
-      if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
-      else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
-      if (!next) break;
-      if (!block) open(next.b0);
-      same(tail, g1);
-      block.rows.push({ kind: "change", removed: range(next.a0, next.a1), added: range(next.b0, next.b1) });
-      block.hunks.push(next.h);
-    }
-  }
-  if (fullHunks && diff?.hunks) {
-    let bucket = diffModelCache.get(diff.hunks);
-    if (!bucket) diffModelCache.set(diff.hunks, (bucket = new Map()));
-    bucket.set(optKey, { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b.at(-1), result });
-  }
-  return result;
-}
-
-function storedSeen(app) {
-  let v = null;
-  try { v = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch {}
-  if (!v || typeof v !== "object" || !Number.isSafeInteger(v.since)) return null;
-  const notes = new Map();
-  if (v.notes && typeof v.notes === "object") {
-    for (const [k, at] of Object.entries(v.notes)) if (Number.isSafeInteger(at)) notes.set(k, at);
-  }
-  return { since: v.since, notes };
-}
-function seenRegistry(app) {
-  if (!app || typeof app !== "object") return null;
-  if (app[SEEN_REG]) return app[SEEN_REG];
-  const reg = { since: null, marks: new Map(), timer: null };
-  try { Object.defineProperty(app, SEEN_REG, { value: reg, configurable: true, enumerable: false, writable: false }); } catch {}
-  return reg;
-}
-function scheduleSeenSave(app, reg) {
-  if (reg.timer) return;
-  reg.timer = setTimeout(() => { reg.timer = null; flushSeen(app, reg); }, SEEN_SAVE_DELAY_MS);
-  reg.timer.unref?.();
-}
-function flushSeen(app, reg = app?.[SEEN_REG]) {
-  if (!reg) return;
-  if (reg.timer) { clearTimeout(reg.timer); reg.timer = null; }
-  if (!reg.marks.size && reg.since === null) return;
-  const stored = storedSeen(app), notes = stored?.notes || new Map();
-  for (const [k, at] of reg.marks) if (!(notes.get(k) >= at)) notes.set(k, at);
-  const since = stored?.since ?? reg.since ?? Date.now(), kept = [...notes].sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
-  try { app.saveLocalStorage?.(SEEN_KEY, { since, notes: Object.fromEntries(kept) }); reg.marks.clear(); reg.since = null; }
-  catch { scheduleSeenSave(app, reg); }
-}
-function lastSeen(app, actor, path) {
-  const reg = seenRegistry(app), stored = storedSeen(app);
-  if (!stored && reg && reg.since === null) { reg.since = Date.now(); scheduleSeenSave(app, reg); }
-  const base = stored || { since: reg?.since ?? Date.now(), notes: new Map() };
-  const marks = [...new Set([`${actor || ""}\0${path}`, `\0${path}`])].flatMap(k => [base.notes.get(k), reg?.marks.get(k)]).filter(Number.isSafeInteger);
-  return marks.length ? Math.max(...marks) : base.since;
-}
-function markSeen(app, actor, path, at = Date.now()) {
-  const reg = seenRegistry(app);
-  if (!reg || typeof path !== "string" || !path || !Number.isSafeInteger(at)) return;
-  const k = `${actor || ""}\0${path}`;
-  if (!(reg.marks.get(k) >= at)) reg.marks.set(k, at);
-  scheduleSeenSave(app, reg);
-}
-
-async function revealChange(app, change, options = {}) {
-  const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
-  const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
-  const open = { focus: options?.focus !== false, ...(options?.newLeaf ? { newLeaf: options.newLeaf } : {}) };
-  const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
-  const fallback = async () => { try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); } catch {} return false; };
-  if (!(typeof options?.valid === "function" ? options.valid : validChange)(change) || !file()) return fallback();
-  let texts;
-  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); }
-  catch { return fallback(); }
-  if (texts.after === null) return fallback();
-  const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
-  if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
-  const place = current => {
-    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(i => map.get(i)).filter(Number.isInteger);
-    for (const g of found.gaps) {
-      const at = map.get(Math.min(g, diff.b.length - 1)) ?? map.get(g - 1);
-      if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at);
-    }
-    const marks = found.marks.map(m => ({ ...m, line: map.get(m.line) })).filter(m => Number.isInteger(m.line));
-    return { lines, marks, first: Math.min(...lines, ...marks.map(m => m.line)) };
-  };
-  let saved;
-  try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
-  let spot = place(saved);
-  if (!Number.isFinite(spot.first)) return fallback();
-  let opened;
-  try { opened = await revealInNote(app, { path, line: spot.first, flash: false }, open); } catch { return fallback(); }
-  if (!opened?.ok) return fallback();
-  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(i => i.view?.file?.path === path)?.view;
-  const mode = view?.getMode?.();
-  if (mode === "source" && view.editor?.cm) {
-    const live = normalize(view.editor.cm.state.doc.toString());
-    if (live !== saved) spot = place(live);
-  }
-  const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
-  try {
-    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
-    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(m => m.line)], ms)) > 0;
-  } catch {}
-  return false;
-}
-
-function compareStamps(a, b) {
-  const parts = v => {
-    if (typeof v === "number" && Number.isFinite(v)) return [v, 0, 0, ""];
-    const m = String(v || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
-    return m ? [+m[1], +m[2], +m[3], m[4] || "~"] : [0, 0, 0, ""];
-  };
-  const pa = parts(a), pb = parts(b);
-  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  return pa[3] === pb[3] ? 0 : String(pa[3]).localeCompare(String(pb[3]), "en", { numeric: true });
-}
-const hubOf = app => (app[HUB] == null ? (app[HUB] = { version: 1, owners: [], active: null }) : app[HUB]?.version === 1 && Array.isArray(app[HUB].owners) ? app[HUB] : null);
-let ChangesView = null;
-const viewClass = () => (ChangesView ||= __orbitUse("orbit-core/collab/changes-view.js").ChangesView);
-
-function activate(app, hub, owner) {
-  const saved = [];
-  for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch {}
-  if (hub.active && hub.active !== owner) try { app.viewRegistry.unregisterView?.(VIEW); } catch {}
-  hub.active = owner;
-  if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
-  for (const e of saved) if (e.state) try { if (!e.leaf.getViewState?.()?.state?.path && e.state?.state?.path) void e.leaf.setViewState?.(e.state); } catch {}
-}
-function release(app, owner) {
-  const hub = app[HUB];
-  if (hub?.version !== 1 || !Array.isArray(hub.owners)) return;
-  hub.owners = hub.owners.filter(i => i !== owner);
-  if (hub.active !== owner) return;
-  hub.active = null;
-  try { app.viewRegistry.unregisterView(VIEW); } catch {}
-  const next = [...hub.owners].filter(i => i.plugin?._loaded !== false).sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
-  if (next) { activate(app, hub, next); return; }
-  if (owner.plugin?._userDisabled) try { app.workspace.detachLeavesOfType(VIEW); } catch {}
-  delete app[HUB];
-}
-function registerChangesView(plugin, options = {}) {
-  const app = plugin?.app, hub = typeof app?.viewRegistry?.registerView === "function" && typeof plugin.register === "function" ? hubOf(app) : null;
-  if (!hub) return false;
-  const stamp = options.stamp || plugin?.manifest?.version || "0.0.0";
-  let owner = hub.owners.find(i => i.plugin === plugin);
-  if (!owner) {
-    owner = { plugin, stamp, create: leaf => new (viewClass())(leaf) };
-    plugin.register(() => flushSeen(app));
-    hub.owners.push(owner);
-    plugin.register(() => release(app, owner));
-  } else owner.stamp = stamp;
-  if (!hub.active || compareStamps(owner.stamp, hub.active.stamp) > 0) activate(app, hub, owner);
-  return true;
-}
-function followPath(app, path) {
-  if (app?.vault?.getAbstractFileByPath?.(path)) return path;
-  try {
-    const cap = getCapability(app, "moves")?.resolve?.(path);
-    if (typeof cap === "string" && cap) return cap;
-    const next = identityApi(app)?.moves?.resolve?.(path);
-    return typeof next === "string" && next ? next : path;
-  } catch { return path; }
-}
-const leafPath = (app, leaf) => { try { const s = leaf?.getViewState?.()?.state?.path; return typeof s === "string" && s ? followPath(app, s) : ""; } catch { return ""; } };
-async function openChanges(app, path, options = {}) {
-  if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
-  const where = followPath(app, path), actor = actorOf(app), ws = app.workspace;
-  const since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, where);
-  const find = () => ws.getLeavesOfType(VIEW).find(l => leafPath(app, l) === where), existing = find();
-  if (!app?.[HUB]?.active && !app?.viewRegistry?.getViewCreatorByType?.(VIEW)) {
-    const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(p => p && p._loaded !== false);
-    if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
-  }
-  const leaf = existing || find() || ws.getLeaf("tab");
-  await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(validChange(options?.change) ? { change: options.change } : {}) } });
-  try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
-  markSeen(app, actor, where);
-  try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
-  return leaf;
-}
-
-module.exports = {
-  revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen,
-  headMarks, lineMap, sizes, validChange, laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf,
-  trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW, readHistory, readTexts, computeChanges, startupTurn,
-  followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf, NOTE_CHANGES_LIMIT: LIMIT,
-  VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS,
-};
-
-},
-"orbit-core/collab/changes-view.js": (module, exports) => {
-"use strict";
-
-const { ItemView, Notice, parseYaml, setIcon } = require("obsidian");
-const {
-  VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange,
-  revealChange, startupTurn, followPath, report, actorOf, identityApi, validChange, keyOf,
-  timeOf, titleOf, frontmatterEnd, laneLayout, rangeKeys, netChange, changeSummary,
-  propertyChanges, diffModel, lineOwners, hunkOwners, sizes,
-} = __orbitUse("orbit-core/collab/changes.js");
-const {
-  el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
-  button, avatarStack, relativeTime,
-} = __orbitUse("orbit-core/collab/ui-kit.js");
-const { lineDiff, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
-const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
-const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
-const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js");
-function ensureKitStyles(target, layer) {
-  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
-  if (!rt.KIT_LAYER_SOURCES.diff.length) {
-    rt.registerKitLayer("diff", [() => __orbitUse("orbit-core/styles/changes.css"), () => __orbitUse("orbit-core/styles/diff-view.css")]);
-  }
-  if (!rt.KIT_LAYER_SOURCES.people.length) {
-    rt.registerKitLayer("people", [() => __orbitUse("orbit-core/styles/collab-people.css")]);
-  }
-  return rt.ensureKitStyles(target, layer);
-}
-const { loadSurface, runBusy } = __orbitUse("orbit-core/ui/loading.js");
-const { sliceWork } = __orbitUse("orbit-core/runtime/frame.js");
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
-const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, DISPLAY_KEY = "orbit-changes-display", DAY_MS = 86400000;
-const ROW_PX = 44, LANE_GAP = 14, GRAPH_PAD = 11, SPLIT_W = 900, LINE_PX = 22, HEAD_PX = 34;
-const EAGER_ROWS = 160, UNFOLD = 20, TEXT_BATCH = 16, CHANGES_TEXT_CACHE_BYTES = 16 * 1048576;
-const HEAD_SETTLE = 1500, LAZY_MARGIN = 600, UNKNOWN_ED = "\u0000unknown", SVG_NS = "http://www.w3.org/2000/svg";
-const PLAIN_LANES = Object.freeze({
-  title: () => "",
-  name: ed => ed || t("Unknown"),
-  only: name => t("Only changes by {name}", { name }),
-  render: (p, ed) => el(p, "span", "orbit-person orbit-changes-unknown", ed ? ed.slice(0, 2).toUpperCase() : "?"),
-  author() {},
-});
-
-const sep = () => (language() === "en" ? ", " : "\u3001");
-const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}\u2026` : s);
-const specOf = (c, p) => `${c}:${p}`;
-const baseSpecOf = ch => (ch.base && (ch.oldPath ?? ch.path) ? specOf(ch.base, ch.oldPath ?? ch.path) : "EMPTY");
-const textBytes = p => 2 * (String(p.before ?? "").length + String(p.after ?? "").length);
-const errData = err => ({ data: { error: err?.name || "Error" } });
-const changesCap = app => { try { const v = getCapability(app, "changes"); return v && typeof v === "object" ? v : null; } catch { return null; } };
-const displayOf = app => { try { const v = app.loadLocalStorage?.(DISPLAY_KEY); return { props: v?.props === true, split: v?.split === true }; } catch { return { props: false, split: false }; } };
-
-function shownError(err, fb) {
-  if (err?.code === "ORBIT_LOAD_TIMEOUT") return err;
-  const msg = typeof err?.message === "string" ? err.message : "";
-  const known = [
-    t("Changes need a desktop vault that is a Git repository."),
-    t("This change is unavailable."),
-    t("This note is over 1 MiB, so its changes are not shown."),
-  ];
-  return known.includes(msg) ? err : new Error(fb);
-}
-function renamedPath(cur, to, from) {
-  if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
-  return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
-}
-function exactTime(at) {
-  const ms = timeOf(at);
-  if (!ms) return "";
-  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
-  catch { return new Date(ms).toLocaleString(); }
-}
-function stats(parent, size) {
-  const box = el(parent, "span", "orbit-changes-stats");
-  if (size) {
-    el(box, "span", "is-added", `+${size.added}`);
-    el(box, "span", "is-removed", `\u2212${size.removed}`);
-  }
-  return box;
-}
-function summaryText(s) {
-  if (!s) return "";
-  const map = {
-    created: () => t("Created the note"),
-    added: () => t("Added: {text}", { text: s.text }),
-    changed: () => t("Changed to: {text}", { text: s.text }),
-    removed: () => t("Removed: {text}", { text: s.text }),
-    properties: () => t("Changed properties: {keys}", { keys: s.keys.join(sep()) }),
-    renamed: () => t("Renamed to: {name}", { name: s.text }),
-  };
-  return (map[s.kind] || (() => t("No difference")))();
-}
-function lineText(parent, text, ranges, tag) {
-  const doc = parent.ownerDocument, span = el(parent, "span", "orbit-changes-text");
-  const marked = (ranges || []).reduce((sum, [f, to]) => sum + to - f, 0);
-  let at = 0;
-  if (marked && marked < text.trim().length) {
-    for (const [f, to] of ranges) {
-      if (f > at) span.append(text.slice(at, f));
-      const m = doc.createElement(tag);
-      m.textContent = text.slice(f, to);
-      span.appendChild(m);
-      at = to;
-    }
-  }
-  if (at < text.length) span.append(text.slice(at));
-  if (!text) span.append("\u200B");
-  return span;
-}
-function matterOf(lines, end, parse) {
-  if (end < 0) return {};
-  try { const v = parse(lines.slice(1, end).join("\n")); return v == null ? {} : typeof v === "object" && !Array.isArray(v) ? v : null; }
-  catch { return null; }
-}
-function edgePath(x1, y1, x2, y2, fork) {
-  if (x1 === x2) return `M${x1} ${y1}V${y2}`;
-  const b = Math.min(y1 - y2, ROW_PX), m = fork ? y1 - b / 2 : y2 + b / 2;
-  return fork ? `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y1 - b}V${y2}` : `M${x1} ${y1}V${y2 + b}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`;
-}
-function svg(parent, tag, attrs = {}, cls = "") {
-  const n = parent.ownerDocument.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  if (cls) n.setAttribute("class", cls);
-  parent.appendChild(n);
-  return n;
-}
-function uniqueChanges(list) {
-  const seen = new Map();
-  for (const c of list) if (c && !seen.has(keyOf(c))) seen.set(keyOf(c), c);
-  return [...seen.values()];
-}
-
-class ChangesView extends ItemView {
-  constructor(leaf) {
-    super(leaf);
-    Object.assign(this, {
-      path: "", since: 0, wanted: null, all: null, head: "", full: false, historyLimit: 0,
-      unseen: [], sinceChange: null, sinceSteps: [], appliedHistory: null, range: "all",
-      filter: new Set(), selected: [], anchor: "", display: displayOf(this.app), wide: null,
-      texts: new Map(), textCacheBytes: 0, facts: new Map(), factsPending: new Set(),
-      model: null, closed: false, rowSignatures: new WeakMap(), changes: [], offset: 0,
-      drawn: 0, layout: null, nodesEl: null, graph: null, more: null, headTimer: null,
-      stopHead: null, stopBus: null, git: null, lazy: new Map(), old: null, source: null,
-      session: null, lanes: PLAIN_LANES, historyState: null, historyNotes: [], notesEl: null,
-    });
-  }
-  getViewType() { return VIEW_TYPE; }
-  getIcon() { return "git-compare"; }
-  getDisplayText() { return this.path ? t("Changes to {name}", { name: titleOf(this.path) }) : t("Changes"); }
-  getState() { return { path: this.path, since: this.since }; }
-  _setPath(next) {
-    this.path = next;
-    this.retitle();
-    this.app.workspace?.requestSaveLayout?.();
-  }
-  _report(level, event, err) { report(this.app, level, event, err ? errData(err) : {}); }
-  _defer(prop, ms, fn) {
-    if (this.closed) return;
-    clearTimeout(this[prop]);
-    this[prop] = setTimeout(() => { this[prop] = null; fn(); }, ms);
-  }
-  _rows() { return [...this.rail.querySelectorAll(".orbit-changes-node-row")]; }
-  _rowEl(key) { return this._rows().find(r => r.dataset.key === key) || null; }
-
-  async setState(state, result) {
-    const rawPath = typeof state?.path === "string" ? state.path : "", path = rawPath ? followPath(this.app, rawPath) : "";
-    const fresh = path !== this.path, hasSince = Number.isSafeInteger(state?.since);
-    this.path = path;
-    if (hasSince) this.since = state.since;
-    this.wanted = validChange(state?.change) ? state.change : null;
-    await super.setState(state, result);
-    this.retitle();
-    if (rawPath && path !== rawPath) this.app.workspace?.requestSaveLayout?.();
-    if (path && (fresh || hasSince || this.wanted)) void this.read({ fresh });
-  }
-  async onOpen() {
-    const root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
-    this.closed = false;
-    root.replaceChildren();
-    root.classList.add("orbit-changes-view");
-    ensureKitStyles(doc, "diff");
-    ensureKitStyles(doc, "people");
-    root.style.setProperty("--orbit-changes-row", `${ROW_PX}px`);
-    root.style.setProperty("--orbit-changes-line", `${LINE_PX}px`);
-    this.bar = toolbar(el(root, "div", "orbit-changes-head"));
-    this.heading = this.bar.title("", { className: "orbit-changes-title" });
-    const cap = changesCap(this.app);
-    this.source = typeof cap?.open === "function" ? cap : null;
-    this.lanes = cap?.lanes || PLAIN_LANES;
-    const editorOf = k => (k === UNKNOWN_ED ? "" : k);
-    this.peopleIds = ed => ed || UNKNOWN_ED;
-    this.peopleFilter = avatarFilter(this.bar.end, {
-      title: this.lanes.title(), max: 6,
-      renderPerson: (p, k, o) => this.lanes.render(p, editorOf(k), o),
-      name: k => this.lanes.name(editorOf(k)),
-      label: k => this.lanes.only(this.lanes.name(editorOf(k))),
-      onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); },
-    });
-    this.people = this.peopleFilter.el;
-    this.people.classList.add("orbit-changes-people");
-    const addSeg = (opts, fold) => { const c = segmented(this.bar.end, opts); c.el.dataset.fold = fold; return c; };
-    this.rangeControl = addSeg({
-      label: t("Range"), value: this.range, onChange: id => this.setRange(id),
-      options: [{ id: "since", label: t("Since last look") }, { id: "week", label: t("Last 7 days") }, { id: "all", label: t("All") }],
-    }, "3");
-    this.contentControl = addSeg({
-      label: t("Content"), value: this.display.props ? "props" : "text",
-      onChange: id => this.setDisplay({ props: id === "props" }),
-      options: [{ id: "text", label: t("Body text") }, { id: "props", label: t("With properties") }],
-    }, "2");
-    this.layoutControl = addSeg({
-      label: t("Diff layout"), iconsOnly: true, value: this.display.split ? "split" : "unified",
-      onChange: id => this.setDisplay({ split: id === "split" }),
-      options: [{ id: "unified", icon: "rows-2", label: t("Unified") }, { id: "split", icon: "columns-2", label: t("Side by side") }],
-    }, "1");
-    this.highlightButton = button(this.bar.end, {
-      label: t("Highlight in the note"), icon: "highlighter", variant: "primary",
-      onClick: () => { void this.highlight(); },
-    });
-    this.highlightButton.dataset.action = "highlight";
-    const body = el(root, "div", "orbit-changes-body");
-    this.rail = el(body, "nav", "orbit-changes-rail");
-    this.rail.setAttribute("aria-label", t("History of changes"));
-    this.rail.addEventListener("keydown", e => this.railKey(e));
-    this.pane = el(body, "section", "orbit-changes-diff");
-    this.pane.setAttribute("aria-label", t("Changes"));
-    const timers = { setTimer: (fn, ms) => win.setTimeout(fn, ms), clearTimer: h => win.clearTimeout(h) };
-    this.railSurface = loadSurface(this.rail, {
-      skeleton: { shape: "rows", count: 8, avatar: true }, label: t("History of changes"),
-      render: h => this.renderRail(h),
-      renderEmpty: h => empty(h, { icon: "git-compare", text: t("No changes to this note yet.") }),
-      retry: () => { void this.historyLoad?.retry(); },
-    });
-    this.historyLoad = createLoadState({ ...timers, isEmpty: v => !v?.all?.length, onChange: snap => this.historyChanged(snap) });
-    this.diffSurface = loadSurface(this.pane, {
-      skeleton: { shape: "text", count: 10 }, label: t("Changes"),
-      render: (h, m) => this.renderDiff({ host: h, model: m, top: true }),
-      renderEmpty: h => this.renderPaneEmpty(h),
-      retry: () => { void this.diffLoad?.retry(); },
-    });
-    this.diffLoad = createLoadState({ ...timers, isEmpty: v => !v, onChange: snap => this.diffSurface?.update(snap) });
-    this.observer = new win.IntersectionObserver(e => this.reveal(e), { root: this.pane, rootMargin: `${LAZY_MARGIN}px 0px` });
-    this.resizer = new win.ResizeObserver(() => this.onResize());
-    this.resizer.observe(root);
-    this.registerEvent(this.app.vault.on("rename", (f, old) => {
-      const next = renamedPath(this.path, f?.path, old);
-      if (!next || next === this.path) return;
-      this._setPath(next);
-      if (!this.all) void this.read();
-    }));
-    const followMoved = () => {
-      if (this.closed || !this.path) return;
-      const moved = followPath(this.app, this.path);
-      if (moved && moved !== this.path) { this._setPath(moved); void this.read({ keep: true }); }
-    };
-    this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
-    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
-    this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
-    if (!this.source) {
-      try { this.stopBus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).subscribe(["git.head"], d => this.headChanged(d)); }
-      catch (err) { this.stopBus = null; this._report("info", "changes.bus-unavailable", err); }
-    }
-    this.renderTitle();
-  }
-  async onClose() {
-    this.closed = true;
-    clearTimeout(this.headTimer);
-    clearTimeout(this.commentsTimer);
-    this.headTimer = this.commentsTimer = this.versionComments = this.blobVersions = null;
-    for (const stop of [this.stopHead, this.stopBus]) {
-      try { stop?.(); } catch (err) { this._report("info", "changes.stop-failed", err); }
-    }
-    this.stopHead = this.stopBus = null;
-    for (const obj of [this.historyLoad, this.diffLoad, this.railSurface, this.diffSurface]) obj?.destroy();
-    for (const obs of [this.observer, this.resizer, this.more]) obs?.disconnect();
-    this.more = null;
-    for (const res of [this.git, this.session]) {
-      try { res?.dispose?.(); } catch (err) { this._report("info", "changes.dispose-failed", err); }
-    }
-    this.git = this.session = this.notesEl = this.model = null;
-    this.texts.clear();
-    this.textCacheBytes = 0;
-    this.facts.clear();
-    this.factsPending.clear();
-    this.lazy = new Map();
-    this.contentEl.replaceChildren();
-  }
-  onResize() {
-    if (this.closed || !this.layoutControl) return;
-    const w = this.contentEl.clientWidth;
-    if (!w || (w >= SPLIT_W) === this.wide) return;
-    this.wide = w >= SPLIT_W;
-    this.layoutControl.el.hidden = !this.wide;
-    this.bar.fit();
-    if (this.model && this.display.split) this.renderDiff();
-  }
-  get split() { return this.display.split && this.wide === true; }
-  glyph(name) {
-    const h = this.contentEl.ownerDocument.createElement("span");
-    try { setIcon(h, name); } catch {}
-    const g = h.querySelector("svg") || h;
-    g.setAttribute("aria-hidden", "true");
-    return g;
-  }
-  async reader() {
-    if (this.git) return this.git;
-    const root = this.app.vault.adapter?.getBasePath?.();
-    if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
-    const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
-    if (this.closed || this.git) {
-      git.dispose();
-      if (this.git) return this.git;
-      throw new Error(t("This change is unavailable."));
-    }
-    this.git = git;
-    let bus = null;
-    try { bus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app); } catch {}
-    try { this.stopHead = watchHead({ app: this.app, bus, root, onChange: () => this.queueHeadCheck() }); }
-    catch { this.stopHead = null; }
-    return git;
-  }
-  async sourceSession() {
-    if (this.session) return this.session;
-    const s = await this.source.open(this.app, { onChange: () => this.sourceChanged() });
-    if (this.closed || this.session) {
-      try { s?.dispose?.(); } catch {}
-      if (this.session) return this.session;
-      throw new Error(t("This change is unavailable."));
-    }
-    return (this.session = s);
-  }
-  sourceChanged() { if (this.all) this._defer("headTimer", HEAD_SETTLE, () => { void this.read({ keep: true }); }); }
-  async textReader() {
-    if (this.source) { const s = await this.sourceSession(); return cs => s.texts(cs); }
-    const git = await this.reader();
-    return cs => startupTurn(this.app, () => readTexts(git, cs));
-  }
-  async changeReader() {
-    if (this.source) { const s = await this.sourceSession(); return c => s.read(c); }
-    const git = await this.reader();
-    return c => startupTurn(this.app, () => readChange(this.app, c, { git }));
-  }
-  failedText() { return this.source?.failed?.() || t("Git could not read this note's history."); }
-  queueHeadCheck() { this._defer("headTimer", HEAD_SETTLE, () => { void this.headMoved(); }); }
-  queueComments() { this._defer("commentsTimer", 150, () => { void this.loadComments(); }); }
-  noteNames() { return new Set([this.path, ...(this.all || []).flatMap(c => [c.path, c.oldPath])].filter(p => typeof p === "string" && p)); }
-  headChanged(detail) {
-    if (this.closed || !SHA.test(this.head) || !SHA.test(detail?.after || "") || detail.after === this.head) return;
-    if (detail.before !== this.head) { this.queueHeadCheck(); return; }
-    const names = this.noteNames();
-    const hit = ["added", "modified", "deleted"].some(f => Array.isArray(detail[f]) && detail[f].some(p => names.has(p)));
-    if (hit) void this.read({ keep: true });
-    else this.head = detail.after;
-  }
-  async headMoved() {
-    if (this.closed || !this.git || !SHA.test(this.head)) return;
-    try {
-      const head = await this.git.head();
-      if (!head || head === this.head || this.closed) return;
-      const from = this.head, touched = await startupTurn(this.app, () => this.git.diff(from, head, [...this.noteNames()]));
-      if (this.closed || this.head !== from) return;
-      if (touched.length) await this.read({ keep: true });
-      else this.head = head;
-    } catch (err) { this._report("info", "changes.head-check-failed", err); }
-  }
-  read({ fresh = false, keep = false } = {}) {
-    const resolved = this.path ? followPath(this.app, this.path) : "";
-    if (resolved && resolved !== this.path) this._setPath(resolved);
-    if (fresh) {
-      this.filter.clear();
-      this.selected = [];
-      this.anchor = "";
-      this.facts.clear();
-      this.factsPending.clear();
-      this.all = this.model = this.appliedHistory = null;
-      this.drawn = 0;
-    }
-    if (!this.historyLoad || !this.path) return Promise.resolve(null);
-    const path = this.path, quiet = keep && Boolean(this.all);
-    const limit = keep && this.historyLimit > NOTE_CHANGES_LIMIT ? this.historyLimit : NOTE_CHANGES_LIMIT;
-    const history = this.historyLoad.request(({ signal }) => this.loadHistory({ path, limit, keep, signal }), { quiet });
-    if (!this.model) this.diffLoad.request(async ({ signal }) => { await history; return signal.aborted ? null : this.model; });
-    return history;
-  }
-  async loadHistory({ path, limit, keep, signal }) {
-    const started = Date.now();
-    try {
-      let found, head, extra = {};
-      if (this.source) {
-        found = await (await this.sourceSession()).history(path, { limit, signal });
-        head = String(found.revision || "");
-        extra = { state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
-      } else {
-        const git = await this.reader();
-        [found, head] = await Promise.all([readHistory(this.app, path, { limit, git }), git.head()]);
-        head ||= "";
-      }
-      if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
-      return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
-    } catch (err) {
-      if (signal.aborted) throw err;
-      this._report("warn", "changes.read-failed", err);
-      throw shownError(err, this.failedText());
-    }
-  }
-  historyChanged(snap) {
-    if (!this.closed && (snap.phase === "ready" || snap.phase === "empty") && snap.value) this.applyHistory(snap.value);
-    this.railSurface?.update(snap);
-  }
-  applyHistory(value) {
-    if (value === this.appliedHistory || value.path !== this.path) return;
-    this.appliedHistory = value;
-    this.historyState = value.state ?? null;
-    this.historyNotes = value.notes || [];
-    let all = value.all;
-    const wanted = this.wanted;
-    this.wanted = null;
-    let pick = wanted ? all.find(c => c.head === wanted.head && c.base === wanted.base) || all.find(c => c.head === wanted.head) : null;
-    let run = null;
-    if (wanted && pick && pick.base !== wanted.base) {
-      const real = all.filter(c => !c.extra), byHead = new Map(real.map(c => [c.head, c]));
-      const heads = new Set((Array.isArray(wanted.heads) ? wanted.heads : []).filter(h => typeof h === "string" && SHA.test(h)));
-      const covered = () => heads.size > 1 && [...heads].every(h => run.some(c => c.head === h));
-      run = [pick];
-      for (let n = byHead.get(pick.base); n && !run.includes(n) && !covered(); n = byHead.get(n.base)) {
-        run.push(n);
-        if (n.base === wanted.base) break;
-      }
-      if (run.at(-1).base !== wanted.base && !covered()) {
-        const from = real.indexOf(pick), first = real.findIndex(c => c.base === wanted.base);
-        const to = first >= 0 ? first + 1 : real.findIndex(c => c.head === wanted.base);
-        run = from >= 0 && to > from ? real.slice(from, to) : null;
-      }
-    }
-    if (wanted && !pick) {
-      pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true };
-      all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at));
-    }
-    const unchanged = value.keep && !pick && this.all && value.head === this.head
-      && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n");
-    this.full = value.full;
-    this.historyLimit = value.limit;
-    if (!unchanged) {
-      const before = this.selectionKey();
-      this.all = all;
-      this.head = value.head;
-      const actor = actorOf(this.app);
-      this.unseen = all.filter(c => this.isUnseen(c, actor));
-      const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
-      this.sinceChange = oldest && newest ? {
-        path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base,
-        head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at,
-      } : null;
-      this.sinceSteps = oldest ? all.filter(c => !c.extra && timeOf(c.at) >= timeOf(oldest.at)) : [];
-      const keys = new Set(all.map(keyOf)), valid = k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k));
-      if (pick) {
-        this.range = "all";
-        this.selected = (run || [pick]).map(keyOf);
-        this.anchor = this.selected[0];
-      } else if (!value.keep || !this.selected.length || !this.selected.every(valid)) {
-        const other = all.find(c => c.editor !== actor) || all[0];
-        this.range = this.sinceChange ? "since" : "all";
-        this.selected = this.sinceChange ? ["since"] : other ? [keyOf(other)] : [];
-        this.anchor = this.selected[0] || "";
-      }
-      this.renderTitle();
-      this.renderPeople();
-      if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
-      this.queueComments();
-    }
-    if (value.full && value.limit < VIEW_HISTORY_LIMIT) void Promise.resolve().then(() => this.extendHistory(value));
-  }
-  extendHistory(value) {
-    if (this.closed || this.appliedHistory !== value || value.path !== this.path) return null;
-    return this.historyLoad.request(({ signal }) => this.loadHistory({ path: this.path, limit: VIEW_HISTORY_LIMIT, keep: true, signal }), { quiet: true });
-  }
-  selectionKey() { const c = this.selection(); return c ? `${keyOf(c.change)}\n${c.steps.map(keyOf).join("\n")}` : ""; }
-  isUnseen(c, actor = actorOf(this.app)) { return !c.extra && (c.editor || "") !== actor && timeOf(c.at) > this.since; }
-  renderTitle() {
-    if (!this.heading) return;
-    this.heading.textContent = t("Changes to {name}", { name: titleOf(this.path) });
-    this.heading.title = this.path;
-  }
-  retitle() {
-    this.leaf.updateHeader?.();
-    this.titleEl?.setText?.(this.getDisplayText());
-    this.renderTitle();
-  }
-  nodesOf() {
-    const cut = this.range === "since" ? this.since : this.range === "week" ? Date.now() - 7 * DAY_MS : -Infinity;
-    return (this.all || []).filter(c => timeOf(c.at) > cut);
-  }
-  setRange(id) {
-    if (id === this.range || !this.all) return;
-    this.range = id;
-    const nodes = this.nodesOf(), keys = new Set(nodes.map(keyOf));
-    const kept = this.selected.length > 0 && this.selected.every(k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k)));
-    if (!kept) {
-      this.selected = this.sinceChange ? ["since"] : nodes[0] ? [keyOf(nodes[0])] : [];
-      this.anchor = this.selected[0] || "";
-    }
-    this.drawn = 0;
-    this.renderRail();
-    if (!kept) this.renderSelection();
-  }
-  setDisplay(patch) {
-    this.display = { ...this.display, ...patch };
-    try { this.app.saveLocalStorage?.(DISPLAY_KEY, this.display); } catch {}
-    if (this.model) this.renderDiff();
-  }
-  renderPeople() {
-    const eds = [...new Set((this.all || []).map(c => c.editor || ""))];
-    for (const l of [...this.filter]) if (!eds.includes(l)) this.filter.delete(l);
-    this.peopleFilter.update(eds.map(this.peopleIds));
-    this.peopleFilter.set([...this.filter].map(this.peopleIds));
-    this.people.hidden = eds.length < 2 || !this.lanes.title();
-    this.bar.fit();
-  }
-  dimmed(k, ed) { return this.filter.size > 0 && k !== "since" && !this.filter.has(ed); }
-  applyFilter() {
-    for (const r of this._rows()) r.classList.toggle("is-dimmed", this.dimmed(r.dataset.key, r.dataset.editor));
-    for (const n of this.graph?.querySelectorAll(".orbit-changes-node") || []) n.classList.toggle("is-dimmed", this.dimmed(n.dataset.key, n.dataset.editor));
-    if (this.model) this.renderDiff();
-  }
-  renderRail(host = this.railSurface?.content) {
-    if (!host || !this.all || this.closed) return;
-    const all = this.all, weekCut = Date.now() - 7 * DAY_MS;
-    this.rangeControl.setCount("since", all.filter(c => timeOf(c.at) > this.since).length);
-    this.rangeControl.setCount("week", all.filter(c => timeOf(c.at) > weekCut).length);
-    this.rangeControl.setCount("all", all.length);
-    this.rangeControl.set(this.range);
-    this.bar.fit();
-    this.changes = this.nodesOf();
-    this.offset = this.sinceChange ? 1 : 0;
-    if (!this.changes.length && !this.offset) {
-      this.more?.disconnect();
-      this.more = this.nodesEl = this.graph = null;
-      this.drawn = 0;
-      host.replaceChildren();
-      const emptyText = !all.length ? t("No changes to this note yet.")
-        : t(this.range === "since" ? "Nothing changed since you last looked." : "Nothing changed in the last 7 days.");
-      empty(host, {
-        icon: "git-compare", text: emptyText,
-        ...(all.length ? { action: { label: t("Show all changes"), variant: "quiet", size: "small", onClick: () => this.setRange("all") } } : {}),
-      });
-      return;
-    }
-    if (!this.nodesEl || this.nodesEl.parentNode !== host) {
-      host.replaceChildren();
-      this.more?.disconnect();
-      this.nodesEl = makeRows(host, { cols: "20px minmax(0, 1fr) auto auto" });
-      this.nodesEl.classList.add("orbit-changes-nodes");
-      this.nodesEl.setAttribute("role", "listbox");
-      this.nodesEl.setAttribute("aria-multiselectable", "true");
-      this.nodesEl.setAttribute("aria-label", t("History of changes"));
-      this.graph = svg(this.nodesEl, "svg", { width: GRAPH_PAD * 2, height: ROW_PX, "aria-hidden": "true" }, "orbit-changes-graph");
-      this.more = sentinel(host, { root: this.rail, more: () => this.drawMore(), label: left => t("Show {count} older changes", { count: left }) });
-    }
-    this.layout = laneLayout(this.changes);
-    const width = GRAPH_PAD * 2 + (this.layout.lanes - 1) * LANE_GAP;
-    this.nodesEl.style.setProperty("--orbit-changes-graph", `${width}px`);
-    this.graph.setAttribute("width", String(width));
-    this.syncRows(Math.max(this.drawn, nextCount(0, this.changes.length)));
-    if (!this.historyNotes.length) { this.notesEl?.remove(); this.notesEl = null; }
-    else {
-      if (!this.notesEl || this.notesEl.parentNode !== host) this.notesEl = el(host, "div", "orbit-changes-notes");
-      else host.appendChild(this.notesEl);
-      this.notesEl.replaceChildren();
-      for (const note of this.historyNotes) el(this.notesEl, "p", "orbit-ui-meta orbit-changes-note", String(note));
-    }
-  }
-  drawMore() { if (this.nodesEl && !this.closed) this.syncRows(nextCount(this.drawn, this.changes.length)); }
-  syncRows(count) {
-    const total = this.changes.length, drawn = Math.min(total, count);
-    const keys = [...(this.offset ? ["since"] : []), ...this.changes.slice(0, drawn).map(keyOf)];
-    const existing = new Map(this._rows().map(r => [r.dataset.key, r]));
-    let prev = this.graph;
-    keys.forEach((key, pos) => {
-      const idx = this.offset ? pos - 1 : pos;
-      let row = existing.get(key);
-      if (row) existing.delete(key);
-      else {
-        row = makeRow(this.nodesEl, { selected: this.selected.includes(key), onOpen: e => this.pick(key, Boolean(e?.shiftKey)) });
-        row.classList.add("orbit-changes-node-row");
-        row.removeAttribute("aria-current");
-        row.setAttribute("role", "option");
-      }
-      this.fillNode(row, idx);
-      if (prev.nextSibling !== row) this.nodesEl.insertBefore(row, prev.nextSibling);
-      prev = row;
-    });
-    for (const r of existing.values()) r.remove();
-    this.drawn = drawn;
-    this.markSelection();
-    this.drawGraph();
-    this.more?.update(total - drawn);
-    const missing = this.changes.slice(0, drawn).filter(c => !this.facts.has(keyOf(c)));
-    if (this.offset && !this.facts.has(keyOf(this.sinceChange))) missing.push(this.sinceChange);
-    void this.loadFacts(missing);
-  }
-  nodeSignature(idx) {
-    const since = idx < 0, c = since ? this.sinceChange : this.changes[idx], f = this.facts.get(keyOf(c));
-    const shown = f ? [f.added, f.removed, summaryText(f.summary)] : [];
-    if (since) return JSON.stringify(["since", keyOf(c), ...shown, this.unseen.map(i => [i.editor || "", this.lanes.name(i.editor || "")])]);
-    return JSON.stringify([keyOf(c), ...shown, this.lanes.name(c.editor || ""), relativeTime(timeOf(c.at)), this.versionComments?.get(keyOf(c))?.length || 0, language()]);
-  }
-  async loadComments() {
-    const path = this.path, comments = this.source ? null : identityApi(this.app)?.comments;
-    let threads = [];
-    try {
-      if (path && typeof this.source?.threads === "function") threads = await this.source.threads(this.app, path);
-      else if (path && typeof comments?.pathThreads === "function") threads = await comments.pathThreads(path);
-    } catch {}
-    if (this.closed || path !== this.path) return;
-    const ordered = (this.all || []).filter(c => !c.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at));
-    const recorded = threads.some(th => (th.comments || []).some(c => c.origin?.recorded && c.origin.version?.blob));
-    const versions = recorded ? await this.versionBlobs(ordered) : null;
-    if (this.closed || path !== this.path) return;
-    const byKey = new Map();
-    for (const thread of threads) {
-      for (const c of thread.comments || []) {
-        const at = Date.parse(c.origin?.at || c.createdAt || "");
-        if (!Number.isFinite(at) || c.deleted) continue;
-        const blob = c.origin?.recorded ? c.origin.version?.blob || "" : "";
-        let owner = blob && versions ? versions.get(blob) || ordered.find(ch => timeOf(ch.at) >= at) || null : null;
-        if (!blob || !versions) {
-          for (const ch of ordered) { if (timeOf(ch.at) <= at) owner = ch; else break; }
-        }
-        if (!owner) continue;
-        const k = keyOf(owner);
-        if (!byKey.has(k)) byKey.set(k, []);
-        byKey.get(k).push({ thread, comment: c });
-      }
-    }
-    const sig = JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])]));
-    if (sig === this.commentsSignature) return;
-    this.commentsSignature = sig;
-    this.versionComments = byKey;
-    if (this.nodesEl) this.syncRows(this.drawn);
-    if (this.model) this.renderDiff();
-  }
-  async versionBlobs(ordered) {
-    const key = ordered.map(c => specOf(c.head, c.path)).join("\n");
-    if (this.blobVersions?.key === key) return this.blobVersions.map;
-    let found = null;
-    try {
-      if (this.source) {
-        const s = await this.sourceSession(), m = typeof s.versions === "function" ? await s.versions(ordered) : null;
-        if (m instanceof Map) found = m;
-      } else {
-        const git = await this.reader(), specs = ordered.filter(c => SHA.test(c.head) && c.path).map(c => [specOf(c.head, c.path), c]);
-        const res = await git.blobs(specs.map(([s]) => s), { check: true });
-        found = new Map();
-        for (const [s, c] of specs) { const id = res.get(s)?.id; if (id && !found.has(id)) found.set(id, c); }
-      }
-    } catch {}
-    if (found) this.blobVersions = { key, map: found };
-    return found;
-  }
-  versionNotes(host) {
-    const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];
-    if (!list.length) return;
-    const box = el(host, "section", "orbit-changes-comments");
-    box.setAttribute("aria-label", t("Comments written on this version"));
-    el(box, "h4", "orbit-changes-comments-title", t("Comments written on this version ({count})", { count: list.length }));
-    for (const { thread, comment } of list) {
-      const item = el(box, "article", "orbit-changes-comment"), head = el(item, "div", "orbit-changes-comment-head");
-      this.lanes.author(head, comment);
-      el(head, "span", "orbit-changes-comment-time", relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
-      el(item, "p", "orbit-changes-comment-body", clip(String(comment.body || ""), 240));
-      const quote = String(comment.origin?.quote || "");
-      if (quote) el(item, "blockquote", "orbit-changes-comment-quote", clip(quote, 300));
-      button(item, {
-        label: t("Open the thread"), icon: "message-square", variant: "link", size: "small",
-        onClick: () => {
-          const api = this.app.plugins?.plugins?.["orbit-comments"]?.api, target = { topicId: thread.id, commentId: comment.id };
-          const fail = e => new Notice(shownError(e, t("This change is unavailable.")));
-          const call = typeof this.source?.reveal === "function" ? this.source.reveal(this.app, target)
-            : typeof api?.reveal === "function" ? api.reveal(target) : null;
-          if (call) void Promise.resolve(call).catch(fail);
-        },
-      }).dataset.action = "open-thread";
-    }
-  }
-  fillNode(row, idx) {
-    const since = idx < 0, c = since ? this.sinceChange : this.changes[idx], key = since ? "since" : keyOf(c);
-    const ed = since ? "" : c.editor || "", facts = this.facts.get(keyOf(c));
-    Object.assign(row.dataset, { key, change: since ? "since" : c.head, editor: ed, lane: String(since ? 0 : this.layout.lane[idx]) });
-    if (!since) {
-      row.classList.toggle("is-unseen", this.isUnseen(c));
-      row.classList.toggle("is-dimmed", this.dimmed(key, ed));
-    }
-    const sig = this.nodeSignature(idx);
-    if (this.rowSignatures.get(row) === sig) return row;
-    this.rowSignatures.set(row, sig);
-    row.replaceChildren();
-    const lead = cell(row, "mod-icon");
-    if (since) {
-      el(lead, "span", "orbit-changes-since-icon").appendChild(this.glyph("history"));
-      cell(row, "mod-title", t("Since you last looked"));
-      cell(row, "mod-meta");
-      stats(cell(row, "mod-num"), facts);
-      const detail = cell(row, "mod-detail"), eds = [...new Set(this.unseen.map(i => i.editor || ""))];
-      avatarStack(detail, eds, { renderPerson: (p, l) => this.lanes.render(p, l, {}) });
-      el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} \u00b7 ${eds.map(l => this.lanes.name(l)).join(sep())}`);
-      return row;
-    }
-    this.lanes.render(lead, ed, {});
-    cell(row, "mod-title", this.lanes.name(ed));
-    cell(row, "mod-meta", relativeTime(timeOf(c.at))).title = exactTime(c.at);
-    stats(cell(row, "mod-num"), facts);
-    const detail = cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
-    detail.title = detail.textContent;
-    const notes = this.versionComments?.get(key)?.length || 0;
-    if (notes) {
-      const mark = el(detail, "span", "orbit-changes-comment-mark");
-      const label = t("{count} comments were written on this version", { count: notes });
-      mark.appendChild(this.glyph("message-square"));
-      el(mark, "span", "", String(notes));
-      mark.setAttribute("role", "img");
-      mark.setAttribute("aria-label", label);
-      mark.title = label;
-      detail.prepend(mark);
-    }
-    return row;
-  }
-  drawGraph() {
-    if (!this.graph || !this.layout) return;
-    const { lane, edges } = this.layout, offset = this.offset, graph = this.graph;
-    const w = Number(graph.getAttribute("width")), h = (this.drawn + offset) * ROW_PX;
-    const x = i => GRAPH_PAD + (i < 0 ? 0 : lane[i]) * LANE_GAP;
-    const y = i => (i < 0 ? 0 : i + offset) * ROW_PX + ROW_PX / 2;
-    const hueOf = typeof this.lanes.hue === "function" ? this.lanes.hue : personColor;
-    const tint = (n, l) => { if (l) n.style.setProperty("--orbit-person-hue", String(hueOf(l))); else n.classList.add("is-unknown"); return n; };
-    graph.replaceChildren();
-    graph.setAttribute("height", String(h));
-    graph.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    for (const e of edges) {
-      if (e.to >= this.drawn || (e.to < 0 && !offset)) continue;
-      const y1 = e.from < this.drawn ? y(e.from) : h + ROW_PX, br = e.branch >= 0;
-      const p = svg(graph, "path", { d: edgePath(x(e.from), y1, x(e.to), y(e.to), br && e.to === e.branch) }, `orbit-changes-edge${br ? " is-branch" : ""}`);
-      if (br) tint(p, this.changes[e.branch].editor || "");
-    }
-    const node = (i, key, ed, state) => {
-      const g = svg(graph, "g", { transform: `translate(${x(i)} ${y(i)})` }, `orbit-changes-node ${state}`);
-      if (i >= 0) tint(g, ed);
-      Object.assign(g.dataset, { key, editor: ed });
-      g.classList.toggle("is-selected", this.selected.includes(key));
-      g.classList.toggle("is-dimmed", this.dimmed(key, ed));
-      svg(g, "circle", { r: 8.5 }, "orbit-changes-halo");
-      if (i < 0) svg(g, "rect", { x: -4.5, y: -4.5, width: 9, height: 9, rx: 1.5, transform: "rotate(45)" }, "orbit-changes-mark");
-      else svg(g, "circle", { r: 4.5 }, "orbit-changes-mark");
-    };
-    if (offset) node(-1, "since", "", "is-since");
-    for (let i = 0; i < this.drawn; i++) {
-      const c = this.changes[i];
-      node(i, keyOf(c), c.editor || "", this.isUnseen(c) ? "is-unseen" : "is-seen");
-    }
-  }
-  async loadFacts(list) {
-    const wanted = uniqueChanges(list).filter(c => !this.facts.has(keyOf(c)) && !this.factsPending.has(keyOf(c)));
-    if (!wanted.length || this.closed) return;
-    for (const c of wanted) this.factsPending.add(keyOf(c));
-    let texts;
-    try { texts = await (await this.textReader())(wanted); }
-    catch (err) { for (const c of wanted) this.factsPending.delete(keyOf(c)); this._report("info", "changes.facts-failed", err); return; }
-    if (this.closed) return;
-    await sliceWork([...texts], ([c, pair]) => {
-      const k = keyOf(c), diff = lineDiff(pair.before, pair.after, { words: false, oidA: baseSpecOf(c), oidB: specOf(c.head, c.path) });
-      this.facts.set(k, { ...sizes(diff), summary: changeSummary(diff, c) });
-      this.factsPending.delete(k);
-      if (this.closed || !this.nodesEl) return;
-      if (this.sinceChange && k === keyOf(this.sinceChange)) { const s = this._rowEl("since"); if (s) this.fillNode(s, -1); }
-      const idx = this.changes.findIndex(i => keyOf(i) === k), r = idx >= 0 ? this._rowEl(k) : null;
-      if (r) this.fillNode(r, idx);
-    }, { win: this.contentEl.ownerDocument.defaultView });
-    for (const c of wanted) this.factsPending.delete(keyOf(c));
-  }
-  pick(key, extend = false) {
-    const order = this._rows().map(r => r.dataset.key).filter(i => i !== "since");
-    if (extend && key !== "since" && this.anchor) this.selected = rangeKeys(order, this.anchor === "since" ? order[0] : this.anchor, key, true);
-    else { this.selected = [key]; this.anchor = key; }
-    this.markSelection(key);
-    this.renderSelection();
-  }
-  markSelection(focus = this.anchor) {
-    const rows = this._rows();
-    const stop = rows.find(r => r.dataset.key === focus) || rows.find(r => this.selected.includes(r.dataset.key)) || rows[0] || null;
-    for (const r of rows) {
-      const on = this.selected.includes(r.dataset.key);
-      r.classList.toggle("is-selected", on);
-      r.setAttribute("aria-selected", String(on));
-      r.tabIndex = r === stop ? 0 : -1;
-    }
-    for (const n of this.graph?.querySelectorAll(".orbit-changes-node") || []) n.classList.toggle("is-selected", this.selected.includes(n.dataset.key));
-  }
-  railKey(e) {
-    const rows = this._rows(), at = rows.indexOf(e.target.closest?.(".orbit-changes-node-row"));
-    if (at < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const idx = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
-    rows[idx].focus();
-    this.pick(rows[idx].dataset.key, e.shiftKey);
-  }
-  selection() {
-    if (this.selected[0] === "since") return this.sinceChange ? { since: true, steps: this.sinceSteps, change: this.sinceChange } : null;
-    const steps = (this.all || []).filter(c => this.selected.includes(keyOf(c)));
-    return steps.length ? { since: false, steps, change: steps.length === 1 ? steps[0] : netChange(steps) } : null;
-  }
-  renderSelection() {
-    if (!this.diffLoad) return Promise.resolve(null);
-    const chosen = this.selection();
-    if (!chosen) { this.model = null; return this.diffLoad.request(async () => null, { keepValue: false }); }
-    return this.diffLoad.request(({ signal, progress }) => this.loadModel(chosen, { signal, progress }));
-  }
-  keepText(key, pair) {
-    const bytes = textBytes(pair);
-    if (this.texts.has(key)) { this.textCacheBytes -= this.texts.get(key).bytes; this.texts.delete(key); }
-    if (bytes > CHANGES_TEXT_CACHE_BYTES) return;
-    this.texts.set(key, { before: pair.before, after: pair.after, bytes });
-    this.textCacheBytes += bytes;
-    for (const [old, e] of this.texts) {
-      if (this.textCacheBytes <= CHANGES_TEXT_CACHE_BYTES) break;
-      this.texts.delete(old);
-      this.textCacheBytes -= e.bytes;
-    }
-  }
-  async loadModel(chosen, { signal, progress }) {
-    const started = Date.now();
-    try {
-      const readMany = await this.textReader(), readOne = await this.changeReader();
-      const eds = new Set(chosen.steps.map(s => s.editor || ""));
-      const needed = uniqueChanges([chosen.change, ...(eds.size > 1 ? chosen.steps : [])]), local = new Map();
-      for (const c of needed) { const kept = this.texts.get(keyOf(c)); if (kept) local.set(keyOf(c), kept); }
-      const missing = needed.filter(c => !local.has(keyOf(c)));
-      for (let i = 0; i < missing.length; i += TEXT_BATCH) {
-        if (signal.aborted || this.closed) return null;
-        for (const [c, pair] of await readMany(missing.slice(i, i + TEXT_BATCH))) { local.set(keyOf(c), pair); this.keepText(keyOf(c), pair); }
-        if (missing.length > TEXT_BATCH) progress({ done: Math.min(i + TEXT_BATCH, missing.length), total: missing.length });
-      }
-      if (signal.aborted || this.closed) return null;
-      let texts = local.get(keyOf(chosen.change));
-      if (!texts) {
-        const s = await readOne(chosen.change);
-        texts = { before: s.before, after: s.after ?? "" };
-        local.set(keyOf(chosen.change), texts);
-        this.keepText(keyOf(chosen.change), texts);
-      }
-      const owners = eds.size > 1 ? await this.lineOwnersOf(chosen.steps, local, signal) : { only: [...eds][0] ?? "" };
-      if (!owners || signal.aborted || this.closed) return null;
-      const diff = lineDiff(texts.before, texts.after, { words: false, oidA: baseSpecOf(chosen.change), oidB: specOf(chosen.change.head, chosen.change.path) });
-      report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
-      return { chosen, diff, owners, size: sizes(diff), hunkOwnersCache: new WeakMap() };
-    } catch (err) {
-      if (signal.aborted) throw err;
-      this._report("warn", "changes.diff-failed", err);
-      throw shownError(err, this.failedText());
-    }
-  }
-  async lineOwnersOf(steps, local, signal) {
-    const owners = { added: new Map(), removed: new Map() };
-    const ordered = [...steps].reverse().map(s => {
-      const p = local.get(keyOf(s));
-      return p && typeof p.after === "string" ? { before: p.before, after: p.after, editor: s.editor || "" } : null;
-    }).filter(Boolean);
-    const { done } = await sliceWork(ordered, s => { lineOwners([s], owners); }, { win: this.contentEl.ownerDocument.defaultView, signal });
-    return done ? owners : null;
-  }
-  ownersOf(h) {
-    const { owners, diff, hunkOwnersCache } = this.model;
-    if (owners.only !== undefined) return [owners.only];
-    let c = hunkOwnersCache?.get(h);
-    if (!c) { c = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, c); }
-    return c;
-  }
-  renderPaneEmpty(host) {
-    if (!this.all || this.all.length) return;
-    if (typeof this.source?.empty === "function") this.source.empty(host, this.historyState);
-    else empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
-  }
-  renderDiff({ host = this.diffSurface?.content, model = this.model, top = false } = {}) {
-    if (!host || !model || this.closed) return;
-    this.model = model;
-    const { diff } = model, scroll = top ? 0 : this.pane.scrollTop;
-    this.observer.disconnect();
-    this.lazy = new Map();
-    host.replaceChildren();
-    this.pane.classList.toggle("is-split", this.split);
-    this.caption(host);
-    this.versionNotes(host);
-    const hunks = this.filter.size ? diff.hunks.filter(h => this.ownersOf(h).some(l => this.filter.has(l))) : diff.hunks;
-    let props = this.display.props;
-    if (!props) {
-      const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b);
-      if (hunks.some(h => h.a0 <= endA || h.b0 <= endB)) {
-        const before = matterOf(diff.a, endA, parseYaml), after = matterOf(diff.b, endB, parseYaml);
-        if (before && after) this.properties(host, propertyChanges(before, after));
-        else props = true;
-      }
-    }
-    const shown = diffModel(diff, { hunks, props });
-    this.old = shown.old;
-    if (!diff.hunks.length) empty(host, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
-    else if (!shown.segments.length) {
-      empty(host, this.filter.size && !hunks.length ? this.lanes.none() : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
-    }
-    let rows = 0;
-    for (const seg of shown.segments) {
-      if (seg.type === "fold") { this.fold(host, seg); continue; }
-      const box = el(host, "div", "orbit-changes-block");
-      const count = seg.rows.reduce((s, r) => s + (r.kind === "change" ? (this.split ? Math.max(r.removed.length, r.added.length) : r.removed.length + r.added.length) : 1), 0);
-      box.dataset.owners = [...new Set(seg.hunks.flatMap(h => this.ownersOf(h)))].join(" ");
-      if (rows < EAGER_ROWS) this.fillBlock(box, seg);
-      else {
-        box.classList.add("is-pending");
-        box.style.minHeight = `${count * LINE_PX + HEAD_PX}px`;
-        this.lazy.set(box, seg);
-        this.observer.observe(box);
-      }
-      rows += count;
-    }
-    this.pane.scrollTop = scroll;
-  }
-  reveal(entries) {
-    for (const e of entries) {
-      const seg = e.isIntersecting ? this.lazy?.get(e.target) : null;
-      if (!seg) continue;
-      this.lazy.delete(e.target);
-      this.observer.unobserve(e.target);
-      e.target.classList.remove("is-pending");
-      e.target.style.minHeight = "";
-      this.fillBlock(e.target, seg);
-    }
-  }
-  caption(host) {
-    const { chosen, size } = this.model, line = el(host, "div", "orbit-ui-meta orbit-changes-caption");
-    if (chosen.since) el(line, "span", "orbit-changes-caption-title", t("Changes since you last looked"));
-    else if (chosen.steps.length === 1) {
-      const who = el(line, "span", "orbit-ui-meta-plain orbit-changes-caption-who");
-      this.lanes.render(who, chosen.change.editor || "", {});
-      el(who, "span", "orbit-changes-caption-title", this.lanes.name(chosen.change.editor || ""));
-    } else el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(s => this.lanes.name(s.editor || "")))].join(sep()));
-    const count = chosen.since ? this.unseen.length : chosen.steps.length, first = chosen.steps.at(-1), last = chosen.steps[0];
-    if (count > 1) el(line, "span", "", t("{count} changes", { count }));
-    const span = count > 1 && first !== last, startAt = first?.firstAt || first?.at;
-    const time = el(line, "time", "", span ? `${relativeTime(timeOf(startAt))} \u2013 ${relativeTime(timeOf(last.at))}` : relativeTime(timeOf(chosen.change.at)));
-    time.title = span ? `${exactTime(startAt)} \u2013 ${exactTime(last.at)}` : exactTime(chosen.change.at);
-    stats(line, size);
-  }
-  properties(host, list) {
-    if (!list.length) return;
-    const row = el(host, "div", "orbit-changes-props"), { chip } = __orbitUse("orbit-core/ui/controls.js");
-    el(row, "span", "orbit-changes-props-label", t("Properties"));
-    for (const i of list) {
-      const val = i.kind === "list" ? [...i.added.map(x => `+ ${x}`), ...i.removed.map(x => `\u2212 ${x}`)].join(" ")
-        : i.kind === "added" ? `+ ${i.to}` : i.kind === "removed" ? `\u2212 ${i.from}` : `${i.from} \u2192 ${i.to}`;
-      const node = chip(row, { text: i.key, tone: "gray", title: `${i.key}: ${val}` });
-      node.classList.add("orbit-changes-prop");
-      node.dataset.key = i.key;
-      node.firstElementChild?.classList.add("orbit-changes-prop-key");
-      el(node, "span", "orbit-changes-prop-value", val);
-    }
-  }
-  fillBlock(box, seg) {
-    const { diff } = this.model, head = el(box, "div", "orbit-changes-context"), trail = seg.trail;
-    head.appendChild(this.glyph("hash"));
-    el(head, "span", "orbit-changes-trail", trail.length ? `${trail.length > 2 ? "\u2026 \u203a " : ""}${trail.slice(-2).join(" \u203a ")}` : titleOf(this.path));
-    const owners = [...new Set(seg.hunks.flatMap(h => this.ownersOf(h)))];
-    if (this.model.owners.only === undefined && owners.length) avatarStack(head, owners, { renderPerson: (p, l) => this.lanes.render(p, l, {}) });
-    const added = new Map(), removed = new Map();
-    for (const h of seg.hunks) for (const pair of hunkWords(diff, h) || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
-    for (const row of seg.rows) {
-      if (row.kind === "context") { this.line(box, "context", row.a, row.b, diff.b[row.b]); continue; }
-      if (!this.split) {
-        for (const a of row.removed) this.line(box, "removed", a, -1, diff.a[a], removed.get(a));
-        for (const b of row.added) this.line(box, "added", -1, b, diff.b[b], added.get(b));
-        continue;
-      }
-      for (let k = 0; k < Math.max(row.removed.length, row.added.length); k++) {
-        const a = row.removed[k], b = row.added[k], pair = el(box, "div", "orbit-changes-pair");
-        this._cell(pair, "orbit-changes-half", a === undefined ? "empty" : "removed", a, diff.a[a], removed.get(a));
-        this._cell(pair, "orbit-changes-half", b === undefined ? "empty" : "added", b, diff.b[b], added.get(b));
-      }
-    }
-  }
-  _cell(parent, cls, kind, idx, text = "", ranges = null, showNum = true) {
-    const node = el(parent, "div", `${cls} is-${kind}`);
-    el(node, "span", "orbit-changes-sign", kind === "added" ? "+" : kind === "removed" ? "\u2212" : "");
-    el(node, "span", "orbit-changes-num", showNum && kind !== "empty" && Number.isInteger(idx) && idx >= 0 ? String(idx + 1) : "");
-    if (kind === "empty") el(node, "span", "orbit-changes-text");
-    else lineText(node, text ?? "", ranges, kind === "added" ? "ins" : "del");
-  }
-  line(parent, kind, a, b, text, ranges) {
-    if (this.split) {
-      const p = el(parent, "div", "orbit-changes-pair");
-      this._cell(p, "orbit-changes-half", "context", a, text);
-      this._cell(p, "orbit-changes-half", "context", b, text);
-      return;
-    }
-    this._cell(parent, "orbit-changes-line", kind, b, text, ranges, kind !== "removed");
-  }
-  fold(host, seg) {
-    const { diff } = this.model, holder = el(host, "div", "orbit-changes-fold-run");
-    const upper = el(holder, "div", "orbit-changes-unfolded");
-    const btn = button(holder, { icon: "unfold-vertical", label: " ", variant: "quiet" });
-    const lower = el(holder, "div", "orbit-changes-unfolded");
-    btn.classList.add("orbit-changes-fold");
-    btn.dataset.action = "unfold";
-    const label = btn.lastChild;
-    label?.classList?.add("orbit-changes-fold-label");
-    let from = seg.from, to = seg.to;
-    const show = (p, s, e, before = null) => {
-      const frag = p.ownerDocument.createDocumentFragment();
-      for (let j = s; j < e; j++) this.line(frag, "context", this.old[j], j, diff.b[j]);
-      p.insertBefore(frag, before);
-    };
-    const update = () => {
-      const left = to - from;
-      label.textContent = t("{count} unchanged lines", { count: left });
-      btn.dataset.hidden = String(left);
-      btn.setAttribute("aria-label", t("{count} unchanged lines. Show {more} more.", { count: left, more: Math.min(UNFOLD, left) }));
-    };
-    btn.addEventListener("click", () => {
-      if (to - from <= UNFOLD) { show(upper, from, to); holder.replaceChildren(...upper.childNodes, ...lower.childNodes); return; }
-      if (seg.leading) { show(lower, to - UNFOLD, to, lower.firstChild); to -= UNFOLD; }
-      else if (seg.trailing) { show(upper, from, from + UNFOLD); from += UNFOLD; }
-      else { show(upper, from, from + UNFOLD / 2); show(lower, to - UNFOLD / 2, to, lower.firstChild); from += UNFOLD / 2; to -= UNFOLD / 2; }
-      update();
-    });
-    update();
-  }
-  async highlight() {
-    const chosen = this.selection();
-    if (!chosen) return false;
-    let ok = false;
-    const read = this.source ? { read: c => this.sourceSession().then(s => s.read(c)), valid: c => this.source.valid(c) } : {};
-    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null, ...read })); }
-    catch (err) { this._report("info", "changes.highlight-failed", err); }
-    if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
-    return ok;
-  }
-}
-
-module.exports = { ChangesView, renamedPath, CHANGES_TEXT_CACHE_BYTES };
-
-},
-"orbit-core/runtime/change-bus.js": (module, exports) => {
-"use strict";
-
-const { frameScheduler, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
-const { windowHidden, windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-
-const CHANGES_REGISTRY_KEY = Symbol.for("orbit.changes.v1");
-const CHANGES_REVISION = 1;
-const CHANGE_KINDS = Object.freeze(["vault.content", "vault.metadata", "store.records", "git.head", "sync.state", "sync.delivery", "identity.actor", "settings"]);
-const CHANGE_BUS_FALLBACK_MS = 100;
-const CHANGE_LISTENER_REPORT_INTERVAL_MS = 60000;
-const LIST_FIELDS = Object.freeze({ "vault.content": ["paths"], "vault.metadata": ["paths"], "store.records": ["keys", "places"], "git.head": ["added", "modified", "deleted"] });
-const PATH_FIELDS = Object.freeze({ "vault.content": ["paths"], "vault.metadata": ["paths"], "git.head": ["added", "modified", "deleted"], "sync.delivery": ["paths"] });
-const HEAD_FIELD = Object.freeze({ A: "added", M: "modified", D: "deleted" });
-const HEAD_AFTER = Object.freeze({ A: { A: "A", M: "A", D: null }, M: { A: "M", M: "M", D: "D" }, D: { A: "M", M: "M", D: "D" } });
-
-const stringList = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x))] : null);
-const unionLists = (a, b) => (a === null || b === null ? null : [...new Set([...a, ...b])]);
-const normPrefix = p => String(p).replace(/^\/+/, "").replace(/\/+$/, "");
-const underPrefix = (p, pref) => pref === "" || p === pref || p.startsWith(`${pref}/`);
-
-function normalizedDetail(kind, detail) {
-  const src = detail && typeof detail === "object" ? detail : {}, out = { ...src };
-  if (kind === "git.head") { out.before = typeof src.before === "string" ? src.before : ""; out.after = typeof src.after === "string" ? src.after : ""; out.own = src.own === true; }
-  const lists = LIST_FIELDS[kind] || [];
-  for (const f of lists) out[f] = stringList(src[f]);
-  for (const [f, v] of Object.entries(out)) if (Array.isArray(v) && !lists.includes(f)) out[f] = [...new Set(v)];
-  return out;
-}
-
-function mergeDetails(kind, earlier, later) {
-  if (kind === "git.head") {
-    const out = { ...earlier, ...later, before: earlier.before || later.before, after: later.after || earlier.after, own: earlier.own && later.own };
-    if (!earlier.after || earlier.after !== later.before || !["added", "modified", "deleted"].every(f => Array.isArray(earlier[f]) && Array.isArray(later[f]))) {
-      out.added = out.modified = out.deleted = null;
-      return out;
-    }
-    const net = new Map();
-    for (const [c, f] of Object.entries(HEAD_FIELD)) for (const p of earlier[f]) net.set(p, c);
-    for (const [c, f] of Object.entries(HEAD_FIELD)) for (const p of later[f]) {
-      const prev = net.get(p), next = prev ? HEAD_AFTER[prev][c] : c;
-      if (next) net.set(p, next); else net.delete(p);
-    }
-    out.added = []; out.modified = []; out.deleted = [];
-    for (const [p, c] of net) out[HEAD_FIELD[c]].push(p);
-    return out;
-  }
-  const out = { ...earlier }, lists = LIST_FIELDS[kind] || [];
-  for (const [f, v] of Object.entries(later)) {
-    out[f] = lists.includes(f) ? unionLists(earlier[f], v) : (Array.isArray(v) && Array.isArray(earlier[f]) ? [...new Set([...earlier[f], ...v])] : v);
-  }
-  return out;
-}
-
-function frozenDetail(detail) {
-  const copy = {};
-  for (const [f, v] of Object.entries(detail)) copy[f] = Array.isArray(v) ? Object.freeze([...v]) : v;
-  return Object.freeze(copy);
-}
-
-function narrowedDetail(kind, detail, prefixes) {
-  const fields = PATH_FIELDS[kind];
-  if (!prefixes || !fields) return detail;
-  let matched = false, narrowed = null;
-  for (const f of fields) {
-    const list = detail[f];
-    if (!Array.isArray(list)) { matched = true; continue; }
-    const kept = list.filter(p => prefixes.some(pref => underPrefix(p, pref)));
-    if (kept.length) matched = true;
-    if (kept.length !== list.length) (narrowed ||= { ...detail })[f] = Object.freeze(kept);
-  }
-  return matched ? (narrowed ? Object.freeze(narrowed) : detail) : null;
-}
-
-function createChangeBus(app) {
-  const timing = windowTiming(windowOf(app)), subscribers = new Set();
-  let pending = new Map(), cancelFrame = null, cancelTimer = null, disposed = false;
-
-  const cancelDispatch = () => { cancelFrame?.(); cancelTimer?.(); cancelFrame = cancelTimer = null; };
-
-  function requestDispatch() {
-    if (disposed || cancelFrame || cancelTimer) return;
-    if (timing.win && !windowHidden(timing.win)) cancelFrame = frameScheduler(timing.win).write(dispatch);
-    cancelTimer = timing.later(dispatch, CHANGE_BUS_FALLBACK_MS);
-  }
-
-  function publish(kind, detail) {
-    if (typeof kind !== "string" || !kind) throw new TypeError("publish needs a change kind.");
-    if (disposed || !subscribers.size) return;
-    if (kind === "sync.delivery") {
-      const paths = stringList(detail?.paths), state = typeof detail?.state === "string" ? detail.state : "";
-      if (!paths?.length || !state) return;
-      let bucket = pending.get("sync.delivery");
-      if (!bucket) pending.set("sync.delivery", (bucket = { kind: "sync.delivery", states: new Map() }));
-      for (const p of paths) { bucket.states.delete(p); bucket.states.set(p, state); }
-      requestDispatch();
-      return;
-    }
-    const norm = normalizedDetail(kind, detail);
-    const key = kind === "settings" ? `settings\u0000${String(norm.plugin ?? "")}` : kind;
-    const bucket = pending.get(key);
-    if (bucket) bucket.detail = mergeDetails(kind, bucket.detail, norm);
-    else pending.set(key, { kind, detail: norm });
-    requestDispatch();
-  }
-
-  function dispatch() {
-    cancelDispatch();
-    if (disposed) return;
-    const buckets = pending;
-    pending = new Map();
-    const batch = [];
-    for (const b of buckets.values()) {
-      if (b.kind !== "sync.delivery") { batch.push([b.kind, frozenDetail(b.detail)]); continue; }
-      const byState = new Map();
-      for (const [p, s] of b.states) { let l = byState.get(s); if (!l) byState.set(s, (l = [])); l.push(p); }
-      for (const [s, paths] of byState) batch.push([b.kind, frozenDetail({ paths, state: s })]);
-    }
-    const listeners = [...subscribers];
-    for (const [kind, detail] of batch) {
-      for (const sub of listeners) {
-        if (!sub.active || !sub.kinds.has(kind)) continue;
-        const shown = narrowedDetail(kind, detail, sub.prefixes);
-        if (!shown) continue;
-        try { sub.listener(shown, kind); }
-        catch (error) {
-          const t = timing.monotonicNow();
-          if (sub.reportedAt !== null && t - sub.reportedAt < CHANGE_LISTENER_REPORT_INTERVAL_MS) { sub.suppressed += 1; continue; }
-          if (app && typeof app === "object") {
-            try {
-              const d = __orbitUse("orbit-core/runtime/diagnostics.js");
-              d.sinkOf(app).push({ plugin: "orbit", level: "error", event: "changes.listener-failed", data: { kind, suppressed: sub.suppressed, error: d.errorFields(error) } });
-            } catch {}
-          }
-          sub.reportedAt = t; sub.suppressed = 0;
-        }
-      }
-    }
-  }
-
-  function subscribe(kinds, listener, { paths = null } = {}) {
-    const names = (Array.isArray(kinds) ? kinds : [kinds]).filter(k => typeof k === "string" && k);
-    if (!names.length) throw new TypeError("subscribe needs at least one change kind.");
-    if (typeof listener !== "function") throw new TypeError("subscribe needs a listener function.");
-    const list = paths == null ? null : (Array.isArray(paths) ? paths : [paths]).filter(p => typeof p === "string");
-    const sub = { kinds: new Set(names), listener, prefixes: list ? [...new Set(list.map(normPrefix))] : null, active: true, reportedAt: null, suppressed: 0 };
-    subscribers.add(sub);
-    return () => {
-      sub.active = false;
-      subscribers.delete(sub);
-      if (!subscribers.size) { cancelDispatch(); pending = new Map(); }
-    };
-  }
-
-  function dispose() {
-    disposed = true; cancelDispatch(); pending = new Map();
-    for (const s of subscribers) s.active = false;
-    subscribers.clear();
-  }
-
-  return { publish, subscribe, dispose };
-}
-
-function changeBus(app) {
-  if (!app || typeof app !== "object") throw new TypeError("changeBus needs the Obsidian app.");
-  const existing = app[CHANGES_REGISTRY_KEY];
-  if (existing && typeof existing.publish === "function" && typeof existing.subscribe === "function") return existing;
-  const bus = createChangeBus(app);
-  const shared = Object.freeze({ revision: CHANGES_REVISION, kinds: CHANGE_KINDS, publish: bus.publish, subscribe: bus.subscribe });
-  try { Object.defineProperty(app, CHANGES_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
-  catch { app[CHANGES_REGISTRY_KEY] = shared; }
-  return shared;
-}
-
-module.exports = { CHANGE_KINDS, CHANGE_BUS_FALLBACK_MS, CHANGE_LISTENER_REPORT_INTERVAL_MS, changeBus, createChangeBus };
-
-},
-"orbit-core/styles/diff-view.css": (module, exports) => {
-module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px; --orbit-ui-diff-sign: 18px; --orbit-ui-diff-surface: var(--orbit-ui-surface); min-width: 0;\n  color: var(--text-normal); font: 12px / 1.4 var(--font-interface);\n  &.mod-bare {\n    & .orbit-ui-diff-body { padding-block-end: 0; }\n    & .orbit-ui-diff-file { border-bottom: 0; }\n  }\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff {\n  --orbit-ui-diff-surface: var(--orbit-ui-surface-alt);\n}\n.orbit-ui-diff-file {\n  min-width: 0; border-bottom: var(--orbit-ui-hairline);\n  &:last-child { border-bottom: 0; }\n  &.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n}\n.orbit-ui-diff-file-head {\n  position: sticky; top: 0; z-index: var(--orbit-ui-z-sticky); display: flex; align-items: center; gap: 4px; min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0;\n  height: var(--orbit-ui-row); margin: 0; padding: 0 8px; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-normal); font: 500 13px / 1.3 var(--font-interface);\n  text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n  &:hover { background-color: var(--orbit-ui-hover); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n}\n.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\n.orbit-ui-diff-chevron { transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody :is(.orbit-ui-diff-chevron, .orbit-ui-diff-note-icon) > svg {\n  width: 14px; height: 14px;\n}\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir, .orbit-ui-diff-context {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis;\n}\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; color: var(--text-faint); }\n.orbit-ui-diff-arrow { flex: none; padding-inline: 4px; color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat, .orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-diff-stat {\n  gap: 4px; margin-inline-start: auto; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: 2px; }\n.orbit-ui-diff-block {\n  width: 7px; height: 7px; background-color: var(--orbit-ui-border);\n  &.is-added { background-color: rgb(var(--color-green-rgb)); }\n  &.is-removed { background-color: rgb(var(--color-red-rgb)); }\n}\n.orbit-ui-diff-file-actions { gap: 2px; padding-inline-end: 4px; }\n.orbit-ui-diff-body {\n  min-width: 0; padding-block-end: 8px; font: 12px / var(--orbit-ui-diff-line) var(--font-monospace);\n  &[data-numbers=\"both\"] > .orbit-ui-diff-line {\n    grid-template-columns:\n      var(--orbit-ui-diff-sign)\n      repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px))\n      minmax(0, 1fr);\n  }\n}\n.orbit-ui-diff-hunk {\n  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--orbit-ui-diff-line); padding-inline: 8px;\n  background-color: var(--orbit-ui-well); color: var(--text-faint);\n  font: 11.5px / var(--orbit-ui-diff-line) var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { color: var(--text-muted); font-family: var(--font-monospace); white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns:\n    var(--orbit-ui-diff-sign)\n    calc(var(--orbit-ui-diff-digits, 3) * 1ch + 12px)\n    minmax(0, 1fr);\n  align-items: start; min-width: 0; min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: 8px; text-align: end; }\n.orbit-ui-diff-text {\n  min-width: 0; padding-inline-end: 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;\n  & :is(ins, del) { border-radius: 4px; color: inherit; text-decoration: none; }\n  & ins { background-color: rgba(var(--color-green-rgb), .28); }\n  & del { background-color: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half) {\n  &.is-added {\n    background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-ui-diff-text {\n  & ins { background-color: rgba(var(--color-green-rgb), .32); }\n  & del { background-color: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half {\n  & + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background-color: var(--orbit-ui-well); }\n}\n.orbit-ui-diff-eof {\n  display: inline-flex; margin-inline-start: 4px; color: rgb(var(--color-red-rgb)); vertical-align: -2px;\n}\nbody .orbit-ui-diff-eof > svg { width: 12px; height: 12px; }\n.orbit-ui-diff-cut { margin-inline-start: 2px; color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note, .orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; }\n.orbit-ui-diff-note {\n  gap: 6px; min-height: var(--orbit-ui-control); padding-inline: 8px; color: var(--text-muted);\n  font: 12px / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { padding: 4px 8px; font-family: var(--font-interface); }\n.orbit-ui-diff-empty {\n  padding: 12px 8px; color: var(--text-muted); font: 12px / 1.4 var(--font-interface);\n}\n:is(\n  .orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks,\n  .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk,\n  .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail,\n  .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty\n)[hidden],\nbody button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
-},
-"orbit-core/styles/changes.css": (module, exports) => {
-module.exports = "body .orbit-changes-view.view-content {\n  --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size;\n}\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body {\n  flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0;\n}\n.orbit-changes-rail {\n  min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px;\n  border-inline-end: var(--orbit-ui-hairline);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n}\n.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }\n.orbit-changes-note { margin: 0; }\n.orbit-changes-nodes {\n  position: relative; padding-inline-start: var(--orbit-changes-graph, 22px);\n  & > .orbit-ui-row {\n    grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px;\n    padding-inline: 6px 8px; user-select: none;\n    & > .mod-icon { grid-row: 1; }\n    & .orbit-person {\n      width: 20px; height: 20px; min-width: 20px; font-size: 8px;\n      &.orbit-person-cjk { font-size: 9.5px; }\n    }\n    & > .mod-title { font-weight: 500; }\n    &.is-unseen > .mod-title { font-weight: 600; }\n    & > .mod-meta { font-variant-numeric: tabular-nums; }\n    & > .mod-detail {\n      grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px;\n      &:empty { display: block; }\n      & .orbit-ui-avatars > .orbit-person {\n        width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--orbit-ui-surface);\n      }\n    }\n  }\n}\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-detail-text, .orbit-changes-trail {\n  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n}\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon {\n  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;\n  background: var(--orbit-ui-accent-soft); color: var(--text-accent);\n}\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats {\n  display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n  & > .is-added { color: rgb(var(--color-green-rgb)); }\n  & > .is-removed { color: rgb(var(--color-red-rgb)); }\n  &:empty { display: none; }\n}\n.orbit-changes-edge {\n  fill: none; stroke: var(--orbit-ui-border-strong); stroke-width: 2; stroke-linecap: round;\n  &.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n}\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node {\n  --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease;\n  &.is-unknown { --orbit-changes-ink: var(--text-faint); }\n  &.is-since { --orbit-changes-ink: var(--interactive-accent); }\n  &.is-seen .orbit-changes-mark { fill: var(--orbit-ui-surface); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n  &.is-selected .orbit-changes-halo { opacity: 1; }\n  &.is-dimmed { opacity: .3; }\n}\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--orbit-ui-surface); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-diff {\n  min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal);\n  font: 13px var(--font-text);\n  & > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n}\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who {\n  display: inline-flex; align-items: center; gap: 6px;\n  & .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props {\n  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px;\n  border-bottom: var(--orbit-ui-hairline);\n}\n.orbit-changes-props-label {\n  margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface);\n}\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value {\n  min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums;\n}\n.orbit-changes-block {\n  margin-top: 6px;\n  &.is-pending {\n    background: repeating-linear-gradient(\n      transparent 0 var(--orbit-changes-line, 22px),\n      var(--orbit-ui-well) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)\n    );\n  }\n}\n.orbit-changes-context {\n  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted);\n  font: 500 12px / 1 var(--font-interface);\n  & > .orbit-ui-avatars { margin-inline-start: auto; }\n}\nbody .orbit-changes-context {\n  & > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n  & > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n}\n.orbit-changes-line, .orbit-changes-half {\n  display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0;\n  line-height: var(--orbit-changes-line, 22px);\n}\n.orbit-changes-sign, .orbit-changes-num {\n  color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface);\n  font-variant-numeric: tabular-nums; user-select: none;\n}\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text {\n  min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere;\n  & :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n  & ins { background: rgba(var(--color-green-rgb), .28); }\n  & del { background: rgba(var(--color-red-rgb), .24); }\n}\n:is(.orbit-changes-line, .orbit-changes-half) {\n  &.is-added {\n    background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n  }\n  &.is-removed {\n    background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb));\n    & > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n  }\n}\n.theme-dark .orbit-changes-text {\n  & ins { background: rgba(var(--color-green-rgb), .32); }\n  & del { background: rgba(var(--color-red-rgb), .3); }\n}\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half {\n  & + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline); }\n  &.is-empty { background: var(--orbit-ui-well); }\n}\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0;\n  padding: 0 16px 0 22px; border: 0; border-radius: 0; background: var(--orbit-ui-well); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n  &:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\n  &:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n  & > svg { flex: none; width: 14px; height: 14px; }\n}\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body {\n    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr);\n  }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline); }\n}\nbody :is(\n  .orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail,\n  .orbit-changes-since-icon, .orbit-changes-stats, .orbit-changes-caption-who, .orbit-changes-props,\n  .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  .orbit-changes-notes, button.orbit-changes-fold\n)[hidden] { display: none; }\n";
-},
-"orbit-core/ui/diff.js": (module, exports) => {
-"use strict";
-
-const MAX_EDITS = 1000;
-const LINE_DIFF_CACHE_MAX = 96;
-const MAX_CACHE_CHARS = 524288;
-const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
-const SCRATCH_KEEP = 65536;
-const SCRATCH_DEF = 256;
-
-let sA = new Int32Array(SCRATCH_DEF), sB = new Int32Array(SCRATCH_DEF);
-let sVf = new Int32Array(SCRATCH_DEF * 2), sVb = new Int32Array(SCRATCH_DEF * 2);
-const sSnake = new Int32Array(6);
-let sBusy = false, nextCacheId = 1, cacheChars = 0;
-const cache = new Map();
-
-function trimTrailingSpace(line) {
-  const len = line.length;
-  if (!len) return line;
-  const last = line.charCodeAt(len - 1);
-  if (last > 32 && last < 160) return line;
-  let end = len;
-  while (end > 0) {
-    const c = line.charCodeAt(end - 1);
-    if (c === 32 || (c >= 9 && c <= 13) || (c >= 160 && /\s/.test(line[end - 1]))) end--;
-    else break;
-  }
-  return end === len ? line : line.slice(0, end);
-}
-
-function fastTextHash(str) {
-  let h1 = 0x811c9dc5, h2 = 0x01000193;
-  const len = str.length, step = len > 128 ? Math.max(1, (len / 64) | 0) : 1;
-  for (let i = 0; i < len; i += step) {
-    const c = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
-  }
-  if (step > 1 && len) h1 = Math.imul(h1 ^ str.charCodeAt(len - 1), 0x01000193);
-  return `${h1 >>> 0}:${h2 >>> 0}`;
-}
-
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, out) {
-  const n = a1 - a0, m = b1 - b0, delta = n - m, odd = (delta & 1) !== 0;
-  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
-  vf[off + 1] = 0; vb[off + 1] = 0;
-  for (let d = 0; d <= maxD; d++) {
-    for (let k = -d; k <= d; k += 2) {
-      const xs0 = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])) ? vf[off + k + 1] : vf[off + k - 1] + 1;
-      let x = xs0, y = xs0 - k;
-      while (x < n && y < m && A[a0 + x] === B[b0 + y]) { x++; y++; }
-      vf[off + k] = x;
-      if (odd) {
-        const c = delta - k;
-        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[off + c]) {
-          if (2 * d - 1 > budget) return false;
-          out[0] = a0 + xs0; out[1] = b0 + xs0 - k; out[2] = a0 + x; out[3] = b0 + y; out[4] = d; out[5] = d - 1;
-          return true;
-        }
-      }
-    }
-    if (2 * d > budget) continue;
-    for (let c = -d; c <= d; c += 2) {
-      const us0 = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1])) ? vb[off + c + 1] : vb[off + c - 1] + 1;
-      let u = us0, v = us0 - c;
-      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) { u++; v++; }
-      vb[off + c] = u;
-      if (!odd) {
-        const k = delta - c;
-        if (k >= -d && k <= d && vf[off + k] >= n - u) {
-          out[0] = a0 + n - u; out[1] = b0 + m - v; out[2] = a0 + n - us0; out[3] = b0 + m - (us0 - c); out[4] = d; out[5] = d;
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function pushHunk(out, a0, a1, b0, b1) {
-  if (a0 === a1 && b0 === b1) return;
-  const last = out.at(-1);
-  if (last && last.a1 === a0 && last.b1 === b0) { last.a1 = a1; last.b1 = b1; }
-  else out.push({ a0, a1, b0, b1 });
-}
-
-function bisect(A, B, a0, a1, b0, b1, vf, vb, off, budget, out, snake, sftA, sftB) {
-  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
-  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
-  const n = a1 - a0, m = b1 - b0;
-  if (!n && !m) return true;
-  if (!n || !m) {
-    if (n + m > budget) return false;
-    pushHunk(out, a0 + sftA, a1 + sftA, b0 + sftB, b1 + sftB);
-    return true;
-  }
-  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, off, budget, snake)) return false;
-  const [x0, y0, x1, y1, lb, rb] = snake;
-  return bisect(A, B, a0, x0, b0, y0, vf, vb, off, lb, out, snake, sftA, sftB)
-    && bisect(A, B, x1, a1, y1, b1, vf, vb, off, rb, out, snake, sftA, sftB);
-}
-
-function growInt32(buf, need) {
-  if (buf.length >= need) return buf;
-  let sz = buf.length || SCRATCH_DEF;
-  while (sz < need) sz *= 2;
-  return new Int32Array(sz);
-}
-
-function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
-  let start = 0, endA = a.length, endB = b.length;
-  const eq = keyOf ? (x, y) => x === y || keyOf(x) === keyOf(y) : (x, y) => x === y;
-  while (start < endA && start < endB && eq(a[start], b[start])) start++;
-  while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
-  const n = endA - start, m = endB - start;
-  if (!n && !m) return [];
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n || !m || (n === 1 && m === 1) || maxEdits <= 0) return whole;
-  const limit = Math.min(n + m, maxEdits), off = Math.ceil(limit / 2) + 1, vLen = 2 * off + 3;
-  const use = !sBusy;
-  if (use) sBusy = true;
-  try {
-    let A, B, vf, vb, snake;
-    if (use) {
-      A = sA = growInt32(sA, n); B = sB = growInt32(sB, m);
-      vf = sVf = growInt32(sVf, vLen); vb = sVb = growInt32(sVb, vLen); snake = sSnake;
-    } else {
-      A = new Int32Array(n); B = new Int32Array(m); vf = new Int32Array(vLen); vb = new Int32Array(vLen); snake = new Int32Array(6);
-    }
-    const ids = new Map();
-    let nextId = 0;
-    const intern = (src, dst, count) => {
-      for (let i = 0; i < count; i++) {
-        const k = keyOf ? keyOf(src[start + i]) : src[start + i];
-        let id = ids.get(k);
-        if (id === undefined) { id = nextId++; ids.set(k, id); }
-        dst[i] = id;
-      }
-    };
-    intern(a, A, n); intern(b, B, m);
-    const out = [];
-    return bisect(A, B, 0, n, 0, m, vf, vb, off, limit, out, snake, start, start) ? out : whole;
-  } finally {
-    if (use) {
-      sBusy = false;
-      if (sA.length > SCRATCH_KEEP || sB.length > SCRATCH_KEEP || sVf.length > SCRATCH_KEEP) {
-        sA = new Int32Array(SCRATCH_DEF); sB = new Int32Array(SCRATCH_DEF);
-        sVf = new Int32Array(SCRATCH_DEF * 2); sVb = new Int32Array(SCRATCH_DEF * 2);
-      }
-    }
-  }
-}
-
-const EMOJI_PART = "\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?";
-const WORD = new RegExp([
-  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]\\p{M}*",
-  "[\\p{L}\\p{N}_\\p{M}]+",
-  "\\s+",
-  `${EMOJI_PART}(?:\\u200D${EMOJI_PART})*`,
-  "[^\\s\\p{L}\\p{N}_\\p{M}]\\p{M}*",
-].join("|"), "gu");
-const ASCII_WORD = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
-function isAscii(s) {
-  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false;
-  return true;
-}
-const words = text => {
-  const s = String(text ?? "");
-  return s ? (isAscii(s) ? s.match(ASCII_WORD) : s.match(WORD)) || [] : [];
-};
-
-function wordRanges(a, b, maxEdits = 400) {
-  const sA = String(a ?? ""), sB = String(b ?? "");
-  if (sA === sB) return { removed: [], added: [] };
-  const left = words(sA), right = words(sB), removed = [], added = [];
-  const offsets = list => { const s = new Int32Array(list.length + 1); for (let i = 0; i < list.length; i++) s[i + 1] = s[i] + list[i].length; return s; };
-  const sa = offsets(left), sb = offsets(right);
-  const push = (list, starts, toks, from, to) => {
-    while (from < to && !toks[from].trim()) from++;
-    while (to > from && !toks[to - 1].trim()) to--;
-    if (to > from) list.push([starts[from], starts[to]]);
-  };
-  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
-  return { removed, added };
-}
-
-function hunkWords(diff, h) {
-  if (!diff || !h) return null;
-  if (h.words != null) return h.words;
-  const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
-  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
-  const pairs = [];
-  for (let i = 0; i < Math.min(gone, fresh); i++) pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
-  return (h.words = pairs);
-}
-
-function splitLines(raw) {
-  const s = String(raw ?? "");
-  return (s.includes("\r") ? s.replace(/\r\n?/g, "\n") : s).split("\n");
-}
-
-function rememberDiff(key, entry) {
-  const prev = cache.get(key);
-  if (prev) { cacheChars -= prev.chars; cache.delete(key); }
-  cache.set(key, entry);
-  cacheChars += entry.chars;
-  while (cache.size > 1 && (cache.size > LINE_DIFF_CACHE_MAX || cacheChars > LINE_DIFF_CACHE_MAX_CHARS)) {
-    const old = cache.keys().next().value;
-    cacheChars -= cache.get(old).chars;
-    cache.delete(old);
-  }
-}
-
-const lineDiffCacheUsage = () => ({ entries: cache.size, chars: cacheChars });
-
-function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "", cache: useCache = true } = {}) {
-  const sA = String(before ?? ""), sB = String(after ?? ""), byBlob = Boolean(oidA && oidB);
-  const key = useCache && sA.length + sB.length <= MAX_CACHE_CHARS
-    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
-    : "";
-  if (key) {
-    const hit = cache.get(key);
-    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
-      cache.delete(key); cache.set(key, hit);
-      if (computeWords && !hit.wordsComputed) { for (const h of hit.hunks) hunkWords(hit, h); hit.wordsComputed = true; }
-      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
-    }
-  }
-  const a = splitLines(sA), b = splitLines(sB), list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
-  const diff = { a, b, hunks: list, _cacheId: nextCacheId++ };
-  for (const h of list) { h.words = null; if (computeWords) hunkWords(diff, h); }
-  if (key) rememberDiff(key, { rawA: byBlob ? "" : sA, rawB: byBlob ? "" : sB, a, b, hunks: list, wordsComputed: Boolean(computeWords), _cacheId: diff._cacheId, chars: (sA.length + sB.length) * (byBlob ? 1 : 2) });
-  return diff;
-}
-
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };
-
-},
-"orbit-core/runtime/startup.js": (module, exports) => {
-"use strict";
-
-const { sliceWork, windowTiming } = __orbitUse("orbit-core/runtime/frame.js");
-const { windowOf } = __orbitUse("orbit-core/runtime/visibility.js");
-
-const STARTUP_REGISTRY_KEY = Symbol.for("orbit.startup.v1");
-const STARTUP_REVISION = 1;
-const STARTUP_MILESTONES = Object.freeze(["layout", "identity:actor", "identity:journal", "identity:workspace", "identity:reminders", "sync:first-cycle", "personal:started", "idle"]);
-const STARTUP_PRIORITIES = Object.freeze(["visible", "user", "background", "idle"]);
-const STARTUP_GIT_SLOTS = 2;
-const STARTUP_MILESTONE_WAIT_MS = 60000;
-const STARTUP_IDLE_DEADLINE_MS = 30000;
-const STARTUP_IDLE_WAIT_MS = 1000;
-const STARTUP_SLICE_BUDGET_MS = 8;
-const STARTUP_MARK_PREFIX = "orbit:";
-const STARTUP_TASK_EVENT_PREFIX = "startup.task.";
-const STARTUP_MILESTONE_EVENT_PREFIX = "startup.milestone.";
-const BEFORE_IDLE = Object.freeze(["visible", "user", "background"]);
-const OWN_MILESTONES = Object.freeze(["layout", "idle"]);
-const noop = () => {};
-
-function abortReasonOf(signal) {
-  if (signal?.reason !== undefined) return signal.reason;
-  const error = new Error("The task was aborted.");
-  error.name = "AbortError";
-  return error;
-}
-
-function reportStartup(app, level, event, data, failure) {
-  if (!app || typeof app !== "object") return;
-  try {
-    const { sinkOf, errorFields } = __orbitUse("orbit-core/runtime/diagnostics.js");
-    sinkOf(app).push({ plugin: "orbit", level, event, data: level === "error" ? { ...data, error: errorFields(failure) } : data });
-  } catch {}
-}
-
-function reportSpan(app, event, ms, data) {
-  if (!app || typeof app !== "object" || !Number.isFinite(ms)) return;
-  try {
-    const sink = __orbitUse("orbit-core/runtime/diagnostics.js").sinkOf(app);
-    if (typeof sink.sleptWithin === "function" && sink.sleptWithin(ms)) return;
-    sink.push({ plugin: "orbit", level: "perf", event, ms, data, keep: true });
-  } catch {}
-}
-
-const milestoneNames = after => [...new Set((Array.isArray(after) ? after : after == null ? [] : [after]).filter(n => typeof n === "string" && n))];
-const waitOf = ms => (ms == null ? STARTUP_MILESTONE_WAIT_MS : Number.isFinite(Number(ms)) && Number(ms) >= 0 ? Number(ms) : STARTUP_MILESTONE_WAIT_MS);
-
-function watchAbort(signal, onAbort) {
-  if (!signal || typeof signal.addEventListener !== "function") return noop;
-  signal.addEventListener("abort", onAbort, { once: true });
-  let live = true;
-  return () => { if (!live) return; live = false; signal.removeEventListener?.("abort", onAbort); };
-}
-
-function createStartupScheduler(app) {
-  const timing = windowTiming(windowOf(app));
-  const reachedMilestones = new Set(), reportedMissing = new Set(), milestoneWaiters = new Map();
-  const queues = new Map(STARTUP_PRIORITIES.map(p => [p, []])), gitWaiters = [];
-  let seq = 0, layoutReached = false, disposed = false, runningBeforeIdle = 0, gitSlotsInUse = 0;
-  let cancelPump = null, cancelIdleDeadline = null, idleDeadlineAt = 0, cancelIdleWait = null, cancelIdleTask = null;
-
-  const idleReached = () => reachedMilestones.has("idle");
-  const afterSatisfied = e => e.waitOver || e.after.every(n => reachedMilestones.has(n));
-  const stopWait = h => { h.cancelWait?.(); h.cancelWait = null; };
-  const hasRunnable = list => list.some(p => queues.get(p).some(afterSatisfied));
-
-  function takeRunnable(list) {
-    for (const p of list) {
-      const q = queues.get(p), i = q.findIndex(afterSatisfied);
-      if (i >= 0) return q.splice(i, 1)[0];
-    }
-    return null;
-  }
-
-  function mark(label) {
-    if (typeof label !== "string" || !label) return;
-    const tl = typeof timing.win?.performance?.mark === "function" ? timing.win.performance : globalThis.performance;
-    try { tl?.mark?.(`${STARTUP_MARK_PREFIX}${label}`); } catch {}
-  }
-
-  function reportMissed(names, label) {
-    const fresh = names.filter(n => !reportedMissing.has(n));
-    if (!fresh.length) return;
-    for (const n of fresh) reportedMissing.add(n);
-    reportStartup(app, "warn", "startup.milestones-missed", label ? { milestones: fresh, label } : { milestones: fresh });
-  }
-
-  function removeWaiter(waiter) {
-    const set = milestoneWaiters.get(waiter.name);
-    if (!set?.delete(waiter)) return false;
-    if (!set.size) milestoneWaiters.delete(waiter.name);
-    return true;
-  }
-
-  function armWaiter(waiter) {
-    if (waiter.cancelWait || disposed) return;
-    waiter.cancelWait = timing.later(() => {
-      waiter.cancelWait = null;
-      if (!removeWaiter(waiter)) return;
-      waiter.detachAbort();
-      reportMissed([waiter.name], "");
-      waiter.resolve(false);
-    }, waiter.waitMs);
-  }
-
-  function armEntry(entry) {
-    if (entry.cancelWait || entry.waitOver || !entry.after.length || disposed) return;
-    entry.cancelWait = timing.later(() => {
-      entry.cancelWait = null;
-      if (!queues.get(entry.priority).includes(entry)) return;
-      entry.waitOver = true;
-      const missed = entry.after.filter(n => !reachedMilestones.has(n));
-      if (missed.length) reportMissed(missed, entry.labelled ? entry.label : "");
-      if (entry.priority === "idle") requestIdleTask(); else requestPump();
-    }, entry.waitMs);
-  }
-
-  function holdIdleDeadline() {
-    if (disposed || !layoutReached || idleReached()) return;
-    const work = runningBeforeIdle > 0 || BEFORE_IDLE.some(p => queues.get(p).length > 0);
-    if (!work) { cancelIdleDeadline?.(); cancelIdleDeadline = null; return; }
-    if (!cancelIdleDeadline) cancelIdleDeadline = timing.later(() => { cancelIdleDeadline = null; reachMilestone("idle"); }, Math.max(0, idleDeadlineAt - timing.monotonicNow()));
-  }
-
-  function considerIdle() {
-    if (disposed || idleReached() || cancelIdleWait || runningBeforeIdle > 0 || hasRunnable(BEFORE_IDLE)) return;
-    cancelIdleWait = timing.whenIdle(() => {
-      cancelIdleWait = null;
-      if (!disposed && !idleReached() && runningBeforeIdle === 0 && !hasRunnable(BEFORE_IDLE)) reachMilestone("idle");
-    }, STARTUP_IDLE_WAIT_MS);
-  }
-
-  function requestPump() {
-    if (disposed || !layoutReached) return;
-    holdIdleDeadline();
-    if (!hasRunnable(BEFORE_IDLE)) { cancelPump?.(); cancelPump = null; considerIdle(); return; }
-    if (!cancelPump) cancelPump = timing.nextTurn(pump);
-  }
-
-  function pump() {
-    cancelPump = null;
-    if (disposed || !layoutReached) return;
-    const entry = takeRunnable(BEFORE_IDLE);
-    if (entry) start(entry);
-    requestPump();
-  }
-
-  function requestIdleTask() {
-    if (disposed || !idleReached() || cancelIdleTask || !hasRunnable(["idle"])) return;
-    cancelIdleTask = timing.whenIdle(() => {
-      cancelIdleTask = null;
-      if (disposed) return;
-      const entry = takeRunnable(["idle"]);
-      if (entry) start(entry);
-      requestIdleTask();
-    }, STARTUP_IDLE_WAIT_MS);
-  }
-
-  function settle(entry, outcome) {
-    if (entry.countsBeforeIdle) runningBeforeIdle -= 1;
-    if (entry.labelled && !idleReached()) {
-      mark(entry.label);
-      reportSpan(app, `${STARTUP_TASK_EVENT_PREFIX}${entry.label}`, timing.monotonicNow() - entry.startedAt, { priority: entry.priority });
-    }
-    if (outcome.failed) {
-      reportStartup(app, "error", "startup.task-failed", { label: entry.label, priority: entry.priority }, outcome.error);
-      entry.reject(outcome.error);
-    } else entry.resolve(outcome.value);
-    if (entry.countsBeforeIdle) requestPump();
-  }
-
-  function start(entry) {
-    stopWait(entry);
-    entry.detachAbort();
-    if (entry.signal?.aborted) { entry.reject(abortReasonOf(entry.signal)); return; }
-    entry.countsBeforeIdle = entry.priority !== "idle";
-    if (entry.countsBeforeIdle) runningBeforeIdle += 1;
-    entry.startedAt = timing.monotonicNow();
-    const missed = entry.after.filter(n => !reachedMilestones.has(n));
-    let result;
-    try { result = entry.task({ signal: entry.signal || null, missed }); }
-    catch (error) { settle(entry, { failed: true, error }); return; }
-    Promise.resolve(result).then(value => settle(entry, { value }), error => settle(entry, { failed: true, error }));
-  }
-
-  function schedule(task, { priority = "background", after = [], label = "", signal: abortSignal = null, waitMs } = {}) {
-    if (typeof task !== "function") throw new TypeError("schedule needs a task function.");
-    if (!STARTUP_PRIORITIES.includes(priority)) throw new RangeError(`Unknown startup priority "${priority}"; use ${STARTUP_PRIORITIES.join(", ")}.`);
-    let resolve, reject;
-    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
-    promise.catch(noop);
-    if (disposed || abortSignal?.aborted) { reject(abortReasonOf(disposed ? null : abortSignal)); return promise; }
-    const labelled = typeof label === "string" && label.length > 0;
-    const entry = {
-      id: ++seq, task, priority, after: milestoneNames(after), label: labelled ? label : "task", labelled,
-      signal: abortSignal, resolve, reject, waitMs: waitOf(waitMs), waitOver: false, cancelWait: null, countsBeforeIdle: false, startedAt: 0, detachAbort: noop,
-    };
-    entry.detachAbort = watchAbort(abortSignal, () => {
-      const q = queues.get(entry.priority), idx = q.indexOf(entry);
-      if (idx < 0) return;
-      q.splice(idx, 1); stopWait(entry); entry.detachAbort(); entry.reject(abortReasonOf(abortSignal));
-      if (entry.priority === "idle") { if (cancelIdleTask && !hasRunnable(["idle"])) { cancelIdleTask(); cancelIdleTask = null; } }
-      else requestPump();
-    });
-    queues.get(priority).push(entry);
-    if (layoutReached) armEntry(entry);
-    if (priority === "idle") requestIdleTask(); else requestPump();
-    return promise;
-  }
-
-  function makeGitRelease() {
-    let released = false;
-    return () => { if (released) return; released = true; gitSlotsInUse = Math.max(0, gitSlotsInUse - 1); handOffGitSlots(); };
-  }
-
-  function handOffGitSlots() {
-    while (gitWaiters.length && (idleReached() || gitSlotsInUse < STARTUP_GIT_SLOTS)) {
-      const w = gitWaiters.shift();
-      w.detachAbort();
-      if (idleReached()) w.resolve(noop);
-      else { gitSlotsInUse += 1; w.resolve(makeGitRelease()); }
-    }
-  }
-
-  function reachMilestone(name) {
-    if (disposed || typeof name !== "string" || !name || reachedMilestones.has(name)) return;
-    const marked = !idleReached();
-    reachedMilestones.add(name);
-    reportedMissing.delete(name);
-    if (marked) { mark(name); reportSpan(app, `${STARTUP_MILESTONE_EVENT_PREFIX}${name}`, timing.monotonicNow()); }
-    if (name === "layout") {
-      layoutReached = true;
-      idleDeadlineAt = timing.monotonicNow() + STARTUP_IDLE_DEADLINE_MS;
-      for (const ws of milestoneWaiters.values()) for (const w of ws) armWaiter(w);
-      for (const q of queues.values()) for (const e of q) armEntry(e);
-    }
-    if (name === "idle") {
-      cancelIdleDeadline?.(); cancelIdleDeadline = null;
-      cancelIdleWait?.(); cancelIdleWait = null;
-      handOffGitSlots();
-    }
-    const waiters = milestoneWaiters.get(name);
-    milestoneWaiters.delete(name);
-    for (const w of waiters || []) { stopWait(w); w.detachAbort(); w.resolve(true); }
-    requestPump();
-    requestIdleTask();
-  }
-
-  function signal(name) {
-    if (OWN_MILESTONES.includes(name)) { reportStartup(app, "warn", "startup.signal-refused", { milestone: name }); return; }
-    reachMilestone(name);
-  }
-
-  function reset(name) {
-    if (OWN_MILESTONES.includes(name)) { reportStartup(app, "warn", "startup.reset-refused", { milestone: name }); return; }
-    if (!disposed && typeof name === "string") reachedMilestones.delete(name);
-  }
-
-  function when(name, { waitMs, signal: abortSignal = null } = {}) {
-    if (typeof name === "string" && reachedMilestones.has(name)) return Promise.resolve(true);
-    if (disposed || typeof name !== "string" || !name || abortSignal?.aborted) return Promise.resolve(false);
-    return new Promise(resolve => {
-      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null, detachAbort: noop };
-      const set = milestoneWaiters.get(name) || new Set();
-      set.add(waiter); milestoneWaiters.set(name, set);
-      waiter.detachAbort = watchAbort(abortSignal, () => {
-        if (!removeWaiter(waiter)) return;
-        stopWait(waiter); waiter.detachAbort(); resolve(false);
-      });
-      if (layoutReached) armWaiter(waiter);
-    });
-  }
-
-  function gitSlot({ signal: abortSignal = null } = {}) {
-    if (idleReached() || disposed) return Promise.resolve(noop);
-    if (abortSignal?.aborted) return Promise.reject(abortReasonOf(abortSignal));
-    if (gitSlotsInUse < STARTUP_GIT_SLOTS && !gitWaiters.length) { gitSlotsInUse += 1; return Promise.resolve(makeGitRelease()); }
-    return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject, detachAbort: noop };
-      waiter.detachAbort = watchAbort(abortSignal, () => {
-        const idx = gitWaiters.indexOf(waiter);
-        if (idx < 0) return;
-        gitWaiters.splice(idx, 1); waiter.detachAbort(); reject(abortReasonOf(abortSignal));
-      });
-      gitWaiters.push(waiter);
-    });
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    for (const c of [cancelPump, cancelIdleDeadline, cancelIdleWait, cancelIdleTask]) c?.();
-    cancelPump = cancelIdleDeadline = cancelIdleWait = cancelIdleTask = null;
-    const stopped = abortReasonOf(null);
-    for (const q of queues.values()) for (const e of q.splice(0)) { stopWait(e); e.detachAbort(); e.reject(stopped); }
-    for (const w of gitWaiters.splice(0)) { w.detachAbort(); w.resolve(noop); }
-    const waiting = [...milestoneWaiters.values()];
-    milestoneWaiters.clear();
-    for (const ws of waiting) for (const w of ws) { stopWait(w); w.detachAbort(); w.resolve(false); }
-  }
-
-  const ws = app?.workspace;
-  if (typeof ws?.onLayoutReady === "function") { try { ws.onLayoutReady(() => reachMilestone("layout")); } catch { reachMilestone("layout"); } }
-  else reachMilestone("layout");
-
-  return {
-    schedule, signal, reset, when, reached: name => reachedMilestones.has(name),
-    slice: (items, step, { budgetMs = STARTUP_SLICE_BUDGET_MS, signal: abortSignal = null } = {}) => {
-      if (typeof step !== "function") throw new TypeError("slice needs a step function.");
-      const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : STARTUP_SLICE_BUDGET_MS;
-      return sliceWork(Array.isArray(items) ? items : Array.from(items || []), step, { win: timing.win, signal: abortSignal, budgetMs: budget });
-    },
-    gitSlot, mark, dispose,
-  };
-}
-
-function startupScheduler(app) {
-  if (!app || typeof app !== "object") throw new TypeError("startupScheduler needs the Obsidian app.");
-  const existing = app[STARTUP_REGISTRY_KEY];
-  if (existing && typeof existing.schedule === "function") return existing;
-  const { schedule, signal, reset, when, reached, slice, gitSlot, mark } = createStartupScheduler(app);
-  const shared = Object.freeze({
-    revision: STARTUP_REVISION, milestones: STARTUP_MILESTONES,
-    schedule, signal, reset, when, reached, slice, gitSlot, mark,
-  });
-  try { Object.defineProperty(app, STARTUP_REGISTRY_KEY, { value: shared, configurable: true, enumerable: false, writable: false }); }
-  catch { app[STARTUP_REGISTRY_KEY] = shared; }
-  return shared;
-}
-
-module.exports = {
-  STARTUP_REGISTRY_KEY, STARTUP_MILESTONES, STARTUP_PRIORITIES, STARTUP_GIT_SLOTS,
-  STARTUP_MILESTONE_WAIT_MS, STARTUP_IDLE_DEADLINE_MS, STARTUP_IDLE_WAIT_MS, STARTUP_SLICE_BUDGET_MS,
-  startupScheduler, createStartupScheduler,
-};
-
-},
-"orbit-core/collab/reveal.js": (module, exports) => {
-"use strict";
-
-const { createHash } = require("node:crypto");
-const { normalize, lineAt, noteModel, startsOf, blocksOf, widenModelLines } = __orbitUse("orbit-core/collab/excerpt.js");
-const { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement } = __orbitUse("orbit-core/collab/flash.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SECTION_WAIT_MS = 1000, SECTION_SETTLE_MS = 300, SECTION_FALLBACK_MS = 600;
-const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
-const KEY = /^[0-9a-f]{16}$/;
-const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
-const SHARED_FLASH_KEY = Symbol.for("orbit.revealFlash.v1");
-const FLASH_CLEAR_PROPERTY = Symbol.for("orbit.revealFlashClear.v1");
-
-const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
-const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
-const lineKey = line => {
-  const s = keyText(line);
-  return s ? hash(s) : "";
-};
-const blockKey = lines => {
-  const s = (Array.isArray(lines) ? lines : String(lines ?? "").split("\n")).map(keyText).filter(Boolean).join("\n");
-  return s ? hash(s) : "";
-};
-const integer = v => Number.isSafeInteger(v) && v >= 0;
-const nearest = (hits, line, key = h => h) => (hits.length ? hits.reduce((best, h) => (Math.abs(key(h) - line) < Math.abs(key(best) - line) ? h : best)) : null);
-const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
-
-function contentKeys(text, start, end = start) {
-  const model = noteModel(text), lines = model.lines;
-  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
-  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
-  let first = start;
-  while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
-  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
-  if (line) result.lineKey = line;
-  if (block) result.blockKey = block;
-  return result;
-}
-
-function topLine(lines) {
-  let start = 0;
-  if (lines[0] === "---") {
-    let end = 1;
-    while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++;
-    if (end < lines.length) start = end + 1;
-  }
-  while (start < lines.length - 1 && !lines[start].trim()) start++;
-  return start;
-}
-
-const modelKeys = new WeakMap();
-const keysOf = m => {
-  let k = modelKeys.get(m);
-  if (!k) modelKeys.set(m, (k = { lines: new Map(), spans: new Map() }));
-  return k;
-};
-const lineKeyAt = (m, i) => {
-  const { lines } = keysOf(m);
-  if (!lines.has(i)) lines.set(i, lineKey(m.lines[i]));
-  return lines.get(i);
-};
-const spanKeyOf = (m, s, e) => {
-  const { spans } = keysOf(m), id = `${s}:${e}`;
-  if (!spans.has(id)) spans.set(id, blockKey(m.lines.slice(s, e + 1)));
-  return spans.get(id);
-};
-
-function resolveTarget(text, target = {}) {
-  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model), last = lines.length - 1;
-  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
-  const span = (lineFrom, lineTo, found, exact) => {
-    const w = widenModelLines(model, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
-    const start = Math.min(w.start, lineFrom), end = Math.max(w.end, lineTo);
-    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
-  };
-  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
-  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
-  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
-
-  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
-    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
-  }
-  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
-  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
-    const anchor = `^${blockId}`;
-    const hits = lines.map((l, i) => {
-      const s = l.trimEnd();
-      return s.endsWith(anchor) && (s.length === anchor.length || /\s/u.test(s[s.length - anchor.length - 1])) ? i : -1;
-    }).filter(i => i >= 0);
-    const hit = nearest(hits, hint);
-    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
-  }
-  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
-  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
-  if (wantLine && integer(target.line) && target.line < lines.length && lineKeyAt(model, target.line) === wantLine) {
-    const block = wantBlock ? blocksOf(model).find(b => b.start <= target.line && b.end >= target.line && spanKeyOf(model, b.start, b.end) === wantBlock) : null;
-    if (!wantBlock || block) return block ? span(target.line, Math.max(target.line, block.end), "key", true) : span(target.line, target.line + Math.min(length, last - target.line), "key", true);
-  }
-  if (wantLine || wantBlock) {
-    const list = blocksOf(model), blockOf = new Map(), blockHits = [];
-    if (wantBlock) {
-      for (const b of list) if (spanKeyOf(model, b.start, b.end) === wantBlock) blockHits.push(b);
-      if (!blockHits.length) for (let i = 0; i + 1 < list.length; i++) if (spanKeyOf(model, list[i].start, list[i + 1].end) === wantBlock) blockHits.push({ start: list[i].start, end: list[i + 1].end });
-      for (const b of blockHits) for (let l = b.start; l <= b.end; l++) blockOf.set(l, b);
-    }
-    if (wantLine) {
-      const hits = lines.map((_, i) => (lineKeyAt(model, i) === wantLine ? i : -1)).filter(i => i >= 0);
-      const inBlock = hits.filter(i => blockOf.has(i)), hit = nearest(inBlock.length ? inBlock : hits, hint);
-      if (hit !== null) {
-        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
-        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
-      }
-    }
-    if (blockHits.length) {
-      const hit = nearest(blockHits, hint, b => b.start);
-      return span(hit.start, hit.end, "key", hit.start === target.line);
-    }
-  }
-  if (quote) {
-    const hits = [];
-    for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
-    if (hits.length) {
-      const at = nearest(hits, hint, h => lineAt(starts, h));
-      return ranged(at, at + quote.length, "quote", false);
-    }
-  }
-  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
-  if (integer(target.line)) {
-    let line = Math.min(target.line, last);
-    while (line < last && !lines[line].trim()) line++;
-    while (line > 0 && !lines[line].trim()) line--;
-    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
-  }
-  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
-  if (heading) {
-    const hit = lines.findIndex(l => { const m = HEADING.exec(l); return m && m[2].replace(MARKERS, "").trim() === heading; });
-    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
-  }
-  const top = topLine(lines);
-  return span(top, top, "top", false);
-}
-
-function flashKit() {
-  const { StateEffect, StateField } = require("@codemirror/state");
-  const { EditorView, Decoration } = require("@codemirror/view");
-  const shared = globalThis[SHARED_FLASH_KEY];
-  if (shared && shared.StateField === StateField && shared.Decoration === Decoration) return shared;
-  const set = StateEffect.define();
-  const field = StateField.define({
-    create: () => Decoration.none,
-    update(value, tr) {
-      value = value.map(tr.changes);
-      for (const e of tr.effects) if (e.is(set)) value = e.value;
-      return value;
-    },
-    provide: src => EditorView.decorations.from(src),
-  });
-  return (globalThis[SHARED_FLASH_KEY] = { set, field, EditorView, Decoration, StateEffect, StateField, installed: new WeakSet() });
-}
-
-function prepareFlash(cm, flashMs) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
-  ensureFlashStyle(cm.dom?.ownerDocument);
-  if (!kit.installed.has(cm)) {
-    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
-    kit.installed.add(cm);
-  }
-  return { kit, doc, shift, style: { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } } };
-}
-
-function commitFlash(cm, kit, decorations, scrollPos, center, flashMs) {
-  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
-  if (center) effects.push(kit.EditorView.scrollIntoView(scrollPos, { y: "center" }));
-  cm.dispatch({ effects });
-  clearTimeout(cm[FLASH_TIMER_PROPERTY]);
-  if (cm[FLASH_CLEAR_PROPERTY] && cm[FLASH_CLEAR_PROPERTY].kit !== kit) try { cm[FLASH_CLEAR_PROPERTY].clear(); } catch {}
-  const clear = () => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} };
-  cm[FLASH_CLEAR_PROPERTY] = { kit, clear };
-  cm[FLASH_TIMER_PROPERTY] = setTimeout(() => {
-    clear();
-    if (cm[FLASH_CLEAR_PROPERTY]?.clear === clear) cm[FLASH_CLEAR_PROPERTY] = null;
-  }, flashMs);
-}
-
-function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
-  const { kit, doc, shift, style } = prepareFlash(cm, flashMs);
-  const clamp = v => Math.max(0, Math.min(doc.length, v + shift));
-  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
-  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
-  else for (let n = first; n <= lastLine; n++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(n).from));
-  const startPos = clamp(range ? from : doc.line(first).from), endPos = clamp(range ? to : doc.line(lastLine).to);
-  commitFlash(cm, kit, decorations, startPos, center, flashMs);
-  __orbitUse("orbit-core/runtime/frame.js").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, () => {
-    for (const w of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
-      let pos = -1;
-      try { pos = cm.posAtDOM(w); } catch { continue; }
-      if (pos >= startPos && pos <= endPos) flashElement(w, { flashMs, scroll: false });
-    }
-  });
-}
-
-function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
-  const { kit, doc, shift, style } = prepareFlash(cm, flashMs), decorations = [], starts = [];
-  for (const line of new Set(lines)) {
-    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
-    const from = doc.line(line + 1).from;
-    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from));
-    starts.push(from);
-  }
-  for (const mark of marks) {
-    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
-    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
-    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
-    if (to > from) {
-      decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to));
-      starts.push(from);
-    }
-  }
-  if (!decorations.length) return 0;
-  commitFlash(cm, kit, decorations, Math.min(...starts), center, flashMs);
-  return decorations.length;
-}
-
-function sectionTiming(view) {
-  const { windowTiming, hiddenWindow } = __orbitUse("orbit-core/runtime/frame.js");
-  const win = view.containerEl?.ownerDocument?.defaultView || globalThis, timing = windowTiming(win);
-  return { hidden: hiddenWindow(win), now: timing.monotonicNow, frame: () => new Promise(r => timing.nextFrame(r)) };
-}
-const sectionLines = s => {
-  const a = Number.isInteger(s?.lineStart) ? s.lineStart : s?.start?.line, b = Number.isInteger(s?.lineEnd) ? s.lineEnd : s?.end?.line;
-  return Number.isInteger(a) ? { start: a, end: Number.isInteger(b) ? b : a } : null;
-};
-const previewSections = view => (view.previewMode?.renderer?.sections || []).map(s => ({ el: s?.el, span: sectionLines(s) })).filter(i => i.el && i.span);
-
-async function flashSections(view, lines, flashMs = CHANGE_MS) {
-  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
-  if (!wanted.length) return 0;
-  const timing = sectionTiming(view);
-  try { view.previewMode?.applyScroll?.(wanted[0]); } catch {}
-  if (timing.hidden) return 0;
-  ensureFlashStyle(view.containerEl?.ownerDocument);
-  const started = timing.now(), done = new Set();
-  let first = true;
-  while (timing.now() - started < SECTION_WAIT_MS) {
-    await timing.frame();
-    for (const { el, span } of previewSections(view)) {
-      if (done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(l => l >= span.start && l <= span.end)) continue;
-      done.add(el);
-      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE });
-      first = false;
-    }
-    if (done.size && timing.now() - started > SECTION_SETTLE_MS) break;
-  }
-  return done.size;
-}
-
-async function flashPreview(view, { line, endLine }, flashMs) {
-  const timing = sectionTiming(view);
-  try { view.previewMode?.applyScroll?.(line); } catch {}
-  if (timing.hidden) return false;
-  const started = timing.now();
-  let sections = [];
-  while (timing.now() - started < SECTION_WAIT_MS) {
-    await timing.frame();
-    const visible = previewSections(view).filter(s => s.el.isConnected && s.el.offsetHeight > 0);
-    sections = visible.filter(s => s.span.end >= line && s.span.start <= endLine);
-    if (sections.length) break;
-    if (timing.now() - started > SECTION_FALLBACK_MS && visible.length) {
-      const best = nearest(visible, line, s => s.span.start);
-      if (best) {
-        sections = [best];
-        break;
-      }
-    }
-  }
-  sections.forEach((s, i) => flashElement(s.el, { flashMs, scroll: i === 0, block: "center" }));
-  return sections.length > 0;
-}
-
-const leafMode = n => (n === true ? "tab" : MODES.has(n) ? n : "reuse");
-function leafFor(app, file, newLeaf) {
-  const ws = app.workspace, mode = leafMode(newLeaf);
-  if (mode === "reuse") {
-    const showing = (ws.getLeavesOfType?.("markdown") || []).filter(l => l.view?.file?.path === file.path || (() => { try { return l.getViewState?.()?.state?.file === file.path; } catch { return false; } })());
-    const main = showing.find(l => l.getRoot?.() === ws.rootSplit);
-    if (main || showing[0]) return main || showing[0];
-  }
-  if (mode === "reuse" || mode === "current") {
-    const recent = ws.getMostRecentLeaf?.(ws.rootSplit) || ws.getMostRecentLeaf?.();
-    const type = recent?.view?.getViewType?.(), pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
-    if (recent && !pinned && recent.getRoot?.() === ws.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
-  }
-  return ws.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
-}
-function clickMode(event, setting = "reuse") {
-  if (event?.button === 1) return "tab";
-  let mod = false;
-  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch {}
-  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
-  return MODES.has(setting) ? setting : "reuse";
-}
-const openPlace = (app, target, { mode = "reuse", event = null, ...opts } = {}) => revealInNote(app, target, { ...opts, newLeaf: clickMode(event, mode) });
-
-function expandCallouts(root, match) {
-  for (const c of root?.querySelectorAll?.(".callout.is-collapsed") || []) if (match(c)) try { c.querySelector(".callout-title")?.click(); } catch {}
-}
-function unfoldEditor(cm, from, to) {
-  try {
-    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
-    foldedRanges(cm.state).between(0, cm.state.doc.length, (s, e) => { if (s <= to && e >= from) effects.push(unfoldEffect.of({ from: s, to: e })); });
-    if (effects.length) cm.dispatch({ effects });
-  } catch {}
-  expandCallouts(cm.contentDOM, el => { try { const pos = cm.posAtDOM(el); return pos >= from - 1 && pos <= to; } catch { return false; } });
-}
-function unfoldPreview(view, line) {
-  const sections = previewSections(view), own = sections.find(i => i.span.start <= line && i.span.end >= line);
-  if (own && !own.el.offsetHeight) {
-    const folded = sections.filter(i => i.span.start < line && i.el.offsetHeight > 0
-      && i.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
-    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch {}
-  }
-  if (own) expandCallouts(own.el, () => true);
-}
-
-async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
-  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
-  if (!file || file.children !== undefined || typeof file.extension !== "string") {
-    throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
-  }
-  const leaf = leafFor(app, file, newLeaf);
-  try { await leaf.loadIfDeferred?.(); } catch {}
-  const already = leaf.view?.file?.path === file.path;
-  let text;
-  try { text = await app.vault.cachedRead(file); }
-  catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
-  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
-  let found = resolveTarget(text, target);
-  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
-  if (focus) try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch {}
-  try { await app.workspace.revealLeaf?.(leaf); } catch {}
-  const view = leaf.view, mode = view?.getMode?.();
-  if (mode === "source" && view.editor?.cm) {
-    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
-    if (live !== noteModel(text).source) found = resolveTarget(live, target);
-    const span = () => { const d = cm.state.doc; return [d.line(Math.min(d.lines, found.line + 1)).from, d.line(Math.min(d.lines, found.endLine + 1)).to]; };
-    try { unfoldEditor(cm, ...span()); } catch {}
-    const pos = () => Math.min(cm.state.doc.length, found.range ? found.from : span()[0]);
-    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(pos(), { y: "center" }) });
-    if (flash) flashEditor(cm, found, flashMs);
-    else scroll();
-    await new Promise(r => __orbitUse("orbit-core/runtime/frame.js").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, r));
-    try { const at = cm.coordsAtPos(pos()), box = cm.scrollDOM.getBoundingClientRect(); if (at && (at.top < box.top || at.bottom > box.bottom)) scroll(); } catch {}
-  } else if (mode === "preview") {
-    if (already) try { view.setEphemeralState?.({ line: found.line }); } catch {}
-    try { unfoldPreview(view, found.line); } catch {}
-    if (flash) await flashPreview(view, found, flashMs);
-    else try { view.previewMode?.applyScroll?.(found.line); } catch {}
-  } else if (already) try { view?.setEphemeralState?.({ line: found.line }); } catch {}
-  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
-  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
-  return result;
-}
-
-module.exports = {
-  revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections,
-  resolveTarget, lineKey, blockKey, contentKeys, keyText, CHANGE_MS, SECTION_WAIT_MS,
-};
-
-},
-"orbit-core/collab/flash.js": (module, exports) => {
-"use strict";
-
-const FLASH_MS = 1800, CHANGE_MS = 6000;
-const FLASH = "orbit-reveal-flash", CHANGE = "orbit-change-flash";
-const FLASH_DURATION_PROPERTY = "--orbit-reveal-ms", FLASH_TIMER_PROPERTY = "__orbitRevealTimer", FLASH_LAYER = "flash";
-
-function ensureFlashStyle(doc) {
-  if (!doc || typeof doc.createElement !== "function") return null;
-  const rt = __orbitUse("orbit-core/ui/kit-styles-runtime.js");
-  if (!rt.KIT_LAYER_SOURCES[FLASH_LAYER].length) {
-    rt.registerKitLayer(FLASH_LAYER, [() => __orbitUse("orbit-core/styles/flash.css")]);
-  }
-  return rt.ensureKitStyles(doc, FLASH_LAYER);
-}
-
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
-  if (!element?.classList) return false;
-  ensureFlashStyle(element.ownerDocument);
-  if (scroll) { try { element.scrollIntoView?.({ block, behavior: "auto" }); } catch {} }
-  element.classList.remove(className);
-  void element.offsetWidth;
-  element.style?.setProperty?.(FLASH_DURATION_PROPERTY, `${flashMs}ms`);
-  element.classList.add(className);
-  clearTimeout(element[FLASH_TIMER_PROPERTY]);
-  element[FLASH_TIMER_PROPERTY] = setTimeout(() => {
-    element.classList.remove(className);
-    element.style?.removeProperty?.(FLASH_DURATION_PROPERTY);
-  }, flashMs);
-  return true;
-}
-
-module.exports = {
-  FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_LAYER,
-  FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement,
-};
-
-},
-"orbit-core/styles/flash.css": (module, exports) => {
-module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% {\n    background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent);\n    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);\n  }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n.orbit-reveal-flash {\n  animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px);\n}\n.orbit-change-flash {\n  animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px;\n  &.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n}\n.cm-line.orbit-reveal-flash, .cm-line.orbit-change-flash { border-radius: 0; }\n.cm-line.orbit-change-flash { box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word {\n    animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22);\n  }\n  .orbit-reveal-flash {\n    animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent);\n    outline: 2px solid var(--interactive-accent); outline-offset: 1px;\n  }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
-},
-"orbit-core/collab/editing.js": (module, exports) => {
-"use strict";
-
-const TRAILER = "Orbit-Editing";
-const SESSION = /^[0-9a-f]{12}$/;
-const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
-const SESSION_IDLE_MS = 2 * 60000;
-const HOLD_MS = 60000;
-const STALE_MS = 15 * 60000;
-const GROUP_GAP_MS = 5 * 60000;
-const PRESENCE_MS = 3 * 60000;
-
-function newSessionId() {
-  if (typeof globalThis.crypto?.getRandomValues === "function") {
-    const bytes = new Uint8Array(6);
-    globalThis.crypto.getRandomValues(bytes);
-    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-  }
-  const bytes = require("node:crypto").randomBytes(6);
-  return bytes.toString("hex");
-}
-const encode = text => String(text).replace(/[%#\s\u0000-\u001f\u007f]/g, char => encodeURIComponent(char));
-function decode(text) { try { return decodeURIComponent(text); } catch { return null; } }
-
-function formatTrailer({ session, path, section = "" }) {
-  if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
-  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
-  return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
-}
-function trailerBlock(sessions) {
-  const seen = new Set(), lines = [];
-  for (const item of sessions || []) {
-    const line = formatTrailer(item);
-    if (!line) continue;
-    const key = `${item.session}\0${item.path}`;
-    if (seen.has(key)) continue;
-    seen.add(key); lines.push(line);
-  }
-  return lines.join("\n");
-}
-function parseTrailers(message) {
-  const out = [];
-  for (const line of String(message || "").split(/\r?\n/)) {
-    const match = LINE.exec(line.trim());
-    if (!match) continue;
-    const path = decode(match[2]), section = match[3] ? decode(match[3]) : "";
-    if (path === null || section === null || !path) continue;
-    out.push({ session: match[1], path, section });
-  }
-  return out;
-}
-
-module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
 
 },
 "orbit-collab-core/editing.js": (module, exports) => {
@@ -26893,6 +26937,11 @@ class WorkspaceService {
   has(id) { return this.records.has(id); }
   get size() { return this.records.size; }
   quarantined() { return [...this.quarantine].map(([path, e]) => ({ path, message: e.message, since: e.since })); }
+  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  recheck(paths = [...this.quarantine.keys()]) {
+    for (const p of paths) if (typeof p === "string") this.forcedPaths.add(p);
+    return this.scan();
+  }
 
   snapshot() {
     const rev = this.recordsRevision;
@@ -27453,7 +27502,7 @@ class WorkspaceService {
         if (scopeChanged()) throw e;
         parsed.delete(listed);
         if (!this.fileAt(listed)) leftOnDisk(listed);
-        else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message });
+        else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message, line: e.line ?? null });
       }
     }
     for (let at = 0; at < misses.length; at += 24) {
@@ -27479,7 +27528,7 @@ class WorkspaceService {
           else {
             parsed.delete(listed);
             if (await this.goneFromDisk(listed, e)) leftOnDisk(listed);
-            else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message });
+            else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message, line: e.line ?? null });
           }
         }
       }));
@@ -27519,10 +27568,10 @@ class WorkspaceService {
     const keepPrior = p => {
       for (const [id, r] of next) if (r.source.path === p) next.delete(id);
       for (const r of this.records.values()) if (r.source.path === p && !next.has(r.id)) next.set(r.id, r);
-      this.files.has(p) ? signatures.set(p, this.files.get(p)) : signatures.delete(p);
-      this.documents.has(p) ? documents.set(p, this.documents.get(p)) : documents.delete(p);
+      if (this.files.has(p)) signatures.set(p, this.files.get(p)); else signatures.delete(p);
+      if (this.documents.has(p)) documents.set(p, this.documents.get(p)); else documents.delete(p);
     };
-    const quarantine = (p, stage, message) => { failed.set(p, { stage, message }); keepPrior(p); };
+    const quarantine = (p, stage, message, line = null) => { failed.set(p, { stage, message, line }); keepPrior(p); };
     for (const { path: p, parse } of entries) {
       const clash = parse.records.find(r => next.has(r.id));
       if (clash) {
@@ -27534,7 +27583,7 @@ class WorkspaceService {
       signatures.set(p, parse.signature);
       documents.set(p, parse.document);
     }
-    for (const [p, prob] of [...failed]) quarantine(p, prob.stage, prob.message);
+    for (const [p, prob] of [...failed]) quarantine(p, prob.stage, prob.message, prob.line);
     const depths = new Map();
     for (let again = true; again;) {
       again = false;
@@ -27605,7 +27654,7 @@ class WorkspaceService {
     const change = { records: delta, documents: named ? documentsDelta(prevDocs, documents) : null, paths: delta ? contentPaths(delta, prevRecs, next) : null, verified: this.restored };
     Object.assign(this, {
       publishedLayout: layout, publishedGeneration: generation, restored: false,
-      quarantine: new Map([...failed].map(([p, prob]) => [p, { stage: prob.stage, message: prob.message, since: this.quarantine.get(p)?.since || since }])),
+      quarantine: new Map([...failed].map(([p, prob]) => [p, { stage: prob.stage, message: prob.message, line: prob.line ?? null, since: this.quarantine.get(p)?.since || since }])),
     });
     for (const id of [...this.archivedIds]) if (next.has(id)) {
       this.archivedIds.delete(id);
@@ -29052,7 +29101,7 @@ class WorkspaceService {
         try {
           const f = created || toFile;
           if (digest(await this.vault.read(f)) === digest(nextTo)) {
-            if (created) { typeof this.vault.delete === "function" ? await this.vault.delete(f) : await this.adapter.remove(to); }
+            if (created) { if (typeof this.vault.delete === "function") await this.vault.delete(f); else await this.adapter.remove(to); }
             else await this.vault.process(f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
           }
         } catch (undo) { this.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }
@@ -35425,7 +35474,21 @@ module.exports = Object.assign({}, __orbitUse("orbit-core/locales/collab/common.
   "Open your member card and keep one alias to resolve them.": "\u6253\u5f00\u6210\u5458\u540d\u7247\uff0c\u4fdd\u7559\u4e00\u4e2a\u522b\u540d\u5373\u53ef\u89e3\u51b3\u3002",
   "{count} collaboration record(s) cannot be read.": "\u6709 {count} \u6761\u534f\u4f5c\u8bb0\u5f55\u65e0\u6cd5\u8bfb\u53d6\u3002",
   "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "\u8bf7\u5728 Orbit \u4e4b\u5916\u4fee\u590d\u8fd9\u4e9b\u539f\u59cb\u8bb0\u5f55\uff0c\u7136\u540e\u5237\u65b0\u3002Orbit \u4e0d\u4f1a\u5220\u9664\u6216\u6084\u6084\u4fee\u590d\u5386\u53f2\u8bb0\u5f55\u3002",
-  "Open profile of {name}": "\u67e5\u770b {name} \u7684\u8d44\u6599",
+  "{count} note(s) could not be read for tasks. Orbit keeps the tasks it read from them last and changes nothing in them.":
+    "\u6709 {count} \u7bc7\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\u4efb\u52a1\u3002Orbit \u7ee7\u7eed\u4f7f\u7528\u4e0a\u6b21\u4ece\u4e2d\u8bfb\u5230\u7684\u4efb\u52a1\uff0c\u4e0d\u4f1a\u6539\u52a8\u8fd9\u4e9b\u7b14\u8bb0\u3002",
+  "Open the note at the damaged line and put back what was lost, for example from its edit history, then choose Check again. Orbit reads a note again as soon as it changes.":
+    "\u6253\u5f00\u7b14\u8bb0\u5e76\u5b9a\u4f4d\u5230\u635f\u574f\u7684\u90a3\u4e00\u884c\uff0c\u628a\u4e22\u5931\u7684\u5185\u5bb9\u8865\u56de\u6765\uff08\u4f8b\u5982\u4ece\u5386\u53f2\u4e2d\u627e\u56de\uff09\uff0c\u7136\u540e\u70b9\u201c\u91cd\u65b0\u68c0\u67e5\u201d\u3002\u7b14\u8bb0\u4e00\u6709\u6539\u52a8\uff0cOrbit \u4e5f\u4f1a\u91cd\u65b0\u8bfb\u53d6\u3002",
+  "Line {line}: {reason}": "\u7b2c {line} \u884c\uff1a{reason}",
+  "A task's hidden data line is damaged, usually because a link was written into the middle of it.": "\u67d0\u4e2a\u4efb\u52a1\u7684\u9690\u85cf\u6570\u636e\u884c\u5df2\u635f\u574f\uff0c\u901a\u5e38\u662f\u6709\u94fe\u63a5\u88ab\u5199\u8fdb\u4e86\u8fd9\u4e00\u884c\u7684\u4e2d\u95f4\u3002",
+  "The markers that enclose the task list are missing or out of order.": "\u5305\u4f4f\u4efb\u52a1\u5217\u8868\u7684\u8d77\u6b62\u6807\u8bb0\u7f3a\u5931\u6216\u987a\u5e8f\u9519\u4e71\u3002",
+  "A status heading of the task list was changed, removed or moved.": "\u4efb\u52a1\u5217\u8868\u7684\u67d0\u4e2a\u72b6\u6001\u6807\u9898\u88ab\u6539\u52a8\u3001\u5220\u9664\u6216\u79fb\u52a8\u4e86\u3002",
+  "Two tasks carry the same ID, often after a task was copied.": "\u6709\u4e24\u4e2a\u4efb\u52a1\u4f7f\u7528\u4e86\u540c\u4e00\u4e2a ID\uff0c\u901a\u5e38\u662f\u590d\u5236\u4efb\u52a1\u9020\u6210\u7684\u3002",
+  "The note is larger than 1 MiB.": "\u8fd9\u7bc7\u7b14\u8bb0\u8d85\u8fc7\u4e86 1 MiB\u3002",
+  "Tasks name each other as parents in a loop.": "\u6709\u51e0\u4e2a\u4efb\u52a1\u4e92\u76f8\u628a\u5bf9\u65b9\u8bbe\u4e3a\u7236\u4efb\u52a1\uff0c\u5f62\u6210\u4e86\u5faa\u73af\u3002",
+  "The note disagrees with the task records about a task.": "\u8fd9\u7bc7\u7b14\u8bb0\u4e2d\u7684\u4efb\u52a1\u4e0e\u4efb\u52a1\u8bb0\u5f55\u4e0d\u4e00\u81f4\u3002",
+  "Unknown error.": "\u672a\u77e5\u9519\u8bef\u3002",
+  "Open at the line": "\u6253\u5f00\u5230\u8be5\u884c",
+  "Check again": "\u91cd\u65b0\u68c0\u67e5",
   "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.":
     "\u961f\u53cb\u4f1a\u770b\u5230\u8fd9\u4e2a\u540d\u5b57\uff0c\u5e76\u7528\u5b83\u6765 @ \u4f60\u3002\u522b\u540d\u4f1a\u516c\u5f00\u8bb0\u5f55\u5728\u534f\u4f5c\u65e5\u5fd7\u548c Git \u5386\u53f2\u4e2d\uff0c\u6700\u591a 60 \u4e2a\u5b57\u7b26\u3002\u4f60\u7684\u6210\u5458\u6587\u4ef6\u5939\u548c\u5468\u62a5\u6587\u4ef6\u5939\u4f1a\u968f\u4e4b\u6539\u540d\uff0c\u94fe\u63a5\u4e5f\u4f1a\u540c\u6b65\u66f4\u65b0\u3002",
   "Refresh your identity before editing your member card.": "\u8bf7\u5148\u5237\u65b0\u8eab\u4efd\uff0c\u518d\u7f16\u8f91\u6210\u5458\u540d\u7247\u3002",

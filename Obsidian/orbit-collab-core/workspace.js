@@ -476,6 +476,11 @@ class WorkspaceService {
   has(id) { return this.records.has(id); }
   get size() { return this.records.size; }
   quarantined() { return [...this.quarantine].map(([path, e]) => ({ path, message: e.message, since: e.since })); }
+  setAside() { return [...this.quarantine].map(([path, e]) => ({ path, stage: e.stage, message: e.message, line: e.line ?? null, since: e.since })); }
+  recheck(paths = [...this.quarantine.keys()]) {
+    for (const p of paths) if (typeof p === "string") this.forcedPaths.add(p);
+    return this.scan();
+  }
 
   snapshot() {
     const rev = this.recordsRevision;
@@ -1036,7 +1041,7 @@ class WorkspaceService {
         if (scopeChanged()) throw e;
         parsed.delete(listed);
         if (!this.fileAt(listed)) leftOnDisk(listed);
-        else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message });
+        else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message, line: e.line ?? null });
       }
     }
     for (let at = 0; at < misses.length; at += 24) {
@@ -1062,7 +1067,7 @@ class WorkspaceService {
           else {
             parsed.delete(listed);
             if (await this.goneFromDisk(listed, e)) leftOnDisk(listed);
-            else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message });
+            else if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message, line: e.line ?? null });
           }
         }
       }));
@@ -1102,10 +1107,10 @@ class WorkspaceService {
     const keepPrior = p => {
       for (const [id, r] of next) if (r.source.path === p) next.delete(id);
       for (const r of this.records.values()) if (r.source.path === p && !next.has(r.id)) next.set(r.id, r);
-      this.files.has(p) ? signatures.set(p, this.files.get(p)) : signatures.delete(p);
-      this.documents.has(p) ? documents.set(p, this.documents.get(p)) : documents.delete(p);
+      if (this.files.has(p)) signatures.set(p, this.files.get(p)); else signatures.delete(p);
+      if (this.documents.has(p)) documents.set(p, this.documents.get(p)); else documents.delete(p);
     };
-    const quarantine = (p, stage, message) => { failed.set(p, { stage, message }); keepPrior(p); };
+    const quarantine = (p, stage, message, line = null) => { failed.set(p, { stage, message, line }); keepPrior(p); };
     for (const { path: p, parse } of entries) {
       const clash = parse.records.find(r => next.has(r.id));
       if (clash) {
@@ -1117,7 +1122,7 @@ class WorkspaceService {
       signatures.set(p, parse.signature);
       documents.set(p, parse.document);
     }
-    for (const [p, prob] of [...failed]) quarantine(p, prob.stage, prob.message);
+    for (const [p, prob] of [...failed]) quarantine(p, prob.stage, prob.message, prob.line);
     const depths = new Map();
     for (let again = true; again;) {
       again = false;
@@ -1188,7 +1193,7 @@ class WorkspaceService {
     const change = { records: delta, documents: named ? documentsDelta(prevDocs, documents) : null, paths: delta ? contentPaths(delta, prevRecs, next) : null, verified: this.restored };
     Object.assign(this, {
       publishedLayout: layout, publishedGeneration: generation, restored: false,
-      quarantine: new Map([...failed].map(([p, prob]) => [p, { stage: prob.stage, message: prob.message, since: this.quarantine.get(p)?.since || since }])),
+      quarantine: new Map([...failed].map(([p, prob]) => [p, { stage: prob.stage, message: prob.message, line: prob.line ?? null, since: this.quarantine.get(p)?.since || since }])),
     });
     for (const id of [...this.archivedIds]) if (next.has(id)) {
       this.archivedIds.delete(id);
@@ -2635,7 +2640,7 @@ class WorkspaceService {
         try {
           const f = created || toFile;
           if (digest(await this.vault.read(f)) === digest(nextTo)) {
-            if (created) { typeof this.vault.delete === "function" ? await this.vault.delete(f) : await this.adapter.remove(to); }
+            if (created) { if (typeof this.vault.delete === "function") await this.vault.delete(f); else await this.adapter.remove(to); }
             else await this.vault.process(f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
           }
         } catch (undo) { this.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }

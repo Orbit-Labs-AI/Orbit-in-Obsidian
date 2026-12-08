@@ -900,6 +900,25 @@ test("a quarantined note is read and parsed again on every scan, so its message 
   assert.equal(f.readsOf("Notes/a.md"), 1, "a note that indexed cleanly is not read again");
 });
 
+test("a member task list whose task data line is damaged is set aside with that line, keeps its last tasks, and is read again on a recheck", async () => {
+  const f = workspaceFixture();
+  const task = await f.service.createTask({ title: "Task one" });
+  await f.service.quiet();
+  const member = memberPath("alice"), good = f.files.get(member), lines = good.split("\n");
+  const marker = lines.findIndex(line => line.startsWith("<!-- orbit-task:{"));
+  f.files.set(member, lines.map((line, index) => (index === marker ? `${line.slice(0, 40)}[2026-10-24](../../Notes/a.md)` : line)).join("\n"));
+  f.objects.get(member).stat.mtime += 1;
+  await f.service.scan();
+  const [held] = f.service.setAside();
+  assert.deepEqual(f.service.quarantined().map(entry => entry.path), [member]);
+  assert.deepEqual([held.path, held.stage, held.line], [member, "parse", marker + 1]);
+  assert.match(held.message, /metadata delimiter/);
+  assert.equal(f.service.get(task.id)?.values.title, "Task one", "the tasks read last stay");
+  f.files.set(member, good);
+  await f.service.recheck();
+  assert.deepEqual(f.service.quarantined(), []);
+});
+
 test("a flush whose plan a later scan replaced does nothing", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });
