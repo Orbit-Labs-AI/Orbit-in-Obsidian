@@ -199,12 +199,15 @@ class CommentService {
     const agent = validateAgent(supplied);
     if (typeof requestId !== "string" || !REQUEST_ID.test(requestId) || !suppliedHeads(expectedHeads) || !suppliedHeads(expectedTopicHeads)
       || typeof expectedSourceHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedSourceHash) || typeof text !== "string" || !text.trim())
-      throw coded("Give a UUIDv4 requestId, reply text, expectedHeads, expectedTopicHeads and expectedSourceHash.", "INVALID_ARGUMENT");
+      throw coded("Give a lowercase UUIDv4 requestId, reply text, expectedHeads, expectedTopicHeads and expectedSourceHash.", "INVALID_ARGUMENT");
     const parentKey = parentId || threadId;
     await this.store.enqueueWrite(async () => {
       const checkStore = () => {
-        if (this.disposed || this.store.held.size || this.store.setAside.size)
-          throw coded("Review the comment store before replying.", "CONFLICT");
+        if (this.disposed) throw coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
+        if ([requestId, threadId, parentKey].some(id => this.store.held.has(id)))
+          throw coded("This thread waits for a change from another device. Try again after the vault has synced.", "CONFLICT");
+        if ([...this.store.setAside.values()].some(entry => !entry.entityId || entry.entityId === requestId))
+          throw coded("A comment file that Orbit set aside may hold this reply. Ask the person to check the comment files, then try again.", "CONFLICT");
       };
       checkStore();
       const existing = this.store.get(requestId);
@@ -219,9 +222,11 @@ class CommentService {
       const path = this.pathOf(root), file = this.page(path);
       const checkTarget = () => {
         checkStore();
-        if (!file || this.page(this.pathOf(root)) !== file || this.rootOf(threadId) !== root || this.store.get(parentKey) !== parent ||
-          root.values.resolved || root.values.deleted || parent.values.deleted || Object.keys(root.conflicts).length || Object.keys(parent.conflicts).length ||
-          !sameHeads(root.heads, expectedTopicHeads) || !sameHeads(parent.heads, expectedHeads) || this.store.get(requestId))
+        if (root.values.resolved) throw coded("Reopen the resolved thread before replying.", "CONFLICT");
+        if (root.values.deleted || parent.values.deleted) throw coded("The comment you answer is deleted.", "CONFLICT");
+        if (!file || this.page(this.pathOf(root)) !== file || this.rootOf(threadId) !== root || this.store.get(parentKey) !== parent
+          || Object.keys(root.conflicts).length || Object.keys(parent.conflicts).length
+          || !sameHeads(root.heads, expectedTopicHeads) || !sameHeads(parent.heads, expectedHeads) || this.store.get(requestId))
           throw coded("The reply target changed. Read the thread again.", "CONFLICT");
       };
       checkTarget();

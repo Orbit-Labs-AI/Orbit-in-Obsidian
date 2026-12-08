@@ -226,9 +226,11 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 {"operation":"comment.post","path":"Notes/Plan.md","selector":{"start":{"quote":"First paragraph"},"end":{"quote":"Late delivery"}},"text":"Is the budget final?","agent":{"harness":"Claude Code","model":"Opus 5.5"}}
 ```
 
-如果回复超时后可能在同一设备重试，请在常规 `comment.reply` 请求中同时加上三个字段。为这条回复生成 UUIDv4 作为 `requestId`，把讨论串首条评论的 heads 填入 `expectedTopicHeads`，把 `comment.select` 返回的 `documentHash` 填入 `expectedSourceHash`。被回复评论的 heads 仍填在 `expectedHeads`。传入当前会话实际使用的程序和模型，例如 `{"harness":"Antigravity","model":"Gemini Neon"}`。在返回的讨论串中按回复 ID 找到该条，核对 `agent`。
+如果回复超时后可能在同一设备重试，请在常规 `comment.reply` 请求中同时加上三个字段。为这条回复生成小写的 UUIDv4 作为 `requestId`，把讨论串首条评论的 heads 填入 `expectedTopicHeads`，把 `comment.select` 返回的 `documentHash` 填入 `expectedSourceHash`。被回复评论的 heads 仍填在 `expectedHeads`。传入当前会话实际使用的程序和模型，例如 `{"harness":"Antigravity","model":"Gemini Neon"}`。在返回的讨论串中按回复 ID 找到该条，核对 `agent`。
 
-超时后在同一设备重试，沿用原来的 ID、讨论串、父评论、正文和署名。已写入的回复可以找回，即使笔记或评论随后发生过修改。同一 ID 换了署名、正文或目标时，接口返回 `CONFLICT`。首次写入时，如果笔记、首条评论或父评论已经变动，也会返回 `CONFLICT`。
+超时后在同一设备重试，沿用原来的 ID、讨论串、父评论、正文和署名。已写入的回复可以找回，即使笔记或评论随后发生过修改。同一 ID 换了署名、正文或目标时，接口返回 `CONFLICT`。首次写入时，如果笔记、首条评论或父评论已经变动，或讨论串已经解决，或讨论串还在等待另一台设备的改动，或 Orbit 搁置的评论文件可能就是这条回复，也会返回 `CONFLICT`；等库同步完成后再试，或请用户检查评论文件。
+
+这三个字段是 Orbit in Obsidian 个人效率版独有的。Orbit in Obsidian 团队协作版的 `comment.reply` 不使用它们，也不保证重试安全，所以同时服务两个版本的适配器只在个人效率版中发送这三个字段。
 
 ## 在库里写入的内容
 

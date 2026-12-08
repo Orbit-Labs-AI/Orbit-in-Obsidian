@@ -142,21 +142,23 @@ class CommentStore {
     this.rebuild([...this.byEntity.keys()]);
   }
   async readFile(p) {
-    let event = null;
+    let event = null, entityId = "";
     try {
       const text = await this.adapter.read(p);
       if (text.length > EVENT_BYTES) throw coded("A comment event is at most 64 KiB.", "INVALID_EVENT");
-      event = validateEvent(JSON.parse(text));
+      const value = JSON.parse(text);
+      if (typeof value?.entityId === "string") entityId = value.entityId;
+      event = validateEvent(value);
       if (`${event.id}.json` !== p.slice(p.lastIndexOf("/") + 1)) throw coded("A comment event's file is named by its ID.", "INVALID_EVENT");
     } catch (error) {
-      this.setAside.set(p, { path: p, reason: error?.code || "INVALID_EVENT" });
+      this.setAside.set(p, { path: p, reason: error?.code || "INVALID_EVENT", ...(entityId ? { entityId } : {}) });
       this.logger?.warn?.("comments.event-set-aside", { path: p, reason: error?.code || error?.name || "Error" });
       this.dropFile(p);
       return null;
     }
     this.setAside.delete(p);
     const known = this.events.get(event.id);
-    if (known && !same(known, event)) { this.setAside.set(p, { path: p, reason: "DUPLICATE_ID" }); return null; }
+    if (known && !same(known, event)) { this.setAside.set(p, { path: p, reason: "DUPLICATE_ID", entityId: event.entityId }); return null; }
     this.files.set(p, event.id);
     this.indexEvent(event);
     return event;

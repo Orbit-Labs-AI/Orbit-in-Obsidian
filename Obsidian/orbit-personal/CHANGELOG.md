@@ -8,10 +8,13 @@ Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product wa
 
 ## Unreleased
 
+### Added
+
+- **Orbit in Obsidian Personal** (`orbit-personal`): `comment.reply` takes an optional lowercase UUIDv4 `requestId` with `expectedTopicHeads` and `expectedSourceHash`, so an agent adapter can retry a reply on the same device without writing it twice or under another agent's name; reusing the ID for another writer, text or target returns `CONFLICT`.
+
 ### Fixed
 
-- **Orbit in Obsidian Personal** lets adapters retry a comment reply with its original request ID and caller-supplied harness and model. Reusing that ID with a different signature fails.
-
+- **Orbit in Obsidian Personal** (`orbit-personal`): The comment store no longer sets aside a month folder or a temporary write file as an unreadable comment file, and forgets a set-aside file once it is deleted.
 - **Orbit Diagrams** (`orbit-diagrams`): Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them at 2× resolution to valid PNG bytes before writing to the clipboard via shared `orbit-core/ui/image-clipboard.js`, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner toolbar and Full View modal.
 
 ## 0.0.10 — 2026-12-04
