@@ -53,7 +53,13 @@ function personInitials(label, login) {
   return (words.length > 1 ? words.slice(0, 2).map(w => [...w][0]) : [...words[0]].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2)).join("").toUpperCase();
 }
 
-function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), emptyInitials = "+", mention = false, members } = {}) {
+function namePerson(node, name, { mention, hidden }) {
+  if (mention) node.title = name;
+  if (hidden) node.setAttribute("aria-hidden", "true");
+  else node.setAttribute("aria-label", name);
+}
+
+function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), emptyInitials = "+", mention = false, members, decorative = false } = {}) {
   ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
   const initials = login ? personInitials(label, login) : emptyInitials;
@@ -62,8 +68,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   node.textContent = mention ? `@${label || login}` : initials;
   node.dataset.initials = initials;
   node.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-  node.title = login ? personTitle(login, label) : emptyLabel;
-  node.setAttribute("aria-label", node.title);
+  namePerson(node, login ? personTitle(login, label) : emptyLabel, { mention, hidden: decorative && !onClick });
   if (onClick) node.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); onClick(login); });
   parent.appendChild(node);
   return node;
@@ -94,9 +99,9 @@ class PickerModal extends Modal {
     this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.search = this.contentEl.createEl("input", {
       type: "search", cls: "orbit-member-search",
-      attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" },
+      attr: { placeholder: t("Find a member…"), "aria-labelledby": this.titleEl.id, autocomplete: "off", spellcheck: "false", "data-field": "search" },
     });
-    this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
+    this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-labelledby": this.titleEl.id } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", e => {
@@ -121,8 +126,8 @@ class PickerModal extends Modal {
     } else if (e.key === "Home" || e.key === "End") { e.preventDefault(); controls[e.key === "Home" ? 0 : controls.length - 1].focus(); }
     else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); this.search.value += e.key; this.search.focus(); this.render(); }
   }
-  row(row, member, members) {
-    renderPerson(row, member.id, { label: member.label, members });
+  row(row, member) {
+    renderPerson(row, member.id, { label: member.label, decorative: true });
     const text = row.createSpan({ cls: "orbit-member-row-text" });
     text.createSpan({ cls: "orbit-member-row-name", text: member.label || member.id });
     text.createSpan({ cls: "orbit-member-row-login", text: `@${member.id}` });
@@ -153,7 +158,7 @@ class MemberPicker extends PickerModal {
     const rows = [...(this.allowEmpty && (!q || aliasKey(t("Unassigned")).includes(q)) ? [{ id: "", label: t("Unassigned") }] : []), ...this.visible(members)];
     for (const m of rows) {
       const row = this.list.createEl("button", { cls: "orbit-member-row orbit-member-control", attr: { type: "button", role: "option", "aria-selected": "false" } });
-      if (m.id) this.row(row, m, members);
+      if (m.id) this.row(row, m);
       else {
         const none = row.createSpan({ cls: "orbit-person orbit-member-none", attr: { "aria-hidden": "true" } });
         if (typeof setIcon === "function") setIcon(none, "user-x");
@@ -188,7 +193,7 @@ class MultiMemberPicker extends PickerModal {
       const box = row.createEl("input", { type: "checkbox", cls: "orbit-member-control" });
       box.checked = this.selected.has(m.id);
       box.addEventListener("change", () => { if (box.checked) this.selected.add(m.id); else this.selected.delete(m.id); this.counted(); });
-      this.row(row, m, members);
+      this.row(row, m);
     }
     if (!rows.length) this.empty(members.length);
     this.counted();
@@ -234,7 +239,7 @@ class MentionSuggest extends EditorSuggest {
       const text = el.createDiv(); text.createDiv({ text: t("@All") }); text.createEl("small", { text: t("Notify every member") });
       return;
     }
-    renderPerson(el, member.id, { label: member.label }); el.createSpan({ text: personTitle(member.id, member.label) });
+    renderPerson(el, member.id, { label: member.label, decorative: true }); el.createSpan({ text: personTitle(member.id, member.label) });
   }
   selectSuggestion(member) {
     if (!this.context) return;

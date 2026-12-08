@@ -6,6 +6,24 @@ Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版�
 
 更早的版本：[0.0.1 至 0.0.8](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
 
+## 0.0.11 — 2026-12-08
+
+Orbit in Obsidian 个人效率版 0.0.11 可以复制评论中的一段文字或整条评论的 Markdown，Agent 适配器也能安全地重试回复；同时修复了在历史中定位评论、评论存储、窄侧栏中的页面审阅标题、Diagrams 复制嵌入图片、Split View 的收起按钮和结构选择的问题。
+
+### 新增
+
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）、**Orbit Notify**（`orbit-notify`）：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown。
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：`comment.reply` 可以带上小写 UUIDv4 格式的 `requestId` 以及 `expectedTopicHeads` 和 `expectedSourceHash`，Agent 适配器在同一设备上重试回复时不会重复写入，也不会记到别的 Agent 名下；同一 ID 换了署名、正文或回复对象会返回 `CONFLICT`。
+
+### 修复
+
+- **Orbit Split View**（`orbit-split-explorer`）：栏头最左侧隐藏的收起按钮不再占位，文件夹图标从边缘开始排列；指针靠近栏头左边缘或键盘聚焦时它仍会出现。
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：结构选择中，在列表唯一的一项上按 ← 会直接扩到所在章节；以前会先选中只含这一项的列表，行范围完全相同，看起来像没有扩大。
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：定位评论时跳过读不到正文的历史快照，末尾快照无法读取时不再反复定位同一条评论、拖慢编辑器。
+- **Orbit Notify**（`orbit-notify`）：窄侧栏中的页面审阅标题和文件夹路径会完整换行，没有空格的长文件名也一样。
+- **Orbit in Obsidian 个人效率版**（`orbit-personal`）：评论存储不再把月份文件夹或写入中的临时文件当作无法读取的评论文件搁置，被删除的搁置文件也会移出列表。
+- **Orbit Diagrams**（`orbit-diagrams`）：右键点击笔记内嵌入的非 PNG/JPEG 图片（SVG、WebP、GIF、AVIF、BMP、TIFF）并选择“复制图片”时，经共享模块 `orbit-core/ui/image-clipboard.js` 离屏 2× 栅格化为合法 PNG 再写入剪贴板，修复 Obsidian 1.15 弹出“Unable to copy to your clipboard”的问题；Mermaid、Pele 与热力图图表的悬停工具栏和全尺寸弹窗同步新增一键复制 2× 高清 PNG 按钮。
+
 ## 0.0.10 — 2026-12-04
 
 Orbit in Obsidian 个人效率版扩展为八个插件（六个离线核心插件 + 两个可选网络插件），同时将原有五个核心插件的源码体积缩减超过 40%：引入结构化 JSONL 任务库与内联详情栏、单人选择记录（Choice Log）、免 Git 的文档生命周期与附件自动登记、离线图表、可独立运行的 Orbit PDF，以及可选的个人项目面板与链接卡片——所有数据仍统一保存在单个 `Orbit/` 目录中，不包含任何账号或多人概念。

@@ -6,7 +6,7 @@ Orbit in Obsidian 个人效率版是给个人笔记库用的八个 Obsidian 插�
 
 里面的每一项任务、选择记录、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
 
-**当前版本：0.0.10。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
+**当前版本：0.0.11。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
 
 | 插件 | 在 Obsidian 列表中的名称 | 分层 | 功能 |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ node install.mjs "/path/to/your vault" --enable
 
 加上 `--with-network` 可同时安装并启用两个可选网络插件（`orbit-projects` 和 `orbit-tweet-card`）。
 
-也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.10)下载 `orbit-personal-0.0.10.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
+也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.11)下载 `orbit-personal-0.0.11.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
 
 安装脚本把每个插件的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/<id>/`。它保留所有 `data.json`，不改动任何笔记。选项如下：
 
@@ -99,7 +99,7 @@ Board 的 **审阅** 标签页、Notify 的待办和 Split View 的审阅列表�
 - **Obsidian Sync**：Sync 为这篇笔记保存的版本（重命名前后都算），打开时才读取。Sync 无法应答时，页面会说明，并显示其他来源。
 - **文件恢复**：Obsidian 核心插件“文件恢复”开启时保存的快照。
 
-每个版本都标出来源，侧栏可以按来源筛选。没有任何版本的笔记会说明怎样才能有历史。超过 1 MiB 的笔记只列出版本，不做对比。评论会以标记显示在写下它时的那个版本上。
+每个版本都标出来源，侧栏可以按来源筛选。没有任何版本的笔记会说明怎样才能有历史。超过 1 MiB 的笔记只列出版本，不做对比。评论会以标记显示在写下它时的那个版本上。定位评论时，Orbit 会跳过无法读取正文的快照，继续检查下一个可读版本。
 
 ### 评论
 
@@ -107,6 +107,7 @@ Board 的 **审阅** 标签页、Notify 的待办和 Split View 的审阅列表�
 
 - 选中文字后点旁边的评论按钮，或使用 **评论选中的文字**（Mod+Shift+M）或编辑器菜单。**评论一个结构**（Mod+Shift+K）用方向键选择整个段落、列表、代码块、表格、公式或图片，按 Enter 评论。**评论当前文档** 针对整篇笔记。
 - 每篇笔记右侧都有评论栏，顶部有两个页面按钮：这篇笔记的评论和它的历史。卡片跟随对应的段落；点击卡片打开评论，可以回复、编辑、解决、重新打开或删除。窄窗格中评论栏收起为这两个按钮。**在侧栏中查看评论** 列出这篇笔记的评论，可按状态（未解决、已解决、全部）和来源（我的、智能体、已脱离）筛选。
+- 拖选评论中的一段文字，按 macOS 的 Cmd+C 或 Windows、Linux 的 Ctrl+C 即可复制选中的部分。要复制整条评论或回复，在页边卡片、讨论串或通知中点「复制评论」。原始 Markdown 中的链接、换行和预览未显示的文字都会保留。
 
 - Orbit Notify 的 **评论** 标签页列出 Agent 写的每条评论和回复，未读的在前、最新的在前，并显示所选内容及其位置（笔记、标题和行号）。**回复** 以你的身份回答，**解决** 解决这组评论，点击一行会打开笔记并选中那段内容。已读标记会跟随你到其他设备。
 - 在 Obsidian 里重命名或移动笔记时，评论会跟随笔记。放进回收站的笔记，或被 Git、Obsidian Sync 移走又带回的笔记，都会保留它的评论，即使它回到归档之前的位置也一样。
@@ -116,6 +117,7 @@ Board 的 **审阅** 标签页、Notify 的待办和 Split View 的审阅列表�
 ### 待办和横幅
 
 - Orbit Notify 的面板（功能区的铃铛）有三个标签页。**待办** 列出任务清单里三天内到期或已逾期的任务，以及等待你审阅的页面。**通知** 列出 Agent 发来的内容。**评论** 列出 Agent 在你笔记上写的评论和回复（见[评论](#评论)）。
+- 审阅列表会完整显示笔记标题和文件夹路径，并随侧栏宽度自动换行。
 - 新的待办或通知会弹出一条系统横幅，点击横幅打开对应的任务或页面。任务未完成时，到期横幅每天重复一次。可以在插件设置里关闭横幅，横幅测试和 macOS 通知权限也在那里。
 - 没有截止日期的任务不会生成待办。
 
@@ -225,6 +227,12 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 ```json
 {"operation":"comment.post","path":"Notes/Plan.md","selector":{"start":{"quote":"First paragraph"},"end":{"quote":"Late delivery"}},"text":"Is the budget final?","agent":{"harness":"Claude Code","model":"Opus 5.5"}}
 ```
+
+如果回复超时后可能在同一设备重试，请在常规 `comment.reply` 请求中同时加上三个字段。为这条回复生成小写的 UUIDv4 作为 `requestId`，把讨论串首条评论的 heads 填入 `expectedTopicHeads`，把 `comment.select` 返回的 `documentHash` 填入 `expectedSourceHash`。被回复评论的 heads 仍填在 `expectedHeads`。传入当前会话实际使用的程序和模型，例如 `{"harness":"Antigravity","model":"Gemini Neon"}`。在返回的讨论串中按回复 ID 找到该条，核对 `agent`。
+
+超时后在同一设备重试，沿用原来的 ID、讨论串、父评论、正文和署名。已写入的回复可以找回，即使笔记或评论随后发生过修改。同一 ID 换了署名、正文或目标时，接口返回 `CONFLICT`。首次写入时，如果笔记、首条评论或父评论已经变动，或讨论串已经解决，或讨论串还在等待另一台设备的改动，或 Orbit 搁置的评论文件可能就是这条回复，也会返回 `CONFLICT`；等库同步完成后再试，或请用户检查评论文件。
+
+这三个字段是 Orbit in Obsidian 个人效率版独有的。Orbit in Obsidian 团队协作版的 `comment.reply` 不使用它们，也不保证重试安全，所以同时服务两个版本的适配器只在个人效率版中发送这三个字段。
 
 ## 在库里写入的内容
 

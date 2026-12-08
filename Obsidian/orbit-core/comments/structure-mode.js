@@ -98,7 +98,7 @@ function growSpan(st, span) {
     if (e.from > span.from || e.to < span.to || (e.from === span.from && e.to === span.to)) continue;
     if (e.to - e.from <= size) { best = b; size = e.to - e.from; }
   }
-  if (span.block?.kind === "item" && (!best || best.kind !== "item")) {
+  if (span.block?.kind === "item" && !best) {
     const sameList = (st?.blocks || []).find(b => b.kind === "list" && b !== span.block && extentOf(b).from === span.from && extentOf(b).to === span.to);
     if (sameList) return spanOf(sameList, sameList, sameList);
   }

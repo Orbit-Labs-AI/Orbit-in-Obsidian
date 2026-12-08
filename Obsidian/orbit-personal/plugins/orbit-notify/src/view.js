@@ -1,4 +1,5 @@
 "use strict";
+const commentCopy = () => require("../../../../orbit-core/ui/comment-copy");
 
 const { ItemView, Menu } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
@@ -193,8 +194,8 @@ class NotifyView extends ItemView {
       if (pg) stateChip(top, st);
       else chip(top, k === "provided" ? (r.category || t("Provided")) : r.due ? t(k === "choice" ? "Revisit {date}" : "Due {date}",
         { date: due(r.due) }) : t(k === "choice" ? "Choice" : "Task"), k === "provided" ? "green" : late ? "red" : "orange");
-      el(top, "span", "on-title", ttl(tk?.values?.title || r.title));
-      itemLabel = ttl(tk?.values?.title || r.title);
+      itemLabel = pg ? r.title || t("Untitled") : ttl(tk?.values?.title || r.title);
+      el(top, "span", "on-title", itemLabel);
       const phr = k === "provided" ? r.reason : t(k === "choice" ? "This choice is due for revisit" : pg ? (st === "revised"
         ? "This page was revised: please review it again" : "This page waits for your review") : late ? "This task is overdue" : "This task is due soon");
       if (phr) meta.push(["on-sub", phr]);
@@ -266,8 +267,10 @@ class NotifyView extends ItemView {
       const m = put("div", "orbit-ui-meta");
       for (const x of meta) x.chip ? chip(m, t(x.chip[0]), x.chip[1]) : Object.assign(el(m, "span", x[0], x[1]), x[2] ? { title: x[2] } : {});
       }
-    if (acts.length) {
+    const copyable = kind === "comment" && Boolean(r.text);
+    if (acts.length || copyable) {
       const bar = put("div", "on-acts");
+      if (copyable) commentCopy().copyCommentButton(bar, () => r.text);
       for (const [l, fn, v, actionKey] of acts) {
         const b = tBtn(bar, l, fn, v || "");
         if (actionKey) b.dataset.action = actionKey;
@@ -284,7 +287,7 @@ class NotifyView extends ItemView {
       }, { size: "small" }).classList.add("on-more");
     }
     if (open) {
-      item.addEventListener("click", ev => !ev.button && !ev.target.closest?.(INT) && open(ev));
+      item.addEventListener("click", ev => !ev.button && !ev.target.closest?.(INT) && !(kind === "comment" && commentCopy().hasSelectedText(item)) && open(ev));
       item.addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target === item) { ev.preventDefault(); open(ev); } });
     }
     return item;

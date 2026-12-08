@@ -1,13 +1,13 @@
 "use strict";
 const obsidian = require("obsidian");
-const { Plugin, Modal, PluginSettingTab, Setting, setIcon } = obsidian;
+const { Plugin, Modal, Notice, PluginSettingTab, Setting, setIcon } = obsidian;
 const { SVG_NS, readTheme, buildPalette, mermaidConfig, obsidianConfig, parseHeatmap, drawHeatmap } = require("./heatmap");
 const { collectFolderMap, renderFolderMap } = require("./folder-map");
 const MAX_CACHE_BYTES = 4 * 1024 * 1024, LIVE = Symbol.for("orbit-personal-diagrams.live"), DEFAULTS = Object.freeze({ theme: true, fit: true, fullView: true });
 const COPY = Object.freeze({
-  en: { fullView: "Open full size", fit: "Fit", actual: "Actual size", zoomIn: "Zoom in", zoomOut: "Zoom out", redraw: "Redraw diagrams",
+  en: { fullView: "Open full size", copyImage: "Copy image", copiedImage: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", fit: "Fit", actual: "Actual size", zoomIn: "Zoom in", zoomOut: "Zoom out", redraw: "Redraw diagrams",
     theme: "Orbit theme", fitName: "Fit to space", fullBtn: "Full-size button" },
-  zh: { fullView: "全尺寸查看", fit: "适应窗口", actual: "实际大小", zoomIn: "放大", zoomOut: "缩小", redraw: "重新绘制图表", theme: "Orbit 主题", fitName: "适应空间", fullBtn: "全尺寸按钮" },
+  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copiedImage: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", fit: "适应窗口", actual: "实际大小", zoomIn: "放大", zoomOut: "缩小", redraw: "重新绘制图表", theme: "Orbit 主题", fitName: "适应空间", fullBtn: "全尺寸按钮" },
 });
 function hashContent(text) {
   const s = String(text ?? ""); let h1 = 0x811c9dc5, h2 = 0x01000193;
@@ -204,6 +204,7 @@ class FullViewModal extends Modal {
       ["maximize", copy.fit, () => this.fitView()],
       ["scan", copy.actual, () => this.place(1)],
       ["zoom-in", copy.zoomIn, () => this.zoom(1.25)],
+      ["copy", copy.copyImage, () => { void this.plugin.copyDiagram(this.svg?.isConnected ? this.svg : this.view); }],
     ];
     for (const [icon, lbl, fn] of buttons) {
       const b = doc.createElement("button");
@@ -363,6 +364,7 @@ class OrbitDiagramsPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("css-change", () => {
       if (!this.unloaded) this.refreshTheme();
     }));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.handleFileMenu(menu, file)));
     this.registerEvent(this.app.workspace.on("window-open", (_wsWin, win) => {
       if (this.unloaded) return;
       const d = win?.document;
@@ -530,25 +532,66 @@ class OrbitDiagramsPlugin extends Plugin {
     }
     return this.mermaidPromise;
   }
+  notify(msg) {
+    if (typeof Notice === "function") new Notice(msg);
+  }
+  handleFileMenu(menu, file) {
+    if (this.unloaded || !file?.extension) return;
+    const ext = String(file.extension).toLowerCase();
+    if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "md") return;
+    const clip = require("../../../../orbit-core/ui/image-clipboard");
+    const doc = menu?.dom?.ownerDocument || globalThis.document;
+    clip.patchImageCopyMenu(menu, file, {
+      doc,
+      win: doc?.defaultView || globalThis,
+      onCopied: () => this.notify(this.copy().copiedImage),
+      onFailed: () => this.notify(this.copy().copyFailed),
+    });
+  }
+  copyDiagram(svg) {
+    if (this.unloaded || !svg) return Promise.resolve(false);
+    const clip = require("../../../../orbit-core/ui/image-clipboard");
+    const doc = svg.ownerDocument || globalThis.document;
+    return clip.copySvgElement(svg, {
+      doc,
+      win: doc?.defaultView || globalThis,
+      onCopied: () => this.notify(this.copy().copiedImage),
+      onFailed: () => this.notify(this.copy().copyFailed),
+    });
+  }
   attachFullButton(host, svg) {
-    if (!this.settings.fullView || !host || !svg || host.querySelector?.(".orbit-diagrams-tools")) return;
+    if (!host || !svg || host.querySelector?.(".orbit-diagrams-tools")) return;
     const doc = host.ownerDocument || globalThis.document;
     const tools = doc.createElement("div");
     tools.className = "orbit-diagrams-tools";
-    const btn = doc.createElement("button");
-    btn.className = "clickable-icon";
-    btn.setAttribute("aria-label", this.copy().fullView);
-    setIcon?.(btn, "maximize-2");
-    btn.addEventListener("click", e => {
+    const copyBtn = doc.createElement("button");
+    copyBtn.className = "clickable-icon";
+    copyBtn.setAttribute("data-action", "copy");
+    copyBtn.setAttribute("aria-label", this.copy().copyImage);
+    setIcon?.(copyBtn, "copy");
+    copyBtn.addEventListener("click", e => {
       e.preventDefault();
       e.stopPropagation();
-      new FullViewModal(this, svg).open();
+      void this.copyDiagram(svg);
     });
-    tools.appendChild(btn);
+    tools.appendChild(copyBtn);
+    if (this.settings.fullView) {
+      const btn = doc.createElement("button");
+      btn.className = "clickable-icon";
+      btn.setAttribute("data-action", "full");
+      btn.setAttribute("aria-label", this.copy().fullView);
+      setIcon?.(btn, "maximize-2");
+      btn.addEventListener("click", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        new FullViewModal(this, svg).open();
+      });
+      tools.appendChild(btn);
+    }
     host.appendChild(tools);
   }
   attachToolsIn(el) {
-    if (!this.settings.fullView || !el?.querySelectorAll) return;
+    if (!el?.querySelectorAll) return;
     for (const box of el.querySelectorAll(".mermaid, .pele")) {
       const svg = box.querySelector?.("svg");
       if (svg) this.attachFullButton(box, svg);

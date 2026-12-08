@@ -6,6 +6,24 @@ All notable changes to Orbit in Obsidian Personal are recorded here. Versions fo
 
 Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
+## 0.0.11 — 2026-12-08
+
+Orbit in Obsidian Personal 0.0.11 lets you copy a passage of a comment or a whole comment as Markdown and lets an agent adapter retry a reply safely; it also fixes locating comments in the history, the comment store, page review titles in narrow sidebars, copying embedded images in Diagrams, the Split View fold button and structure selection.
+
+### Added
+
+- **Orbit in Obsidian Personal** (`orbit-personal`), **Orbit Notify** (`orbit-notify`): Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification.
+- **Orbit in Obsidian Personal** (`orbit-personal`): `comment.reply` takes an optional lowercase UUIDv4 `requestId` with `expectedTopicHeads` and `expectedSourceHash`, so an agent adapter can retry a reply on the same device without writing it twice or under another agent's name; reusing the ID for another writer, text or target returns `CONFLICT`.
+
+### Fixed
+
+- **Orbit Split View** (`orbit-split-explorer`): The hidden fold button at the start of a pane's head no longer keeps its room, so the folder icons start at the edge; it still appears when the pointer nears the head's left edge or it gets keyboard focus.
+- **Orbit in Obsidian Personal** (`orbit-personal`): In structure selection, Left from a list item that is its list's only item reaches the section; it used to select that list, which covers the same lines, so the selection seemed not to grow.
+- **Orbit in Obsidian Personal** (`orbit-personal`): Locating a comment skips history snapshots whose text is unavailable, so an unreadable final snapshot no longer keeps the editor busy retrying the same comment.
+- **Orbit Notify** (`orbit-notify`): Page review titles and folder paths wrap to the width of a narrow sidebar, including names without spaces.
+- **Orbit in Obsidian Personal** (`orbit-personal`): The comment store no longer sets aside a month folder or a temporary write file as an unreadable comment file, and forgets a set-aside file once it is deleted.
+- **Orbit Diagrams** (`orbit-diagrams`): Right-clicking embedded non-PNG/JPEG images (SVG, WebP, GIF, AVIF, BMP, TIFF) and choosing **Copy image** now rasterizes them at 2× resolution to valid PNG bytes before writing to the clipboard via shared `orbit-core/ui/image-clipboard.js`, fixing Obsidian 1.15's "Unable to copy to your clipboard" error; Mermaid, Pele and heatmap diagrams also gain one-click 2× PNG **Copy image** buttons in both the corner toolbar and Full View modal.
+
 ## 0.0.10 — 2026-12-04
 
 Orbit in Obsidian Personal grows to eight plugins (six offline core + two optional network add-ons) while cutting its five original plugins' source footprint by over 40%: structured JSONL task storage with an inline detail pane, a single-user Choice Log, single-user Document Lifecycle with an automatic attachment registry, offline Diagrams, standalone Orbit PDF, and optional Personal Projects and Link Cards — all inside the single `Orbit/` store folder with zero accounts or team wording.

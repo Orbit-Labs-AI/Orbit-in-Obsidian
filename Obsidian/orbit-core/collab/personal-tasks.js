@@ -27,6 +27,7 @@ const hash = t => createHash("sha256").update(t).digest("hex");
 const eolOf = raw => (raw.includes("\r\n") ? "\r\n" : "\n");
 const commentHash = t => hash(String(t || "").replace(/\r\n?/g, "\n"));
 const lineEndAfter = (raw, pos) => pos + (raw.startsWith("\r\n", pos) ? 2 : raw[pos] === "\n" ? 1 : 0);
+const lineError = (message, raw, at) => Object.assign(new Error(message), { line: raw.slice(0, at).split("\n").length });
 const localOffsetMs = ms => -new Date(ms).getTimezoneOffset() * 60000;
 const isLiveTaskPath = p => typeof p === "string" && TASK_FILE.test(p);
 const isRolledTaskPath = p => typeof p === "string" && ROLLED_FILE.test(p);
@@ -271,8 +272,10 @@ function parsePersonalTasks(raw) {
   }
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) {
-    throw new Error("Invalid personal task metadata delimiter.");
+  const opened = [...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)];
+  if (opened.length !== markers.length) {
+    const sound = new Set(markers.map(m => m.index)), broken = opened.find(m => !sound.has(m.index));
+    throw lineError("Invalid personal task metadata delimiter.", raw, begin.end + (broken?.index ?? 0));
   }
   const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
   const outsideEnd = /^<!-- orbit-task:end /m.test(masked.slice(0, begin.end))

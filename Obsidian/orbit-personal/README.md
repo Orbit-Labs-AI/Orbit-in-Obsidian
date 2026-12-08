@@ -6,7 +6,7 @@ Orbit in Obsidian Personal is eight Obsidian plugins (six offline core + two opt
 
 Every task, choice, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.10.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.11.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | Tier | What it does |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ node install.mjs "/path/to/your vault" --enable
 
 Add `--with-network` to also install and enable the two optional network add-ons (`orbit-projects` and `orbit-tweet-card`).
 
-Or unpack `orbit-personal-0.0.10.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.10) and run its `install.mjs` the same way; without Node.js, copy the plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.11.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-personal-v0.0.11) and run its `install.mjs` the same way; without Node.js, copy the plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
@@ -99,7 +99,7 @@ Board's **Reviews** tab, a to-do in Notify and Split View's review list show the
 - **Obsidian Sync**: the versions that Sync keeps of the note, also across renames, each read when you open it. When Sync cannot answer, the page says so and shows the other sources.
 - **File recovery**: the snapshots of Obsidian's File recovery core plugin, when it is on.
 
-Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written.
+Each version shows its source, and the rail filters by source. A note without versions says what would give it one. A note over 1 MiB is listed without a comparison. A comment shows as a mark on the version that was current when it was written. When locating a comment, Orbit skips snapshots whose text is unavailable and continues with the next readable version.
 
 ### Comments
 
@@ -107,6 +107,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 
 - Select text and press the comment button beside it, or use **Comment on selected source text** (Mod+Shift+M) or the editor's menu. **Comment on a structure** (Mod+Shift+K) picks a whole paragraph, list, code block, table, formula or image with the arrow keys; Enter comments. **Comment on active document** comments on the whole note.
 - Every note has the comment margin on its right, with two page buttons at its top: the comments of the note and its history. Cards follow their passages; a click opens the thread to reply, edit, resolve, reopen or delete. In a narrow pane the margin folds into the two buttons. **Show comments in the sidebar** lists the threads of the note with filters (open, resolved, all; mine, agents, detached).
+- Select text in a comment and press Cmd+C on macOS or Ctrl+C on Windows or Linux to copy a passage. To copy a whole comment or reply, choose **Copy comment** on the margin card, in the thread, or in the notification. It copies the original Markdown, including links, line breaks and text beyond the preview.
 
 - Orbit Notify's **Comments** tab lists every comment and reply that your agents wrote, newest first and unread first, with the passage and its place (the note, the heading and the line). **Reply** answers as you, **Resolve** resolves the thread, and a click opens the note with the passage selected. Read marks follow you to your other devices.
 - A thread follows its note when you rename or move the note in Obsidian. A note you put into the trash, or that Git or Obsidian Sync takes away and brings back, keeps its threads, also when it comes back to the place it had before an archive move.
@@ -116,6 +117,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 ### To-dos and banners
 
 - Orbit Notify's panel (the bell in the ribbon) has three tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Notices** lists what your agents sent. **Comments** lists what your agents commented and answered on your notes (see [Comments](#comments)).
+- Page reviews show the full note title and folder path. Both wrap to fit the sidebar.
 - A new to-do or notice raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
 - A task without a due date raises no to-do.
 
@@ -225,6 +227,12 @@ The comment requests take Orbit in Obsidian Team's parameters and give its answe
 ```json
 {"operation":"comment.post","path":"Notes/Plan.md","selector":{"start":{"quote":"First paragraph"},"end":{"quote":"Late delivery"}},"text":"Is the budget final?","agent":{"harness":"Claude Code","model":"Opus 5.5"}}
 ```
+
+When an adapter may retry a reply on the same device, send three extra fields together with the usual `comment.reply` arguments. Generate a lowercase UUIDv4 `requestId` for the reply, copy the root's heads into `expectedTopicHeads`, and use the note's `documentHash` from `comment.select` as `expectedSourceHash`. Keep the target comment's heads in `expectedHeads`. Pass the current caller's harness and model, for example `{"harness":"Antigravity","model":"Gemini Neon"}`. Read the reply with that ID in the returned thread to confirm its `agent`.
+
+After a timeout, retry on the same device with the original ID, thread, parent, text and agent. A matching saved reply is returned even if the note or thread has since changed. Reusing the ID for another writer or different content returns `CONFLICT`. A new write also returns `CONFLICT` if the note or either comment has changed, if the thread is resolved, while the thread waits for a change from another device, or while a comment file that Orbit set aside may hold the reply; retry once the vault has synced, or ask the person to check the comment files.
+
+These three fields belong to Orbit in Obsidian Personal. Orbit in Obsidian Team's `comment.reply` does not use them and does not make a retry safe, so an adapter that serves both editions sends them only to Personal.
 
 ## What it writes in your vault
 
