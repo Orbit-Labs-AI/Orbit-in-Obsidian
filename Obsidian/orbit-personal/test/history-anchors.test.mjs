@@ -67,6 +67,45 @@ describe("Personal history versions for comment anchors", () => {
     assert.deepEqual([none.versions.length, none.more], [0, false]);
   });
 
+  it("reports no more work when only unreadable snapshots follow a saved checkpoint", async () => {
+    const source = historyVersionSource({}, { open: fakeSession(changes, { ...texts, "git:c2": null }, { history: [], texts: [], disposed: 0 }) });
+    const checkpoint = { base: "git:c0", after: "sync:s1" };
+    for (const limit of [0, 1, 128]) {
+      const result = await source.versions(NOTE, { blob: blobId(ORIGINAL) }, { ...checkpoint, limit });
+      assert.equal(result.start.text, FIRST);
+      assert.deepEqual(result.versions, []);
+      assert.equal(result.more, false);
+    }
+  });
+
+  it("pages across unreadable snapshots and preserves an empty but readable version", async () => {
+    const history = [], bodies = { "git:v0": ORIGINAL, "git:v33": "", "git:v35": SECOND };
+    for (let i = 1; i <= 36; i++) history.push(change(`git:v${i - 1}`, `git:v${i}`, i * 60000, "git"));
+    const source = historyVersionSource({}, { open: fakeSession(history, bodies, { history: [], texts: [], disposed: 0 }) });
+    const page = (after, limit) => source.versions(NOTE, { blob: blobId(ORIGINAL) }, { base: "git:v0", after, limit });
+    assert.equal((await page("git:v0", 0)).more, true);
+    const first = await page("git:v0", 1);
+    assert.deepEqual(first.versions.map(v => [v.id, v.text]), [["git:v33", ""]]);
+    assert.equal(first.more, true);
+    const last = await page("git:v33", 1);
+    assert.deepEqual(last.versions.map(v => v.id), ["git:v35"]);
+    assert.equal(last.more, false);
+    assert.equal((await page("git:v35", 0)).more, false);
+  });
+
+  it("keeps an early base and every readable version when the requested history exceeds the text cache", async () => {
+    const history = [], bodies = { "git:v0": ORIGINAL };
+    for (let i = 1; i <= 275; i++) {
+      history.push(change(`git:v${i - 1}`, `git:v${i}`, i * 60000, "git"));
+      bodies[`git:v${i}`] = String(i);
+    }
+    const source = historyVersionSource({}, { open: fakeSession(history, bodies, { history: [], texts: [], disposed: 0 }) });
+    const page = await source.versions(NOTE, { blob: blobId(ORIGINAL) });
+    assert.equal(page.base.text, ORIGINAL);
+    assert.deepEqual(page.versions.map(v => v.text), Object.values(bodies).slice(1));
+    assert.equal(page.more, false);
+  });
+
   it("finds the newest version where the follower's locate places the passage, and has no ceiling of versions", async () => {
     const source = historyVersionSource({}, { open: fakeSession(changes, texts, { history: [], texts: [], disposed: 0 }) });
     const located = await source.versions(NOTE, { locate: text => { const at = text.indexOf("sleepy dog"); return at === -1 ? null : { from: at, to: at + 10 }; } });

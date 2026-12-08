@@ -123,6 +123,7 @@ body .orbit-comments-margin button.orbit-ui-btn.orbit-comments-margin-attention 
 .orbit-comments-note.is-ghost { cursor: default; }
 .orbit-comments-note.is-ghost:not(.is-expanded) > :not(.orbit-comments-note-undo, .orbit-comments-note-marker) { display: none; }
 .orbit-comments-note.is-ghost:not(.is-expanded) > .orbit-comments-note-undo { display: flex; }
+.orbit-comments-note-body, .orbit-discussion-text { -webkit-user-select: text; user-select: text; cursor: text; }
 .orbit-comments-note-body {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   max-height: calc(3em + 2px); overflow: hidden; color: var(--text-normal); font-size: 13px; line-height: 1.5;
