@@ -157,6 +157,18 @@ test("person rendering is text-only, alias-centric for mentions, and color-stabl
   assert.equal(hostile.textContent, "@<img onerror=attack>"); assert.equal(hostile.children.length, 0);
 });
 
+test("a member circle names its member for Obsidian's tooltip only, and a circle in a member list is decoration with the same colour and no tooltip", () => {
+  english(); const parent = new Element();
+  const avatar = people.renderPerson(parent, "alice", { label: "Alice Chen" });
+  assert.equal(avatar.attributes["aria-label"], "Alice Chen · @alice");
+  assert.equal(avatar.title, undefined);
+  const listed = people.renderPerson(parent, "alice", { label: "Alice Chen", decorative: true });
+  assert.equal(listed.attributes["aria-hidden"], "true");
+  assert.equal("aria-label" in listed.attributes, false);
+  assert.equal(listed.title, undefined);
+  assert.equal(listed.styles["--orbit-person-hue"], avatar.styles["--orbit-person-hue"]);
+});
+
 test("reading-view decoration keeps excluded nodes untouched and uses the alias roster", () => {
   const f = fixture(), extension = new IdentityExtension(f.plugin);
   const node = { textContent: "Hi @阿青", parentElement: { closest: () => false }, replaceWith(value) { this.replacement = value; } };

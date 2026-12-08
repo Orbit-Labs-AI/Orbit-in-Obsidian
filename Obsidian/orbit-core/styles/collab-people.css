@@ -12,20 +12,19 @@
   background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%);
 }
 button.orbit-person { cursor: pointer; }
+body button.orbit-person { corner-shape: round; }
 body button.orbit-person:hover {
   filter: brightness(1.08); box-shadow: 0 0 0 2px var(--orbit-ui-border-strong);
 }
 .orbit-author-control {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 2px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; padding-block: 4px 2px;
   &[hidden] { display: none !important; }
 }
-.orbit-author-chip {
-  position: relative; display: inline-flex; align-items: center;
-  &.is-removable { margin-inline-end: 4px; }
-}
+.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
+body .orbit-author-control button.orbit-person { width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%; }
 body button.orbit-author-remove {
-  position: absolute; top: 50%; inset-inline-start: 14px; z-index: 1; display: block; width: 24px; height: 24px;
-  min-width: 24px; margin: -12px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;
+  position: absolute; top: -9px; inset-inline-end: -9px; z-index: 1; display: block; width: 24px; height: 24px;
+  min-width: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; box-shadow: none;
   color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) ease;
   &::before {
     content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--orbit-ui-surface);
@@ -50,8 +49,6 @@ body button.orbit-person-add:hover {
   border-style: solid; border-color: var(--background-modifier-border-focus); background: var(--orbit-ui-hover);
   color: var(--text-normal); box-shadow: none; filter: none;
 }
-body .orbit-author-chip + button.orbit-person-add { margin-inline-start: 8px; }
-body .orbit-author-chip.is-removable + button.orbit-person-add { margin-inline-start: 4px; }
 .orbit-property-person .metadata-property-value {
   min-height: 30px;
   & > :not(.orbit-author-control) { display: none !important; }

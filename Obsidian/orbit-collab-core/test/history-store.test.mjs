@@ -75,4 +75,24 @@ describe("HistoryStore", () => {
     for (const record of records) adapter.files.delete(recordAt("history", record.id, record.at));
     assert.deepEqual((await store.query("task-1")).map(record => record.id), records.map(record => record.id).reverse());
   });
+
+  it("writes its cache again over the earlier file, although Obsidian's adapter refuses to rename onto an existing file", async () => {
+    const adapter = memoryAdapter([recordOf(1)]), warnings = [];
+    Object.assign(adapter, {
+      async write(path, text) { adapter.files.set(path, text); },
+      async remove(path) { adapter.files.delete(path); },
+      async rename(from, to) {
+        if (adapter.files.has(to)) throw new Error("Destination file already exists!");
+        adapter.files.set(to, adapter.files.get(from));
+        adapter.files.delete(from);
+      },
+    });
+    const store = new HistoryStore(adapter, { cache: "cache/history-entries.json", logger: { warn: (event, data) => warnings.push([event, data]) } });
+    await store.query("task-1");
+    await store.saveCache();
+    store.loose.set("extra.json", { ...entryOf(recordOf(2)), observedBy: "alice" });
+    await store.saveCache();
+    assert.deepEqual(warnings, []);
+    assert.equal(Object.keys(JSON.parse(adapter.files.get("cache/history-entries.json")).entries).length, 2);
+  });
 });

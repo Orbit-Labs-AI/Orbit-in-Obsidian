@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { installIntercept } = require("../lifecycle-intercept.js");
+
+function host({ focus }) {
+  const body = { ownerDocument: null, closest: () => null }, doc = { body, activeElement: null };
+  body.ownerDocument = doc;
+  const inside = new Set(), menu = { ownerDocument: doc, closest: selector => (selector === ".menu" ? menu : null) };
+  const editor = { ownerDocument: doc, closest: () => null };
+  const files = ["Notes/a.md", "Notes/b.md"].map(path => ({ path }));
+  const container = { contains: node => inside.has(node) };
+  const explorer = { view: { tree: { selectedDoms: new Set(files.map(file => ({ file }))) }, containerEl: container } };
+  const asked = [], prompted = [];
+  const app = {
+    workspace: { activeLeaf: { view: {} }, iterateAllLeaves: visit => visit(explorer) },
+    fileManager: { promptForDeletion: async file => { prompted.push(file.path); return true; } },
+  };
+  doc.activeElement = { body, menu, editor }[focus];
+  const previous = globalThis.document;
+  globalThis.document = doc;
+  const remove = installIntercept(app, { intercept: async (action, list) => { asked.push([action, list.map(file => file.path)]); return "cancelled"; } });
+  return { app, files, asked, prompted, done: () => { remove(); globalThis.document = previous; } };
+}
+
+test("a delete of two pages selected in an explorer asks once for both when it comes from the explorer's menu or from no focused control", async () => {
+  for (const focus of ["menu", "body"]) {
+    const h = host({ focus });
+    try {
+      for (const file of h.files) await h.app.fileManager.promptForDeletion(file);
+      assert.deepEqual(h.asked, [["delete", ["Notes/a.md", "Notes/b.md"]]], focus);
+      assert.deepEqual(h.prompted, [], focus);
+    } finally { h.done(); }
+  }
+});
+
+test("a delete of one page from a note's editor asks about that page only, though an explorer still holds a selection with it", async () => {
+  const h = host({ focus: "editor" });
+  try {
+    await h.app.fileManager.promptForDeletion(h.files[0]);
+    assert.deepEqual(h.asked, [["delete", ["Notes/a.md"]]]);
+  } finally { h.done(); }
+});

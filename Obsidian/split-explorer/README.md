@@ -6,7 +6,7 @@ Three-pane file explorer for desktop Obsidian (`1.14.0+`) built over [`Obsidian/
 
 ## Key capabilities
 
-- **Three panes & unified view**: Keeps global reference folders pinned on top, switches product/team areas via a 26 px scrollable icon strip in the middle pane, and isolates Agent folders at the bottom—with one-click switching to a unified single-tree view.
+- **Three panes & unified view**: Keeps global reference folders pinned on top, switches product/team areas via a 26 px scrollable icon strip in the middle pane, and isolates Agent folders at the bottom—with one-click switching to a unified single-tree view. A pane's fold button takes no room until the pointer nears the head's left edge.
 - **Rules, quick filters & hidden files**: Classifies folders declaratively via settings or `.split-explorer` rules, offers one-click toggles for **Pending review**, **`日志/`**, and **`Agent 文档/`**, and optionally displays dot-prefixed hidden files.
 - **Safe drag-and-drop & history undo**: Moves files and folders through Obsidian's link-updating rename API, triggers lifecycle archive impact checks, supports multi-select batch operations, and records per-device JSONL move history with multi-step undo.
 - **Team & plugin integration**: Enforces Orbit Identity folder permissions, shows pending-review badges with O(1) incremental updates, integrates with Orbit Projects folder bindings, and works cleanly with Iconic and Git indicators.

@@ -34,7 +34,7 @@ function providedSetup({ items }) {
 }
 
 const REVIEW = { id: "Orbit-Labs-AI/Orbit#12", section: "todo", category: "review-request", title: "Orbit-Labs-AI/Orbit#12 Fix the probe", reason: "@alice asks for your review.", sender: "alice", at: 5 };
-const MERGED = { id: "Orbit-Labs-AI/Orbit#9:merged:7", section: "activity", category: "pull-request", title: "Orbit-Labs-AI/Orbit#9 Speed up start", reason: "Your pull request was merged.", at: 7 };
+const MERGED = { id: "Orbit-Labs-AI/Orbit#9:merged:7", section: "activity", category: "pull-request", title: "Orbit-Labs-AI/Orbit#9 Speed up start", reason: "Your pull request was merged.", at: Date.now() - 7 * 60000 };
 
 test("while a provider lists a to-do, snoozing a reminder and retrying failed banners hand the delivery only Notify's own reminders", async () => {
   const { plugin, reminder } = providedSetup({ items: [REVIEW] });

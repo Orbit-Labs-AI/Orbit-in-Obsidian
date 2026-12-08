@@ -1396,7 +1396,8 @@ class IdentityExtension {
       const chip = doc.createElement("span");
       chip.className = "orbit-author-chip";
       parent.appendChild(chip);
-      renderPerson(chip, login, { label: field.label(login), members });
+      const person = renderPerson(chip, login, { label: field.label(login), members, onClick: field.editable ? () => field.choose() : undefined });
+      if (field.editable) person.setAttribute("aria-haspopup", "dialog");
       if (!field.editable || !field.remove) continue;
       chip.classList.add("is-removable");
       const rm = doc.createElement("button");

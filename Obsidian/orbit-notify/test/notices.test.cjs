@@ -356,6 +356,15 @@ test("an address record is an orphan only when its notice file is gone, not when
   assert.equal(bob.plugin.orphanAddresses.length, 1);
 });
 
+test("an activity row older than a read mark lives counts as read, so a row read last month does not come back unread when its mark expires", () => {
+  const { plugin, store } = device("alice", memoryVault()), lifetime = plugin.constructor.ACCOUNT_RETENTION.prefixes["r:"], day = 86400000;
+  const row = (id, age) => ({ id: id.repeat(64), kind: "edit", at: Date.now() - age * day });
+  assert.equal(plugin.activityRead(row("a", lifetime - 1), store), false);
+  assert.equal(plugin.activityRead(row("b", lifetime + 1), store), true);
+  store.set(`r:${"c".repeat(64)}`, 0);
+  assert.equal(plugin.activityRead(row("c", lifetime + 1), store), false, "an unread mark the member set counts while it lives");
+});
+
 test("an agent's read marks and remembered identities expire like the member's own read marks", () => {
   const Notify = loader.createSandbox(HOST).require(src("plugin.js"));
   const { prefixes } = Notify.ACCOUNT_RETENTION;

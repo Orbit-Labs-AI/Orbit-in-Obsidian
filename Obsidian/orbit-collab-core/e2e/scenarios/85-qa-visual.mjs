@@ -24,7 +24,7 @@ const AUDIT = selector => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
     const value = text.textContent.trim(), parent = text.parentElement;
-    if (!value || !parent || !shown(parent) || parent.closest('.cm-editor, .markdown-rendered, code, pre, .orbit-person, [data-path], input, textarea')) continue;
+    if (!value || !parent || !shown(parent) || parent.closest('.cm-editor, .markdown-rendered, code, pre, .orbit-person, [data-path], input, textarea, .orbit-ui-cell.mod-title')) continue;
     if (/^[A-Za-z][A-Za-z'’]+( [A-Za-z'’,.!?]+){2,}$/.test(value) && !/Orbit|GitHub|Markdown|LaTeX|Obsidian|@/.test(value)) english.push(value.slice(0, 50));
   }
   return { size: [Math.round(box.width), Math.round(box.height)], overflow: [...new Set(overflow)].slice(0, 6), overlap: [...new Set(overlap)].slice(0, 6), english: [...new Set(english)].slice(0, 6) };

@@ -30,7 +30,7 @@ async function closeUp(ctx, host, name, rows) {
 
 export default {
   name: 'split-fold-button', fixture: 'teamhub', devices: ['bob1'], timeout: 300000,
-  title: 'Orbit Split View: the fold button of a pane head is hidden until the pointer nears the left edge or it has keyboard focus, moves no icon, and stays shown on a folded pane',
+  title: 'Orbit Split View: the fold button of a pane head takes no room and stays hidden until the pointer nears the left edge or it has keyboard focus, then widens beside the icons, and stays shown on a folded pane',
   async run(ctx) {
     const bob = ctx.hosts.bob1;
     await sleep(3000);
@@ -43,7 +43,7 @@ export default {
         await mouseTo(bob, { x: 600, y: 400 });
         await sleep(400);
         const rest = await heads(bob);
-        ctx.check(`${theme}: by default the fold button of every open pane is hidden and that of a folded pane shown, each named and reachable by keyboard`, rest.every(item => item.mark.opacity === (item.mark.expanded === 'false' ? '1' : '0') && item.mark.label && item.mark.role === 'button' && item.mark.tab === 0), rest.map(item => item.mark));
+        ctx.check(`${theme}: by default the fold button of every open pane is hidden and takes no room, and that of a folded pane is shown, each named and reachable by keyboard`, rest.every(item => (item.mark.expanded === 'false' ? item.mark.opacity === '1' && item.mark.w >= 20 : item.mark.opacity === '0' && item.mark.w === 0) && item.mark.label && item.mark.role === 'button' && item.mark.tab === 0), rest.map(item => item.mark));
         await ctx.shot(bob, `${theme}-default`);
         await closeUp(ctx, bob, `${theme}-default`, rest);
         const target = rest.find(item => item.mark.expanded !== 'false');
@@ -55,15 +55,16 @@ export default {
         const under = await bob.eval(point => { const node = document.elementFromPoint(point.x, point.y); return node ? node.tagName + '.' + String(node.className).slice(0, 60) : null; }, nearPoint);
         const near = await heads(bob);
         ctx.note(`${theme}: under the point left of the button: ${under}`);
-        ctx.check(`${theme}: the pointer near the left edge of a head shows its fold button and no other open pane's`, at(near).mark.opacity === '1' && near.filter(item => item.section !== target.section && item.mark.expanded !== 'false').every(item => item.mark.opacity === '0'), near.map(item => [item.section, item.mark.opacity]));
-        ctx.check(`${theme}: showing it moves none of the other icons`, JSON.stringify(near.map(item => item.switches)) === JSON.stringify(rest.map(item => item.switches)), { rest: rest[0].switches.slice(0, 3), near: near[0].switches.slice(0, 3) });
+        ctx.check(`${theme}: the pointer near the left edge of a head shows its fold button at full width and no other open pane's`, at(near).mark.opacity === '1' && at(near).mark.w >= 20 && near.filter(item => item.section !== target.section && item.mark.expanded !== 'false').every(item => item.mark.opacity === '0' && item.mark.w === 0), near.map(item => [item.section, item.mark.opacity, item.mark.w]));
+        const shift = (list, section) => (list.find(item => item.section === section)?.switches || []).map(box => box.x);
+        ctx.check(`${theme}: the icons of that head move aside by the button's width and the other heads' icons stay`, shift(near, target.section).every((x, index) => Math.abs(x - shift(rest, target.section)[index] - at(near).mark.w) <= 2) && near.filter(item => item.section !== target.section).every(item => JSON.stringify(shift(near, item.section)) === JSON.stringify(shift(rest, item.section))), { rest: shift(rest, target.section).slice(0, 3), near: shift(near, target.section).slice(0, 3), width: at(near).mark.w });
         await ctx.shot(bob, `${theme}-near-left`);
         await closeUp(ctx, bob, `${theme}-near-left`, near);
         const middle = target.switches.at(-1) || target.row;
         await mouseTo(bob, { x: middle.x + Math.round(middle.w / 2), y: middle.y + Math.round(middle.h / 2) });
         await sleep(350);
         const away = await heads(bob);
-        ctx.check(`${theme}: the pointer over the icons farther right leaves the fold button hidden`, at(away).mark.opacity === '0', at(away).mark);
+        ctx.check(`${theme}: the pointer over the icons farther right leaves the fold button hidden and without room again`, at(away).mark.opacity === '0' && at(away).mark.w === 0, at(away).mark);
         const before = await bob.eval(section => {
           const mark = document.querySelector(`.mod-left-split .split-explorer-pane-mark[data-section="${section}"]`);
           const focusable = [...document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(node => node.getClientRects().length && !node.closest('[inert]'));
@@ -76,13 +77,16 @@ export default {
         await sleep(350);
         ctx.note(`${theme}: Tab from ${JSON.stringify(before)}`);
         const focused = await heads(bob);
-        ctx.check(`${theme}: keyboard focus (Tab from the control before it) shows the fold button`, at(focused).mark.focus && at(focused).mark.opacity === '1', at(focused).mark);
+        ctx.check(`${theme}: keyboard focus (Tab from the control before it) shows the fold button at full width`, at(focused).mark.focus && at(focused).mark.opacity === '1' && at(focused).mark.w >= 20, at(focused).mark);
         await ctx.shot(bob, `${theme}-focus`);
         await closeUp(ctx, bob, `${theme}-focus`, focused);
         await bob.eval(() => { document.activeElement?.blur?.(); return true; });
-        await mouseTo(bob, { x: target.mark.x + Math.round(target.mark.w / 2), y: target.mark.y + Math.round(target.mark.h / 2) });
+        await mouseTo(bob, nearPoint);
         await sleep(400);
-        await clickPoint(bob, { x: target.mark.x + Math.round(target.mark.w / 2), y: target.mark.y + Math.round(target.mark.h / 2) }, { holdMs: 60 });
+        const shown = at(await heads(bob)).mark;
+        await mouseTo(bob, { x: shown.x + Math.round(shown.w / 2), y: shown.y + Math.round(shown.h / 2) });
+        await sleep(200);
+        await clickPoint(bob, { x: shown.x + Math.round(shown.w / 2), y: shown.y + Math.round(shown.h / 2) }, { holdMs: 60 });
         let folded = await heads(bob);
         for (let wait = 0; wait < 30 && at(folded)?.mark.expanded !== 'false'; wait += 1) { await sleep(100); folded = await heads(bob); }
         await mouseTo(bob, { x: 600, y: 400 });

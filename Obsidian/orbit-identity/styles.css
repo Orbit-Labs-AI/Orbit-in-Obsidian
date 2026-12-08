@@ -151,7 +151,11 @@ body :is(.orbit-identity-dialog, .orbit-member-picker) [hidden],
 }
 
 .orbit-identity-section-header { display: flex; align-items: center; gap: 6px; }
-.orbit-identity-members { display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; }
+.orbit-identity-members { margin: 0 -8px; }
+.orbit-identity-set-aside { display: grid; gap: 8px; margin: 6px 0; padding: 0; list-style: none; }
+.orbit-identity-set-aside-path { font-weight: 600; overflow-wrap: anywhere; }
+.orbit-identity-set-aside-reason { color: var(--text-muted); }
+.orbit-identity-set-aside-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .orbit-identity-member-copy,
 .orbit-member-row-text {
   display: flex;

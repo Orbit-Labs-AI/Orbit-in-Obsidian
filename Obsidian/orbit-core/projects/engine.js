@@ -30,6 +30,7 @@ const HTML_TYPE = "application/vnd.github.html+json";
 
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
+const QUIET_FAILURES = Object.freeze(new Set(["not-connected", "offline"]));
 const slug = r => repoKey(r).replace(/[^a-z0-9._-]+/g, ".").replace(/^\.+|\.+$/g, "").slice(0, 120) || "repo";
 const posInt = k => {
   const n = Number(k);
@@ -1056,7 +1057,7 @@ function createProjectsData({ app, connection, session, http, pluginDir, logger 
         }
         return { card };
       } catch (e) {
-        logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
+        if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
           return { goneStatus: e.status };
