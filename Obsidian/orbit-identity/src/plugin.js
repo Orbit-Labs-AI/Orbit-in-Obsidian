@@ -59,7 +59,7 @@ registerCatalogs([
   () => IDENTITY_FALLBACK_ZH,
 ]);
 
-const BUILD = "2026.12.04-dev.20";
+const BUILD = "2026.12.08-dev.21";
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const DEVICE_KEY = "orbit-identity-device", DEVICE_RETRY_MS = 300000;

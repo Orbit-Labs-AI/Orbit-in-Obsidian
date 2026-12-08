@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.20";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.08-dev.21";
 const __orbitModules = {
 "orbit-decisions/src/plugin.js": (module, exports) => {
 "use strict";
