@@ -10,6 +10,7 @@ Multi-view team task workspace, structured task database viewer, embedded task/d
 - **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export).
 - **Structured Task DB & embedded detail views (`OC-39`)**: Stores tasks in `Collaboration/records/tasks-db/` (with lossless, idempotent UUID-preserving migration from legacy `任务与待办.md` preserving handwritten notes). Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
 - **Document tasks, relations & Message Board**: Supports opted-in whole-note tasks (`orbit_kind: document-task`), parent/subtask/prerequisite/related graphs with real-time cycle rejection, in-place expanding team notices with multi-sender/agent addressing, and device-local view choices (`orbit-board-view:<login>`) alongside maintainer team defaults.
+- **One tab with Team activity**: Board and Orbit Notify's Team activity share one tab; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
 
 ## Build and install
 

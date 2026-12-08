@@ -63,6 +63,7 @@ Ten Obsidian plugins form the Orbit in Obsidian Team suite:
 
 Product-line isolation rules:
 
+- Orbit Board and Orbit Notify's team activity board MUST open their main-area views through `openInSharedTab(app, type)` of `orbit-core/collab/shared-tab.js`, so the two share one tab, and MUST draw the switch (`sharedTabSwitch`) only when the other view type is registered; neither plugin imports the other.
 - Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, the change bus (`orbit-core/runtime/change-bus.js`), or Obsidian workspace events (`orbit-collab:changed`, `orbit-workspace:changed`, `orbit-identity:changed`, `orbit-sync:pulling`, `orbit-sync:pulled`, `orbit-projects:changed` and the others that CONTRACT.md lists).
 - `Orbit in Obsidian Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
 

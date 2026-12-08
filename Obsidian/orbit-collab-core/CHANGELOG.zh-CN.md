@@ -52,6 +52,7 @@
 - **套件**：新增面向日常用户的中英文《功能全景手册》（`docs/human/zh-CN/orbit-collab/features.md` 与 `docs/human/en-US/orbit-collab/features.md`），按十二大功能领域系统梳理团队协作版与个人效率版的全部功能、入口、设置与数据归属（dev.20）。
 - **Orbit Board、Orbit Decisions**：新增跨插件导航路由 `OrbitRouter`（`board.openTask`、`board.openDecision`、`board.openSection`、`changes.open`、`projects.openItem`）与可嵌入决策详情接口 `api.mountDecisionDetail`，打通看板、通知、决策与项目之间的原地跳转（dev.20）。
 - **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持标签精准版本拉取、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）。
+- **Orbit Board、Orbit Notify**：看板和团队动态共用一个标签页：工具栏最左侧的两个图标用于切换，打开其中任何一个都会复用这个标签页而不是再开一个；标签页正显示看板时，启动时的团队动态不会把它替换掉。
 - **Orbit Comments、Orbit Notify**：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown，通知保持未读。
 
 #### 改进
