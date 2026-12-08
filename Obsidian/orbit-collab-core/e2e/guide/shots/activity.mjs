@@ -6,6 +6,7 @@ export const STATUS_BAR_MARGIN_PX = 8;
 const CREATED = '1.4 已知问题', EDITED = '1.4 发布推广计划';
 const row = title => `$.all(${JSON.stringify(`${VIEW} .orbit-notify-feed-row:not(.is-sub)`)}).find(row => row.querySelector('.orbit-notify-feed-item')?.textContent.trim() === ${JSON.stringify(title)})`;
 const S = {
+  sharedTab: { fn: `$ => $.q('${VIEW} [data-action="shared-tab"]')`, describe: 'the switch between Board and Team activity' },
   range: { fn: `$ => $.q('${VIEW} [data-action="range"]')`, describe: 'the range button (自上次查看)' },
   created: { fn: `$ => ${row(CREATED)}`, describe: `the row of the new page ${CREATED}` },
   edited: { fn: `$ => ${row(EDITED)}`, describe: `the row of the edited page ${EDITED}` },
@@ -68,6 +69,7 @@ export default [
     },
     pointer: S.edited,
     steps: [
+      { target: S.sharedTab, text: '团队动态和看板共用一个标签页，点最左边的看板图标就切回看板。' },
       { target: S.range, text: '默认列出你上次查看之后的动态，也可以看今天、7 天或 30 天内的。' },
       { target: S.created, text: '每一行写明谁对哪个页面或条目做了什么，右边是文件夹和时间；点一行就打开它。', badge: 'left' },
       { target: S.changes, text: '修改过的页面，指针移到行上时出现“查看改动”，点它看这一页改了什么。' },

@@ -6,6 +6,7 @@ const VIEW = '.workspace-leaf-content[data-type="orbit-board"]';
 const S = {
   view: $ => $.viewEl('orbit-board'),
   tabs: { fn: `$ => { const view = $.viewEl('orbit-board'); return view && $.all('[role="tablist"], nav, .orbit-ui-segmented', view).find(el => /任务/.test(el.textContent) && /提及/.test(el.textContent) && /讨论/.test(el.textContent)); }`, describe: 'the Board tabs (任务 … 讨论)' },
+  sharedTab: { fn: `$ => $.q('${VIEW} [data-action="shared-tab"]')`, describe: 'the switch between Board and Team activity' },
   mine: byText(`${VIEW} button`, '与我相关'),
   display: { fn: `$ => $.label('显示', $.viewEl('orbit-board'))`, describe: 'the Board’s 显示 button' },
   newTask: { fn: `$ => $.label('新建任务', $.viewEl('orbit-board')) || $.text('${VIEW} button', '新建任务')`, describe: 'the Board’s 新建任务 button' },
@@ -56,6 +57,7 @@ export default [
     id: 'board-tasks', title: '看板', device: 'bob1',
     prepare: ({ host }) => openBoard(host),
     steps: [
+      { target: S.sharedTab, text: '最左边的两个图标在“看板”和“团队动态”之间切换，两者共用这一个标签页。' },
       { target: S.tabs, text: '看板有“任务”“提及”“审阅”“决策”“讨论”和“留言板”六个页签，数字是等你处理或还没读的条目数，与 Orbit 通知对应分区的数字一致。' },
       { target: S.mine, text: '默认只显示与你相关的内容；点“全部”或队友的头像看别人的。' },
       { target: S.display, text: '“显示”里可以换布局（列表、表格、看板、白板），选分组、排序、显示哪些字段和行的密度。' },
