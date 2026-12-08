@@ -46,10 +46,10 @@ const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 const { changeBus } = __orbitUse("orbit-core/runtime/change-bus.js");
 const { startupScheduler } = __orbitUse("orbit-core/runtime/startup.js");
 const {
-  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, PANES, COLLAB_SECTIONS, isAcceptance, SNAPSHOT_MAX, HASH,
+  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, PANES, COLLAB_SECTIONS, isAcceptance, SNAPSHOT_MAX, HASH,
   SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR,
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
-  workspaceQuiet, node, glyph, memberList, basename, fileOf, mdFile, platform, record, dueText, isObj, safely,
+  workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, ballotsByDecision, leadingEdge, cycleRunner,
 } = __orbitUse("orbit-notify/src/common.js");
@@ -127,7 +127,7 @@ registerCatalogs([
   () => __orbitUse("orbit-core/locales/shared/comment-copy.js"),
 ]);
 
-const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
+const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": READ_MARK_DAYS, "b:": 30, "z:": 31, "ia:": READ_MARK_DAYS, "ix:": READ_MARK_DAYS }) });
 const NOTICE_REFERENCES = Object.freeze({
   kind: "notice", category: "notifications", written: "person",
   follows: Object.freeze({
@@ -25835,7 +25835,7 @@ const kit = () => __orbitUse("orbit-core/collab/ui-kit.js");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = sections;
 const COLLAB_SECTIONS = sections.COLLAB_SECTIONS || Object.freeze(["tasks", "decisions", "reviews", "mentions", "discussions", "notices"]);
 const VIEW = "orbit-notify-inbox", BULLETIN = "orbit-notify-bulletin";
-const HOUR = 3600000, DAY = 86400000, SHARE_MIN = 0.05, SEEN_MAX = 2000;
+const HOUR = 3600000, DAY = 86400000, SHARE_MIN = 0.05, SEEN_MAX = 2000, READ_MARK_DAYS = 30;
 const SNAPSHOT_MAX = 500, HASH = /^[a-f0-9]{64}$/;
 const REFRESH_GATHER_MS = 150, COUNT_SOON_MS = 60, SNOOZE_SLACK_MS = 1000;
 const PANES = { todo: { sections: TODO_SECTIONS, last: "archived" }, activity: { sections: ACTIVITY_SECTIONS, last: "read" } };
@@ -26047,7 +26047,7 @@ function cycleRunner(runCycle) {
 }
 
 module.exports = {
-  VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, SNAPSHOT_MAX, HASH,
+  VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, SNAPSHOT_MAX, HASH,
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
   FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,
@@ -29900,9 +29900,10 @@ module.exports = { ProvidedRows, PROVIDED_KIND };
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster } = __orbitUse("orbit-collab-core/notifications.js");
 const { notifyRound, mentionText } = __orbitUse("orbit-core/collab/activity.js");
 const { digest, archivedPath, protectedPath } = __orbitUse("orbit-core/collab/markdown.js");
-const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = __orbitUse("orbit-notify/src/common.js");
+const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = __orbitUse("orbit-notify/src/common.js");
 
 const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
+const outlivesReadMark = at => isInt(at) && at <= Date.now() - READ_MARK_DAYS * DAY;
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
 const holds = (t, since) => isInt(t) && !(t < since);
@@ -29946,7 +29947,7 @@ class Lists {
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
-    return (isInt(before) && row.at <= before) || row.read === true;
+    return (isInt(before) && row.at <= before) || row.read === true || outlivesReadMark(row.at);
   }
   deletedSubject(row, api = this.provider()) {
     const lc = documentLifecycle(this.app);
@@ -30042,7 +30043,8 @@ class Lists {
       const c = r.commentId ? record(api, "comment", r.commentId) : null, written = Date.parse(c?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(r.id), mark = store.get(`r:${r.id}`);
       const read = mark === 1 || mark === 0 ? mark === 1
-        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before);
+        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before)
+          || outlivesReadMark(at);
       const isC = r.category === "comment-mention" || Boolean(r.commentId), news = !isMention(r);
       const item = {
         id: r.id, group: `reminder:${r.id}`, kind: news ? r.kind : isC ? "comment" : "mention",

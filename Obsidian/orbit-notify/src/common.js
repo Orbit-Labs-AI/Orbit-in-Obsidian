@@ -8,7 +8,7 @@ const kit = () => require("../../orbit-core/collab/ui-kit");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = sections;
 const COLLAB_SECTIONS = sections.COLLAB_SECTIONS || Object.freeze(["tasks", "decisions", "reviews", "mentions", "discussions", "notices"]);
 const VIEW = "orbit-notify-inbox", BULLETIN = "orbit-notify-bulletin";
-const HOUR = 3600000, DAY = 86400000, SHARE_MIN = 0.05, SEEN_MAX = 2000;
+const HOUR = 3600000, DAY = 86400000, SHARE_MIN = 0.05, SEEN_MAX = 2000, READ_MARK_DAYS = 30;
 const SNAPSHOT_MAX = 500, HASH = /^[a-f0-9]{64}$/;
 const REFRESH_GATHER_MS = 150, COUNT_SOON_MS = 60, SNOOZE_SLACK_MS = 1000;
 const PANES = { todo: { sections: TODO_SECTIONS, last: "archived" }, activity: { sections: ACTIVITY_SECTIONS, last: "read" } };
@@ -220,7 +220,7 @@ function cycleRunner(runCycle) {
 }
 
 module.exports = {
-  VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, SNAPSHOT_MAX, HASH,
+  VIEW, BULLETIN, HOUR, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, SNAPSHOT_MAX, HASH,
   REFRESH_GATHER_MS, COUNT_SOON_MS, SNOOZE_SLACK_MS, PANES, COLLAB_SECTIONS, SETTINGS_URL, NEEDS, STEPS,
   FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,

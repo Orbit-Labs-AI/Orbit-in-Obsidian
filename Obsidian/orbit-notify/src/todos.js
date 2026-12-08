@@ -2,9 +2,10 @@
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster } = require("../../orbit-collab-core/notifications");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
-const { DAY, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
+const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
 const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
+const outlivesReadMark = at => isInt(at) && at <= Date.now() - READ_MARK_DAYS * DAY;
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
 const holds = (t, since) => isInt(t) && !(t < since);
@@ -48,7 +49,7 @@ class Lists {
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
-    return (isInt(before) && row.at <= before) || row.read === true;
+    return (isInt(before) && row.at <= before) || row.read === true || outlivesReadMark(row.at);
   }
   deletedSubject(row, api = this.provider()) {
     const lc = documentLifecycle(this.app);
@@ -144,7 +145,8 @@ class Lists {
       const c = r.commentId ? record(api, "comment", r.commentId) : null, written = Date.parse(c?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(r.id), mark = store.get(`r:${r.id}`);
       const read = mark === 1 || mark === 0 ? mark === 1
-        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before);
+        : this.todoRead(r.id) || this.archivedAt(r, store) !== undefined || this.delivery?.receipt(actor, r.id)?.status === "baseline" || (isInt(before) && at <= before)
+          || outlivesReadMark(at);
       const isC = r.category === "comment-mention" || Boolean(r.commentId), news = !isMention(r);
       const item = {
         id: r.id, group: `reminder:${r.id}`, kind: news ? r.kind : isC ? "comment" : "mention",

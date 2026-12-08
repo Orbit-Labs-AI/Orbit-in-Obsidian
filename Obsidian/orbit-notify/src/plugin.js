@@ -18,10 +18,10 @@ const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const {
-  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, PANES, COLLAB_SECTIONS, isAcceptance, SNAPSHOT_MAX, HASH,
+  VIEW, BULLETIN, DAY, SHARE_MIN, SEEN_MAX, READ_MARK_DAYS, PANES, COLLAB_SECTIONS, isAcceptance, SNAPSHOT_MAX, HASH,
   SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR,
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
-  workspaceQuiet, node, glyph, memberList, basename, fileOf, mdFile, platform, record, dueText, isObj, safely,
+  workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
   commentRef, outcomeText, bulletinState, BoundedMap, ballotsByDecision, leadingEdge, cycleRunner,
 } = require("./common");
@@ -99,7 +99,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/shared/comment-copy"),
 ]);
 
-const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": 30, "b:": 30, "z:": 31, "ia:": 30, "ix:": 30 }) });
+const ACCOUNT_RETENTION = Object.freeze({ default: 180, prefixes: Object.freeze({ "r:": READ_MARK_DAYS, "b:": 30, "z:": 31, "ia:": READ_MARK_DAYS, "ix:": READ_MARK_DAYS }) });
 const NOTICE_REFERENCES = Object.freeze({
   kind: "notice", category: "notifications", written: "person",
   follows: Object.freeze({
