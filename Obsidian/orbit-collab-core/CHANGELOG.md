@@ -1,10 +1,10 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
 
 What changes in the Team edition, its shared core and its ten plugins, newest first. Each change is recorded once, here, with the plugin it concerns in bold; the changelog of each plugin names the plugin's own versions and points here. A routine release raises only the last version number ([version rules](../../docs/releases.md#orbit-collab-versions)).
 
-Earlier versions: [0.0.1 to 0.0.9](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
+Earlier versions: [0.0.1 to 0.0.9](./CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
 ## Unreleased
 
