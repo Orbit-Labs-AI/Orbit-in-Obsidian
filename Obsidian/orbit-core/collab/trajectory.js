@@ -15,7 +15,7 @@ function ensureKitStyles(target, layer) {
   return rt.ensureKitStyles(target, layer);
 }
 const { decisionState, voteDeadline } = require("./decisions-tally");
-const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notification-links");
+const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
 
@@ -864,7 +864,7 @@ async function decisionTimeline(api, id) {
 function withPageEvents(app, timeline) {
   const dec = timeline?.decision;
   if (!dec || !documentLifecycle(app)) return timeline;
-  const bound = boundDecision(app, dec), page = bound?.path || reviewPagePath(dec.values);
+  const bound = boundDecision(app, dec), page = bound?.path || reviewPage(app, dec);
   const extra = page ? lifecycleEvents(app, [page], { since: atOf(inOrder(dec.history)[0]?.at) }) : [];
   const next = extra.length ? { ...timeline, events: insertEvents(timeline.events, extra) } : timeline;
   if (!bound || dec.archived) return next;

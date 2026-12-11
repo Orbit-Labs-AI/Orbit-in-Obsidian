@@ -17422,10 +17422,25 @@ function reviewPagePath(values) {
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
+function reviewHookPage(app, id) {
+  let p = "";
+  try { const api = identityApi(app)?.reviews; p = id && api?.version === 1 && typeof api.pageOf === "function" ? api.pageOf(id) : ""; } catch {}
+  return typeof p === "string" && p && exists(app, p) ? p : "";
+}
+
+function reviewPage(app, record) {
+  const page = reviewPagePath(record?.values);
+  return page ? reviewHookPage(app, record?.id) || page : "";
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  if (page) {
+    if (reviewHookPage(app, record.id)) return null;
+    const gone = deletedDocument(app, page, lifecycle);
+    return gone ? { ...gone, reason: "review" } : null;
+  }
   let found = null;
   try {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -17458,7 +17473,7 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, reviewPage, boundDecision, documentArchived, deletedThread };
 
 },
 "orbit-core/collab/activity.js": (module, exports) => {
@@ -19697,7 +19712,7 @@ module.exports = { NOTIFY_REQUEST_FIELDS };
 "use strict";
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
+const { displayName, plainText, plainTitle, reviewPage, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
 const { archivedPath, protectedPath, safePath, hiddenPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { isPersonalTaskPath } = __orbitUse("orbit-core/collab/personal-tasks.js");
@@ -20530,8 +20545,8 @@ class Bulletin {
       if (p && !exists(p)) p = resolve(p) || "";
       return p && exists(p) && shown(p) ? p : "";
     };
-    const reviewPath = v => {
-      const target = reviewPagePath(v);
+    const reviewPath = (v, id) => {
+      const target = reviewPage(this.app, { id, values: v });
       if (!target) return "";
       const p = /\.md$/i.test(target) ? target : `${target}.md`, found = exists(p) ? p : resolve(p);
       return found && exists(found) && shown(found) ? found : "";
@@ -25703,7 +25718,7 @@ function recordEvents(
   for (const b of ballots || []) if (b && !ballotById.has(b.id)) ballotById.set(b.id, b);
   for (const d of decisions) {
     if (!clean(d)) continue;
-    const v = d.values || {}, page = reviewPath(v), created = d.history?.[0], at = when(created?.at);
+    const v = d.values || {}, page = reviewPath(v, d.id), created = d.history?.[0], at = when(created?.at);
     if (page) {
       const owner = v.owner || who(created), info = review(page), own = ballotById.get(`${d.id}--${owner}`);
       const voted = Date.parse(own?.history?.[0]?.at || ""), opened = Date.parse(created?.at || "");
@@ -25722,7 +25737,7 @@ function recordEvents(
     if (!clean(b) || !clean(d) || v.withdrawn || !v.choices?.length) continue;
     const ev = latest(b.history, p => Array.isArray(p.choices) || p.withdrawn === false), at = when(ev?.at);
     if (!at) continue;
-    const login = who(ev) || String(b.id || "").slice(String(d.id).length + 2), page = reviewPath(d.values || {});
+    const login = who(ev) || String(b.id || "").slice(String(d.id).length + 2), page = reviewPath(d.values || {}, d.id);
     if (page) {
       const ch = v.choices[0];
       if (ch === "approve" || ch === "revise") events.push({ type: ch === "approve" ? "approved" : "changes", login, at, id: d.id, path: page, title: d.values?.title || "" });
@@ -26139,7 +26154,7 @@ function ensureKitStyles(target, layer) {
   return rt.ensureKitStyles(target, layer);
 }
 const { decisionState, voteDeadline } = __orbitUse("orbit-core/collab/decisions-tally.js");
-const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notification-links.js");
+const { documentLifecycle, documentEvents, boundDecision, reviewPage } = __orbitUse("orbit-core/collab/notification-links.js");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= __orbitUse("orbit-core/markdown/doc-ast.js")).compareIsoTime(a, b);
 
@@ -26988,7 +27003,7 @@ async function decisionTimeline(api, id) {
 function withPageEvents(app, timeline) {
   const dec = timeline?.decision;
   if (!dec || !documentLifecycle(app)) return timeline;
-  const bound = boundDecision(app, dec), page = bound?.path || reviewPagePath(dec.values);
+  const bound = boundDecision(app, dec), page = bound?.path || reviewPage(app, dec);
   const extra = page ? lifecycleEvents(app, [page], { since: atOf(inOrder(dec.history)[0]?.at) }) : [];
   const next = extra.length ? { ...timeline, events: insertEvents(timeline.events, extra) } : timeline;
   if (!bound || dec.archived) return next;

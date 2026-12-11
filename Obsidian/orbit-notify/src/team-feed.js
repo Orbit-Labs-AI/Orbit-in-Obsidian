@@ -148,7 +148,7 @@ function recordEvents(
   for (const b of ballots || []) if (b && !ballotById.has(b.id)) ballotById.set(b.id, b);
   for (const d of decisions) {
     if (!clean(d)) continue;
-    const v = d.values || {}, page = reviewPath(v), created = d.history?.[0], at = when(created?.at);
+    const v = d.values || {}, page = reviewPath(v, d.id), created = d.history?.[0], at = when(created?.at);
     if (page) {
       const owner = v.owner || who(created), info = review(page), own = ballotById.get(`${d.id}--${owner}`);
       const voted = Date.parse(own?.history?.[0]?.at || ""), opened = Date.parse(created?.at || "");
@@ -167,7 +167,7 @@ function recordEvents(
     if (!clean(b) || !clean(d) || v.withdrawn || !v.choices?.length) continue;
     const ev = latest(b.history, p => Array.isArray(p.choices) || p.withdrawn === false), at = when(ev?.at);
     if (!at) continue;
-    const login = who(ev) || String(b.id || "").slice(String(d.id).length + 2), page = reviewPath(d.values || {});
+    const login = who(ev) || String(b.id || "").slice(String(d.id).length + 2), page = reviewPath(d.values || {}, d.id);
     if (page) {
       const ch = v.choices[0];
       if (ch === "approve" || ch === "revise") events.push({ type: ch === "approve" ? "approved" : "changes", login, at, id: d.id, path: page, title: d.values?.title || "" });

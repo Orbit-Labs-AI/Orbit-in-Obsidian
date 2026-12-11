@@ -401,7 +401,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
@@ -15997,7 +15997,7 @@ class MaintenanceModal extends ReportModal {
     void service.scan().then(report => {
       if (this.closed) return;
       holder.empty();
-      const entries = Object.entries(report.counts || {});
+      const entries = Object.entries(report.counts || {}).filter(([type]) => type !== "unused-file");
       if (!entries.length) { this.empty(holder, t("Nothing to review.")); return; }
       const list = div(holder, "orbit-ui-list");
       for (const [type, count] of entries) listRow(list, t(FINDING[type] || type), String(count));
@@ -16750,17 +16750,21 @@ function builtInProviders() {
       home: { path: T(r.source?.path) }, may: { keep: false, rescue: !done(r.values?.status) && A(r.assignees).length > 0 },
       detail: { line: Number.isInteger(r.source?.line) ? r.source.line : -1 },
     })), ["moves", "promote", "restores", "archive"]),
-    def("decision", "decisions", "person", c => J(c, "decision").map(r => {
-      const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
-      const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
-      return {
-        id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
-        state: r.archived ? "archived" : "active", status: v.status,
-        refs: [...(pg ? [pg] : []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
-        chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
-        may: { archive: ok, delete: ok }, incharge: own,
-      };
-    }), ["moves", "flag", "unflag", "purge"]),
+    def("decision", "decisions", "person", c => {
+      const hooks = new Map();
+      for (const x of A(c.reviews)) if (T(x?.decisionId) && T(x?.path)) push(hooks, x.decisionId, x.path);
+      return J(c, "decision").map(r => {
+        const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
+        const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
+        return {
+          id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
+          state: r.archived ? "archived" : "active", status: v.status,
+          refs: [...(pg ? [pg] : []), ...(hooks.get(r.id) || []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
+          chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
+          may: { archive: ok, delete: ok }, incharge: own,
+        };
+      });
+    }, ["moves", "flag", "unflag", "purge"]),
     def("review", "reviews", "derived", c => A(c.reviews).filter(r => r && T(r.path)).map(r => ({
       id: r.path, title: r.title, owner: r.requester, people: r.reviewers, status: r.state,
       home: { path: r.path }, chain: r.decisionId ? [K("decision", r.decisionId)] : [], may: NK,
@@ -16809,7 +16813,8 @@ function builtInProviders() {
 }
 
 function graphOf(c, reg) {
-  const records = reg.records(c), docs = new Map(), links = [], uses = [];
+  const purged = k => { const i = k.indexOf(":"); return i > 0 && safe(() => c.purged?.(k.slice(0, i), k.slice(i + 1)) === true, false); };
+  const records = reg.records(c).map(r => (r?.of && purged(ref(r.of)) ? { ...r, state: "hidden" } : r)), docs = new Map(), links = [], uses = [];
   const docSt = p => safe(() => {
     const s = c.status?.(p)?.state;
     if (s === "live") return c.archived?.(p) ? "archived" : "live";
@@ -19548,7 +19553,7 @@ const IC = S("keep archive delete left restore"), STEPS = S("fact flag field pur
 const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
 const AK = S("registry.update operation.resume operation.revert collect");
 const AKEYS = S("schema id at device actor action target cause summary undo changes");
-const DEF_EX = ["Archive", "\u79c1\u6709", "\u7cfb\u7edf/\u79c1\u6709"];
+const DEF_EX = ["Archive", "\u79c1\u6709", "\u7cfb\u7edf/\u79c1\u6709"], MEMBER_MARKER = "orbit-member-folder.json";
 const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -19749,6 +19754,7 @@ const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); r
 
 const relOk = p => st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
 const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && sub(norm(p), norm(f));
+const asUnused = (fs0, dirs) => fs0.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f));
 const exPath = (p, s) => (s?.excluded || DEF_EX).some(f => within(p, f));
 const countedNote = (p, s, { exists = () => true, configDir = ".obsidian" } = {}) =>
   typeof p === "string" && isMd(p) && !within(p, configDir) && !exPath(p, s) && !within(p, s.files) && exists(p);
@@ -20115,7 +20121,7 @@ class LifecycleMonitor {
     } catch (e) { errs.push("archive: " + err(e)); }
     const dirs = [resolveTop(rootNames(this.app), "attachments"), ...(dec?.registries || []).map(s => s.files)];
     const findings = [
-      ...this.trF.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f)),
+      ...asUnused(this.trF, dirs),
       ...reg.flatMap(e => e.findings),
       ...exp.map(e => ({ type: "expired-batch", operation: e.operation, count: e.count, paths: e.paths, days: e.days, written: "person" })),
     ];
@@ -20593,10 +20599,11 @@ class LifecycleService {
   async graph() {
     const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
     const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
+    const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
     let canvases = 0, boards = [];
     for (const f of app.vault.getFiles?.() || []) {
-      if (hiddenPath(f.path)) continue;
-      const ext = low(T(f.extension)), st0 = inStore(f.path);
+      if (skip(f.path)) continue;
+      const ext = low(T(f.extension)), st0 = inStore(f.path) || base(f.path) === MEMBER_MARKER;
       if (!st0 || ext === "md") files.push({ path: f.path, attachment: ext !== "md" && ext !== "canvas", managed: st0 });
       if (ext === "canvas" && !st0 && canvases++ < 500 && !(f.stat?.size > 2097152)) try {
         for (const n of JSON.parse(await app.vault.cachedRead(f))?.nodes || []) {
@@ -20604,8 +20611,8 @@ class LifecycleService {
         }
       } catch {}
     }
-    for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!hiddenPath(fr) && !inStore(fr)) {
-      for (const to of Object.keys(ts || {})) if (to !== fr && !hiddenPath(to)) links.push({ from: fr, to, attachment: isAtt(to) });
+    for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
+      for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
     }
     try {
       const ad = app.vault.adapter, r = place("anchors");
@@ -20620,6 +20627,7 @@ class LifecycleService {
     return graphOf({
       actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []), tasksDb: safe(() => ws?.listTasksDb?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, safe(() => jn?.list?.(k), [])])),
+      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
       exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
@@ -21107,15 +21115,21 @@ class LifecycleService {
     }
     const held = safe(() => this.plugin.journal?.held?.()?.records?.length, 0);
     if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
-    const counts = {};
-    fs0.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
+    const out = asUnused(fs0, await this.fileDirs()), counts = {};
+    out.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
     return {
       at: new Date(now).toISOString(), counts,
-      findings: fs0.map(x => {
+      findings: out.map(x => {
         const n = x.key ? g.nodes.get(x.key) : null;
         return n ? { ...x, title: n.title, owner: n.owner, source: n.home?.path || "", ...(n.detail?.packed === true ? { packed: true } : {}) } : x;
       }),
     };
+  }
+
+  async fileDirs() {
+    let regs = [];
+    try { regs = A((await this.monitorValue?.declarations())?.registries); } catch {}
+    return [resolveTop(rootNames(this.app), "attachments"), ...regs.map(s => s?.files)].filter(Boolean);
   }
 
   async collect({ dryRun = true, report = null } = {}) {
@@ -31387,6 +31401,14 @@ class ReviewService {
     return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
   }
   get(p) { return this.describe(this.file(p)); }
+  pageOf(id) {
+    if (typeof id !== "string" || !id || this.disposed) return "";
+    if (!this.callouts.size && !this.warming) this.pageFiles();
+    for (const [p, callout] of this.callouts) {
+      if (callout?.decisionId === id && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p)) return p;
+    }
+    return "";
+  }
   transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }
   enqueue(p, work) {
     const prev = this.queues.get(p) || Promise.resolve(), run = prev.catch(() => {}).then(work);
@@ -33107,10 +33129,25 @@ function reviewPagePath(values) {
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
+function reviewHookPage(app, id) {
+  let p = "";
+  try { const api = identityApi(app)?.reviews; p = id && api?.version === 1 && typeof api.pageOf === "function" ? api.pageOf(id) : ""; } catch {}
+  return typeof p === "string" && p && exists(app, p) ? p : "";
+}
+
+function reviewPage(app, record) {
+  const page = reviewPagePath(record?.values);
+  return page ? reviewHookPage(app, record?.id) || page : "";
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  if (page) {
+    if (reviewHookPage(app, record.id)) return null;
+    const gone = deletedDocument(app, page, lifecycle);
+    return gone ? { ...gone, reason: "review" } : null;
+  }
   let found = null;
   try {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -33143,7 +33180,7 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, reviewPage, boundDecision, documentArchived, deletedThread };
 
 },
 "orbit-collab-core/notifications.js": (module, exports) => {

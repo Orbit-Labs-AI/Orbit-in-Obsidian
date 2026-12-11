@@ -14,6 +14,7 @@
 
 | 开发版 | 日期 | 发布 | 带来了什么 |
 | --- | --- | --- | --- |
+| dev.22 | 2026-12-11 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.22) | 审阅决策跟随带有其审阅提示行的页面，文档生命周期只报告需要有人决定的事项。 |
 | dev.21 | 2026-12-08 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.21) | 看板与团队动态共用一个标签页、复制评论、点击即可重新选择的成员头像、搁置任务笔记的说明、多页删除只弹一个对话框，以及已读动态不再变回未读。 |
 | dev.20 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.20) | 统一中央协作库与结构化任务库（`records/tasks-db/`）、从通知直达看板内嵌任务/决策详情视图、维护者专属 `.gitattributes` 保护、Orbit Projects 智能绑定与 PR/议题详情全面升级、个人效率版扩展（6 离线核心 + 2 可选联网插件、独立 Orbit PDF、选择记录）、中英文功能全景手册、深度代码瘦身、性能优化，以及 368 项团队实证问题修复（另含个人版 68 项修复）。 |
 | dev.19 | 2026-12-04 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | 可有多位发送者和收件人（包括 Agent）的通知、可组合多个块且保持稳定的结构选择、就地渲染和展开的评论引文、沿笔记历史跟踪所评论内容的评论、自动检查和修复的生命周期、改进的留言板、右侧栏默认显示 Notify 和 Comments，以及新仓库。 |
@@ -36,33 +37,22 @@
 | dev.2 | 2026-10-30 | — | Orbit Notify 的验收提醒、Agent 标记和投票结束改为动态；评论栏跟随视图。 |
 | dev.1 | 2026-10-30 | — | 管理员立即生效；Orbit Identity 的文字宽度滑块。 |
 
-### 开发版 0.1.0-dev.21（2026-12-08）
+### 开发版 0.1.0-dev.22（2026-12-11）
 
 本轮的改动随这个开发版提供给成员；下一轮开始时，它们会并入下面各节。
 
-#### 新功能
-
-- **Orbit Board、Orbit Notify**：看板和团队动态共用一个标签页：工具栏最左侧的两个图标用于切换，打开其中任何一个都会复用这个标签页而不是再开一个；标签页正显示看板时，启动时的团队动态不会把它替换掉。
-- **Orbit Comments、Orbit Notify**：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown，通知保持未读。
-
 #### 问题修复
 
-- **Orbit Notify**：窄侧栏中的页面审阅标题会完整换行，不再被截断，没有空格的长文件名也一样。
-- **Orbit Notify**：读过的动态不会在一个月后重新变成未读：已读标记保留 30 天，更早的条目一律算作已读。
-- **Orbit Identity**：`Author`、`Reviewer`、`Owner` 字段中的 × 移到头像右上角，头像之间的间距更小，点击头像会打开成员选择器重新选择，+ 改为圆形虚线框，选择器中每位成员的颜色与字段中一致；头像悬停只显示一个写有全名的提示，选择器中不再出现提示气泡。
-- **Orbit Split View**：窗格头部最左侧的收起按钮平时不占位置，指针靠近头部左边缘或键盘聚焦时才展开，文件夹图标从边缘开始排列。
-- **Orbit Identity**：**身份与成员**中的成员改为列表行显示，头像与名字之间留出间距，不再是带边框的灰色方块。
-- **Orbit Identity**：无法读取任务的笔记会在**身份与成员**中说明清楚：用通俗的话讲原因、标出行号，并提供**打开到该行**、**历史**和**重新检查**；以前只列出路径。
-- **Orbit Identity**：从文件列表的右键菜单删除多篇选中的文档时，只弹出一个影响对话框；点**取消**后不再为下一篇文档再弹一次。
-- **Orbit Identity**：任务历史缓存在第一次保存之后也能继续保存；以前 Obsidian 不允许改名覆盖已有文件，之后每次保存都失败，缓存越来越旧。
-- **Orbit Comments**：启动期间评论提示的文件夹消失时，按没有提示处理，不再报错。
-- **Orbit Comments**：结构选择中，在列表唯一的一项上按 ← 会直接扩到所在章节；以前会先选中只含这一项的列表，行范围完全相同，看起来像没有扩大。
-- **Orbit Projects**：未连接 GitHub 或离线时的读取不再把警告塞满诊断记录。
+- **Orbit Decisions、Orbit Board、Orbit Notify**：页面的审阅决策跟随带有其审阅提示行的页面，页面在 Orbit 之外改名、或正文移到另一个页面之后也一样：它不再以**文档已删除**出现在已归档的决策中，页面的下一轮审阅照常用它进行，团队动态中的审阅事件也链接到这个页面。
+- **Orbit Identity**：文档生命周期不再把这类页面的审阅决策算作待处理项，维护者每天收到的“生命周期：N 项需要处理”通知不再包含它们。
+- **Orbit Identity**：投票或评论删除之后才同步到的选票、回复和表情回应会随之一起删除，不再作为所属对象已消失的记录留下。
+- **Orbit Identity**：文档生命周期不再扫描各设备的私有文件夹和 Orbit 自己的成员文件夹标记文件；附件文件夹之外、没有任何笔记使用的文件（工具、代码、设置）记为无需处理的未使用文件，**重建缓存并清理**中不再把它们列为没有任何笔记或白板使用的附件。
 
 #### 面向开发者与 Agent
 
-- **套件**：离线测试套件不再因 Cards 的网络测试大约每十次失败一次：测试关闭服务器后，泄漏检查有时仍会把它算作未释放。
-- **套件**：开发版 0.1.0-dev.21 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.21 标签的提交，包含拉取请求 #8、#12、#13 和 #14；`orbit-core/collab/shared-tab.js` 提供 `openInSharedTab` 和 `sharedTabSwitch`，工作区服务新增 `setAside()` 和 `recheck(paths)`，端到端场景 `board-activity-tab` 覆盖共用标签页。
+- **套件**：Identity 的 `api.reviews.pageOf(id)` 返回 Agent 提示块带有该审阅决策钩子的在世页面；只有没有在世页面带着这个钩子时，`boundDecision` 才把审阅决策绑定到已删除的页面；`reviewPage(app, record)` 先给出钩子所在的页面，其次才是理由中的页面。
+- **套件**：`lifecycle.scan` 与 `lifecycle.health` 一样，把附件文件夹和各登记表文件夹之外、没有使用者的文件报告为 `unused-file`（`written` 为 `derived`），从不列出 `protection.json` 指定的私有文件夹和 `orbit-member-folder.json`，并把所属记录已被清除的选票、回复和表情回应一并隐藏。
+- **套件**：开发版 0.1.0-dev.22 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.22 标签的提交，包含拉取请求 #17；五个插件包的字节预算为这些修复上调 474 至 1,914 字节，语言链接的规则测试接受以 `./` 开头的链接。
 
 ### 重大更新
 
@@ -95,6 +85,8 @@
 
 ### 新功能
 
+- **Orbit Board、Orbit Notify**：看板和团队动态共用一个标签页：工具栏最左侧的两个图标用于切换，打开其中任何一个都会复用这个标签页而不是再开一个；标签页正显示看板时，启动时的团队动态不会把它替换掉（dev.21）。
+- **Orbit Comments、Orbit Notify**：可以拖选评论文字复制其中一段；在页边卡片、讨论串或通知中点 **复制评论**，可复制整条评论或回复的原始 Markdown，通知保持未读（dev.21）。
 - **套件**：新增面向日常用户的中英文《功能全景手册》（`docs/human/zh-CN/orbit-collab/features.md` 与 `docs/human/en-US/orbit-collab/features.md`），按十二大功能领域系统梳理团队协作版与个人效率版的全部功能、入口、设置与数据归属（dev.20）（dev.20）。
 - **Orbit Board、Orbit Decisions**：新增跨插件导航路由 `OrbitRouter`（`board.openTask`、`board.openDecision`、`board.openSection`、`changes.open`、`projects.openItem`）与可嵌入决策详情接口 `api.mountDecisionDetail`，打通看板、通知、决策与项目之间的原地跳转（dev.20）（dev.20）。
 - **套件**：一键安装程序（`Obsidian/installer/`）升级支持扩展后的个人效率版清单（默认 6 个离线核心插件，含独立运行的 Orbit PDF 与 Diagrams，加 `--with-network` 可选安装 Orbit Projects 与 Orbit Cards），并支持标签精准版本拉取、超过 100 个发布版本的分页查询与兼容 BusyBox 的安全解包（dev.20）（dev.20）。
@@ -389,6 +381,17 @@
 
 ### 问题修复
 
+- **Orbit Notify**：窄侧栏中的页面审阅标题会完整换行，不再被截断，没有空格的长文件名也一样（dev.21）。
+- **Orbit Notify**：读过的动态不会在一个月后重新变成未读：已读标记保留 30 天，更早的条目一律算作已读（dev.21）。
+- **Orbit Identity**：`Author`、`Reviewer`、`Owner` 字段中的 × 移到头像右上角，头像之间的间距更小，点击头像会打开成员选择器重新选择，+ 改为圆形虚线框，选择器中每位成员的颜色与字段中一致；头像悬停只显示一个写有全名的提示，选择器中不再出现提示气泡（dev.21）。
+- **Orbit Split View**：窗格头部最左侧的收起按钮平时不占位置，指针靠近头部左边缘或键盘聚焦时才展开，文件夹图标从边缘开始排列（dev.21）。
+- **Orbit Identity**：**身份与成员**中的成员改为列表行显示，头像与名字之间留出间距，不再是带边框的灰色方块（dev.21）。
+- **Orbit Identity**：无法读取任务的笔记会在**身份与成员**中说明清楚：用通俗的话讲原因、标出行号，并提供**打开到该行**、**历史**和**重新检查**；以前只列出路径（dev.21）。
+- **Orbit Identity**：从文件列表的右键菜单删除多篇选中的文档时，只弹出一个影响对话框；点**取消**后不再为下一篇文档再弹一次（dev.21）。
+- **Orbit Identity**：任务历史缓存在第一次保存之后也能继续保存；以前 Obsidian 不允许改名覆盖已有文件，之后每次保存都失败，缓存越来越旧（dev.21）。
+- **Orbit Comments**：启动期间评论提示的文件夹消失时，按没有提示处理，不再报错（dev.21）。
+- **Orbit Comments**：结构选择中，在列表唯一的一项上按 ← 会直接扩到所在章节；以前会先选中只含这一项的列表，行范围完全相同，看起来像没有扩大（dev.21）。
+- **Orbit Projects**：未连接 GitHub 或离线时的读取不再把警告塞满诊断记录（dev.21）。
 - **套件（安全与 Markdown 解析）**：修复远程图片 `alt` 文本未转义 XSS、HTML 实体与跨行引用定义绕过远程跟踪像素拦截、CSS 转义/`image-set`/`position:fixed` 与 SVG 动画清洗缺口、YAML 属性 `__proto__` 原型污染、严格模式误杀本地 `app://local/` 图片、`\$$` 数学块卡死、Tab 缩进子任务被吞，以及 BOM/CRLF/多行块标量 Frontmatter 解析错乱（dev.20）（dev.20）。
 - **套件（共享界面、样式、统计与多语言）**：修复关闭独立弹出窗口永久劫持全 Obsidian `Escape` 键、重载插件后界面无样式（`styledDocuments` 未清）、每日统计表切换范围排序后显示错位数字（`fastCells`）、乐观更新并发回退闪烁与 `A→B→A` 误退役、中文生产漏翻（`Add`、`Not set`、`Show {count} more`）与跨插件词典传染、标签输入框截断中文输入法、差异对比劈断复合 Emoji/NFD 字符、矮屏日期选择器底部被裁切与周四/五/日快捷日期重复、深色与亮强调色对比度失效，以及弹窗、时间轴、列表与提示条的内存/观察器泄漏（dev.20）（dev.20）。
 - **Orbit Identity 与核心存储**：修复四大核心模块因比较 `Date` 对象而非 `mtimeMs` 导致的磁盘缓存全穿透、并发 `.tmp` 写盘竞态、启动早期误写入旧 `Agent/collaboration/` 目录、多实例/无头模式下维护者权限误拒、向人类笔记写入禁止 `orbit_*` 属性、`AccountState` 跨插件重载断联、Windows CRLF 历史冷包校验与属性识别失败、15 个 `comment.*` 桥接操作漏校验、关联只读文档至任务被错拦编辑权、中文无空格 `@提及` 及行内代码后 `@` 补全失效、跨插件高亮卡死、重复触发 `orbit-identity:loaded`、Git worktree 与 `reftable` 识别失灵、环形事件图栈溢出、慢加载引发历史提醒风暴、跨时区回执不互通、队友重开任务漏提醒，以及审阅横幅与日志状态脑裂（dev.20）（dev.20）。
@@ -575,6 +578,8 @@
 
 ### 面向开发者与 Agent
 
+- **套件**：离线测试套件不再因 Cards 的网络测试大约每十次失败一次：测试关闭服务器后，泄漏检查有时仍会把它算作未释放（dev.21）。
+- **套件**：开发版 0.1.0-dev.21 是 orbit-collab 上打了 orbit-collab-v0.1.0-dev.21 标签的提交，包含拉取请求 #8、#12、#13 和 #14；`orbit-core/collab/shared-tab.js` 提供 `openInSharedTab` 和 `sharedTabSwitch`，工作区服务新增 `setAside()` 和 `recheck(paths)`，端到端场景 `board-activity-tab` 覆盖共用标签页（dev.21）。
 - **套件**：新增 `orbit-core/storage/unified-store.js`（`OrbitStore`）、`orbit-core/markdown/doc-ast.js`、`orbit-core/runtime/shared.js`（`Symbol.for("orbit.shared.v1")`）、`orbit-core/runtime/router.js`（`OrbitRouter`）、`orbit-core/projects/` 与 `orbit-core/test/kit/` 共享测试夹具；`child_process` 严格收口在 `orbit-core/node/git-history.js` 以兼容个人版 `PROCESS_MODULES` 门禁（dev.20）（dev.20）。
 - **套件**：对照 `0.1.0-dev.19`（`9df24a1f`）的实测体量与修复汇总：生产源码 `531 → 461` 文件（`-12.6%` LOC、`-13.9%` 非空白字节，`>220` 行片段 `827 → 78 / -90.6%`），22 份团队插件 README 精简 `96.3%`（`1.27 MB → 46.8 KB`），豁免白名单减少 `132` 项，`0` 项预算上调；团队版累计修复 368 项缺陷（第一阶段 305 项 + 第二轮 53 项 + 端到端 10 项根因与回归），个人效率版同步修复 68 项缺陷（`180 / 180` 离线测试、`7 / 7` 场景 `82 / 82` 隐藏端到端通过）（dev.20）（dev.20）。
 - **套件**：共享模块 `orbit-core/runtime/sidebar-tabs.js` 维护本机记录 `orbit-sidebar-tabs`，记下右侧栏的默认页面和保留的页面；团队布局既不比较也不采集这些按设备的页面（dev.19）。

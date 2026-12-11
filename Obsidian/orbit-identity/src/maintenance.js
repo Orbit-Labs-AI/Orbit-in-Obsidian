@@ -349,7 +349,7 @@ class MaintenanceModal extends ReportModal {
     void service.scan().then(report => {
       if (this.closed) return;
       holder.empty();
-      const entries = Object.entries(report.counts || {});
+      const entries = Object.entries(report.counts || {}).filter(([type]) => type !== "unused-file");
       if (!entries.length) { this.empty(holder, t("Nothing to review.")); return; }
       const list = div(holder, "orbit-ui-list");
       for (const [type, count] of entries) listRow(list, t(FINDING[type] || type), String(count));

@@ -60,10 +60,25 @@ function reviewPagePath(values) {
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
+function reviewHookPage(app, id) {
+  let p = "";
+  try { const api = identityApi(app)?.reviews; p = id && api?.version === 1 && typeof api.pageOf === "function" ? api.pageOf(id) : ""; } catch {}
+  return typeof p === "string" && p && exists(app, p) ? p : "";
+}
+
+function reviewPage(app, record) {
+  const page = reviewPagePath(record?.values);
+  return page ? reviewHookPage(app, record?.id) || page : "";
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  if (page) {
+    if (reviewHookPage(app, record.id)) return null;
+    const gone = deletedDocument(app, page, lifecycle);
+    return gone ? { ...gone, reason: "review" } : null;
+  }
   let found = null;
   try {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -96,4 +111,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, reviewPage, boundDecision, documentArchived, deletedThread };

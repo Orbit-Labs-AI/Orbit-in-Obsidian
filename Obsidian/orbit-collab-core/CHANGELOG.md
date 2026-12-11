@@ -14,6 +14,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 | Build | Date | Published | What it brought |
 | --- | --- | --- | --- |
+| dev.22 | 2026-12-11 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.22) | Review decisions follow the page that carries their review line, and the document lifecycle reports only what a person must decide. |
 | dev.21 | 2026-12-08 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.21) | Board and Team activity in one tab, Copy comment, member circles that choose again, explained set-aside task notes, one dialog for a multi-page delete, and read activity that stays read. |
 | dev.20 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.20) | Unified central store and structured task database (`records/tasks-db/`), in-Board task and decision detail views routed from Notify, maintainer-only `.gitattributes` protection, Orbit Projects overhaul with smart binding and upgraded PR/Issue rendering, Personal edition expansion (6 offline core + 2 optional network plugins, standalone Orbit PDF, Choice Log), complete bilingual feature catalog, deep code slimming, performance overhaul, and 368 verified Team bug fixes (plus 68 Personal fixes). |
 | dev.19 | 2026-12-04 | [pre-release](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/tag/orbit-collab-v0.1.0-dev.19) | Notices with several senders and recipients, agents included, structure selections that combine blocks and hold still, comment quotes that render and open in place, comments that follow their passage through the note's history, a lifecycle that checks and repairs by itself, the reworked message board, Notify and Comments in the right sidebar by default, and the new repository. |
@@ -36,33 +37,22 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 | dev.2 | 2026-10-30 | — | Acceptance reminders, agent marks and ended votes as news in Orbit Notify; the comment bar follows the view. |
 | dev.1 | 2026-10-30 | — | Admins act at once; Orbit Identity's text width slider. |
 
-### Development build 0.1.0-dev.21 (2026-12-08)
+### Development build 0.1.0-dev.22 (2026-12-11)
 
 The changes of this round, which members receive with this build; when the next round starts, they move into the sections below.
 
-#### New features
-
-- **Orbit Board, Orbit Notify**: Board and Team activity share one tab: two icons at the start of each toolbar switch between them, opening either one reuses that tab instead of opening a second one, and Team activity no longer takes the tab over at start while it shows the Board.
-- **Orbit Comments, Orbit Notify**: Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification, leaving the notification unread.
-
 #### Fixes
 
-- **Orbit Notify**: Page review titles wrap in narrow sidebars instead of being cut off, including names without spaces.
-- **Orbit Notify**: Activity you read no longer comes back as unread a month later: a row older than the 30 days a read mark lives counts as read.
-- **Orbit Identity**: In the `Author`, `Reviewer` and `Owner` fields the × sits on an avatar's top-right corner, avatars stand closer together, a click on an avatar opens the member picker to choose again, the + is a round dashed circle, the picker shows each member in the field's colour, and an avatar shows one tooltip with the full name while the picker shows none.
-- **Orbit Split View**: The fold button at the start of a pane's head takes no room until the pointer nears the head's left edge or it gets keyboard focus, so the folder icons start at the edge.
-- **Orbit Identity**: **Identity and members** lists the members as rows with the avatar apart from the name, instead of grey framed boxes.
-- **Orbit Identity**: A note that could not be read for tasks is explained in **Identity and members**: the reason in plain words, the line, and **Open at the line**, **Edit history** and **Check again**; the warning used to list paths only.
-- **Orbit Identity**: Deleting several selected documents from the explorer's menu opens one impact dialog for all of them, and **Cancel** no longer opens another dialog for the next document.
-- **Orbit Identity**: The task history cache saves again after its first save; every later save failed because Obsidian does not rename onto an existing file, so the cache fell behind.
-- **Orbit Comments**: Comment hints load as none, instead of reporting an error, when their folder disappears during a start.
-- **Orbit Comments**: In structure selection, Left from a list item that is its list's only item reaches the section; it used to select that list, which covers the same lines, so the selection seemed not to grow.
-- **Orbit Projects**: Fetches while Orbit Projects is not connected or offline no longer fill the diagnostics with warnings.
+- **Orbit Decisions, Orbit Board, Orbit Notify**: A page's review decision follows the page that carries its review line, also after the page was renamed outside Orbit or its text moved into another page: it no longer shows as **Document deleted** among the archived decisions, the page's next review round goes on with it, and Team activity links its review events to that page.
+- **Orbit Identity**: The document lifecycle no longer counts the review decisions of such pages as items to settle, so the maintainers' daily notice "生命周期：N 项需要处理" no longer names them.
+- **Orbit Identity**: A ballot, reply or reaction that arrived after its vote or comment was deleted is deleted with it, instead of staying behind as a record whose owner is gone.
+- **Orbit Identity**: The document lifecycle leaves each device's private folder and Orbit's member-folder markers out, counts files without a user outside the attachment folder (tools, code, settings) as unused files that need nobody, and **Rebuild caches and clean up** no longer lists them as attachments that no note or canvas uses.
 
 #### For developers and agents
 
-- **Suite**: The offline suite no longer fails about one run in ten on the Cards network test, whose test server the leak guard could still count after the test had closed it.
-- **Suite**: Development build 0.1.0-dev.21 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.21, after pull requests #8, #12, #13 and #14; `orbit-core/collab/shared-tab.js` adds `openInSharedTab` and `sharedTabSwitch`, the workspace service adds `setAside()` and `recheck(paths)`, and the e2e scenario `board-activity-tab` covers the shared tab.
+- **Suite**: Identity's `api.reviews.pageOf(id)` returns the live page whose agent callout carries a review decision's hook; `boundDecision` binds a review decision to a deleted page only while no live page carries its hook, and `reviewPage(app, record)` gives that page before the rationale's.
+- **Suite**: `lifecycle.scan` reports `unused-file` (written `derived`) for a file without a user outside the attachment folder and the registries' folders, as `lifecycle.health` does, never lists the private folder of `protection.json` or `orbit-member-folder.json`, and hides a ballot, reply or reaction whose owner was purged.
+- **Suite**: Development build 0.1.0-dev.22 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.22, after pull request #17; the byte budgets of five bundles rise by 474 to 1,914 bytes for these fixes, and the rule test of the language links accepts links that start with `./`.
 
 ### Major changes
 
@@ -95,6 +85,8 @@ The changes of this round, which members receive with this build; when the next 
 
 ### New features
 
+- **Orbit Board, Orbit Notify**: Board and Team activity share one tab: two icons at the start of each toolbar switch between them, opening either one reuses that tab instead of opening a second one, and Team activity no longer takes the tab over at start while it shows the Board (dev.21).
+- **Orbit Comments, Orbit Notify**: Comment text can be selected to copy a passage, and **Copy comment** copies a whole comment or reply as its original Markdown from the margin card, the thread or a notification, leaving the notification unread (dev.21).
 - **Suite**: Adds the complete bilingual Feature Catalog (`docs/human/en-US/orbit-collab/features.md` and `docs/human/zh-CN/orbit-collab/features.md`) documenting every capability across Team and Personal editions in plain language (dev.20) (dev.20).
 - **Orbit Board, Orbit Decisions**: Adds the cross-plugin navigation router `OrbitRouter` (`board.openTask`, `board.openDecision`, `board.openSection`, `changes.open`, `projects.openItem`) and `api.mountDecisionDetail` for unified in-place detail navigation across Board, Notify, Decisions, and Projects (dev.20) (dev.20).
 - **Suite**: Updates the one-step installers (`Obsidian/installer/`) for the expanded Personal edition (6 offline core plugins by default including standalone Orbit PDF and Diagrams, plus `--with-network` for optional Orbit Projects and Orbit Cards), direct `--version` tag resolution, paginated GitHub release queries beyond 100 releases, and BusyBox-safe archive extraction (dev.20) (dev.20).
@@ -389,6 +381,17 @@ The changes of this round, which members receive with this build; when the next 
 
 ### Fixes
 
+- **Orbit Notify**: Page review titles wrap in narrow sidebars instead of being cut off, including names without spaces (dev.21).
+- **Orbit Notify**: Activity you read no longer comes back as unread a month later: a row older than the 30 days a read mark lives counts as read (dev.21).
+- **Orbit Identity**: In the `Author`, `Reviewer` and `Owner` fields the × sits on an avatar's top-right corner, avatars stand closer together, a click on an avatar opens the member picker to choose again, the + is a round dashed circle, the picker shows each member in the field's colour, and an avatar shows one tooltip with the full name while the picker shows none (dev.21).
+- **Orbit Split View**: The fold button at the start of a pane's head takes no room until the pointer nears the head's left edge or it gets keyboard focus, so the folder icons start at the edge (dev.21).
+- **Orbit Identity**: **Identity and members** lists the members as rows with the avatar apart from the name, instead of grey framed boxes (dev.21).
+- **Orbit Identity**: A note that could not be read for tasks is explained in **Identity and members**: the reason in plain words, the line, and **Open at the line**, **Edit history** and **Check again**; the warning used to list paths only (dev.21).
+- **Orbit Identity**: Deleting several selected documents from the explorer's menu opens one impact dialog for all of them, and **Cancel** no longer opens another dialog for the next document (dev.21).
+- **Orbit Identity**: The task history cache saves again after its first save; every later save failed because Obsidian does not rename onto an existing file, so the cache fell behind (dev.21).
+- **Orbit Comments**: Comment hints load as none, instead of reporting an error, when their folder disappears during a start (dev.21).
+- **Orbit Comments**: In structure selection, Left from a list item that is its list's only item reaches the section; it used to select that list, which covers the same lines, so the selection seemed not to grow (dev.21).
+- **Orbit Projects**: Fetches while Orbit Projects is not connected or offline no longer fill the diagnostics with warnings (dev.21).
 - **Suite (Security & Markdown parsing)**: Fixes remote-image `alt` XSS injection, HTML-entity and multi-line reference-definition SSRF tracking-pixel bypasses, CSS escape/`image-set`/`position:fixed` and SVG animation sanitization gaps, YAML frontmatter `__proto__` prototype pollution, strict policy stripping local `app://local/` images, `\$$` math-fence lockup, Tab-indented subtask loss, and BOM/CRLF/block-scalar frontmatter parsing bugs (dev.20) (dev.20).
 - **Suite (UI kit, styles, stats & localization)**: Fixes closing a Popout window permanently hijacking Obsidian's global `Escape` key, unstyled UI after plugin reload (`styledDocuments` cache), daily statistics table showing stale-range numbers after sorting (`fastCells`), optimistic-update rollback flicker and `A→B→A` premature retirement, missing Simplified Chinese translations (`Add`, `Not set`, `Show {count} more`) and cross-plugin locale contagion, Chinese IME interruption in tag pickers, Emoji/NFD grapheme splitting in diffs, clipped date pickers on short viewports and duplicate Thu/Fri/Sun quick dates, dark-mode/high-contrast regressions, and memory/observer leaks across dialogs, timelines, lists, and tooltips (dev.20) (dev.20).
 - **Orbit Identity & Core Storage**: Fixes `mtime` Date-object comparisons disabling stat caches across four core modules, concurrent `.tmp` write collisions, early-startup writes landing in legacy `Agent/collaboration/`, admin checks under multi-instance/headless calls, forbidden `orbit_*` writes to Human pages, broken cross-plugin `AccountState` reloads, Windows CRLF history-pack checks and frontmatter parsing, missing `comment.*` Bridge field validation, false edit-permission refusals when linking read-only notes to tasks, Chinese `@mentions` without leading whitespace and broken `@` completion after inline code, stuck cross-plugin flash highlights, duplicate `orbit-identity:loaded` emissions, Git worktree `commondir` and `reftable` detection, cyclical trajectory stack overflow, slow-load reminder storms, cross-timezone reminder receipts, missed teammate task-reopen alerts, and review banner/journal split-brain states (dev.20) (dev.20).
@@ -575,6 +578,8 @@ The changes of this round, which members receive with this build; when the next 
 
 ### For developers and agents
 
+- **Suite**: The offline suite no longer fails about one run in ten on the Cards network test, whose test server the leak guard could still count after the test had closed it (dev.21).
+- **Suite**: Development build 0.1.0-dev.21 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.21, after pull requests #8, #12, #13 and #14; `orbit-core/collab/shared-tab.js` adds `openInSharedTab` and `sharedTabSwitch`, the workspace service adds `setAside()` and `recheck(paths)`, and the e2e scenario `board-activity-tab` covers the shared tab (dev.21).
 - **Suite**: Adds `orbit-core/storage/unified-store.js` (`OrbitStore`), `orbit-core/markdown/doc-ast.js`, `orbit-core/runtime/shared.js` (`Symbol.for("orbit.shared.v1")`), `orbit-core/runtime/router.js` (`OrbitRouter`), `orbit-core/projects/`, and `orbit-core/test/kit/` shared test stubs, keeping `child_process` strictly inside `orbit-core/node/git-history.js` for Personal `PROCESS_MODULES` compatibility (dev.20) (dev.20).
 - **Suite**: Verified footprint and defect totals against `0.1.0-dev.19` (`9df24a1f`): production source `531 → 461` files (`-12.6%` LOC, `-13.9%` nwsB, `>220`-line blocks `827 → 78 / -90.6%`), 22 Team package READMEs trimmed `-96.3%` (`1.27 MB → 46.8 KB`), allowlist leaves `-132`, `0` raised budgets, 368 Team defects fixed (305 Phase 1 + 53 Round 2 + 10 live-E2E root causes/regressions) alongside 68 Personal defects fixed on `orbit-personal` (`180 / 180` offline tests, `7 / 7` / `82 / 82` hidden Personal E2E) (dev.20) (dev.20).
 - **Suite**: The shared module `orbit-core/runtime/sidebar-tabs.js` keeps the device record `orbit-sidebar-tabs` of the right sidebar's default and kept tabs, and the team layout neither compares nor captures those per-device tabs (dev.19).
