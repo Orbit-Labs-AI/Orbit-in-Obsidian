@@ -21,7 +21,7 @@ const IC = S("keep archive delete left restore"), STEPS = S("fact flag field pur
 const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
 const AK = S("registry.update operation.resume operation.revert collect");
 const AKEYS = S("schema id at device actor action target cause summary undo changes");
-const DEF_EX = ["Archive", "私有", "系统/私有"];
+const DEF_EX = ["Archive", "私有", "系统/私有"], MEMBER_MARKER = "orbit-member-folder.json";
 const PTYPES = S("leak partial-operation forked orphan-attachment unreadable-operation registry-missing registry-changed registry-unregistered registry-unreadable expired-batch cycle dangling-record");
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -222,6 +222,7 @@ const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); r
 
 const relOk = p => st(p, 1024) && p.length > 0 && p[0] !== "/" && !p.includes("\\") && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
 const within = (p, f) => typeof p === "string" && typeof f === "string" && Boolean(f) && sub(norm(p), norm(f));
+const asUnused = (fs0, dirs) => fs0.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f));
 const exPath = (p, s) => (s?.excluded || DEF_EX).some(f => within(p, f));
 const countedNote = (p, s, { exists = () => true, configDir = ".obsidian" } = {}) =>
   typeof p === "string" && isMd(p) && !within(p, configDir) && !exPath(p, s) && !within(p, s.files) && exists(p);
@@ -588,7 +589,7 @@ class LifecycleMonitor {
     } catch (e) { errs.push("archive: " + err(e)); }
     const dirs = [resolveTop(rootNames(this.app), "attachments"), ...(dec?.registries || []).map(s => s.files)];
     const findings = [
-      ...this.trF.map(f => (f.type === "orphan-attachment" && !dirs.some(d => within(f.path, d)) ? { ...f, type: "unused-file", written: "derived" } : f)),
+      ...asUnused(this.trF, dirs),
       ...reg.flatMap(e => e.findings),
       ...exp.map(e => ({ type: "expired-batch", operation: e.operation, count: e.count, paths: e.paths, days: e.days, written: "person" })),
     ];
@@ -1066,10 +1067,11 @@ class LifecycleService {
   async graph() {
     const pl = this.plugin, app = this.app, ws = pl.workspaceService, jn = pl.journal, a = this.actor(), fs0 = this.facts();
     const files = [], links = [], anchors = [], homes = new Map(), isAtt = p => !/\.(md|canvas)$/i.test(p);
+    const priv = safe(() => T(pl.access?.context?.()?.protection?.privateFolder), ""), skip = p => hiddenPath(p) || within(p, priv);
     let canvases = 0, boards = [];
     for (const f of app.vault.getFiles?.() || []) {
-      if (hiddenPath(f.path)) continue;
-      const ext = low(T(f.extension)), st0 = inStore(f.path);
+      if (skip(f.path)) continue;
+      const ext = low(T(f.extension)), st0 = inStore(f.path) || base(f.path) === MEMBER_MARKER;
       if (!st0 || ext === "md") files.push({ path: f.path, attachment: ext !== "md" && ext !== "canvas", managed: st0 });
       if (ext === "canvas" && !st0 && canvases++ < 500 && !(f.stat?.size > 2097152)) try {
         for (const n of JSON.parse(await app.vault.cachedRead(f))?.nodes || []) {
@@ -1077,8 +1079,8 @@ class LifecycleService {
         }
       } catch {}
     }
-    for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!hiddenPath(fr) && !inStore(fr)) {
-      for (const to of Object.keys(ts || {})) if (to !== fr && !hiddenPath(to)) links.push({ from: fr, to, attachment: isAtt(to) });
+    for (const [fr, ts] of Object.entries(app.metadataCache?.resolvedLinks || {})) if (!skip(fr) && !inStore(fr)) {
+      for (const to of Object.keys(ts || {})) if (to !== fr && !skip(to)) links.push({ from: fr, to, attachment: isAtt(to) });
     }
     try {
       const ad = app.vault.adapter, r = place("anchors");
@@ -1581,15 +1583,21 @@ class LifecycleService {
     }
     const held = safe(() => this.plugin.journal?.held?.()?.records?.length, 0);
     if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
-    const counts = {};
-    fs0.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
+    const out = asUnused(fs0, await this.fileDirs()), counts = {};
+    out.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
     return {
       at: new Date(now).toISOString(), counts,
-      findings: fs0.map(x => {
+      findings: out.map(x => {
         const n = x.key ? g.nodes.get(x.key) : null;
         return n ? { ...x, title: n.title, owner: n.owner, source: n.home?.path || "", ...(n.detail?.packed === true ? { packed: true } : {}) } : x;
       }),
     };
+  }
+
+  async fileDirs() {
+    let regs = [];
+    try { regs = A((await this.monitorValue?.declarations())?.registries); } catch {}
+    return [resolveTop(rootNames(this.app), "attachments"), ...regs.map(s => s?.files)].filter(Boolean);
   }
 
   async collect({ dryRun = true, report = null } = {}) {
