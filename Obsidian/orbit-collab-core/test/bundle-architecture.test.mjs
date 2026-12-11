@@ -236,7 +236,8 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
       for (const name of ["README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"]) {
         const file = path.join(obsidianRoot, dir, name);
         const text = await readFile(file, "utf8");
-        assert.ok(text.includes(name.endsWith("zh-CN.md") ? `](${name.replace(".zh-CN", "")})` : `](${name.replace(".md", ".zh-CN.md")})`), file);
+        const other = name.endsWith("zh-CN.md") ? name.replace(".zh-CN", "") : name.replace(".md", ".zh-CN.md");
+        assert.ok(text.includes(`](${other})`) || text.includes(`](./${other})`), file);
         for (const match of text.matchAll(/\[[^\]\n]*\]\(([^\s)]+)\)/g)) {
           const href = match[1];
           if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
