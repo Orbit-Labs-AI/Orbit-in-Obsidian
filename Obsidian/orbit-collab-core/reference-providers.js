@@ -327,17 +327,21 @@ function builtInProviders() {
       home: { path: T(r.source?.path) }, may: { keep: false, rescue: !done(r.values?.status) && A(r.assignees).length > 0 },
       detail: { line: Number.isInteger(r.source?.line) ? r.source.line : -1 },
     })), ["moves", "promote", "restores", "archive"]),
-    def("decision", "decisions", "person", c => J(c, "decision").map(r => {
-      const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
-      const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
-      return {
-        id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
-        state: r.archived ? "archived" : "active", status: v.status,
-        refs: [...(pg ? [pg] : []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
-        chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
-        may: { archive: ok, delete: ok }, incharge: own,
-      };
-    }), ["moves", "flag", "unflag", "purge"]),
+    def("decision", "decisions", "person", c => {
+      const hooks = new Map();
+      for (const x of A(c.reviews)) if (T(x?.decisionId) && T(x?.path)) push(hooks, x.decisionId, x.path);
+      return J(c, "decision").map(r => {
+        const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
+        const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
+        return {
+          id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
+          state: r.archived ? "archived" : "active", status: v.status,
+          refs: [...(pg ? [pg] : []), ...(hooks.get(r.id) || []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
+          chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
+          may: { archive: ok, delete: ok }, incharge: own,
+        };
+      });
+    }, ["moves", "flag", "unflag", "purge"]),
     def("review", "reviews", "derived", c => A(c.reviews).filter(r => r && T(r.path)).map(r => ({
       id: r.path, title: r.title, owner: r.requester, people: r.reviewers, status: r.state,
       home: { path: r.path }, chain: r.decisionId ? [K("decision", r.decisionId)] : [], may: NK,

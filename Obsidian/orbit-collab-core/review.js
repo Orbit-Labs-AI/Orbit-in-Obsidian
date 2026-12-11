@@ -198,6 +198,14 @@ class ReviewService {
     return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
   }
   get(p) { return this.describe(this.file(p)); }
+  pageOf(id) {
+    if (typeof id !== "string" || !id || this.disposed) return "";
+    if (!this.callouts.size && !this.warming) this.pageFiles();
+    for (const [p, callout] of this.callouts) {
+      if (callout?.decisionId === id && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p)) return p;
+    }
+    return "";
+  }
   transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }
   enqueue(p, work) {
     const prev = this.queues.get(p) || Promise.resolve(), run = prev.catch(() => {}).then(work);

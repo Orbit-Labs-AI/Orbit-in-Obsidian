@@ -401,7 +401,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history"]),
@@ -16750,17 +16750,21 @@ function builtInProviders() {
       home: { path: T(r.source?.path) }, may: { keep: false, rescue: !done(r.values?.status) && A(r.assignees).length > 0 },
       detail: { line: Number.isInteger(r.source?.line) ? r.source.line : -1 },
     })), ["moves", "promote", "restores", "archive"]),
-    def("decision", "decisions", "person", c => J(c, "decision").map(r => {
-      const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
-      const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
-      return {
-        id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
-        state: r.archived ? "archived" : "active", status: v.status,
-        refs: [...(pg ? [pg] : []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
-        chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
-        may: { archive: ok, delete: ok }, incharge: own,
-      };
-    }), ["moves", "flag", "unflag", "purge"]),
+    def("decision", "decisions", "person", c => {
+      const hooks = new Map();
+      for (const x of A(c.reviews)) if (T(x?.decisionId) && T(x?.path)) push(hooks, x.decisionId, x.path);
+      return J(c, "decision").map(r => {
+        const v = r.values || {}, own = T(v.owner || r.owner), ok = canOwn(c, own);
+        const m = isReviewDecision(v) ? /\[\[([^\]|#]+)/.exec(T(v.rationale))?.[1]?.trim() : "", pg = m ? (isMd(m) ? m : m + ".md") : "";
+        return {
+          id: r.id, category: pg ? "reviews" : "decisions", title: v.title, owner: own, people: v.eligible,
+          state: r.archived ? "archived" : "active", status: v.status,
+          refs: [...(pg ? [pg] : []), ...(hooks.get(r.id) || []), ...A(v.links).filter(l => l?.kind === "page").map(l => l.target), ...A(c.decisionHomes?.(r.id))].map(x => fol(c, x)),
+          chain: [...(v.taskId ? [K("task", v.taskId)] : []), ...A(v.links).filter(l => l?.kind === "task" || l?.kind === "decision").map(l => K(l.kind, l.target))],
+          may: { archive: ok, delete: ok }, incharge: own,
+        };
+      });
+    }, ["moves", "flag", "unflag", "purge"]),
     def("review", "reviews", "derived", c => A(c.reviews).filter(r => r && T(r.path)).map(r => ({
       id: r.path, title: r.title, owner: r.requester, people: r.reviewers, status: r.state,
       home: { path: r.path }, chain: r.decisionId ? [K("decision", r.decisionId)] : [], may: NK,
@@ -31387,6 +31391,14 @@ class ReviewService {
     return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
   }
   get(p) { return this.describe(this.file(p)); }
+  pageOf(id) {
+    if (typeof id !== "string" || !id || this.disposed) return "";
+    if (!this.callouts.size && !this.warming) this.pageFiles();
+    for (const [p, callout] of this.callouts) {
+      if (callout?.decisionId === id && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p)) return p;
+    }
+    return "";
+  }
   transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }
   enqueue(p, work) {
     const prev = this.queues.get(p) || Promise.resolve(), run = prev.catch(() => {}).then(work);
@@ -33107,10 +33119,25 @@ function reviewPagePath(values) {
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
+function reviewHookPage(app, id) {
+  let p = "";
+  try { const api = identityApi(app)?.reviews; p = id && api?.version === 1 && typeof api.pageOf === "function" ? api.pageOf(id) : ""; } catch {}
+  return typeof p === "string" && p && exists(app, p) ? p : "";
+}
+
+function reviewPage(app, record) {
+  const page = reviewPagePath(record?.values);
+  return page ? reviewHookPage(app, record?.id) || page : "";
+}
+
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  if (page) {
+    if (reviewHookPage(app, record.id)) return null;
+    const gone = deletedDocument(app, page, lifecycle);
+    return gone ? { ...gone, reason: "review" } : null;
+  }
   let found = null;
   try {
     const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -33143,7 +33170,7 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, documentEvents, reviewPagePath, reviewPage, boundDecision, documentArchived, deletedThread };
 
 },
 "orbit-collab-core/notifications.js": (module, exports) => {

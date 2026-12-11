@@ -1,7 +1,7 @@
 "use strict";
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../orbit-core/collab/ui-kit");
-const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = require("../../orbit-collab-core/notifications");
+const { displayName, plainText, plainTitle, reviewPage, documentLifecycle } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-core/collab/personal-tasks");
@@ -834,8 +834,8 @@ class Bulletin {
       if (p && !exists(p)) p = resolve(p) || "";
       return p && exists(p) && shown(p) ? p : "";
     };
-    const reviewPath = v => {
-      const target = reviewPagePath(v);
+    const reviewPath = (v, id) => {
+      const target = reviewPage(this.app, { id, values: v });
       if (!target) return "";
       const p = /\.md$/i.test(target) ? target : `${target}.md`, found = exists(p) ? p : resolve(p);
       return found && exists(found) && shown(found) ? found : "";
