@@ -390,7 +390,8 @@ function builtInProviders() {
 }
 
 function graphOf(c, reg) {
-  const records = reg.records(c), docs = new Map(), links = [], uses = [];
+  const purged = k => { const i = k.indexOf(":"); return i > 0 && safe(() => c.purged?.(k.slice(0, i), k.slice(i + 1)) === true, false); };
+  const records = reg.records(c).map(r => (r?.of && purged(ref(r.of)) ? { ...r, state: "hidden" } : r)), docs = new Map(), links = [], uses = [];
   const docSt = p => safe(() => {
     const s = c.status?.(p)?.state;
     if (s === "live") return c.archived?.(p) ? "archived" : "live";

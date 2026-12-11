@@ -1093,6 +1093,7 @@ class LifecycleService {
     return graphOf({
       actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []), tasksDb: safe(() => ws?.listTasksDb?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, safe(() => jn?.list?.(k), [])])),
+      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
       exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,

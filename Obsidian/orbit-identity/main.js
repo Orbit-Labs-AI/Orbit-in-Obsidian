@@ -16813,7 +16813,8 @@ function builtInProviders() {
 }
 
 function graphOf(c, reg) {
-  const records = reg.records(c), docs = new Map(), links = [], uses = [];
+  const purged = k => { const i = k.indexOf(":"); return i > 0 && safe(() => c.purged?.(k.slice(0, i), k.slice(i + 1)) === true, false); };
+  const records = reg.records(c).map(r => (r?.of && purged(ref(r.of)) ? { ...r, state: "hidden" } : r)), docs = new Map(), links = [], uses = [];
   const docSt = p => safe(() => {
     const s = c.status?.(p)?.state;
     if (s === "live") return c.archived?.(p) ? "archived" : "live";
@@ -20624,6 +20625,7 @@ class LifecycleService {
     return graphOf({
       actor: a, admin: Boolean(a && pl.isAdmin?.(a)), files, links, native: safe(() => ws?.list?.(), []), tasksDb: safe(() => ws?.listTasksDb?.(), []),
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, safe(() => jn?.list?.(k), [])])),
+      purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
       exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
