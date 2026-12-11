@@ -68,7 +68,7 @@ For the Personal edition, use `--branch orbit-personal` and run `npm run check` 
 
 The policy rejects mixed-edition releases, unknown paths and branches, unchanged, downgraded, skipped-patch and prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against the current `main`.
 
-There is no CI: GitHub Actions is disabled for the organization, so nothing is checked, tagged or published automatically. The local checks are the release evidence: list the commands and their results in the release pull request. The `Release checks` workflow is kept only for checks, in case Actions is re-enabled; it never tags or publishes.
+There is no CI: GitHub Actions is disabled for this repository, and it keeps no workflow, so nothing is checked, tagged or published automatically. The local checks are the release evidence: list the commands and their results in the release pull request.
 
 ### Explicit milestone approval
 
