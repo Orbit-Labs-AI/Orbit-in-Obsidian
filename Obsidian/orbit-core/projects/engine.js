@@ -155,6 +155,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     repo: String(repo),
     file: pathOf(`repo-${slug(repo)}`),
     entities: new Map(),
+    checkedAt: new WeakMap(),
     queries: new Map(),
     details: new Map(),
     validators: new Map(),
@@ -252,7 +253,9 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
         if (!Number.isInteger(inc?.number)) continue;
         const prev = p.entities.get(inc.number);
         const merged = mergeEntity(prev, inc);
-        if (prev && sameValue(prev, merged)) continue;
+        const unchanged = prev && sameValue(prev, merged);
+        p.checkedAt.set(unchanged ? prev : merged, now());
+        if (unchanged) continue;
         p.entities.set(inc.number, merged);
         changed.push(itemKey(p.repo, inc.number));
       }
@@ -264,6 +267,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       const prev = p?.entities.get(n);
       const next = prev ? fn(prev) : null;
       if (!next || sameValue(prev, next)) return prev || null;
+      p.checkedAt.set(next, p.checkedAt.get(prev) || 0);
       p.entities.set(n, next);
       mark(p);
       return next;
@@ -305,10 +309,8 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     putCard(k, card, etag = "") {
       const p = cp();
       if (!p) return;
-      const prev = p.cards.get(k);
-      const same = Boolean(prev && sameValue(prev.card, card) && prev.etag === etag);
       p.cards.set(k, { card, etag, at: now() });
-      if (!same) mark(p);
+      mark(p);
     },
     putInbox(val) {
       const p = ip();
@@ -1210,20 +1212,26 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     ? cardsLoading
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
 
+  function cardHit(card, fetchedAt = 0) {
+    return card ? { ...card, fetchedAt, stale: !fetchedAt || now() - fetchedAt >= CARD_REUSE_MS } : null;
+  }
+
   function lookup(url) {
     const at = parseCardUrl(url);
     if (!at || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return null;
     if (!syncAccount()) return null;
     const cp = db.cp(false);
-    if (!cp?.loaded) { void ensureCards(); return null; }
-    let best = at.kind === "issue" || at.kind === "pull" ? entities.cardOf(entityOf(at.repo, at.number)) : null;
-    const stored = cp.cards.get(cardKey(at))?.card || null;
-    if (stored && (!best || String(stored.updated || "") > String(best.updated || ""))) best = stored;
-    if (!best && at.kind === "commit" && at.sha.length < 40) {
+    if (!cp?.loaded) void ensureCards();
+    const row = at.number ? entityOf(at.repo, at.number) : null;
+    const hit = row && cardHit(entities.cardOf(row), db.rp(at.repo).checkedAt.get(row));
+    let stored = cp?.cards.get(cardKey(at));
+    if (!stored && cp && at.kind === "commit" && at.sha.length < 40) {
       const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
-      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { best = e.card; break; }
+      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { stored = e; break; }
     }
-    return best;
+    const card = cardHit(stored?.card, stored?.at);
+    if (!card || !hit) return card || hit;
+    return card.updated > hit.updated || (card.updated === hit.updated && card.fetchedAt >= hit.fetchedAt) ? card : hit;
   }
 
   async function fetchCard(url, opts = {}) {
@@ -1237,11 +1245,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!opts?.force) {
       const m = cardMemo.get(key);
       if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
-      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || m.card || null;
+      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
       const s = db.cp(false)?.cards.get(key) || null;
-      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || s.card;
+      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
     }
     if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
@@ -1260,7 +1268,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           db.putCard(key, card, ans.etag || "");
           if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
         }
-        return { card };
+        return { card: card && lookup(url) };
       } catch (e) {
         if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {

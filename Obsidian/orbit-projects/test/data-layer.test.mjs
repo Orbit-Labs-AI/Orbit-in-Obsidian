@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createMockApp, installObsidianMock, recordAdapterWrites } from "./helpers/mock-env.mjs";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
 
@@ -502,4 +503,32 @@ test("creating the data layer reads no file, sends no request and starts no time
   await turn();
   assert.ok(reads.every(path => path.startsWith(`${PLUGIN_DIR}/snapshots/`)), reads.join(", "));
   await data.dispose();
+});
+
+test("GitHub cards expose the age of rows and refresh after an hour even when GitHub keeps the edit timestamp", async t => {
+  const clock = createClock();
+  const pull = pullRequest("o/r", 1);
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { pulls: [pull] } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await data.preload(["o/r"]);
+  await data.loadList(PULLS);
+  const first = data.lookup(url);
+  assert.equal(first.fetchedAt, clock.now());
+  assert.equal(first.stale, false);
+  clock.advanceSync(CARD_REUSE_MS);
+  assert.equal(data.lookup(url).stale, true);
+  pull.title = "Renamed";
+  const refreshed = await data.fetchCard(url);
+  assert.equal(refreshed.title, "Renamed");
+  assert.equal(refreshed.fetchedAt, clock.now());
+  assert.equal(data.lookup(url).title, "Renamed");
+  assert.equal(data.lookup(url).stale, false);
+  fake.reset();
+  clock.advanceSync(CARD_REUSE_MS);
+  assert.equal(data.lookup(url).stale, true);
+  await data.fetchCard(url);
+  assert.equal(fake.log[0].status, 304);
+  assert.equal(data.lookup(url).fetchedAt, clock.now());
+  assert.equal(data.lookup(url).stale, false);
 });
