@@ -26,6 +26,29 @@ for (const [name, lose] of [
   assert.deepEqual([...h.view.bodyEl.querySelectorAll(".orbit-ui-banner")].map(b => b.textContent), []);
 });
 
+test("a reply that is being typed keeps its editor, text and focus while the connection drops and returns", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 9, { author: "bob" })] } }, scope: "everyone" });
+  t.after(() => h.close());
+  h.view.openItem(9);
+  await h.settle();
+  const reply = () => h.view.item.replyEl, button = () => reply().querySelector('[data-action="comment"]');
+  const editor = reply().querySelector("textarea");
+  editor.focus();
+  editor.value = "Half a sen";
+  editor.dispatchEvent(h.env.event("input", { bubbles: true }));
+  assert.match(reply().textContent, /Posting to GitHub as @alice/);
+  for (const offline of [true, false]) {
+    h.fake.state.offline = offline;
+    if (offline) await h.view.revalidate({ quiet: true }); else await h.view.refresh(true);
+    await h.settle();
+    assert.equal(h.plugin.data.status().offline, offline);
+    assert.ok(reply().querySelector("textarea") === editor && h.env.doc.activeElement === editor);
+    assert.equal(editor.value, "Half a sen");
+    assert.equal(Boolean(button().disabled), offline);
+    assert.match(reply().textContent, offline ? /Offline/ : /Posting to GitHub as @alice/);
+  }
+});
+
 test("rows that a first load has shown stay when a later page fails", async t => {
   const pulls = Array.from({ length: 140 }, (_, i) => pullRequest("o/r", 200 - i, { author: "alice" }));
   const fake = createFakeGitHub({ repos: { "o/r": { pulls } } }), send = fake.request;

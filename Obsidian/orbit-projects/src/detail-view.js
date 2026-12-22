@@ -537,9 +537,10 @@ class ItemPanel {
     const review = e?.kind === "pull" && e.state === "open" && Boolean(lowV) && lower(e.author) !== lowV;
     const locked = Boolean(e?.locked);
     const offline = Boolean(this.view.data().status().offline);
-    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${offline ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
+    parts.onceKey(this.drawn, "composer", `${review ? 1 : 0}|${locked ? 1 : 0}|${viewer}|${language()}`, this.replyEl, () => {
       this.composer?.dispose();
       this.composer = null;
+      this.drawn.replyOffline = null;
       if (locked) { controls.banner(this.replyEl, { tone: "info", icon: "lock", text: t("This conversation is locked.") }); return; }
       let revision, check;
       this.composer = composer(this.replyEl, {
@@ -550,7 +551,7 @@ class ItemPanel {
           { label: t("Request changes"), icon: "file-diff", action: "changes", needsText: true },
         ] : [],
         moreLabel: t("Review"),
-        note: offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : ""),
+        note: host => { this.replyNote = host; },
         draftKey: `orbit-projects:${this.view.data().account() || ""}:${this.repo.toLowerCase()}#${this.number}`,
         confirm: (act, _, anchor) => {
           revision = this.reviewRevision || null;
@@ -563,11 +564,12 @@ class ItemPanel {
         },
         onSubmit: (act, text) => this.post(act, text, { revision, check }),
       });
-      if (offline) {
-        for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
-          const b = this.replyEl.querySelector(sel);
-          if (b) b.disabled = true;
-        }
+    });
+    if (this.composer) parts.onceKey(this.drawn, "replyOffline", offline, null, () => {
+      this.replyNote.textContent = offline ? t("Offline: showing the saved list.") : (viewer ? t("Posting to GitHub as @{login}", { login: viewer }) : "");
+      for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
+        const b = this.replyEl.querySelector(sel);
+        if (b) b.disabled = offline;
       }
     });
   }
