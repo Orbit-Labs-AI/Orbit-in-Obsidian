@@ -47,7 +47,7 @@ async function withSyncHold(app, options, work) {
   finally {
     if (!operation || await isOver(operation)) await hold.release();
     else {
-      hold.leave();
+      await hold.leave();
       if (failure && syncRuns(app)) sayThatSyncWaits(failure);
     }
   }

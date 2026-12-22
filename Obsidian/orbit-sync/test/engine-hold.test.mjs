@@ -160,8 +160,7 @@ test("work that stopped half way shows at once that sync waits for it, and a ret
   const { team, bob, clock, engine, remote } = await device(t), left = () => bob.status().holds.map(({ operationId, dead }) => [operationId, dead]);
   const hold = await clock.until(engine.hold("moving the store", { operationId: "store" }));
   bob.write("half.md", "half\n");
-  hold.leave();
-  await clock.settle();
+  await clock.until(hold.leave());
   assert.deepEqual(left(), [["store", true]]);
   bob.faults.fail("writeFile", { path: ".git/orbit-sync.lock", code: "ENOSPC" });
   await clock.until(assert.rejects(engine.hold("moving the store", { operationId: "store" }), /cannot write into the vault's Git folder/));

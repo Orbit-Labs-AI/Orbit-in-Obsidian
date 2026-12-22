@@ -16,7 +16,8 @@ function vault({ refuse = null, state = "synced", old = false, status = {}, sync
       log.push(["hold", reason, options]);
       await engineStops;
       if (refuse) throw new Error(refuse);
-      return { async release() { log.push(["release"]); }, leave() { log.push(["leave"]); } };
+      const later = async step => { await new Promise(resolve => setImmediate(resolve)); log.push([step]); };
+      return { release: () => later("release"), leave: () => later("leave") };
     },
     async releaseHold(id) { log.push(["releaseHold", id]); },
   };
