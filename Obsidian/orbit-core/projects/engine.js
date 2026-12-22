@@ -704,12 +704,23 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
       || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
       gate("core", { background, group });
-      const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
+      let replied = false;
+      const checkLogin = req && (async request => {
+        const response = await req(request);
+        if (response?.status) {
+          replied = true;
+          tracker.noteHeaders(response.headers);
+        }
+        return response;
+      });
+      const retry = force || (!background && connection.problem?.()?.transient);
+      const login = await connection.restore({ ...cur, request: checkLogin, allowLoopbackHttp: allow, force: retry });
       assertCurrent();
       if (!login) {
         const problem = connection.problem?.();
-        if (problem?.code === "offline") tracker.noteOffline(problem.until);
         if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
+        if (problem?.code === "offline") tracker.noteOffline(problem.until);
+        else if (replied) answered();
         if (problem?.transient) emit("status");
         return null;
       }
@@ -826,14 +837,14 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
   }
 
-  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null } = {}) {
+  function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, force = false, onChunk = null } = {}) {
     checkRepo(repo);
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
     return dedupe(running, `L:${lk}`, async current => {
       try {
-        const gh = await readyClient(repo, { background, group: `list:${repo}` });
+        const gh = await readyClient(repo, { background, force, group: `list:${repo}` });
         if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
         const previous = new Map();
@@ -1090,13 +1101,13 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
   }
 
-  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, onSection = null } = {}) {
+  function loadDetail({ repo, number, kind } = {}, { fresh = false, background = false, force = false, onSection = null } = {}) {
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
     return dedupe(running, `D:${key}|main`, async current => {
       const group = `detail:${repo}`;
-      const gh = await readyClient(repo, { background, group });
+      const gh = await readyClient(repo, { background, force, group });
       if (!current()) return detail({ repo, number });
       if (background) gate("core", { background, group });
       const known = entityOf(repo, number);

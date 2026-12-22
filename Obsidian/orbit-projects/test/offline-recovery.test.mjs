@@ -34,6 +34,71 @@ async function open(t, repos, options = {}) {
   return h;
 }
 
+async function offlineStart(t, { login, number } = {}) {
+  const fake = createFakeGitHub({ repos: { [repo]: { pulls: [asked(5)], issues: [issue(repo, 3, { author: "alice" })] } } });
+  const send = fake.request;
+  let attempts = 0;
+  fake.request = async q => {
+    if (q.url.endsWith("/user") && !fake.state.offline) {
+      attempts++;
+      if (login) return login;
+    }
+    return send(q);
+  };
+  const h = await open(t, {}, { fake, open: false });
+  h.attempts = () => attempts;
+  fake.state.offline = true;
+  h.view.onOpen();
+  if (number) h.view.openItem(number);
+  await h.settle();
+  assert.ok(h.view.contentEl.querySelector('[data-banner="offline"]'));
+  return h;
+}
+
+for (const [code, login] of [
+  ["auth", answer({}, 401)],
+  ["actor-mismatch", answer({ login: "bob" })],
+  ["failed", answer({}, 503)],
+  ["rate", answer({}, 429, { "retry-after": "120" })],
+]) test("a login answer ends the offline notice even when GitHub refuses the read: " + code, async t => {
+  const h = await offlineStart(t, { login });
+  h.fake.state.offline = false;
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(h.view.panels.get("pulls").snapshot().error?.code, code);
+  assert.ok(!h.view.contentEl.querySelector('[data-banner="offline"]'));
+  assert.equal(h.attempts(), 1, "one login check per retry");
+  if (code === "failed") return;
+  h.view.pick({ tab: "issues" });
+  await h.settle();
+  assert.equal(h.attempts(), 1, "opening a tab does not bypass an account refusal or a rate limit");
+});
+
+test("a login that uses the last request replaces the offline notice with the limit before the list can load", async t => {
+  const h = await offlineStart(t);
+  h.fake.state.offline = false;
+  h.fake.state.rate.core.remaining = 0;
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(h.attempts(), 1);
+  assert.equal(h.fake.count(q => q.path.endsWith("/pulls")), 0);
+  assert.equal(h.view.panels.get("pulls").snapshot().error?.code, "rate");
+  assert.equal(h.plugin.data.status().offline, false);
+});
+
+test("after an offline start a tab opened by hand retries the login even while background checks wait", async t => {
+  const h = await offlineStart(t);
+  h.fake.state.offline = false;
+  await h.view.revalidate({ quiet: true });
+  await h.settle();
+  assert.equal(h.attempts(), 0);
+  h.view.pick({ tab: "issues" });
+  await h.settle();
+  assert.equal(h.attempts(), 1);
+  assert.equal(shownRows(h.view, "issues").length, 1);
+  assert.equal(h.plugin.data.status().offline, false);
+});
+
 test("an Obsidian that starts while GitHub cannot be reached fills the review inbox by itself later", async t => {
   const h = await open(t, { pulls: [asked(5)] }, { open: false });
   h.fake.state.offline = true;

@@ -161,8 +161,7 @@ class ItemPanel {
     const data = this.view.data();
     const kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
-      if (force) await data.client({ force: true });
-      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, force, fresh: force });
       if (!quiet) this.inspectNext = revisionKey(res?.entity);
       if (!this.disposed) this.requestExtras(res?.entity, { force, background: quiet });
       return res;
