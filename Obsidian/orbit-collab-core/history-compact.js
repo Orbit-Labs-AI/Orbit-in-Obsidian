@@ -70,16 +70,29 @@ function compactedFrom(copy, original) {
 
 const itemless = r => OBSERVATIONS.has(r.action) && Array.isArray(r.before) && Array.isArray(r.after) && !r.before.length && !r.after.length;
 
-function dropDuplicates(records, counts) {
-  const seen = new Map(), kept = [];
+const byTime = (a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id);
+
+function dropDuplicates(records, counts, packed = []) {
+  const seen = new Map(), kept = [], between = [];
+  const forget = entry => {
+    if (entry.taskId) seen.delete(entry.taskId);
+    for (const id of entry.items) seen.delete(id);
+  };
+  if (records.length > 1) for (const { pack, index } of packed) {
+    const entry = pack.entries[index];
+    if (byTime(records[0], entry) < 0 && byTime(entry, records.at(-1)) < 0) between.push(entry);
+  }
+  between.sort(byTime);
+  let nextPack = 0;
   for (const r of records) {
-    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { kept.push(r); continue; }
+    while (nextPack < between.length && byTime(between[nextPack], r) < 0) forget(between[nextPack++]);
+    if (!OBSERVATIONS.has(r.action) || !Array.isArray(r.before) || !Array.isArray(r.after)) { forget(entryOf(r)); kept.push(r); continue; }
     const at = Date.parse(r.at), before = sideOf(r.before), after = sideOf(r.after);
-    if (!before || !after || !Number.isFinite(at)) { kept.push(r); continue; }
+    if (!before || !after || !Number.isFinite(at)) { forget(entryOf(r)); kept.push(r); continue; }
     const gone = new Set();
     for (const id of new Set([...before.keys(), ...after.keys()])) {
-      const key = `${id}\0${stable([before.get(id) ?? null, after.get(id) ?? null])}`, prev = seen.get(key);
-      if (prev !== undefined && at - prev <= HOUR_MS) gone.add(id); else seen.set(key, at);
+      const change = stable([before.get(id) ?? null, after.get(id) ?? null]), prev = seen.get(id);
+      if (prev?.change === change && at - prev.at <= HOUR_MS) gone.add(id); else seen.set(id, { change, at });
     }
     if (!gone.size) { kept.push(r); continue; }
     counts.duplicateItems += gone.size;
@@ -109,12 +122,12 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         plans.push({ file, id: record.id, at: record.at, bytes, raw, record, compact, digest: "", changed: compact !== record });
       }));
       keepBodies.clear();
-      plans.sort((a, b) => cmpTime(a.at, b.at) || cmp(a.id, b.id));
+      plans.sort(byTime);
       summary.records.loose = plans.length;
       for (const p of plans) summary.bytes.before += p.bytes;
       const live = plans.filter(p => !packed.has(p.id) && !itemless(p.compact));
       summary.records.empty = plans.filter(p => !packed.has(p.id) && itemless(p.compact)).length;
-      const kept = new Map(dropDuplicates(live.map(p => p.compact), summary.records).map(r => [r.id, r]));
+      const kept = new Map(dropDuplicates(live.map(p => p.compact), summary.records, packed.values()).map(r => [r.id, r]));
       for (const p of live) {
         const final = kept.get(p.id);
         if (!final) continue;

@@ -30,4 +30,6 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs
 node --test scripts/release-policy.test.mjs
 ```
 
+For local work, [select affected tests, isolate files or replay a shuffled run](docs/testing.md#offline-suites). Keep the commands above unfiltered for releases.
+
 See [docs/development.md](docs/development.md), [docs/testing.md](docs/testing.md), and the [Release Policy](../../docs/releases.md).

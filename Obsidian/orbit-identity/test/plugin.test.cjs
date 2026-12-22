@@ -563,6 +563,32 @@ test("merged roster distinguishes registry suggestions from actual self-join rec
   assert.equal(state.writes.length, 0);
 });
 
+test("Identity unload drains reports that arrive during a write even while another plugin stays attached", async t => {
+  const { createIdentityHost, deferred } = require("./helpers/identity-host.cjs");
+  const host = await createIdentityHost();
+  await host.plugin.onload();
+  t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
+  const sink = host.plugin.logger.sink, started = deferred(), release = deferred(), events = [];
+  sink.attach("orbit-sync");
+  t.after(() => sink.detach("orbit-sync"));
+  sink.configure({ host: host.plugin, write: async (month, text, rows) => {
+    started.resolve();
+    await release.promise;
+    events.push(...rows.map(r => r.event));
+  } });
+  sink.push({ level: "warn", event: "before.unload" });
+  const running = sink.flush();
+  await started.promise;
+  host.plugin.unload();
+  sink.push({ level: "error", event: "during.unload" });
+  release.resolve();
+  await running;
+  await host.settle();
+  assert.ok(events.includes("during.unload"));
+  assert.equal(sink.stats().pending, 0);
+  assert.equal(sink.configured(), false);
+});
+
 test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagnostics while warn/error go to place(diagnostics)", async (t) => {
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-perf-"));
   t.after(() => fs.rmSync(tmpVault, { recursive: true, force: true }));
