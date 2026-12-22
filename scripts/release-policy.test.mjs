@@ -161,6 +161,26 @@ test('the Team edition can release its test kit alongside a suite version over p
   f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
   assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
+test('a Team milestone approval covers its matching host and no other plugin', t => {
+  const f = collabFixture(t);
+  const options = { base: f.released, branch: 'orbit-collab' };
+  const approved = { ...options, approvals: ['orbit-collab-v0.1.0'] };
+  const ship = (directory, version) => {
+    f.plugin(directory, version, '2026.10.09');
+    for (const lang of ['', '.zh-CN']) f.write(`${directory}/CHANGELOG${lang}.md`, `## ${version} — 2026-10-09\n\nReleased with the suite.\n`);
+    f.suite('0.1.0');
+    f.commit();
+  };
+  ship('Obsidian/orbit-identity', '0.1.0');
+  assert.throws(() => f.check(options), /orbit-collab: .*not the next patch/);
+  assert.throws(() => f.check({ ...options, approvals: ['orbit-identity-v0.1.0'] }), /orbit-collab: .*not the next patch/);
+  assert.equal(f.check(approved).level, 'minor');
+  ship('Obsidian/orbit-identity', '0.0.3');
+  assert.throws(() => f.check(approved), /carries the suite version/);
+  ship('Obsidian/orbit-identity', '0.1.0');
+  ship('Obsidian/orbit-board', '0.1.0');
+  assert.throws(() => f.check(approved), /orbit-board: .*not the next patch/);
+});
 test('a suite manifest with another name is refused', t => {
   const f = collabFixture(t);
   f.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
