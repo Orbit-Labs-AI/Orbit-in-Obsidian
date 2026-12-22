@@ -6,6 +6,7 @@ const { createBoardFixture } = require("./board-test-env.cjs");
 const markdown = require("../../../orbit-collab-core/markdown");
 const { Journal } = require("../../../orbit-collab-core/core");
 const { parse } = require("../../../orbit-collab-core/properties");
+const { openTaskStore, taskStoreOf } = require("../../../orbit-core/collab/document-store");
 
 const WORKSPACE_FILE = path.resolve(__dirname, "../../../orbit-collab-core/workspace.js");
 const LABELS = Object.freeze({ alice: "Alice A", bob: "Bob B", carol: "Carol C" });
@@ -82,6 +83,8 @@ async function realServiceFixture({ actor = "alice", members = ["alice", "bob", 
       },
     },
   };
+  const closeDocuments = openTaskStore(app, { actor: () => current, device: () => "board-test" });
+  await taskStoreOf(app).whenReady();
   const service = new WorkspaceService(identity);
   identity.workspaceService = service;
   identity.journal = new Journal({ adapter: memory.adapter, actor: () => current, externalTask: id => Boolean(service.get(id)) });
@@ -116,7 +119,7 @@ async function realServiceFixture({ actor = "alice", members = ["alice", "bob", 
   };
   view.selectTab("tasks", "");
   await settle();
-  const cleanup = async () => { await fixture.cleanup(); service.dispose(); await settle(1); };
+  const cleanup = async () => { await fixture.cleanup(); service.dispose(); await closeDocuments(); await settle(1); };
   return {
     ...fixture, service, identity, memory, settle, as, cleanup, memberNote,
     shown: id => plugin.snapshot().tasks.find(task => task.id === id),

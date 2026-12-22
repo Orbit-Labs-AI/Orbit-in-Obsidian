@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { createRng, forAll, runStateMachine } from "../../orbit-core/test/helpers/model-check.mjs";
+import { forAll, runStateMachine } from "../../orbit-core/test/helpers/model-check.mjs";
 import { createInstrumentedDiskAdapter, createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
 
 const require = createRequire(import.meta.url);
@@ -335,51 +335,13 @@ describe("formal verification (a): store & journal convergence, compaction and c
     });
   });
 
-  it("verifies C-01 OrbitStore unified-store contract when present (auto-active on integration, strict under ORBIT_REQUIRE_DEV20=1)", async () => {
-    const unifiedPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../orbit-core/storage/unified-store.js");
-    if (!fs.existsSync(unifiedPath)) {
-      if (process.env.ORBIT_REQUIRE_DEV20 === "1") assert.fail("Missing C-01 orbit-core/storage/unified-store.js");
-      return;
-    }
-    const unified = require(unifiedPath);
-    for (const key of ["TASK_DB_SCHEMA", "TASK_STATUSES", "TASK_PRIORITIES", "TASK_EVENT_OPS", "createUnifiedStore", "normalizeTaskRecord", "foldTaskEvents", "migrateMarkdownTasks", "parseTaskJsonl", "serializeTaskEvent", "atomicWriteFile", "statMtimeMs"]) {
-      assert.ok(key in unified, `missing C-01 export ${key}`);
-    }
-    await forAll({
-      name: "unified-store-fold-commutativity",
-      trials: 20,
-      gen: rng => {
-        const taskId = rng.uuid(40);
-        const events = [
-          { schema: 1, id: rng.uuid(41), op: "create", taskId, seq: 1, at: "2026-12-01T00:00:00.000Z", actor: "alice", device: "dev1", patch: { id: taskId, title: "Init", status: "todo", priority: "low" } },
-          { schema: 1, id: rng.uuid(42), op: "update", taskId, seq: 2, at: "2026-12-01T00:01:00.000Z", actor: "alice", device: "dev1", patch: { status: "doing", priority: "high" } },
-          { schema: 1, id: rng.uuid(43), op: "update", taskId, seq: 3, at: "2026-12-01T00:02:00.000Z", actor: "bob", device: "dev2", patch: { title: "Final", status: "done" } },
-        ];
-        return { taskId, a: rng.shuffle(events), b: rng.shuffle(events) };
-      },
-      check: ({ taskId, a, b }) => {
-        const foldedA = unified.foldTaskEvents(a);
-        const foldedB = unified.foldTaskEvents(b);
-        assert.deepEqual(foldedA.get(taskId), foldedB.get(taskId));
-        assert.equal(foldedA.get(taskId).status, "done");
-        assert.equal(foldedA.get(taskId).title, "Final");
-      },
-    });
-    const rawJsonl = `${unified.serializeTaskEvent({ schema: 1, id: createRng(1).uuid(1), op: "create", taskId: createRng(2).uuid(1), at: "2026-12-01T00:00:00.000Z", patch: { title: "OK" } })}{broken\n`;
-    const parsed = unified.parseTaskJsonl(rawJsonl);
-    assert.equal(parsed.events.length, 1);
-    assert.equal(parsed.malformedLines, 1);
-    await withTempDir("orbit-unified-atomic-", async dir => {
-      const adapter = createInstrumentedDiskAdapter(dir);
-      const rel = "Collaboration/records/tasks-db/test.json";
-      await Promise.all([
-        unified.atomicWriteFile(adapter, rel, "{\"a\":1}"),
-        unified.atomicWriteFile(adapter, rel, "{\"a\":2}"),
-      ]);
-      const finalText = await adapter.read(rel);
-      assert.ok(finalText === "{\"a\":1}" || finalText === "{\"a\":2}");
-      const diskEntries = await fsp.readdir(path.join(dir, "Collaboration/records/tasks-db"));
-      assert.equal(diskEntries.some(name => name.includes(".tmp")), false, `atomicWriteFile left .tmp files: ${diskEntries.join(",")}`);
+  it("two writes of one file at the same moment leave one of them whole and no temporary file", async () => {
+    const { atomicWriteFile } = require("../../orbit-core/storage/vault-paths.js");
+    await withTempDir("orbit-atomic-", async dir => {
+      const adapter = createInstrumentedDiskAdapter(dir), folder = "Collaboration/records", file = `${folder}/test.json`;
+      await Promise.all([atomicWriteFile(adapter, file, "{\"a\":1}"), atomicWriteFile(adapter, file, "{\"a\":2}")]);
+      assert.ok(["{\"a\":1}", "{\"a\":2}"].includes(await adapter.read(file)));
+      assert.deepEqual(await fsp.readdir(path.join(dir, folder)), ["test.json"]);
     });
   });
 });

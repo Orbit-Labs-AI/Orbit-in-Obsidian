@@ -2,7 +2,7 @@
 
 const { TFile, parseYaml } = require("obsidian");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
-const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
+const { readDocument } = require("../../orbit-core/collab/document-store");
 const { place, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { sinkOf, diagnosticsFile } = require("../../orbit-core/runtime/diagnostics");
@@ -15,16 +15,14 @@ const coded = (message, code) => Object.assign(new Error(message), { code });
 const sameHeads = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 async function docForPath(app, p) {
-  if (typeof p !== "string" || !p) return null;
-  const file = app.vault.getAbstractFileByPath?.(p);
-  let fm = file ? app.metadataCache?.getFileCache?.(file)?.frontmatter : null;
-  if (!fm && file && ((typeof TFile === "function" && file instanceof TFile) || file.extension === "md") && typeof app.vault.read === "function") {
+  const file = typeof p === "string" && p ? app.vault.getAbstractFileByPath?.(p) : null;
+  if (!((typeof TFile === "function" && file instanceof TFile) || file?.extension === "md")) return null;
+  let fm = app.metadataCache?.getFileCache?.(file)?.frontmatter || null;
+  if (!fm && typeof app.vault.read === "function") {
     try { fm = splitFrontmatter(await app.vault.read(file), parseYaml).properties; }
     catch { fm = null; }
   }
-  if (!fm) return null;
-  const policy = documentPolicy(fm, "team");
-  return { ...policy.values, assignees: policy.assignees };
+  return readDocument(app, p, fm);
 }
 
 async function assertWriteAccess(plugin, action, p, doc) {

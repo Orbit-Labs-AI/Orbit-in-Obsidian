@@ -18,7 +18,7 @@
 | --- | --- |
 | `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）：去掉所打包每个模块的注释，在证明语法树除原始文本外不变后把文本转义为 ASCII，并把被 require 的 `.css` 文件变成包内的字符串模块，因此每款插件的 `styles.css` 只含自己的规则；`outputs.mjs` 列出构建生成的文件，`comments.mjs` 是注释规则工具（`--check`、`--fix`），`ascii.mjs` 负责转义与证明，`install-lib.mjs` 负责安装。`readBuildLabel` 读取 Identity 的 `BUILD`，因此每个包以及组件库样式表的构建标记为 `<套件版本>+<BUILD>`；每次安装新构建都要提升 `BUILD`。 |
 | `runtime/` | 只读冻结的 `app.orbit` 能力注册总线（`capabilities.js`：支持 `collab`、`standalone`、`personal` 三种模式；注册是原子的，提供者会替换自己过期的注册，类实例以其自身注册）、每个应用一个休眠检测器的双层结构化诊断日志（`diagnostics.js`，`SINK_VERSION = 2`）、GitHub 登录名校验（`login.js`：`LOGIN_RE`、`validLogin`）、多语言国际化（`i18n.js`：词典可以是对象，也可以是在第一次查中文时才执行的函数；`languageResolver`、`normalizeLanguage`），以及调度运行时：`frame.js`（每个窗口一个帧、空闲和轮次调度器，`sliceWork`）、`schedule.js`（`frameBatched`：取最新参数，使用给定或当前活动窗口，100 毫秒兜底，隐藏窗口重新显示时立即执行）、`startup.js`（启动调度器及其里程碑）、`change-bus.js`（每个应用一个变更总线）、`visibility.js`（窗口或视图隐藏时等待的工作）和 `error-fields.js`。 |
-| `storage/` | 统一中央存储引擎（`unified-store.js`）、跨设备账户状态（`account-state.js`，先合并原有记录，再替换本机文件）、存储区位置（`store-layout.js`）、库路径校验（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
+| `storage/` | 跨设备账户状态（`account-state.js`，先合并原有记录，再替换本机文件）、存储区位置（`store-layout.js`）、库路径校验与原子写入（`vault-paths.js`）以及设备本地快照（`view-snapshot.js`，永不进 Git 或 `data.json`）。 |
 | `markdown/` | 单遍 OID 缓存文档 AST（`doc-ast.js`）、防原型污染 YAML 属性解析（`frontmatter.js`）、代码块/公式/`%%` 保护规则（`fences.js`）、任务扫描（`markdown.js`）以及加固的安全 DOM/Markdown 渲染器（`safe-markdown.js`）。 |
 | `projects/` | 双端通用的 GitHub 项目工作区引擎（`entities`、`store`、`engine`、`safe-gfm`、`smart-bind`、`widgets`、`projects.css`），供团队版与个人版复用。 |
 | `comments/` | 版本无关的页边评论轨道、多块结构选择、讨论串、草稿箱与评论侧栏核心。 |
