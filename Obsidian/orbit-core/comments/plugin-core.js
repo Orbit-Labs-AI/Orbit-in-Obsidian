@@ -724,8 +724,9 @@ class CommentsCorePlugin extends Plugin {
     if (!file || view.file !== file || file.path !== path || this.fileAt(path) !== file) throw new Error(CHANGED);
     let saved = await this.app.vault.read(file);
     if (normalized(saved) !== normalized(raw)) {
-      if (editor?.getValue?.() !== raw || typeof view.save !== "function") throw new Error(CHANGED);
-      await view.save();
+      if (editor?.getValue?.() !== raw) throw new Error(CHANGED);
+      const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../storage/open-editor");
+      if (await saveOpenNote(this.app, file) === "changed") throw new Error(OPEN_NOTE_CHANGED);
       if (!cur()) throw new Error(CHANGED);
       await api.comments.refresh({ scan: true });
       if (!cur()) throw new Error(CHANGED);

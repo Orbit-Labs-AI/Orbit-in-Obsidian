@@ -36,9 +36,9 @@ class PullPart {
   }
 
   async loadPull() {
-    const read = await this.readJson(PULL), pull = read.missing ? null : readPull(read.value);
-    if (read.failed) throw new SyncWait(UNREADABLE, `${this._gitRel(PULL)} (${read.failed.code || "Error"})`);
-    if (!read.missing && !pull) throw new SyncStop("blocked", DAMAGED, this._gitRel(PULL));
+    const { value: pull = null, failed, unreadable } = await this.readJson(PULL, readPull);
+    if (failed) throw new SyncWait(UNREADABLE, `${this._gitRel(PULL)} (${failed.code || "Error"})`);
+    if (unreadable) throw new SyncStop("blocked", DAMAGED, this._gitRel(PULL));
     this.unsettled = new Set(pull?.files.keys());
     return pull;
   }
@@ -46,7 +46,7 @@ class PullPart {
   async savePull(pull) {
     if (pull.files.size) {
       const files = Object.fromEntries([...pull.files].map(([p, { was, now, seen, before }]) => [p, { was, now, before, ...(seen ? { seen } : {}) }]));
-      await this.writeJson(PULL, { schema: SCHEMA, branch: pull.branch, before: pull.before, target: pull.target, files }, { flush: true });
+      await this.writeJson(PULL, { schema: SCHEMA, branch: pull.branch, before: pull.before, target: pull.target, files });
     } else await this.fs.unlink(this._gitRel(PULL)).catch(() => {});
     this.unsettled = new Set(pull.files.keys());
   }
@@ -169,7 +169,7 @@ class PullPart {
 
   async noteDeletedByTeam(paths) {
     const { lower } = await this.trackedFiles(this.repo), conflict = { kind: "deleted", deletedBy: "theirs" }, list = paths.filter(p => !lower.has(pathKey(p)));
-    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now(), { local: true });
+    await this.recordEditorConflicts(list.map(p => ({ path: p, conflict, theirs: Buffer.alloc(0), theirsPath: p })), this.clock.now());
   }
 }
 

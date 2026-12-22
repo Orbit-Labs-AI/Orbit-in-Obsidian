@@ -614,8 +614,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   onSyncChanged(info) {
     if (!this.active) return;
     const st = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
-    const sig = info ? JSON.stringify([st, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
-    const base = '["normal",0,0,0,0]', prev = this.lastSyncAlertSig ?? (sig === base ? base : "");
+    const sig = info ? JSON.stringify([st, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length]) : "";
+    const base = '["normal",0,0,0]', prev = this.lastSyncAlertSig ?? (sig === base ? base : "");
     this.lastSyncAlertSig = sig;
     if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
     if (sig === prev && info) return;

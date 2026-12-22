@@ -112,6 +112,23 @@ async function noteScene({ text = NOTE, app: known = null, post = null, records 
   }, "note scene");
 }
 
+test("Comment saves what is typed first, and never writes it over a version that another program put into the note a moment ago", async () => {
+  const scene = await noteScene(), { note, view, app, plugin } = scene, typed = NOTE.replace("Last", "Final"), theirs = `${NOTE}\nA colleague's section.\n`;
+  Object.assign(view, { lastSavedData: NOTE, dirty: true, getViewData: () => typed, save: async () => { note.text = typed; } });
+  view.editor.getValue = view.getViewData;
+  app.workspace.getLeavesOfType = () => [{ view }];
+  app.vault.process = async (file, change) => (note.text = change(note.text));
+  const click = () => plugin.captureOffsets(view, typed, 0, PASSAGE.length, null);
+  note.text = theirs;
+  await assert.rejects(click(), /This note changed a moment ago/);
+  assert.equal(note.text, theirs);
+  assert.equal(plugin.popover.current?.content.textContent || "", "", "no composer opens on a passage that may have moved");
+  note.text = NOTE;
+  await click();
+  assert.equal(note.text, typed);
+  scene.stop();
+});
+
 test("a comment is saved on its passage although the note changed elsewhere while it was written", async () => {
   const scene = await noteScene();
   (await scene.select(PASSAGE)).type("Is this still right?");

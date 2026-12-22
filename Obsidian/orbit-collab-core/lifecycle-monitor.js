@@ -240,7 +240,7 @@ class LifecycleMonitor {
     if (typeof s?.status !== "function") return open;
     return safe(() => {
       const st0 = s.status() || {}, cs = Number(st0.conflicts) > 0 && typeof s.conflicts === "function" ? safe(() => s.conflicts(), []) : [];
-      const reason = Number(st0.behind) > 0 ? "sync-behind" : A(st0.waitingMerge).length ? "sync-waiting-merge" : "";
+      const reason = Number(st0.behind) > 0 ? "sync-behind" : "";
       return { ready: !reason, reason, conflicts: new Set(cs.map(i => norm(i?.path || "")).filter(Boolean)) };
     }, open);
   }

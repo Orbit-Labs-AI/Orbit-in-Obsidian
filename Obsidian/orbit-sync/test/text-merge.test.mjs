@@ -177,6 +177,17 @@ test("deleting an item and rewriting it in the same gap keeps ours and records t
   }
 });
 
+test("a paragraph that one member rewrites and the other removes with its blank line stays apart from its neighbours, and the record gives exactly what the other member wrote", () => {
+  const places = [[[], ["", "第二段。"]], [["第一段。", ""], ["", "第二段。"]], [["第一段。", ""], []], [["# 分工", ""], ["", "# 其他"]], [["- 报价", "- 合同", ""], []], [["- 报价", ""], ["", "", "- 合同"]]];
+  for (const [before, after] of places) for (const [old, fresh] of [["初稿。", "张三改写了这一段。"], ["Draft one of the plan.", "Draft one of the new plan."]]) {
+    const note = line => [...before, line, ...after], without = after.length ? [...before, ...after.slice(1)] : before.slice(0, -1);
+    for (const [ours, theirs] of [[note(fresh), without], [without, note(fresh)]]) {
+      const record = asks(note(old), ours, theirs), merged = text(ours);
+      assert.equal(merged.slice(0, record.from) + record.theirs + merged.slice(record.to), text(theirs));
+    }
+  }
+});
+
 test("fenced code inside quotes and indented lists merges by line even when the changed words are far apart", () => {
   const base = "const budget = (1000 + overhead) * 1.2;";
   const ours = base.replace("1000", "1200"), theirs = base.replace("1.2", "1.6");

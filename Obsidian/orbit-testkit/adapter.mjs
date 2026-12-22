@@ -296,6 +296,7 @@ export function createAdapter(disk, { clock = globalThis, limitMs = OPERATION_LI
       await settled(normal);
     }),
     update: normal => queue(() => settled(normal)),
+    reconcileInternalFile: normal => settled(normal),
     async watch(listener) {
       handler = listener;
       index.clear();

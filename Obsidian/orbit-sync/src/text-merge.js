@@ -143,10 +143,18 @@ function mergeHunk(hunk, following) {
     if (base.every(emptyItem) && (!base.length || (ours.some(wordy) && theirs.some(wordy)))) return mergeAdded(piece);
     return { piece, rows: rowsIn(piece)[0], clean: false };
   };
+  const missing = ({ at, end }) => [1, 2].filter(s => at[s] === end[s]);
+  const isGapOf = (gap, dispute) => { const sides = missing(gap.piece); return gap.clean && !dispute.clean && sides.length === 1 && missing(dispute.piece).includes(sides[0]) && cut(lists, gap.piece).flat().every(blank); };
+  const withGaps = (parts, part) => {
+    const last = parts.at(-1);
+    if (!last || !(isGapOf(last, part) || isGapOf(part, last))) parts.push(part);
+    else parts.splice(-1, 1, { piece: { at: last.piece.at, end: part.piece.end }, rows: [last, part].flatMap(({ piece, rows, clean }) => (clean ? rowsIn(piece)[0] : rows)), clean: false });
+    return parts;
+  };
   const parts = split(lists, maps, i => !blank(lists[0][i])).flatMap(piece => {
     if (piece.firm) return cut(lists, piece)[0].map((_, n) => mergeLine({ at: piece.at.map(from => from + n), end: piece.at.map(from => from + n + 1) }, piece.at[0] + n));
     return cut(lists, piece)[0].every(emptyItem) ? [mergeAdded(piece)] : sectionsOf(lists, maps, piece).map(mergeLost);
-  });
+  }).reduce(withGaps, []);
   const rows = parts.flatMap(part => part.rows), lowest = [...rows, ...sides.flat()].reduce((least, row) => Math.min(least, row.rank), Infinity), below = [];
   for (const row of rowsOf(following, n => `below:${n}`)) {
     if (below.length && below.at(-1).rank <= lowest) break;
