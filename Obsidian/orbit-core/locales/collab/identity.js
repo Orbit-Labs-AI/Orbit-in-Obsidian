@@ -167,7 +167,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Author must contain GitHub logins, or an explicit empty list.": "Author 必须是 GitHub 用户名列表，或明确的空列表。",
   "Document is missing or outside the allowed scope.": "文档不存在或不在允许的范围内。",
   "Resolve workspace diagnostics before editing document properties.": "请先解决诊断问题，再编辑文档属性。",
-  "Document changed; refresh before editing properties.": "文档已更改；请刷新后再编辑属性。",
+  "Document changed; refresh before editing properties.": "文档刚刚有变化，这次没有保存。请再试一次。",
   "Unsupported document permission; repair it before editing.": "文档权限值不受支持；请修复后再编辑。",
   "Local exclusions are unavailable; repair settings before writing.": "本机排除设置不可用；请修复设置后再写入。",
   "Refresh your Git identity before writing collaboration data.": "请先刷新身份，再写入协作数据。",

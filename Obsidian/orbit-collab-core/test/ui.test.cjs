@@ -120,7 +120,7 @@ async function boardFixture(t) {
   const api = { version: 1, renderPerson, getActor: () => "alice", errors: () => [], list: () => [], get: (_kind, id) => snapshot.tasks.find(task => task.id === id), mutate: async (kind, id, patch) => { Object.assign(snapshot.tasks.find(task => task.id === id).values, patch); } };
   const subscribers = new Set();
   const plugin = { app: { plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } }, workspace: {} }, drafts: new Map(), snapshot: () => snapshot, provider: () => api, subscribe: callback => { subscribers.add(callback); return () => subscribers.delete(callback); },
-    notify: () => { for (const callback of subscribers) callback(); }, readyProvider: async () => api, run: Board.prototype.run };
+    notify: () => { for (const callback of subscribers) callback(); }, readyProvider: async () => api, run: Board.prototype.run, assertActor: Board.prototype.assertActor };
   const view = new Board.OrbitBoardView({}, plugin);
   const doc = documentFixture();
   view.contentEl = doc.body.appendChild(doc.createElement("div"));
@@ -160,8 +160,7 @@ test("A status changed in place keeps keyboard focus on the task's status contro
   const { view, snapshot } = await boardFixture(t);
   const control = view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "registered-status");
   control.focus();
-  view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
-  await view.editQueue;
+  await view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
   const focused = view.contentEl.ownerDocument.activeElement;
   assert.equal(focused.dataset.focusKey, "registered-status");
   assert.equal(snapshot.tasks.find(task => task.id === "registered").values.status, "done");

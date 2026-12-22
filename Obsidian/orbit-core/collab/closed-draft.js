@@ -2,7 +2,11 @@
 
 const { t } = require("../runtime/i18n");
 
+const WINDOW_LOOK_MS = 1000;
 const UNDO_MS = 10000;
+const offered = new WeakMap();
+
+const waitsForUndo = owner => Boolean(offered.get(owner)?.some(offer => offer.open));
 
 function offerDraft(target, offer) {
   const { owner, authors, actor, run, reopen, expired, text = t("Closed without saving your draft."), label = t("Undo"), timeoutMs = UNDO_MS } = offer;
@@ -16,15 +20,26 @@ function offerDraft(target, offer) {
     } catch (error) { show(0); throw error; }
   };
   const show = ms => {
-    if (owner && !owner.active) { end(); return; }
+    const { documentOf, closedDocument } = require("../ui/floating"), main = globalThis.document, gone = at => closedDocument(documentOf(at));
+    const place = [target, main].find(at => !gone(at));
+    if (!place || (owner && !owner.active)) { end(); return; }
     open = true;
-    shown = require("../ui/overlay").toast(target, {
+    const watch = documentOf(place) === main ? null : setInterval(() => { if (gone(place)) notice.close("window"); }, WINDOW_LOOK_MS);
+    watch?.unref?.();
+    const notice = shown = require("../ui/overlay").toast(place, {
       owner, timeoutMs: ms, text, action: { label, onClick: () => run(undo) },
-      onClose: reason => { if (reason === "withdrawn") open = false; else if (reason !== "action") end(); },
+      onClose: reason => {
+        clearInterval(watch);
+        if (reason === "withdrawn") open = false;
+        else if (reason === "window") show(ms);
+        else if (reason !== "action") end();
+      },
     });
   };
   show(timeoutMs);
-  return { get open() { return open; }, close: () => { shown?.close("withdrawn"); } };
+  const kept = { get open() { return open; }, close: () => { shown?.close("withdrawn"); } };
+  if (owner) offered.set(owner, [...(offered.get(owner) || []).filter(earlier => earlier.open), kept]);
+  return kept;
 }
 
-module.exports = { offerDraft };
+module.exports = { offerDraft, waitsForUndo };

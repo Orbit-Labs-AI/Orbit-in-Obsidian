@@ -62,6 +62,25 @@ describe("a task that one side moved to another note while the other side change
     assert.equal(copy.old, theirs, "a conflict copy is no place where tasks live");
   });
 
+  describe("while a code block is still open in one of the notes", () => {
+    const typing = (raw, index) => raw.replace(new RegExp(`(orbit-content:begin -->\\n)(\\n<!-- orbit-content:end -->\\n<!-- orbit-task:end ${id(index)})`), "$1~~~js\nrun()$2");
+    const beside = (raw, index) => raw.replace(`<!-- orbit-task:end ${id(index)} -->\n`, "$&\nAsk Lin first.\n");
+
+    it("the change follows its task when the new note can still be read with it", async () => {
+      const { old, moved, asked } = await rejoin({ base, ours: without(base, 1), theirs: typing(base, 1), moved: note(NEW, [1], [5]) });
+      assert.deepEqual([[...own(old).keys()], own(moved).get(id(1)).description, asked], [[id(2)], "~~~js\nrun()", []]);
+    });
+
+    for (const [where, { start = base, theirs, moved }] of Object.entries({
+      "a line of text below its new place would end up in the code": { theirs: typing(base, 1), moved: beside(note(NEW, [1]), 1) },
+      "its new status would take it from between such a block and a line of text": { theirs: change(base, 1, { status: "done" }), moved: beside(typing(note(NEW, [1], [5]), 5), 1) },
+      "it stands between such a block and a line of text in the old note": { start: beside(note(OLD, [1], [2]), 1), theirs: change(typing(beside(note(OLD, [1], [2]), 1), 2), 1, { due: "2026-12-31" }), moved: note(NEW, [1]) },
+    })) it(`the task stays in both notes, and both can be read, when ${where}`, async () => {
+      assert.ok(own(theirs).has(id(1)) && own(moved).has(id(1)), "both notes can be read before the merge");
+      assert.deepEqual(await rejoin({ base: start, ours: without(start, 1), theirs, moved }), { old: theirs, moved, asked: [] });
+    });
+  });
+
   it("a task that was only deleted, or that is new in the old note, is not looked for elsewhere", async () => {
     const theirs = change(note(OLD, [2], [1], [7]), 1, { due: "2026-12-31" }), { old } = await rejoin({ base, ours: without(base, 1), theirs, moved: note(NEW, [7]) });
     assert.deepEqual([...own(old).keys()].sort(), [id(1), id(2), id(7)]);

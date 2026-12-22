@@ -243,3 +243,76 @@ test("a review asked for on a computer whose clock is behind belongs to the page
   await git.commit(["M", PAGE]);
   for (const device of team.devices) assert.deepEqual([device.row().decisionId, device.row().requester], [decisionId, "carol"], device.name);
 });
+
+async function pendingReport(t) {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team);
+  await git.commit(["A", PAGE]);
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  const ended = device => device.load("orbit-core/collab/notification-links.js").boundDecision(device.app, device.journal.get("decision", decisionId));
+  return { team, alice, bob, git, ended };
+}
+
+test("the review of a deleted page is archived with it on every device, also when another page has its name", async t => {
+  const another = () => pageText(["bob"], { body: "Another report" });
+  for (const [what, name, next] of [
+    ["nothing at the name", PAGE, null], ["another page", PAGE, another],
+    ["the next version with a copied line", PAGE, text => text.replace("Body", "The next version")], ["renamed first, and another page has its first name", OLD, another],
+  ]) {
+    const { team, alice, git, ended } = await pendingReport(t);
+    if (name !== PAGE) { alice.rename(PAGE, name); await git.commit(["R", PAGE, name]); }
+    const text = alice.text(name);
+    alice.remove(name);
+    await git.commit(["D", name]);
+    if (next) { alice.write(PAGE, next(text)); await git.commit(["A", PAGE]); }
+    for (const device of team.devices) {
+      const { at, ...end } = ended(device) || {};
+      assert.deepEqual([end.path, end.by, end.reason, at > 0], [name, "alice", "review", true], what + ", " + device.name);
+    }
+  }
+});
+
+test("a review goes on, and is not archived, while its page lives, was put back at once, or its deletion is not known yet", async t => {
+  const { team, alice, git, ended } = await pendingReport(t), nobody = what => { for (const device of team.devices) assert.equal(ended(device), null, what + ", " + device.name); };
+  nobody("the page is there");
+  alice.rename(PAGE, OLD);
+  await git.commit(["R", PAGE, OLD]);
+  alice.write(PAGE, pageText(["bob"], { body: "Next week" }));
+  await git.commit(["A", PAGE]);
+  nobody("renamed, and another page has its name");
+  const text = alice.text(OLD);
+  alice.remove(OLD);
+  await git.commit(["D", OLD]);
+  alice.write(OLD, text);
+  await git.commit(["A", OLD]);
+  nobody("put back within the hour");
+  const late = await team.device("bob", { start: false, indexed: false });
+  await late.journal.refresh();
+  assert.equal(ended(late), null, "a device that has not read the history yet");
+});
+
+for (const [what, next, kept, isRenamed] of [
+  ["another report takes its name", () => pageText(["bob"], { body: "Next week" }), true],
+  ["it was renamed in Obsidian and another report takes its name", () => pageText(["bob"], { body: "Next week" }), true, true],
+  ["its name goes to a page without a review", () => pageText([], { line: "", body: "Notes" }), true],
+  ["the original stays and only loses its line later", null, false],
+  ["the original stays and loses its line in that commit", text => text.replace(/^> \[!success.*\n\n/m, ""), false],
+]) test("a report whose text went to a new name in one commit " + (kept ? "keeps its approval on every device" : "is a copy that nobody has read") + " when " + what, async t => {
+  const session = await approvedReport(t), { team, alice, git } = session, text = alice.text();
+  if (isRenamed) alice.rename(PAGE, OLD); else alice.write(OLD, text);
+  if (next) alice.write(PAGE, next(text));
+  await git.commit(["A", OLD]);
+  if (!next) { await waits(session, OLD); alice.write(PAGE, pageText(["bob"], { line: "" })); await git.commit(["M", PAGE]); }
+  for (const device of team.devices) { device.reviews.list(); await team.pass(1000); }
+  if (!kept) return waits(session, OLD);
+  await shows(session, OLD, "approved, round 1");
+  if (next().includes("bob")) await waits(session, PAGE);
+  alice.rename(OLD, "Docs/2026/report W50.md");
+  await git.commit(["R", OLD, "Docs/2026/report W50.md"]);
+  await shows(session, "Docs/2026/report W50.md", "approved, round 1");
+  const late = await team.device("bob", { start: false, indexed: false });
+  await git.follow(late);
+  late.reviews.list();
+  await team.pass(1000);
+  await shows({ team: { devices: [late] } }, "Docs/2026/report W50.md", "approved, round 1");
+});

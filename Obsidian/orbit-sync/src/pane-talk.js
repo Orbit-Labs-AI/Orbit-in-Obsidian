@@ -2,8 +2,8 @@
 
 const { plain } = require("../../orbit-core/storage/open-editor");
 const { showText } = require("../../orbit-core/storage/pane-text");
-const { joinNote } = require("./note-merge");
 
+const joinNote = (...args) => require("./note-merge").joinNote(...args);
 const isCard = view => typeof view.getViewData !== "function";
 const textOf = view => plain(isCard(view) ? view.data : view.getViewData());
 const isUnsaved = view => textOf(view) !== plain(view.lastSavedData);
