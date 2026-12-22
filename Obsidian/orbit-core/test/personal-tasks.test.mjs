@@ -65,6 +65,63 @@ describe("member task documents", () => {
     assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(item => item.data.id), [id(1)]);
   });
 
+  it("creating and editing a description closes its last code fence before the managed delimiters", () => {
+    for (const marker of ["```", "~~~~"]) {
+      const text = "Try this:\n\n" + marker + "sh\nrun";
+      const raw = tasks.appendTask("# Tasks\r\n", task(1), text);
+      const first = tasks.parsePersonalTasks(raw).tasks[0];
+      assert.equal(first.description, (text + "\n" + marker).replaceAll("\n", "\r\n"));
+      const edited = tasks.updatePersonalTask(raw, id(1), { description: text + " again" });
+      assert.equal(tasks.parsePersonalTasks(edited).tasks[0].description, (text + " again\n" + marker).replaceAll("\n", "\r\n"));
+      assert.ok(!edited.replaceAll("\r\n", "").includes("\n"));
+    }
+  });
+
+  it("the end of a quote, list or unambiguous task body bounds a manually opened fence without changing that task", () => {
+    for (const text of ["> ```js\n> body\n\nAfter", "1. ~~~\n   body\n\nAfter", "- step\n  ```\n  body", "```sh\nrun"]) {
+      const raw = documentWith(2).replace("Notes for task 2\nline two", text);
+      const parsed = tasks.parsePersonalTasks(raw);
+      assert.equal(parsed.tasks.length, 2);
+      assert.equal(parsed.tasks[0].description, text);
+      const edited = tasks.updatePersonalTask(raw, id(1), { status: "done" });
+      assert.ok(edited.includes(parsed.tasks[0].text));
+      assert.equal(tasks.parsePersonalTasks(edited).tasks.length, 2);
+    }
+  });
+
+  it("a later task's valid fence cannot close an earlier task's unfinished example", () => {
+    const text = "```sh\nrun";
+    const raw = documentWith(2).replace("Notes for task 2\nline two", text).replace("Notes for task 1\nline two", text + "\n```");
+    assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(item => item.description), [text, text + "\n```"]);
+    const both = raw.replace(text + "\n```", text);
+    assert.deepEqual(tasks.parsePersonalTasks(both).tasks.map(item => item.description), [text, text]);
+  });
+
+  it("a projected comment does not take the place of a hand-written fence or hide the task that follows it", () => {
+    const raw = documentWith(2).replace("Notes for task 2", "```md");
+    const comments = [{ id: id(8), conflicts: {}, values: { taskId: id(2), owner: OWNER, text: "Question", parentId: "", deleted: false } }];
+    const next = tasks.syncComments(raw, id(2), comments);
+    const parsed = tasks.parsePersonalTasks(next);
+    assert.equal(parsed.tasks.length, 2);
+    assert.equal(parsed.tasks[0].description, "```md\nline two");
+    assert.equal(tasks.syncComments(next, id(2), comments), next);
+  });
+
+  it("a managed checkbox title that starts with a fence stays a title", () => {
+    const raw = tasks.appendTask("", task(1, { title: "```sh" }), "Steps");
+    assert.equal(tasks.parsePersonalTasks(raw).tasks[0].shown, "```sh");
+  });
+
+  it("an ambiguous task boundary inside unfinished code stops edits at the opening line, but a closed example stays literal", () => {
+    const fake = "<!-- orbit-content:end -->\n<!-- orbit-task:end " + id(1) + " -->";
+    const text = "```md\n" + fake + "\nMore";
+    const raw = documentWith(1).replace("Notes for task 1", text);
+    const line = raw.slice(0, raw.indexOf("```md")).split("\n").length;
+    assert.throws(() => tasks.updatePersonalTask(raw, id(1), { status: "done" }), e => e.line === line && /code fence/i.test(e.message));
+    const closed = tasks.appendTask("", task(1), text + "\n```");
+    assert.equal(tasks.parsePersonalTasks(closed).tasks[0].description, text + "\n```");
+  });
+
   it("masking code fences scans the note a bounded number of times, wherever the first fence is", () => {
     const raw = documentWith(120, { fenceAtEnd: true });
     const scanned = scannedByIndexOf(() => tasks.parsePersonalTasks(`${raw}\n`));

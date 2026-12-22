@@ -10,7 +10,6 @@ const SECTION_TITLES = Object.freeze(["待规划", "待处理", "进行中", "�
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
 const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
 const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
@@ -28,42 +27,51 @@ const isLiveTaskPath = p => typeof p === "string" && TASK_FILE.test(p);
 const isRolledTaskPath = p => typeof p === "string" && ROLLED_FILE.test(p);
 const isPersonalTaskPath = p => isLiveTaskPath(p) || isRolledTaskPath(p);
 
+function taskEnds(lines) {
+  const ends = new Map();
+  for (let i = 0; i < lines.length; i++) {
+    const id = /^<!-- orbit-task:end ([0-9a-f-]{36}) -->\r?$/.exec(lines[i])?.[1];
+    if (id) ends.set(id, ends.has(id) ? -1 : i);
+  }
+  return ends;
+}
+function provenEnd(lines, tail, close, id) {
+  if (!(close > tail)) return false;
+  if (close !== tail + 1 && !lines[tail + 1].startsWith("<!-- orbit-comments:begin " + id + " ")) return false;
+  let next = close + 1;
+  while (next < lines.length && !lines[next].trim()) next++;
+  if (next < lines.length && !/^(?:<!-- orbit-(?:task:\{|tasks:end -->)|## .+ <!-- orbit-status-section:)/.test(lines[next])) return false;
+  if (close === tail + 1) return true;
+  const projected = lines.slice(tail + 1, close).join("\n") + "\n";
+  const marks = commentMarks(projected, id, projected);
+  return marks && !marks.typed && marks.start === 0 && marks.end === projected.length;
+}
 function maskCodeFences(raw) {
   if (!raw.includes("```") && !raw.includes("~~~")) return raw;
-  const chunks = [];
-  let fence = null, pos = 0, copyStart = 0, backticks = -2, tildes = -2, closer = -2;
-  while (pos <= raw.length) {
-    const nl = raw.indexOf("\n", pos), lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13, bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    let masked = false;
-    if (fence) {
-      masked = true;
-      if (closer !== -1 && closer < pos) closer = raw.indexOf(fence, pos);
-      if (closer !== -1 && closer < bodyEnd) {
-        const m = FENCE_RE.exec(raw.slice(pos, bodyEnd));
-        if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
-      }
-    } else {
-      if (backticks !== -1 && backticks < pos) backticks = raw.indexOf("```", pos);
-      if (tildes !== -1 && tildes < pos) tildes = raw.indexOf("~~~", pos);
-      if ((backticks !== -1 && backticks < bodyEnd) || (tildes !== -1 && tildes < bodyEnd)) {
-        const m = FENCE_RE.exec(raw.slice(pos, bodyEnd));
-        if (m && !(m[1][0] === "`" && m[2].includes("`"))) { masked = true; fence = m[1]; closer = -2; }
-      }
+  const { fenceTracker } = require("../markdown/fences");
+  const lines = raw.split("\n"), masked = [];
+  let track = fenceTracker(), ends, id = "", content = false, start = 0, ambiguous = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const row = lines[i], line = row.endsWith("\r") ? row.slice(0, -1) : row;
+    const primary = /^- \[[^\]]\] .* \^orbit-[0-9a-f-]{36}\s*$/.test(line);
+    let code = track(primary ? line.slice(0, 6) : line);
+    if (code?.fenceOpen) start = i + 1;
+    if (code && content && /^<!-- orbit-(?:tasks|task|content|comments):/.test(line)) {
+      if (ambiguous !== start && line === "<!-- orbit-content:end -->" && provenEnd(lines, i, (ends ||= taskEnds(lines)).get(id), id)) {
+        track = fenceTracker();
+        code = null;
+      } else ambiguous = start;
     }
-    if (masked) {
-      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
-      chunks.push(" ".repeat(bodyEnd - pos));
-      if (hasCr) chunks.push("\r");
-      if (nl !== -1) chunks.push("\n");
-      copyStart = nl === -1 ? raw.length : nl + 1;
+    if (code) { masked.push(" ".repeat(line.length) + row.slice(line.length)); continue; }
+    masked.push(row);
+    if (line === "<!-- orbit-content:end -->") { content = false; ambiguous = 0; }
+    else if (line === "<!-- orbit-content:begin -->") content = ID.test(id);
+    else if (line.startsWith("<!-- orbit-task:{") && line.endsWith(" -->")) {
+      try { id = JSON.parse(line.slice("<!-- orbit-task:".length, -" -->".length)).id; } catch { id = ""; }
     }
-    if (nl === -1) break;
-    pos = nl + 1;
   }
-  if (!chunks.length) return raw;
-  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
-  return chunks.join("");
+  if (ambiguous) throw Object.assign(new Error("Close the code fence on this line before editing the task; no text was changed."), { line: ambiguous });
+  return masked.join("\n");
 }
 
 const linkLabel = t => String(t).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
