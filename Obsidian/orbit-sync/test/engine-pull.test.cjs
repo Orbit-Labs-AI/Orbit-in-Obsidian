@@ -131,7 +131,7 @@ test("a push asks Git once for what goes out, without a separate check that the 
     await bob.cycle("change");
     assert.equal(s.remoteText("notes/bob.md"), "bob\n");
     assert.deepEqual(calls.filter(args => args[0] === "rev-parse"), []);
-    assert.deepEqual(calls.filter(args => args[0] === "diff" && args.includes("HEAD")).map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
+    assert.deepEqual(calls.filter(args => args[0] === "diff").map(args => args.slice(0, 3)), [["diff", "--name-status", "--no-renames"]]);
   } finally { s.cleanup(); }
 });
 

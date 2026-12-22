@@ -2,22 +2,23 @@
 
 const nodePath = require("node:path");
 const { execFile } = require("node:child_process");
-const { randomUUID, randomBytes } = require("node:crypto");
+const { randomUUID } = require("node:crypto");
 const {
   classify, MAINTENANCE_TIMEOUT_MS, BLOB_BATCH_BYTES: BLOB_READ_BATCH_BYTES,
-  chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, ensureWrite, copyFileSafe,
+  chunksOf, lsTreeBlobs, lsTreeNames, parseStatus, nameStatus, ensureWrite, copyFileSafe,
   isAncestor, revParseHead, loginOf, lf,
 } = require("./git");
-const { COMMIT_TOKEN_REL, isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
+const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { mergeFile, copyPath, extension } = require("./merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { AccessPart, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
+const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
+const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
-const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", REMOTE_TIP = "orbit-sync/remote-tip";
+const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38], MASS_DELETE = 100;
@@ -50,11 +51,6 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
 const FOLDER_REASONS = new Set(["new top-level entry; only the maintainers add these", "inside a new hidden folder", "inside the private folder"]);
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
-const SIGNING_ERROR = new RegExp(
-  "failed to write commit object|gpg failed to sign|Couldn't load public key|ssh-keygen|signing failed"
-  + "|signingkey|defaultKeyCommand|Load key|incorrect passphrase|agent refused operation",
-  "i",
-);
 const BINARY_EXTENSIONS = new Set(
   "pdf png jpg jpeg gif webp bmp ico heic tif tiff zip gz 7z rar doc docx xls xlsx ppt pptx key pages numbers epub mp3 m4a wav ogg mp4 mov webm psd ai sketch fig ttf otf woff woff2".split(" "),
 );
@@ -173,7 +169,6 @@ const restoreEnc = (text, ref) => {
 const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
 const fileMode = m => (/^100(644|755)$/.test(m) ? m : "100644");
 const capText = v => (Buffer.byteLength(v || "", "utf8") > CAP ? null : v || "");
-const pad = v => String(v).padStart(2, "0");
 const addFolders = (p, map) => {
   const pts = p.split("/");
   for (let i = 1; i < pts.length; i++) { const pre = pts.slice(0, i).join("/"), k = pathKey(pre); if (!map.has(k)) map.set(k, pre); }
@@ -186,34 +181,10 @@ function unionLines(mine, other) {
   return Buffer.from(out.length ? `${out.join("\n")}\n` : "", "utf8");
 }
 
-function nameStatus(fields) {
-  const added = [], modified = [], deleted = [], paths = [], named = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const st = fields[i][0], p = fields[i + 1];
-    if (st === "R" || st === "C") {
-      const to = fields[i + 2] ?? p;
-      i++;
-      if (st === "R") { deleted.push(p); paths.push(p); }
-      added.push(to); paths.push(to); named.push(to);
-      continue;
-    }
-    (st === "A" ? added : st === "D" ? deleted : modified).push(p);
-    paths.push(p); named.push(p);
-  }
-  return { added, modified, deleted, paths, named };
-}
-
 function unsharedName(p, trackedDots) {
   const parts = p.split("/");
   if (parts.length > 1 && parts[0].startsWith(".") && !trackedDots.has(parts[0])) return "inside a new hidden folder";
   return EXECUTABLE.test(p) || APP_BUNDLE.test(p) ? "executable program" : "";
-}
-
-function commitTitle(d, count) {
-  const off = -d.getTimezoneOffset(), s = off >= 0 ? "+" : "-", a = Math.abs(off);
-  return `docs(sync): ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} `
-    + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} `
-    + `${s}${pad(Math.floor(a / 60))}:${pad(a % 60)} · ${count} files`;
 }
 
 function invalidName(p) {
@@ -298,9 +269,6 @@ function pathClashes(listed, changed, configDir = ".obsidian") {
   return clashes;
 }
 
-class SyncStop extends Error {
-  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
-}
 const versionAtLeast = (t, [maj, min]) => {
   const m = /(\d+)\.(\d+)/.exec(String(t || ""));
   return Boolean(m) && (Number(m[1]) > maj || (Number(m[1]) === maj && Number(m[2]) >= min));
@@ -906,7 +874,7 @@ class SyncEngine {
     }
     const seen = this.remoteSeen;
     if (seen === tip) return;
-    if (seen && tip !== this.lastTips.head && !(await isAncestor(this.git, seen, tip)) && await isAncestor(this.git, seen, "HEAD")) {
+    if (seen && tip !== this.lastTips.head && !(await isAncestor(this.git, seen, tip)) && await isAncestor(this.git, seen, this.lastTips.head)) {
       throw new SyncStop("blocked", REWRITTEN, `${repo.remote}/${repo.remoteBranch}`);
     }
     this.remoteSeen = tip;
@@ -925,7 +893,7 @@ class SyncEngine {
   }
   async checkOutgoing(repo) {
     if (!this.lastTips.remote) return [];
-    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", repo.tracking, "HEAD"])), bad = out.added.filter(invalidName);
+    const out = nameStatus(await this.git.fields(["diff", "--name-status", "--no-renames", "-z", this.lastTips.remote, this.lastTips.head])), bad = out.added.filter(invalidName);
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
     return out.paths;
   }
@@ -945,7 +913,7 @@ class SyncEngine {
   async readGitConfig() {
     const stamp = await this.gitIdentityStamp(), cached = this.gitCfgCache;
     if (cached && (stamp ? cached.stamp === stamp : this.cycleToken > 0 && cached.cycle === this.cycleToken)) return cached.cfg;
-    const cfg = {}, raw = await this.git.text(["config", "--get-regexp", "^(user\\.(email|name|signingkey)|gpg\\.format|gpg\\.ssh\\.defaultkeycommand|commit\\.gpgsign)$"], { ok: [0, 1] });
+    const cfg = {}, raw = await this.git.text(["config", "--get-regexp", "^(user\\.(email|name|signingkey)|gpg\\.format|gpg\\.ssh\\.defaultkeycommand|commit\\.gpgsign|core\\.hookspath|hook\\..+\\.(event|command))$"], { ok: [0, 1] });
     for (const l of raw.split(/\r?\n/)) { const sp = l.indexOf(" "); if (sp > 0) cfg[l.slice(0, sp).toLowerCase()] = l.slice(sp + 1).trim(); }
     if (stamp || this.cycleToken > 0) this.gitCfgCache = { cycle: this.cycleToken, stamp, cfg };
     return cfg;
@@ -1009,9 +977,9 @@ class SyncEngine {
     const { head, remote } = await this.tips(repo), key = `${head}..${remote}`;
     if (head && key === this.countsKey && this.countsValue) return { ...this.countsValue };
     let val;
-    if (!remote) val = { ahead: head ? Number(await this.git.trimmed(["rev-list", "--count", "HEAD"])) : 0, behind: 0 };
+    if (!remote) val = { ahead: head ? Number(await this.git.trimmed(["rev-list", "--count", head])) : 0, behind: 0 };
     else if (head === remote) val = { ahead: 0, behind: 0 };
-    else { const [ahead, behind] = (await this.git.trimmed(["rev-list", "--left-right", "--count", `HEAD...${repo.tracking}`])).split(/\s+/).map(Number); val = { ahead, behind }; }
+    else { const [ahead, behind] = (await this.git.trimmed(["rev-list", "--left-right", "--count", `${head}...${remote}`])).split(/\s+/).map(Number); val = { ahead, behind }; }
     this.countsKey = head ? key : "";
     this.countsValue = val;
     return { ...val };
@@ -1052,7 +1020,7 @@ class SyncEngine {
     }
   }
 
-  async commitLocal(repo = null, { flush = false } = {}) {
+  async commitLocal(repo, { flush = false } = {}) {
     this.dirty = false; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq;
     await this.readPrivateNames();
     await this.settlePending();
@@ -1070,7 +1038,7 @@ class SyncEngine {
     if (unmerged.length) {
       throw new SyncStop("blocked", "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.", unmerged.slice(0, 20).map(e => e.path).join("\n"));
     }
-    const { tracked, lower: lowerHead, dotFolders } = await this.trackedFiles(repo);
+    const { head: parent, tracked, lower: lowerHead, dotFolders } = await this.trackedFiles(repo);
     const lowerNew = new Map(), lower = { get: k => lowerNew.get(k) ?? lowerHead.get(k), set: (k, v) => lowerNew.set(k, v) };
     let folders = null;
     const folderMap = () => { if (!folders) { folders = new Map(); for (const p of tracked) addFolders(p, folders); } return folders; };
@@ -1190,53 +1158,24 @@ class SyncEngine {
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
     const unstaged = [...this.held].filter(p => stagedByHand.has(p));
     if (unstaged.length) await this.git.chunked(["reset", "-q"], unstaged);
-    if (!stage.length && !stagedByHand.size) return 0;
+    if (!stage.length) return 0;
     this.working();
     const updateIdx = (flags, ps) => this.git.run(["update-index", ...flags, "-z", "--stdin"], { input: Buffer.from(ps.map(p => `${p}\0`).join(""), "utf8") });
     const forced = stage.filter(p => caseVariant.has(p)), plain = stage.filter(p => !caseVariant.has(p));
     if (forced.length) await updateIdx(["--force-remove"], forced);
     if (plain.length) await updateIdx(["--add", "--remove"], plain);
-    let own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"])), staged = own.named;
-    const headBefore = this.lastTips.head;
-    if (!staged.length) return 0;
-    const messageFor = async paths => {
-      let trailer = "";
-      try { trailer = String((await this.hooks.commitTrailer?.(paths)) || "").trim(); } catch {}
-      return ["-m", commitTitle(new Date(this.clock.now()), paths.length), ...(trailer ? ["-m", trailer] : [])];
-    };
-    const signersStaged = staged.some(p => this.hooks.signersFile?.(p) === true);
-    const signFlag = signing.sign || (signing.usable && signersStaged) ? ["-S"] : signing.wanted && signing.ssh && !signing.usable ? ["--no-gpg-sign"] : [];
-    let signed = false, res;
-    const token = randomBytes(32).toString("hex"), tokenFile = this.gitDir ? this._gitRel(COMMIT_TOKEN_REL) : "";
+    const checked = new Map(stage.map(p => [p, deletedOf(candidates.get(p) || {}) ? "deleted" : "kept"]));
+    const made = await this.commitChecked(repo, parent, checked, { signing, needsSigning, holdUnsigned });
+    if (!made) return 0;
+    await this.tips(repo);
+    this.noteCommitted(made.paths);
     try {
-      if (tokenFile) await ensureWrite(this.fs, tokenFile, `${token}\n`, { mode: 0o600 });
-      const commit = async (flags, paths) => this.git.run(["commit", "-q", ...flags, ...await messageFor(paths)], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT_TOKEN: token } });
-      try { res = await commit(signFlag, staged); signed = signFlag[0] === "-S"; }
-      catch (err) {
-        if (signFlag[0] !== "-S" || !SIGNING_ERROR.test(`${err?.stderr || ""}\n${err?.message || ""}`)) throw err;
-        this.noteSigningFailure(err);
-        const unsigned = staged.filter(needsSigning);
-        if (unsigned.length) { await this.git.chunked(["reset", "-q"], unsigned); holdUnsigned(unsigned, true); }
-        own = nameStatus(await this.git.fields(["diff", "--cached", "--name-status", "-z"]));
-        staged = own.named;
-        if (!staged.length) return 0;
-        res = await commit(["--no-gpg-sign"], staged);
-      }
-    } finally { if (tokenFile) await this.fs.unlink(tokenFile).catch(() => {}); }
-    if (res.code === 1) {
-      const out = `${res.stdout.toString("utf8")}\n${res.stderr}`.trim();
-      if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(out)) return 0;
-      throw new SyncStop("error", "A Git hook stopped the commit", out.slice(0, 2000));
-    }
-    const headAfter = repo ? (await this.tips(repo)).head : "";
-    this.noteCommitted(own.paths);
-    try {
-      this.hooks.afterCommit?.(staged, {
-        before: headBefore, after: headAfter, added: own.added, modified: own.modified, deleted: own.deleted, at: this.clock.now(), signed,
+      this.hooks.afterCommit?.(made.named, {
+        before: parent, after: made.commit, added: made.added, modified: made.modified, deleted: made.deleted, at: this.clock.now(), signed: made.signed,
       });
     } catch {}
-    this.stats.commits++; this.stats.files += staged.length; this.activity();
-    return staged.length;
+    this.stats.commits++; this.stats.files += made.named.length; this.activity();
+    return made.named.length;
   }
 
   async attributeRewrites(candidates, tracked) {
@@ -1646,10 +1585,8 @@ class SyncEngine {
     const fields = res.stdout.toString("utf8").split("\0"), tree = fields[0];
     const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
     if (!mergeBase) throw new Error("The local and remote histories share no commit.");
-    const index = this.gitFile(`${INDEX}${randomUUID()}`), env = { GIT_INDEX_FILE: index }, touched = new Set();
-    try {
-      await this.git.run(["read-tree", tree], { env });
-      const stages = new Map();
+    return this.withPrivateIndex(tree, async env => {
+      const stages = new Map(), touched = new Set();
       for (const e of fields.slice(1)) { if (!e) break; this.addStage(stages, e); }
       lap("tree");
       const pending = new Map(), diffs = {}, zero = "0".repeat(before.length), write = (p, e) => { pending.set(p, e); touched.add(p); };
@@ -1669,10 +1606,10 @@ class SyncEngine {
       const parts = [merged, "-p", before, "-p", theirs, "-m", `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`];
       if ((await this.signingMode()).sign) {
         try { return await this.git.trimmed(["commit-tree", "-S", ...parts]); }
-        catch (err) { if (!SIGNING_ERROR.test(`${err?.stderr || ""}\n${err?.message || ""}`)) throw err; this.noteSigningFailure(err); }
+        catch (err) { if (!signingFailed(err)) throw err; this.noteSigningFailure(err); }
       }
       return await this.git.trimmed(["commit-tree", ...parts]);
-    } finally { await this.fs.unlink(index).catch(() => {}); }
+    });
   }
   async verifyMerge({ merged, before, theirs, mergeBase, touched, diffs = {} }) {
     const names = async (a, b) => new Set(await this.diffNames(a, b));
@@ -2233,8 +2170,10 @@ class SyncEngine {
   }
 }
 
-for (const name of Object.getOwnPropertyNames(AccessPart.prototype)) {
-  if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(AccessPart.prototype, name));
+for (const part of [AccessPart, CommitPart]) {
+  for (const name of Object.getOwnPropertyNames(part.prototype)) {
+    if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
+  }
 }
 
 module.exports = {

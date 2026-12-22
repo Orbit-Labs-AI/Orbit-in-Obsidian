@@ -12,6 +12,10 @@ const {
   parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE, lf,
 } = require("./git");
 
+class SyncStop extends Error {
+  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
+}
+
 class SyncWait extends Error {
   constructor(message, detail = "") {
     super(message);
@@ -1062,7 +1066,7 @@ class AccessPart {
 }
 
 module.exports = {
-  AccessPart, SyncWait, SPECIAL, HASH_RE,
+  AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE,
   EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS,
   BLOB_BATCH_BYTES, chunksOf,
 };

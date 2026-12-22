@@ -13,7 +13,7 @@ const OID_RE = /^[0-9a-f]{40}$/i, NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.
 const UNSAFE = new Set(["__proto__", "prototype", "constructor"]);
 const MUTATING = new Set([
   "merge", "checkout", "commit", "update-index", "reset", "rm",
-  "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph",
+  "read-tree", "write-tree", "commit-tree", "update-ref", "hook", "maintenance", "commit-graph",
 ]);
 const ERR_LINE = /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Host key verification failed|Git is not installed|Git timed out)/;
 const AUTH_RE = new RegExp(
@@ -219,6 +219,38 @@ function parseStatus(raw) {
   return entries;
 }
 
+function nameStatus(fields) {
+  const added = [], modified = [], deleted = [], paths = [], named = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const st = fields[i][0], p = fields[i + 1];
+    if (st === "R" || st === "C") {
+      const to = fields[i + 2] ?? p;
+      i++;
+      if (st === "R") { deleted.push(p); paths.push(p); }
+      added.push(to); paths.push(to); named.push(to);
+      continue;
+    }
+    (st === "A" ? added : st === "D" ? deleted : modified).push(p);
+    paths.push(p); named.push(p);
+  }
+  return { added, modified, deleted, paths, named };
+}
+
+function rawChanges(fields) {
+  const names = [], entries = [], side = (mode, sha) => (/^0+$/.test(mode) ? null : { mode, sha });
+  for (let i = 0; i < fields.length;) {
+    const [oldMode, newMode, oldSha, newSha, st] = fields[i++].slice(1).split(" "), p = fields[i++], was = side(oldMode, oldSha), now = side(newMode, newSha);
+    names.push(st, p);
+    if (/^[RC]/.test(st)) {
+      const to = fields[i++];
+      names.push(to);
+      if (st[0] === "R") entries.push({ path: p, was, now: null });
+      entries.push({ path: to, was: null, now });
+    } else entries.push({ path: p, was, now });
+  }
+  return { ...nameStatus(names), entries };
+}
+
 async function ensureWrite(fsp, file, data, opts) {
   await fsp.mkdir(nodePath.dirname(file), { recursive: true });
   await fsp.writeFile(file, data, opts);
@@ -356,5 +388,5 @@ module.exports = {
   createGit, classify, GitError, mutating, loginOf, NOREPLY, OID_RE, UNSAFE, isObj, lf,
   MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS, BLOB_BATCH_BYTES,
   chunksOf, readHeadOid, readHeadOidSync, catCheck, catBatch, catBlobs, lsTreeBlobs, lsTreeNames,
-  parseStatus, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
+  parseStatus, nameStatus, rawChanges, ensureWrite, copyFileSafe, gitShow, isAncestor, revParseHead,
 };
