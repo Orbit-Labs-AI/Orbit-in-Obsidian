@@ -155,36 +155,36 @@ describe("The team's rules are those of the version that is checked out, whoever
 });
 
 describe("A rules file that cannot be used is not an empty file", () => {
-  it("a damaged protection.json, or one whose private folder is no folder name, keeps the protected paths and the private folder of the version before, also after a restart", async t => {
-    for (const bad of [DAMAGED, protection([], { privateFolder: "a/b" })]) {
+  for (const [what, bad] of [["cut short", DAMAGED], ["whose private folder is no folder name", protection([], { privateFolder: "a/b" })]]) {
+    it(`a protection.json ${what} keeps the protected paths and the private folder of the version before, also after a restart`, async t => {
       const s = team(t), bob = await joined(s);
       s.commitAs(s.maint, "a slip of the hand", { [PROTECTION]: bad });
-      await bob.sync();
+      bob.pull();
       for (const when of ["in the session", "after a restart"]) {
         if (when === "after a restart") bob.restart();
         bob.write(GUIDE, `bob rewrote the guide ${when}\n`);
         bob.write(DIARY, `private ${when}\n`);
         bob.write(NOTE, `shared ${when}\n`);
         await bob.sync();
-        assert.deepEqual([s.remoteText(GUIDE), s.remoteText(DIARY), s.remoteText(NOTE)], ["guide\n", null, `shared ${when}\n`], `${when}: ${bad.slice(0, 30)}`);
+        assert.deepEqual([s.remoteText(GUIDE), s.remoteText(DIARY), s.remoteText(NOTE)], ["guide\n", null, `shared ${when}\n`], when);
         assert.equal(bob.skipped()[GUIDE], "protection rules could not be read; held for safety");
         assert.match(bob.problem("protection"), /protection\.json.*(damaged|已损坏)/);
       }
       assert.equal(s.read(s.bob, GUIDE), "bob rewrote the guide after a restart\n", "the member's text stays where it is");
       s.commitAs(s.maint, "repaired", { [PROTECTION]: protection() });
-      await bob.sync();
+      bob.pull();
       await bob.sync();
       assert.deepEqual([s.read(s.bob, GUIDE), bob.engine.status().kept?.count, bob.problem("protection")], ["guide\n", 1, ""]);
-    }
-  });
+    });
+  }
 
-  it("damaged edit rules publish nothing that the version before held, and new ones hold as before", async t => {
-    for (const bad of ['{ "schema": 1, "enforce": tr', access({}, { schema: 2 })]) {
+  for (const [what, bad] of [["cut short", '{ "schema": 1, "enforce": tr'], ["written by a newer version", access({}, { schema: 2 })]]) {
+    it(`edit rules ${what} publish nothing that the version before held, and new ones hold as before`, async t => {
       const s = team(t), bob = await joined(s);
       bob.write(MONEY, "bob changed the numbers\n");
       await bob.sync();
       s.commitAs(s.maint, "a slip of the hand", { [ACCESS]: bad });
-      await bob.sync();
+      bob.pull();
       for (const when of ["in the session", "after a restart"]) {
         if (when === "after a restart") bob.restart();
         bob.write(NOTE, `shared ${when}\n`);
@@ -193,11 +193,11 @@ describe("A rules file that cannot be used is not an empty file", () => {
         assert.match(bob.problem("access"), /access\.json.*(damaged|已损坏)/);
       }
       s.commitAs(s.maint, "repaired, and bob may edit", { [ACCESS]: access({ "Finance/": { owners: ["alice"], editors: ["bob"] } }) });
-      await bob.sync();
+      bob.pull();
       await bob.sync();
       assert.deepEqual([s.remoteText(MONEY), bob.held(), bob.problem("access")], ["bob changed the numbers\n", [], ""]);
-    }
-  });
+    });
+  }
 
   it("every device applies the newest version of a damaged file that can be read, also a new one and one that was away", async t => {
     const s = team(t), bob = await joined(s);
