@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 
 import { plantedTree, sourceTree } from "./helpers/import-graph.mjs";
 import { checkSites, isMemberName, isName, isPunct } from "./helpers/source-walk.mjs";
-import { chainStart, itemsOf, trace } from "./helpers/value-trace.mjs";
+import { ANY, chainStart, itemsOf, trace } from "./helpers/value-trace.mjs";
 
 const FOREIGN_METHOD_RULE = "A class runs the methods of its own file and of the class it extends. Code of another file is an object with its own state that the class holds and calls: its methods are never copied onto the class, nor called with the class's `this`.";
 const BORROWING_CALLS = new Set(["call", "apply", "bind"]);
 const PROTOTYPE_WRITERS = new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"]);
 
-function donorsOf(model, { start, end }) {
-  const given = trace(model, { start, end }).filter(leaf => leaf.kind === "import" && leaf.specifier?.startsWith("."));
+function donorsOf(model, { start, end, path }) {
+  const given = trace(model, { start, end }, path).filter(leaf => leaf.kind === "import" && leaf.specifier?.startsWith(".") && !leaf.path.includes("prototype"));
   if (!given.length) return [];
   const chosen = isPunct(model.tokens[end], "]") ? trace(model, { start: model.partner[end] + 1, end: end - 1 }) : [];
   const names = chosen.flatMap(leaf => (leaf.kind === "text" ? [leaf.text] : []));
@@ -39,21 +39,24 @@ function writtenValues(model, prototypeIndex, end) {
   const { tokens, partner, enclosing } = model;
   const open = enclosing[prototypeIndex];
   const writes = open >= 0 && isPunct(tokens[open], "(") && isName(tokens[open - 1]) && PROTOTYPE_WRITERS.has(tokens[open - 1].value) && isName(tokens[open - 3], "Object");
-  if (writes) return itemsOf(model, open).slice(1).filter(Boolean);
+  if (writes) {
+    const writer = tokens[open - 1].value;
+    const items = itemsOf(model, open);
+    if (writer === "defineProperty" || writer === "defineProperties") {
+      const many = writer === "defineProperties";
+      const descriptor = items[many ? 1 : 2];
+      return descriptor ? ["value", "get", "set"].map(key => ({ ...descriptor, path: many ? [ANY, key] : [key] })) : [];
+    }
+    return items.slice(1).filter(Boolean).map(item => ({ ...item, path: [ANY] }));
+  }
   if (end === prototypeIndex || !isPunct(tokens[end + 1], "=")) return [];
   let last = end + 2;
   while (!isPunct(tokens[last + 1], ";") && last + 1 < tokens.length) last = Math.max(last + 1, partner[last + 1]);
   return [{ start: end + 2, end: last }];
 }
 
-function spreadsOf(model, item) {
-  if (!isPunct(model.tokens[item.start], "{")) return [item];
-  return itemsOf(model, item.start).filter(part => part && isPunct(model.tokens[part.start], "...")).map(({ start, end }) => ({ start: start + 1, end }));
-}
-
 export function foreignMethodSites(model) {
   const { tokens } = model;
-  const throughPrototype = ({ start, end }) => tokens.slice(start, end + 1).some(part => isName(part, "prototype"));
   const sites = new Map();
   const add = (index, names) => {
     for (const name of names) if (!sites.has(name)) sites.set(name, { file: model.rel, line: model.lineOf(index), key: `runs methods of ${name}` });
@@ -66,11 +69,10 @@ export function foreignMethodSites(model) {
       if (typeCheck(model, object.start, end)) return;
       const donors = donorsOf(model, object);
       add(index, donors);
-      const values = donors.length ? [] : writtenValues(model, index, end).flatMap(item => spreadsOf(model, item));
-      for (const value of values.filter(range => !throughPrototype(range))) add(value.start, donorsOf(model, value));
+      if (!donors.length) for (const value of writtenValues(model, index, end)) add(value.start, donorsOf(model, value));
     } else if (BORROWING_CALLS.has(token.value) && isPunct(tokens[index + 1], "(") && isName(tokens[index + 2], "this") && !isMemberName(model, index + 2)) {
       const object = { start: chainStart(model, index), end: index - 2 };
-      if (!throughPrototype(object)) add(index, donorsOf(model, object));
+      add(index, donorsOf(model, object));
     }
   });
   return [...sites.values()];
@@ -137,6 +139,17 @@ describe("a class and the methods it runs", () => {
       "const fallback = typeof (Actions.prototype?.['load']) !== 'function';",
       "const result = typeof Other.prototype.save.call(this);",
     ]), ["5 runs methods of Other"]);
+  });
+
+  it("copying named methods, aliases and descriptor values onto a prototype still borrows them", () => {
+    assert.deepEqual(keysOf([
+      "const { save, open: load, close, reset, update } = require('./actions');",
+      "class View {}",
+      "Object.assign(View.prototype, { save, read: load, own() { return save(this); } });",
+      "const actions = { close }; Object.assign(View.prototype, actions);",
+      "Object.defineProperty(View.prototype, 'clear', { value: reset });",
+      "Object.defineProperties(View.prototype, { refresh: { value: update } });",
+    ]), ["3 runs methods of save", "3 runs methods of open", "4 runs methods of close", "5 runs methods of reset", "6 runs methods of update"]);
   });
 
   it(FOREIGN_METHOD_RULE, t => {

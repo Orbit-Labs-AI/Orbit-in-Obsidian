@@ -6,7 +6,7 @@ import { checkSites, isMemberName, isPunct, literalText } from "./helpers/source
 import { callsOf, chainStart, itemsOf, traceAcross } from "./helpers/value-trace.mjs";
 
 const SENDER_RULE = "An Orbit event that somebody waits for has a sender in the suite: a name that nobody triggers, or that its sender no longer uses, leaves the waiting code asleep for good.";
-const EVENT_NAME = /^orbit-[a-z-]+:[a-z-]+$/;
+const EVENT_NAME = /^orbit-[a-z0-9-]+:[a-z0-9-]+$/;
 
 function namesGivenTo(tree, verb) {
   const names = [];
@@ -124,6 +124,15 @@ describe("events and their senders", () => {
       ],
     }));
     assert.deepEqual(sites.map(site => site.key), ["waits for orbit-sync:absent"]);
+  });
+
+  it("versioned events require a sender for the version the listener uses", () => {
+    const sites = senderlessSites(plantedTree({ "orbit-board/src/planted.js": [
+      "ws.trigger('orbit-sync:changed-v1');",
+      "for (const event of new Set(['orbit-sync:changed-v1', 'orbit-sync:changed-v2'])) ws.on(event, refresh);",
+      "ws.on('orbit-sync2:changed', refresh);",
+    ] }));
+    assert.deepEqual(sites.map(site => site.key), ["waits for orbit-sync:changed-v2", "waits for orbit-sync2:changed"]);
   });
 
   it(SENDER_RULE, t => {

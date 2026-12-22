@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { posix as path } from "node:path";
 
 import { checkDocs, inlineCode, markdown, pages, pairOf, read, repoPath } from "./helpers/docs.mjs";
@@ -20,7 +20,25 @@ function anchors(lines) {
   return found;
 }
 
-function linkSites(files, readPage, exists) {
+function repositoryLookup() {
+  const folders = new Map();
+  return target => {
+    const parts = target.split("/").filter(part => part && part !== ".");
+    let folder = "";
+    for (const [index, name] of parts.entries()) {
+      if (!folders.has(folder)) {
+        const entries = readdirSync(repoPath(folder), { withFileTypes: true });
+        folders.set(folder, new Map(entries.map(entry => [entry.name, entry])));
+      }
+      const entry = folders.get(folder).get(name);
+      if (!entry || (index + 1 < parts.length && !entry.isDirectory())) return false;
+      folder = path.join(folder, name);
+    }
+    return true;
+  };
+}
+
+function linkSites(files, readPage, { exists = repositoryLookup() } = {}) {
   const sites = [], targets = new Map();
   const documents = new Map(files.map(file => [file, markdown(readPage(file))]));
   for (const [file, lines] of documents) {
@@ -66,13 +84,23 @@ describe("links in active pages and changelogs", () => {
       ].join("\n"),
       "docs/start.zh-CN.md": "# 页",
     };
-    assert.deepEqual(linkSites(Object.keys(sample), file => sample[file], file => file in sample || file === "docs/a b.png").map(site => site.key), [
+    assert.deepEqual(linkSites(Object.keys(sample), file => sample[file], { exists: file => file in sample || file === "docs/a b.png" }).map(site => site.key), [
       "missing file: absent.md", "missing heading: #hidden", "link into the archive: ../docs/%61rchive/old.md",
       "link into the archive: /docs/archive/old.md", "no language link to docs/start.md",
     ]);
   });
 
+  it("a case-insensitive checkout cannot hide the wrong spelling of a file or its parent folder", () => {
+    const page = [
+      "[bad](contributing.md)", "[good](CONTRIBUTING.md)", "[parent](Docs/README.md)",
+      "[folder](docs/)", "[bad folder](DOCS/)", "[root](./)",
+    ].join("\n");
+    assert.deepEqual(linkSites(["README.md"], () => page).map(site => site.key), [
+      "missing file: contributing.md", "missing file: Docs/README.md", "missing file: DOCS/",
+    ]);
+  });
+
   it("local links resolve to files and headings outside the archive and each pair links both ways", t => {
-    checkDocs(t, "links", linkSites(pages, read, file => existsSync(repoPath(file))));
+    checkDocs(t, "links", linkSites(pages, read));
   });
 });

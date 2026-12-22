@@ -22,7 +22,8 @@ function onlyHandsOn({ tokens }) {
     const token = tokens[index];
     if (isPunct(token, "{") && isPunct(tokens[index + 1], "}") && !isPunct(tokens[index + 2], "=")) return false;
     const specifier = isName(token, "require") && isPunct(tokens[index + 1], "(") && isPunct(tokens[index + 3], ")") ? literalText(tokens[index + 2]) : null;
-    const lists = isName(token) ? !OWN_CONTENT.has(token.value) : isPunct(token) && LISTING_PUNCTUATION.has(token.value);
+    const quotedKey = token.type === "string" && isPunct(tokens[index + 1], ":");
+    const lists = isName(token) ? !OWN_CONTENT.has(token.value) : quotedKey || (isPunct(token) && LISTING_PUNCTUATION.has(token.value));
     if (specifier === null && !lists && !(isPunct(token, "(") && isName(tokens[index - 1], "freeze"))) return false;
     if (specifier?.startsWith(".")) modules += 1;
     index += specifier === null ? 1 : 4;
@@ -67,6 +68,15 @@ describe("modules and who loads them", () => {
       "orbit-collab-core/forward.js": "const { start, cache } = require('./a'); module.exports = { start, cache };",
     });
     assert.deepEqual(reexportSites(tree).map(site => site.file), ["orbit-collab-core/forward.js"]);
+  });
+
+  it("a quoted key can forward a binding, but a quoted value is the module's own", () => {
+    const tree = plantedTree({
+      "orbit-collab-core/quoted.js": "module.exports = { 'start': require('./a').start };",
+      "orbit-collab-core/alias.js": "const { 'start': begin } = require('./a'); module.exports = { 'start-now': begin };",
+      "orbit-collab-core/value.js": "module.exports = { 'start': require('./a').start, 'mode': 'auto' };",
+    });
+    assert.deepEqual(reexportSites(tree).map(site => site.file), ["orbit-collab-core/quoted.js", "orbit-collab-core/alias.js"]);
   });
 
   it(REACH_RULE, t => {
