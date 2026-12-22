@@ -44,7 +44,7 @@ async function getStoreStatus(plugin) {
   if (plugin.storeMoving) legacy = Math.max(0, state.total - state.done);
   else { try { legacy = (await walk(adapter, LEGACY_ROOT)).files.filter(p => !/(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/.test(p)).length; } catch {} }
   if (layout === 2) { try { marker = JSON.parse(await adapter.read(markerPath())); } catch {} }
-  else if (!plugin.storeMoving) { try { unfinished = (await walk(adapter, rootOf(2))).files.length > 0; } catch {} }
+  else if (!plugin.storeMoving) unfinished = await unfinishedMove(plugin);
   return {
     layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: plugin.team().tieBreaker,
     moving: plugin.storeMoving, progress: plugin.storeMoving ? { done: state.done, total: state.total } : null,
@@ -54,15 +54,30 @@ async function getStoreStatus(plugin) {
   };
 }
 
+async function unfinishedMove(plugin) {
+  if (currentLayout() === 2) return false;
+  try { return (await walk(plugin.app.vault.adapter, rootOf(2))).files.length > 0; } catch { return false; }
+}
+
+async function noteUnfinishedMove(plugin) {
+  const unfinished = !plugin.storeMoving && await unfinishedMove(plugin);
+  plugin.setIssue("store-move", unfinished ? new Error(t("A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.")) : null);
+}
+
 async function migrateStoreLayout(plugin, args = {}) {
   plugin.assertActive();
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(k => k !== "force") || (Object.hasOwn(args, "force") && typeof args.force !== "boolean")) {
     fail("store.migrate takes only force (true or false).");
   }
-  if (plugin.storeMoving) fail("The store is already moving. Please wait.");
+  if (plugin.storeClaimed || plugin.storeMoving) fail("The store is already moving. Please wait.");
   if (currentLayout() === 2) fail("The shared records are already in {path}.", { path: `${rootOf(2)}/` });
-  let unfinished = false;
-  try { unfinished = (await walk(plugin.app.vault.adapter, rootOf(2))).files.length > 0; } catch {}
+  plugin.storeClaimed = true;
+  try { await moveClaimedStore(plugin, args); } finally { plugin.storeClaimed = false; }
+  return getStoreStatus(plugin);
+}
+
+async function moveClaimedStore(plugin, args) {
+  const unfinished = await unfinishedMove(plugin);
   if (unfinished) { try { await plugin.refresh(); } catch {} } else await plugin.refresh();
   plugin.assertActive();
   const actor = plugin.getActor(), team = plugin.team();
@@ -93,6 +108,7 @@ async function migrateStoreLayout(plugin, args = {}) {
       const moved = await moveStore(plugin.app, {
         actor,
         progress: ({ done, total }) => {
+          if (plugin.disposed) fail("Orbit Identity was reloaded while it moved the store, so the move stopped. Orbit Sync stays paused; move the store again to finish it.");
           Object.assign(plugin.storeState, { done, total });
           if (Date.now() - last > 500 || done === total) {
             last = Date.now();
@@ -119,7 +135,6 @@ async function migrateStoreLayout(plugin, args = {}) {
         ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: targetPath, count: result.unresolved.length })
         : t("Orbit moved its shared records to {path}.", { path: targetPath });
     new Notice(doneMsg, 10000);
-    return getStoreStatus(plugin);
   } catch (error) {
     plugin.storeState.error = messageOf(error);
     if (!started || (plugin.storeState.result && !plugin.storeState.result.moved && !plugin.storeState.result.removed)) resume = true;
@@ -133,6 +148,7 @@ async function migrateStoreLayout(plugin, args = {}) {
       try { await sync.resume(); }
       catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); }
     }
+    await noteUnfinishedMove(plugin);
     plugin.storeChanged();
   }
 }
@@ -287,6 +303,6 @@ async function writeStoreCatalog(plugin) {
 }
 
 module.exports = {
-  getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore,
+  getStoreStatus, migrateStoreLayout, noteUnfinishedMove, onLayoutSwitched, tidyLegacyStore,
   configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog, waitForSyncPause,
 };
