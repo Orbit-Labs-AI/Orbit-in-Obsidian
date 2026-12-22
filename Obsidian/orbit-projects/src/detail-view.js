@@ -164,17 +164,17 @@ class ItemPanel {
       if (force) await data.client({ force: true });
       const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
       if (!quiet) this.inspectNext = revisionKey(res?.entity);
-      if (!this.disposed) this.requestExtras(res?.entity, force);
+      if (!this.disposed) this.requestExtras(res?.entity, { force, background: quiet });
       return res;
     }, { quiet, coalesce: quiet });
   }
 
-  requestExtras(entity, force = false) {
+  requestExtras(entity, { force = false, background = true } = {}) {
     const key = revisionKey(entity) || entity?.kind;
     const data = this.view.data();
     if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
     this.extrasRequested = key;
-    void data.loadExtras?.({ repo: this.repo, number: this.number }).catch(() => null);
+    void data.loadExtras?.({ repo: this.repo, number: this.number }, { background }).catch(() => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
@@ -397,7 +397,7 @@ class ItemPanel {
     }
     const error = detail?.sections?.checks === "error";
     const summary = detail?.checks?.summary || e.checks || null;
-    this.checks.setNote(error ? t("Could not load.") : parts.checksNote(summary));
+    this.checks.setNote(error && !detail.checks ? t("Could not load.") : parts.checksNote(summary));
     if (!this.checksOpened && (error || summary?.state === "failure" || summary?.state === "pending")) {
       this.checksOpened = true;
       this.checks.setOpen(true);
@@ -434,9 +434,12 @@ class ItemPanel {
     const detail = this.detail();
     const checks = detail?.checks ?? null;
     const sec = detail?.sections?.checks;
-    const shown = sec === "error" ? "error" : checks || (sec === "loading" || this.loader.busy ? "loading" : "none");
+    const failed = sec === "error";
+    const shown = checks || (failed ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
+    parts.onceKey(this.drawn, "checksFailed", failed, null, () => { this.drawn.checks = null; });
     parts.onceKey(this.drawn, "checks", shown, body, () => {
-      if (shown === "error") { this.sectionError(body); return; }
+      if (failed) this.sectionError(body, undefined, Boolean(checks));
+      if (shown === "error") return;
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
       if (!checks?.runs?.length) { kit.el(body, "p", "op-muted", t("Nothing to show.")); return; }
       const list = kit.rows(body);
@@ -513,7 +516,7 @@ class ItemPanel {
 
   sectionError(host, retry = () => this.load({ force: true }), kept = false) {
     controls.banner(host, {
-      tone: "warning", text: kept ? t("GitHub did not return a consistent list; saved results are unchanged.") : t("Could not load."),
+      tone: "warning", text: kept ? t("Could not refresh; what you see is from the last successful load.") : t("Could not load."),
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }

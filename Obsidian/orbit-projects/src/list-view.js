@@ -197,9 +197,10 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const text = kept && ["failed", "incomplete"].includes(error?.code)
-      ? t("GitHub did not return a consistent list; saved results are unchanged.")
-      : error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const text = !kept ? reason
+      : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
+      : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
       const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];

@@ -759,7 +759,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const stored = queryOf(repo, kind, state);
     const loading = running.has(`L:${lk}`);
     const error = listErrors.get(lk) || null;
-    if (!stored) return { items: previews.get(lk) || null, fetchedAt: 0, complete: false, loading, error };
+    if (!stored) return { items: previews.get(lk) || null, partial: previews.has(lk), fetchedAt: 0, complete: false, loading, error };
     const all = stored.pages.flatMap(p => p.ids || []);
     const ids = [...new Set(all)];
     const memo = listMemo.get(lk);
@@ -817,6 +817,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           return { url: p.url, etag: rows.length === p.rows.length ? p.etag : "", links: p.links, size: p.size, ids: rows.map(r => r.number) };
         });
         db.putQuery(repo, kind, state, { pages, fetchedAt: now(), complete: result.complete });
+        previews.delete(lk);
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
@@ -827,8 +828,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         }
         emit("lists", lk);
         throw e;
-      } finally {
-        previews.delete(lk);
       }
     });
   }
@@ -910,7 +909,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
             const url = gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE });
             const [reviews, checks] = await Promise.all([
               readPages(gh.conditional, url, { maxPages: 5, slim: entities.slimReview, previous }).catch(() => null),
-              sha ? readChecks(gh, repo, sha, { previous }).catch(() => null) : null,
+              sha ? readChecks(gh, repo, sha, { previous }).catch(error => error) : null,
             ]);
             for (const page of reviews?.pages || []) {
               const rows = page.rows.map(({ id, author, state }) => ({ id, author, state }));
@@ -924,7 +923,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               updatedAt: e?.updatedAt || "",
               headSha: sha,
               review: reviews ? entities.reviewSummary(reviews.rows, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-              checks: checks ? entities.checksSummary(checks.runs, sha, at) : null,
+              checks: checks?.runs ? entities.checksSummary(checks.runs, sha, at) : checks?.code === "incomplete" ? null : e?.checks || null,
               merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
             });
           });
@@ -970,7 +969,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ? [...(s.comments || []), ...(s.reviews || [])].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")))
       : null;
     const revision = revisionKey(entity);
-    const checks = revision && s?.checks?.sha === entity.head.sha && sectionStates.get(key)?.checks !== "error" ? s.checks : null;
+    const checks = revision && s?.checks?.sha === entity.head.sha ? s.checks : null;
     const files = revision && s?.filesRevision === revision ? s.files : null;
     const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: tl, checks, files });
     const extra = detailExtras.get(key);
@@ -986,7 +985,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ["checks", "checks", mBusy],
       ["files", "files", fBusy],
     ]) {
-      const state = map[n];
+      const state = map[n] === "loading" && !busy ? "" : map[n];
       sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
     }
     if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
@@ -1004,9 +1003,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     };
   }
 
-  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, onData, onDone, revision } = {}) {
+  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, background, onData, onDone, revision } = {}) {
     const key = itemKey(repo, number);
-    setSec(key, sec, "loading");
+    if (!background) setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
     try {
       const url = gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE });
@@ -1023,7 +1022,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       onDone?.(sec);
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
-      if (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision)) setSec(key, sec, "error");
+      if (!unanswered(e, background) && (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision))) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
     }
@@ -1034,18 +1033,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     syncAccount();
     const key = itemKey(repo, number);
     return dedupe(running, `D:${key}|main`, async () => {
-      const gh = await readyClient(repo, { background, group: `detail:${repo}` });
+      const group = `detail:${repo}`;
+      const gh = await readyClient(repo, { background, group });
+      if (background) gate("core", { background, group });
       const known = entityOf(repo, number);
       const rp = gh.repoPath(repo);
       let resolved = kind || known?.kind || "";
-      const done = (n, st = "ready") => {
-        setSec(key, n, st);
+      const done = n => {
+        setSec(key, n, "ready");
         emit("detail", key);
-        if (st === "ready") onSection?.(n);
+        onSection?.(n);
+      };
+      const failed = (n, e) => {
+        if (!unanswered(e, background)) setSec(key, n, "error");
+        emit("detail", key);
       };
 
       const loadItem = async () => {
-        setSec(key, "item", "loading");
+        if (!background) setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
         let url = gh.url(`${rp}/${pk}/${number}`);
         const old = known && (pk !== "pulls" || known.base?.sha) && detailOf(repo, number)?.body;
@@ -1082,13 +1087,14 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
           ...e,
+        background,
           review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }),
         })),
       });
 
       const loadChecks = async sha => {
         if (!sha) { done("checks"); return; }
-        setSec(key, "checks", "loading");
+        if (!background) setSec(key, "checks", "loading");
         try {
           const prevChecks = detailOf(repo, number)?.checks;
           const { runs, pages } = await readChecks(gh, repo, sha, {
@@ -1107,7 +1113,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
               db.patchEntity(repo, number, row => ({ ...row, checks: null }));
               emit("items", key);
             }
-            done("checks", "error");
+              db.putDetail(repo, number, { checks: null });
+            failed("checks", e);
           }
           throw e;
         }
@@ -1117,7 +1124,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const itemP = loadItem();
       const tasks = [
         itemP,
-        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, onDone: onSection }),
+        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, background, onDone: onSection }),
       ];
       const checked = startedAsPull && known?.head?.sha;
       if (startedAsPull) tasks.push(loadReviews());
@@ -1127,7 +1134,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
       }
-      if (outcomes[0].status === "rejected") { done("item", "error"); throw outcomes[0].reason; }
+      if (outcomes[0].status === "rejected") { failed("item", outcomes[0].reason); throw outcomes[0].reason; }
       return detail({ repo, number });
     });
   }
@@ -1159,17 +1166,17 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!key) return Promise.reject(pullChanged());
     return dedupe(running, `D:${itemKey(repo, number)}|files:${key}`, async () => loadSection(
       await readyClient(repo, { background, group: `detail:${repo}` }), repo, number, "files", `/pulls/${number}/files`, entities.slimFile,
-      { maxPages: 10, fresh: fresh || detailOf(repo, number)?.filesRevision !== key, revision }
+      { maxPages: 10, fresh: fresh || detailOf(repo, number)?.filesRevision !== key, background, revision }
     ));
   }
 
-  async function loadExtras({ repo, number } = {}) {
+  async function loadExtras({ repo, number } = {}, { background = true } = {}) {
     checkItem(repo, number);
     if (graphqlState === "unavailable") return null;
     syncAccount();
     const revision = revisionKey(entityOf(repo, number));
     try {
-      const gh = await client({ background: true, group: `extras:${repo}` });
+      const gh = await client({ background, group: `extras:${repo}` });
       if (typeof gh?.graphql !== "function") return null;
       const q = entities.pullThreadsQuery(repo, number);
       const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
