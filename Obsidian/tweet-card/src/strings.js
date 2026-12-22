@@ -101,7 +101,6 @@ const PAIRS = {
   wider: ['Wider', '加宽'],
   narrower: ['Narrower', '变窄'],
   defaultWidth: ['Default width', '默认宽度'],
-  lineNotFound: ['Link line not found.', '未找到链接行。'],
   noteChanged: ['Note changed; try again.', '笔记已变动，请重试。'],
   noEditRight: ['Cannot edit this page.| Owners: {0}.', '无编辑权限。|负责人：{0}。'],
   ghOpen: ['Open', '开放'],

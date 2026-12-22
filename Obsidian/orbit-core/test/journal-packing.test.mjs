@@ -2,24 +2,7 @@ import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { everyCrash } from "../../orbit-testkit/crash.mjs";
-import { awake, ballot, comment, decision, openStore, readable, receiptOf } from "./helpers/journal-store.mjs";
-
-const NAMES = ["voted", "discussed", "deleted"];
-
-async function settledStore() {
-  const store = openStore(), ids = {}, journal = await store.open();
-  for (const name of NAMES) {
-    ids[name] = store.newId();
-    await journal.mutate("decision", ids[name], decision({ title: name }));
-  }
-  await journal.mutate("ballot", `${ids.voted}--alice`, ballot(ids.voted, "a"));
-  ids.comment = store.newId();
-  await journal.mutate("comment", ids.comment, comment(ids.discussed));
-  for (const name of ["voted", "discussed"]) await journal.mutate("decision", ids[name], { status: "closed", outcome: "a" });
-  await journal.purge("decision", ids.deleted, { expectedHeads: journal.get("decision", ids.deleted).heads });
-  store.later(10);
-  return { ids, files: store.disk.tree(), now: store.clock.now() };
-}
+import { awake, openStore, readable, receiptOf, settledStore } from "./helpers/journal-store.mjs";
 
 describe("a packing pass", () => {
   let settled, ids;

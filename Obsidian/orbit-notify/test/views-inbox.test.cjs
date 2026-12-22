@@ -180,6 +180,62 @@ test("a pane whose last row is archived folds only after that row has left, so t
   } finally { env.done(); }
 });
 
+test("an inbox vote sends the question and options it showed and redraws them after a stale click without archiving the row", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch now?", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } });
+    const row = { id: hex(73), targetId: "d1", kind: "decision", category: "vote", title: decision.values.title, reason: "Your vote is requested" };
+    const plugin = inboxPlugin(env, { api, reminders: [row], store: memoryStore({ "ui:tab": "todo" }) });
+    const sent = [];
+    let archived = 0;
+    plugin.archiveTodos = () => { archived++; };
+    plugin.decisionsApi = () => ({ vote: async (id, choices, { shown } = {}) => {
+      sent.push([id, choices, shown?.title, shown?.options[0].label]);
+      if (shown?.title !== decision.values.title) throw new Error("Review the new question.");
+    } });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const button = () => view.contentEl.querySelector('[data-action="vote:yes"]');
+    assert.equal(button()?.textContent, "Yes");
+    decision.values = { ...decision.values, title: "Wait a month?", options: [{ id: "yes", label: "Wait" }, { id: "no", label: "No" }] };
+    button().click();
+    await env.advance(1500);
+    assert.deepEqual(sent, [["d1", ["yes"], "Launch now?", "Yes"]]);
+    assert.equal(archived, 0);
+    assert.equal(button()?.textContent, "Wait");
+    assert.equal(view.contentEl.querySelector(".orbit-notify-card-title")?.textContent, "Wait a month?");
+    button().click();
+    await env.advance(1000);
+    assert.deepEqual(sent[1], ["d1", ["yes"], "Wait a month?", "Wait"]);
+    assert.equal(archived, 1);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a vote card drawn in a later frame takes its question and buttons from one read", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch now?", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Launch" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } }), plugin = inboxPlugin(env, { api });
+    plugin.decisionsApi = () => ({ vote: () => {} });
+    const view = openView(env, env.ReminderView, plugin);
+    const row = { id: hex(74), targetId: "d1", kind: "decision", category: "decision-edited", title: decision.values.title, reason: "Your vote is requested" };
+    const data = { api, actor: "bob", roster: [], todo: [row], tab: "todo" };
+    const { facts } = view.rowItem(row, data);
+    decision.values = { ...decision.values, title: "Wait a month?", options: [{ id: "yes", label: "Wait" }, { id: "no", label: "No" }] };
+    const card = view.todoRow(row, data, facts).node;
+    assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Launch now?");
+    assert.equal(card.querySelector('[data-action="vote:yes"]').textContent, "Launch");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a vote that becomes incomplete hides the count but still lets other members vote", async () => {
   const env = await viewsEnv();
   try {

@@ -178,12 +178,92 @@ describe("a page's permission, editors and other facts in the shared records", (
     const bob = openDevice(vault, "bob", { admins: ["carol"], adminsKnown: () => known });
     await turns();
     assert.equal(readDocument(bob.app, PLAN).state, "loading");
+    assert.equal(readDocument(bob.app, "Notes/Other.md").state, "loading");
     known = true;
     bob.emit("orbit-identity:changed");
     assert.deepEqual([readDocument(bob.app, PLAN).state, permissionOn(bob), bob.told], ["ready", "owner", [null]]);
     vault.notes.delete(PLAN);
     assert.deepEqual([readDocument(bob.app, PLAN).state, readDocument(bob.app, "Notes/Other.md").state], ["loading", "ready"]);
     await bob.close();
+  });
+
+  it("an unreadable properties block keeps the last owner and restrictions, a page without properties does not", async t => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    const bob = await ready(openDevice(vault, "bob"));
+    t.after(() => bob.close());
+    const page = () => readDocument(bob.app, PLAN);
+    assert.equal(page().owner, "alice");
+    bob.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }, { type: "paragraph" }] });
+    assert.deepEqual([page().state, canEdit(page(), "alice"), canEdit(page(), "bob")], ["ready", true, false]);
+    bob.app.metadataCache.getFileCache = () => ({ sections: [{ type: "paragraph" }] });
+    assert.deepEqual([page().owner, page().permission], ["", "team"]);
+  });
+
+  it("a repeated property on first open does not give away the page, and the owner and chosen editors can still work", async t => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "participants", editors: ["carol"] }) } });
+    const alice = await ready(openDevice(vault, "alice"));
+    t.after(() => alice.close());
+    let reads = 0;
+    alice.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }] });
+    alice.app.vault.read = async () => { reads++; return "---\nOwner: alice # hers\ntags: [plan]\ntags: [plan]\n---\nText\n"; };
+    const page = () => readDocument(alice.app, PLAN);
+    assert.equal(canEdit(page(), "bob"), false);
+    assert.equal(page().state, "ready");
+    await turns();
+    assert.deepEqual([page().owner, page().permission, canEdit(page(), "bob"), canEdit(page(), "carol")], ["alice", "participants", false, true]);
+    assert.ok(alice.told.some(paths => paths?.includes(PLAN)));
+    await save(alice, PLAN, { permission: "owner" });
+    assert.deepEqual([page().permission, reads], ["owner", 1]);
+    alice.app.metadataCache.getFileCache = () => ({ frontmatter: { Owner: "bob" } });
+    assert.deepEqual([page().owner, page().permission], ["bob", "team"]);
+  });
+
+  it("cache changes supply the current owner even when other properties are broken and the first read is still pending", async t => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    const alice = await ready(openDevice(vault, "alice")), gate = Promise.withResolvers();
+    t.after(() => alice.close());
+    const cache = { sections: [{ type: "yaml" }] }, page = () => readDocument(alice.app, PLAN);
+    alice.app.metadataCache.getFileCache = () => cache;
+    alice.app.vault.read = () => gate.promise;
+    assert.equal(page().permission, "owner");
+    const update = fields => alice.emit("changed", { path: PLAN }, "---\n" + fields + "\ntags: a\ntags: b\n---\n", cache);
+    update("Owner: alice");
+    assert.ok(alice.told.some(paths => paths?.includes(PLAN)));
+    assert.deepEqual([page().owner, page().permission], ["alice", "owner"]);
+    update("Owner: bob");
+    gate.resolve("---\nOwner: alice\n---\n");
+    await turns();
+    assert.deepEqual([page().owner, page().permission], ["bob", "team"]);
+  });
+
+  it("a late read of a damaged header cannot give the previous owner rights on a replacement page", async t => {
+    const vault = createVault({ pages: byAlice(), files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
+    const alice = await ready(openDevice(vault, "alice")), gate = Promise.withResolvers();
+    t.after(() => alice.close());
+    alice.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }] });
+    alice.app.vault.read = () => gate.promise;
+    const page = () => readDocument(alice.app, PLAN);
+    assert.equal(page().permission, "owner");
+    alice.emit("delete", { path: PLAN });
+    alice.emit("create", { path: PLAN });
+    alice.app.vault.read = async () => "---\nOwner: bob\ntags: a\ntags: b\n---\n";
+    page();
+    await turns();
+    gate.resolve("---\nOwner: alice\ntags: a\ntags: a\n---\n");
+    await turns();
+    assert.deepEqual([page().owner, page().permission], ["bob", "team"]);
+  });
+
+  it("after the maintainer file fails, pages without a policy are available but policy writes still wait", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { adminsKnown: () => false, adminsUnavailable: () => true }));
+    t.after(() => alice.close());
+    assert.equal(readDocument(alice.app, PLAN).state, "ready");
+    await assert.rejects(save(alice, PLAN, { permission: "owner" }), refusedAs("NOT_READY"));
+    vault.put(fileOf("carol"), lineOf("carol", PLAN, { permission: "owner" }));
+    await taskStoreOf(alice.app).reload();
+    assert.equal(readDocument(alice.app, PLAN).waitingForAdmins, true);
+    assert.deepEqual(alice.told, [null, null]);
   });
 
   it("without Identity a page's own properties count, and while Identity is loading every page is restricted", () => {
@@ -473,6 +553,33 @@ describe("writing the records", () => {
     await assert.rejects(save(alice, PLAN, { permission: "team" }), refusedAs("CONFLICT"));
     assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
     await alice.close();
+  });
+
+  for (const operation of ["save", "handover"]) it("a " + operation + " is refused when the account switches during the rename check", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { admins: ["carol"] }));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    const head = alice.git.head;
+    alice.git.head = async () => { alice.actor = "carol"; return head(); };
+    const pending = operation === "save" ? save(alice, PLAN, { permission: "team" }) : taskStoreOf(alice.app).ownerChanged(PLAN, "alice", "bob");
+    await assert.rejects(pending, refusedAs("CONFLICT"));
+    assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
+  });
+
+  for (const when of ["before the event is handled", "before a busy disk recovers"]) it("a rename keeps its author when the account switches " + when, async t => {
+    const vault = createVault({ pages: byAlice() }), alice = await ready(openDevice(vault, "alice"));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    vault.hooks.before = op => { if (op === "append") failing("EBUSY"); };
+    renamePage(vault, alice, PLAN, MOVED);
+    if (when === "before a busy disk recovers") await turns();
+    alice.actor = "bob";
+    await turns();
+    assert.equal(vault.lines().length, 1);
+    vault.hooks.before = null;
+    await taskStoreOf(alice.app).reload();
+    assert.deepEqual(vault.lines().map(line => [line.op, line.actor]), [["update", "alice"], ["move", "alice"]]);
   });
 
   it("a change of a page that has moved away or gone before it is written is refused, so that no restriction stays behind", async () => {

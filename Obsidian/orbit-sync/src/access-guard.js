@@ -3,7 +3,7 @@
 const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { MAX_LINE, notePolicy: policyOf } = require("../../orbit-core/collab/note-policy");
 const reviewMod = require("../../orbit-collab-core/review-state");
 const { reviewState, bannerLine, planReview, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
@@ -12,7 +12,7 @@ const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 
 const { boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT } = require("../../orbit-core/collab/board-page");
-const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
+const MAX_TEXT = 2 * 1048576, decoder = new TextDecoder("utf-8", { fatal: true });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
@@ -35,19 +35,6 @@ function parsed(text) {
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
 }
 
-function policyFields(read) {
-  if (read.refused === "comment") {
-    const lines = read.span.lines.filter(line => !line.startsWith("#"));
-    read = parsed(["---", ...lines, "---"].join("\n"));
-  }
-  if (read.refused === "syntax") {
-    const raw = read.span.lines.join("\n").trim();
-    if (raw.startsWith("{")) { try { return JSON.parse(raw); } catch {} }
-  }
-  if (read.refused || read.entries.some(e => !e.known && ["Owner", "Author", "orbit_owner", "orbit_author"].includes(e.key))) return null;
-  return read.frontmatter;
-}
-
 function frontOf(text) {
   const span = props.span(text);
   if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {}, lines: 0 };
@@ -61,20 +48,7 @@ function frontOf(text) {
   return { has: true, values, raw, body, fm, lines };
 }
 
-function notePolicy(text, plain = null) {
-  const v = textOf(text);
-  if (v === null) return null;
-  const read = parsed(v);
-  if (!read.span) return read.refused || /^---[ \t]*\n/.test(v) ? null : plain;
-  const fm = policyFields(read);
-  if (!fm) return null;
-  return {
-    owner: documentOwner(fm) || "",
-    permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
-    editors: documentLogins(fm.orbit_editors),
-    assignees: documentLogins(fm.orbit_assignees),
-  };
-}
+function notePolicy(text, plain) { return policyOf(textOf(text), plain); }
 
 function noteKind(text, page = "") { return boardNoteKind(textOf(text), page); }
 

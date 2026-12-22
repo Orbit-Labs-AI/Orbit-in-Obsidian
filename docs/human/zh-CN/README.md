@@ -34,4 +34,4 @@ status: review
 
 - [文档库总目录](../../README.md)
 - [仓库中文首页](../../../README.zh-CN.md)
-- [发布规范与流程](../../releases.md)
+- [发布规范与流程](../../releases.zh-CN.md)

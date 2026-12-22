@@ -1,15 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
 import Module, { createRequire } from "node:module";
 import { loadPlugin, vault } from "./load-plugin.mjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const pluginRoot = path.resolve(__dirname, "..");
-const coreSrcDir = path.resolve(pluginRoot, "../orbit-core/split-explorer");
 const orbitCoreProperties = require("../../orbit-core/collab/properties.js");
 
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
@@ -321,9 +317,7 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
     plugins: { getPlugin: () => null },
     workspace: {},
   };
-  plugin.vaultText = base;
-  plugin.persistedVaultText = base;
-  plugin.vaultWrite = Promise.resolve(true);
+  plugin.rules.initialize(base);
   plugin.classifier = { setRules: () => {}, invalidate: () => {} };
   plugin.notifyGit = () => {};
   return (async () => {
@@ -1346,50 +1340,38 @@ function loadLiveCoreModules() {
     },
     setTooltip: (el, tip) => { if (el?.dataset) el.dataset.tooltip = tip; },
   };
-  const origLoad = Module._load;
-  Module._load = function (request) {
-    if (request === "obsidian") return obsidianStub;
-    return origLoad.apply(this, arguments);
+  const sandbox = createSandbox(obsidianStub);
+  const { SplitExplorerCorePlugin } = sandbox.source("orbit-core/split-explorer/explorer-core.js");
+  const stringsCore = sandbox.source("orbit-core/split-explorer/strings-core.js");
+  const constants = sandbox.source("orbit-core/split-explorer/constants.js");
+  liveCoreCache = {
+    SplitExplorerCorePlugin,
+    ...stringsCore,
+    ...constants,
+    TFile,
+    TFolder,
+    menuCfg,
+    MockMenu,
+    makeVault: (paths) => {
+      const root = Object.assign(new TFolder(), { path: "/", name: "", children: [], parent: null });
+      const items = new Map([["/", root]]);
+      const add = (p, isFolder) => {
+        if (items.has(p)) return items.get(p);
+        const slash = p.lastIndexOf("/");
+        const parent = slash < 0 ? root : add(p.slice(0, slash), true);
+        const name = p.slice(slash + 1);
+        const item = isFolder
+          ? Object.assign(new TFolder(), { path: p, name, children: [], parent })
+          : Object.assign(new TFile(), { path: p, name, parent, extension: name.includes(".") ? name.split(".").pop() : "" });
+        parent.children.push(item);
+        items.set(p, item);
+        return item;
+      };
+      for (const p of paths) add(p.replace(/\/$/, ""), p.endsWith("/"));
+      return { root, get: (p) => items.get(p) };
+    },
   };
-  try {
-    const corePrefix = coreSrcDir + path.sep;
-    for (const id of Object.keys(require.cache)) {
-      if (id.startsWith(corePrefix)) delete require.cache[id];
-    }
-    const { SplitExplorerCorePlugin } = require("../../orbit-core/split-explorer/explorer-core.js");
-    const stringsCore = require("../../orbit-core/split-explorer/strings-core.js");
-    const constants = require("../../orbit-core/split-explorer/constants.js");
-    liveCoreCache = {
-      SplitExplorerCorePlugin,
-      ...stringsCore,
-      ...constants,
-      TFile,
-      TFolder,
-      menuCfg,
-      MockMenu,
-      makeVault: (paths) => {
-        const root = Object.assign(new TFolder(), { path: "/", name: "", children: [], parent: null });
-        const items = new Map([["/", root]]);
-        const add = (p, isFolder) => {
-          if (items.has(p)) return items.get(p);
-          const slash = p.lastIndexOf("/");
-          const parent = slash < 0 ? root : add(p.slice(0, slash), true);
-          const name = p.slice(slash + 1);
-          const item = isFolder
-            ? Object.assign(new TFolder(), { path: p, name, children: [], parent })
-            : Object.assign(new TFile(), { path: p, name, parent, extension: name.includes(".") ? name.split(".").pop() : "" });
-          parent.children.push(item);
-          items.set(p, item);
-          return item;
-        };
-        for (const p of paths) add(p.replace(/\/$/, ""), p.endsWith("/"));
-        return { root, get: (p) => items.get(p) };
-      },
-    };
-    return liveCoreCache;
-  } finally {
-    Module._load = origLoad;
-  }
+  return liveCoreCache;
 }
 
 test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav and pane menus", () => {

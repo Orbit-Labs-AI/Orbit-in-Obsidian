@@ -21,7 +21,7 @@ function bridgeFor(actor, admins = []) {
   const plugin = { assertActive() {}, getActor: () => actor, isAdmin: login => admins.includes(login), setIssue() {}, logger: null, workspaceService: { assertWrite() {} } };
   const service = new LifecycleService(plugin);
   service.records.set(OP, partial());
-  service.run = async op => { ran.push(op.id); return ops.withState(op, "applied", []); };
+  service.again = async op => { ran.push(op.id); return ops.withState(op, "applied", []); };
   plugin.referencesService = () => service;
   return { plugin, ran };
 }

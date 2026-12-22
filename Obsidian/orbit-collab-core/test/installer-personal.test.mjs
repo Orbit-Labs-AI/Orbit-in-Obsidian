@@ -1,84 +1,21 @@
-import { after, before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { BUILD_FILES, EDITIONS } from "../../installer/editions.mjs";
 import { installerText, packageRelease, zipArchive } from "../../installer/package-release.mjs";
+import { INSTALL, PS1, createInstaller, supported, tree } from "./helpers/one-step-installer.mjs";
 
-const run = promisify(execFile);
-const testDir = path.dirname(fileURLToPath(import.meta.url));
-const installerDir = path.resolve(testDir, "../../installer");
-const INSTALL = path.join(installerDir, "install.sh");
-const PS1 = path.join(installerDir, "install.ps1");
 const PERSONAL = EDITIONS.personal;
 const LABEL = "0.1.0";
-const supported = process.platform !== "win32";
-const BASH = supported ? (await run("bash", ["-c", "command -v bash"])).stdout.trim() : "";
-const root = mkdtempSync(path.join(os.tmpdir(), "orbit-one-step-personal-"));
-let release = "", teamRelease = "";
-
-function tree(folder) {
-  if (!existsSync(folder)) return null;
-  const out = {};
-  for (const name of readdirSync(folder).sort()) {
-    const full = path.join(folder, name), stat = lstatSync(full);
-    out[name] = stat.isSymbolicLink() ? "link" : stat.isDirectory() ? tree(full) : readFileSync(full, "utf8");
-  }
-  return out;
-}
-
-function builds(folder, version, ids) {
-  for (const id of ids) {
-    mkdirSync(path.join(folder, id), { recursive: true });
-    writeFileSync(path.join(folder, id, "manifest.json"), JSON.stringify({ id, version }));
-    writeFileSync(path.join(folder, id, "main.js"), `// ${id} ${version}\n`);
-    writeFileSync(path.join(folder, id, "styles.css"), `/* ${id} ${version} */\n`);
-  }
-  return folder;
-}
-
-function vault(name, { plugins = ["other-plugin"], files = {}, marker = "" } = {}) {
-  const folder = path.join(root, name);
-  mkdirSync(path.join(folder, ".obsidian"), { recursive: true });
-  if (plugins) writeFileSync(path.join(folder, ".obsidian", "community-plugins.json"), JSON.stringify(plugins) + "\n");
-  for (const [file, text] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(folder, ".obsidian", file)), { recursive: true });
-    writeFileSync(path.join(folder, ".obsidian", file), text);
-  }
-  if (marker) { mkdirSync(path.dirname(path.join(folder, marker)), { recursive: true }); writeFileSync(path.join(folder, marker), "{}\n"); }
-  return folder;
-}
-
-async function install(args, { script = INSTALL } = {}) {
-  const homeDir = path.join(root, `home-${Math.random().toString(36).slice(2)}`);
-  mkdirSync(homeDir, { recursive: true });
-  try {
-    const shell = supported ? BASH : path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const command = supported ? [script, ...args] : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PS1, ...args.map(arg => arg.replace(/^--/, "-"))];
-    const env = supported ? { PATH: process.env.PATH, HOME: homeDir, TMPDIR: root } : { ...process.env, APPDATA: homeDir, TEMP: root, TMP: root };
-    const result = await run(shell, command, { cwd: root, env, encoding: "utf8", timeout: 40000 });
-    return { code: 0, out: result.stdout + result.stderr };
-  } catch (error) {
-    return { code: error.code ?? 1, out: `${error.stdout ?? ""}${error.stderr ?? ""}` };
-  }
-}
-
-before(() => {
-  teamRelease = packageRelease({ out: path.join(root, "team-release"), label: LABEL, from: builds(path.join(root, "team-builds"), LABEL, EDITIONS.team.plugins), edition: "team" }).out;
-  release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: builds(path.join(root, "builds"), LABEL, PERSONAL.plugins), edition: "personal" }).out;
-});
-after(() => rmSync(root, { recursive: true, force: true }));
 
 describe("switching editions in a standalone vault", () => {
   for (const edition of ["team", "personal"]) {
     const { other, refuses, plugins } = EDITIONS[edition];
-    it("installs " + edition + " after uninstalling " + other + " without losing either plugin's settings", async () => {
+    it("installs " + edition + " after uninstalling " + other + " without losing either plugin's settings", async t => {
+      const { install, stage, vault } = createInstaller(t);
       const previous = refuses[0];
       const target = vault("switch to " + edition, { plugins: ["other", previous, "orbit-board"], files: {
         [`plugins/${previous}/main.js`]: "old",
@@ -89,7 +26,7 @@ describe("switching editions in a standalone vault", () => {
       const args = ["--vault", target, "--yes"];
       const removed = await install([...args, "--edition", other, "--uninstall"]);
       assert.equal(removed.code, 0, removed.out);
-      const folder = edition === "personal" ? release : teamRelease;
+      const folder = stage(edition, LABEL);
       const added = await install([...args, "--edition", edition, "--offline", folder]);
       assert.equal(added.code, 0, added.out);
       const config = tree(path.join(target, ".obsidian"));
@@ -98,7 +35,8 @@ describe("switching editions in a standalone vault", () => {
       assert.deepEqual(JSON.parse(config["community-plugins.json"]), ["other", ...(EDITIONS[edition].defaultPlugins ?? plugins)]);
     });
 
-    it("updates and uninstalls " + edition + " even when a missing plugin of " + other + " is still enabled", async () => {
+    it("updates and uninstalls " + edition + " even when a missing plugin of " + other + " is still enabled", async t => {
+      const { install, stage, vault } = createInstaller(t);
       const own = EDITIONS[other].refuses[0], stale = refuses.at(-1);
       const target = vault("stale ID in " + edition, { plugins: ["other", own, stale], files: {
         [`plugins/${own}/main.js`]: "old",
@@ -106,7 +44,7 @@ describe("switching editions in a standalone vault", () => {
         [`plugins/${own}/data.json`]: "kept",
       } });
       const args = ["--vault", target, "--yes"];
-      const folder = edition === "personal" ? release : teamRelease;
+      const folder = stage(edition, LABEL);
       const update = await install([...args, "--edition", edition, "--offline", folder]);
       assert.equal(update.code, 0, update.out);
       const config = path.join(target, ".obsidian");
@@ -125,7 +63,8 @@ describe("switching editions in a standalone vault", () => {
   }
 
   for (const marker of ["enabled", ...BUILD_FILES, "linked folder"]) {
-    it("does not remove shared plugins when the only sign of the other edition is " + marker, async () => {
+    it("does not remove shared plugins when the only sign of the other edition is " + marker, async t => {
+      const { install, root, vault } = createInstaller(t);
       const id = "orbit-identity";
       const target = vault("refuse " + marker, { plugins: marker === "enabled" ? [id] : [], files: {
         "plugins/orbit-board/main.js": "shared",
@@ -146,7 +85,9 @@ describe("switching editions in a standalone vault", () => {
 });
 
 describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: !supported && "bash installer" }, () => {
-  it("packages an Orbit in Obsidian Personal release under its own tag, with distinct plugin archives and installers that install Orbit in Obsidian Personal by default", () => {
+  it("packages an Orbit in Obsidian Personal release under its own tag, with distinct plugin archives and installers that install Orbit in Obsidian Personal by default", t => {
+    const { root, stage } = createInstaller(t);
+    const release = stage("personal", LABEL);
     const listed = readdirSync(release).sort();
     assert.ok(!listed.includes(`orbit-personal-${LABEL}.zip`), "the manual archive keeps its name");
     for (const id of PERSONAL.plugins) assert.ok(listed.includes(`${id}-${LABEL}${id === "orbit-personal" ? "-plugin" : ""}.zip`), id);
@@ -157,7 +98,9 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.throws(() => packageRelease({ out: path.join(root, "unlabelled"), label: PERSONAL.version, from: path.join(root, "builds"), edition: "personal" }), /label/, "a Personal release names its version");
   });
 
-  it("installs the offline core plugins by default and all Personal plugins with --with-network from verified archives, keeping existing settings", async () => {
+  it("installs the offline core plugins by default and all Personal plugins with --with-network from verified archives, keeping existing settings", async t => {
+    const { install, stage, vault } = createInstaller(t);
+    const release = stage("personal", LABEL);
     const target = vault("Personal Vault 个人", { plugins: ["other-plugin", "orbit-board"], files: { "plugins/orbit-board/main.js": "// old\n", "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.0.8\"}", "plugins/orbit-board/data.json": "{\"keep\":true}\n" } });
     const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes"]);
     assert.equal(result.code, 0, result.out);
@@ -175,7 +118,8 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     for (const id of PERSONAL.plugins) assert.equal(readFileSync(path.join(netTarget, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
   });
 
-  it("does not uninstall standalone Projects or Cards without an explicit --with-network", async () => {
+  it("does not uninstall standalone Projects or Cards without an explicit --with-network", async t => {
+    const { install, vault } = createInstaller(t);
     const target = vault("Personal selective uninstall", { plugins: ["other", ...PERSONAL.plugins], files: {
       "plugins/orbit-board/main.js": "remove",
       "plugins/orbit-tweet-card/data.json": "keep",
@@ -197,7 +141,8 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.deepEqual(tree(path.join(config, "plugins")), { "orbit-tweet-card": { "data.json": "keep" } });
   });
 
-  it("keeps single-archive releases separate, points to their manual instructions and never extracts their extra files", async () => {
+  it("keeps single-archive releases separate, points to their manual instructions and never extracts their extra files", async t => {
+    const { install, root, vault } = createInstaller(t);
     const target = vault("Personal manual");
     const before = tree(target);
     const manual = path.join(root, "manual");
@@ -218,7 +163,9 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     }
   });
 
-  it("the installer that comes with a Personal release installs Orbit in Obsidian Personal without being told the edition", async () => {
+  it("the installer that comes with a Personal release installs Orbit in Obsidian Personal without being told the edition", async t => {
+    const { install, stage, vault } = createInstaller(t);
+    const release = stage("personal", LABEL);
     const target = vault("Double Click");
     const result = await install(["--offline", release, "--vault", target, "--yes"], { script: path.join(release, "install.sh") });
     assert.equal(result.code, 0, result.out);
@@ -226,7 +173,9 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.equal(existsSync(path.join(target, ".obsidian", "plugins", "orbit-sync")), false);
   });
 
-  it("refuses a vault with a plugin of Orbit in Obsidian Team or the record service of Orbit Personal 0.0.1, and a team vault even with --team-vault; installing and uninstalling alike change nothing", async () => {
+  it("refuses a vault with a plugin of Orbit in Obsidian Team or the record service of Orbit Personal 0.0.1, and a team vault even with --team-vault; installing and uninstalling alike change nothing", async t => {
+    const { install, stage, vault } = createInstaller(t);
+    const release = stage("personal", LABEL);
     for (const id of PERSONAL.refuses) {
       for (const extra of [[], ["--uninstall"]]) {
         const target = vault(`Refused ${id}${extra.length ? " uninstall" : ""}`, { plugins: ["other-plugin", id, "orbit-board"], files: { [`plugins/${id}/main.js`]: "// theirs\n", "plugins/orbit-board/main.js": "// theirs too\n" } });
