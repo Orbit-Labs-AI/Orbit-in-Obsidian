@@ -545,8 +545,10 @@ class OrbitIdentityPlugin extends Plugin {
     try { plan = await service.restore({ path: file.path, dryRun: true }); } catch (err) { new Notice(String(err?.message || err)); return; }
     if (!await require("../../orbit-collab-core/lifecycle-dialog").openRestoreDialog(service, { path: file.path, plan })) return;
     try {
-      await service.restore({ path: file.path, dryRun: false });
-      new Notice(t("Restored {name} with what went with it.", { name: file.name || file.path }));
+      const { operations } = await service.restore({ path: file.path, dryRun: false });
+      const name = file.name || file.path, errors = operations.flatMap(o => o.errors.map(e => t(e.error)));
+      if (errors.length) new Notice(t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: errors.slice(0, 3).join("; ") }), 0);
+      else new Notice(t("Restored {name} with what went with it.", { name }));
     } catch (err) {
       new Notice(String(err?.message || err));
     }
