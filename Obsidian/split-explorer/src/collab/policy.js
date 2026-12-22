@@ -419,6 +419,10 @@ class PolicyController {
     const { role, login } = this._standing();
     return Boolean(p) && role !== 'none' && role !== 'maintainer' && inProtection(p, this.protection, login);
   }
+  mayWriteSetting(key) {
+    const { locked, shared } = this.policyState();
+    return !locked || !shared.has(key);
+  }
   mayWriteRules() { return !this.policyState().locked && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }

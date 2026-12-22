@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { team, DATA_FILE, identityWith } from "./vault-device.mjs";
+import { team, DATA_FILE, identityWith, syncWith } from "./vault-device.mjs";
 
 function fields(plugin) {
   const tab = plugin.settingTab;
@@ -30,6 +30,44 @@ test("the member root and history name use the last valid input, also when the s
   await d.restart();
   assert.equal(d.plugin.settings.memberRoot, "People");
   assert.equal(d.plugin.settings.author, "New name");
+});
+
+test("hidden-item lines follow a folder through a drop, archive, restart and Undo even when section rules are locked", async t => {
+  for (const archive of [false, true]) {
+    const at = path => ["/" + path + "/.visible", "!/" + path + "/.secret", "/Other/.keep"];
+    const { d } = await team(t, {
+      files: { "Work/App/n.md": "n", "Archive/old.md": "old" }, settings: { hidden: at("Work/App") },
+      sync: syncWith({ policy: "keys", keys: ["rules"] }),
+    });
+    const items = d.items("Work/App");
+    await d.on(archive ? d.plugin.archiveItems(items) : d.plugin.moveToFolder(items, d.item("Other")));
+    await d.settle();
+    const path = archive ? "Archive/Work/App" : "Other/App";
+    assert.ok(d.item(path + "/n.md"));
+    assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, at(path));
+    assert.equal(d.plugin.showsHidden(path + "/.visible"), true);
+    assert.equal(d.plugin.showsHidden(path + "/.secret"), false);
+    await d.restart();
+    await d.on(d.plugin.undoLast());
+    await d.settle();
+    assert.ok(d.item("Work/App/n.md"));
+    assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, at("Work/App"));
+  }
+});
+
+test("a member's rename and drop leave shared hidden-item settings alone", async t => {
+  const hidden = ["/Work/App/.visible"];
+  const { d } = await team(t, {
+    files: { "Work/App/n.md": "n" }, settings: { hidden },
+    sync: syncWith({ policy: "keys", keys: ["hidden"] }),
+  });
+  await d.on(d.app.vault.rename(d.item("Work/App"), "Work/New"));
+  await d.settle();
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, hidden);
+  await d.on(d.plugin.moveToFolder(d.items("Work/New"), d.item("Other")));
+  await d.settle();
+  assert.ok(d.item("Other/New"));
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, hidden);
 });
 
 test("external changes to the member root refresh the member folders too", async t => {

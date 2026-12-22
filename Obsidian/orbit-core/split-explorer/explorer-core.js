@@ -1215,12 +1215,8 @@ class SplitExplorerCorePlugin extends Plugin {
     const echo = this.pulls.some((p) => pullAppliesRename(p, oldPath, file.path));
     const locked = !this.mayWriteRules() || echo;
     const next = own || locked ? null : renameInRules(this.settings.rules, oldPath, file.path);
-    const hidden = own || echo ? null : renameInRules(this.settings.hidden, oldPath, file.path);
+    const hidden = !own && !echo && this._followHidden([{ from: oldPath, to: file.path }]);
     if (next) this.settings.rules = next;
-    if (hidden) {
-      this.settings.hidden = hidden;
-      this.syncHidden();
-    }
     if (next || hidden) this.persistSettings();
     if (own) {
       forget();
@@ -2450,6 +2446,19 @@ class SplitExplorerCorePlugin extends Plugin {
     }
   }
 
+  _followHidden(paths) {
+    const before = this.settings.hidden;
+    if (!before?.length || this.suite?.mayWriteSetting?.('hidden') === false) return false;
+    let lines = before;
+    for (const { from, to } of paths) {
+      if (from && to) lines = renameInRules(lines, from, to) ?? lines;
+    }
+    if (lines === before) return false;
+    this.settings.hidden = lines;
+    this.syncHidden();
+    return true;
+  }
+
   _followMoves(paths = []) {
     const rules = { vault: false, device: false };
     for (const op of paths) {
@@ -2676,6 +2685,7 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const items = paths.filter((op) => op.kind === 'path').map((op) => ({ path: op.from, to: op.to, kind: kindOf(this.vaultItem(op.to)) }));
     const record = { ...entry, id, items };
+    if (this._followHidden(paths)) await this.persistSettings();
     if (final && history) {
       if (!await this.record({ ...record, changes: final.changes, links: final.links })) return;
     } else {
@@ -2769,6 +2779,7 @@ class SplitExplorerCorePlugin extends Plugin {
         return null;
       }
     }
+    if (this._followHidden(change.paths)) await this.persistSettings();
     change.links = await this.relinkMoves(change);
     change.vault = this.vaultText;
     change.device = [...this.settings.rules];
@@ -3229,6 +3240,7 @@ class SplitExplorerCorePlugin extends Plugin {
         if (dep && !prev) throw new Error('An earlier settings save failed. Retry the change.');
         if (!(await prereq)) throw new Error('The destination rules were not saved.');
         if (!sameLines(saved.rules, this.savedSettings?.rules)) requireChange(!this.mayWriteRules() && 'protected');
+        if (!sameLines(saved.hidden, this.savedSettings?.hidden)) requireChange(this.suite?.mayWriteSetting?.('hidden') === false && 'protected');
         if (this.settingsUnreadable) throw new Error('The settings have not been read yet.');
         if (await require('../runtime/plugin-data').savePluginData(this, saved) === 'changed') {
           await this._reloadSettings();
@@ -3696,6 +3708,7 @@ class SplitExplorerCorePlugin extends Plugin {
     if (ch.rules.length && (await Promise.all(ch.rules.map((r) => r.saved))).includes(false)) ch.failed = true;
     if (plan.ops?.length && !ch.failed) {
       const { kept, ok } = await this.applyOps(plan.ops, ch, { sources });
+      if (this._followHidden(ch.paths)) await this.persistSettings();
       if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
       if (!ok || (rollback && kept.length)) ch.failed = true;
     }
