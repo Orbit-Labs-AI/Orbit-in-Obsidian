@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { createAdapter } from "../../../orbit-testkit/adapter.mjs";
 import { createClock } from "../../../orbit-testkit/clock.mjs";
+import { openFolderDisk } from "../../../orbit-testkit/disk.mjs";
 import { printsAs } from "../../../orbit-testkit/print.mjs";
 import { createProgram } from "../../../orbit-testkit/program.mjs";
 
@@ -17,9 +18,9 @@ export const decision = (extra = {}) => ({ title: "Which?", options: [{ id: "a",
 export const comment = (decisionId, extra = {}) => ({ taskId: "", decisionId, parentId: "", text: "A thought", deleted: false, ...extra });
 export const ballot = (decisionId, ...choices) => ({ decisionId, choices, otherText: "", withdrawn: false });
 
-export function openStore({ files = {}, now, login = "alice", admins = [] } = {}) {
+export function openStore({ files = {}, folder = "", now, login = "alice", admins = [] } = {}) {
   const clock = createClock(now === undefined ? {} : { now });
-  const program = createProgram({ clock, files });
+  const program = createProgram({ clock, files, disk: folder ? openFolderDisk(folder, { clock }) : undefined });
   const { disk } = program;
   const store = {
     program,
@@ -56,6 +57,21 @@ export function openStore({ files = {}, now, login = "alice", admins = [] } = {}
     dispose: () => program.end(),
   };
   return printsAs(store, () => `store of ${store.login} with ${disk.paths().length} files`);
+}
+
+export async function settledStore() {
+  const store = openStore(), ids = {}, journal = await store.open();
+  for (const name of ["voted", "discussed", "deleted"]) {
+    ids[name] = store.newId();
+    await journal.mutate("decision", ids[name], decision({ title: name }));
+  }
+  await journal.mutate("ballot", `${ids.voted}--alice`, ballot(ids.voted, "a"));
+  ids.comment = store.newId();
+  await journal.mutate("comment", ids.comment, comment(ids.discussed));
+  for (const name of ["voted", "discussed"]) await journal.mutate("decision", ids[name], { status: "closed", outcome: "a" });
+  await journal.purge("decision", ids.deleted, { expectedHeads: journal.get("decision", ids.deleted).heads });
+  store.later(10);
+  return { ids, files: store.disk.tree(), now: store.clock.now() };
 }
 
 export async function furnishedStore() {

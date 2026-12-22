@@ -67,7 +67,7 @@
       "names orbit-comments",
       "names orbit-comments"
     ],
-    "orbit-core/projects/engine.js": [
+    "orbit-core/projects/repo-states.js": [
       "names orbit-projects"
     ],
     "orbit-core/split-explorer/constants.js": [
@@ -221,10 +221,6 @@
     ],
     "orbit-core/test/kit-styles.test.mjs": [
       "document without a name"
-    ],
-    "orbit-core/test/loading.test.mjs": [
-      "document doc",
-      "element FakeElement"
     ],
     "orbit-core/test/structures.test.mjs": [
       "document doc",

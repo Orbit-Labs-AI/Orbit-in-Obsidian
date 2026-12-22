@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { scanCss } from "../../build/comments.mjs";
+import { ORBIT_CORE_ROOT, loadOrbitModule } from "./kit-dom.mjs";
 
-export const ORBIT_CORE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+export { ORBIT_CORE_ROOT };
 export const OBSIDIAN_ROOT = path.resolve(ORBIT_CORE_ROOT, "..");
 export const KIT_STYLES_ROOT = path.join(ORBIT_CORE_ROOT, "styles");
 export const CORE_BLOCK_BEGIN = "/* === orbit-core-styles:begin === */";
@@ -437,22 +437,7 @@ export function pluginStylesheets(plugin, obsidianRoot = OBSIDIAN_ROOT) {
 export function loadKitLayerFiles(orbitCoreRoot = ORBIT_CORE_ROOT) {
   const styles = path.join(orbitCoreRoot, "styles");
   const markers = Object.fromEntries(fs.readdirSync(styles).filter(name => name.endsWith(".css")).map(name => [name, `\u0000${name}\u0000`]));
-  const cache = new Map();
-  const load = absolute => {
-    if (absolute.endsWith(".css")) return markers[path.basename(absolute)] ?? "";
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const localRequire = specifier => {
-      if (!specifier.startsWith(".")) return {};
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", "__ORBIT_SUITE_BUILD__", fs.readFileSync(absolute, "utf8"))(localRequire, module, module.exports, absolute, path.dirname(absolute), "0.0.0+0");
-    return module.exports;
-  };
-  const kit = load(path.join(orbitCoreRoot, "ui/kit-styles.js"));
+  const kit = loadOrbitModule("ui/kit-styles.js", { orbitCoreRoot, build: "0.0.0+0", cssOverrides: markers });
   const layers = new Map();
   for (const layer of kit.KIT_LAYER_ORDER) {
     const text = kit.kitLayerText(layer);
@@ -462,25 +447,7 @@ export function loadKitLayerFiles(orbitCoreRoot = ORBIT_CORE_ROOT) {
 }
 
 export function loadCoreModule(relPath, { orbitCoreRoot = ORBIT_CORE_ROOT, obsidian = {} } = {}) {
-  const host = { Scope: class { register() { return {}; } unregister() {} }, setIcon() {}, Platform: {}, ...obsidian };
-  const cache = new Map();
-  const load = absolute => {
-    if (absolute.endsWith(".css")) return fs.readFileSync(absolute, "utf8");
-    if (absolute.endsWith(".json")) return JSON.parse(fs.readFileSync(absolute, "utf8"));
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const localRequire = specifier => {
-      if (specifier === "obsidian") return host;
-      if (!specifier.startsWith(".")) throw new Error(`${relPath} requires ${specifier}, which this loader does not provide`);
-      let target = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", "__ORBIT_SUITE_BUILD__", fs.readFileSync(absolute, "utf8"))(localRequire, module, module.exports, absolute, path.dirname(absolute), "0.0.0+0");
-    return module.exports;
-  };
-  return load(path.join(orbitCoreRoot, relPath));
+  return loadOrbitModule(relPath, { orbitCoreRoot, build: "0.0.0+0", obsidian: { setIcon() {}, Platform: {}, ...obsidian } });
 }
 
 export const ALLOWLIST_ROOT = path.join(ORBIT_CORE_ROOT, "test/allowlists");

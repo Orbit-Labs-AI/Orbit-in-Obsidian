@@ -154,7 +154,7 @@ test("a page that is moved, replaced or protected right before its people change
   const happenings = {
     moved: [host => host.app.vault.rename(host.fileAt(PLAN), GUIDE), "CONFLICT", GUIDE],
     replaced: [async host => { await host.app.vault.delete(host.fileAt(PLAN)); await host.app.vault.create(PLAN, UNSORTED); }, "CONFLICT", PLAN],
-    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
+    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ schema: 1, paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
     "another account": [async host => { host.state.actor = "carol"; }, "CONFLICT", PLAN],
   };
   for (const [name, [happen, code, where]] of Object.entries(happenings)) {

@@ -621,6 +621,7 @@ class CommentsService {
       const { records } = listing, known = this.knownDevices();
       for (const [id, files] of [...this.hints.byTopic]) {
         const hints = [...files.values()], root = records.get(id) || null;
+        if (!root && this.journal.heldRecord?.("comment", id)) continue;
         const cold = !root && safe(() => this.journal.isCold?.("comment", id) === true, false);
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
