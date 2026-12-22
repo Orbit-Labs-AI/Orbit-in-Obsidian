@@ -67,6 +67,16 @@ describe("a note into which Orbit Sync writes a merged text", () => {
     assert.equal(bob.disk.exists("notes"), false);
   });
 
+  it("does not come back when the disk refuses for a moment to remove what was taken away", async t => {
+    const device = await oneDevice(t), { team, bob } = device;
+    bob.faults.fail("unlink", { path: /landing\/taken/, code: "EBUSY" });
+    assert.equal(await replace(device, OLD, null), true);
+    await bob.sync();
+    await bob.sync();
+    assert.deepEqual([bob.text(NOTE), team.lab.remoteText(NOTE), bob.status().state, bob.status().accessNotes], [null, null, "synced", []]);
+    assert.deepEqual(scratch(bob), []);
+  });
+
   it("can be kept itself instead of a copy, so that a program which still has it open goes on writing into the kept file", async t => {
     const device = await oneDevice(t), { bob } = device, KEPT = ".git/orbit-sync/kept/now/notes/a.md";
     bob.disk.outside.write(KEPT, "an earlier copy\n");
