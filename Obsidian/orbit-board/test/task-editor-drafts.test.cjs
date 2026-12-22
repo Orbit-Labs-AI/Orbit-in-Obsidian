@@ -205,6 +205,8 @@ test("Undo pressed while Identity names no account keeps the text until it does"
   await f.close(editor);
   await f.as("", () => f.undo());
   assert.equal(f.dialogs().length, 0);
+  assert.ok(f.plugin.hasUnsavedWork(), "an update does not unload the Board while the text waits");
   await f.undo();
   assert.equal(f.last().rawField("description"), "Ten minutes of typing");
+  assert.ok(!f.plugin.hasUnsavedWork());
 });

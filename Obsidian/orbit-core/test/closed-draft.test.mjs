@@ -9,13 +9,14 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 function scene({ authors = ["alice"], reopen = () => {}, ...words } = {}) {
   const env = createEnvironment(), owner = { active: true }, log = [];
   let actor = "alice";
-  const { offerDraft } = loadOrbitModule("collab/closed-draft.js");
+  const { offerDraft, waitsForUndo } = loadOrbitModule("collab/closed-draft.js");
   const run = async action => { try { await action(); } catch (error) { log.push(error.message); } };
   const offer = { owner, authors, run, actor: () => actor, reopen: () => { log.push("reopened"); return reopen(); }, expired: () => log.push("expired"), ...words };
   const shown = () => { env.flushFrames(); return env.doc.querySelectorAll(".orbit-ui-toast:not(.is-leaving)"); };
   return {
     env, owner, log, shown,
     offer: () => offerDraft(env.doc, offer),
+    waits: () => waitsForUndo(owner),
     as: login => { actor = login; },
     press: async action => { shown()[0].querySelector(`[data-action="${action}"]`).click(); await settle(); },
   };
@@ -65,6 +66,23 @@ describe("a dialog that closed with unsaved words in it", () => {
     fails = false;
     await s.press("toast-action");
     assert.deepEqual([s.shown().length, s.log.slice(2)], [0, ["reopened"]]);
+  });
+
+  it("counts as unsaved work of its plugin until the words are back or given up, also after a refusal", async () => {
+    const s = scene();
+    assert.equal(s.waits(), false);
+    s.offer();
+    assert.equal(s.waits(), true);
+    s.as("bob");
+    await s.press("toast-action");
+    s.env.tick(MINUTE);
+    assert.equal(s.waits(), true);
+    s.as("alice");
+    await s.press("toast-action");
+    assert.equal(s.waits(), false);
+    s.offer();
+    s.env.tick(MINUTE);
+    assert.equal(s.waits(), false);
   });
 
   it("can be told in the caller's own words, for as long as the caller says, and without an owner", async () => {

@@ -232,7 +232,7 @@ class OrbitBoardPlugin extends Plugin {
 
   get drafts() { return this.replies("orbit-board"); }
   get postDrafts() { return this.replies("orbit-board-posts"); }
-  hasUnsavedWork() { return Boolean(this.active && (this.unsavedLayouts?.size || this.keptReplies?.busy())); }
+  hasUnsavedWork() { return Boolean(this.active && (this.unsavedLayouts?.size || this.keptReplies?.busy() || require("../../orbit-core/collab/closed-draft").waitsForUndo(this))); }
 
   saveLayouts() { return Promise.all([...(this.unsavedLayouts || [])].map(v => v.wbSave())); }
   labelRibbon() { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Board")); }
