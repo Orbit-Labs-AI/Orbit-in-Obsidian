@@ -255,7 +255,7 @@ test("Approve shows on the row at once: the review chip turns from requested to 
   try {
     const chip = () => h.view.bodyEl.querySelector('.orbit-projects-row[data-number="3"] .orbit-projects-review .orbit-ui-chip');
     assert.equal(chip().dataset.tone, "orange");
-    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "" });
+    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "", revision: h.plugin.data.item({ repo: "o/r", number: 3 }) });
     await frames(h);
     assert.equal(chip()?.dataset.tone, "green", "the optimistic review shows before GitHub answers");
     await posting;
@@ -360,12 +360,13 @@ test("R-projects-30: every post asks first; the comment then shows at once as pe
     click(h.env, accept);
     await until(h, () => item.querySelector('li.orbit-ui-entry[data-state="pending"]'));
     assert.ok(item.querySelector('li.orbit-ui-entry[data-state="pending"]'), "the comment shows at once as pending");
-    assert.equal(input.value, "", "the editor is cleared");
+    assert.equal(input.value, "Looks good", "the editor keeps the draft until GitHub acknowledges it");
     releasePost();
     await h.settle();
     assert.equal(h.fake.log.filter(entry => entry.method === "POST" && entry.path.endsWith("/comments")).length, 1);
     assert.equal(item.querySelector('li.orbit-ui-entry[data-state="pending"]'), null);
     assert.equal(item.querySelectorAll("li.orbit-ui-entry").length, 2);
+    assert.equal(input.value, "", "the editor clears after acknowledgement");
 
     typeInto(h, input, "Second thought");
     click(h.env, item.querySelector('.orbit-ui-composer [data-action="comment"]'));

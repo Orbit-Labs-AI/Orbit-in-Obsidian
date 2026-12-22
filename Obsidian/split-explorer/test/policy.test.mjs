@@ -7,7 +7,7 @@ import { collabPlugin, identityFake, syncFake, flush } from "./collab-host.mjs";
 const TEAM_FILES = { "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["maint"] }) };
 const TEAM_TREE = ["Tools/", "Tools/obsidian/", "Tools/obsidian/sync.json"];
 
-async function teamPlugin({ actor = "bob", tree = [], files = {}, can = null, language, sync = null } = {}) {
+async function teamPlugin({ actor = "bob", tree = [], files = {}, can = () => ({ ok: true }), language, sync = null } = {}) {
   const identity = identityFake({ actor, can, language });
   const harness = collabPlugin({ files: { ...TEAM_FILES, ...files }, tree: [...TEAM_TREE, ...tree], identity, sync });
   harness.reports = [];
@@ -78,10 +78,11 @@ test("Identity's access verdicts map to Split View's refusals", async () => {
     [{ ok: false, reason: "folder", owners: ["bob", "eve"], enforced: true }, { kind: "access", who: "bob, eve", enforced: true }, false],
     [{ ok: false, reason: "folder", owners: [], enforced: true }, { kind: "access", who: "maint", enforced: true }, false],
     [{ ok: false, reason: "folder", owners: ["eve"], enforced: false }, null, true],
-    [{ ok: false, reason: "unknown", owners: ["maint"], enforced: true }, null, false],
-    [{ ok: false, reason: "loading", owners: ["maint"], enforced: true }, null, false],
-    [undefined, null, false],
-    [Promise.resolve({ ok: false, reason: "folder", enforced: true }), null, false],
+    [{ ok: false, reason: "unknown", owners: ["maint"], enforced: true }, { kind: "unknown" }, false],
+    [{ ok: false, reason: "loading", owners: ["maint"], enforced: true }, { kind: "loading" }, false],
+    [undefined, { kind: "loading" }, false],
+    [{}, { kind: "loading" }, false],
+    [Promise.resolve({ ok: true }), { kind: "loading" }, false],
   ];
   for (const [verdict, expected, reminded] of cases) {
     const { items, policy } = await teamPlugin({ tree: ["Projects/", "Projects/Alpha/"], can: () => verdict });
@@ -96,10 +97,10 @@ test("a reminder is not shown for a question asked only to draw a menu or a high
   assert.equal(policy.accessNotices.size, 0);
 });
 
-test("an access check that throws lets the change go on and is reported as access.can", async () => {
+test("an access check that throws blocks the change and is reported as access.can", async () => {
   const can = () => { throw new Error("rules not parsed"); };
   const { items, policy, reports } = await teamPlugin({ tree: ["Projects/", "Projects/Alpha/"], can });
-  assert.equal(policy.mayChange("delete", items.get("Projects/Alpha")), null);
+  assert.deepEqual(policy.mayChange("delete", items.get("Projects/Alpha")), { kind: "loading" });
   assert.deepEqual(reports.map(report => [report.level, report.event, report.data.action, report.data.path]), [["warn", "access.can", "delete", "Projects/Alpha"]]);
 });
 
@@ -209,11 +210,13 @@ test("a maintainer keeps every item of Obsidian's menu on a top-level folder", a
   assert.deepEqual(Object.values(items).filter(item => item.disabled), []);
 });
 
-test("a member's menu on a folder inside a top-level folder keeps rename, copy and move", async () => {
-  const { items: vaultItems, policy } = await teamPlugin({ tree: ["Guides/", "Guides/Notes/"] });
-  const { items, menu } = obsidianFolderMenu();
-  policy.guardMenu(menu, [vaultItems.get("Guides/Notes")]);
-  assert.deepEqual(Object.values(items).filter(item => item.disabled), []);
+test("a member keeps rename and copy but cannot open the unguarded native move picker", async () => {
+  const { items: vaultItems, policy } = await teamPlugin({ tree: ["Guides/", "Guides/Notes/", "Guides/a.md"] });
+  for (const path of ["Guides/Notes", "Guides/a.md"]) {
+    const { items, menu } = obsidianFolderMenu();
+    policy.guardMenu(menu, [vaultItems.get(path)]);
+    assert.deepEqual(Object.keys(items).filter(key => items[key].disabled), ["move"]);
+  }
 });
 
 test("a shared setting carries Obsidian's own label named Team, and a locked one is disabled", async () => {

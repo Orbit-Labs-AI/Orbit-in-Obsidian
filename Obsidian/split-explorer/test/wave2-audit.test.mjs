@@ -246,6 +246,7 @@ test("SLICE7-03: a rename that the pull in flight names is an echo; a sync cycle
   const files = vault(["Specs/", "Specs/doc.md", "NewSpecs/"]);
   const written = [];
   const plugin = new SplitExplorerPlugin();
+  plugin.suite.configReady = true;
   plugin.app = {
     vault: {
       adapter: {
@@ -302,6 +303,7 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
   assert.equal(conflict.text, null);
 
   const plugin = new SplitExplorerPlugin();
+  plugin.suite.configReady = true;
   let disk = theirs;
   plugin.app = {
     vault: {
@@ -727,7 +729,7 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
   assert.equal(await ctrl.refreshLogin(), "carol");
 });
 
-test("no maintainer is hardcoded: without sync.json or Orbit Sync's team settings no signed-in login is a maintainer, and only listed logins are", async () => {
+test("a confirmed solo vault needs no maintainer for its top level; a team vault needs a listed login", async () => {
   const { policy: { PolicyController }, TFolder } = loadCollabPolicyModules();
 
   const files = new Map();
@@ -752,7 +754,7 @@ test("no maintainer is hardcoded: without sync.json or Orbit Sync's team setting
   await ctrl.loadTeamConfig();
   assert.deepEqual(ctrl.maintainers, []);
   assert.equal(ctrl.isMaintainer(), false);
-  assert.deepEqual(ctrl.mayChange("delete", topFolder), { kind: "top" });
+  assert.equal(ctrl.mayChange("delete", topFolder), null);
   assert.equal(ctrl.topText(), "Top-level folders are managed by the maintainers.");
   assert.equal(ctrl.protectedText(), "This place is managed by the maintainers.");
 
@@ -768,7 +770,7 @@ test("no maintainer is hardcoded: without sync.json or Orbit Sync's team setting
   assert.deepEqual(ctrl.maintainers, ["alice", "bob"]);
   assert.equal(ctrl.isMaintainer(), false);
 
-  plugin.app.plugins.getPlugin = (id) => (id === "orbit-identity" ? { api: { getActor: () => "Alice" } } : null);
+  plugin.app.plugins.getPlugin = (id) => (id === "orbit-identity" ? { api: { getActor: () => "Alice", access: { can: () => ({ ok: true }) } } } : null);
   await ctrl.refreshLogin();
   assert.equal(ctrl.isMaintainer(), true);
   assert.equal(ctrl.mayChange("delete", topFolder), null);
@@ -974,6 +976,7 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
   plugin.refresh = () => {};
   plugin.paintRow = () => {};
   plugin.redrawSettings = () => {};
+  plugin.suite.configReady = true;
   plugin.suite.policy.maintainers = ["maint"];
   plugin.suite.policy.protection = { paths: ["Guides/"], allow: [], topLevel: true };
   plugin.suite.attachEvents();
@@ -1962,6 +1965,7 @@ test("DEV9-FIX-04: moveRefusal resolves real Archive and folder destination path
 
   const canCalls = [];
   const plugin = new SplitExplorerPlugin();
+  plugin.suite.configReady = true;
   plugin.app = {
     vault: {
       getRoot: () => v.root,

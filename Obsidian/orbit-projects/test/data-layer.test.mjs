@@ -297,7 +297,7 @@ test("an approval changes the row at once, stays after GitHub accepts it, and is
   const [first, second] = repo.pulls;
   const { data, fake } = setup({ repos: { "o/r": repo } });
   await data.loadList(PULLS);
-  const approving = data.review({ repo: "o/r", number: first.number, event: "APPROVE" });
+  const approving = data.review({ repo: "o/r", number: first.number, revision: first, event: "APPROVE" });
   const shown = data.item({ repo: "o/r", number: first.number });
   assert.equal(shown.review.latest.alice, "APPROVED");
   assert.deepEqual(shown.requested, []);
@@ -305,7 +305,7 @@ test("an approval changes the row at once, stays after GitHub accepts it, and is
   assert.equal(data.item({ repo: "o/r", number: first.number }).review.latest.alice, "APPROVED");
   assert.equal(data.item({ repo: "o/r", number: first.number }).review.decision, "approved");
   fake.state.failPosts = true;
-  await assert.rejects(data.review({ repo: "o/r", number: second.number, event: "REQUEST_CHANGES", body: "Please split" }));
+  await assert.rejects(data.review({ repo: "o/r", number: second.number, revision: second, event: "REQUEST_CHANGES", body: "Please split" }));
   const undone = data.item({ repo: "o/r", number: second.number });
   assert.equal(undone.review, undefined);
   assert.deepEqual(undone.requested, ["alice"]);

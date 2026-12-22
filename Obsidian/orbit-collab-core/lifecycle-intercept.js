@@ -65,7 +65,9 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
     const p = f?.path;
     if (s.off || !ctx || ctx.disposed() || typeof p !== "string" || archivedPath(p, ctx.app)) return o.call(this, f, ...r);
     if (okP(p)) { pass.delete(p); return o.call(this, f, ...r); }
-    return (await ask("delete", [f], { quiet: true })) === "native" ? thru(p, () => o.call(this, f, ...r)) : undefined;
+    const out = await ask("delete", [f], { quiet: true });
+    if (out?.failed) throw out.failed;
+    return out === "native" ? thru(p, () => o.call(this, f, ...r)) : undefined;
   });
   wrap("renameFile", (o, s) => async function (f, to, ...r) {
     const p = f?.path;

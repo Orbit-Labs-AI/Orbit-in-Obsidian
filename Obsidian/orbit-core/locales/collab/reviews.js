@@ -16,7 +16,7 @@ module.exports = Object.assign({}, require("./common"), require("../shared/loadi
   "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
   "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
   "You cannot edit this page.": "你没有这个页面的编辑权限。",
-  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+  "Two devices changed other fields of this page's review decision at the same time. @{owner} or a maintainer can settle them in the decision; your step was not recorded.": "这个页面的审阅决策有其他字段在两台设备上被同时改动。请 @{owner} 或维护者在决策中选定；你的这一步没有记录。",
   "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
   "Commit": "提交",
   "Agent commit": "Agent 提交",
