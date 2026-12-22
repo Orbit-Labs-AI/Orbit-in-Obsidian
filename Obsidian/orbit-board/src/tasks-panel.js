@@ -77,6 +77,10 @@ function inGroup(task, field, key) {
   return (task.values[field] || "") === key;
 }
 
+function staysInGroup(task, field, from, to) {
+  return inGroup(task, field, to) && (field !== "assignee" || from === null || from === to);
+}
+
 function groupPatch(task, field, from, to) {
   if (field === "none") return {};
   if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
@@ -359,7 +363,7 @@ const tasksPanel = {
           depth: Math.min(depth, 3),
           children,
           folded,
-          groupKey: key,
+          groupKey: key, fixed: Boolean(waiting),
           siblings: siblings.get(drawnParent(record, ids)) || [],
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null,
         });
@@ -622,7 +626,7 @@ const tasksPanel = {
     const rec = item.record, v = rec.values, lock = lockOf(this, rec, ctx), inline = inlineTask(rec);
     return {
       id: rec.id, priority: v.priority || "none", closed: isClosed(v), depth: item.depth,
-      draggable: Boolean(ctx.writable && !lock && !inline), lock: lock?.text || "", inline, title: plainTitleOf(rec),
+      draggable: Boolean(ctx.writable && !lock && !inline && !item.fixed), lock: lock?.text || "", inline, title: plainTitleOf(rec),
       progress: subtaskProgress(rec, ctx.snapshot.tasks, ctx.taskIndex),
       thread: threadStateOf(this, rec, slot, ctx), writable: Boolean(ctx.writable), language: ctx.language,
     };
@@ -1106,6 +1110,7 @@ const tasksPanel = {
     }
     const lock = this.taskLock(task, this.plugin.snapshot());
     const blocked = lock ? lock.text
+      : item.fixed ? "Tasks in these fixed groups cannot be reordered. Switch to Table or Board to move them."
       : item.groupKey === OTHER_ASSIGNEES ? "Other assignments is a display group, not a member. Choose a member or Unassigned."
       : task.source && !task.source.managed ? "Inline tasks follow their source order." : "";
     if (blocked) {
@@ -1494,7 +1499,7 @@ const tasksPanel = {
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
     const task = this.shownTask(id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
-    if (task && inGroup(task, field, groupKey)) {
+    if (task && staysInGroup(task, field, from, groupKey)) {
       if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" }, null, field);
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
       if (this.sortFor("tasks") !== "rank") {
@@ -1509,7 +1514,7 @@ const tasksPanel = {
   nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
     const patchFor = (task, parent, snapshot) => {
       const lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
-      const follow = field !== "none" && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
+      const follow = field !== "none" && !staysInGroup(task, field, from, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
       if (task.values.parentId === parent.id && !follow) return null;
       const patch = { parentId: parent.id, ...(follow ? groupPatch(task, field, from, lane) : {}) };
       if (!task.source || task.source.managed) {
@@ -1574,7 +1579,7 @@ const tasksPanel = {
     const patchFor = (task, snapshot) => {
       if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
       if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-      const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
+      const patch = { ...(rankOnly || staysInGroup(task, field, from, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
       if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
         const group = this.visibleTasks(snapshot).filter(r => inGroup(r, field, groupKey));
         const ids = new Set(group.map(r => r.id));
