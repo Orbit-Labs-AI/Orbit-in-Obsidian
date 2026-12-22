@@ -36,13 +36,14 @@ class ReviewService {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, queues: new Map(), written: new WeakMap(), pages: null,
-      watching: false, indexComplete: false, callouts: new Map(), warming: null, disposed: false,
+      watching: false, indexComplete: false, callouts: new Map(), unread: new Map(), warming: null, disposed: false,
     });
   }
   dispose() {
     this.disposed = true;
     this.queues.clear();
     this.callouts.clear();
+    this.unread.clear();
     this.pages = null;
     this.warming = null;
   }
@@ -92,17 +93,26 @@ class ReviewService {
     return files;
   }
   warm(files) {
-    const unknown = files.filter(f => !this.callouts.has(f.path));
-    if (this.disposed || !unknown.length || this.warming || typeof this.app.vault.cachedRead !== "function") return;
-    this.warming = (async () => {
-      let found = false;
-      for (const f of unknown) {
-        if (this.disposed) return;
-        try { this.rememberCallout(f.path, await this.app.vault.cachedRead(f), { quiet: true }); found ||= Boolean(this.callouts.get(f.path)); }
-        catch { this.callouts.delete(f.path); }
+    if (this.disposed || typeof this.app.vault.cachedRead !== "function") return;
+    for (const f of files) if (!this.callouts.has(f.path)) this.unread.set(f.path, f);
+    if (this.unread.size && !this.warming) this.warming = this.readUnread();
+  }
+  async readUnread() {
+    try {
+      while (this.unread.size && !this.disposed) {
+        const found = [];
+        for (const [path, file] of this.unread) {
+          let text;
+          try { text = await this.app.vault.cachedRead(file); } catch {}
+          this.unread.delete(path);
+          if (this.disposed) return;
+          if (typeof text !== "string" || this.callouts.has(path) || this.app.vault.getAbstractFileByPath(path) !== file) continue;
+          this.rememberCallout(path, text, { quiet: true });
+          if (this.callouts.get(path)) found.push(path);
+        }
+        if (found.length) this.app.workspace?.trigger?.("orbit-reviews:changed", ...(found.length === 1 ? found : []));
       }
-      if (found && !this.disposed) this.app.workspace?.trigger?.("orbit-reviews:changed");
-    })().finally(() => { this.warming = null; });
+    } finally { this.warming = null; }
   }
   isAdmin(actor) { return Boolean(actor && (this.plugin.isAdmin?.(actor) || this.plugin.api?.isAdmin?.(actor))); }
 
@@ -199,7 +209,43 @@ class ReviewService {
     }
     return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
   }
-  get(p) { return this.describe(this.file(p)); }
+  get(p) {
+    const file = this.file(p), fm = this.frontmatterOf(file);
+    if (isReviewCandidate(fm)) this.warm([file]);
+    const row = this.describe(file, fm);
+    if (row && ((!legacyReview(fm) && !this.callouts.has(p)) || (row.decisionId && (this.plugin.api?.isCold?.("decision", row.decisionId) || !this.plugin.api?.get?.("decision", row.decisionId))))) row.loading = true;
+    return row;
+  }
+  check(p) { return this.enqueue(p, () => this.verify(p)); }
+  async verify(p) {
+    try {
+      await this.plugin.access?.ready?.();
+      await this.plugin.currentRefresh();
+      const file = this.file(p);
+      let { parsed } = await this.readFresh(file);
+      const id = this.callouts.get(p)?.decisionId || parsed.frontmatter?.orbit_review_decision;
+      if (id && this.plugin.api.isCold?.("decision", id)) {
+        await this.thawDecision(id);
+        if (this.plugin.api.isCold("decision", id)) throw new Error();
+        ({ parsed } = await this.readFresh(file));
+      }
+      if (this.disposed || this.plugin.journalError || this.plugin.lastChecked === null || this.file(p) !== file) throw new Error();
+      return this.checked(file, parsed.frontmatter);
+    } catch {
+      throw Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
+    }
+  }
+  checked(file, fm) {
+    const row = this.describe(file, fm);
+    if (!row) return { state: "none", decisionId: "", round: 0, incomplete: false, conflicted: false };
+    const { state, decisionId, round } = row, api = this.plugin.api;
+    const decision = decisionId ? api.get("decision", decisionId) : null;
+    const live = decision && !decision.archived && isReviewDecision(decision.values) && !api.isCold?.("decision", decisionId);
+    const ballots = live ? this.ballotsOf(decision) : [];
+    const conflicted = [decision, ...ballots].some(r => Object.keys(r?.conflicts || {}).length > 0);
+    const unverified = state === "approved" && (!live || !decision.history?.length || replay(decision, ballots).state !== state);
+    return { state, decisionId, round, incomplete: Boolean(row.incomplete || (decisionId && !live) || unverified), conflicted };
+  }
   pageOf(id) {
     if (typeof id !== "string" || !id || this.disposed) return "";
     if (!this.callouts.size && !this.warming) this.pageFiles();

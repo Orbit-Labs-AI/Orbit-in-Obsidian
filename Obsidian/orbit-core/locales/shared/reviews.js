@@ -11,6 +11,7 @@ module.exports = {
   "Open document": "打开文档",
   "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
   "This page is not available for review.": "这个页面不在审阅范围内。",
+  "The review could not be verified. Try again when Orbit Identity is ready.": "暂时无法核实审阅状态，请等 Orbit 身份就绪后再试。",
   "This page is not under review.": "这个页面不在审阅中。",
   "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
   "This review step is not available now.": "现在不能执行这个审阅步骤。",
