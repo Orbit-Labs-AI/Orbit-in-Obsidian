@@ -614,6 +614,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      readTeamFile: async name => {
+        if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
+        return this.configSync.readTeamFile(name);
+      },
       delivery: p => this.delivery(p),
     });
     const touch = f => {
@@ -658,6 +662,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       queueMicrotask(() => {
         if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
         if (config) {
+          void Promise.resolve(config.lendHeld?.()).catch(() => {});
           void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
           void Promise.resolve(config.removeHook?.()).catch(() => {});
         }
@@ -741,6 +746,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.noteEngine?.();
     if (git.version) engine.gitVersion = git.version;
     await this.configSync?.ensureState?.();
+    if (!this.active || this.engine !== engine) return;
+    if (await this.configSync?.finishOwnUpdate?.()) return;
     if (!this.active || this.engine !== engine) return;
     void this.startConfig();
     if (!this.local.enabled || this.local.letObsidianGit) {
@@ -847,6 +854,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signersFile: cfg("signersFile", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
+        settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
         devices: () => [this.identity()?.deviceId?.(), this.plugin("orbit-split-explorer")?.deviceId].filter(i => typeof i === "string" && i),
         onConflicts: () => this.queueConflicts(0),
@@ -1282,6 +1290,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     })();
   }
   async releaseObsidianGit() {
+    try { await this.configSync?.lendHeld?.(); } catch (e) { this.reportFailure("sync.held-not-lent", e); }
     try { await this.configSync?.suspendAppearance?.(); } catch {}
     try { await this.configSync?.removeHook?.(); } catch {}
     this.claimed = false;

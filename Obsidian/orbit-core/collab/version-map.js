@@ -1,12 +1,12 @@
 "use strict";
 
 const { diffKeys } = require("../ui/diff");
-const { parseStructure } = require("./structure");
+const { parseStructure, isProse } = require("./structure");
 const { weightedLength, unitList } = require("./comment-anchor");
 
 const MARKS = /^(?:\s|>|[-*+](?=\s)|\d{1,9}[.)](?=\s)|\[[ xX]\](?=\s))*/, HASHES = /^#{1,6}\s+/, BULLET = /[^\s>]/;
 const LEAVES = new Set(["frontmatter", "paragraph", "heading", "item", "code", "math", "table", "callout", "quote", "embed", "footnote", "html", "rule", "comment"]);
-const PROSE = new Set(["paragraph", "item", "quote"]), ROWS = new Set(["item", "table"]);
+const ROWS = new Set(["item", "table"]);
 const LINE_EVIDENCE = 12, TEXT_EVIDENCE = 18, OWN_SHARE = 0.6, NEAR_SHARE = 0.4, LEAD = 0.1, SHINGLES = 0.3, BREAK = 3;
 const MAX_EDITS = 2000, TEXT_MAX = 20000, PAIRS_MAX = 14400, REPEATS = 16, SURE_MAX = 4e6, CACHE_CHARS = 16 * 1024 * 1024, CACHE_MAX = 256;
 const HERE = "here", STOPS = /[。！？；.!?;]/, PAUSES = /[\s，、：,:]/;
@@ -53,7 +53,17 @@ function layoutOf(text) {
 }
 
 const blockTexts = layout => (layout.texts ??= new Set(leavesOf(layout).filter(Boolean).map(block => layout.text.slice(block.from, block.to))));
-const keysOf = layout => (layout.keys ??= new Set(layout.rows.map(row => row.key)));
+function keysOf(layout) {
+  if (!layout.keys) {
+    layout.keys = new Map();
+    layout.rows.forEach((row, i) => {
+      const entries = layout.keys.get(row.key);
+      if (entries) entries.push(i);
+      else layout.keys.set(row.key, [i]);
+    });
+  }
+  return layout.keys;
+}
 const parsedOf = layout => (layout.parsed ??= parseStructure(layout.text));
 
 function leavesOf(layout) {
@@ -321,9 +331,9 @@ function placed(map, gap, old, now) {
   const { allGone, allFresh } = piecesOf(map), before = keysOf(map.before), after = keysOf(map.after);
   const own = (list, known) => { const anew = list.filter(x => !known.has(x.text)); return anew.length ? anew : list.filter(x => x.weight < LINE_EVIDENCE); };
   const xs = own(old, after).filter(x => !allFresh.some(z => z.gap !== gap && holds(x, z))), ys = own(now, before).filter(y => !allGone.some(z => z.gap !== gap && z.weight >= LINE_EVIDENCE / 2 && holds(z, y)));
-  const sort = x => (PROSE.has(x.kind) ? "prose" : x.kind), pairs = [];
+  const sort = x => (isProse(x.kind) ? "prose" : x.kind), pairs = [];
   if (xs.length === ys.length && xs.every((x, n) => sort(x) === sort(ys[n]))) return xs.map((x, n) => [x, ys[n]]);
-  for (const fits of [...new Set(xs.map(x => x.kind))].map(kind => x => x.kind === kind).concat(x => PROSE.has(x.kind))) {
+  for (const fits of [...new Set(xs.map(x => x.kind))].map(kind => x => x.kind === kind).concat(x => isProse(x.kind))) {
     const free = (list, side) => list.filter(x => fits(x) && !pairs.some(p => p[side] === x)), x = free(xs, 0), y = free(ys, 1);
     if (x.length === 1 && y.length === 1) pairs.push([x[0], y[0]]);
   }
@@ -413,6 +423,47 @@ function placeOf(map, position, side) {
   return position + delta;
 }
 
+function peer(layout, i, other, choices) {
+  const row = layout.rows[i], headings = leavesOf(layout)[i]?.headings, path = headings?.length ? JSON.stringify(headings) : "";
+  let best = 0, at = -1;
+  for (const j of choices) {
+    const beside = by => layout.rows[i + by]?.key !== row.key && layout.rows[i + by] && layout.rows[i + by].key === other.rows[j + by]?.key;
+    const score = (path && JSON.stringify(leavesOf(other)[j]?.headings) === path ? 4 : 0) + (beside(-1) ? 2 : 0) + (beside(1) ? 1 : 0);
+    if (score > best) { best = score; at = j; }
+    else if (score === best) at = -1;
+  }
+  return at;
+}
+
+function repeatedRow(map, span) {
+  const { before, after } = map, [i, end] = rowsWithin(before, span.from, span.to), row = before.rows[i];
+  if (end !== i + 1 || span.from < row.from || span.to > row.to) return null;
+  const now = keysOf(after).get(row.key) || [];
+  if (!now.length) return null;
+  const old = keysOf(before).get(row.key);
+  if (old.length === 1 && now.length === 1) return null;
+  const j = peer(before, i, after, now);
+  if (j < 0 || peer(after, j, before, old) !== i) return map.image[i] >= 0 || movesOf(map).to.has(i) ? { tie: true } : null;
+  const by = after.rows[j].from - row.from;
+  return { from: span.from + by, to: span.to + by, moved: map.image[i] !== j, same: true, share: 1 };
+}
+
+function inSplit(map, span) {
+  const [i, end] = rowsWithin(map.before, span.from, span.to), x = end === i + 1 && pieceOf(map, i);
+  if (!x) return null;
+  const { gone, fresh } = pairsOf(map, x.gap);
+  if (gone.length !== 1 || fresh.length < 2) return null;
+  const from = fresh[0].from, text = map.after.text.slice(from, fresh.at(-1).to), own = map.before.text.slice(span.from, span.to);
+  if (!letters(own) || !text.includes(own) || x.text.indexOf(own) !== x.text.lastIndexOf(own)) return null;
+  if (text.indexOf(own) !== text.lastIndexOf(own)) return { tie: true };
+  const runs = commonRuns(x.text, text), run = runs.find(r => x.from + r.a <= span.from && x.from + r.a + r.size >= span.to);
+  if (!run) return null;
+  const kept = y => runs.reduce((sum, r) => sum + letters(text.slice(Math.max(r.b, y.from - from), Math.min(r.b + r.size, y.to - from))), 0);
+  if (fresh.some(y => !y.weight || kept(y) * 2 < y.weight)) return null;
+  const at = from + run.b + span.from - x.from - run.a;
+  return { from: at, to: at + own.length };
+}
+
 function tracesOf(map, from, to) {
   const [first, end] = rowsWithin(map.before, from, to), a = map.before.rows, b = map.after.rows, { to: moved } = movesOf(map), theirs = leavesOf(map.after), out = [], seen = new Set();
   const add = (low, high, at, spot, j, line) => { if (high > low) out.push({ a: low, b: at, size: high - low, here: spot === HERE, spot, row: j, block: theirs[j], line }); };
@@ -465,4 +516,4 @@ function isPlaced(map, from, to) {
   return true;
 }
 
-module.exports = { LINE_EVIDENCE, TEXT_EVIDENCE, letters, layoutOf, parsedOf, leavesOf, rowsWithin, mapVersions, placeOf, tracesOf, pieceOf, pairsOf, linksOf, isKnown, isPlaced, sourceOf, blockTexts };
+module.exports = { LINE_EVIDENCE, TEXT_EVIDENCE, letters, layoutOf, parsedOf, leavesOf, rowsWithin, mapVersions, placeOf, tracesOf, repeatedRow, inSplit, pieceOf, pairsOf, linksOf, isKnown, isPlaced, sourceOf, blockTexts };

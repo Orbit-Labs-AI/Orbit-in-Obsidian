@@ -252,6 +252,17 @@ test("an unsent comment follows its note when the note or a folder above it is r
   assert.deepEqual(["a.md", "Archive/Plans/2027/b.md", "Plans 2/c.md", "Plans/a.md"].map(textAt), ["About Plans/a.md", "About Plans/2027/b.md", "About Plans 2/c.md", ""]);
 });
 
+test("an unsent comment comes back at its passage after a colleague's rename of the note arrived", async () => {
+  const scene = await noteScene();
+  (await scene.select(PASSAGE)).type("Half an hour of thought");
+  scene.close();
+  scene.note.file.path = "b.md";
+  scene.plugin.provider().moves = { history: path => (path === "b.md" ? [{ from: "a.md", to: "b.md" }] : []) };
+  assert.equal((await scene.select(PASSAGE)).getValue(), "Half an hour of thought");
+  assert.equal(scene.shownText().includes(LOST_PASSAGE), false);
+  scene.stop();
+});
+
 test("a comment is not saved in the name of an account that changed while its passage was looked up", async () => {
   const scene = await noteScene();
   (await scene.select(PASSAGE)).type("From alice");
@@ -350,6 +361,22 @@ test("a comment that reached the journal before Obsidian closed is not offered a
   await settle();
   scene.stop();
   const later = await noteScene({ app: scene.app, records: [commentRecord(id, { text: "Saved after all" })] });
+  assert.equal((await later.select(PASSAGE)).getValue(), "");
+  later.stop();
+  assert.equal(scene.app.loadLocalStorage(STORED_DRAFTS), null);
+  finish();
+  await settle();
+});
+
+test("a comment that reached the journal and was deleted there since is not offered again", async () => {
+  let id = "", finish = null;
+  const scene = await noteScene({ post: options => { id = options.id; return new Promise(resolve => { finish = resolve; }); } });
+  (await scene.select(PASSAGE)).type("Said, then taken back");
+  void scene.plugin.popover.current.sender.send();
+  await settle();
+  scene.stop();
+  const later = await noteScene({ app: scene.app });
+  later.plugin.provider().hidden = (_kind, asked) => (asked === id ? { receipt: "gone", actor: "alice", at: new Date(0).toISOString() } : null);
   assert.equal((await later.select(PASSAGE)).getValue(), "");
   later.stop();
   assert.equal(scene.app.loadLocalStorage(STORED_DRAFTS), null);

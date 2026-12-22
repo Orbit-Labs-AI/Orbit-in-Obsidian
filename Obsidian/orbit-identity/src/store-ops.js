@@ -247,8 +247,7 @@ function configureDiagnosticsSink(plugin) {
     check: p => { if (plugin.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush."); assertPhysicalPath(adapter.getBasePath?.(), p); },
     mkdir: p => plugin.ensureFolders(parentFolders(p)),
   });
-  sink.configure({ login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
-  sink.orbitOwner = plugin;
+  sink.configure({ host: plugin, login: actor, device, write, writePerf: localPerfWriter(adapter), shared: true, base: adapter.getBasePath?.() || "" });
   void writeStoreCatalog(plugin).catch(err => plugin.logger?.warn("catalog.write-failed", { error: messageOf(err) }));
   void writeMissingPropertyTypes(plugin).catch(err => plugin.logger?.warn("properties.types-failed", { error: messageOf(err) }));
 }
