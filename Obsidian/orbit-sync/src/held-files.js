@@ -6,14 +6,14 @@ const { randomUUID } = require("node:crypto");
 const { t } = require("../../orbit-core/runtime/i18n");
 const policy = require("./config-policy");
 const trust = require("./trust");
-const { lsTreeBlobs } = require("./git");
+const { lsTreeBlobs, versionInHistory } = require("./git");
 const { mergeFile } = require("./merge");
 const { nextStep, standsAt } = require("./held-config");
 
 const SCRATCH = "orbit-sync-write-", NOTHING = Buffer.alloc(0), EMPTY_BLOB = trust.gitBlobOid(NOTHING);
 const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "manifest-read-failed", "manifest-invalid"]);
 const OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset", "untrusted-manifest"]);
-const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000, MANIFEST = /^tools\/obsidian\/(?:collaboration|team)-plugins\.json$/i;
+const TRIES_PER_SESSION = 3, SELF_WRITE_MS = 3000;
 const SHOWN = Object.freeze({
   untrusted: "untrusted configuration rolled back locally",
   manifest: "the team's plugin list names another build",
@@ -62,7 +62,7 @@ class HeldFiles {
     return (await this.git.text(["hash-object", "-w", "--stdin"], { input: await this._readBytes(p) })).trim().toLowerCase();
   }
   async isOlderVersion(p, oid) {
-    try { return Boolean((await this.git.text(["log", "-1", "--format=%H", `--find-object=${oid}`, "HEAD", "--", p], { ok: [0] })).trim()); } catch { return false; }
+    try { return await versionInHistory(this.git, this.currentHead() || "HEAD", new Map([[p, oid]])); } catch { return false; }
   }
   async linkText(p) {
     const root = this.git?.cwd;
@@ -116,9 +116,9 @@ class HeldFiles {
   }
   async isListed(p, oid, context) {
     const facts = trust.manifestFactsOf(await this.trustManifests(context), trust.assetOf(p, this.configDir));
-    if (!facts.expected?.length) return !facts.unlisted;
-    const hash = trust.sha256(await this.blobBytes(oid));
-    return facts.expected.every(h => h === hash);
+    if (facts.error) throw new Error(facts.error);
+    if (!facts.expected.length) return !facts.unlisted;
+    return !trust.assetMismatch(facts, trust.sha256(await this.blobBytes(oid)));
   }
   async planFor(p, verdict, { head, disk, atHead, link = false, ran = [], context }) {
     const attributes = policy.isGitattributes(p), changedHere = Boolean(disk) && !atHead && !link;
@@ -314,7 +314,7 @@ class HeldFiles {
     try { await engine.exclusive(() => this.settleHeld()); } catch (e) { this.warnOnce("config.held-unsettled", { error: String(e?.code || e?.name || "Error") }); }
   }
   async adoptFromEarlierBuild(stage, entries) {
-    if (this.held.known || stage.some(p => MANIFEST.test(p))) return [];
+    if (this.held.known || stage.some(p => this.manifestFile(p))) return [];
     const deleted = new Set(entries.filter(e => e?.x === "D" || e?.y === "D").map(e => e.path));
     return this.adoptOlder(stage.filter(p => this.buildOf(p) && !deleted.has(p)));
   }

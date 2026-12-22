@@ -9,7 +9,8 @@ const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-coll
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
 const BATCH_FMT = "--format=%x1e%H%x1f%P%x1f%ae%x1f%an";
-const DEFAULT_MANIFESTS = Object.freeze([teamConfigPath([], "collaboration-plugins.json"), teamConfigPath([], "team-plugins.json")]);
+const MANIFEST_FILES = Object.freeze(["collaboration-plugins.json", "team-plugins.json"]);
+const DEFAULT_MANIFESTS = Object.freeze(MANIFEST_FILES.map(name => teamConfigPath([], name)));
 const DEFAULT_SIGNERS = Object.freeze([teamConfigPath([], "allowed_signers")]);
 const BUILD_EXT = /\.(?:[cm]?js|css)$/i, BUILD_NAMES = new Set(["main.js", "manifest.json", "styles.css"]);
 const SYNC_LIST_MAX_BYTES = 1048576, SYNC_LISTS_MAX_BYTES = 64 * 1048576;
@@ -868,7 +869,7 @@ module.exports = {
   authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit,
-  addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
+  MANIFEST_FILES, addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,

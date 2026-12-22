@@ -66,6 +66,33 @@ test("an older build on a maintainer's device goes back to the approved commit i
   }
 });
 
+test("only files from the same earlier revision count as an old local build", async t => {
+  const { s, dir, read, write, cycle, remote } = setup(t);
+  write({ [NOTE]: "warm" });
+  await cycle();
+  s.commit(dir, "approved update", release({ example: "v2" }));
+  write({ [MAIN]: files("v1")[MAIN] });
+  await cycle();
+  assert.equal(read(MAIN), files("v2")[MAIN]);
+  s.commit(dir, "another update", release({ example: "v3" }));
+  const style = file("example", "styles.css");
+  write({ [MAIN]: files("v1")[MAIN], [style]: files("v2")[style] });
+  await cycle();
+  assert.equal(read(MAIN), files("v1")[MAIN]);
+  assert.equal(read(style), files("v2")[style]);
+  for (const p of paths) assert.equal(remote(p), files("v3")[p]);
+});
+
+test("the first cycle after an upgrade does not send a previous version before checking the record", async t => {
+  const { s, dir, read, write, cycle, remote } = setup(t);
+  s.commit(dir, "approved update", release({ example: "v2" }));
+  write(files("v1"));
+  await cycle();
+  for (const p of paths) assert.equal(remote(p), files("v2")[p]);
+  await cycle();
+  for (const p of paths) assert.equal(read(p), files("v2")[p]);
+});
+
 test("a build waits for every listing, including optional plugins, and a failed check is retried", async t => {
   const { config, write } = setup(t, { [SECOND]: optional("v1") });
   write({ ...files("v2"), [MANIFEST]: manifest("v2") });

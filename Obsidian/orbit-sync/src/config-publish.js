@@ -2,7 +2,7 @@
 
 const { PLUGIN_BUILD, classify } = require("./config-policy");
 const { assetMismatch, manifestFactsOf, sha256 } = require("./trust");
-const { OID_RE, catCheck } = require("./git");
+const { versionInHistory } = require("./git");
 
 function changedBuilds(res, configDir, enabled) {
   const groups = new Map();
@@ -18,18 +18,6 @@ function changedBuilds(res, configDir, enabled) {
     if (part?.kind === "build" && groups.has(part.id)) groups.get(part.id).partial = true;
   }
   return [...groups.values()];
-}
-
-async function previousBuild(git, head, blobs) {
-  if (![...blobs.values()].every(Boolean)) return false;
-  const paths = [...blobs.keys()];
-  const commits = (await git.text(["rev-list", head, "--", ...paths], { ok: [0] })).split("\n").filter(s => OID_RE.test(s));
-  for (let i = 0; i < commits.length; i += 128) {
-    const batch = commits.slice(i, i + 128);
-    const oids = await catCheck(git, batch.flatMap(s => paths.map(p => `${s}:${p}`)), "%(objectname)");
-    if (batch.some((_, n) => paths.every((p, j) => oids[n * paths.length + j] === blobs.get(p)))) return true;
-  }
-  return false;
 }
 
 async function checkBuild(group, manifests, source) {
@@ -48,7 +36,7 @@ async function checkBuild(group, manifests, source) {
   if (matches) return { blobs };
   if (source.listings.size) return { hold: true };
   const key = JSON.stringify([source.head, ...blobs]), old = source.history?.get(id);
-  const prior = old?.key === key ? old.prior : await previousBuild(source.git, source.head, blobs);
+  const prior = old?.key === key ? old.prior : await versionInHistory(source.git, source.head, blobs);
   source.next.set(id, { key, prior });
   if (prior) {
     const checks = await Promise.all(paths.map(source.verify));
