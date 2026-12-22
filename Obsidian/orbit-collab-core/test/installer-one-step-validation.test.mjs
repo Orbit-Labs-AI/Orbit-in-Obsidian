@@ -4,9 +4,9 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import path from "node:path";
 
 import { zipArchive } from "../../installer/package-release.mjs";
-import { LABEL, TEAM, install, release, root, shellInstaller, tree, vault } from "./helpers/one-step-installer.mjs";
+import { LABEL, TEAM, shellInstaller, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
 
-function copyRelease(name, change = () => {}) {
+function copyRelease(root, release, name, change) {
   const folder = path.join(root, name);
   mkdirSync(folder, { recursive: true });
   for (const file of readdirSync(release)) copyFileSync(path.join(release, file), path.join(folder, file));
@@ -25,19 +25,20 @@ async function sha(file) {
 }
 
 shellInstaller(() => {
-  it("changes nothing in the vault when an archive does not match its checksum, is not a zip, holds another entry or a link, or the release lacks a plugin", async () => {
+  it("changes nothing in the vault when an archive does not match its checksum, is not a zip, holds another entry or a link, or the release lacks a plugin", async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const cases = {
-      checksum: copyRelease("bad-checksum", folder => writeFileSync(path.join(folder, `orbit-sync-${LABEL}.zip`), "tampered")),
-      corrupt: copyRelease("corrupt", folder => writeFileSync(path.join(folder, `orbit-notify-${LABEL}.zip`), "PK not really a zip")),
-      escape: copyRelease("escape", folder => {
+      checksum: copyRelease(root, release, "bad-checksum", folder => writeFileSync(path.join(folder, `orbit-sync-${LABEL}.zip`), "tampered")),
+      corrupt: copyRelease(root, release, "corrupt", folder => writeFileSync(path.join(folder, `orbit-notify-${LABEL}.zip`), "PK not really a zip")),
+      escape: copyRelease(root, release, "escape", folder => {
         const file = `orbit-board-${LABEL}.zip`;
         writeFileSync(path.join(folder, file), zipArchive([{ name: "orbit-board/" }, { name: "orbit-board/main.js", data: "x" }, { name: "orbit-board/manifest.json", data: "{}" }, { name: "orbit-board/styles.css", data: "" }, { name: "orbit-board/../../evil.js", data: "evil" }]));
       }),
-      link: copyRelease("link", folder => {
+      link: copyRelease(root, release, "link", folder => {
         const file = `orbit-board-${LABEL}.zip`;
         writeFileSync(path.join(folder, file), zipArchive([{ name: "orbit-board/" }, { name: "orbit-board/main.js", data: "/etc/passwd", mode: 0o120777 }, { name: "orbit-board/manifest.json", data: "{}" }, { name: "orbit-board/styles.css", data: "" }]));
       }),
-      missing: copyRelease("missing", folder => {
+      missing: copyRelease(root, release, "missing", folder => {
         const lines = readFileSync(path.join(folder, "SHA256SUMS"), "utf8").split("\n").filter(line => !line.includes("orbit-diagrams-"));
         writeFileSync(path.join(folder, "SHA256SUMS"), lines.join("\n"));
       }),
@@ -57,7 +58,8 @@ shellInstaller(() => {
     }
   });
 
-  it("writes each build through a new temporary file, so a link planted at a staged name is never followed and every build ends as a regular file", async () => {
+  it("writes each build through a new temporary file, so a link planted at a staged name is never followed and every build ends as a regular file", async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const outside = path.join(root, "outside-target.js");
     writeFileSync(outside, "// outside the vault\n");
     const target = vault("Planted Link", { files: { "plugins/orbit-sync/main.js": "// mine\n" } });
@@ -71,7 +73,8 @@ shellInstaller(() => {
     assert.deepEqual(readdirSync(folder).filter(name => name.startsWith(".orbit-new.")), [], "no temporary file is left");
   });
 
-  it("leaves a team vault to Orbit Sync: it stops there, installs only with --team-vault, and never uninstalls there", async () => {
+  it("leaves a team vault to Orbit Sync: it stops there, installs only with --team-vault, and never uninstalls there", async t => {
+    const { install, release, vault } = teamInstaller(t);
     for (const marker of ["Tools/obsidian/sync.json", "tools/obsidian/collaboration-plugins.json", ".git/orbit-sync/"]) {
       const target = vault(`Team ${marker.replace(/[^A-Za-z]/g, "-")}`);
       const file = path.join(target, marker);
@@ -95,7 +98,8 @@ shellInstaller(() => {
     assert.ok(existsSync(path.join(team, ".obsidian", "plugins", "orbit-identity", "main.js")));
   });
 
-  it("refuses a vault that runs Orbit in Obsidian Personal, for an install, an upgrade, a dry run and an uninstall alike, and says what to do", async () => {
+  it("refuses a vault that runs Orbit in Obsidian Personal, for an install, an upgrade, a dry run and an uninstall alike, and says what to do", async t => {
+    const { install, release, vault } = teamInstaller(t);
     for (const id of TEAM.refuses) {
       for (const extra of [[], ["--dry-run"], ["--uninstall"]]) {
         const target = vault(`Personal ${id} ${extra.join("") || "install"}`, { plugins: ["other-plugin", id, "orbit-board"], files: { [`plugins/${id}/main.js`]: "// personal\n", "plugins/orbit-board/main.js": "// shared by both editions\n", "plugins/orbit-board/data.json": "{\"keep\":1}\n" } });
@@ -110,7 +114,8 @@ shellInstaller(() => {
     }
   });
 
-  it("needs --downgrade to put an older build over a newer one, and names both versions", async () => {
+  it("needs --downgrade to put an older build over a newer one, and names both versions", async t => {
+    const { install, release, vault } = teamInstaller(t);
     const target = vault("Newer Build", { files: { "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.9.0\"}", "plugins/orbit-board/main.js": "// newer\n" } });
     const before = tree(target);
     const refused = await install(["--offline", release, "--vault", target, "--yes"]);
