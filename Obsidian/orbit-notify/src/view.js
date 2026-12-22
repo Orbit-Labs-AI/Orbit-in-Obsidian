@@ -164,7 +164,7 @@ class ReminderView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     Object.assign(this, {
-      plugin, alive: false, generation: 0, shell: null, viewError: "", viewNote: "",
+      plugin, alive: false, reading: null, shell: null, viewError: "", viewNote: "",
       uid: `orbit-notify-${Math.random().toString(36).slice(2, 8)}`,
       excerpts: new Map(), byRow: new Map(), bodies: new WeakMap(), sized: new WeakMap(), texts: new BoundedMap(40),
       expanded: new Set(), records: new WeakMap(), banners: new Map(), loads: null, sizes: null, openedAt: 0, hasLive: false,
@@ -204,10 +204,10 @@ class ReminderView extends ItemView {
   }
   queue(delay = 60) {
     if (!this.alive) return;
-    if (!this.visible()) { this.redrawWhenShown = true; clearTimeout(this.timer); this.sleep(); return; }
+    if (!this.visible()) { this.redrawWhenShown = true; clearTimeout(this.timer); this.timer = null; this.sleep(); return; }
     this.redrawWhenShown = false;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { const w = this.busy(); if (w > 0) this.queue(w); else void this.render(); }, delay);
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; const w = this.busy(); if (w > 0) this.queue(w); else void this.render(); }, delay);
   }
   busy() { const idle = Date.now() - this.scrolled; return (this.gripping || this.pressing) && idle < 10000 ? 400 : Math.max(0, 400 - idle); }
   render(immediate = false) {
@@ -307,31 +307,53 @@ class ReminderView extends ItemView {
     return !err || err.notReady === true || err.code === loadState().LOAD_TIMEOUT_CODE || !safely(() => this.plugin.provider());
   }
   waitForIdentity() { clearTimeout(this.retryTimer); this.retryTimer = setTimeout(() => this.queue(), 1500); }
+  canKeep(actor) {
+    return Boolean(actor && actor === this.actor && this.shell?.list.isConnected && this.data) && !(this.stalled && Date.now() - this.stalled > 30000);
+  }
   async update(immediate) {
-    const gen = ++this.generation;
-    let live = null, liveActor = null;
-    const read = () => { live = safely(() => this.plugin.provider()); liveActor = safely(() => live?.getActor() || null); };
-    const kept = () => {
-      read();
-      return Boolean(live && liveActor && liveActor === this.actor && this.shell?.list.isConnected && this.data) && !(this.stalled && Date.now() - this.stalled > 30000);
-    };
-    read();
-    if (!safely(() => this.plugin.current(liveActor, live), false) && kept()) return this.stall();
-    if (this.actor && liveActor !== this.actor) this.resetShell();
+    const api = safely(() => this.plugin.provider()), actor = safely(() => api?.getActor() || null);
+    const ready = safely(() => this.plugin.current(actor, api), false);
+    if (!ready && this.canKeep(actor)) return this.stall();
+    if (this.actor && actor !== this.actor) this.resetShell();
+    if (immediate && ready && this.data?.api === api && this.data.actor === actor && !this.data.error) this.paint(this.data.rows, actor, api, "", true);
+    if (this.reading && this.reading.actor === actor && this.reading.api === api) {
+      this.reading.again = true;
+      return this.reading.done;
+    }
+    const read = this.reading = { actor, api };
+    read.done = this.refresh(read, immediate);
+    try { await read.done; }
+    finally {
+      if (this.reading === read) {
+        this.reading = null;
+        if (read.again) this.queue(0);
+      }
+    }
+  }
+  async refresh(read, immediate) {
     this.loads ||= loadState().createLoadState();
-    const loaded = await this.loads.request(() => this.plugin.snapshot(), { quiet: true, coalesce: true });
-    if (!this.alive || gen !== this.generation) return;
+    const loaded = await this.loads.request(() => this.plugin.snapshot(), { quiet: true });
+    if (read !== this.reading) return;
     let rows = [], error = "", actor, api;
     if (loaded.phase === "error" || !loaded.value) {
-      if (kept()) return this.stall();
+      if (this.canKeep(safely(() => this.plugin.provider()?.getActor()))) return this.stall();
       if (this.starting(loaded.error)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
       error = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
-    } else ({ rows, actor, api } = loaded.value);
+    } else {
+      ({ rows, actor, api } = loaded.value);
+      if (!this.plugin.sameIdentity(actor, api)) return this.queue();
+      await this.plugin.warmCommentThreads(this.plugin.activityEntries(actor, api, rows));
+      if (read !== this.reading) return;
+      if (!this.plugin.sameIdentity(actor, api)) return this.queue();
+    }
     if (this.actor && actor !== this.actor) this.resetShell();
     this.actor = actor;
     this.stalled = 0;
     clearTimeout(this.retryTimer);
     if (!error) this.hasLive = true;
+    this.paint(rows, actor, api, error, immediate);
+  }
+  paint(rows, actor, api, error, immediate) {
     const shell = this.ensureShell(), p = this.plugin, now = Date.now(), d = new Date(now);
     const dayStamp = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, rev = p.markRevision || 0;
     const activity = error ? [] : p.activityEntries(actor, api, rows);
@@ -351,19 +373,17 @@ class ReminderView extends ItemView {
       if (!error) this.activityUnreadMemo = um;
     }
     const data = {
-      actor, api, error, activity, todo: tm.todo, archived: lists.archived, tab: p.tab(), epoch: p.epoch,
+      actor, api, rows, error, activity, todo: tm.todo, archived: lists.archived, tab: p.tab(), epoch: p.epoch,
       rev, now, dayStamp, unread: um.unread, todoUnread: tm.todoUnread, roster: memberList(api),
-      failed: error ? 0 : p.failures(actor), generation: gen,
+      failed: error ? 0 : p.failures(actor),
     };
-    if (!error) {
-      await p.warmCommentThreads(activity);
-      if (!this.alive || gen !== this.generation) return;
-    }
     this.renderHeader(shell, data);
     this.renderStatus(shell, data);
-    if (!immediate && this.busy() > 0) { if (!error) p.publishSections(actor, data.todo, activity, api); return void this.queue(this.busy()); }
-    this.renderList(shell, data);
-    if (!error) { if (immediate) this.defer(() => p.publishSections(actor, data.todo, activity, api), 0); else p.publishSections(actor, data.todo, activity, api); }
+    if (!immediate && this.busy() > 0) this.queue(this.busy());
+    else this.renderList(shell, data);
+    if (error) return;
+    if (!immediate) return p.publishSections(actor, data.todo, activity, api);
+    this.defer(() => { if (this.data === data && p.sameIdentity(actor, api)) p.publishSections(actor, data.todo, activity, api); }, 0);
   }
   sleep() { clearInterval(this.clock); this.clock = null; }
   stall() {
@@ -1586,8 +1606,9 @@ class ReminderView extends ItemView {
   }
   async onClose() {
     this.alive = false;
-    this.generation++;
+    this.reading = null;
     for (const id of [this.timer, this.retryTimer, ...this.timers]) clearTimeout(id);
+    this.timer = this.retryTimer = null;
     this.timers.clear();
     for (const off of [...this.docCleanups]) off();
     this.docCleanups.clear();
