@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createControlsEnvironment } from "./helpers/controls-dom.mjs";
 import { loadOrbitModule } from "./helpers/kit-dom.mjs";
 
@@ -48,7 +49,9 @@ const reviewTimeline = (count = 2) => ({ kind: "review", lanes: ["alice"], event
 async function watchReview(t, identity, path) {
   const { trajectory } = setup(), clock = createClock(), { Events } = createComponentClasses(clock);
   clock.install(t);
-  const app = { ...appWith(identity), workspace: new Events(), vault: new Events() };
+  const app = printsAs(appWith(identity), describeApp);
+  app.workspace = new Events();
+  app.vault = new Events();
   const modal = await trajectory.openTrajectory(app, path);
   t.after(() => { modal.close(); clock.dispose(); });
   await clock.advance();

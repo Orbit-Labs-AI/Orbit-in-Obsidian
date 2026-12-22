@@ -21,7 +21,6 @@ const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
 const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { startedAt, homePage, namedPage } = require("./review-pages");
-const { reviewRoots } = require("../orbit-core/collab/history-paths");
 const notReady = () => Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
 const propsRefusal = (path, refused) => new Error(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
@@ -545,6 +544,7 @@ class ReviewService {
         }
       }
     }
+    const { reviewRoots } = require("../orbit-core/collab/history-paths");
     const comments = api.list("comment"), roots = reviewRoots(api, comments, file.path);
     for (const r of comments) {
       const root = roots.get(r.values.documentId);
