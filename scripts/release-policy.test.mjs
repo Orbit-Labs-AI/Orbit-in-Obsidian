@@ -49,6 +49,7 @@ function fixture(t) {
 
 function syncFixture(t) {
   const f = fixture(t);
+  f.git('config', 'core.autocrlf', 'false');
   const core = 'Obsidian/orbit-core/';
   const obsolete = core + (process.platform === 'win32' ? '旧 文件.js' : '旧\n文件.js');
   f.write(core + 'entry.js', 'team\n');
@@ -216,8 +217,9 @@ test('rejects unregistered paths and governance-only releases', t => {
   f.tool('orbit-personal', '0.0.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
   assert.throws(() => f.check(), /Unregistered/);
 });
-test('the repository lint settings and the shared notification source may accompany a release', t => {
+test('the repository line endings, lint settings and shared notification source may accompany a release', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1');
+  f.write('.gitattributes', '*.js text eol=lf\n');
   for (const file of ['.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml', '.jscpd.json']) f.write(file, '{}\n');
   f.write('Pi/pi-notify/shared/notification.js', 'module.exports = 1;\n');
   f.commit();

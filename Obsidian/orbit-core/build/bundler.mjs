@@ -1,7 +1,7 @@
 "use strict";
 
 import { createHash } from "node:crypto";
-import { copyFile, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
@@ -21,6 +21,8 @@ const BUNDLE_CLOSE = "\n};\nconst __orbitCache = new Map();\nfunction __orbitUse
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map(n => (n.startsWith("node:") ? n.slice(5) : `node:${n}`))]);
 const ESC_MAP = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", "0": "\0" };
 
+const normalizeEol = text => text.replaceAll("\r\n", "\n");
+const readText = async file => normalizeEol(await readFile(file, "utf8"));
 const shippedModules = new Map();
 const shippedStyleModules = new Map();
 let acornParser;
@@ -118,7 +120,7 @@ export function computeSuiteBuild({ suiteVersion, suiteDate, build = "", now = n
 }
 
 export async function readBuildLabel(sourceFile, name = "BUILD") {
-  const { tokens } = scanJavaScript(await readFile(sourceFile, "utf8"));
+  const { tokens } = scanJavaScript(await readText(sourceFile));
   for (let i = 0; i + 3 < tokens.length; i++) {
     const [kw, id, eq, lit] = tokens.slice(i, i + 4);
     if (kw.type !== "name" || kw.value !== "const" || id.value !== name || eq.value !== "=") continue;
@@ -159,7 +161,7 @@ export async function readKitStyleRules(stylesRoot) {
   let files;
   try { files = (await readdir(stylesRoot)).filter(f => f.endsWith(".css")).sort(); }
   catch (e) { if (e.code === "ENOENT") return rules; throw e; }
-  for (const f of files) for (const r of cssRuleTexts(await readFile(path.join(stylesRoot, f), "utf8"))) if (!rules.has(r)) rules.set(r, f);
+  for (const f of files) for (const r of cssRuleTexts(await readText(path.join(stylesRoot, f)))) if (!rules.has(r)) rules.set(r, f);
   return rules;
 }
 
@@ -243,7 +245,7 @@ export async function bundleCommonJs({
     if (modules.has(key)) return key;
     modules.set(key, "");
 
-    const raw = await readFile(canonical, "utf8"), ext = path.extname(canonical);
+    const raw = await readText(canonical), ext = path.extname(canonical);
     if (ext === ".json") {
       let parsed;
       try { parsed = JSON.parse(raw); } catch (e) { throw new Error(`Invalid JSON module ${key}: ${e.message}`); }
@@ -271,7 +273,7 @@ export async function bundleCommonJs({
 
   const entryKey = await collect(entryFile);
   const defs = [...modules].map(([id, code]) => `${modId(id)}: (module, exports) => {\n${code}\n}`).join(",\n");
-  const lic = license.trim() ? `/*\n${license.trim()}\n*/\n` : "";
+  const lic = license.trim() ? `/*\n${normalizeEol(license.trim())}\n*/\n` : "";
   const buildConst = suiteBuild ? `const __ORBIT_SUITE_BUILD__ = ${asciiJson(JSON.stringify(suiteBuild))};\n` : "";
   const footer = [
     "  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;",
@@ -283,7 +285,7 @@ export async function bundleCommonJs({
     "}",
     `module.exports = __orbitUse(${modId(entryKey)});\n`,
   ].join("\n");
-  const bundle = `${banner}\n${lic}"use strict";\n${buildConst}${BUNDLE_OPEN}${defs}${BUNDLE_CLOSE}${footer}`;
+  const bundle = `${normalizeEol(banner)}\n${lic}"use strict";\n${buildConst}${BUNDLE_OPEN}${defs}${BUNDLE_CLOSE}${footer}`;
 
   if (bannedPattern && bannedPattern.test(bundle)) throw new Error(`Bundle failed banned-content check: matched ${JSON.stringify(bundle.match(bannedPattern)?.[0] || "")}`);
   if (forbidChildProcess && bundle.includes("child_process")) throw new Error("Bundle must not reference child_process");
@@ -297,15 +299,15 @@ async function safeWriteFile(file, content) {
   await writeFile(file, content);
 }
 
-const readIfPresent = file => readFile(file, "utf8").catch(e => { if (e.code === "ENOENT") return null; throw e; });
+const readIfPresent = file => readText(file).catch(e => { if (e.code === "ENOENT") return null; throw e; });
 
 async function composedStylesheet(obsidianRoot, output, banner, kitRules, relPath) {
   const dir = path.join(obsidianRoot, output.parts);
   const parts = (await readdir(dir)).filter(f => f.endsWith(".css")).sort();
-  const raws = await Promise.all(parts.map(async f => ({ f, raw: await readFile(path.join(dir, f), "utf8") })));
+  const raws = await Promise.all(parts.map(async f => ({ f, raw: await readText(path.join(dir, f)) })));
   if (kitRules && relPath) assertOwnRulesOnly(relPath, raws.map(r => r.raw).join("\n"), kitRules);
   const css = raws.map(({ f, raw }) => `\n/* --- styles/${f} --- */\n${stripComments(raw, { language: "css" }).trimEnd()}\n`).join("");
-  return `${banner}\n${css}`;
+  return `${normalizeEol(banner)}\n${css}`;
 }
 
 export function bundleModuleIds(bundle) {
@@ -330,7 +332,7 @@ export async function runSuiteBuild({
 
   for (const m of mirrors) {
     if (!GENERATED_MIRRORS.includes(m)) throw new Error(`Unknown generated mirror ${JSON.stringify(m?.path)}; declare it in orbit-core/build/outputs.mjs`);
-    const text = generatedMirrorText(m.source, await readFile(path.join(repoRoot, m.source), "utf8"));
+    const text = generatedMirrorText(m.source, await readText(path.join(repoRoot, m.source)));
     const target = path.join(obsidianRoot, m.path);
     if (check || out) {
       if (await readIfPresent(target) !== text) throw new Error(`Stale generated mirror: ${m.path}${out ? "; run node build.mjs first" : ""}`);
@@ -355,12 +357,13 @@ export async function runSuiteBuild({
     const shipCss = genCss ?? await readIfPresent(styleTarget);
     if (!genCss && shipCss !== null) assertOwnRulesOnly(`${name}/${PLUGIN_STYLESHEET_FILE}`, shipCss, kitRules);
 
-    const manifest = JSON.parse(await readFile(path.join(obsidianRoot, name, "manifest.json"), "utf8"));
+    const manifestText = await readText(path.join(obsidianRoot, name, "manifest.json"));
+    const manifest = JSON.parse(manifestText);
     if (out) {
       const folder = path.resolve(out, manifest.id);
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, "main.js"), result.bundle);
-      await copyFile(path.join(obsidianRoot, name, "manifest.json"), path.join(folder, "manifest.json"));
+      await writeFile(path.join(folder, "manifest.json"), manifestText);
       if (shipCss !== null) await writeFile(path.join(folder, PLUGIN_STYLESHEET_FILE), shipCss);
       console.log(`Built ${name} into ${folder}`);
       built.push({ name, id: manifest.id, hash: result.hash });
