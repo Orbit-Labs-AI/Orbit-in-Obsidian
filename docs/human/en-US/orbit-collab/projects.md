@@ -4,12 +4,12 @@ added: 2026-12-23
 
 # Projects and GitHub
 
-English | [简体中文](../../zh-CN/orbit-collab/projects.md)
+English | [简体中文](../../zh-CN/orbit-collab/projects.md) · [Contract](../../../agent/orbit-collab/contract/projects.md)
 
 > [!CAUTION]
-> An agent wrote this guide from the source code. It is open for review by the team.
+> An agent wrote this guide from the source code. No person has reviewed it yet.
 
-Orbit Projects shows the issues and pull requests of a GitHub repository beside the notes of its project folder. You read, answer and review them with your own GitHub account, and you publish finished pages as pull requests. The exact rules are in the [contract](../../../agent/orbit-collab/contract/projects.md).
+Orbit Projects shows the issues and pull requests of a GitHub repository beside the notes of its project folder. You read, answer and review them with your own GitHub account, and you publish finished pages as pull requests.
 
 ## Connect your account
 

@@ -4,12 +4,12 @@ added: 2026-12-23
 
 # 项目与 GitHub
 
-[English](../../en-US/orbit-collab/projects.md) | 简体中文
+[English](../../en-US/orbit-collab/projects.md) | 简体中文 · [契约](../../../agent/orbit-collab/contract/projects.zh-CN.md)
 
 > [!CAUTION]
-> 本指南由 Agent 根据源码撰写，待团队审阅。
+> 本指南由 Agent 根据源码撰写，还没有人审阅过。
 
-Orbit Projects 把 GitHub 仓库的议题和拉取请求显示在项目文件夹的笔记旁边。你用自己的 GitHub 账号阅读、回复和审阅，也可以把定稿的页面发布为拉取请求。准确的规则见[契约](../../../agent/orbit-collab/contract/projects.zh-CN.md)。
+Orbit Projects 把 GitHub 仓库的议题和拉取请求显示在项目文件夹的笔记旁边。你用自己的 GitHub 账号阅读、回复和审阅，也可以把定稿的页面发布为拉取请求。
 
 ## 连接账号
 
