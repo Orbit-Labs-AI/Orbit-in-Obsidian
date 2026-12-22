@@ -124,7 +124,7 @@ async function seedJournalDir(baseDir, eventCount) {
 }
 
 describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", () => {
-  it("loads a 10,000-event store with bounded I/O and reuses its task list across queries", async () => {
+  it("loads a 10,000-event store with bounded I/O and reuses its task records across queries", async () => {
     const prevLayout = layout.currentLayout();
     layout.setLayout(2);
     layout.setStoreRoot("Collaboration");
@@ -154,7 +154,7 @@ describe("Tier 4 extreme stress & performance regression suite (TR-47..TR-49)", 
             for (let i = 0; i < 100; i++) {
               const tasks = journal.list("task");
               first ??= tasks;
-              assert.ok(tasks === first, "an unchanged store reuses its list");
+              assert.ok(tasks.length === first.length && tasks.every((task, index) => task === first[index]), "an unchanged store reuses its records");
               seen += tasks.length;
               if (tasks.length) {
                 const one = journal.get("task", tasks[i % tasks.length].id);

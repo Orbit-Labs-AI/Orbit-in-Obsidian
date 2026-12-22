@@ -36,7 +36,7 @@ export function openStore({ files = {}, folder = "", now, login = "alice", admin
       const layout = program.source("orbit-core/collab/store-layout.js");
       layout.setStoreRoot("Collaboration");
       layout.setLayout(2);
-      const { Journal } = program.source("orbit-collab-core/core.js");
+      const { Journal } = program.source("orbit-core/collab/journal.js");
       const adapter = createAdapter(disk, { clock: program.time });
       for (const name of CALLS) {
         const call = adapter[name];

@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal, createSandbox } = require("./load.cjs");
-const core = require("../core");
+const { newId } = require("../../orbit-core/runtime/ids");
 
 class Node {
   constructor(tag, document) {
@@ -173,8 +173,8 @@ test("Duplicate task titles get human-readable context and stable disambiguation
     { source: { path: "Notes/Review.md", line: 3 } },
     { source: { path: "Notes/Review.md", line: 9 } },
     {}, {},
-  ].map(extra => ({ id: core.newId(), values: { title: "Review proposal", project: "Launch" }, conflicts: {}, ...extra }));
-  tasks.push({ id: core.newId(), values: { title: "Review proposal — Launch (1)" }, conflicts: {} });
+  ].map(extra => ({ id: newId(), values: { title: "Review proposal", project: "Launch" }, conflicts: {}, ...extra }));
+  tasks.push({ id: newId(), values: { title: "Review proposal — Launch (1)" }, conflicts: {} });
   const entries = Decisions.tasksFor({ list: () => tasks });
   assert.equal(new Set(entries.map(task => task.title)).size, 5);
   assert.ok(entries.some(task => task.title.includes("Notes/Review.md:4")));
@@ -184,7 +184,7 @@ test("Duplicate task titles get human-readable context and stable disambiguation
 });
 
 function decisionFixture(t) {
-  const id = core.newId();
+  const id = newId();
   const record = { id, kind: "decision", heads: ["revision"], conflicts: {}, values: { owner: "alice", title: "Which approach?", status: "open",
     options: [{ id: "a", label: "First approach" }, { id: "b", label: "Second approach" }], allowOther: true, mode: "single", eligible: [], quorum: 1, closesAt: "", outcome: "", rationale: "", taskId: "" } };
   const ballot = { id: `${id}--bob`, conflicts: {}, history: [], values: { owner: "bob", decisionId: id, choices: ["a"], otherText: "", withdrawn: false } };
@@ -249,7 +249,7 @@ test("Decision read failures disable Advanced writes while leaving refresh and c
 
 test("Outcome application shows the option label instead of its internal ID", async t => {
   const { plugin, api, record } = decisionFixture(t); const get = api.get;
-  record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = core.newId();
+  record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = newId();
   api.get = (kind, id) => kind === "task" ? { values: { title: "Linked task", status: "todo" } } : get(kind, id);
   const modal = new Decisions.ApplyOutcomeModal(plugin, record.id); modal.onOpen();
   await new Promise(resolve => setImmediate(resolve));

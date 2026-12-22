@@ -168,7 +168,7 @@ function fixture(options = {}) {
   };
   factory((name) => {
     if (name === "obsidian") return obsidian;
-    if (name === "./core" || name === "../../orbit-core/collab/journal") return core;
+    if (name === "../../orbit-core/collab/journal") return core;
     if (overrides[name]) return overrides[name];
     if (name.startsWith("node:")) return require(name);
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {

@@ -20,11 +20,9 @@
       "modulesEvaluated": 112
     },
     "bootModules": [
-      "orbit-collab-core/core.js",
       "orbit-collab-core/store-layout.js",
       "orbit-core/collab/comment-anchor.js",
       "orbit-core/collab/core-constants.js",
-      "orbit-core/collab/core.js",
       "orbit-core/collab/decisions-tally.js",
       "orbit-core/collab/document-metadata.js",
       "orbit-core/collab/journal.js",

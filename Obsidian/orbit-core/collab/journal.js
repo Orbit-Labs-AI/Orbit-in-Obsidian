@@ -259,18 +259,14 @@ class Journal {
   }
   teamSettings() { try { return C.teamOf(this.team()); } catch { return C.teamOf(null); } }
   notices() { return clone([...this.notes, ...this.passNotes]); }
+  _ofKind(kind) { return this._idx("_byKind", this.records, r => r.kind).get(kind) || C.NONE; }
   list(kind) {
-    const cache = this._byKindAttr;
-    if (cache && cache.r === this.records && cache.a === this.adminReceipts) {
-      return cache.m.get(kind) || C.NONE;
-    }
-    const by = this._idx("_byKind", this.records, r => r.kind), m = new Map();
-    const hasAdmin = this.adminReceipts.size > 0;
-    for (const [k, arr] of by) {
-      m.set(k, Object.freeze(hasAdmin ? arr.map(r => this.attributed(r)) : arr.map(r => (Object.isFrozen(r) ? r : freeze(r)))));
-    }
-    this._byKindAttr = { r: this.records, a: this.adminReceipts, m };
-    return m.get(kind) || C.NONE;
+    const { records, adminReceipts, _lists: was } = this;
+    const admins = [...this._idx("_byAdmin", adminReceipts, r => r.admin).keys()].filter(l => this.isAdmin(l)).join();
+    if (was?.records !== records || was.adminReceipts !== adminReceipts || was.admins !== admins) this._lists = { records, adminReceipts, admins, kinds: new Map() };
+    const { kinds } = this._lists;
+    if (!kinds.has(kind)) kinds.set(kind, this._ofKind(kind).map(r => this.attributed(r)));
+    return [...kinds.get(kind)];
   }
   revision() {
     if (this._rev?.r !== this.records || this._rev.a !== this.adminReceipts) {
@@ -1560,11 +1556,7 @@ class Journal {
     for (const f of this._flagged.get(`decision/${id}`) || []) if (f.flag === "tiebreak" && f.actor === brk && cmpTime(f.at, since) > 0 && cmpTime(f.at, lat) > 0) lat = f.at;
     return lat;
   }
-  decisionBallots(id) {
-    const out = [];
-    for (const r of this.records.values()) if (r.kind === "ballot" && (r.values.decisionId === id || r.id.startsWith(`${id}--`))) out.push(r);
-    return out;
-  }
+  decisionBallots(id) { return (this._idx("_byDecision", this._ofKind("ballot"), r => r.id.slice(0, 36)).get(id) || C.NONE).map(r => this.attributed(r)); }
   mutate(kind, id, patch, options = {}) {
     return this._change(async () => {
       await this.prepare(() => P.refKeys(kind, id, { ...this.records.get(`${kind}/${id}`)?.values, ...(plain(patch) ? patch : {}) }));

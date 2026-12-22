@@ -358,7 +358,6 @@ test("The ribbon item's id does not depend on the interface language; its toolti
 test("Loading the plugin evaluates no view panel, dialog or view option until a view or dialog needs it", async () => {
   const srcDir = path.resolve(__dirname, "../src"), evaluated = new Set();
   const host = createHost();
-  const core = require("../../orbit-collab-core/core.js");
   const cache = new Map();
   const load = filename => {
     filename = path.resolve(filename);
@@ -368,7 +367,6 @@ test("Loading the plugin evaluates no view panel, dialog or view option until a 
     evaluated.add(filename);
     const localRequire = name => {
       if (name === "obsidian") return host;
-      if (name === "./core") return core;
       if (!name.startsWith(".")) return require(name);
       let target = path.resolve(path.dirname(filename), name);
       if (!path.extname(target)) target += ".js";

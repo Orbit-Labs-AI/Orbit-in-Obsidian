@@ -3,7 +3,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
 const { loadLocal, createSandbox } = require("./load.cjs");
 const notices = [];
 const host = { Plugin: class {}, PluginSettingTab: class {}, Modal: class { constructor(app) { this.app = app; } }, ItemView: class {}, MarkdownRenderChild: class {},
@@ -21,7 +22,7 @@ function fixture() {
     exists: async p => dirs.has(p) || files.has(p), mkdir: async p => { dirs.add(p); },
     list: async () => ({ files: [...files.keys()], folders: [] }), read: async p => files.get(p), write: async (p, value) => { files.set(p, value); },
   };
-  const journal = new core.Journal({ adapter, actor: () => actor });
+  const journal = new Journal({ adapter, actor: () => actor });
   const api = { version: 1, workspace: { version: 1 }, getActor: () => actor, refresh: () => journal.refresh(), get: (...args) => journal.get(...args),
     list: (...args) => journal.list(...args), errors: () => journal.errors(), mutate: (...args) => journal.mutate(...args) };
   return { journal, api, files, as: value => { actor = value; }, app: { plugins: { plugins: { "orbit-identity": { api } } } } };
@@ -39,11 +40,11 @@ function viewWith(f) {
 }
 
 test("board filters combine AND, symbolic Me, archived and conflict exclusion", () => {
-  const record = { id: core.newId(), values: task(), conflicts: {} };
+  const record = { id: newId(), values: task(), conflicts: {} };
   const state = { filters: boardUi.emptyFilters() };
   state.filters.assignee = "@me"; assert.equal(boardUi.matches(record, state, "alice"), true);
   assert.equal(boardUi.matches(record, state, null), false);
-  const other = { id: core.newId(), values: { ...task(), assignee: "bob", owner: "alice", editors: ["alice"] }, conflicts: {} };
+  const other = { id: newId(), values: { ...task(), assignee: "bob", owner: "alice", editors: ["alice"] }, conflicts: {} };
   assert.equal(boardUi.matches(other, state, "alice"), false);
   other.values.status = "in-review"; assert.equal(boardUi.matches(other, state, "alice"), true);
   state.filters.priority = "urgent"; assert.equal(boardUi.matches(record, state, "alice"), false);
@@ -59,14 +60,14 @@ test("board rank gaps and priority ordering are deterministic", () => {
   assert.deepEqual(records.sort(boardUi.compareTasks("priority")).map(r => r.values.priority), ["urgent", "high", "low"]);
 });
 test("delayed-refresh reorder cannot reopen a newly completed task", async () => {
-  const f = fixture(), id = core.newId(); const rendered = await f.api.mutate("task", id, task());
+  const f = fixture(), id = newId(); const rendered = await f.api.mutate("task", id, task());
   const { view, plugin } = viewWith(f);
   plugin.readyProvider = async () => { await f.api.mutate("task", id, { status: "done" }); return f.api; };
   await assert.rejects(view.move(id, "todo", null, rendered.heads, true), /changed since/);
   assert.equal(f.api.get("task", id).values.status, "done"); assert.equal(f.files.size, 2);
 });
 test("rank-only action never changes assignment and explicit move uses revision guard", async () => {
-  const f = fixture(), id = core.newId(); const rendered = await f.api.mutate("task", id, task());
+  const f = fixture(), id = newId(); const rendered = await f.api.mutate("task", id, task());
   const { view } = viewWith(f); view.state.groupBy = "assignee";
   await assert.rejects(view.move(id, "bob", null, rendered.heads, true), /will not change/);
   await view.move(id, "bob", null, rendered.heads);
@@ -92,10 +93,10 @@ test("decision insertion remains bound to the original editor and refuses change
   text = "Original"; context.file = { ...file }; assert.throws(source.assertCurrent, /original note/);
 });
 test("decision application rechecks the outcome at the final legacy task append", async () => {
-  const f = fixture(), taskId = core.newId(), id = core.newId();
+  const f = fixture(), taskId = newId(), id = newId();
   const linked = await f.api.mutate("task", taskId, task());
   const closed = await f.api.mutate("decision", id, { ...decision(), taskId, status: "closed", outcome: "a" });
-  f.api.workspace.audit = async () => core.newId();
+  f.api.workspace.audit = async () => newId();
   const mutate = f.api.mutate;
   f.api.mutate = async (kind, ...args) => {
     if (kind === "task") await mutate("decision", id, { status: "open" });
