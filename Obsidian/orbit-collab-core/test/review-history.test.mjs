@@ -205,6 +205,23 @@ for (const isRenamed of [false, true]) for (const [line, rewrite] of [["its line
   });
 }
 
+for (const isCommitted of [false, true]) test(`an approval of the next version of a waiting page counts on every device although it was renamed ${isCommitted ? "a moment ago" : "before its first commit, which only one device knows"}`, async t => {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), git = recordedHistory(team), session = { team, alice, bob, git };
+  await git.commit(["A", PAGE]);
+  const { decisionId } = await alice.run(reviews => reviews.request(PAGE));
+  await git.commit(["M", PAGE]);
+  alice.remove(PAGE);
+  await git.commit(["D", PAGE]);
+  alice.write(PAGE, pageText(["bob"], { body: REWRITTEN }));
+  if (isCommitted) await git.commit(["A", PAGE]); else await team.sync();
+  bob.rename(PAGE, OLD);
+  if (!isCommitted) await git.commit(["A", OLD]);
+  await bob.step("approved", { file: OLD, expected: "pending" });
+  await git.commit(isCommitted ? ["R", PAGE, OLD] : ["M", OLD]);
+  await shows(session, OLD, "approved, round 1");
+  assert.deepEqual(new Set(team.devices.map(device => [device.row(OLD).decisionId === decisionId, device.row(OLD).requester].join())), new Set([isCommitted ? "true,alice" : "false,"]), "the review goes on only where every device can see it");
+});
+
 test("an approval of a page that was written anew counts although the reviewer's clock is behind its deletion", async t => {
   const session = await writtenAnew(t, { bobsClock: -10 * MINUTE }), { bob, git } = session;
   await bob.step("approved", { expected: "pending" });

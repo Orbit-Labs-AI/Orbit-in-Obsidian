@@ -43,17 +43,17 @@ function successorOf({ named, own, began, left }, holders, { history, reviewAt }
 }
 
 function pageOfReview(decision, holders, { locate = path => path, reviewAt = () => null, lastStepAt = beganAt, isApproved = () => true, ...sources } = {}) {
-  const history = historyOf(sources), linked = linkedPath(decision?.values?.rationale), outlives = end => !isApproved(decision) || end.at < lastStepAt(decision);
+  const history = historyOf(sources), linked = linkedPath(decision?.values?.rationale), asked = beganAt(decision), outlives = end => !isApproved(decision) || end.at < lastStepAt(decision);
   const follow = (named, began) => {
-    const since = began - began % SECOND, own = placeSince(named, began, { history, locate }), page = locate(own);
-    const left = history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since), ends = history.deletionsAt(own, since), isAtName = Boolean(page) && samePath(own, named);
+    const since = began - began % SECOND, own = placeSince(named, began, { history, locate }), page = locate(own), isShared = step => step.sha || began === asked || !history.eventsOf(own).length;
+    const left = history.stepsTo(own).find(step => samePath(step.from, named) && step.at >= since && isShared(step)), ends = history.deletionsAt(own, since), isAtName = Boolean(page) && samePath(own, named);
     if (page && (left || (isAtName && !ends.length))) return { page: successorOf({ named, own, began, left }, holders, { history, reviewAt }) || page, began };
     const heirs = heirsOf({ named, own, began, ends }, holders, history);
     if (heirs.length) return { page: heirs.length === 1 ? heirs[0] : "", began };
     const next = ends.length && outlives(ends[0]) ? follow(own, ends[0].at + SECOND) : null;
     return next?.page && (!holders.length || holders.includes(next.page)) ? next : { page: "", began, mayGuess: isAtName || !ends.length };
   };
-  const { page, began, mayGuess } = linked ? follow(linked, beganAt(decision)) : { page: holders.length === 1 ? holders[0] : "", began: beganAt(decision) };
+  const { page, began, mayGuess } = linked ? follow(linked, asked) : { page: holders.length === 1 ? holders[0] : "", began: asked };
   const unread = mayGuess ? holders.filter(path => !birthOf(history.eventsOf(path), path)) : [];
   return unread.length === 1 ? { page: unread[0], isSure: false, began } : { page, isSure: history.isRead(), began };
 }
