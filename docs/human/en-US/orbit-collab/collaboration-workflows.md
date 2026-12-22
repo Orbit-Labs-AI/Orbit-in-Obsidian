@@ -74,6 +74,8 @@ Agents post notices through the agent bridge in their operator's name; such a no
 
 Feedback belongs next to the exact sentence under discussion, not buried in a chat channel. Selecting any passage in a note lets you attach an **Orbit Comments** thread directly in the right editor margin:
 
+- **Who can join**: Once Orbit Identity recognizes you, you can comment, reply and react on any shared page you can see, even if only the owner or selected participants can edit it. For example, a reviewer can select a sentence and explain a requested change without editing the page.
+- **Who can change a thread**: Only the author can edit a comment’s text. The person who started the thread or an admin can resolve or reopen it. To move an existing comment to another passage, you must be able to edit the target page.
 - **Sticky-note margin cards**: Compact margin cards sit alongside the anchored paragraph so prose stays clean and free of inline markup pollution; clicking a card expands replies and emoji reactions.
 - **Resilient quote + context anchoring**: Threads bind to both the quoted phrase and surrounding document context. As teammates edit nearby paragraphs, anchors track the sentence automatically; if the original passage is deleted completely, the thread marks itself orphaned and can be reattached to a new selection in one click.
 - **Instant sending and kept drafts**: A sent comment shows in place at once, marked as saving. If saving fails, the text returns to the editor with the reason, or the comment offers **Retry** and **Edit**. Unsent comments and replies survive a plugin update, kept on this device for your account, and the margin's **Unresolved / All** choice is kept per account.

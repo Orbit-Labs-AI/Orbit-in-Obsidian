@@ -351,9 +351,25 @@ class CommentsService {
     return r && !conflict(r) ? this.locate(r.id, r.values.anchor).doc || null : null;
   }
 
+  canDiscuss(doc, actor) {
+    return Boolean(doc && this.healthy() && !conflict(doc) && this.validDocument(doc)
+      && validLogin(actor) && actor === this.actor() && this.memberIds()?.has(actor) !== false);
+  }
+
+  canPosition(doc, actor) {
+    if (!canEdit(doc, actor)) return false;
+    const policy = this.workspace.recordedOf?.(doc.source.path);
+    return !policy || canEdit(policy, actor);
+  }
+
   journalSource(values, id) {
     const d = this.sourceFor(values, id);
-    if (d) return d;
+    if (d) {
+      if (!this.canDiscuss(d, this.actor())) return null;
+      const prev = this.comment(id)?.values;
+      if (prev && (!equal(prev.anchor, values.anchor) || !equal(prev.range, values.range))) return this.canPosition(d, this.actor()) ? d : null;
+      return { id: values.documentId, values: { permission: "team" }, conflicts: {} };
+    }
     const o = this.lifecycleWrites.get(id);
     return o ? { id: values.documentId, values: { owner: o, permission: "owner" }, conflicts: {} } : null;
   }
@@ -382,7 +398,7 @@ class CommentsService {
     if (!raw.length) return raw;
     const key = root.values.anchor?.documentKey || "";
     const allowed = memberSet || this.memberIds();
-    return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && canEdit(doc, h.writer));
+    return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && this.canPosition(doc, h.writer));
   }
 
   deviceId() {
@@ -398,7 +414,7 @@ class CommentsService {
 
   canHint(id) {
     const r = this.comment(id), d = r ? this.locate(id, r.values.anchor).doc : null;
-    return Boolean(d && this.healthy() && canEdit(d, this.actor()));
+    return this.canDiscuss(d, this.actor()) && this.canPosition(d, this.actor());
   }
 
   async refresh({ scan = false } = {}) {
@@ -726,7 +742,7 @@ class CommentsService {
     const root = this.comment(id);
     if (!root || conflict(root) || anchorIdentity(root.values.anchor) !== intent.anchor) return false;
     const live = this.locate(id, root.values.anchor).doc;
-    return live?.file === doc.file && live.source.path === doc.source.path && canEdit(live, intent.actor);
+    return live?.file === doc.file && live.source.path === doc.source.path && this.canDiscuss(live, intent.actor) && this.canPosition(live, intent.actor);
   }
 
   queueHint(id, target, delay) {
@@ -746,7 +762,7 @@ class CommentsService {
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== id
       || root.values.anchor?.kind !== "range" || root.values.resolved || intent.choice?.pending) return false;
     const doc = this.locate(id, root.values.anchor).doc;
-    if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
+    if (!this.canDiscuss(doc, actor) || doc.source.path !== target.path || !this.canPosition(doc, actor)) return false;
     const current = () => this.hintCurrent(id, intent, doc) && !this.comment(id).values.resolved && this.hints.revision(id) === intent.hints;
     if (!current()) return false;
     const raw = await this.app.vault.read(doc.file);
@@ -895,7 +911,7 @@ class CommentsService {
     if (!this.healthy()) return false;
     const r = this.targetRec(kind, id), actor = this.actor();
     if (kind === "decision" && decisionLinks().decisionFrozen(this.app, r)) return false;
-    return kind === "document" ? Boolean(r && (!conflict(r) || this.ownerConflictOk(kind, r)) && canEdit(this.sourceFor(r.values, id), actor)) : canEdit(r, actor);
+    return kind === "document" ? Boolean(r && (!conflict(r) || this.ownerConflictOk(kind, r)) && this.canDiscuss(this.sourceFor(r.values, id), actor)) : canEdit(r, actor);
   }
 
   async capture({ path, expectedHash, from = 0, to = 0, mode = "text" }) {
@@ -931,12 +947,14 @@ class CommentsService {
     if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) {
       throw new Error("Source revision changed. Refresh and review before commenting.");
     }
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    assertCanEdit(doc, actor);
+    const check = () => {
+      this.workspace.assertSourceEditor(doc, doc.file, actor);
+      if (!this.canDiscuss(doc, actor)) throw err("Orbit could not confirm your team membership, so the discussion is unchanged.", "FORBIDDEN");
+    };
+    check();
     const raw = await this.app.vault.read(doc.file);
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+    check();
+    if (digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
     return raw;
   }
 
@@ -964,7 +982,15 @@ class CommentsService {
       }
       throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
     }
-    const raw = await this.verify(doc, actor, options.expectedSourceHash);
+    const verifySource = async () => {
+      const raw = await this.verify(doc, actor, options.expectedSourceHash);
+      if (prev && (Object.hasOwn(patch, "anchor") || Object.hasOwn(patch, "range"))) {
+        assertCanEdit(doc, actor);
+        assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+      }
+      return raw;
+    };
+    const raw = await verifySource();
     if (patch.anchor) {
       validateAnchor(patch.anchor);
       if (!equal(captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey }), patch.anchor)) {
@@ -980,7 +1006,7 @@ class CommentsService {
         if (!prev && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
         if (!prev && !heads(this.comment(values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
       }
-      await this.verify(doc, actor, options.expectedSourceHash);
+      await verifySource();
       if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
       await options.beforeWrite?.();
     };
@@ -1144,7 +1170,7 @@ class CommentsService {
     if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
     const doc = this.locate(id, root.values.anchor).doc;
     if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
-    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
+    if (!this.canDiscuss(doc, actor) || !this.canPosition(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
     clearTimeout(this.hintQueue.get(id)?.timer);
     this.hintQueue.delete(id);
     this.clearConfirmation(id);
