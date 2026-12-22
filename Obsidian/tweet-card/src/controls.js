@@ -95,9 +95,10 @@ async function rewriteNote(plugin, path, find, edit) {
   };
   check();
   const { saveOpenNote, OPEN_NOTE_CHANGED } = require('../../orbit-core/storage/open-editor');
+  const { processNote } = require('../../orbit-core/storage/note-text');
   if (plugin.app.workspace?.getLeavesOfType && await saveOpenNote(plugin.app, file) === 'changed') throw refused(t(OPEN_NOTE_CHANGED));
   let changed = false;
-  await plugin.app.vault.process(file, text => {
+  await processNote(plugin.app.vault, file, text => {
     check();
     const lines = text.split('\n');
     const found = find(lines, text);
