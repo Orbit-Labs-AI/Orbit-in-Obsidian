@@ -10,10 +10,10 @@ import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
 const { createTransport } = createRequire(import.meta.url)("../src/github.js");
 const MINUTE = 60_000, realNow = Date.now;
 function timeTravel(t) {
-  let ahead = 0;
+  let at = realNow();
   t.after(() => { Date.now = realNow; });
-  Date.now = () => realNow() + ahead;
-  return ms => { ahead += ms; };
+  Date.now = () => at;
+  return ms => { at += ms; };
 }
 const asked = number => pullRequest("o/r", number, { author: "alice", requested: ["alice"] });
 
@@ -42,6 +42,19 @@ test("an Obsidian that starts while GitHub cannot be reached fills the review in
   h.fake.state.offline = false;
   await h.wait(20);
   assert.equal(h.plugin.collab.reviewRows().length, 1);
+});
+
+test("a search that reached nobody does not use up the review inbox's five minutes", async t => {
+  const h = await open(t, { pulls: [asked(5)] }, { open: false });
+  h.fake.state.offline = true;
+  h.plugin.start();
+  await h.settle();
+  h.fake.state.offline = false;
+  await h.wait(1);
+  assert.equal(h.plugin.collab.reviewRows().length, 1);
+  h.fake.reset();
+  await h.wait(4);
+  assert.equal(h.fake.log.length, 0, "an answered search does");
 });
 
 test("a first list that met a dropped connection fills by itself when GitHub answers again", async t => {

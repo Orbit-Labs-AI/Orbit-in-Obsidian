@@ -84,6 +84,20 @@ test("the rows of an unfinished first load say that they are only part, outlast 
   assert.equal(banner(), "");
 });
 
+test("a list that had loaded only in part is read again after the member's own action on one of its items", async t => {
+  const pulls = Array.from({ length: 140 }, (_, i) => pullRequest("o/r", 200 - i, { author: "alice" }));
+  const fake = createFakeGitHub({ repos: { "o/r": { pulls } } }), send = fake.request;
+  let broken = true;
+  fake.request = async q => broken && /page=2/.test(q.url) ? { status: 503, headers: {}, text: "{}" } : send(q);
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  assert.equal(h.plugin.data.list({ repo: "o/r" }).items.length, 100);
+  broken = false;
+  h.plugin.afterOwnAction(h.plugin.projects()[0], 200, "pull");
+  await h.settle();
+  assert.equal(h.plugin.data.list({ repo: "o/r" }).items.length, 140);
+});
+
 test("a server error during a quiet check leaves the known checks readable and offers Retry", async t => {
   const pull = pullRequest("o/r", 9, { author: "alice" });
   const runs = { [pull.head.sha]: [{ id: 1, name: "build", status: "completed", conclusion: "success" }, { id: 2, name: "tests", status: "in_progress" }] };

@@ -1564,8 +1564,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return dedupe(running, "inbox", async () => {
         const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(r => REPO_RE.test(String(r || ""))).map(String))];
         syncAccount();
-        const gh = wanted.length && connected() ? await client({ background, group: "inbox" }) : null;
-        if (!gh) return null;
+        if (!wanted.length || !connected()) return null;
+        const gh = await readyClient(null, { background, group: "inbox" });
         const prev = await ensureInbox();
         const used = {};
         const rows = new Map();
