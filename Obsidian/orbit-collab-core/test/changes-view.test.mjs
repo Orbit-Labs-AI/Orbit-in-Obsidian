@@ -206,6 +206,24 @@ describe("the changes view", () => {
     assert.equal(view.unseen.length, 0);
   });
 
+  it("the net diff reads the merged page under its current name when the newest edit came from the old path", async t => {
+    const history = linearHistory({ editors: ["alice", "carol"], head: sha(9) }), git = fakeGit(history);
+    const [base, rename, offline] = history.commits(), path = "Plan.md", oldPath = "Old.md";
+    base.paths[0].path = oldPath;
+    rename.paths = [{ status: "R", oldPath, path }];
+    offline.paths = [{ status: "M", path: oldPath, oldPath }];
+    offline.parents = [base.sha];
+    git.reachable = async () => new Set([offline.sha]);
+    history.text = spec => spec === sha(9) + ":" + path ? "merged\n" : spec === rename.sha + ":" + path ? "before\n" : null;
+    const h = harness({ files: [path], git });
+    const look = { path, head: rename.sha, at: Date.UTC(2026, 10, 2), actor: "bob" };
+    const view = await h.open({ path, since: look.at, look });
+    t.after(async () => { await view.onClose(); h.changes.flushSeen(h.app); });
+    assert.equal(view.sinceChange.path, path);
+    assert.equal(view.model.diff.b[0], "merged");
+    assert.equal(view.unseen[0].path, oldPath);
+  });
+
   it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
     const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
     const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
@@ -355,14 +373,40 @@ describe("the changes view", () => {
     view.pick(other.dataset.key);
     await settle(3);
     assert.equal(view.pane.dataset.loadPhase, "refreshing");
-    assert.ok(caption.isConnected);
+    await view.loadComments();
+    assert.ok(caption.isConnected, "the first empty comment lookup keeps the displayed diff");
     assert.equal(view.pane.classList.contains("is-busy"), false);
     assert.equal(view.pane.querySelector(".orbit-ui-skeleton"), null);
     releaseBlobs();
     view.git.blobs = blobs;
     await settle();
     assert.equal(view.pane.dataset.loadPhase, "ready");
+    const comments = [{ id: "c1", createdAt: view.selection().change.at, body: "Check this" }];
+    h.app.plugins.plugins["orbit-identity"].api.comments = { pathThreads: async () => [{ id: "t1", comments }] };
+    await view.loadComments();
+    assert.ok(view.pane.querySelector(".orbit-changes-comment"));
+    comments.length = 0;
+    await view.loadComments();
+    assert.ok(!view.pane.querySelector(".orbit-changes-comment"));
     await view.onClose();
+  });
+
+  it("the history rail explains the commit limit even when a long editing session fills just one row", async t => {
+    const history = linearHistory({ editors: Array(300).fill("alice"), gapMinutes: 1, slots: 1 });
+    const commits = history.commits();
+    history.commits = (path, limit) => commits.slice(-limit);
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    t.after(() => view.onClose());
+    assert.equal(view.historyLimit, 300);
+    assert.equal(view.all.length, 1);
+    const note = () => view.rail.querySelector(".orbit-changes-note");
+    assert.match(note()?.textContent || "", /300/);
+    view.setRange("all");
+    assert.equal(view.rail.querySelectorAll(".orbit-changes-note").length, 1);
+    commits.splice(0, 2);
+    await view.read({ keep: true });
+    assert.ok(!note());
   });
 
   it("a HEAD move that does not touch the note costs one diff limited to the note's names and no new history read", async () => {
