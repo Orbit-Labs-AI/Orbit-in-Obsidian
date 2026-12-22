@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
-import { createTeam, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
+import { createTeam, PLUGIN_FOLDER, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
 
 const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
 const TASK = { id: createHash("sha256").update("a task").digest("hex"), kind: "task", targetId: "t-1", category: "assignment", title: "Plan the trip", reason: "Assigned to you" };
@@ -21,6 +21,44 @@ async function readAndUnread(t) {
   await team.clock.advance(20 * MINUTE);
   return { team, bob };
 }
+
+it("an unreadable preferences file stays intact through a restart and ordinary reminders, then a restored file takes effect", async t => {
+  let pending = [];
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob", "bob", { reminders: () => pending });
+  const file = `${PLUGIN_FOLDER}/data.json`, broken = '{"foldMinutes":120,"kinds":';
+  await team.clock.until(bob.plugin.delivery.settings({ foldMinutes: 120, kinds: { edit: false } }));
+  const original = bob.disk.text(file);
+  bob.disk.outside.write(file, broken);
+  await bob.restart();
+  pending = [TASK];
+  await bob.cycle({ force: true });
+  assert.ok(JSON.parse(bob.disk.text(bob.stateFile)).actors.bob.receipts[TASK.id]);
+  assert.equal(bob.disk.text(file), broken);
+  assert.ok(bob.disk.paths(PLUGIN_FOLDER).some(p => p.includes("data.unreadable-") && bob.disk.text(p) === broken));
+  bob.disk.outside.write(file, original);
+  await team.clock.until(bob.plugin.onExternalSettingsChange());
+  assert.equal(bob.plugin.delivery.state.foldMinutes, 120);
+  assert.equal(bob.plugin.delivery.state.kinds.edit, false);
+  bob.disk.faults.fail("writeFile", { path: file, code: "ENOSPC" });
+  await assert.rejects(team.clock.until(bob.plugin.delivery.settings({ foldMinutes: 45 })), { code: "ORBIT_SETTINGS_NOT_SAVED" });
+  assert.equal(bob.plugin.delivery.state.foldMinutes, 120);
+  bob.disk.faults.assertUsed();
+});
+
+it("a save followed immediately by another settings write picks up the newer preferences", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob"), file = `${PLUGIN_FOLDER}/data.json`;
+  const write = bob.plugin.saveData.bind(bob.plugin);
+  bob.plugin.saveData = async data => {
+    await write(data);
+    bob.disk.outside.write(file, JSON.stringify({ ...data, foldMinutes: 75 }));
+  };
+  await team.clock.until(bob.plugin.delivery.settings({ foldMinutes: 55 }));
+  await team.clock.settle();
+  assert.equal(bob.plugin.delivery.state.foldMinutes, 75);
+  assert.equal(JSON.parse(bob.disk.text(file)).foldMinutes, 75);
+});
 
 it("an unreadable account is not a new inbox and retries before setting the first read time", async t => {
   const team = createTeam(t, { files: plan() });

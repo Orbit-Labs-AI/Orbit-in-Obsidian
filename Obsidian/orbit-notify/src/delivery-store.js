@@ -4,6 +4,7 @@ const paths = require("path");
 const { createHash } = require("crypto");
 const { PREFERENCE_KEYS } = require("../../orbit-collab-core/notifications");
 
+const STATE_UNREADABLE = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
 const DELIVERY_STATE_FILE = "state.json", DELIVERY_CURSORS_FILE = "cursors.json";
 const UNREADABLE_STATE = "ORBIT_NOTIFY_STATE_UNREADABLE", DEVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -53,9 +54,12 @@ class DeliveryStore {
       this.readData(), this.folder ? this.readJson(DELIVERY_STATE_FILE) : none, this.folder ? this.readJson(DELIVERY_CURSORS_FILE) : none,
     ]);
     const legacy = isObj(data?.actors) ? data.actors : {}, legacyText = Object.keys(legacy).length ? JSON.stringify(legacy) : "";
-    this.written.preferences = isObj(data) ? canon(prefsOf(data)) : null;
+    this.noteData(data);
     if (stored.unreadable || curs.unreadable) this.mode = "data";
-    if (this.mode === "data") return data ?? this.initial();
+    if (this.mode === "data") {
+      if (this.unreadable) throw new Error(STATE_UNREADABLE);
+      return data ?? this.initial();
+    }
     if (stored.found && (stored.invalid || !(validMeta(stored.value) && typeof stored.value.moved === "string" && isObj(stored.value.actors)))) {
       throw Object.assign(new Error("Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent."), {
         code: UNREADABLE_STATE, file: paths.join(this.folder, DELIVERY_STATE_FILE), cause: stored.invalid,
@@ -96,17 +100,26 @@ class DeliveryStore {
     }
     return { ...base, schema: 3, actors };
   }
-  noteData(data) { if (isObj(data)) this.written.preferences = canon(prefsOf(data)); }
-  save(state) {
-    const run = this.queue.then(() => this.write(state));
+  noteData(data) {
+    if (data === undefined) this.unreadable = true;
+    if (isObj(data)) {
+      this.unreadable = false;
+      this.written.preferences = canon(prefsOf(data));
+    }
+  }
+  save(state, change) {
+    const run = this.queue.then(() => this.write(state, change));
     this.queue = run.catch(() => {});
     return run;
   }
-  async write(state) {
+  async write(state, change) {
     const { bodies, cursors, coverage } = splitActors(state?.actors);
     if (this.mode !== "device") {
+      if (this.unreadable && !change?.settings) throw new Error(STATE_UNREADABLE);
       for (const [login, body] of Object.entries(bodies)) body.cursor = cursors[login];
-      return void await this.writeData({ ...state, actors: bodies });
+      await this.writeData({ ...state, actors: bodies });
+      this.unreadable = false;
+      return;
     }
     const bText = JSON.stringify([bodies, coverage]), cText = JSON.stringify(cursors);
     if (this.pendingMove || bText !== this.written.bodies) {
@@ -120,10 +133,12 @@ class DeliveryStore {
       this.seq = seq;
       this.written.cursors = cText;
     }
+    if (this.unreadable && !change?.settings) return;
     const prefs = prefsOf(state), pText = canon(prefs), changed = pText !== this.written.preferences;
     if (!changed && !this.pendingStrip) return;
     try { await this.writeData(prefs); }
     catch (e) { if (changed) throw e; this.onStripFailed(e); return; }
+    this.unreadable = false;
     this.written.preferences = pText;
     this.pendingStrip = false;
   }
@@ -137,4 +152,4 @@ class DeliveryStore {
   }
 }
 
-module.exports = { DeliveryStore, deliveryFolder, DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE, UNREADABLE_STATE };
+module.exports = { DeliveryStore, deliveryFolder, DELIVERY_STATE_FILE, DELIVERY_CURSORS_FILE, UNREADABLE_STATE, STATE_UNREADABLE };
