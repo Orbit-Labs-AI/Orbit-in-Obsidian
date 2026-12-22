@@ -2,7 +2,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { decisionHost, deferred } = require("./helpers/decision-host.cjs");
+const { decisionHost, deferred, MINUTE } = require("./helpers/decision-host.cjs");
 
 const PAGE = "Team/Plan.md";
 const fieldsOf = panel => Object.fromEntries(["question", "options", "deadline"].map(name => [name, panel.querySelector(`[data-field="${name}"]`)]));
@@ -180,7 +180,7 @@ describe("the quick vote", () => {
   it("closed with words in it, or by a change of account, offers them to their author in the full dialog; a sent, handed over or untouched one offers nothing", async t => {
     const ways = {
       "Escape": ({ host }) => host.press("Escape"),
-      "another account": ({ host }) => host.accountIs("bob"),
+      "another account": async ({ host }) => { await host.accountIs("bob"); await host.advance(MINUTE); },
       "a save that fails after it was closed": async ({ host, start }) => { const gate = host.device.holdNextWrite(); host.click(start); await host.settle(); host.press("Escape"); gate.reject(new Error("EBUSY")); await host.settle(); },
       "sent": async ({ host, start }) => { host.click(start); await host.settle(); },
       "handed over": ({ host, more }) => { host.click(more); host.click(host.button(host.onlyModal().contentEl, "Cancel")); },
@@ -196,7 +196,7 @@ describe("the quick vote", () => {
       await run({ host, ...form });
       await host.frame();
       assert.ok(!host.quickVote(), way);
-      const offers = host.all(host.doc, ".orbit-ui-toast").filter(toast => /Closed without saving your draft/.test(toast.textContent));
+      const offers = host.all(host.doc, ".orbit-ui-toast").filter(toast => /^(Closed without saving your draft|Text that @alice did not save is kept here)/.test(toast.textContent));
       assert.equal(offers.length, ["sent", "handed over", "untouched"].includes(way) ? 0 : 1, way);
       assert.equal(host.api.list("decision").length, way === "sent" ? 1 : 0, way);
       if (!offers.length) continue;

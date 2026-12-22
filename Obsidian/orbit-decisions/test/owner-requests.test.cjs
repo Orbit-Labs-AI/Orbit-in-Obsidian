@@ -250,6 +250,33 @@ describe("the pages stored with an owner's edit", () => {
     });
   }
 
+  it("a linked page that was renamed is shown, found, opened and stored at its new place although another page has its name, and that one can be linked beside it", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice"), id = await alice.decide({ links: [page(old)] }), renamed = team.now() + 1;
+    await team.pass(MINUTE);
+    alice.api.moves = { current: async () => true, ready: () => true, resolve: (path, { since = null } = {}) => (path === old && since !== null && since < renamed ? shown : path) };
+    const host = await alice.screen(), { request } = host, links = async () => (await request({ operation: "decision.get", id })).links.map(link => link.target);
+    const query = async linked => (await request({ operation: "decision.query", linked })).decisions.map(found => found.id);
+    assert.deepEqual([await links(), await query(shown)], [[shown], [id]]);
+    const modal = host.openDialog(id);
+    await host.settle();
+    assert.equal(modal.child.linksBody.querySelector(".orbit-decisions-link-title").textContent, "Last year");
+    await modal.child.changeLinks({ add: [page(old)] });
+    assert.deepEqual(alice.get(id).values.links.map(link => link.target), [shown, old]);
+    assert.deepEqual(await links(), [shown, old]);
+  });
+
+  it("a linked page that is gone reads Deleted and opens nothing, although another page has its name", async t => {
+    const team = voteTeam(t, { format: 2 }), alice = await team.device("alice", { files: { [old]: "Another page" } }), id = await alice.decide({ links: [page(old)] });
+    alice.api.moves = { current: async () => true, ready: () => true, resolve: (path, { since = null } = {}) => (since === null ? path : null) };
+    alice.api.documentLifecycle = { version: 1, history: () => [], status: (path, { since = null } = {}) => (since === null ? { state: "live", path } : { state: "deleted", path: shown, at: 1, by: "bob" }) };
+    const host = await alice.screen();
+    const modal = host.openDialog(id);
+    await host.settle();
+    const row = modal.child.linksBody.querySelector(".orbit-decisions-link-row");
+    assert.deepEqual([row.querySelector(".orbit-decisions-link-title button"), Boolean(row.querySelector('[data-document-state="deleted"]'))], [null, true]);
+    assert.deepEqual(alice.get(id).values.links, [page(old)]);
+  });
+
   it("the agent can remove a confirmed move by either the old or the new path", async t => {
     const team = voteTeam(t, { format: 2 }), alice = await team.device("alice");
     alice.api.moves = { current: async () => true, resolve: path => path === old ? shown : path };

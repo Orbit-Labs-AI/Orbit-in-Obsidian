@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createClock } from "../../orbit-testkit/clock.mjs";
-import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
-import { createVault } from "../../orbit-testkit/vault.mjs";
 import { createPageHost } from "./helpers/page-host.cjs";
 
 const index = "Collaboration/state/index", snapshot = index + "/bob.json", readme = index + "/README.md";
@@ -21,12 +18,8 @@ async function retired(t, { days = 200, files = {}, readable = true } = {}) {
 }
 
 async function setup(t, files = {}) {
-  const clock = createClock(), disk = createMemoryDisk({ [snapshot]: "{}", ...files }, { clock });
-  const vault = createVault(disk);
-  const host = createPageHost({ actor: "carol", obsidianExtra: vault.classes, sandbox: { builtins: disk.builtins(), globals: clock.globals() } });
-  t.after(() => { host.extension.dispose(); vault.adapter.unwatch(); disk.dispose(); });
-  await clock.until(vault.load());
-  host.app.vault = vault;
+  const host = await createPageHost(t, { actor: "carol", files: { [snapshot]: "{}", ...files } });
+  const { clock, disk } = host;
   host.app.plugins.plugins["orbit-sync"] = { api: {
     status: () => ({ state: "paused", paused: true }), async pause() {}, async resume() {},
     async hold() { return { async release() {} }; },
@@ -79,7 +72,10 @@ test("an older active device keeps its generated index README and the folder con
 test("a generated README open for editing stays in place", async t => {
   const { disk, clean, generated, host } = await setup(t);
   disk.outside.write(readme, generated);
-  host.leaves.push({ view: { file: { path: readme }, dirty: true, getViewData: () => prose } });
+  await host.vault.adapter.update(readme);
+  const leaf = host.workspace.getLeaf("tab");
+  await leaf.openFile(host.fileAt(readme));
+  leaf.view.editor.setValue(prose);
   const result = await clean(false);
   assert.equal(disk.text(readme), generated);
   assert.deepEqual(result.removed.map(i => i.path), [snapshot]);

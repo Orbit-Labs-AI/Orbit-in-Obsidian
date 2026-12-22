@@ -184,6 +184,19 @@ describe("the decision card in a note (card.js)", () => {
     assert.ok(card.metaEl.textContent.includes("1 voted"));
   });
 
+  it("a vote whose page is deleted opens again on its card as soon as Orbit has read that it was kept", async t => {
+    const host = await decisionHost(t), page = "Notes/n.md";
+    let fact = null;
+    Object.assign(host.api, { documentLifecycle: { version: 1, status: path => ({ state: "deleted", path }) }, references: { version: 1, ready: () => true, recordState: () => fact } });
+    host.plugin.api.documentBound = () => ({ path: page, at: 1, by: "bob", commit: "" });
+    await host.decision();
+    const card = host.card();
+    assert.ok(card.metaEl.textContent.includes("Document deleted"));
+    fact = { state: "kept" };
+    await host.changed("orbit-references:changed", {});
+    assert.ok(!card.metaEl.textContent.includes("Document deleted"));
+  });
+
   it("unloading the card while its warm runs leaves no timer and ignores the late answer", async t => {
     const { host, cold, waits, settle } = await packedHost(t), before = host.clock.pending().length;
     cold.add(KEY);
