@@ -83,7 +83,7 @@ With edit rules enforced, **Orbit Sync** checks the team’s saved page settings
 
 Raw Git merges line-by-line, turning two harmless typo fixes in the same paragraph or two YAML tag updates into conflict markers. **Orbit Sync** replaces raw line conflicts with domain-aware three-way merging between the common Git ancestor, your local file, and incoming remote commits:
 
-- **Word-level prose merge**: Orbit Sync matches lines first, then combines edits to separate phrases on the same line. A new list item never borrows words from its neighbour. If both people add the same item at the same place and continue the list differently, the shared item appears once. Code inside fences merges by whole lines, even in a quote or list.
+- **Word-level prose merge**: Orbit Sync matches lines first, then combines edits to separate phrases on the same line. A new list item never borrows words from its neighbour. If both people add the same item at the same place and continue the list differently, the shared item appears once. Two people can add, delete and reword different items of one numbered list; the list is numbered again afterwards. Code inside fences merges by whole lines, even in a quote or list.
 - **Structured YAML frontmatter merge**: Independent property updates (such as one teammate updating `status` while another adds a tag) reconcile key-by-key while preserving valid frontmatter formatting.
 - **Deterministic JSON & JSONL merge**: Collaboration records and monotonic member state files merge structurally so background status updates never collide.
 
