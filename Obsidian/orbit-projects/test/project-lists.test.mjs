@@ -376,3 +376,29 @@ test("a refreshed item cannot appear under the wrong state if reloading the list
   assert.equal(h.data.item(item).state, "open");
   assert.equal(h.data.list(closedIssues).items.length, 0);
 });
+
+test("cached review authors survive an older snapshot and a review that arrives before its pull request", async t => {
+  const slow = Promise.withResolvers();
+  const h = await projectSession(t, async ({ path }) => {
+    if (path.endsWith("/pulls/1")) { await slow.promise; return answer(pullRequest(repo, 1)); }
+    if (path.endsWith("/reviews")) return answer([{ id: 4, state: "COMMENTED", user: { login: "ALICE" } }]);
+    return answer([]);
+  });
+  const loading = h.data.loadDetail({ ...item, kind: "pull" });
+  await turn();
+  slow.resolve();
+  await loading;
+  assert.equal(h.plugin.reviewedByMe(repo, 1), true);
+  const { createProjectsStore } = h.load("orbit-core/projects/engine");
+  const first = createProjectsStore({ app: h.app, pluginDir: "fixture" });
+  first.setAccount("alice");
+  first.putEntities(repo, [{ ...item, kind: "pull", review: { latest: { bob: "APPROVED" }, decision: "approved" } }]);
+  first.putDetail(repo, 1, { reviews: [{ state: "COMMENTED", author: "Alice" }] });
+  await first.dispose();
+  const next = createProjectsStore({ app: h.app, pluginDir: "fixture" });
+  t.after(() => next.dispose());
+  next.setAccount("alice");
+  const restored = (await next.ready(repo)).entities.get(1);
+  assert.equal(h.load("view-parts").involves(restored, "alice"), true);
+  assert.equal(restored.review.decision, "approved");
+});

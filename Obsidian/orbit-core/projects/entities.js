@@ -78,7 +78,7 @@ function revisionKey(e) {
   return e?.head?.sha ? `${e.head.sha}:${e.base?.sha || ""}:${e.base?.ref || ""}` : "";
 }
 
-function mergeEntity(prev, next) {
+function mergeEntity(prev, next, cachedReviews) {
   const out = { ...prev, ...next };
   if (prev) {
     for (const k of KEEP_FIELDS) if (next[k] === undefined && prev[k] !== undefined) out[k] = prev[k];
@@ -88,6 +88,10 @@ function mergeEntity(prev, next) {
     if (revisionKey(prev) !== revisionKey(out)) {
       for (const k of ["merge", "additions", "deletions", "changedFiles"]) if (next[k] === undefined) delete out[k];
     }
+  }
+  if (out.kind === "pull" && !out.review?.reviewedBy && Array.isArray(cachedReviews)) {
+    const saved = reviewSummary(cachedReviews, { requested: arr(out.requested), requestedTeams: arr(out.requestedTeams) });
+    out.review = { ...saved, ...out.review };
   }
   if (out.checks && (out.checks.stale || !out.head?.sha || out.checks.sha !== out.head.sha)) delete out.checks;
   return out;
@@ -178,7 +182,7 @@ function reviewSummary(reviews, { requested = [], requestedTeams = [], decision,
 
 function reviewedBy(e, login, session) {
   return Boolean(login && (session?.has(itemKey(e.repo, e.number))
-    || e.review?.reviewedBy?.includes(login) || Object.hasOwn(e.review?.latest || {}, login)));
+    || arr(e.review?.reviewedBy).includes(login) || Object.hasOwn(e.review?.latest || {}, login)));
 }
 
 const cardOf = e => (e ? {

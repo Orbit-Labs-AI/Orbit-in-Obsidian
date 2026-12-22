@@ -239,9 +239,12 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     },
     ready: repo => loadOnce(rp(repo), (p, d) => {
       hydrate(p.entities, d.entities, posInt, Boolean);
-      for (const [n, row] of p.entities) if (row.checks) p.entities.set(n, mergeEntity(null, row));
       hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
       hydrate(p.details, d.details, posInt, Boolean);
+      for (const [n, row] of p.entities) {
+        const reviews = p.details.get(n)?.reviews;
+        if (row.checks || reviews) p.entities.set(n, mergeEntity(null, row, reviews));
+      }
       hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
     }),
     cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
@@ -257,7 +260,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       for (const inc of list) {
         if (!Number.isInteger(inc?.number)) continue;
         const prev = p.entities.get(inc.number);
-        const merged = mergeEntity(prev, inc);
+        const merged = mergeEntity(prev, inc, p.details.get(inc.number)?.reviews);
         const unchanged = prev && sameValue(prev, merged);
         p.checkedAt.set(unchanged ? prev : merged, now());
         if (unchanged) continue;

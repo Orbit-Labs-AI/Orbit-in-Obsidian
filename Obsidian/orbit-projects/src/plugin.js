@@ -22,7 +22,7 @@ const errCode = e => (typeof e?.code === "string" ? e.code : e?.name || "error")
 const plainObj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const bindingConflict = () => new Error(t("The project bindings changed. Reopen the binding and try again."));
 const bindingsUnreadable = () => t("The project bindings could not be read. Check the file and try again.");
-const itemKeyOf = (r, n) => `${String(r || "").toLowerCase()}#${n}`;
+const itemKeyOf = (r, n) => require("../../orbit-core/projects/entities").itemKey(r, n);
 
 const legacyItemOf = e => ({
   number: e.number, title: e.title, state: e.state === "merged" ? "closed" : e.state, draft: e.draft,
