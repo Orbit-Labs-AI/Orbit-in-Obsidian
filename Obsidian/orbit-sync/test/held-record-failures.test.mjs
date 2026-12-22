@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { APP, LIST, SYNC, build, createTeam, file, listOf, release, syncFile } from "./held-device.mjs";
 
-const SELF = "orbit-sync", MAIN = file("tasks"), RECORD = "orbit-sync/held-config.json";
+const SELF = "orbit-sync", OWN = file(SELF), MAIN = file("tasks"), CSS = file("tasks", "styles.css"), RECORD = "orbit-sync/held-config.json";
 const OLD = '{"font":14,"tabs":2}', NEXT = '{"font":14,"tabs":4}';
 const base = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", SELF]), [APP]: OLD, ...release({ tasks: "v1", [SELF]: "v1" }) };
 const unlisted = { ...base, ...listOf({ [SELF]: "v1" }) };
@@ -168,4 +168,144 @@ test("an update still has its previous build after the old tree is unavailable f
   await d.restart("engine first");
   await d.cycle();
   assert.deepEqual([d.plugins.plugins.tasks?.version, d.read(MAIN)], ["v1", "tasks v1\n"]);
+});
+
+test("one locked file does not leave Orbit Sync's untried script on disk when the reload is deferred", async t => {
+  const { team, d } = await setup(t, { login: "carol", fails: cannotStart(SELF) });
+  team.push("an update of Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+  await d.cycle("manual", { reloads: false });
+  assert.equal(d.read(OWN), SELF + " v1\n");
+  await d.quit();
+  d.open();
+  await d.loadPlugins();
+  await d.config.ensureState();
+  const put = d.config.putFile.bind(d.config);
+  d.config.putFile = async (p, bytes) => { if (p === file(SELF, "styles.css")) throw busy(); return put(p, bytes); };
+  assert.equal(await d.config.finishOwnUpdate(), false);
+  await d.plugins.disablePlugin(SELF);
+  assert.ok(await d.plugins.enablePlugin(SELF), "the script left for the next start must load: " + d.read(OWN));
+});
+
+test("a good Orbit Sync update retries after a temporary lock on its manifest at startup", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  team.push("an update of Orbit Sync", release({ tasks: "v1", [SELF]: "v2" }));
+  await d.cycle("manual", { reloads: false });
+  await d.quit();
+  d.open();
+  const put = d.config.putFile.bind(d.config);
+  let locked = true;
+  d.config.putFile = async (p, bytes) => {
+    if (locked && p === file(SELF, "manifest.json")) { locked = false; throw busy(); }
+    return put(p, bytes);
+  };
+  await d.start("engine first", { reloads: false });
+  assert.equal(locked, false);
+  d.config.putFile = put;
+  for (let i = 0; i < 3; i++) await d.cycle();
+  assert.deepEqual([d.plugins.plugins[SELF]?.version, Object.keys(d.record().paths)], ["v2", []]);
+});
+
+for (const added of [true, false]) {
+  test("a failed update that " + (added ? "adds" : "removes") + " styles.css restores the previous plugin's entire build", async t => {
+    const files = { ...unlisted };
+    if (added) delete files[CSS];
+    const { team, d } = await setup(t, { files, login: "carol", fails: cannotStart("tasks") });
+    team.push("new build", { ...build("tasks", "v2").files, ...(added ? {} : { [CSS]: null }) });
+    await d.cycle();
+    assert.deepEqual([d.plugins.plugins.tasks?.version, d.read(CSS)], ["v1", files[CSS] ?? null]);
+  });
+}
+
+for (const broken of ["v2", "v3"]) {
+  test("a pull during a reload keeps the result with the build that actually started or failed (" + broken + " fails)", async t => {
+    const fails = (id, version) => id === "tasks" && version === broken ? "throws in onload" : "";
+    const { team, d } = await setup(t, { login: "carol", fails });
+    team.push("v2", release({ tasks: "v2", [SELF]: "v1" }));
+    await d.cycle("manual", { reloads: false });
+    assert.deepEqual([d.plugins.plugins.tasks?.version, d.read(MAIN)], ["v1", "tasks v2\n"]);
+    const enable = d.plugins.enablePlugin.bind(d.plugins);
+    let pulled = false;
+    d.plugins.enablePlugin = async id => {
+      const result = await enable(id);
+      if (!pulled && id === "tasks") {
+        pulled = true;
+        team.push("v3", release({ tasks: "v3", [SELF]: "v1" }));
+        await d.engine.cycle("manual");
+      }
+      return result;
+    };
+    await d.reloads();
+    await d.cycle();
+    assert.ok(pulled);
+    await d.restart("engine first");
+    const latest = broken === "v2" ? "v3" : "v2";
+    assert.deepEqual([d.plugins.plugins.tasks?.version, d.plugins.plugins.tasks?.started, d.read(MAIN)], [latest, true, "tasks " + latest + "\n"]);
+  });
+}
+
+test("if an Orbit Sync switch cannot release the waiting record, it restores the entire build and retries", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  team.push("Orbit Sync v2", release({ tasks: "v1", [SELF]: "v2" }));
+  await d.cycle("manual", { reloads: false });
+  await d.quit();
+  d.open();
+  const write = d.engine.writeJson.bind(d.engine);
+  let blocked = true;
+  d.engine.writeJson = (rel, value, ...rest) => {
+    if (blocked && rel === RECORD && !Object.keys(value.paths).length) { blocked = false; throw busy(); }
+    return write(rel, value, ...rest);
+  };
+  await d.loadPlugins();
+  await d.config.ensureState();
+  assert.equal(await d.config.finishOwnUpdate(), false);
+  const prior = build(SELF, "v1").files;
+  assert.equal(blocked, false);
+  assert.deepEqual(Object.fromEntries(Object.keys(prior).map(p => [p, d.read(p)])), prior);
+  assert.equal(d.record().paths[OWN].reason, "waiting");
+  await d.config.start();
+  await d.cycle();
+  assert.equal(d.plugins.plugins[SELF]?.version, "v2");
+});
+
+test("Orbit Sync keeps its entire running build when the previous tree read needs a retry", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  const before = team.s.git(d.dir, "rev-parse", "HEAD").trim(), run = d.git.run;
+  team.push("Orbit Sync v2", release({ tasks: "v1", [SELF]: "v2" }));
+  let failed = false;
+  d.git.run = async (args, opts) => {
+    if (!failed && args[0] === "ls-tree" && args[2] === before && args.includes(OWN) && d.config.currentHead() !== before) {
+      failed = true;
+      throw timeout("ls-tree");
+    }
+    return run(args, opts);
+  };
+  await d.cycle("manual", { reloads: false });
+  assert.ok(failed);
+  assert.deepEqual([d.read(OWN), d.record().paths[OWN].reason], [SELF + " v1\n", "waiting"]);
+});
+
+test("an unreadable record at startup does not strand Orbit Sync's waiting build when it becomes readable", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  team.push("Orbit Sync v2", release({ tasks: "v1", [SELF]: "v2" }));
+  await d.cycle("manual", { reloads: false });
+  await d.quit();
+  d.open();
+  const read = d.engine.readJson.bind(d.engine);
+  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  await d.start("engine first", { reloads: false });
+  d.engine.readJson = read;
+  await d.cycle();
+  assert.deepEqual([d.plugins.plugins[SELF]?.version, Object.keys(d.record().paths)], ["v2", []]);
+});
+
+test("a busy record while preparing a reload does not leave the plugin off", async t => {
+  const { team, d } = await setup(t, { login: "carol" });
+  team.push("tasks v2", release({ tasks: "v2", [SELF]: "v1" }));
+  await d.cycle("manual", { reloads: false });
+  const read = d.engine.readJson.bind(d.engine);
+  d.engine.readJson = rel => rel === RECORD ? Promise.resolve({ unreadable: true }) : read(rel);
+  await d.config.runReloads();
+  d.engine.readJson = read;
+  await d.cycle();
+  assert.equal(d.plugins.plugins.tasks?.version, "v2");
 });

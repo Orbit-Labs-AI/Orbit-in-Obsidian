@@ -54,6 +54,18 @@ describe("the record of the files that this device keeps back", () => {
     assert.equal(record.unsaved, true);
   });
 
+  it("remembers a missing stylesheet through a restart, but never remembers an unknown file as missing", async () => {
+    const { record, files } = device();
+    await record.open();
+    const css = ".obsidian/plugins/tasks/styles.css";
+    record.remember(css, "");
+    record.remember(MAIN, undefined);
+    await record.save();
+    const next = device({ files }).record;
+    await next.open();
+    assert.deepEqual([...next.ran], [[css, ""]]);
+  });
+
   it("follows what another Orbit Sync of the same vault wrote", async () => {
     const first = device(), second = device({ files: first.files });
     await first.record.open();

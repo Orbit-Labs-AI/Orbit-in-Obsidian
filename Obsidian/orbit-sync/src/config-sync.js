@@ -1349,7 +1349,7 @@ class ConfigSync {
         const since = loadedAt().get(id) || started;
         try { const st = await this.adapter.stat(`${this.pluginDir(id)}/main.js`); changed = Boolean(st && st.mtime > since + 2000); } catch {}
       }
-      if (!changed && await this.heldFiles.startedHere(id)) { await this.held.forgetRan(this.heldFiles.buildFiles(id)); continue; }
+      if (!changed && this.heldFiles.startedHere(id)) continue;
       if ((await this.verifyPluginBuild(id, ctx)).ok) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
     }
   }
@@ -1377,7 +1377,7 @@ class ConfigSync {
     this.sharedList = wanted;
     const res = await applyCommunityPlugins(this.app, wanted, {
       apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified, signal: this.plugin.unloading?.signal,
-      rollback: id => this.heldFiles.rollbackBuild(id), undo: id => this.heldFiles.undoRollback(id),
+      capture: id => this.heldFiles.attempt(id),
     });
     for (const id of res.enabled) { loadedAt().set(id, Date.now()); this.problems.delete(`reload-${id}`); }
     for (const id of res.rolledBack) this._notice(`rolled-back:${id}`, t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }));
@@ -1560,7 +1560,7 @@ class ConfigSync {
     this.reloadingNow = true;
     try {
       await this.serial(async () => {
-        if (!this.idle(id)) { this.reloads.set(id, job); return; }
+        if (!this.idle(id) || !await this.heldFiles.canReload(id)) { this.reloads.set(id, job); return; }
         const tell = text => { this.problems.set(`reload-${id}`, text); this._notice(`reload:${id}:${text}`, text); };
         if (job.lost) {
           const wanted = this.sharedList ? this.sharedList.includes(id) : this.app.plugins?.enabledPlugins?.has(id);
@@ -1571,7 +1571,7 @@ class ConfigSync {
         try {
           const apply = async () => { await this.writeMergedSettings(id, await this.settingsFor(id)); await this.saveState(); };
           res = await reloadPlugin(this.app, id, job.settings ? apply : null, {
-            busy: () => !this.idle(id), rollback: () => this.heldFiles.rollbackBuild(id), undo: () => this.heldFiles.undoRollback(id),
+            busy: () => !this.idle(id), capture: plugin => this.heldFiles.attempt(plugin),
             resume: job.lost, signal: this.plugin.unloading?.signal,
           });
         } catch (e) {
@@ -1586,7 +1586,7 @@ class ConfigSync {
           error: res.error || undefined, between: res.betweenError ? true : undefined,
         }, { keep: !res.reloaded || Boolean(res.rolledBack) });
         if (id === GIT_PLUGIN && res.reloaded) await this.retakeObsidianGit();
-        if (res.reloaded && !res.rolledBack && !res.betweenError) { this.problems.delete(`reload-${id}`); await this.held.forgetRan(this.heldFiles.buildFiles(id)); return; }
+        if (res.reloaded && !res.rolledBack && !res.betweenError) { this.problems.delete(`reload-${id}`); return; }
         if (res.reloaded && res.rolledBack) { tell(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id })); return; }
         if ((job.tries || 0) + 1 < RELOAD_TRIES) this.reloads.set(id, { settings: job.settings, tries: (job.tries || 0) + 1, lost: res.lost || job.lost });
         tell(t("Could not reload {plugin}: {error}", { plugin: id, error: res.betweenError || res.error || "load" }));
@@ -1627,7 +1627,8 @@ class ConfigSync {
     this.reloads.delete(id);
     void this.saveState().finally(() => {
       window.setTimeout(async () => {
-        if (!await this.takeOwnUpdate()) {
+        const attempt = await this.takeOwnUpdate() ? await this.heldFiles.attempt(id) : false;
+        if (attempt === false) {
           if (this.running) { this.reloads.set(id, { settings: false }); this.scheduleReloads(); }
           return;
         }
@@ -1637,7 +1638,7 @@ class ConfigSync {
           globalThis[RELOADING] = Date.now();
           await unloadBuild(app, id);
           await app.plugins.loadManifests?.();
-          ({ ok, rolledBack } = await enableBuild(app, id, { rollback: () => this.heldFiles.rollbackBuild(id) }));
+          ({ ok, rolledBack } = await enableBuild(app, id, { attempt }));
         } catch (e) {
           if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id); return; }
           console.error("Orbit Sync: reload", e);
@@ -1652,7 +1653,11 @@ class ConfigSync {
   }
 
   async finishOwnUpdate() {
-    if (loadedAt().has(this.selfId) || !this.heldFiles.waitingFiles().length || !await pluginsSettled(this.app.plugins) || !await this.takeOwnUpdate()) return false;
+    if (loadedAt().has(this.selfId) || !this.heldFiles.waitingFiles().length) return false;
+    if (!await pluginsSettled(this.app.plugins) || !await this.takeOwnUpdate()) {
+      this.reloads.set(this.selfId, { settings: false });
+      return false;
+    }
     this.reloadSelf();
     return true;
   }

@@ -117,12 +117,17 @@ class HeldConfig {
   }
   async drop(paths) {
     this.check();
-    let changed = false;
+    const removed = new Map();
     for (const p of paths) {
       if (!this.pending.has(p)) this.shared.delete(p);
-      if (this.entries.delete(p)) changed = true;
+      if (this.has(p)) { removed.set(p, this.get(p)); this.entries.delete(p); }
     }
-    if (changed) await this.save();
+    if (!removed.size) return;
+    try { await this.save(); }
+    catch (e) {
+      for (const [p, entry] of removed) { this.entries.set(p, entry); this.shared.add(p); }
+      throw e;
+    }
   }
   remember(p, blob) {
     this.check();
@@ -130,10 +135,13 @@ class HeldConfig {
     this.ran.set(p, blobOf(blob));
     this.unsaved = true;
   }
-  async forgetRan(paths) {
+  async ranInstead(versions) {
     this.check();
     let changed = false;
-    for (const p of paths) if (this.ran.delete(p)) changed = true;
+    for (const [p, oid] of versions) {
+      if (oid === null) changed = this.ran.delete(p) || changed;
+      else if (isBlob(oid) && this.ran.get(p) !== oid) { this.ran.set(p, oid); changed = true; }
+    }
     if (changed) await this.save();
   }
   toJSON() {

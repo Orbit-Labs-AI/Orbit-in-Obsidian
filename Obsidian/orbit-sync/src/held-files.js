@@ -225,12 +225,15 @@ class HeldFiles {
   clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
   async keepVersions(plans, { quiet = false } = {}) {
-    if (!plans.length) return;
+    if (!plans.length) return false;
+    let ok = true;
     await this.held.put(plans.map(({ path, entry }) => [path, entry]));
     for (const { path, entry, write, login, why, expected } of plans) {
       if (!write || await this.putHeld(path, entry, expected)) this.tellHeld(path, entry, { login, quiet });
+      else ok = false;
       if (entry.reason !== "waiting") this.config._log("warn", "sync.config-held", { path, reason: entry.reason, found: Boolean(entry.found), ...(why ? { why } : {}) });
     }
+    return ok;
   }
   async takeHead(paths, heads) {
     const done = [];
@@ -271,9 +274,14 @@ class HeldFiles {
       const entry = this.held.get(p), id = this.buildOf(p), verdict = await this.judgeHead(p, context), ran = [entry?.disk, earlier.get(p)].filter(Boolean);
       const head = heads.get(p), state = await this.diskState(p, head);
       if (verdict.passes) {
-        const last = entry ? (entry.found ? "" : entry.disk) : earlier.get(p);
-        if (id === this.selfId && last && head && last !== head) { plans.push({ path: p, entry: { head, disk: last, reason: "waiting" }, write: true }); continue; }
-        if (id && last && head && this.runs(id)) this.held.remember(p, last);
+        const last = entry ? (entry.found ? undefined : entry.disk) : earlier.get(p);
+        if (id && last !== undefined && last !== head && this.runs(id)) {
+          if (id === this.selfId && (head || p.endsWith("/styles.css"))) {
+            plans.push({ path: p, entry: { head, disk: last, reason: "waiting" }, expected: state.disk, write: true });
+            continue;
+          }
+          this.held.remember(p, last);
+        }
         if (own === false && !state.atHead) behind.add(p);
         taken.push(p);
         continue;
@@ -385,6 +393,7 @@ class HeldFiles {
     await this.letGo([...gone, ...moved]);
     const changed = [...taken, ...moved, ...waiting.map(([p]) => p), ...plans.filter(plan => plan.write).map(plan => plan.path)];
     if (changed.length) this.config._scheduleBatch(changed, false);
+    if (this.waitingFiles().length && !this.reloads.has(this.selfId)) this.reloads.set(this.selfId, { settings: false });
     if (pulled && (changed.length || gone.length)) this.plugin.engine?.markDirty?.();
     if (this.reloads.size) this.config.scheduleReloads();
   }
@@ -451,48 +460,131 @@ class HeldFiles {
     };
   }
 
-  async rollbackBuild(id) {
-    if (!this.git || this.held.blocked) return false;
-    try { return await this.underLock(() => this.putBackBuild(id)); } catch { return false; }
+  async canReload(id) {
+    if (!this.git) return true;
+    try {
+      await this.underLock(() => this.held.refresh());
+      return !this.buildFiles(id).some(p => this.held.pending.has(p));
+    } catch { return false; }
   }
-  async putBackBuild(id) {
+  async inspectBuild(id) {
     await this.held.refresh();
-    const files = this.buildFiles(id).filter(p => this.held.ran.has(p)), app = this.config.apiVersion() || "";
-    if (!files.length) return false;
-    const heads = await this.headBlobs(files);
-    const plans = files.map(p => ({ path: p, entry: { head: heads.get(p), disk: this.held.ran.get(p), reason: "load-failed", ...(app ? { app } : {}) }, write: true }))
-      .filter(i => i.entry.disk !== i.entry.head);
-    await this.keepVersions(plans);
-    this.config._log("warn", "sync.build-rolled-back", { plugin: id, restored: plans.length });
-    return plans.length > 0 && plans.every(i => !this.problems.has(`restore-${i.path}`));
+    const paths = this.buildFiles(id), heads = await this.headBlobs(paths), files = [];
+    for (const path of paths) {
+      if (this.held.pending.has(path)) throw new Error(path);
+      this.config.memo.disk.delete(path);
+      const head = heads.get(path);
+      files.push({ path, head, ...await this.diskState(path, head) });
+    }
+    return files;
   }
-  async undoRollback(id) {
-    await this.underLock(async () => {
-      const files = this.held.list().filter(([p, entry]) => entry.reason === "load-failed" && this.buildOf(p) === id).map(([p]) => p);
-      if (files.length) await this.takeHead(files, await this.headBlobs(files));
-    });
+  async attempt(id) {
+    if (!this.git) return;
+    let tried;
+    try { tried = await this.underLock(() => this.inspectBuild(id)); }
+    catch (e) {
+      this.config.warnOnce("config.build-waits", { plugin: id, error: tagOf(e) });
+      this.plugin.engine?.markDirty?.();
+      return false;
+    }
+    const settle = async action => {
+      try {
+        return await this.underLock(async () => {
+          const now = await this.inspectBuild(id);
+          const changed = tried.some(({ head, disk }, i) => head !== now[i].head || disk !== now[i].disk);
+          return action(now, changed);
+        });
+      } catch (e) {
+        this.config.warnOnce("config.build-unsettled", { plugin: id, error: tagOf(e) });
+        this.plugin.engine?.markDirty?.();
+        return false;
+      }
+    };
+    const again = () => this.config._scheduleBatch(tried.map(f => f.path), false);
+    return {
+      key: tried.map(f => f.disk).join(":"),
+      started: () => settle(async (now, changed) => {
+        const versions = tried.map(({ path, head, disk, atHead }, i) => {
+          const different = disk !== now[i].disk || head !== now[i].head;
+          return [path, different ? (atHead ? head : this.held.ran.get(path)) : null];
+        });
+        await this.held.ranInstead(versions);
+        if (changed) again();
+      }),
+      rollback: () => settle((now, changed) => {
+        if (changed) { again(); return false; }
+        if (!now.every(f => f.atHead)) return false;
+        return this.putBackBuild(id, now);
+      }),
+      undo: () => settle(async now => {
+        const files = now.filter(f => this.held.get(f.path)?.reason === "load-failed");
+        if (!files.length || now.some((f, i) => tried[i].head !== f.head) || files.some(f => this.held.get(f.path).disk !== f.disk)) return;
+        await this.takeHead(files.map(f => f.path), new Map(files.map(f => [f.path, f.head])));
+      }),
+    };
+  }
+  async putBackBuild(id, files) {
+    const app = this.config.apiVersion() || "";
+    const plans = files.filter(f => this.held.ran.has(f.path) && this.held.ran.get(f.path) !== f.head)
+      .map(({ path, head, disk }) => ({
+        path, entry: { head, disk: this.held.ran.get(path), reason: "load-failed", ...(app ? { app } : {}) }, expected: disk, write: true,
+      }));
+    const ok = await this.keepVersions(plans);
+    this.config._log("warn", "sync.build-rolled-back", { plugin: id, restored: ok ? plans.length : 0 });
+    return ok;
   }
 
-  async startedHere(id) {
-    if (id === this.selfId || !this.buildFiles(id).some(p => this.held.ran.has(p))) return true;
-    const css = await this.adapter.read(`${this.config.pluginDir(id)}/styles.css`).catch(() => "");
-    return Boolean(css) && [...(globalThis.document?.head?.querySelectorAll?.("style") || [])].some(el => el.textContent === css);
+  startedHere(id) {
+    return id === this.selfId || !this.buildFiles(id).some(p => this.held.ran.has(p) && this.held.get(p)?.reason !== "load-failed");
   }
   async forgetGone() {
-    const gone = [...this.held.ran.keys()].filter(p => !this.runs(this.buildOf(p)));
-    if (gone.length) await this.held.forgetRan(gone);
+    if (!this.held.ran.size) return;
+    await this.underLock(async () => {
+      await this.held.refresh();
+      const gone = [...this.held.ran.keys()].filter(p => !this.runs(this.buildOf(p)));
+      await this.held.ranInstead(gone.map(p => [p, null]));
+    });
   }
-  waitingFiles() { return this.held.list().filter(([, entry]) => entry.reason === "waiting").map(([p]) => p); }
+  waitingFiles() { return this.held.list().filter(([p, entry]) => entry.reason === "waiting" && this.buildOf(p) === this.selfId).map(([p]) => p); }
+  async switchOwnBuild() {
+    await this.held.refresh();
+    const files = this.waitingFiles().sort((a, b) => Number(a.endsWith("/main.js")) - Number(b.endsWith("/main.js")));
+    const heads = await this.headBlobs(files), prepared = [];
+    for (const p of files) {
+      const { head, disk } = this.held.get(p);
+      if (heads.get(p) !== head) return false;
+      const state = await this.diskState(p, head);
+      if (!state.atHead && state.disk !== disk) return false;
+      const next = head ? await this.blobBytes(head) : null, previous = disk ? await this.blobBytes(disk) : null;
+      prepared.push({ p, head, disk, next, previous, switched: state.atHead });
+    }
+    for (const { p, disk } of prepared) this.held.remember(p, disk);
+    if (this.held.unsaved) await this.held.save();
+    try {
+      for (const item of prepared) {
+        if (item.switched) continue;
+        if (await this.config.putFile(item.p, item.next, item.disk) === false) throw new Error(item.p);
+        item.switched = true;
+      }
+      await this.letGo(files);
+      return true;
+    } catch (e) {
+      for (const { p, head, previous, switched } of prepared.reverse()) if (switched) {
+        try { await this.config.putFile(p, previous, head); }
+        catch (restore) { this.config.warnOnce("config.own-restore-failed", { path: p, error: tagOf(restore) }); }
+      }
+      throw e;
+    }
+  }
   async takeOwnUpdate() {
     await this.config.ensureState();
     if (!this.waitingFiles().length) return true;
-    try {
-      return await this.plugin.engine.exclusive(async () => {
-        await this.held.refresh();
-        const files = this.waitingFiles(), heads = await this.headBlobs(files);
-        return files.every(p => heads.get(p) === this.held.get(p).head) && (await this.takeHead(files, heads)).length === files.length;
-      });
-    } catch (e) { this.config.warnOnce("config.own-update-waits", { error: tagOf(e) }); return false; }
+    try { return await this.underLock(() => this.switchOwnBuild()); }
+    catch (e) {
+      this.problem();
+      this.config.warnOnce("config.own-update-waits", { error: tagOf(e) });
+      return false;
+    }
   }
   async lendHeld() {
     await this.config.ensureState();
