@@ -286,4 +286,18 @@ describe("the ballot follows the same rules", () => {
     ballot.answer({ otherText: "" });
     assert.deepEqual([ballot.stranded, draft.unsaved], [false, false]);
   });
+
+  it("words that can no longer be sent also stay when the ballot returns to a written answer that was saved before", () => {
+    for (const back of [ballot => ballot.fit(new Set(["a"])), ballot => ballot.restore()]) {
+      const { draft, ballot } = ballotOf(own("r1", ["other"], "Tea"));
+      ballot.answer({ otherText: "Three lines" });
+      ballot.fit(new Set(["a", "b"]));
+      ballot.answer({ choices: ["b"] });
+      back(ballot);
+      assert.deepEqual([ballot.choices, ballot.otherText, ballot.stranded, draft.unsaved], [["other"], "Three lines", true, true]);
+      ballot.answer({ otherText: "" });
+      ballot.restore();
+      assert.deepEqual([ballot.otherText, draft.unsaved], ["Tea", false]);
+    }
+  });
 });

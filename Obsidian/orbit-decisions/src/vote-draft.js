@@ -111,7 +111,7 @@ class Ballot extends Section {
   get stranded() { const text = words(this.otherText); return this.noOther && !!text && text !== writtenIn(this.base.answer); }
 
   answer(change) { this.typed.answer = { choices: this.choices, otherText: this.otherText, ...change }; }
-  restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) ? answer : { ...answer, otherText: this.otherText }; }
+  restore() { const { answer } = this.base; this.typed.answer = writtenIn(answer) && !this.stranded ? answer : { ...answer, otherText: this.otherText }; }
 
   fit(options) {
     this.noOther = !options.has("other");
