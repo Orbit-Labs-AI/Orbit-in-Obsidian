@@ -425,7 +425,7 @@ class PolicyController {
     const { locked, shared } = this.policyState();
     return !locked || !shared.has(key);
   }
-  mayWriteRules() { return !this.policyState().locked && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
+  mayWriteRules() { return this.mayWriteSetting('rules') && !this.mayChange('edit', '.split-explorer', null, { quiet: true }); }
   allowRootTarget() { const { role } = this._standing(); return role === 'none' || role === 'maintainer'; }
   topText() { return getT().topOnly(this._maintainers().join(', ')); }
   protectedText() { return getT().protectedOnly(this._maintainers().join(', ')); }

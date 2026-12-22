@@ -2300,7 +2300,7 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const s = this.viewSection(v);
     const cross = Boolean(s) && this._isCross(items, s);
-    if (cross && !this.mayWriteRules() && items.some((i) => this._needsSectionRule(i, s, place.folder))) {
+    if (cross && this._ruleDropRefusal(items, s, place.folder)) {
       return { refuse: this.protectedText(), top: true, reason: 'protected' };
     }
     if (!place.folder) return cross ? { items, section: s, sectionOnly: true, action: t.moveTo[s], hoverEl: place.el } : { refuse: t.dropOnFolder };
@@ -2329,6 +2329,10 @@ class SplitExplorerCorePlugin extends Plugin {
     const desc = describe(item);
     if (isNote(item) && this._usesSectionRule(item)) desc.legacySection = toSection(this.currentProperty(item)?.value);
     return desc;
+  }
+
+  _ruleDropRefusal(items, section, folder) {
+    return !this.mayWriteRules() && items.some((i) => this._needsSectionRule(i, section, folder)) ? 'protected' : null;
   }
 
   _needsSectionRule(item, section, folder, to) {
@@ -2665,7 +2669,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const s = archive ? this.sectionOfPath(p) : HUMAN;
     const cross = !archive && this._isCross(items, s);
     if (!moves.length && !cross) return null;
-    const ref = this.moveRefusal(moves, p, archive, { quiet: over });
+    const ref = (cross && this._ruleDropRefusal(items, s, f)) || this.moveRefusal(moves, p, archive, { quiet: over });
     if (ref) {
       if (!over) this.noticeRefusal(ref);
       return null;

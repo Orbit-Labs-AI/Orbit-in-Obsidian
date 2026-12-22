@@ -92,6 +92,44 @@ test("pane folders and the split switch import old device keys once, prefer curr
   assert.equal(d.plugin.splitOff, false);
 });
 
+test("a refused rules draft stays editable, and an icon drop requiring the same rule never promises a move", async t => {
+  const path = ".split-explorer";
+  const rules = "/Work/Specs\n";
+  const { d } = await team(t, {
+    sync: syncWith(), files: { [path]: rules, "Work/Specs/guide.md": "g" },
+  });
+  const p = d.plugin;
+  const tab = p.settingTab;
+  const draft = tab.drafts.vault = { before: rules, value: rules + "/Other\n" };
+  assert.equal(await d.on(tab.saveDraft("vault", draft)), false);
+  assert.ok(tab.drafts.vault === draft);
+  assert.equal(d.text(path), rules);
+  assert.match(d.forgetNotices().join(" "), /maint/);
+  p.dragSection = "agent";
+  const items = d.items("Work/Specs");
+  assert.equal(p.dropOnFolderIcon(items, "Work", true), null);
+  assert.equal(d.notices().length, 0);
+  assert.equal(p.dropOnFolderIcon(items, "Work", false), null);
+  assert.match(d.notices().join(" "), /maint/);
+  assert.equal(d.notices().length, 1);
+  assert.equal(p.api.sectionOf("Work/Specs"), "agent");
+  assert.equal((await d.history()).length, 0);
+});
+
+test("sharing only the member root does not lock unprotected rules, but sharing rules does", async t => {
+  const sync = syncWith({ policy: "keys", keys: ["memberRoot"], editable: false });
+  const { d } = await team(t, {
+    sync, settings: { moves: "device" },
+    files: { "Tools/obsidian/protection.json": JSON.stringify({ schema: 1, paths: [], allow: [] }) },
+  });
+  assert.equal(d.plugin.mayWriteRules(), true);
+  assert.equal(await d.on(d.plugin.saveRulesEdit("device", "/Other", d.plugin.settings.rules)), true);
+  sync.state.keys = ["memberRoot", "rules"];
+  assert.equal(d.plugin.mayWriteRules(), false);
+  assert.equal(await d.on(d.plugin.saveRulesEdit("device", "/Work", d.plugin.settings.rules)), false);
+  assert.deepEqual(JSON.parse(d.text(DATA_FILE)).rules, ["/Other"]);
+});
+
 test("external changes to the member root refresh the member folders too", async t => {
   const { d } = await team(t, { settings });
   const shown = d.plugin.suite.memberShownLogin;
