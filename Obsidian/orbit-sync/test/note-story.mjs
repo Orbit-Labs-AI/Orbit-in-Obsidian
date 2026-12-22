@@ -218,7 +218,7 @@ async function quiet(at) {
   for (let round = 0; round < 5; round++) {
     await at.pause(300);
     for (const view of at.views) await view.autosave().catch(() => {});
-    for (const card of at.cards) if (card.dirty) await card.save(card.text, true).catch(() => {});
+    for (const card of at.cards) if (card.due) await card.save(card.text, true).catch(() => {});
     await at.sync();
   }
   for (const { file } of at.notes) await at.vault.adapter.reconcileInternalFile(file.path);
