@@ -70,6 +70,22 @@ test("a changed page, review, account, permission or binding invalidates the con
   }
 });
 
+test("publishing goes by the text that each pane shows: a pull seen in Reading view does not stop it, unsaved text in any pane does", async () => {
+  const pane = (mode, shown, hidden = shown) => ({ getMode: () => mode, getViewData: () => shown, editor: { getValue: () => hidden } });
+  for (const [views, uploads] of [
+    [[pane("preview", "v1\n", "text from before the pull\n")], 1],
+    [[pane("source", "v1\r\n"), pane("preview", "v1\n", "")], 1],
+    [[pane("source", "v1\ntyped\n")], 0],
+    [[pane("preview", "v1\n"), pane("source", "v1\ntyped\n")], 0],
+  ]) {
+    const h = publisher();
+    h.app.workspace.getLeavesOfType = type => (type === "markdown" ? views.map(view => ({ view: { file: h.file, ...view } })) : []);
+    if (uploads) await h.run();
+    else await assert.rejects(h.run(), /Save the latest page text before publishing\./);
+    assert.equal(h.uploads.length, uploads);
+  }
+});
+
 test("Publish names the page owner if permission is withdrawn while the dialog is open", async t => {
   const h = publisher();
   const modal = await h.publish.openPublishDialog(h.plugin, h.file);
