@@ -309,14 +309,109 @@ test("Automatic places are never written; moves save 5 seconds after the last mo
   assert.deepEqual(calls.set.at(-1).map(node => node.id), ["t2"]);
 });
 
-test("A closed Board never retries Alice's move as Bob", async t => {
+async function sharedWhiteboard(t, titles = ["Card"]) {
   const f = await realServiceFixture();
   t.after(() => f.cleanup());
-  const { id } = await f.createTask({ title: "Card", assignees: ["alice"] });
+  const ids = [];
+  for (const title of titles) ids.push((await f.createTask({ title, assignees: ["alice"] })).id);
   f.identityApi.request = req => req.operation === "board.layout.get" ? f.service.boardLayout() : f.service.setBoardLayout(req);
   f.view.setLayout("whiteboard");
   await f.settle();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(at()) });
+  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const pull = nodes => {
+    f.memory.put(peer, nodes.map(n => JSON.stringify(n) + "\n").join(""));
+    f.service.boardFileChanged(peer);
+  };
+  return { ...f, ids, pull };
+}
+
+test("A refused move never replaces a position that arrived since the drag, even when my clock is ahead", async t => {
+  const f = await sharedWhiteboard(t), [id] = f.ids;
+  f.identity.storeMoving = true;
+  f.view.wbMove(id, 104, 96);
+  t.mock.timers.tick(SAVE_DELAY_MS);
+  await f.settle();
+  assert.equal(f.view.wb.pending.size, 1);
+  f.pull([{ id, x: 488, y: 88, at: at(-60000) }]);
+  await f.view.wbLoad();
+  f.identity.storeMoving = false;
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await f.settle();
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 488);
+  assert.equal(f.view.wbPosition(id).x, 488);
+  assert.equal(f.view.wb.pending.size, 0);
+  assert.ok(!f.plugin.unsavedLayouts.has(f.view));
+  assert.match(f.view.statusText.textContent, /team's positions/);
+  f.view.wbMove(id, 208, 96);
+  await f.view.wbSave();
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 208, "a fresh drag starts at the team's position");
+});
+
+test("Retrying Tidy saves only cards still where I saw them, including a tie between clocks", async t => {
+  const f = await sharedWhiteboard(t, ["One", "Two", "Three"]);
+  const before = f.ids.map((id, i) => ({ id, x: 800 + i, y: 440, at: at(-5000) }));
+  f.pull(before);
+  await f.view.wbLoad();
+  f.identity.storeMoving = true;
+  const tidy = f.view.wbBar.querySelector('[data-focus-key="wb-tidy"]');
+  tidy.click();
+  tidy.click();
+  await f.settle();
+  assert.equal(f.view.wb.pending.size, 3);
+  const [a, b, c] = before, mine = place(f.view.wbPosition(c.id));
+  f.pull([{ ...a, x: 1000, at: at(1000) }, { ...b, x: 1300 }, c]);
+  f.identity.storeMoving = false;
+  t.mock.timers.tick(2 * SAVE_DELAY_MS);
+  await f.settle();
+  const team = new Map((await f.service.boardLayout()).nodes.map(n => [n.id, n]));
+  assert.deepEqual(f.ids.map(id => team.get(id).x), [1000, 1300, mine.x]);
+  assert.deepEqual(f.ids.map(id => f.view.wbPosition(id).x), [1000, 1300, mine.x]);
+  assert.equal(f.view.wb.pending.size, 0);
+});
+
+test("A position that arrives during a drag is not the starting point of that drag", async t => {
+  const f = await sharedWhiteboard(t), [id] = f.ids;
+  const card = startDrag(f, id);
+  dispatch(f, card, "pointermove", { clientX: 210, clientY: 160, pointerId: 7, buttons: 1 });
+  f.pull([{ id, x: 480, y: 96, at: at(1000) }]);
+  await f.view.wbLoad();
+  dispatch(f, card, "pointerup", { clientX: 210, clientY: 160, pointerId: 7 });
+  await f.view.wbSave();
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 480);
+  assert.equal(f.view.wbPosition(id).x, 480);
+});
+
+test("A second move while the first is saving follows the position this Board just saved", async t => {
+  const f = await sharedWhiteboard(t), [id] = f.ids;
+  let release;
+  f.service.boardQueue = new Promise(resolve => { release = resolve; });
+  f.view.wbMove(id, 104, 96);
+  const first = f.view.wbSave();
+  f.view.wbMove(id, 200, 96);
+  const second = f.view.wbSave();
+  release();
+  await Promise.all([first, second]);
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 200);
+  assert.equal(f.view.wbPosition(id).x, 200);
+  assert.equal(f.view.wb.pending.size, 0);
+});
+
+test("An account still loading does not tell the member to switch accounts", async t => {
+  const f = await whiteboard(t);
+  f.view.wbMove("t1", 104, 96);
+  const getActor = f.identityApi.getActor;
+  f.identityApi.getActor = () => "";
+  await f.view.wbSave();
+  assert.match(f.view.statusText.textContent, /not saved yet/);
+  assert.doesNotMatch(f.view.statusText.textContent, /Switch back/);
+  f.identityApi.getActor = getActor;
+  await f.view.wbSave();
+  assert.equal(f.view.wb.pending.size, 0);
+});
+
+test("A closed Board never retries Alice's move as Bob", async t => {
+  const f = await sharedWhiteboard(t), [id] = f.ids;
   f.view.wbMove(id, 104, 96);
   f.identity.storeMoving = true;
   await f.view.onClose();

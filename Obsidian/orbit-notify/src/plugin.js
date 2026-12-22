@@ -268,6 +268,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
       parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
       headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
+      readHeads: (actor, id) => require("../../orbit-core/collab/activity-parts").readHeads(this.store(actor), id),
+      markAliases: (actor, ids) => {
+        const store = this.store(actor), keys = ids.map(id => `r:${id}`).filter(key => store.get(key) === undefined);
+        if (keys.length) { store.setMany(Object.fromEntries(keys.map(key => [key, 1]))); this.changed(); }
+      },
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -1225,8 +1230,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote?.result?.incomplete) add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
-    else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) {
+      add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
+      facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
+    } else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
@@ -1563,7 +1570,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {}, st = this.feed?.status || {};
-    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, parts: _parts, mentionChange: _change, ...r }) => r;
+    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, parts: _parts, mentionChange: _change, editHeads: _heads, ...r }) => r;
     const stateOf = r => {
       const th = r.kind === "comment" && r.topicKind === "document" ? this.threadCache?.models.get(r.topicId)?.model : null;
       const info = th?.document && docState().DOCUMENT_STATE_LOOKS[th.document.state]

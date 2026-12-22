@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { memberError } = require("../../orbit-core/runtime/error-text");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { GitHubError } = require("./github");
 
@@ -59,7 +60,7 @@ function reviewerLogins(logins) {
     const login = typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
     if (!validLogin(login)) throw new Error(t("Check the GitHub logins before requesting review; no requests were sent."));
     names.add(login);
-    if (names.size > MAX_REQUESTED_REVIEWERS) throw new Error(t("Choose at most {max} reviewers; no requests were sent.", { max: MAX_REQUESTED_REVIEWERS }));
+    if (names.size > MAX_REQUESTED_REVIEWERS) throw memberError(t("Choose at most {max} reviewers; no requests were sent.", { max: MAX_REQUESTED_REVIEWERS }));
   }
   return [...names];
 }
@@ -106,7 +107,7 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "request-review") {
     vars.users = wanted.map((_, i) => lookup.data?.[`u${i}`]?.id);
     const missing = wanted.filter((_, i) => !vars.users[i]);
-    if (missing.length) throw new Error(t("GitHub user not found: {names}; no review requests were sent.", { names: missing.join(", ") }));
+    if (missing.length) throw memberError(t("GitHub user not found: {names}; no review requests were sent.", { names: missing.join(", ") }));
     if (lookup.errors?.length) throw failureOf(lookup.errors);
   }
   if (labelName) {

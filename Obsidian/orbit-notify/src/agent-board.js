@@ -147,7 +147,7 @@ class AgentBoard {
       const from = row.kind === "notice" ? SYSTEM_SENDER
         : sender && row.agent === true && sender.agent === null ? identityOut(I.parseIdentity({ login: sender.login, agent: "*" })) : identityOut(sender);
       const path = row.path || row.sourcePath || (row.kind === "page" ? row.targetId : "") || "";
-      const time = Number(row.at) || (todo ? times.get(row.id) : 0);
+      const time = Number(row.at) || (todo && times.get(row.id)) || 0;
       const task = row.kind === "task" || row.kind === "assignment" ? row.targetId || (row.topicKind === "task" ? row.topicId : "") : "";
       entries.push({
         id: row.id, time, scopes: new Set(["member"]), paths: path ? [path] : [],
