@@ -20,7 +20,8 @@ test("a pulled registry keeps its notes while the new files are still missing fr
   device.put(REGISTRY, pulled);
   device.put(note, "![[Attachments/new.png]] ![[Attachments/old.png]]", { indexed: false });
   device.put(picture, "png", { indexed: false });
-  const monitor = device.service.monitor();
+  const monitor = device.service.monitor(), { adapter } = device.vault, { exists } = adapter;
+  t.mock.method(adapter, "exists", async name => name === note || name === picture ? false : exists(name));
   for (const path of [note, picture]) {
     const { registries: [registry] } = await monitor.health({ refresh: true });
     assert.deepEqual([registry.state, registry.reason], ["pending", "index"]);

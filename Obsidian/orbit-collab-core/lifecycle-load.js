@@ -1,5 +1,6 @@
 "use strict";
 
+const { isAbsent } = require("../orbit-core/storage/absent");
 const { place, currentLayout, monthFolder } = require("./store-layout");
 
 const latest = new WeakMap();
@@ -7,7 +8,7 @@ const statK = s => (s?.size !== undefined && s.mtime !== undefined ? s.size + ":
 const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
 
 async function directories(adapter, root) {
-  if (!await adapter.exists(root)) return [];
+  if (await isAbsent(adapter, root)) return [];
   if (currentLayout() === 1) return [root];
   return (await adapter.list(root)).folders.filter(f => monthFolder(nameOf(f)));
 }

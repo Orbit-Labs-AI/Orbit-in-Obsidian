@@ -29,6 +29,17 @@ test("a vault without a layout marker reads its own archives after a refresh and
   assert.ok(!d.service.files.has(source));
 });
 
+test("a failed folder check does not hide the last readable receipts", async t => {
+  const d = await startDevice(t, {});
+  d.put(path(1), JSON.stringify(archive(d, 1)));
+  await d.service.load();
+  const { adapter } = d.vault;
+  t.mock.method(adapter, "exists", async () => false);
+  t.mock.method(adapter, "stat", async () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); });
+  await d.service.load();
+  assert.deepEqual(d.service.operations().map(o => o.id), [uuid(1)]);
+});
+
 test("the next load sees receipts on disk even when Obsidian still lists the previous files", async t => {
   const d = await startDevice(t, {});
   d.put(path(1), JSON.stringify(archive(d, 1)));

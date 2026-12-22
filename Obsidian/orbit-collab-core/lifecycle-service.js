@@ -14,6 +14,7 @@ const {
 } = require("./lifecycle-records");
 const { t } = require("../orbit-core/runtime/i18n");
 const { taskStoreOf } = require("../orbit-core/collab/document-store");
+const { isAbsent } = require("../orbit-core/storage/absent");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../orbit-core/storage/open-editor");
 const { BLANK, isPage, isRow, keyOf: ik, attachmentKey, planOf, shapeOf, evidenceFor, isTaken, isSame, sameDocument, holds, begin, byFacts, byPerson, perform, abandoned, whereIs, returning } = require("./lifecycle-steps");
 const { CanvasLinks } = require("./canvas-links");
@@ -633,8 +634,8 @@ class LifecycleMonitor {
   settleRegistries(opts = {}) { return this.ser("rq", () => this._settleRegistries(opts)); }
   async awaitingIndex(paths) {
     for (let i = 0; i < paths.length; i += 16) {
-      const found = await Promise.all(paths.slice(i, i + 16).map(path => this.app.vault.adapter.exists(path)));
-      if (found.some(Boolean)) return true;
+      const absent = await Promise.all(paths.slice(i, i + 16).map(path => isAbsent(this.app.vault.adapter, path)));
+      if (!absent.every(Boolean)) return true;
     }
     return false;
   }
