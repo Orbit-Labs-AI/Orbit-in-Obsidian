@@ -11,7 +11,7 @@ const EMPTY = Object.freeze({}), SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/, FOLDER_ROW_P
 const S = "orbit-notify-stats", ACCENT = "var(--orbit-ui-data-accent)";
 const num = v => (Number.isFinite(v) ? v : 0);
 const sum = list => list.reduce((s, v) => s + num(v), 0);
-const round1 = v => Math.round(num(v) * 10) / 10;
+const round1 = v => v === null ? null : Math.round(num(v) * 10) / 10;
 const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
 const scoped = (ctx, obj) => (ctx.scope ? obj?.series?.[ctx.scope] : obj?.total);
 const fmt = (v, opts) => w.formatNumber(v, opts);
