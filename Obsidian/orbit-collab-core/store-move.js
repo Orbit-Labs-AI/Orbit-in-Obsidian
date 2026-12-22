@@ -152,8 +152,9 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
     if (res.failed.length) return res;
   }
   let done = 0;
+  const report = path => progress({ done, total: work.length, path, changed: res.moved + res.removed });
   for (const p of work) {
-    if (!tidy) progress({ done: done++, total: work.length, path: p });
+    if (!tidy) { report(p); done++; }
     try {
       const fd = tidy ? await targetOf(ad, p) : plM.get(p);
       if (fd.problem) { res.kept.push({ path: p, target: "", reason: fd.problem }); continue; }
@@ -198,14 +199,14 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
     }
   }
   if (!tidy) {
-    progress({ done, total: work.length, path: "" });
+    report("");
     if (res.failed.length) {
       for (const op of [...doneOps].reverse()) try {
         if (typeof op.orig === "string" && await ad.exists(op.to)) await ad.write(op.to, op.orig).catch(() => {});
         if (await ad.exists(op.to)) await vaultOp(app, op.to, op.from);
         if (op.bak && await ad.exists(op.bak) && !await ad.exists(op.to)) await ad.rename(op.bak, op.to);
+        res.moved--;
       } catch {}
-      res.moved = 0;
       return res;
     }
     for (const bk of baks) await ad.remove(bk).catch(() => {});
@@ -214,6 +215,7 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
   Object.assign(res, await relink(app, mvs, new Map([...plM].map(([p, pl]) => [p, pl.target]))));
   if (!tidy) {
     await mkdir(ad, rootOf(2));
+    report(markerPath());
     await ad.write(markerPath(), JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2) + "\n");
     res.marker = true;
   }

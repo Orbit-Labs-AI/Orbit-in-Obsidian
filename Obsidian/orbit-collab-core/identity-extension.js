@@ -18,6 +18,7 @@ const L = {
   dates: () => mod("dates", () => require("../orbit-core/runtime/dates")),
   folders: () => mod("folders", () => require("./member-folders")),
   perm: () => mod("perm", () => require("./permissions")),
+  hold: () => mod("hold", () => require("./sync-hold")),
   liveEd: () => mod("liveEd", () => require("../orbit-core/ui/live-editor")),
   kitCss: () => mod("kitCss", () => {
     const rt = require("../orbit-core/ui/kit-styles-runtime");
@@ -1170,27 +1171,12 @@ class IdentityExtension {
     if (this.normalizing) throw new Error(t("Document properties are already being normalized. Please wait."));
     if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
     const base = folder.replace(/^\/+|\/+$/g, ""), span = this.plugin.logger?.span?.("properties.normalize-all", { dryRun });
-    let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
-    if (limit) files = files.slice(0, limit);
-    const rows = [], totals = { files: files.length, changed: 0, written: 0, refused: 0, missing: 0, kept: 0, skipped: 0 };
-    const sync = dryRun ? null : this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    let paused = false;
-    const bounded = (prom, ms, lbl) => {
-      let tm;
-      return Promise.race([Promise.resolve(prom), new Promise((_, rej) => { tm = setTimeout(() => rej(new Error(`${lbl} timed out after ${ms} ms.`)), ms); })]).finally(() => clearTimeout(tm));
-    };
-    this.normalizing = true;
-    try {
-      if (!dryRun) this.ws.assertWrite();
-      if (typeof sync?.pause === "function" && typeof sync?.resume === "function" && !sync.status?.()?.paused) {
-        await bounded(sync.pause(0), 30000, "Orbit Sync pause");
-        for (let tries = 0; !sync.status?.()?.paused; tries++) {
-          if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so no document was changed."));
-          await new Promise(r => setTimeout(r, 500));
-        }
-        paused = true;
-      }
+    const rows = [], totals = { files: 0, changed: 0, written: 0, refused: 0, missing: 0, kept: 0, skipped: 0 };
+    const pass = async () => {
       const { digest } = L.md();
+      let files = this.vault.getMarkdownFiles().filter(f => (!base || f.path.startsWith(`${base}/`)) && this.normalizable(f.path)).sort((a, b) => a.path.localeCompare(b.path));
+      if (limit) files = files.slice(0, limit);
+      totals.files = files.length;
       for (const [idx, file] of files.entries()) {
         if (idx && idx % 20 === 0) await new Promise(r => setTimeout(r, 0));
         if (this.disposed) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
@@ -1220,13 +1206,18 @@ class IdentityExtension {
         if (res.changed || res.refused || res.missing.length || res.kept.length) rows.push(row);
       }
       if (!dryRun && totals.written) await this.ws.audit({ action: "properties-normalized", actor, folder: base, files: totals.files, written: totals.written, final });
+    };
+    this.normalizing = true;
+    try {
+      if (dryRun) await pass();
+      else {
+        this.ws.assertWrite();
+        await L.hold().withSyncHold(this.app, { reason: "normalizing document properties" }, pass);
+      }
       span?.end?.({ files: totals.files, changed: totals.changed, written: totals.written, refused: totals.refused });
       return { dryRun, final, folder: base, totals, rows };
     } catch (e) { this.plugin.logger?.error?.("properties.normalize-all-failed", e, { dryRun, files: totals.files, written: totals.written }); throw e; }
-    finally {
-      this.normalizing = false;
-      if (paused) try { await bounded(sync.resume(), 30000, "Orbit Sync resume"); } catch (e) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: e.message }))); }
-    }
+    finally { this.normalizing = false; }
   }
   unsaved(file, text) {
     const want = normLF(text);

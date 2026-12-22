@@ -980,18 +980,19 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-index" && i.path.endsWith("old-snap.json")));
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-deleted-record" && i.path === recordPath));
 
-  let syncPaused = false;
+  let holds = 0, late = "";
   app.plugins.plugins["orbit-sync"] = {
     api: {
-      status: () => ({ paused: syncPaused }),
-      async pause() { syncPaused = true; return { paused: true }; },
-      async resume() { syncPaused = false; },
+      status: () => ({ state: "synced", paused: null }),
+      async hold() { holds += 1; if (late) app.files.set(late, "{}"); return { async release() { holds -= 1; }, leave() {} }; },
     },
   };
+  late = "Collaboration/state/index/pulled-meanwhile.json";
 
   const cleaned = await maintenance.clean(plugin, { dryRun: false, shared: true });
   assert.equal(cleaned.failed.length, 0);
-  assert.equal(syncPaused, false);
+  assert.ok(cleaned.removed.some(item => item.path === late), "what is removed is judged after sync has stopped");
+  assert.equal(holds, 0);
   assert.equal(app.files.has(recordPath), false);
   assert.equal(app.files.has("Collaboration/state/index/old-snap.json"), false);
 
