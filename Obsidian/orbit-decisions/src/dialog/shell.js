@@ -329,14 +329,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
     try {
       for (const c of this.lockedControls || []) c.disabled = false;
       this.lockedControls = null;
-      if (this.shellLanguage !== language()) {
+      if (this.shellLanguage !== language() && !this.busy) {
         const advOpen = this.advanced.open;
-        if (this.editing && !this.editingContext) this.releaseKeys();
+        this.suspendEdit();
         this.closeDiscussion();
         U.clearReports(this.root);
         clearMarkdown(this, this.root);
         this.root.remove();
-        Object.assign(this, { _m: {}, definitionKey: null, definitionConflictRevision: null, factCells: null, deleteButton: null, deleteLabel: null, editing: null });
+        Object.assign(this, { _m: {}, definitionKey: null, definitionConflictRevision: null, factCells: null, deleteButton: null, deleteLabel: null });
         this.buildShell();
         this.advanced.open = advOpen;
       }
@@ -377,6 +377,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const warmErr = cold ? this.plugin.warmErrors?.get?.(this.id) || this.coldDeadline() : "";
     if (cold) this.plugin.warmDecision?.(this.id); else this.endColdDeadline();
     this.actor = api ? api.getActor() || null : this.actor || null;
+    if (this.editing && this.actor && this.actor !== this.editing.actor) this.suspendEdit();
     Object.assign(this, { canEdit: false, canVote: false, canManage: false, canDelete: false, manages: false, asAdmin: false });
     const taskId = d?.values.taskId || "", canTask = P.canOpenTask(this.app, api, taskId);
     Object.assign(this.taskButton, {
@@ -457,7 +458,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const incoming = stale ? [] : V.linksTo(journalListing(api, "decision"), this.id);
     this.renderSuperseded(incoming);
     this.renderLinks(v, api, incoming, writable && !conflict);
-    this.renderEditMode(unavailable);
+    this.renderEditMode();
     this.renderAdminHint(v, api, writable);
     clearTimeout(this.deadlineTimer);
     const delay = V.nextDeadlineDelay(vote);
@@ -978,9 +979,40 @@ class DecisionRenderChild extends MarkdownRenderChild {
   startEdit() {
     if (!this.canEditDefinition || this.busy || this.editing || !this.lastDecision) return;
     if (this.editingContext) this.editContext(false);
+    this.openEdit();
+    this.refresh();
+    this.titleInput.focus?.();
+  }
+
+  editFields() {
+    const ed = this.editing;
+    return {
+      title: this.titleInput.value, options: ed.rows.map(e => ({ id: e.id, label: e.input.value })),
+      mode: ed.mode.value, allowOther: ed.other.checked, eligible: [...ed.voterState.eligible],
+      deadline: ed.deadline.value, time: ed.time.value, quorum: ed.quorum.value,
+    };
+  }
+
+  editDraft() {
+    const ed = this.editing;
+    if (!ed) return this.pendingEdit || null;
+    const fields = this.editFields();
+    if (ed.original === JSON.stringify(fields)) return null;
+    return { ...fields, id: this.id, actor: ed.actor, heads: [...ed.heads], revision: ed.revision };
+  }
+
+  suspendEdit() {
+    if (!this.editing) return;
+    this.pendingEdit = this.editDraft();
+    this.editing = null;
+    this.titleInput.value = "";
+    this.releaseKeys();
+  }
+
+  openEdit(draft = null) {
     this.choosing = false;
-    const d = this.lastDecision, v = d.values, form = this.editEl;
-    this.editing = { heads: [...d.heads], revision: this.decisionRevision };
+    const d = this.lastDecision, v = draft || d.values, form = this.editEl;
+    this.editing = { actor: this.actor, heads: [...(draft?.heads || d.heads)], revision: draft?.revision || this.decisionRevision };
     this.titleInput.value = v.title || "";
     form.replaceChildren();
     const onEff = () => this.renderEditEffects();
@@ -995,21 +1027,25 @@ class DecisionRenderChild extends MarkdownRenderChild {
       editor, rows: editor.rows, mode: rules.modeInput, deadline: rules.deadlineInput, time: rules.timeInput,
       quorum: rules.quorumInput, voterState: rules.state, other, effects, status: feedbackLine(form),
     });
+    if (draft) {
+      rules.deadlineInput.value = draft.deadline;
+      rules.timeInput.value = draft.time;
+      rules.timeInput.disabled = !draft.deadline;
+      rules.quorumInput.value = draft.quorum;
+    }
     editor.setRows(v.options || []);
     editor.sync(rules.modeInput.value === "multiple");
+    if (!draft) this.editing.original = JSON.stringify(this.editFields());
     this.holdKeys();
-    this.refresh();
-    this.titleInput.focus?.();
   }
 
   editValues(d = this.lastDecision) {
-    const ed = this.editing, orig = d.values.closesAt || "";
-    const rows = ed.rows.map(e => ({ id: e.id || undefined, label: e.input.value.replace(/\s+/g, " ").trim() })).filter(r => r.label);
-    let closesAt = V.deadlineIso(ed.deadline.value, ed.time.value);
+    const fields = this.editFields(), orig = d.values.closesAt || "";
+    const rows = fields.options.map(e => ({ id: e.id || undefined, label: e.label.replace(/\s+/g, " ").trim() })).filter(r => r.label);
+    let closesAt = V.deadlineIso(fields.deadline, fields.time);
     if (orig && closesAt && Math.floor(Date.parse(orig) / 60000) === Math.floor(Date.parse(closesAt) / 60000)) closesAt = orig;
     const valid = V.validateDecisionInput({
-      title: this.titleInput.value, labels: rows.map(r => r.label), mode: ed.mode.value === "multiple" ? "multiple" : "single",
-      allowOther: ed.other.checked, eligible: ed.voterState.eligible, quorum: ed.quorum.value, closesAt,
+      ...fields, labels: rows.map(r => r.label), closesAt,
       api: this.api(), now: closesAt && closesAt !== orig ? Date.now() : null,
     });
     return { ...valid, options: V.assignOptionIds(d, rows) };
@@ -1019,10 +1055,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const ed = this.editing, d = this.lastDecision;
     if (!ed?.effects || !d) return;
     const api = this.api(), box = ed.effects;
+    if (!this.canEditDefinition || ed.actor !== this.actor) {
+      this.editSaveButton.disabled = true;
+      box.hidden = false;
+      box.textContent = t("This vote cannot be edited right now. Your changes are kept in this view.");
+      return;
+    }
     let patch = null;
     try { patch = V.definitionChanges(d.values, this.editValues(d)); } catch {}
-    const changed = !!patch && Object.keys(patch).length > 0, lines = [];
-    this.editSaveButton.disabled = !!patch && !changed;
+    const changed = !!patch && Object.keys(patch).length > 0, stale = ed.revision !== this.decisionRevision, lines = [];
+    this.editSaveButton.disabled = stale || (!!patch && !changed);
     if (changed) {
       const eff = V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: V.teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) });
       for (const reason of Object.keys(V.VOID_EFFECTS)) {
@@ -1034,7 +1076,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!lines.length) lines.push([t("Votes already cast stay as they are."), ""]);
     } else if (patch) lines.push([t("Nothing has changed yet."), "muted"]);
     box.replaceChildren();
-    const stale = ed.revision !== this.decisionRevision;
     box.hidden = !lines.length && !stale;
     if (lines.length) {
       el(box, "div", "orbit-ui-modal-section-title", t("When you save"));
@@ -1044,11 +1085,10 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (stale) el(box, "p", "od-sub is-warning", t(STALE_EDIT));
   }
 
-  renderEditMode(unavailable) {
-    if (this.editing && !this.busy && (!this.canEditDefinition || unavailable)) {
-      this.editing = null;
-      if (!this.editingContext) this.releaseKeys();
-      this.say("Editing stopped: this vote can no longer be edited.", null, this.ownerStatus, "error");
+  renderEditMode() {
+    if (!this.editing && this.pendingEdit && this.pendingEdit.actor === this.actor && this.lastDecision) {
+      this.openEdit(this.pendingEdit);
+      this.pendingEdit = null;
     }
     const editing = !!this.editing;
     this.root.classList.toggle("is-editing", editing);
@@ -1064,7 +1104,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   async saveEdit() {
     const ed = this.editing;
     if (!ed || this.busy) return;
-    P.must(this.canManage, P.OWNER_ONLY);
+    P.must(this.canEditDefinition && ed.actor === this.actor, P.OWNER_ONLY);
     this.editValues();
     let saved = null;
     await this.runMutation({ checkRevision: false, checkFormat2: true, onFinally: () => { if (saved && this.editing === ed) this.endEdit(); else this.refresh(); } }, async (api, d) => {
@@ -1549,10 +1589,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 }
 
-function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true } = {}) {
+function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close = null, discussion = false, ballot = false, commentId = "", embedded = true, editDraft = null } = {}) {
   containerEl.classList.add("orbit-decisions-dialog");
   if (embedded) containerEl.classList.add("orbit-decisions-modal", "is-embedded");
   const child = new DecisionRenderChild(containerEl, plugin, id, sourcePath, { close, embedded });
+  if (editDraft?.id === id) child.pendingEdit = editDraft;
   child.load();
   const cid = typeof commentId === "string" ? commentId : "";
   if (cid) child.focusComment?.(cid);
@@ -1560,6 +1601,7 @@ function mountDecisionDetail(containerEl, plugin, id, { sourcePath = "", close =
   if (ballot && !cid) child.focusBallot?.();
   return {
     child,
+    editDraft: () => child.editDraft(),
     focusComment: target => child.focusComment?.(target),
     focusBallot: () => child.focusBallot?.(),
     runPrimary: () => child.runPrimary?.(),

@@ -294,7 +294,7 @@ module.exports = Object.assign({}, require("./common"), {
   "{names}: their votes count again.": "{names} 的票将重新计入。",
   "{names} and {count} more": "{names} 及另外 {count} 人",
   "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.": "开始编辑后，这项投票已在别处被修改。请取消后重新编辑，以免覆盖较新的版本。",
-  "Editing stopped: this vote can no longer be edited.": "编辑已停止：这项投票现在不能修改。",
+  "This vote cannot be edited right now. Your changes are kept in this view.": "暂时无法编辑这项投票，你的修改仍保留在这里。",
   "Only a draft or an open vote can change. Reopen voting first.": "只有草稿或投票中的决策可以修改。请先重新开始投票。",
   "Saved. Everyone who voted is asked to check their vote again.": "已保存。已投票的成员会被提醒重新查看并投票。",
   "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).": "开启决策格式 2 后，才能修改问题、选项和投票规则（Orbit Identity 设置 → 团队决策）。",
