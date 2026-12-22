@@ -412,6 +412,15 @@ test("a rename of a ruled folder is followed after a sync cycle that pulled noth
   assert.equal(writes.length, 2);
 });
 
+test("Identity refuses a handoff when the device choice cannot be read", async () => {
+  const host = await createIdentityHost();
+  const { restoreObsidianGit } = host.resolveModule("./sync-takeover");
+  const writes = [];
+  const adapter = { exists: async () => true, read: async () => '{"enabled":', write: async p => writes.push(p) };
+  await assert.rejects(restoreObsidianGit({ vault: { configDir: ".obsidian", adapter } }), /device\.json/);
+  assert.deepEqual(writes, []);
+});
+
 test("letting Obsidian Git sync restores its timers and restarts them", async () => {
   const host = await createIdentityHost();
   const { restoreObsidianGit } = host.resolveModule("./sync-takeover");

@@ -52,6 +52,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
   "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
     "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
+  "Sync stays off to keep your notes local; check device.json and reload Orbit Sync.": "同步已关闭，笔记仍留在本机；请检查 device.json 后重新加载 Orbit 同步。",
   "Team settings are unavailable.": "团队设置不可用。",
   "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
   "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",

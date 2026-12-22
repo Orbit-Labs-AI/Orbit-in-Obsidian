@@ -16,7 +16,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function bootablePlugin({ app = makeApp(), engine = makeEngine(), local = {}, gitProbe = null } = {}) {
+function bootablePlugin({ app = makeApp(), engine = makeEngine(), local = { enabled: true }, gitProbe = null } = {}) {
   app.vault.adapter.getBasePath = () => "/vault";
   app.files.set(`${manifest.dir}/device.json`, JSON.stringify(local));
   const order = [];
@@ -68,6 +68,45 @@ test("A device where Orbit Sync does not sync signals sync:first-cycle at once, 
   assert.equal(order.includes("engine.start"), false);
   assert.equal(startupScheduler(app).reached("sync:first-cycle"), true);
   plugin.unloadAll();
+});
+
+for (const problem of ["cut short", "no choice", "wrong type", "busy", "temporarily missing"]) {
+  test(`an unreadable device choice keeps drafts local, signals startup and leaves the settings alone: ${problem}`, async t => {
+    const { app, plugin, order } = bootablePlugin({ local: { enabled: false, branch: "collab", upstream: "origin/collab" } });
+    t.after(() => plugin.unloadAll());
+    const file = `${manifest.dir}/device.json`, read = app.vault.adapter.read;
+    if (problem === "cut short") app.files.set(file, '{"enabled": fa');
+    else if (problem === "no choice") app.files.set(file, "{}");
+    else if (problem === "wrong type") app.files.set(file, '{"enabled":"false"}');
+    else {
+      const code = problem === "busy" ? "EBUSY" : "ENOENT";
+      let failed = false;
+      app.vault.adapter.read = async p => {
+        if (p === file && !failed) { failed = true; throw Object.assign(new Error(code), { code }); }
+        return read(p);
+      };
+    }
+    const before = app.files.get(file);
+    await plugin.onload();
+    await turns();
+    assert.equal(order.includes("engine.start"), false);
+    assert.equal(plugin.local.enabled, false);
+    assert.equal(plugin.statusInfo().state, "off");
+    assert.match(plugin.statusInfo().detail, /device\.json/);
+    assert.ok(startupScheduler(app).reached("sync:first-cycle"));
+    await assert.rejects(plugin.updateLocal({ fetchSeconds: 45 }), /device\.json/);
+    assert.equal(app.files.get(file), before);
+  });
+}
+
+test("only a confirmed first install starts syncing by default", async t => {
+  const { app, plugin, order, firstCycle } = bootablePlugin();
+  t.after(() => plugin.unloadAll());
+  app.files.delete(`${manifest.dir}/device.json`);
+  await plugin.onload();
+  await turns();
+  assert.ok(order.includes("engine.start"));
+  firstCycle.resolve({ state: "synced" });
 });
 
 test("An unload while boot waits for Git leaves no engine that runs", async () => {
