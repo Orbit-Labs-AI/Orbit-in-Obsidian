@@ -70,6 +70,19 @@ async function openVault(t, { files = { [PLAN]: LAST }, device } = {}) {
 }
 
 const MOVED_ASIDE = [["R", ASIDE, LAST, PLAN]], NEW_PLAN = [["A", PLAN, THIS]];
+const threadOf = async scene => {
+  await scene.clock.until(scene.api.comments.refresh());
+  const [{ id }] = scene.journal.list("comment"), { status, path } = scene.api.comments.location(id), listed = async at => (await scene.clock.until(scene.api.comments.threads({ path: at }))).threads.length;
+  return [status, path ?? null, await listed(PLAN), await listed(ASIDE)];
+};
+const commentedPage = async (t, text) => {
+  const scene = await openVault(t, { files: { [PLAN]: text } });
+  await scene.open(PLAN, LINE);
+  scene.write(WORDS);
+  await scene.send();
+  assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
+  return scene;
+};
 
 for (const words of [LINE, ""]) for (const ids of [["", ""], IDS]) {
   test(`a comment on ${words ? "a passage" : "a whole page"} ${ids[0] ? "with" : "without"} an ID goes to the page it was written for after a pull moved that page aside and gave its name to a new one`, async t => {
@@ -331,4 +344,58 @@ test("a thread on another page keeps its draft in view while the account cannot 
   view.refresh();
   assert.equal(keep.current() === keep, false);
   assert.notEqual(field(".orbit-discussion-editor")?.value, WORDS);
+});
+
+for (const ids of [["", ""], IDS]) for (const together of [true, false]) test(`a thread on a page ${ids[0] ? "with" : "without"} an ID goes with its page when a pull moves that page aside and gives its name to a new one, also after a restart (${together ? "one pull" : "two pulls"})`, async t => {
+  const last = pageOf(2026, ids[0]), moved = [["R", ASIDE, last, PLAN]], next = [["A", PLAN, pageOf(2027, ids[1])]], scene = await commentedPage(t, last);
+  for (const commits of together ? [[moved, next]] : [[moved], [next]]) await scene.pull(commits);
+  assert.deepEqual(await threadOf(scene), ["attached", ASIDE, 0, 1]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", ASIDE, 0, 1]);
+});
+
+test("a thread goes with its page in this session although a colleague's clock says that the page moved before the comment was written", async t => {
+  const scene = await commentedPage(t, LAST);
+  await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: scene.clock.now() - minutes(60) });
+  assert.deepEqual(await threadOf(scene), ["attached", ASIDE, 0, 1]);
+});
+
+test("a thread goes with its page after a restart too when its writer was offline while the page moved", async t => {
+  const scene = await commentedPage(t, LAST), [{ heads: [event] }] = scene.journal.list("comment"), record = scene.vault.getFiles().find(file => file.name === `${event}.json`).path, hour = scene.clock.now() - minutes(60);
+  scene.history.commit([["A", record, "{}"]], { login: "alice", time: scene.clock.now() });
+  await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: hour });
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", ASIDE, 0, 1]);
+});
+
+test("a thread stays where it is while a pull has written the new page and its commits are not read yet, and goes with its page once they are", async t => {
+  const scene = await commentedPage(t, LAST), pulled = [MOVED_ASIDE, NEW_PLAN];
+  await scene.pull(pulled, { read: false });
+  await scene.clock.until(scene.api.comments.refresh({ scan: true }));
+  await scene.readMoves();
+  assert.deepEqual(await threadOf(scene), ["attached", ASIDE, 0, 1]);
+});
+
+test("a thread on the next page of a name stays there", async t => {
+  const scene = await commentedPage(t, LAST);
+  await scene.journal.mutate("comment", scene.journal.list("comment")[0].id, { deleted: true });
+  await scene.pull([MOVED_ASIDE, NEW_PLAN], { time: scene.clock.now() - minutes(5) });
+  const { comments } = scene.api, { documentHash } = comments.document(PLAN);
+  const { id } = await scene.clock.until(comments.add({ topicKind: "document", anchor: await comments.capture({ path: PLAN, expectedHash: documentHash }), text: "On the new page", expectedSourceHash: documentHash, expectedTopicHeads: [] }));
+  const placeOf = async each => { await each.clock.until(each.api.comments.refresh()); return each.api.comments.location(id).path; };
+  assert.equal(await placeOf(scene), PLAN);
+  assert.equal(await placeOf(await scene.restart()), PLAN);
+});
+
+test("a thread stays with a page that was deleted and written anew under its name", async t => {
+  const scene = await commentedPage(t, LAST);
+  await scene.pull([[["D", PLAN, LAST]], NEW_PLAN]);
+  assert.deepEqual(await threadOf(scene), ["attached", PLAN, 1, 0]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["attached", PLAN, 1, 0]);
+});
+
+test("a thread whose page was renamed and then deleted is a thread of a deleted page, and not one of the page that has its first name now", async t => {
+  const scene = await commentedPage(t, LAST);
+  await scene.pull([MOVED_ASIDE, NEW_PLAN]);
+  await scene.pull([[["D", ASIDE, LAST]]]);
+  assert.deepEqual(await threadOf(scene), ["deleted", ASIDE, 0, 0]);
+  assert.deepEqual(await threadOf(await scene.restart()), ["deleted", ASIDE, 0, 0]);
 });

@@ -3,6 +3,7 @@
 const { Modal, setIcon } = require("obsidian");
 const { renamedPath } = require("../storage/vault-paths");
 const { followPath, reviewRoots } = require("./history-paths");
+const { linkedPages } = require("./page-links");
 const { t, language } = require("../runtime/i18n");
 const { button, el } = require("./ui-kit");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, stable, teamOf } = require("./core-constants");
@@ -805,7 +806,7 @@ async function decisionTimeline(api, id, now = Date.now()) {
     });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
-  const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(l => l?.kind === "page").map(l => followPath(api, l.target));
+  const pages = [...linkedPages(decision, (path, written) => followPath(api, path, written)).values()];
   events.push(...moveEvents(api, pages, { since: atOf(decisionEvents[0]?.at), linked: true }));
   if (!held && decision.tiebreak?.choice) {
     const tat = atOf(decision.tiebreak.at);
