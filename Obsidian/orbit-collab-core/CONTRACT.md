@@ -668,7 +668,7 @@ A member may tick a box or change a status in the note itself. The other half of
 - **What was changed** is judged against the last state in which box, status and section agreed. A task that stands in the section of its status with the wrong box was ticked or cleared by hand, which needs no earlier state. Any other inconsistent task that the first scan finds stays as it is.
 - **A write that has to wait** never sets the note aside. While the editor holds newer text, or the journal or the identity is not ready, the next scan tries again, at the latest after five minutes. A write that fails is tried eight times within about ten minutes, then not again until the box or the status changes or Obsidian restarts (`workspace.settle-failed` in the diagnostics).
 - **Box and status changed against each other** on this device set the note aside (`reconcile`) until a person decides. From a pull they set nothing aside; the task keeps both values, and its next edit in Board settles it.
-- **A task's line keeps words typed into it.** A new status changes only the box and drops the date that the Tasks plugin appends to a ticked line; a new title changes only the words, so a box ticked by hand stays.
+- **A task's line keeps words typed into it.** A new status changes only the box and drops the date that the Tasks plugin appends to a ticked line; a new title, from Board, a merge or a conflict card, takes the place of the old one where the line begins or ends with it (`retitled` in `task-note-format.js`) and leaves the box and every other word; a line that no longer holds the old title stays as it was typed.
 
 External changes are recorded as observations with `actor:null`, not attributed to the current observer.
 

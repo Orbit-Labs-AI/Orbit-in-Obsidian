@@ -168,12 +168,14 @@ describe("what people wrote around the managed lines survives the merge", () => 
     assert.deepEqual(conflicts, []);
   });
 
-  it("a checklist and words written inside a task block stay in it, and a title typed into the box's line is not replaced", () => {
+  it("a checklist and words written inside a task block stay in it, and so do words typed into the box's line when the other side gives the task a new title", () => {
     const base = note([task(1)]), line = `- [ ] Task 1 ^orbit-${id(1)}\n`;
     const ours = base.replace(line, `${line}  - [ ] first step\n`), theirs = change(base, 1, { status: "in-progress" });
     assert.match(merge(base, ours, theirs).text, /^- \[ \] Task 1 \^orbit-.*\n {2}- \[ \] first step$/m);
     const typed = base.replace(line, line.replace("Task 1", "Task 1 with more words"));
-    assert.match(merge(base, typed, change(base, 1, { title: "Board title" })).text, /^- \[ \] Task 1 with more words \^orbit-/m);
+    for (const [ours, theirs] of [[typed, change(base, 1, { title: "Board title" })], [change(base, 1, { title: "Board title" }), typed]]) assert.match(merge(base, ours, theirs).text, /^- \[ \] Board title with more words \^orbit-/m);
+    const reworded = base.replace(line, line.replace("Task 1", "Call the printer"));
+    assert.match(merge(base, reworded, change(base, 1, { title: "Board title" })).text, /^- \[ \] Call the printer \^orbit-/m);
   });
 
   it("comments edited by hand win over projected ones, and two hand edits of them keep ours with the whole other block on record", () => {
@@ -325,6 +327,12 @@ describe("choosing the other value of a recorded field", () => {
     const dated = chooseTaskField(ours, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH, stamp });
     assert.match(dated, /截止：2026-12-31 <!-- orbit-meta -->/);
     assert.match(chooseTaskField(ours, id(1), "title", { from: "Task 1", to: "Other" }, { path: PATH, stamp }), /^- \[ \] Other \^orbit-/m);
+  });
+
+  it("the other title never takes away words that were typed into the task's line after the conflict", () => {
+    const typed = base.replace("Task 1 ^", "Task 1 下午请联系林老师 ^"), chosen = chooseTaskField(typed, id(1), "title", { from: "Task 1", to: "Other" }, { path: PATH });
+    assert.match(chosen, /^- \[ \] Other 下午请联系林老师 \^orbit-/m);
+    assert.equal(read(chosen).get(id(1)).data.title, "Other");
   });
 
   it("is refused when the field changed since or the task left the note", () => {

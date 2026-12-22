@@ -2,7 +2,7 @@
 
 const {
   STATUSES, ARRAY_FIELDS, LABEL, META, stableJson, parsePersonalTasks, maskCodeFences, contentRange, commentMarks,
-  metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock,
+  metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock, retitled,
 } = require("./task-note-format");
 
 const REGION = "<!-- orbit-tasks:", MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->";
@@ -161,7 +161,7 @@ function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set() }
   };
   const sides = [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }];
   return writeBlock({
-    data, disputed, state, sides, path, shown: shown !== CLASH ? shown : typed.length ? typed[0][0].shown : data.title,
+    data, disputed, state, sides, path, shown: shown !== CLASH ? shown : typed.length ? retitled(typed[0][0].shown, typed[0][1].data.title, data.title) : data.title,
     parts: {
       words: y.words.map((text, index) => words(x?.words[index], text, z.words[index])), content: words(x?.content, y.content, z.content),
       comments: comments === CLASH ? (z.typed ? z : y).comments : comments, end: y.end,
@@ -308,7 +308,7 @@ function chooseTaskField(raw, id, key, { from, to }, { path = "", stamp = {} } =
   const data = { ...task.data, [key]: to, ...stamp }, moved = key === "status";
   const state = moved ? { checkbox: to === "done" ? "x" : " ", section: to } : { checkbox: task.checkbox, section: task.section };
   const written = { ...parts, words: parts.words.map(text => ({ text })), content: { text: parts.content } };
-  const { text } = writeBlock({ data, state, shown: key === "title" ? to : parts.shown, sides: [{ task, parts }], path, parts: written });
+  const { text } = writeBlock({ data, state, shown: key === "title" ? retitled(parts.shown, task.data.title, to) : parts.shown, sides: [{ task, parts }], path, parts: written });
   if (!moved || to === task.section) return raw.slice(0, task.start) + text + raw.slice(task.end);
   return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [{ data, text }]);
 }
