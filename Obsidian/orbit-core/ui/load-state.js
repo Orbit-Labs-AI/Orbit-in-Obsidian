@@ -30,14 +30,9 @@ const countOrNull = v => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
-const winTimer = k => (...a) => {
-  const w = globalThis.activeWindow;
-  return typeof w?.[k] === "function" ? w[k](...a) : globalThis[k](...a);
-};
-
 function createLoadState({
   deadlineMs = LOAD_DEADLINE_MS, isEmpty = () => false, onChange, now = () => Date.now(),
-  setTimer = winTimer("setTimeout"), clearTimer = winTimer("clearTimeout"), value: initialValue,
+  setTimer = (run, ms) => globalThis.setTimeout(run, ms), clearTimer = id => globalThis.clearTimeout(id), value: initialValue,
 } = {}) {
   const limitMs = positiveMs(deadlineMs, LOAD_DEADLINE_MS);
   const emptyTest = typeof isEmpty === "function" ? isEmpty : () => false;
