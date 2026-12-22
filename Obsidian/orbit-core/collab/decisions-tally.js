@@ -131,7 +131,8 @@ function ballotAsOf(ballot, endMs) {
 }
 
 const answerOf = ({ values }) => ({ choices: [...(values.choices || [])], otherText: values.otherText || "", withdrawn: values.withdrawn === true });
-const sameAnswer = (a, b) => a === b || stable(answerOf(a)) === stable(answerOf(b));
+const sameBallotAnswer = (a, b) => a === b || ((a.withdrawn === true) === (b.withdrawn === true)
+  && (a.otherText || "") === (b.otherText || "") && sameRefs(a.choices || [], b.choices || []));
 
 function castIn(decision, ballot) {
   const values = ballot?.values, actor = values?.owner;
@@ -236,7 +237,7 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     const inTime = timely === ballot ? latest : castIn(decision, timely), cast = inTime || latest;
     if (!cast || seen.has(cast.actor)) { tally.excluded++; continue; }
     seen.add(cast.actor);
-    if (inTime && !sameAnswer(timely, ballot)) cast.late = { ...answerOf(ballot), at: latestBallotAt(ballot.history) };
+    if (inTime && !sameBallotAnswer(timely.values, ballot.values)) cast.late = { ...answerOf(ballot), at: latestBallotAt(ballot.history) };
     const reason = eligibleSet && !eligibleSet.has(cast.actor) ? "eligibility" : !inTime ? "deadline" : refusal(cast);
     if (reason) { tally.excluded++; tally.void.push({ ...cast, reason }); continue; }
     tally.voters++;
@@ -393,6 +394,13 @@ function stateTimeBucket(record, settings, time) {
   return f2PhaseBucket(record, settings.decisionFormat, time);
 }
 
+function voteTally(record, ballots, time, { format, closing, ...inputs }) {
+  const closedAt = Date.parse(closing);
+  const info = voteDeadline(record, ballots, format, closedAt < time ? closedAt : time, inputs);
+  const deadline = closing && !(info.deadline && compareIsoTime(info.deadline, closing) <= 0) ? closing : info.deadline;
+  return { ...info, tally: tallyDecision(record, ballots, time, { deadline, format, ...inputs }) };
+}
+
 function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
   const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const held = heldOf(settings, record.id), bucket = getBallotsForDecision(ballots, record.id);
@@ -420,11 +428,10 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     if (state.conflicted) state.waiting = "owner";
     return store(state);
   }
-  const closing = values.status === "closed" ? closedSince(record) : "", closedAt = Date.parse(closing);
-  const inputs = { held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak };
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, inputs));
-  const end = closing && !(state.deadline && compareIsoTime(state.deadline, closing) <= 0) ? closing : state.deadline;
-  state.tally = tallyDecision(record, bucket, time, { deadline: end, format: settings.decisionFormat, ...inputs });
+  Object.assign(state, voteTally(record, bucket, time, {
+    format: settings.decisionFormat, closing: values.status === "closed" ? closedSince(record) : "",
+    held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak,
+  }));
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -489,6 +496,6 @@ function decisionBlocks(text) {
 
 module.exports = {
   HELD_VOTE_TEXT, heldVoteError, heldBallotsOf, heldBallotsFor, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, timesBeforeEnd, afterWrite, decisionState, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };
