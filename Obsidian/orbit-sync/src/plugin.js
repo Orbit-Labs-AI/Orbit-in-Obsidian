@@ -1237,7 +1237,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return require("./conflicts").renderConflictCard(container, record, {
-      compact, viewer: this.selfLogin(),
+      compact, viewer: this.selfLogin(), refusal: () => this.store.whyNot(record),
       onResolve: c => this.resolveConflict(record.id, c), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)),

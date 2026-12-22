@@ -2,7 +2,8 @@
 
 const { Modal, Notice } = require("obsidian");
 const { isDeepStrictEqual } = require("node:util");
-const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
@@ -99,6 +100,13 @@ function setAt(root, ptr, value, remove = false, allowAdd = false) {
   return root;
 }
 
+function refusalText({ reason, owners }) {
+  if (reason === "loading") return t("Access rules are still loading. Wait a moment and try again.");
+  if (reason === "unknown") return t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
+  const names = owners.map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+  return names ? t("{owners} in charge of this file: only they can settle this conflict.", { owners: names }) : t("You may not change this file, so you cannot settle this conflict.");
+}
+
 class ConflictStore {
   constructor(plugin) {
     Object.assign(this, {
@@ -145,6 +153,17 @@ class ConflictStore {
       id: r.id, path: r.path, line: r.line, from: r.from, to: r.to, quote: r.quote,
       logins: [...new Set([r.oursLogin, r.theirsLogin].filter(Boolean))], at: r.at, kind: r.kind, copyPath: r.copyPath,
     };
+  }
+  async refusal(rec, action = "edit") {
+    const { plugins, enabledPlugins } = this.app.plugins || {}, identity = plugins?.["orbit-identity"];
+    const managed = Boolean(identity || enabledPlugins?.has("orbit-identity"));
+    let verdict = null;
+    try { verdict = identity?.api?.access?.can(action, rec.path); } catch {}
+    return editRefusal(verdict, { managed }) || await this.plugin.engine?.refusalAt?.(rec.path, action) || null;
+  }
+  async whyNot(rec) {
+    const refused = await this.refusal(rec);
+    return refused && !refused.pending ? refusalText(refused) : "";
   }
   async deletePath(p, removeFile = f => this.app.vault.delete(f)) {
     const f = this.app.vault.getAbstractFileByPath(p);
@@ -204,6 +223,8 @@ class ConflictStore {
       fail("This conflict was already resolved.");
     }
     if (!["keep", "theirs", "both"].includes(choice)) fail("Choose keep, theirs or both.");
+    const refused = await this.refusal(rec, rec.kind === "deleted" && choice === "theirs" ? "delete" : "edit");
+    if (refused) throw new Error(refusalText(refused));
     if (choice === "keep") {
       if (rec.kind !== "moved") await this.dropCopy(rec);
       return this.remove(rec);
@@ -356,7 +377,7 @@ function fileWords(rec, { side, ours, theirs }) {
   return null;
 }
 
-function renderConflictCard(container, rec, { compact = false, viewer = "", onResolve, onOpen, onOpenCopy, onDone } = {}) {
+function renderConflictCard(container, rec, { compact = false, viewer = "", refusal, onResolve, onOpen, onOpenCopy, onDone } = {}) {
   const { chip, liveTime } = require("../../orbit-core/ui/controls"), el = kit.el;
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = rec.id;
@@ -375,7 +396,7 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", onRe
   const choices = [], busy = (ctl, task) => require("../../orbit-core/ui/loading").runBusy(ctl, task);
   let resolving = false;
   const act = (choice, ctl) => {
-    if (resolving) return;
+    if (resolving || ctl.disabled) return;
     resolving = true;
     error.textContent = "";
     const others = choices.filter(b => b !== ctl);
@@ -401,14 +422,22 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", onRe
   });
   const addButtons = (bar, list) => list.forEach(([choice, label, variant]) => choices.push(addBtn(bar, choice, label, variant, ctl => act(choice, ctl))));
   const openBtn = bar => { if (onOpen) { el(bar, "span", "orbit-ui-spacer"); opener(bar, "open-note", t("Open the note"), "quiet", () => onOpen()); } };
+  const finish = () => {
+    card.appendChild(error);
+    Promise.resolve(refusal?.()).then(text => {
+      if (!text || resolving) return;
+      for (const b of choices) b.disabled = true;
+      el(card, "p", "orbit-sync-card-note", text);
+    }, () => {});
+    return card;
+  };
   const special = fileWords(rec, view);
   if (special) {
     metaText.textContent = special.meta;
     const bar = el(card, "div", "orbit-sync-card-actions");
     addButtons(bar, special.actions);
     openBtn(bar);
-    card.appendChild(error);
-    return card;
+    return finish();
   }
   const words = passageWords(view);
   if (rec.kind === "binary") {
@@ -474,8 +503,7 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", onRe
   addButtons(bar, list);
   if (tooLarge) opener(bar, "open-copy", t("Open full copy to compare"), "", () => (onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true })));
   openBtn(bar);
-  card.appendChild(error);
-  return card;
+  return finish();
 }
 
 module.exports = { ConflictStore, ConflictModal, renderConflictCard };

@@ -129,7 +129,7 @@ When two members edit the same file concurrently, Orbit Sync applies format-awar
 
 ### Conflict Resolution Cards & Non-Disruptive Live Editor Updates
 
-- **Visual conflict cards**: True overlapping edits store the remote variant in `Collaboration/state/conflicts/` and display clean side-by-side resolution cards in the editor and Notify's **Conflicts & Escalations** section—letting you pick **Keep mine**, **Take theirs**, **Keep both**, or edit manually and mark resolved. A choice reaches the note in every view and changes only what the conflict was about: a file that somebody changed afterwards stays as it is, and the card says so. A deleted file goes to the trash.
+- **Visual conflict cards**: True overlapping edits store the remote variant in `Collaboration/state/conflicts/` and display clean side-by-side resolution cards in the editor and Notify's **Conflicts & Escalations** section—letting you pick **Keep mine**, **Take theirs**, **Keep both**, or edit manually and mark resolved. A choice reaches the note in every view and changes only what the conflict was about: a file that somebody changed afterwards stays as it is, and the card says so. A deleted file goes to the trash. Only members who may edit the file can settle its conflict; the card tells the others who is in charge.
 - **Undo-safe live editor patching**: Incoming remote changes to an open note apply through non-history CodeMirror 6 transactions that preserve cursor position, scroll anchor, and your `Cmd/Ctrl+Z` undo stack. Active typing or IME composition defers application until a brief pause so your keystrokes are never overwritten mid-sentence.
 
 ### Team Settings Sync, Workspace Defaults & Protected Paths

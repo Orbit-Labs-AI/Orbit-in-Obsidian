@@ -70,6 +70,8 @@ module.exports = Object.assign({}, require("./common"), {
   "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.": "暂时无法确认这个文件在冲突之后有没有改过，所以没有替换或删除任何内容。请稍后再试。",
   "The file was not deleted, so this conflict stays open.": "文件没有删掉，所以这个冲突仍然保留。",
   "The other version was edited after the conflict, so it stays as a file of its own: {path}": "另一个版本在冲突之后又被编辑过，所以作为单独的文件保留：{path}",
+  "{owners} in charge of this file: only they can settle this conflict.": "这个文件由 {owners} 负责，只有他们能处理这处冲突。",
+  "You may not change this file, so you cannot settle this conflict.": "你没有权限修改这个文件，所以不能处理这处冲突。",
   "Pausing…": "正在暂停…",
   "Finishing the current step before pausing": "完成当前步骤后暂停",
   "Update Git": "请更新 Git",
