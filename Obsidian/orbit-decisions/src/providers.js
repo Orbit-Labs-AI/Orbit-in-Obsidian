@@ -2,7 +2,6 @@
 
 const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { linkedPages, whenLinked } = require("../../orbit-core/collab/page-links");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 
 const SHARED_KEY = Symbol.for("orbit.shared.v1");
@@ -88,13 +87,14 @@ function followPage(api, path, options) {
 }
 
 const hasPages = values => Array.isArray(values?.links) && values.links.some(l => l?.kind === "page");
-const placesOf = (api, record, options) => linkedPages(record, (path, written) => followPage(api, path, { ...options, ...written }));
+const pageLinks = () => require("../../orbit-core/collab/page-links");
+const placesOf = (api, record, options) => pageLinks().linkedPages(record, (path, written) => followPage(api, path, { ...options, ...written }));
 const followLink = (api, places, link, options) => link?.kind === "page" ? { ...link, target: places.get(link.target) ?? followPage(api, link.target, options) } : link;
 
 const placeOf = (api, record, link) => placesOf(api, record).get(link.target) ?? followPage(api, link.target);
 
 function deletedAt(api, record, link) {
-  const written = whenLinked(record, link.target);
+  const written = pageLinks().whenLinked(record, link.target);
   try {
     const { state, path } = written ? api.documentLifecycle.status(link.target, written) : {};
     return state === "deleted" ? path || link.target : "";
