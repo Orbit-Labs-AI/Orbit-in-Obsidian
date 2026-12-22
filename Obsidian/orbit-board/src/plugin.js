@@ -202,7 +202,40 @@ class OrbitBoardView extends ItemView {
   getDisplayText() { return t("Orbit Board"); }
   getIcon() { return "kanban-square"; }
 
+  detailState() {
+    const d = this.activeDetail;
+    return d ? { kind: d.kind, id: d.id, projectDraft: d.pane?.projectField?.draft, editDraft: d.editDraft?.() } : null;
+  }
+
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitBoard: {
+      mode: this.mode, filters: { ...this.state.filters, query: this.search?.value ?? this.state.filters.query },
+      members: [...this.memberByTab], selectedViewId: this.selectedViewId,
+      detail: this.detailState(),
+      camera: this.wb ? { x: this.wb.x, y: this.wb.y, zoom: this.wb.zoom } : null,
+    } };
+  }
+
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitBoard;
+    if (!saved || !isTab(saved.mode) || !Array.isArray(saved.members)) return;
+    this.mode = saved.mode;
+    for (const key of Object.keys(defaultFilters())) if (typeof saved.filters?.[key] === "string") this.state.filters[key] = saved.filters[key];
+    this.memberByTab = new Map(saved.members.filter(pair => Array.isArray(pair) && isTab(pair[0]) && typeof pair[1] === "string"));
+    if (typeof saved.selectedViewId === "string") this.selectedViewId = saved.selectedViewId;
+    this.setSearch(this.state.filters.query);
+    this.refreshSafely(true);
+    const { camera, detail } = saved;
+    if (this.wb && camera && [camera.x, camera.y, camera.zoom].every(Number.isFinite) && camera.zoom > 0) {
+      Object.assign(this.wb, { x: camera.x, y: camera.y, zoom: camera.zoom });
+      this.wbApply();
+    }
+    if (["task", "decision"].includes(detail?.kind) && typeof detail.id === "string") this.openDetail(detail.kind, detail.id, detail);
+  }
+
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
     if (this.wb) this.wb.closing = false;
     this.paint();
     if (this.plugin.isLoading?.()) this.startLoad();
@@ -270,7 +303,7 @@ class OrbitBoardView extends ItemView {
       if (kind === "task") {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
         entry.cleanup = () => host.dispose();
-        const pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId });
+        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, projectDraft: options?.projectDraft });
         host.showError = err => { pane.error = err; pane.update(); };
         entry.cleanup = () => { pane.dispose(); host.dispose(); };
         pane.mount();
@@ -280,8 +313,9 @@ class OrbitBoardView extends ItemView {
         if (decApi?.version === 1 && typeof decApi.mountDecisionDetail === "function") {
           const mounted = decApi.mountDecisionDetail(body, id, {
             embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
-            commentId: options?.commentId || "", close: closeSelf,
+            commentId: options?.commentId || "", close: closeSelf, editDraft: options?.editDraft,
           });
+          entry.editDraft = () => mounted?.editDraft?.();
           entry.cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
         } else {
           const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
@@ -353,6 +387,7 @@ class OrbitBoardView extends ItemView {
   }
 
   languageChanged() {
+    const detail = this.detailState();
     this.closeDetail();
     this.disposeCachedPanels();
     this.disposeDiscussions();
@@ -362,6 +397,7 @@ class OrbitBoardView extends ItemView {
     this.paint();
     this.setSearch(query);
     this.refreshSafely(true);
+    if (detail) this.openDetail(detail.kind, detail.id, detail);
   }
 
   disposeHeader() { for (const c of [this.bar, this.sub, this.tabsControl, this.layoutControl]) c?.destroy?.(); }
@@ -458,12 +494,12 @@ class OrbitBoardView extends ItemView {
   onClose() {
     this.stopDayWatch?.();
     this.stopDayWatch = null;
-    const win = this.contentEl?.ownerDocument?.defaultView;
     clearTimeout(this.statusTimer);
     clearTimeout(this.decisionTimer);
     clearTimeout(this.postFocusTimer);
-    (typeof win?.clearTimeout === "function" ? win.clearTimeout : clearTimeout)(this.idleRefresh);
-    this.idleRefresh = this.postFocusTimer = 0;
+    this.cancelIdleRefresh?.();
+    this.cancelIdleRefresh = null;
+    this.postFocusTimer = 0;
     this.clearReviewTimers?.();
     this.endNoticeVisit?.();
     this.closeDetail();
@@ -756,14 +792,11 @@ class OrbitBoardView extends ItemView {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
     if (this.drawnListing !== undefined && Object.hasOwn(NOTIFY_PANES, this.mode) && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) {
-      const { whenIdle } = require("../../orbit-core/runtime/frame");
-      const win = this.contentEl.ownerDocument?.defaultView || globalThis;
-      const clear = typeof win.clearTimeout === "function" ? win.clearTimeout.bind(win) : clearTimeout;
-      const set = typeof win.setTimeout === "function" ? win.setTimeout.bind(win) : setTimeout;
-      clear(this.idleRefresh);
-      this.idleRefresh = set(() => {
-        this.idleRefresh = 0;
-        whenIdle(win, () => {
+      const timing = require("../../orbit-core/runtime/frame").windowTiming(this.contentEl.ownerDocument?.defaultView);
+      this.cancelIdleRefresh?.();
+      this.cancelIdleRefresh = timing.later(() => {
+        this.cancelIdleRefresh = timing.whenIdle(() => {
+          this.cancelIdleRefresh = null;
           if (this.board?.isConnected && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshSafely(true);
         }, 1500);
       }, 600);
@@ -1128,6 +1161,7 @@ class OrbitBoardPlugin extends Plugin {
     const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
+      ribbonElement: () => this.ribbon || null,
       openTask: run("Open task", this.openTask),
       openDecision: run("Open decision", this.openDecision),
       openSection: run("Open board", this.openSection),

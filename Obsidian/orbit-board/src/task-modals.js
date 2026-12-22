@@ -204,9 +204,9 @@ function makeRichField(field, plugin, parent, value, onChange) {
   return frequencyField(parent, { value: value || "", label: t("Cycle"), onChange });
 }
 
-function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
+function clampMarkdown(plugin, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
-  renderMarkdown(app, clamp, text, sourcePath, owner);
+  renderMarkdown(plugin, clamp, text, sourcePath, owner);
   const longText = String(text || "").length > 360 || String(text || "").split("\n").length > 7;
   let more = null;
   const sync = () => {
@@ -383,7 +383,11 @@ function extraDocRows(app, api, record, since = "") {
 
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), rec = api?.get?.("task", id);
-  const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
+  let audit = [];
+  if (typeof api?.workspace?.history === "function") {
+    try { audit = await api.workspace.history(id, 200); }
+    catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
+  }
   const intents = new Map(audit.map(e => [e.id, e])), obs = [];
   for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
     const ch = observedChange(e, id);
@@ -705,7 +709,10 @@ class TaskEditorModal extends BoardModal {
     }, { mods: ["primary"] });
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
+      if (this.saving) return;
+      const project = this.fields.project?.el;
+      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
     title.focus();
@@ -897,7 +904,7 @@ class TaskEditorModal extends BoardModal {
     this.quoteState ||= { expanded: false };
     this.quote.replaceChildren();
     this.quote.setAttribute("aria-label", t("Source text"));
-    clampMarkdown(this.app, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
+    clampMarkdown(this.plugin, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
   }
 
   async convert() {
@@ -1112,6 +1119,11 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
+      const kept = [];
+      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
+        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
+      }
+      if (kept.length) announce(this.plugin, kept.join(" "), "error");
       this.saved = true;
       this.close();
     } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
@@ -1123,7 +1135,7 @@ class TaskDetailPane {
     Object.assign(this, {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
-      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null, projectDraft: opts.projectDraft,
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1300,7 +1312,7 @@ class TaskDetailPane {
     return [
       ["hero", sig([prog, v.note !== rec.source?.path && gone(v.note), localDay(), language()]), () => {
         this.heading.replaceChildren(); this.chips.replaceChildren(); this.meta.replaceChildren();
-        renderMarkdown(this.app, this.heading, richText(rec), rec.source?.path || v.note, this.sectionOwner("hero"));
+        renderMarkdown(this.plugin, this.heading, richText(rec), rec.source?.path || v.note, this.sectionOwner("hero"));
         this.renderHero(...args);
       }],
       ["summary", sig([]), () => { this.summary.replaceChildren(); this.sectionOwner("summary"); this.renderBody(...args); }],
@@ -1369,7 +1381,7 @@ class TaskDetailPane {
     const v = rec.values;
     if (v.documentReview) kitControls().banner(this.summary, { tone: "info", text: t("Document review is pending; task completion does not clear it.") });
     const body = rec.conflicts?.description ? t("Description has conflicting versions.") : rec.source && !rec.source.managed ? sourceMarkdown(rec) : v.description;
-    if (String(body || "").trim()) clampMarkdown(this.app, this.summary, body, rec.source?.path || v.note, this.sectionOwners.get("summary") || this.sectionOwner("summary"), this, "orbit-board-detail-description");
+    if (String(body || "").trim()) clampMarkdown(this.plugin, this.summary, body, rec.source?.path || v.note, this.sectionOwners.get("summary") || this.sectionOwner("summary"), this, "orbit-board-detail-description");
     else if (writable && !native && !(rec.source && !rec.source.managed)) {
       qBtn(this.summary, "Add a description", () => new TaskEditorModal(this.plugin, rec).open(), { icon: "pencil", mods: ["quiet", "small", "flush"] });
     }
@@ -1426,7 +1438,7 @@ class TaskDetailPane {
     this.list(this.subtasks, {
       rows: children.map(tk => ({
         id: tk.id, title: plainTitleOf(tk), status: tk.values.status,
-        render: node => renderMarkdown(this.app, node, richText(tk), tk.source?.path || tk.values.note, owner),
+        render: node => renderMarkdown(this.plugin, node, richText(tk), tk.source?.path || tk.values.note, owner),
         check: {
           checked: tk.values.status === "done", disabled: !editable(tk), label: t("Toggle {title}", { title: taskTitle(tk) }),
           onChange: () => this.guardedSave(tk.id, c => c.values.status === tk.values.status, ({ api: a, current: c }) => (
@@ -1583,6 +1595,11 @@ class TaskDetailPane {
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
+        if (f === "project") {
+          el.draft = this.projectField?.draft ?? this.projectDraft;
+          this.projectDraft = null;
+          this.projectField = el;
+        }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
         if (target) target.dataset.focusKey = `prop-${f}`;

@@ -16,7 +16,7 @@ const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const { flashElement } = require("../../orbit-core/collab/flash");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
-const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-core/collab/notification-links");
+const { documentLifecycle, deletedThread, deletedDocument, decisionDiscussionHidden } = require("../../orbit-core/collab/notification-links");
 const {
   pluginApi, element, input, titleCase, conflicted, friendly, stripMd, plainLine, fileName,
   inlineMark, richText, renderMarkdown, renderConflicts, hierarchy, assigneesOf, errorText,
@@ -820,7 +820,7 @@ function withoutDeletedPages(app, topics) {
   return topics.filter(tp => {
     const k = kindOf(tp);
     if (k === "document") return !deletedThread(app, tp.id, lc) && !(tp.path && deletedDocument(app, tp.path, lc));
-    return k !== "decision" || !(tp.record && !tp.record.archived && boundDecision(app, tp.record, lc));
+    return k !== "decision" || !decisionDiscussionHidden(app, tp.record, lc);
   });
 }
 
@@ -1405,7 +1405,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     element(props, "dt", "", l);
     element(props, "dd").textContent = rec.conflicts?.[f] ? t("Unresolved") : (f === "closesAt" && closes ? txt : t(txt));
   }
-  if (v.rationale) renderMarkdown(app, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), v.rationale, "", host.markdownOwner);
+  if (v.rationale) renderMarkdown(plugin, element(section(state.key === "closed" ? "Outcome rationale" : "Context"), "div", "orbit-ui-markdown"), v.rationale, "", host.markdownOwner);
   renderConflicts(host.body, rec, snap);
   const act = (label, fn, icon) => kitButton(host.footerStart, label, () => { void host.attempt(label, fn); }, { icon, mods: ["quiet"] });
   if (v.taskId) act("Open linked task", () => (host.openTask ? host.openTask(v.taskId) : plugin.openTask(v.taskId)), "list-checks");
@@ -1811,7 +1811,7 @@ const noticesPanel = {
     const owner = new Component();
     this.addChild?.(owner);
     const sourcePath = rec?.paths?.[0] || item.paths?.[0] || "";
-    const target = renderMarkdown(app, full, noticeBody(item) || noticeTitle(item), sourcePath, owner);
+    const target = renderMarkdown(this.plugin, full, noticeBody(item) || noticeTitle(item), sourcePath, owner);
     target.classList.add("orbit-board-notice-text");
     full.addEventListener("click", e => {
       const link = e.target?.closest?.("a.internal-link");

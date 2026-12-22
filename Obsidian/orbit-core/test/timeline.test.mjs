@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { makeDom, makeObsidian, loadCore, elementsIn } from "./helpers/kit-timeline-diff-dom.mjs";
 
+const { memberError } = loadCore("runtime/error-text.js");
+
 function setup({ elementCostMs = 0 } = {}) {
   const dom = makeDom({ elementCostMs });
   const obsidian = makeObsidian();
@@ -407,7 +409,7 @@ describe("orbit-core ui/timeline: composer", () => {
     typeInto(composer, "please fix", Event);
     composer.el.querySelector("button[data-action='comment']").click();
     await clock.frame();
-    writes[0].reject(new Error("GitHub 无法访问。"));
+    writes[0].reject(memberError("GitHub 无法访问。"));
     await clock.drain();
     const [failed] = entriesOf(thread);
     assert.ok(failed.classList.contains("is-failed"));
@@ -417,7 +419,7 @@ describe("orbit-core ui/timeline: composer", () => {
     assert.equal(writes.length, 2);
     assert.equal(writes[1].text, "please fix");
     assert.ok(failed.classList.contains("is-pending"));
-    writes[1].reject(new Error("还是不行。"));
+    writes[1].reject(memberError("还是不行。"));
     await clock.drain();
     typeInto(composer, "a new draft", Event);
     failed.querySelector("button[data-action='edit']").click();
@@ -518,7 +520,7 @@ describe("orbit-core ui/timeline: composer", () => {
     composer.el.querySelector("button[data-action='comment']").click();
     assert.equal(composer.editor.disabled, true);
     await clock.frame();
-    writes[0].reject(new Error("没有网络。"));
+    writes[0].reject(memberError("没有网络。"));
     await clock.drain();
     assert.equal(composer.editor.disabled, false);
     assert.equal(composer.value, "keep me");
@@ -695,7 +697,7 @@ describe("orbit-core ui/timeline: composer", () => {
   });
 
   it("a post that is refused, or answered with false, keeps its text and its draft, also when the panel closed or was rebuilt meanwhile", async () => {
-    for (const rebuilt of [false, true]) for (const [settle, message] of [[write => write.reject(new Error("GitHub 拒绝了这条评论。")), "GitHub 拒绝了这条评论。"], [write => write.resolve(false), ""]]) {
+    for (const rebuilt of [false, true]) for (const [settle, message] of [[write => write.reject(memberError("GitHub 拒绝了这条评论。")), "GitHub 拒绝了这条评论。"], [write => write.resolve(false), ""]]) {
       const base = setup();
       const { app, draftOf } = draftStorage(base);
       const first = replyBox(base, { app, draftKey: "item" });
@@ -725,6 +727,21 @@ describe("orbit-core ui/timeline: composer", () => {
     await base.clock.drain();
     assert.deepEqual([statusOf(composer), composer.value], ["发送失败。", "keep me"]);
     assert.deepEqual(records.map(record => [record.event, record.data.error.message]), [["composer.send-failed", "ECONNRESET: socket hang up"]]);
+    composer.dispose();
+  });
+
+  it("a wrapped failure while posting never exposes a private path and leaves the draft intact", async () => {
+    const base = setup(), records = [];
+    base.win.app = { orbitDiagnostics: { push: record => records.push(record) } };
+    const { composer, writes } = composerSetup({ timeline: false, pendingEntry: null }, base);
+    typeInto(composer, "unsent draft", base.Event);
+    press(composer);
+    await base.clock.frame();
+    const message = "Upload failed at /home/reader/客户/draft.md";
+    writes[0].reject(new Error(message));
+    await base.clock.drain();
+    assert.deepEqual([statusOf(composer), composer.value], ["发送失败。", "unsent draft"]);
+    assert.deepEqual(records.map(record => [record.event, record.data.error.message]), [["composer.send-failed", message]]);
     composer.dispose();
   });
 

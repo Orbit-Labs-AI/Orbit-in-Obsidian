@@ -342,7 +342,7 @@ test("background revalidation stops below the rate-limit reserve, a member's own
   await data.dispose();
 });
 
-test("while GitHub cannot be reached, background revalidation sends nothing until the window is online again", async () => {
+test("while GitHub cannot be reached, background revalidation sends nothing at first; the window's online event ends the wait at once", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
   await data.loadList(PULLS);
   fake.state.offline = true;
@@ -591,7 +591,7 @@ test("background cards, item sections and extra queries wait offline and at the 
   const url = "https://github.com/o/r/pull/2000";
   data.setOnline(false);
   await data.fetchCard(url);
-  await data.loadExtras(item).catch(() => null);
+  await data.loadExtras(item, { background: true });
   await data.loadDetail(item, { background: true }).catch(() => null);
   assert.equal(fake.log.length, 0);
   data.setOnline(true);

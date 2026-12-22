@@ -34,7 +34,7 @@ function vaultOf(files, { folders = [FOLDER], list } = {}) {
     adapter,
     getAbstractFileByPath: fileOf,
     delete: async file => { files.delete(file.path); deleted.push(file.path); },
-    process: async (file, change) => { const next = change(files.get(file.path)); files.set(file.path, next); processed.push(file.path); return next; },
+    process: async (file, change) => { const before = files.get(file.path), next = change(before); if (next !== before) { files.set(file.path, next); processed.push(file.path); } return next; },
     readBinary: async file => Buffer.from(files.get(file.path)),
     modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
     createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },
@@ -156,6 +156,61 @@ test("A passage that was rewritten is not looked for elsewhere: the same words i
   }
 });
 
+function passages(...parts) {
+  const path = "notes/plan.md", text = parts.map(p => typeof p === "string" ? p : p[0]).join(""), files = new Map([[path, text]]);
+  const ids = [ID1, ID2, "33333333-3333-4333-8333-333333333333"];
+  let from = 0, n = 0;
+  for (const part of parts) {
+    if (typeof part === "string") { from += part.length; continue; }
+    const [quote, theirs] = part, to = from + quote.length, id = ids[n++];
+    const prefix = text.slice(Math.max(0, from - 64), from), suffix = text.slice(to, to + 64);
+    files.set(recordFile(id), json(record(id, { from, to, quote, prefix, suffix, ours: quote, theirs })));
+    from = to;
+  }
+  return { ...vaultOf(files), ids: ids.slice(0, n), text: () => files.get(path), put: value => files.set(path, value) };
+}
+
+test("the first and last passages keep their place when someone edits the neighbouring line", async () => {
+  const total = ["Total: 850\n", "Total: 900\n"], travel = "Travel: 300\n";
+  for (const c of [passages(total, "\n", travel), passages(travel, "\n", total)]) {
+    c.put(c.text().replace("300", "350"));
+    const expected = c.text().replace("850", "900");
+    await c.store.load();
+    await c.store.resolve(ID1, "theirs");
+    assert.equal(c.text(), expected);
+  }
+});
+
+for (const choice of ["theirs", "both"]) {
+  const chosen = pair => choice === "theirs" ? pair[1] : pair.join("\n");
+  test(`the last two passages can be settled from top to bottom: ${choice}`, async () => {
+    const heading = "# 周会\n\n大家先看上周的进展。\n\n";
+    const time = ["- 时间：周四上午十点\n", "- 时间：周五下午三点\n"], room = ["- 地点：线上会议\n", "- 地点：三楼会议室\n"];
+    const c = passages(heading, time, "\n", room);
+    for (const id of c.ids) { await c.store.load(); await c.store.resolve(id, choice); }
+    assert.equal(c.text(), heading + chosen(time) + "\n" + chosen(room));
+  });
+
+  test(`a passage between two settled conflicts can still be settled after the cards reload: ${choice}`, async () => {
+    const heading = "# 会议\n\n", end = "\n## 备注\n\n无。\n";
+    const a = ["- 设计例会：周五\n", "- 设计例会：周二下午三点\n"], b = ["- 产品例会：周六\n", "- 产品例会：周三下午四点\n"], d = ["- 增长例会：周日\n", "- 增长例会：周四下午五点\n"];
+    const c = passages(heading, a, "\n", b, "\n", d, end);
+    for (const index of [0, 2, 1]) { await c.store.load(); await c.store.resolve(c.ids[index], choice); }
+    assert.equal(c.text(), heading + [a, b, d].map(chosen).join("\n") + end);
+  });
+}
+
+test("a rewritten last line is not replaced in a new section or at the end of a longer line", async () => {
+  for (const changed of ["# Plan\n\nTuesday.\n\n## Minutes\n\nMonday.\n", "# Minutes\n\nNot on Monday.\n"]) {
+    const c = passages("# Plan\n\n", ["Monday.\n", "Friday.\n"]);
+    c.put(changed);
+    await c.store.load();
+    await assert.rejects(c.store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+    assert.equal(c.text(), changed);
+    assert.ok(c.store.get(ID1));
+  }
+});
+
 test("A property keeps its place in the note's properties: the same line in the text below is not taken for it", async () => {
   const property = { kind: "frontmatter", from: 24, to: 38, quote: "status: review", prefix: "---\nupdated: 2026-01-09\n", suffix: "\n---\n\n# Page\n", ours: "status: review", theirs: "status: done" };
   for (const [name, note, expected] of [
@@ -227,4 +282,43 @@ test("Keep removes a passage's long copy, and a second resolve of the same recor
   assert.equal(second.reason?.message, t("This conflict was already resolved."));
   assert.equal(files.has("notes/plan (conflict maint 2026-11-20 1000).md"), false);
   assert.equal(files.get("notes/plan.md"), "Mine.\n");
+});
+
+test("A disputed field of a task: theirs changes the data, the box, the section and the readable line together, wherever the task stands by then", async () => {
+  const personal = require("../../orbit-core/collab/personal-tasks"), { mergeFile } = require("../src/merge");
+  const path = "团队/成员与分工/Bob B (@bob)/任务与待办.md", id = index => `0000000${index}-0000-4000-8000-000000000000`;
+  const change = (raw, index, patch) => personal.updatePersonalTask(raw, id(index), { updatedBy: "bob", ...patch }, { path });
+  const base = [1, 2].reduce((raw, index) => personal.appendTask(raw, {
+    version: 1, id: id(index), owner: "bob", title: `Task ${index}`, status: "todo", assignees: ["bob"], editors: [], permission: "team", priority: "none", createdAt: "2026-12-01T08:00:00.000Z",
+  }, "", { path }), "---\nOwner: bob\n---\n");
+  const stateOf = (raw, index) => { const task = personal.parsePersonalTasks(raw).tasks.find(entry => entry.data.id === id(index)); return [task.data.status, task.checkbox, task.section, task.shown]; };
+  const clash = async (ours, theirs, { later = raw => raw, windows = false } = {}) => {
+    const merged = mergeFile({ path, base: Buffer.from(base), ours: Buffer.from(change(base, 1, ours)), theirs: Buffer.from(change(base, 1, { updatedBy: "alice", ...theirs })), theirsLogin: "alice" });
+    assert.equal(merged.conflicts.length, 1);
+    const written = later(String(merged.content)), raw = windows ? `\uFEFF${written.replace(/\n/g, "\r\n")}` : written;
+    const files = new Map([[recordFile(ID1), json(record(ID1, { path, ...merged.conflicts[0] }))], [path, raw]]), { store } = vaultOf(files);
+    await store.load();
+    return { files, store, raw };
+  };
+
+  const status = await clash({ status: "in-progress" }, { status: "done" }, { later: raw => change(raw, 2, { status: "canceled", title: "Renamed since" }) });
+  await status.store.resolve(ID1, "theirs");
+  assert.deepEqual([stateOf(status.files.get(path), 1), stateOf(status.files.get(path), 2)], [["done", "x", "done", "Task 1"], ["canceled", " ", "canceled", "Renamed since"]]);
+  assert.deepEqual(status.store.list(), []);
+
+  const title = await clash({ title: "Ship it" }, { title: "Ship the release" }, { windows: true });
+  await title.store.resolve(ID1, "theirs");
+  assert.equal(stateOf(title.files.get(path), 1)[3], "Ship the release");
+  assert.ok(title.files.get(path).startsWith("\uFEFF---\r\n") && !/[^\r]\n/.test(title.files.get(path)));
+
+  const due = await clash({ due: "2026-12-30" }, { due: "2026-12-31" });
+  await due.store.resolve(ID1, "theirs");
+  assert.match(due.files.get(path), /截止：2026-12-31 <!-- orbit-meta -->/);
+
+  const moved = await clash({ due: "2026-12-30" }, { due: "2026-12-31" }, { later: raw => change(raw, 1, { due: "2027-01-05" }) });
+  await assert.rejects(moved.store.resolve(ID1, "theirs"), error => error.message === t("The passage changed since the conflict. Open the note and edit it by hand."));
+  assert.equal(moved.files.get(path), moved.raw);
+  assert.equal(moved.store.list().length, 1);
+  await moved.store.resolve(ID1, "keep");
+  assert.deepEqual([moved.files.get(path), moved.store.list()], [moved.raw, []]);
 });

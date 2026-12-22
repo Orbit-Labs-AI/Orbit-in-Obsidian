@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
@@ -569,3 +570,42 @@ test("A maintainer's sidebar change in the first seconds after the start reaches
   assert.match(JSON.stringify(configParts.written[0].value), /localgraph/);
   sync.stop();
 });
+
+for (const update of ["none", "before quit", "during startup"]) {
+  test(`a maintainer who quits before capture keeps the new order unless the team has changed it (team update: ${update})`, async t => {
+    const clock = createClock();
+    clock.install(t);
+    const storage = makeStorage(), files = new Map([["Tools/obsidian/layout.json", "{}"]]);
+    let team = teamLayout();
+    const config = makeConfig({ role: "maintainer", login: "maint", trustedJson: async () => ({ schema: 1, ...team }) });
+    const first = makeApp({ storage, files });
+    const running = makeSync(first, config).sync;
+    running.start();
+    await running.refreshTeam();
+    const saved = deviceLayout();
+    saved.left.children[0].children.reverse();
+    first.setLive(saved);
+    running.onLayoutChange();
+    const newer = teamLayout();
+    newer.right.children[0].children.push(leaf("g", "localgraph"));
+    if (update === "before quit") { team = newer; await running.refreshTeam(); }
+    running.stop();
+    const parts = makeApp({ stored: saved, storage, files });
+    const { plugin, sync } = makeSync(parts, config);
+    t.after(() => sync.stop());
+    plugin.configSync = null;
+    sync.preload();
+    const loaded = await parts.app.workspace.readWorkspaceFile();
+    assert.equal(sameTeamLayout(loaded, update === "before quit" ? newer : saved), true);
+    parts.setLive(loaded);
+    plugin.configSync = config.config;
+    sync.accountState = async () => null;
+    sync.start();
+    await sync.refreshTeam();
+    if (update === "during startup") team = newer;
+    await clock.advance(9000);
+    assert.equal(config.written.length, update === "none" ? 1 : 0);
+    if (update === "none") assert.equal(sameTeamLayout(config.written[0].value, saved), true);
+    assert.equal(sync.pendingTeam, update === "during startup");
+  });
+}

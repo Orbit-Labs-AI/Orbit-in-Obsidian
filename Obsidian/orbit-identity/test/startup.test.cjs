@@ -49,6 +49,21 @@ test("onload registers its commands before it awaits the settings, and runs no G
   for (const name of MILESTONES) assert.equal(scheduler(host).reached(name), true, name);
 });
 
+test("Obsidian's link updates are guarded from the first moment, before the layout and the identity are ready, until Identity unloads", async () => {
+  const host = await createIdentityHost();
+  const own = async () => "Obsidian's own";
+  host.app.metadataCache.updateInternalLinks = own;
+  const gate = deferred();
+  host.state.loadDataGate = gate.promise;
+  const loading = host.plugin.onload();
+  const guarded = host.app.metadataCache.updateInternalLinks !== own;
+  gate.resolve();
+  await loading;
+  host.plugin.unload();
+  assert.ok(guarded, "a pull can land while Identity still loads");
+  assert.ok(host.app.metadataCache.updateInternalLinks === own, "Obsidian has its own function again");
+});
+
 test("the status chip paints the last verified identity while loading, and an unchanged Git config needs no Git read at start", async t => {
   const first = await ready({ files: LAYOUT_2 });
   await first.clock.advance(2000);
@@ -317,6 +332,20 @@ test("reminders requests before the layout is ready answer not ready at once ins
   assert.equal(outcome, "not-ready");
 });
 
+test("peer APIs read the current member folder and store readiness and delegate edit requests", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const { api } = plugin;
+  plugin.settings.memberRoot = "People";
+  assert.equal(api.memberRoot(), "People");
+  plugin.storeReadiness = () => ({ waiting: ["bob"] });
+  assert.deepEqual(api.storeReadiness().waiting, ["bob"]);
+  const calls = [];
+  plugin.access.askToEdit = async (path, owner) => calls.push([path, owner]);
+  await api.access.askToEdit("Notes/a.md", "bob");
+  assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
+});
+
 test("access rules are read in onload, so verdicts need no layout", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await started({ files, folders: ["Notes", "Restricted"] });
@@ -356,6 +385,59 @@ test("a new note submitted twice while the rules load is created once", async t 
   gate.resolve();
   await Promise.all([first, second]);
   assert.equal(creates, 1);
+});
+
+test("an attributed note that takes longer than the load deadline is created once and still gets its coauthors", async t => {
+  const host = await started({ folders: ["Notes"], settings: { language: "zh-CN" } });
+  t.after(() => host.plugin.unload());
+  await host.plugin.refresh({ identity: true });
+  await host.plugin.access.ready();
+  const gate = deferred(), authors = [];
+  let creates = 0;
+  host.plugin.createAttributedNote = async note => { creates++; await gate.promise; return new TFile(note); };
+  host.plugin.request = async request => { authors.push([request.operation, request.path, request.member]); };
+  host.plugin.openNewNote("Notes");
+  const modal = host.state.modals.at(-1);
+  modal.noteTitle = "Outline";
+  modal.authors = ["bob"];
+  modal.createButton.nodeType = 1;
+  modal.createButton.ownerDocument.defaultView = host.win;
+  const first = modal.submit();
+  await host.clock.advance(20000);
+  const busy = modal.busy, progress = host.state.notices.at(-1);
+  const second = modal.submit();
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(creates, 1);
+  assert.deepEqual(authors, [["document.author", "Notes/Outline.md", "bob"]]);
+  assert.ok(busy && modal.closed);
+  assert.equal(progress, "仍在处理…");
+});
+
+test("a member picker keeps one slow write pending and closes only after it succeeds", async t => {
+  const host = await started({ settings: { language: "en" } });
+  t.after(() => host.plugin.unload());
+  let picker, writes = 0, closes = 0;
+  const messages = [], gate = deferred();
+  class Modal {
+    open() { picker = this; this.error = { setText(text) { if (text) messages.push(text); } }; }
+    close() { closes++; }
+  }
+  const obsidian = { Modal, EditorSuggest: class {}, Notice: class { constructor(text) { messages.push(text); } } };
+  const box = createSandbox(obsidian, { overrides: { "../runtime/i18n": host.resolveModule("../../orbit-core/runtime/i18n") } });
+  const people = box.require(path.resolve(__dirname, "../../orbit-core/collab/people.js"));
+  people.pickMember(host.app, async () => { writes++; await gate.promise; });
+  const control = host.plugin.statusEl;
+  control.nodeType = 1;
+  control.ownerDocument.defaultView = host.win;
+  const first = picker.run("bob", control);
+  await host.clock.advance(20000);
+  const busy = picker.busy, closed = closes;
+  const second = picker.run("alice", control);
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual([busy, closed, writes, closes], [true, 0, 1, 1]);
+  assert.deepEqual(messages, ["Still working…"]);
 });
 
 test("refusing another member's comment reaction speaks the member's language", async t => {
@@ -427,7 +509,7 @@ test("letting Obsidian Git sync restores its timers and restarts them", async ()
 test("the Git identity stamp changes with the vault's Git config and is empty outside a repository", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-stamp-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
   const env = { HOME: root, XDG_CONFIG_HOME: path.join(root, "xdg") };
   assert.equal(await identityStamp(root, { env }), "");
   fs.mkdirSync(path.join(root, ".git"));

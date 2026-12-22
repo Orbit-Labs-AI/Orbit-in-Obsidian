@@ -8,6 +8,7 @@ const relevance = require("../../orbit-collab-core/relevance");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode: coreEscapeHtml } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -160,10 +161,10 @@ function sanitizeBoardMarkdown(root) {
   return root;
 }
 
-function renderMarkdown(app, parent, text, sourcePath, owner) {
+function renderMarkdown(plugin, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   const draw = async () => {
-    await MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
+    await MarkdownRenderer.render(plugin.app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
     sanitizeBoardMarkdown(target);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
@@ -172,7 +173,7 @@ function renderMarkdown(app, parent, text, sourcePath, owner) {
   };
   draw().catch(error => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
-    app?.plugins?.plugins?.["orbit-board"]?.reportOnce?.("board.markdown-failed", error);
+    plugin.reportOnce?.("board.markdown-failed", error);
   });
   return target;
 }
@@ -252,7 +253,8 @@ function memberTaskNotePath(app, snapshot, login) {
   if (!norm) return "";
   const known = snapshot?.tasks?.find(r => r.source?.personal && String(r.source.path || "").toLowerCase().endsWith(` (@${norm})/任务与待办.md`));
   if (known) return friendly(known.source.path);
-  const label = memberLabelMap(snapshot).get(login) || login, root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+  const label = memberLabelMap(snapshot).get(login) || login, identity = app?.plugins?.plugins?.["orbit-identity"];
+  const root = typeof identity?.api?.memberRoot === "function" ? identity.api.memberRoot() : identity?.settings?.memberRoot;
   return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
 }
 
@@ -269,23 +271,15 @@ function canWriteTask(record, actor, resolve = false, api = null, app = null) {
   return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
 }
 
-function hierarchy(records) {
-  const byId = new Map(records.map(r => [r.id, r])), children = new Map(), seen = new Set(), out = [];
-  for (const r of records) {
-    const p = r.values.parentId !== r.id && byId.has(r.values.parentId) ? r.values.parentId : "";
-    (children.get(p) || children.set(p, []).get(p)).push(r);
+function hierarchy(records, parents = parentsOf(records)) {
+  const children = new Map(), out = [];
+  for (const r of records) { const p = parents.get(r.id); (children.get(p) || children.set(p, []).get(p)).push(r); }
+  const stack = (children.get("") || []).map(r => [r, 0]).reverse();
+  while (stack.length) {
+    const [r, d] = stack.pop();
+    out.push({ record: r, depth: d });
+    stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
   }
-  const walk = roots => {
-    const stack = roots.map(r => [r, 0]).reverse();
-    while (stack.length) {
-      const [r, d] = stack.pop();
-      if (seen.has(r.id)) continue;
-      seen.add(r.id); out.push({ record: r, depth: d });
-      stack.push(...(children.get(r.id) || []).map(c => [c, d + 1]).reverse());
-    }
-  };
-  walk(children.get("") || []);
-  for (const r of records) if (!seen.has(r.id)) walk([r]);
   return out;
 }
 

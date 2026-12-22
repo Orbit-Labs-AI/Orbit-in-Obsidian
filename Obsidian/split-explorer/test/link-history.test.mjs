@@ -15,6 +15,36 @@ async function note(t, text, options = {}) {
   return { d, entry };
 }
 
+test("archiving a folder repairs relative wikilinks and embeds without changing aliases, samples or broken links", async t => {
+  const body = "[[../Notes/my budget#Q4|budget]] ![[../../Images/chart.png|300]] [[./n]] [[../missing]] [[my budget]]\n`[[../Notes/my budget]]`";
+  const archived = body.replace("../Notes", "../../../Work/Notes").replace("../../Images", "../../../Images");
+  const { d } = await team(t, {
+    config: { alwaysUpdateLinks: false },
+    files: {
+      [old]: body, "Work/Plan/n.md": "companion", "Work/Notes/my budget.md": "target",
+      "Archive/Work/Notes/my budget.md": "wrong", "Images/chart.png": "image", "Archive/Work/missing.md": "unrelated",
+    },
+  });
+  await d.on(d.plugin.archiveItems(d.items("Work/Plan")));
+  await d.settle();
+  assert.equal(d.text("Archive/" + old), archived);
+  await d.restart();
+  await d.on(d.plugin.undoLast());
+  assert.equal(d.text(old), body);
+  const [undo] = await d.history();
+  await d.on(d.plugin.undo(undo));
+  assert.equal(d.text("Archive/" + old), archived);
+});
+
+test("a relative wikilink keeps its original target alongside a Markdown link and cannot insert markup on Undo", async t => {
+  const { d, entry } = await note(t, "[[./n.md#^abc\\|N]] [x](n.md)", { config: { alwaysUpdateLinks: false } });
+  assert.equal(d.text(moved), "[[../../Work/Plan/n.md#^abc\\|N]] [x](../../Work/Plan/n.md)");
+  const forged = JSON.parse(JSON.stringify(entry).replace('"./n.md"', '"./n.md]] [[./n.md"'));
+  assert.notEqual(JSON.stringify(forged.links), JSON.stringify(entry.links));
+  await d.on(d.plugin.undo(forged));
+  assert.equal(d.text(old), "[[../../Work/Plan/n.md#^abc\\|N]] [x](n.md)");
+});
+
 test("a quoted fence ends before the next line, whether it opens a new code block or contains prose", async t => {
   const lines = ["> ```", "> sample", "```js", "[code](n.md)", "```", "[text](n.md)", "> ~~~", "> code", "[after](n.md)"];
   for (const eol of ["\r\n", "\n"]) {

@@ -14,12 +14,268 @@
       "role=\"button\""
     ]
   },
+  "import-cycle": {
+    "orbit-collab-core/document-identity.js": [
+      "requires ./document-lifecycle"
+    ],
+    "orbit-collab-core/document-lifecycle.js": [
+      "requires ./lifecycle-service"
+    ],
+    "orbit-collab-core/document-survey.js": [
+      "requires ./document-identity"
+    ],
+    "orbit-collab-core/history-compact.js": [
+      "requires ./history-store"
+    ],
+    "orbit-collab-core/history-store.js": [
+      "requires ./history-compact"
+    ],
+    "orbit-collab-core/lifecycle-service.js": [
+      "requires ./document-identity",
+      "requires ./document-survey"
+    ]
+  },
   "kit-control-class": {
     "orbit-collab-core/delete-button.js": [
       "orbit-ui-btn-label"
     ],
     "orbit-collab-core/reminders.js": [
       "orbit-ui-toolbar"
+    ]
+  },
+  "module-only-reexports": {
+    "orbit-collab-core/access.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/activity.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/agent-identity.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/agent-tags.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/changes.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-anchor.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-origin.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-read-model.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-records.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-render.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/comment-selector.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/date-picker.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/diff.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/document-metadata.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/editing.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/excerpt.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/git-history.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/i18n.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/live-editor.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/board-links.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/board.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/comments.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/common.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/discussion.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/notify.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/stats.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/store.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/sync-config.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/locales/sync.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/markdown.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/notifications.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/people.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/permissions.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/person-style.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/personal-tasks.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/pickers.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/properties.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/reveal.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/review-state.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/schedule.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/stats.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/store-layout.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/structure.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/text-width.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/trajectory.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/ui-kit.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/ui-widgets.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/vault-paths.js": [
+      "only re-exports"
+    ],
+    "orbit-collab-core/windowed-list.js": [
+      "only re-exports"
+    ]
+  },
+  "module-size": {
+    "orbit-collab-core/comments.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-collab-core/identity-extension.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-collab-core/lifecycle-service.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-collab-core/workspace.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "module-unreached": {
+    "orbit-collab-core/activity.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/agent-tags.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/comment-records.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/comment-render.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/i18n.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/board-links.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/board.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/comments.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/common.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/discussion.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/notify.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/stats.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/store.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/sync-config.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/locales/sync.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/person-style.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/stats.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/structure.js": [
+      "no plugin loads it"
+    ],
+    "orbit-collab-core/ui-widgets.js": [
+      "no plugin loads it"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-collab-core/identity-extension.js": [
+      "reads _loaded of orbit-split-explorer",
+      "reads classifier of orbit-split-explorer",
+      "reads sectionOfPath of orbit-split-explorer",
+      "reads settings of orbit-split-explorer"
+    ]
+  },
+  "registry-key-owner": {
+    "orbit-collab-core/workspace.js": [
+      "Symbol.for(\"orbit.changes.v1\")"
     ]
   },
   "stand-in-printing": {

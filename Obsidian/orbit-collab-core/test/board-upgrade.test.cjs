@@ -511,11 +511,14 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   f.api.comments = { version: 1, documents: () => allowed ? [{ path: markdownView.file.path }] : [], query: () => [{ kind: "document", resolved: false }] };
   f.app.workspace.getLeavesOfType = type => type === "markdown" ? [{ view: markdownView }] : [];
   f.app.workspace.getActiveViewOfType = () => markdownView; f.app.workspace.onLayoutReady = callback => callback();
-  const plugin = new Comments(); plugin.app = f.app; plugin.load(); const commands = [];
+  const plugin = new Comments(); plugin.app = f.app; plugin.manifest = require("../../orbit-comments/manifest.json");
+  plugin.load(); const commands = [];
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
-  require("../../orbit-core/runtime/startup").startupScheduler(f.app).signal("identity:journal");
-  await plugin.onload(); await new Promise(resolve => setTimeout(resolve, 5));
+  const startup = require("../../orbit-core/runtime/startup").startupScheduler(f.app);
+  startup.signal("identity:journal");
+  await plugin.onload();
+  await startup.schedule(() => {}, { priority: "visible" });
   assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "show-sidebar", "comment-structure", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   assert.ok(plugin.editorExtension); assert.deepEqual(commands[1].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);

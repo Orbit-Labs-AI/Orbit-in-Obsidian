@@ -6,6 +6,7 @@ const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
+const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
   isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
@@ -88,8 +89,6 @@ function groupPatch(task, field, from, to) {
   if (!task.source) return { assignee: to };
   return { assignees: [...new Set([...assigneesOf(task).filter(l => from === null || l !== from), ...(to ? [to] : [])])] };
 }
-
-const drawnParent = (rec, ids) => rec.values.parentId && rec.values.parentId !== rec.id && ids.has(rec.values.parentId) ? rec.values.parentId : "";
 
 function dueDays(now = new Date()) {
   const day = off => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + off));
@@ -343,17 +342,17 @@ const tasksPanel = {
     }
     return groupEntries.map(([key, label, icon]) => {
       const records = buckets.get(key) || [];
-      const ids = new Set(records.map(r => r.id));
+      const parents = parentsOf(records);
       const childCount = new Map();
       const siblings = new Map();
       for (const r of records) {
-        const p = drawnParent(r, ids);
+        const p = parents.get(r.id);
         if (p) childCount.set(p, (childCount.get(p) || 0) + 1);
         (siblings.get(p) || siblings.set(p, []).get(p)).push(r);
       }
       const items = [];
       let hiddenBelow = Infinity;
-      for (const { record, depth } of hierarchy(records)) {
+      for (const { record, depth } of hierarchy(records, parents)) {
         if (depth > hiddenBelow) continue;
         hiddenBelow = Infinity;
         const children = childCount.get(record.id) || 0;
@@ -364,7 +363,7 @@ const tasksPanel = {
           children,
           folded,
           groupKey: key, fixed: Boolean(waiting),
-          siblings: siblings.get(drawnParent(record, ids)) || [],
+          siblings: siblings.get(parents.get(record.id)) || [],
           parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null,
         });
         if (folded) hiddenBelow = depth;
@@ -1585,14 +1584,14 @@ const tasksPanel = {
       const patch = { ...(rankOnly || staysInGroup(task, field, from, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
       if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
         const group = this.visibleTasks(snapshot).filter(r => inGroup(r, field, groupKey));
-        const ids = new Set(group.map(r => r.id));
-        const order = hierarchy(group).map(i => i.record).filter(r => r.id !== task.id);
+        const parents = parentsOf(group);
+        const order = hierarchy(group, parents).map(i => i.record).filter(r => r.id !== task.id);
         const index = beforeId ? order.findIndex(r => r.id === beforeId) : order.length;
         if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
-        const level = patch.parentId === "" ? "" : drawnParent(task, ids);
-        const siblings = order.slice(0, index).filter(r => drawnParent(r, ids) === level);
+        const level = patch.parentId === "" ? "" : parents.get(task.id) ?? (parents.has(task.values.parentId) ? task.values.parentId : "");
+        const siblings = order.slice(0, index).filter(r => parents.get(r.id) === level);
         const at = siblings.length;
-        plan = rankPlan(siblings.concat(task, order.slice(index).filter(r => drawnParent(r, ids) === level)), at);
+        plan = rankPlan(siblings.concat(task, order.slice(index).filter(r => parents.get(r.id) === level)), at);
         const val = plan.find(item => item.id === id).value;
         if (val !== task.values.rank) patch.rank = val;
       }

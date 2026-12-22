@@ -46,6 +46,30 @@ describe("a to-do that the member put off", () => {
     assert.deepEqual([desk.banners.length, laptop.banners.length], [1, 0]);
   });
 
+  it("stays silent when the member opens an already read to-do again during the snooze", async t => {
+    const { team, devices: [desk] } = await announced(t, "desk");
+    open(desk);
+    await team.clock.advance(MINUTE);
+    await team.clock.until(desk.plugin.snooze(TASK.id, HOUR));
+    await team.clock.advance(MINUTE);
+    desk.plugin.markTodos([TASK.id], true, { quiet: true });
+    await team.clock.advance(HOUR);
+    assert.equal(desk.banners.length, 1);
+  });
+
+  it("stays silent across devices when the other device reopens the to-do just after the snooze", async t => {
+    const { team, devices: [desk, laptop] } = await announced(t, "desk", "laptop");
+    open(desk);
+    await team.clock.advance(MINUTE);
+    await team.clock.until(desk.plugin.snooze(TASK.id, HOUR));
+    await team.share(desk, laptop);
+    open(laptop);
+    await team.share(desk, laptop);
+    await desk.restart();
+    await team.clock.advance(2 * HOUR);
+    assert.deepEqual([desk.banners.length, laptop.banners.length], [1, 0]);
+  });
+
   it("rings once: a device that is opened hours later knows that another one has reminded", async t => {
     const { team, devices: [desk, laptop] } = await announced(t, "desk", "laptop");
     open(desk);

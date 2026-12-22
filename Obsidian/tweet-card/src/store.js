@@ -35,7 +35,7 @@ class CardStore {
     Object.assign(this, {
       providers, persist, persistHeights,
       entries: new Map(), heights: new Map(), failures: new Map(), loading: new Map(),
-      queue: [], active: 0, deadlines: new Set(),
+      queue: [], active: new Set(),
       limit: DEFAULTS.cacheSize, staleAfter: DEFAULTS.refreshHours * 3600e3, offline: false, app: null, savedCount: 0,
     });
     this.hydrate(saved);
@@ -78,21 +78,22 @@ class CardStore {
   }
 
   load(ref, opts = {}) {
+    if (this.disposed) return Promise.resolve({ state: 'error' });
     if (this.offline) return Promise.resolve({ state: 'offline' });
     const force = Boolean(opts?.force);
     if (force) this.failures.delete(ref.id);
     if (this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
     const current = () => this.loading.get(ref.id) === job;
-    const task = async () => {
-      if (!current()) return { state: 'error' };
+    const task = async (signal) => {
+      if (signal.aborted || !current()) return { state: 'error' };
       const t0 = Date.now();
       try {
-        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force });
-        this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
+        const res = await ref.provider.fetch(ref, { app: this.app, store: this, previous, force, signal });
+        if (!signal.aborted) this.report?.(Date.now() - t0, res.state, null, ref.provider.id);
         return res;
       } catch (err) {
-        this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
+        if (!signal.aborted) this.report?.(Date.now() - t0, 'error', err, ref.provider.id);
         throw err;
       }
     };
@@ -152,27 +153,24 @@ class CardStore {
   }
 
   pump() {
-    while (!this.disposed && this.active < MAX_PARALLEL && this.queue.length) {
+    while (!this.disposed && this.active.size < MAX_PARALLEL && this.queue.length) {
       const job = this.queue.shift();
-      this.active += 1;
-      let open = true;
+      const controller = new AbortController();
       const release = () => {
-        if (!open) return false;
-        open = false;
+        if (!this.active.delete(cancel)) return false;
         clearTimeout(deadline);
-        this.deadlines.delete(deadline);
-        this.active -= 1;
         this.pump();
         return true;
       };
-      const deadline = setTimeout(() => {
+      const cancel = (err) => {
         if (!release()) return;
-        const err = new Error('timeout');
-        if (job.ref) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
+        controller.abort(err);
+        if (err) this.report?.(FETCH_JOB_DEADLINE_MS, 'error', err, job.ref.provider.id);
         job.reject(err);
-      }, FETCH_JOB_DEADLINE_MS);
-      this.deadlines.add(deadline);
-      Promise.resolve().then(job.task).then(
+      };
+      const deadline = setTimeout(() => cancel(new Error('timeout')), FETCH_JOB_DEADLINE_MS);
+      this.active.add(cancel);
+      Promise.resolve().then(() => job.task(controller.signal)).then(
         (v) => { if (release()) job.resolve(v); },
         (e) => { if (release()) job.reject(e); },
       );
@@ -181,9 +179,9 @@ class CardStore {
 
   dispose() {
     this.disposed = true;
-    for (const timer of this.deadlines) clearTimeout(timer);
-    this.deadlines.clear();
-    this.queue.length = 0;
+    this.loading.clear();
+    for (const cancel of this.active) cancel();
+    for (const job of this.queue.splice(0)) job.resolve({ state: 'error' });
   }
 
   trim() {
