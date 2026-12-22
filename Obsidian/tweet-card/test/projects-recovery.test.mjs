@@ -12,14 +12,15 @@ async function cardsOnProjects(t) {
   const { dom, clock, network, load, loadCards, source } = cards(t, {
     plugins: { "orbit-identity": { api: createIdentityFake({ actor: "alice" }) } },
   });
-  const replies = { offline: false, refuseOthers: false };
+  const replies = { offline: false, refuseOthers: false, left: 4999 };
+  const limits = () => ({ "x-ratelimit-resource": "core", "x-ratelimit-limit": "5000", "x-ratelimit-remaining": String(replies.left), "x-ratelimit-reset": String(Math.floor(clock.now() / 1000) + 600) });
   network.route("GET", url => url.hostname === "api.github.com", ({ url }) => {
     if (url.pathname === "/user") return { json: { login: "alice" } };
     if (replies.refuseOthers && !url.pathname.endsWith("/9")) return { json: {}, status: 403 };
     if (replies.offline) throw new Error("getaddrinfo ENOTFOUND api.github.com");
     const number = Number(/\/issues\/(\d+)$/.exec(url.pathname)?.[1]);
-    if (!number) return { json: [] };
-    return { json: {
+    if (!number) return { json: [], headers: limits() };
+    return { headers: limits(), json: {
       number, title: "Issue " + number, state: "open", comments: 2, body: "issue body",
       user: { login: "carol", type: "User" }, labels: [], assignees: [],
       created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-19T10:00:00Z", closed_at: null,
@@ -65,6 +66,24 @@ test("GitHub cards that got no answer load by themselves with GitHub's first ans
   const reopened = draw(12);
   await clock.advance(0);
   assert.equal(title(reopened), "Issue 12");
+});
+
+test("GitHub cards held back to save the last requests load by themselves after GitHub's reset", async (t) => {
+  const { projects, fetchCard, draw, state, title, clock, replies } = await cardsOnProjects(t);
+  replies.left = 250;
+  await projects.data.loadList({ repo });
+  const hosts = [1, 2, 3].map(draw);
+  await clock.advance(0);
+  assert.deepEqual(hosts.map(state), ["error", "error", "error"]);
+  await projects.data.loadList({ repo });
+  await clock.advance(0);
+  assert.equal(fetchCard.mock.callCount(), 3, "while the requests are saved no card is asked for again");
+  await clock.advance(601_000);
+  replies.left = 4999;
+  await projects.data.loadList({ repo });
+  await clock.advance(0);
+  assert.deepEqual(hosts.map(title), ["Issue 1", "Issue 2", "Issue 3"]);
+  assert.equal(fetchCard.mock.callCount(), 6);
 });
 
 test("cards that GitHub answered with an error are not asked for again when a lost card is", async (t) => {
