@@ -1,5 +1,6 @@
 "use strict";
 
+const { t } = require("../runtime/i18n");
 const { fenceOpener, fenceCloses, fenceLeft } = require("../markdown/fences");
 
 const MAX_SCAN_LINE = 4096;
@@ -124,7 +125,17 @@ function anchorIndex(lines, insert, { blocked, body }) {
   const free = lines.map((_, i) => i).filter(i => i >= body && !blocked[i]), open = new Set(free);
   const modes = ["line", "after", "heading"].filter(k => insert[k] !== undefined);
   if (modes.length > 1) throw refuse("invalid", "Give at most one of insert.line, insert.after and insert.heading.");
-  if (!modes.length) { let end = lines.length - 1; while (end >= body && !lines[end].trim()) end--; return Math.max(end, body - 1); }
+  const endOf = next => {
+    let end = next - 1;
+    while (end >= body && !lines[end].trim()) end--;
+    if (blocked[end]) {
+      let start = end;
+      while (start > body && blocked[start - 1]) start--;
+      throw refuse("invalid", t("Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.", { line: start + 1 }));
+    }
+    return end;
+  };
+  if (!modes.length) return endOf(lines.length);
   if (modes[0] === "line") {
     const line = insert.line;
     if (!Number.isSafeInteger(line) || line < 0 || line > lines.length) throw refuse("invalid", `insert.line must be a whole number from 0 to ${lines.length}.`);
@@ -148,9 +159,7 @@ function anchorIndex(lines, insert, { blocked, body }) {
   const level = headingOf(lines[index]).level;
   let next = index + 1;
   while (next < lines.length && !(open.has(next) && headingOf(lines[next]) && headingOf(lines[next]).level <= level)) next++;
-  let end = next - 1;
-  while (end > index && !lines[end].trim()) end--;
-  return end;
+  return endOf(next);
 }
 
 function placementPrefix(lines, index, insert = {}) {
@@ -177,6 +186,7 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
   const lines = source ? source.split(/\r?\n/) : [];
   if (trailing) lines.pop();
+  if (opensFrontMatter(lines) && closeFrontMatter(lines) < 0) throw refuse("invalid", t("Close the front matter before placing the vote; the note is unchanged."));
   const index = anchorIndex(lines, insert || {}, layout(lines)), prefix = placementPrefix(lines, index, insert || {});
   const quoteBlank = quoteBlankOf(prefix), pre = t => (prefix ? `${prefix}${t}` : t);
   const insertion = [...(mention ? [pre(mention)] : []), ...String(block).split("\n").map(pre)];

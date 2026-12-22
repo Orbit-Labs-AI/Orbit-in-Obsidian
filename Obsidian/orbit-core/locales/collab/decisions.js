@@ -369,6 +369,8 @@ module.exports = Object.assign({}, require("./common"), {
   "This vote is no longer available.": "这项投票已不存在。",
   "The vote's block is no longer in the note.": "投票的块已不在笔记中。",
   "The note is no longer there.": "笔记已不存在。",
+  "Close the block or comment that starts on line {line} before placing the vote; the note is unchanged.": "请先补上第 {line} 行开始的区块或注释的结尾，再插入投票；笔记未改动。",
+  "Close the front matter before placing the vote; the note is unchanged.": "请先补上属性区的结尾，再插入投票；笔记未改动。",
   "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.": "投票不能放在属性区、代码块或注释中。请移动光标后再试。",
   "The quorum ({quorum}) is more than the {count} people who can vote.": "最低投票人数（{quorum}）多于可投票的 {count} 人。",
   "Tied, waiting for {name}": "平票，等待 {name} 拍板",

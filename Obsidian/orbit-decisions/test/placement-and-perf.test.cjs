@@ -95,6 +95,18 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
   const lists = blocks;
   const block = blocks.decisionBlock(ID);
 
+  it("page and section ends refuse a vote inside an unfinished block before any write, but allow its closing line", () => {
+    for (const [open, close] of [["```js", "```"], ["~~~", "~~~"], ["%%", "%%"], ["<!--", "-->"]]) {
+      const raw = "# Sprint\r\n\r\n" + open + "\r\nExample\r\n  \r\n\r\n";
+      for (const insert of [{}, { heading: "Sprint" }]) {
+        assert.throws(() => placement.placeBlock(raw, insert, { block }), err => err.code === "invalid" && err.message.includes("3"));
+        const placed = placement.placeBlock(raw + close + "\r\n", insert, { block });
+        assert.ok(placed.text.includes(close + "\r\n\r\n```orbit-decision\r\n"));
+      }
+    }
+    assert.throws(() => placement.placeBlock("---\ntitle: draft", {}, { block }), err => err.code === "invalid");
+  });
+
   it("placeBlock preserves > quotes and [!callout] headers without col-0 blank separator lines", () => {
     const callout = [
       "> [!note] Architecture choice",
