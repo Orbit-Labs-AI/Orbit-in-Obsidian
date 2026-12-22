@@ -14,10 +14,13 @@ import {
   testFileKey,
 } from "./lingering.mjs";
 import { lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
+import "../../../orbit-testkit/comparisons.mjs";
+import { guardProcess } from "../../../orbit-testkit/process-guard.mjs";
 
 export const TRACKED_TIMER_PRUNE_SIZE = 1024;
 
 const originalSetTimeout = globalThis.setTimeout;
+guardProcess({ file: testFileKey(process.argv[1] ?? "") });
 const baseline = resourceCounts(process.getActiveResourcesInfo());
 const trackedTimers = new Set();
 let pruneAtSize = TRACKED_TIMER_PRUNE_SIZE;

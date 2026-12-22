@@ -1,0 +1,102 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+
+const { voteTeam, refusalOf, MINUTE, HOUR } = require("./helpers/vote-team.cjs");
+
+describe("ending a vote", () => {
+  for (const [how, end] of [
+    ["End voting", ({ screen, alice, id }) => screen.plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" })],
+    ["an agent's conclusion", ({ screen, alice, id }) => screen.request({ operation: "decision.conclude", id, expectedHeads: alice.heads(id), outcome: "a" })],
+  ]) {
+    it(`with a clock that runs behind, ${how} keeps every ballot that it counted`, async t => {
+      const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
+      const id = await alice.decide();
+      await team.sync();
+      team.pass(5 * MINUTE);
+      await bob.vote(id, ["a"]);
+      await team.sync();
+      team.pass(-4 * MINUTE);
+      await end({ screen: await alice.screen(), alice, id });
+      await team.sync();
+      for (const device of team.devices) {
+        const { phase, outcome, tally } = device.state(id, Date.now() + HOUR);
+        assert.deepEqual([phase, outcome, tally.counts, tally.void], ["closed", "a", { a: 1, b: 0 }, []]);
+        const close = device.get(id).history.find(event => event.patch.status === "closed");
+        assert.ok(Date.parse(close.at) > Date.parse(tally.ballots[0].at), "closing follows the counted ballot");
+      }
+    });
+  }
+
+  for (const [name, { format = 1, tieBreaker = "", mode = "single", votes = [["bob", "a"]], late, refusal, choice, result }] of Object.entries({
+    "another winner": { late: [["carol", "b"], ["dave", "b"]], refusal: "stale" },
+    "a tie that its owner breaks": { late: [["carol", "b"]], refusal: "choose" },
+    "a tie that somebody else breaks": { late: [["carol", "b"]], tieBreaker: "dave", refusal: "tie" },
+    "no tie any more, after the owner chose": { votes: [["bob", "a"], ["carol", "b"]], late: [["dave", "b"]], choice: "a", refusal: "stale" },
+    "the same winner": { late: [["carol", "a"]], result: ["closed", "a", { a: 2, b: 0 }] },
+    "more counts of a multiple choice": { mode: "multiple", late: [["carol", "b"]], result: ["closed", "", { a: 1, b: 1 }] },
+    "a tie that ended voting and still is one": { format: 2, tieBreaker: "dave", votes: [["bob", "a"], ["carol", "b"]], late: [], result: ["voting", "", { a: 1, b: 1 }] },
+  })) {
+    it(`counts the ballots that arrive with the write, from clocks that run ahead too: ${name}`, async t => {
+      const team = voteTeam(t, { format, tieBreaker }), alice = await team.device("alice"), id = await alice.decide({ mode }), screen = await alice.screen();
+      const voters = new Map();
+      for (const login of ["bob", "carol", "dave"]) voters.set(login, await team.device(login));
+      for (const [login, option] of votes) await voters.get(login).vote(id, [option]);
+      await team.sync();
+      team.pass(5 * MINUTE);
+      for (const [login, option] of late) await voters.get(login).vote(id, [option]);
+      team.pass(-4 * MINUTE);
+      const mutate = alice.api.mutate;
+      alice.api.mutate = (...args) => { for (const voter of voters.values()) team.copyFiles(voter, alice); return mutate(...args); };
+      const before = alice.heads(id), ended = await refusalOf(() => screen.plugin.endVote(id, { expectedHeads: before, actor: "alice", choice }));
+      assert.equal(ended, refusal || "accepted");
+      if (refusal) { assert.deepEqual([alice.heads(id), alice.get(id).values.status], [before, "open"]); return; }
+      await team.sync();
+      for (const device of team.devices) {
+        const state = device.state(id);
+        assert.deepEqual([state.phase, state.outcome, state.tally.counts, state.tally.void], [...result, []]);
+      }
+    });
+  }
+
+  it("a member who changed or withdrew the ballot after the end reads that the earlier vote counts, and sees it chosen", async t => {
+    for (const change of [["b"], []]) {
+      const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
+      const id = await alice.decide({ mode: "multiple" });
+      await team.sync();
+      await bob.vote(id, ["a"]);
+      await team.sync();
+      team.pass(MINUTE);
+      await (await alice.screen()).plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" });
+      team.pass(HOUR);
+      await bob.vote(id, change, { withdrawn: !change.length });
+      await team.sync();
+      const { host } = await bob.screen(), modal = host.openDialog(id), dialog = modal.child;
+      await host.settle();
+      assert.match(dialog.ballotSaved.textContent, /after voting ended.*First approach/);
+      assert.deepEqual([...dialog.optionElements].map(([option, { control, count }]) => [option, control.getAttribute("aria-checked"), count.textContent]), [["a", "true", "1"], ["b", "false", "0"]]);
+      modal.close();
+      const { decision } = await (await alice.screen()).request({ operation: "decision.get", id }).then(found => ({ decision: found }));
+      assert.deepEqual(decision.tally.ballots.map(entry => [entry.actor, entry.choices, entry.late.choices, entry.late.withdrawn]), [["bob", ["a"], change, !change.length]]);
+      t.mock.timers.reset();
+    }
+  });
+
+  it("a member whose ballot came after the end reads that it does not count, and why", async t => {
+    const team = voteTeam(t), alice = await team.device("alice"), bob = await team.device("bob"), carol = await team.device("carol");
+    const id = await alice.decide();
+    await team.sync();
+    await bob.vote(id, ["a"]);
+    await team.sync(alice, bob);
+    team.pass(MINUTE);
+    await (await alice.screen()).plugin.endVote(id, { expectedHeads: alice.heads(id), actor: "alice" });
+    team.pass(HOUR);
+    await carol.vote(id, ["b"]);
+    await team.sync();
+    const screen = await carol.screen(), modal = screen.host.openDialog(id);
+    await screen.host.settle();
+    assert.match(modal.child.ballotSaved.textContent, /Your vote is void: cast after voting ended/);
+    modal.close();
+  });
+});

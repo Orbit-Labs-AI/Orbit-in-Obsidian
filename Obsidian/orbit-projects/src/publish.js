@@ -2,7 +2,8 @@
 
 const { createHash } = require("crypto");
 const { ORDER } = require("../../orbit-core/collab/property-order");
-const { splitFrontmatter } = require("../../orbit-core/markdown/frontmatter");
+const { isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
+const { splitFrontmatter, parseYamlKeyLine } = require("../../orbit-core/markdown/frontmatter");
 const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const publications = () => require("./publications");
@@ -218,18 +219,24 @@ const attrOf = (attrs, name) => {
 function transformProse(text, report) {
   const masked = maskCodeSpans(text);
   let src = masked.text.includes("]:")
-    ? masked.text.split("\n").filter(l => {
-      const m = REF_DEF.exec(l);
+    ? masked.text.split("\n").filter((line, i, lines) => {
+      const l = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
+      const continued = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*$/.test(l) && lines[i + 1];
+      const m = REF_DEF.exec(continued ? l + " " + lines[i + 1].replace(/^(?: {0,3}>[ \t]?)+/, "").trim() : l);
       if (!m) return true;
       const tgt = unesc((m[1] ?? m[2] ?? "").trim());
-      return extTarget(tgt) || tgt.startsWith("#") ? true : (report.links++, false);
+      if (extTarget(tgt) || tgt.startsWith("#")) return true;
+      if (continued) lines[i + 1] = "";
+      report.links++;
+      return false;
     }).join("\n")
     : masked.text;
   if (src.includes("<")) {
     src = src
       .replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
       .replace(HTML_SRC, (w, tag, a) => {
-        const s = attrOf(a, tag.toLowerCase() === "object" ? "data" : "src");
+        const sources = (attrOf(a, "srcset") || "").split(",").map(v => v.trim().split(/\s+/)[0]);
+        const s = [...sources, attrOf(a, "poster"), attrOf(a, tag.toLowerCase() === "object" ? "data" : "src")].find(vaultTarget);
         if (!vaultTarget(s)) return w;
         const n = baseName(s.trim());
         report.attachments.push(n);
@@ -249,19 +256,33 @@ function prepare(raw) {
   let body = source;
   if (split.hasFrontmatter) {
     const entries = [];
-    for (const line of split.frontmatter.split(/\r?\n/)) {
-      const k = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+    const yaml = split.frontmatter.split(/\r?\n/);
+    const indent = yaml.find(l => l.trim() && !l.trimStart().startsWith("#"))?.match(/^ */)?.[0] || "";
+    for (const sourceLine of yaml) {
+      const line = sourceLine.startsWith(indent) ? sourceLine.slice(indent.length) : sourceLine;
+      const k = parseYamlKeyLine(line)?.key;
+      if (/^(?:\{|\[|\?|<<:)/.test(line) || (!k && /^[^\s#-]/.test(line))) {
+        throw new Error(t("The page has unsupported YAML. Check its properties before publishing."));
+      }
       if (k !== undefined || !entries.length) entries.push({ k: k ?? null, lines: [line] });
       else entries.at(-1).lines.push(line);
     }
     const kept = [];
     for (const e of entries) {
       if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k);
-      else kept.push(...e.lines);
+      else {
+        const field = e.lines.join("\n");
+        if (transformProse(field, report) === field) kept.push(field);
+        else if (e.k) report.keys.push(e.k);
+      }
     }
     const y = kept.join("\n");
     front = y.trim() ? `---\n${y}\n---\n` : "";
     body = split.body;
+  }
+  if (/Agent 撰写|\|orbit-review-/.test(body)) {
+    const { readCallout, withBanner } = require("../../orbit-core/collab/review-state");
+    while (readCallout(body)) body = withBanner(body, "");
   }
   const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
@@ -297,16 +318,14 @@ const parsePublished = v => {
   return m ? { repo: m[1], path: m[2], hash: m[3], pr: Number(m[4]) } : null;
 };
 
-const openDocsPulls = async (client, repo, viewer) => (await client.openPulls(repo)).filter(
-  p => p?.user?.login?.toLowerCase() === String(viewer).toLowerCase()
-    && String(p?.head?.ref || "").startsWith(BRANCH_PREFIX)
-    && (!p.head.repo || p.head.repo.full_name === repo)
-);
+const eligiblePull = (p, repo, viewer) => Boolean(viewer && p?.user?.login?.toLowerCase() === viewer.toLowerCase()
+  && (!p.state || p.state === "open") && String(p?.head?.ref || "").startsWith(BRANCH_PREFIX)
+  && p.head.repo?.full_name?.toLowerCase() === repo.toLowerCase());
+const openDocsPulls = async (client, repo, viewer) => (await client.openPulls(repo)).filter(p => eligiblePull(p, repo, viewer));
 
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
-  if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
-  if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
+  if (isNeverMappedPath(file.path) || !plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
   const denied = plugin.editRefusal?.(file.path);
   if (denied) {
     if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
@@ -316,7 +335,7 @@ function refusal(plugin, file) {
   return plugin.connected() ? null : t("Connect GitHub first.");
 }
 
-async function freeBranch(client, repo, cands) {
+async function freeBranch(client, repo, cands, verify) {
   try {
     const pfx = cands[0].split("/").map(encodeURIComponent).join("/");
     const ans = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${pfx}`));
@@ -325,108 +344,275 @@ async function freeBranch(client, repo, cands) {
       return cands.find(n => !taken.has(n)) || "";
     }
   } catch {}
-  for (const c of cands) if (!(await client.ref(repo, c))) return c;
+  for (const c of cands) {
+    await verify();
+    if (!(await client.ref(repo, c))) return c;
+  }
   return "";
 }
 
-async function publishPage(plugin, file, { target, pull = null, onStep = null }) {
+const planChanged = () => new Error(t("The page, review or destination changed. Open Publish again."));
+const viewerOf = plugin => String(plugin.connection.state().login || plugin.expectedLogin || plugin.actor?.() || "").toLowerCase();
+
+async function reviewKey(plugin, page) {
+  const identity = plugin.identity?.();
+  if (!identity && !plugin.isManagedVault?.()) return "";
+  const pending = () => new Error(t("Wait for Orbit Identity to verify the page review before publishing."));
+  let verdict;
+  try { verdict = await identity?.reviews?.check?.(page); } catch { throw pending(); }
+  if (!verdict?.state || verdict.incomplete || verdict.conflicted) throw pending();
+  if (!["none", "approved"].includes(verdict.state)) throw new Error(t("This page is waiting for review. Publish it after the review."));
+  return JSON.stringify([verdict.state, verdict.decisionId, verdict.round]);
+}
+
+function checkContext(plugin, file, plan) {
+  const reason = refusal(plugin, file);
+  if (reason) throw new Error(reason);
+  const p = plugin.projectOf(file.path);
+  if (plugin.active === false || file.path !== plan.page || p.repo !== plan.repo || p.id !== plan.project
+    || p.folder !== plan.folder || p.docs !== plan.docs || plugin.sessionKey?.() !== plan.session
+    || (plan.login && viewerOf(plugin) !== plan.login)) throw planChanged();
+}
+
+async function checkPlan(plugin, file, plan) {
+  checkContext(plugin, file, plan);
+  if (await reviewKey(plugin, plan.page) !== plan.review) throw planChanged();
+  if (plugin.checkBinding) await plugin.checkBinding(plan.page, plan);
+  const raw = await plugin.app.vault.read(file);
+  checkContext(plugin, file, plan);
+  if (raw !== plan.raw) throw planChanged();
+  for (const leaf of plugin.app.workspace?.getLeavesOfType?.("markdown") || []) {
+    const v = leaf.view;
+    if (v?.file?.path === plan.page && typeof v.editor?.getValue === "function"
+      && v.editor.getValue().replace(/\r\n/g, "\n") !== raw.replace(/\r\n/g, "\n")) throw new Error(t("Save the latest page text before publishing."));
+  }
+}
+
+async function publicationPlan(plugin, file) {
+  const page = file.path, project = plugin.projectOf(page);
+  if (!project) throw planChanged();
+  const session = plugin.sessionKey?.(), login = viewerOf(plugin);
+  const review = await reviewKey(plugin, page);
+  const raw = await plugin.app.vault.read(file);
+  const plan = Object.freeze({ page, session, login, review, raw, project: project.id, repo: project.repo, folder: project.folder, docs: project.docs });
+  checkContext(plugin, file, plan);
+  return plan;
+}
+
+function localReceipt(app, scope) {
+  const key = "orbit-projects-publication:" + JSON.stringify(scope);
+  const failure = () => new Error(t("The publication receipt could not be saved on this device."));
+  return {
+    read() {
+      try {
+        const raw = app.loadLocalStorage(key);
+        if (!raw) return null;
+        const v = JSON.parse(raw);
+        if (!v || typeof v.branch !== "string" || !v.branch.startsWith(BRANCH_PREFIX) || !/^[a-f0-9]{12}$/.test(v.hash)) throw failure();
+        return v;
+      } catch { throw failure(); }
+    },
+    save(value) {
+      try {
+        const raw = value ? JSON.stringify(value) : null;
+        app.saveLocalStorage(key, raw);
+        if ((app.loadLocalStorage(key) || null) !== raw) throw failure();
+      } catch { throw failure(); }
+    },
+  };
+}
+
+async function publishPage(plugin, file, { target, pull = null, onStep = null, plan: confirmed = null, confirmReplace = null }) {
   const prob = refusal(plugin, file);
   if (prob) throw new Error(prob);
   const path = targetPath(target);
   if (!path) throw new Error(t("Choose a repository path that ends in .md."));
-  if (publishing.has(file.path)) throw new Error(t("This page is being published already."));
-  publishing.add(file.path);
+  const page = file.path;
+  const choice = pull && { number: pull.number, branch: pull.head?.ref, sha: pull.head?.sha };
+  if (publishing.has(page)) throw new Error(t("This page is being published already."));
+  publishing.add(page);
   try {
-    const repo = plugin.projectOf(file.path).repo;
+    const original = confirmed || await publicationPlan(plugin, file);
+    await checkPlan(plugin, file, original);
     const client = await plugin.client();
     if (!client) throw new Error(t("Connect GitHub first."));
-    const tell = s => { try { onStep?.(s); } catch {} };
-    const raw = await plugin.app.vault.read(file);
+    const login = viewerOf(plugin);
+    checkContext(plugin, file, original);
+    if (!login) throw planChanged();
+    const plan = Object.freeze({ ...original, login });
+    const { repo, raw } = plan;
     const { text } = prepare(raw);
+    const hash = textHash(text);
+    const verify = () => checkPlan(plugin, file, plan);
+    const tell = s => { try { onStep?.(s); } catch {} };
+    const receipt = localReceipt(plugin.app, [plugin.settings?.apiBase, plugin.actor?.(), login, repo, page, path]);
+    let saved = receipt.read();
+    let branch = saved?.branch || choice?.branch || "";
     let step = t("the branch");
-    let branch = pull?.head?.ref || "";
-    let createdBranch = "";
-    let pullCreated = false;
+    const inspect = () => new Error(t("Check branch {branch} on GitHub before retrying. No branch was deleted.", { branch }));
     try {
-      let into;
       let existing;
-      if (pull) {
-        tell(t("Checking the pull request…"));
-        const [info, mine, cur] = await Promise.all([client.repo(repo), openDocsPulls(client, repo, plugin.connection.state().login), client.getContent(repo, path, branch)]);
-        into = String(info?.default_branch || "main");
-        existing = cur;
-        if (!mine.some(i => i.number === pull.number && i.head?.ref === branch)) throw new Error(t("That pull request is no longer open."));
-      } else {
-        tell(t("Creating the branch…"));
-        const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, branchCandidates(file.basename))]);
-        into = String(info?.default_branch || "main");
-        if (!free) throw new Error(t("Every branch name for today is taken."));
-        const head = await client.ref(repo, into);
-        if (!head) throw new Error(t("The default branch was not found."));
-        branch = free;
-        [, existing] = await Promise.all([client.createRef(repo, branch, head), client.getContent(repo, path, head)]);
-        createdBranch = branch;
+      if (saved && saved.hash !== hash) throw inspect();
+      if (saved && !saved.number) {
+        await verify();
+        const matches = await client.openPulls(repo, { head: branch });
+        const mine = matches.find(p => eligiblePull(p, repo, login) && p.head.ref === branch);
+        if (mine && saved.created && saved.uploaded && (!mine.head.sha || mine.head.sha === saved.commit)) {
+          saved = { ...saved, number: mine.number, url: mine.html_url || "" };
+        } else {
+          await verify();
+          const tip = await client.ref(repo, branch);
+          if (!tip && !matches.length && !saved.pull && !saved.uploaded) {
+            receipt.save(null);
+            saved = null;
+          } else if (saved.uploaded) {
+            if (!saved.commit || tip !== saved.commit || matches.length) throw inspect();
+          } else {
+            if (!tip || !saved.head || !(saved.created || saved.pull)) throw inspect();
+            if (saved.pull ? mine?.number !== saved.pull : matches.length) throw inspect();
+            await verify();
+            existing = await client.getContent(repo, path, tip);
+            if (tip !== saved.head) {
+              if (existing?.text !== text) throw inspect();
+              await verify();
+              const commit = await client.commit(repo, tip);
+              if (commit?.author?.login?.toLowerCase() !== login || commit.parents?.length !== 1 || commit.parents[0].sha !== saved.head
+                || commit.files?.length !== 1 || commit.files[0].filename !== path) throw inspect();
+              saved = { ...saved, uploaded: true, commit: tip, number: saved.pull };
+            } else if (saved.pull && (choice?.number !== saved.pull || choice?.branch !== branch)) throw inspect();
+          }
+        }
+        if (saved) receipt.save(saved);
       }
-      step = t("the file");
-      tell(t("Uploading the page…"));
-      await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
-      let number = pull?.number;
-      let url = pull?.html_url || "";
-      if (!pull) {
+      if (!saved) {
+        if (choice) {
+          branch = choice.branch;
+          tell(t("Checking the pull request…"));
+          await verify();
+          const current = typeof client.pull === "function" ? await client.pull(repo, choice.number)
+            : (await openDocsPulls(client, repo, login)).find(p => p.number === choice.number);
+          if (!eligiblePull(current, repo, login) || current.head.ref !== branch || current.number !== choice.number
+            || !choice.sha || current.head.sha !== choice.sha) throw planChanged();
+          await verify();
+          existing = await client.getContent(repo, path, current.head.sha || branch);
+          saved = { branch, hash, created: false, head: current.head.sha, pull: current.number, url: current.html_url || "" };
+        } else {
+          tell(t("Creating the branch…"));
+          await verify();
+          const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, branchCandidates(file.basename), verify)]);
+          const into = String(info?.default_branch || "main");
+          if (!free) throw new Error(t("Every branch name for today is taken."));
+          await verify();
+          const head = await client.ref(repo, into);
+          if (!head) throw new Error(t("The default branch was not found."));
+          branch = free;
+          await verify();
+          existing = await client.getContent(repo, path, head);
+          await verify();
+          saved = { branch, hash, created: false, into, head };
+          receipt.save(saved);
+          try {
+            await client.createRef(repo, branch, head);
+            saved.created = true;
+            receipt.save(saved);
+          } catch (e) {
+            if (e?.status === 422) receipt.save(null);
+            throw e;
+          }
+        }
+      }
+      if (!saved.uploaded) {
+        step = t("the file");
+        if (saved.pull && existing && existing.text !== text) {
+          if (!(await confirmReplace?.({ path, branch }))) throw new Error(t("The file on GitHub differs from this page. Check it before replacing it."));
+          await verify();
+          const current = await client.pull(repo, saved.pull);
+          if (!eligiblePull(current, repo, login) || current.head.ref !== branch || current.head.sha !== saved.head) throw planChanged();
+        }
+        tell(t("Uploading the page…"));
+        await verify();
+        receipt.save(saved);
+        const result = await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
+        saved = { ...saved, uploaded: true, commit: result?.commit?.sha || "", number: saved.pull };
+        receipt.save(saved);
+      }
+      if (!saved.number) {
         step = t("the pull request");
         tell(t("Opening the pull request…"));
-        const cr = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
-        number = cr?.number;
-        url = cr?.html_url || "";
-        if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
-        pullCreated = true;
+        if (saved.commit) {
+          await verify();
+          if (await client.ref(repo, branch) !== saved.commit) throw inspect();
+        }
+        await verify();
+        const cr = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: saved.into, body: "Published from the team vault with Orbit Projects." });
+        if (!Number.isSafeInteger(cr?.number) || cr.number < 1) throw inspect();
+        saved = { ...saved, number: cr.number, url: cr.html_url || "" };
+        receipt.save(saved);
       }
       step = t("the publication record");
       tell(t("Recording the publication…"));
-      let hash = textHash(text);
-      if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw.replace(/\r\n/g, "\n"), null).frontmatter)) {
-        await plugin.app.fileManager.processFrontMatter(file, fm => { delete fm[PROPERTY]; });
-        hash = textHash(prepare(await plugin.app.vault.read(file)).text);
+      checkContext(plugin, file, plan);
+      const fields = { by: login, page, repo, path, hash, pr: saved.number };
+      const check = () => checkContext(plugin, file, plan);
+      let { record } = await publications().recordPublication(plugin, fields, check);
+      if (Object.hasOwn(plugin.frontmatterOf(file) || {}, PROPERTY) || /^orbit_published[ \t]*:/m.test(splitFrontmatter(raw, null).frontmatter)) {
+        if (await plugin.app.vault.read(file) === raw) {
+          await verify();
+          await plugin.app.fileManager.processFrontMatter(file, fm => { checkContext(plugin, file, plan); delete fm[PROPERTY]; });
+          const after = await plugin.app.vault.read(file);
+          if (splitFrontmatter(after, null).body === splitFrontmatter(raw, null).body) {
+            const normalized = textHash(prepare(after).text);
+            if (normalized !== hash) ({ record } = await publications().recordPublication(plugin, { ...fields, hash: normalized }, check));
+          }
+        }
       }
-      const { record } = await publications().recordPublication(plugin, { by: plugin.connection.state().login, page: file.path, repo, path, hash, pr: number });
-      return { repo, path, branch, pr: number, url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
+      receipt.save(null);
+      return { repo, path, branch, pr: saved.number, url: saved.url, value: `${record.repo}:${record.path}@${record.hash}#${record.pr}`, record };
     } catch (e) {
-      if (createdBranch && !pullCreated) {
-        try { await client.deleteRef(repo, createdBranch); }
-        catch (ce) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof ce?.code === "string" ? ce.code : ce?.name || "error" }); }
-      }
       throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: e?.message || String(e) }));
     }
   } finally {
-    publishing.delete(file.path);
+    publishing.delete(page);
   }
 }
 
 async function openPublishDialog(plugin, file) {
-  const { Notice, Setting } = require("obsidian");
+  const { Notice } = require("obsidian");
   const prob = refusal(plugin, file);
   if (prob) { new Notice(prob); return null; }
-  if (openDialogs.has(file.path)) return openDialogs.get(file.path)?.modal || null;
-  openDialogs.set(file.path, null);
-  let raw;
-  try { raw = await plugin.app.vault.read(file); } catch (e) { openDialogs.delete(file.path); throw e; }
+  const page = file.path;
+  if (openDialogs.has(page)) return openDialogs.get(page)?.modal || null;
+  openDialogs.set(page, null);
+  try {
+    const plan = await publicationPlan(plugin, file);
+    return await showPublishDialog(plugin, file, plan);
+  } catch (error) {
+    openDialogs.delete(page);
+    throw error;
+  }
+}
+
+async function showPublishDialog(plugin, file, plan) {
+  const { Notice, Setting } = require("obsidian");
+  const { raw, page } = plan;
   const { dialog } = require("../../orbit-core/ui/structures");
   const kit = require("../../orbit-core/collab/ui-kit");
-  const project = plugin.projectOf(file.path);
+  const project = plugin.projectOf(page);
   const { removed } = prepare(raw);
   let rec = null;
   try { rec = (await publications().latestPublications(plugin)).get(file.path) || null; } catch {}
+  checkContext(plugin, file, plan);
   const prevRaw = rec ? publications().publicationInfo(rec) : parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
   const prev = prevRaw && prevRaw.repo.toLowerCase() === String(project.repo).toLowerCase() ? prevRaw : null;
   let target = prev?.path || defaultTarget(project.docs, file.basename, raw) || "";
   let choice = "";
   let pulls = null;
-  let loading = null;
   let dropdown = null;
   let retry = null;
 
   const fill = () => {
     if (!dropdown) return;
+    if (handle.primary) handle.primary.disabled = pulls === null;
     dropdown.selectEl.replaceChildren();
     dropdown.addOption("", t("New branch and pull request"));
     if (Array.isArray(pulls)) for (const p of pulls) dropdown.addOption(String(p.number), `#${p.number} ${p.title} (${p.head.ref})`);
@@ -439,11 +625,14 @@ async function openPublishDialog(plugin, file) {
   const loadPulls = () => {
     pulls = null;
     fill();
-    loading = (async () => {
+    return (async () => {
       try {
+        await checkPlan(plugin, file, plan);
         const client = await plugin.client();
         if (!client) throw new Error(t("Connect GitHub first."));
+        await checkPlan(plugin, file, plan);
         const found = await openDocsPulls(client, project.repo, plugin.connection.state().login);
+        checkContext(plugin, file, plan);
         if (!choice && prev && found.some(p => p.number === prev.pr)) choice = String(prev.pr);
         pulls = found;
       } catch (e) {
@@ -451,7 +640,6 @@ async function openPublishDialog(plugin, file) {
       }
       fill();
     })();
-    return loading;
   };
 
   const handle = dialog(plugin.app, {
@@ -459,9 +647,15 @@ async function openPublishDialog(plugin, file) {
     primary: {
       label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS,
       run: async h => {
-        if (pulls === null && loading) await loading;
+        if (pulls === null) return false;
+        checkContext(plugin, file, plan);
         const pull = Array.isArray(pulls) ? pulls.find(i => String(i.number) === choice) || null : null;
-        const res = await plugin.publishPage(file.path, { target, pull, onStep: s => h.status?.set(s) });
+        const confirmReplace = ({ path, branch }) => require("./settings").askConfirm(plugin.app, {
+          title: t("Replace {path} on {branch}?", { path, branch }),
+          text: t("The file on GitHub differs from this page. Check it before replacing it."),
+          confirmLabel: t("Replace file"), danger: true,
+        });
+        const res = await plugin.publishPage(page, { plan, target, pull, confirmReplace, onStep: s => h.status?.set(s) });
         new Notice(t("Published to {repo} in pull request #{pr}.", { repo: res.repo, pr: res.pr }));
         return true;
       },
@@ -489,9 +683,9 @@ async function openPublishDialog(plugin, file) {
       for (const s of notes.length ? notes : [t("The page is published as it is.")]) ul.createEl("li", { text: s });
       h.status?.el?.classList?.add("orbit-projects-connect-status");
     },
-    onClose: () => { openDialogs.delete(file.path); },
+    onClose: () => { openDialogs.delete(page); },
   });
-  openDialogs.set(file.path, handle);
+  openDialogs.set(page, handle);
   handle.open();
   void loadPulls();
   return handle.modal;

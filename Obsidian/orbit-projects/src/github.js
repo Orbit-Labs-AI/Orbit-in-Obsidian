@@ -223,7 +223,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     };
     let ans;
     try { ans = await request({ url: tUrl, method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal }); }
-    catch { throw new GitHubError("offline"); }
+    catch (e) { if (e?.code === "session-changed" || signal?.aborted) throw e; throw new GitHubError("offline"); }
     if (ans?.redirected || (ans?.url && !own(ans.url))) throw new GitHubError("invalid", +ans?.status || 302);
     const st = +ans?.status || 0;
     const rh = lowerHeaders(ans?.headers);
@@ -232,14 +232,14 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     return { status: st, headers: rh, text: ans?.text || "", links: linksOf(rh.link) };
   }
 
-  function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false } = {}) {
+  function fetchJson(method, tUrl, { accept = JSON_TYPE, body, etag = "", signal, allow304 = false, fresh = false } = {}) {
     const run = async () => {
       const { status, headers, text, links } = await exchange(method, tUrl, { accept, body, etag, signal });
       if (allow304 && status === 304) return { status, body: null, etag: headers.etag || etag, links, headers };
       if (status < 200 || status >= 300) throw failOf(status, headers, text, tUrl);
       return { status, body: parseJson(text, status), etag: headers.etag || "", links, headers };
     };
-    return method === "GET" ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
+    return method === "GET" && !fresh ? shared(`${allow304 ? "C" : "G"} ${accept} ${tUrl} ${etag}`, run) : run();
   }
 
   const url = (p, q = {}) => {
@@ -267,18 +267,19 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     },
     viewer: () => req("GET", "/user"),
     repo: r => req("GET", repoPath(r)),
-    pull: (r, n) => req("GET", `${repoPath(r)}/pulls/${num(n)}`, { accept: FULL_TYPE }),
+    pull: (r, n, { fresh = false } = {}) => req("GET", `${repoPath(r)}/pulls/${num(n)}`, { accept: FULL_TYPE, fresh }),
     addComment: (r, n, body) => req("POST", `${repoPath(r)}/issues/${num(n)}/comments`, { accept: FULL_TYPE, body: { body: String(body) } }),
-    review: (r, n, { event, body = "" }) => {
-      if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
-      return req("POST", `${repoPath(r)}/pulls/${num(n)}/reviews`, { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } });
+    review: (r, n, { event, body = "", sha }) => {
+      if (!sha || !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
+      return req("POST", `${repoPath(r)}/pulls/${num(n)}/reviews`, { accept: FULL_TYPE, body: { event, commit_id: sha, ...(body ? { body: String(body) } : {}) } });
     },
-    mergePull: (r, n, { method = "squash", title, message } = {}) => {
-      if (!["merge", "squash", "rebase"].includes(method)) throw new GitHubError("invalid");
-      return req("PUT", `${repoPath(r)}/pulls/${num(n)}/merge`, { body: { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}) } });
+    mergePull: (r, n, { method = "squash", title, message, sha } = {}) => {
+      if (!sha || !["merge", "squash", "rebase"].includes(method)) throw new GitHubError("invalid");
+      return req("PUT", `${repoPath(r)}/pulls/${num(n)}/merge`, { body: { merge_method: method, sha, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}) } });
     },
     addReaction: (r, n, content) => req("POST", `${repoPath(r)}/issues/${num(n)}/reactions`, { body: { content: String(content) } }),
     ref: (r, b) => absent(async () => (await req("GET", `${repoPath(r)}/git/ref/heads/${encodePath(b)}`))?.object?.sha || null),
+    commit: (r, sha) => req("GET", `${repoPath(r)}/commits/${encodeURIComponent(sha)}`),
     createRef: (r, b, sha) => req("POST", `${repoPath(r)}/git/refs`, { body: { ref: `refs/heads/${b}`, sha } }),
     deleteRef: (r, b) => req("DELETE", `${repoPath(r)}/git/refs/heads/${encodePath(b)}`),
     getContent: (r, p, ref) => absent(async () => {
@@ -291,8 +292,17 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, onAuthErr
     createPull: (r, { title, head, base: into, body = "", draft = false }) => req("POST", `${repoPath(r)}/pulls`, { body: { title, head, base: into, body, draft } }),
     async openPulls(r, { head } = {}) {
       const [o] = splitRepo(r);
-      const ps = await req("GET", `${repoPath(r)}/pulls`, {}, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
-      return Array.isArray(ps) ? (head ? ps.filter(p => p?.head?.ref === head) : ps) : [];
+      let next = url(`${repoPath(r)}/pulls`, { state: "open", per_page: PAGE_SIZE, ...(head ? { head: `${o}:${head}` } : {}) });
+      const seen = new Set(), pulls = [];
+      while (next && !seen.has(next) && seen.size < 50) {
+        seen.add(next);
+        const page = await fetchJson("GET", next);
+        if (!Array.isArray(page.body)) throw new GitHubError("failed");
+        pulls.push(...page.body.filter(p => !head || p?.head?.ref === head));
+        next = page.links?.next;
+      }
+      if (next) throw new GitHubError("failed");
+      return pulls;
     },
   };
 }

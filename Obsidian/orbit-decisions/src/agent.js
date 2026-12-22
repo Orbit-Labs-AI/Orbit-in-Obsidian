@@ -11,6 +11,7 @@ const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
 const { decisionBlock, editRefusal } = require("./blocks");
+const { needLive, ownerGate } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -187,9 +188,7 @@ class DecisionRequests {
   }
 
   async deleteRequest(api, req, actor) {
-    const d = await this.getRecord(api, req.id);
-    need(manages(api, d, actor), "not-owner", "Only the owner can delete this decision.");
-    need(sameHeads(req.expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
+    const { d } = await this.ownerRecord(api, req.id, req.expectedHeads, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
     const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { notice: false }));
     let receipt = "";
     try { receipt = api.hidden?.("decision", d.id)?.receipt || ""; } catch {}
@@ -227,24 +226,19 @@ class DecisionRequests {
   }
 
   async ownerAction(api, op, req, actor) {
-    const id = await this.resolveDecision(api, req.id), d = api.get("decision", id);
-    need(d && manages(api, d, actor) && !hasConflicts(d), d ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
-    need(sameHeads(req.expectedHeads, d.heads), "stale", "Provide the current decision expectedHeads after reviewing it.");
-    if (op === "decision.open") return this.reopenVote(api, d, req);
-    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
+    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    if (op === "decision.open") return this.reopenVote(api, d, req, write);
+    if (op === "decision.conclude") return write({ status: "closed", outcome: req.outcome, rationale: req.rationale || "" });
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
     ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
     ok(
       req.patch && !Object.keys(req.patch).some(k => k !== "status" && k !== "assignee" && k !== "assignees") && Array.isArray(req.expectedTaskHeads),
       "Supply only the reviewed task status/people patch and current expectedTaskHeads.",
     );
+    const stale = "Decision changed before task application. Review the current outcome again.", gate = ownerGate(this, api, d.id, actor, { heads: d.heads, stale });
     const beforeWrite = () => {
-      need(this.active && P.requireIdentity(this.app, actor) === api, "stale", "Decision or Identity provider changed before application.");
-      const cur = api.get("decision", d.id), now = voteState(api, cur);
-      need(
-        cur && !hasConflicts(cur) && manages(api, cur, actor) && settled(now) && now.outcome === state.outcome && sameHeads(cur.heads, d.heads),
-        "stale", "Decision changed before task application. Review the current outcome again.",
-      );
+      const now = voteState(api, gate());
+      need(settled(now) && now.outcome === state.outcome, "stale", stale);
     };
     const intent = await api.workspace.audit({ action: "apply-decision-intent", actor, decisionId: d.id, taskId: d.values.taskId, outcome: state.outcome, patch: req.patch });
     beforeWrite();
@@ -299,7 +293,7 @@ class DecisionRequests {
         ballots: tally.ballots.map(b => ({
           actor: b.actor, choices: b.choices, otherText: b.otherText,
           at: typeof b.at === "number" ? new Date(b.at).toISOString() : b.at || castAt(b.actor),
-          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}),
+          ...(b.preEdit !== undefined ? { preEdit: b.preEdit } : {}), ...(b.late ? { late: b.late } : {}),
         })),
         ...(Array.isArray(tally.void) ? { void: tally.void } : {}),
       },
@@ -311,18 +305,14 @@ class DecisionRequests {
     };
   }
 
-  async ownerRecord(api, rawId, expectedHeads, actor) {
-    const d = await this.getRecord(api, rawId);
-    need(manages(api, d, actor), "not-owner", "Only the decision owner can change it.");
-    need(!hasConflicts(d), "conflict", P.END_ERRORS.conflict);
-    need(!d.archived && !V.pageDeleted(this.app, d), "archived", "This decision is archived. Unarchive it before changing it.");
-    need(!reviewsByDecision(this.app).has(d.id) && !V.reviewShape(d.values), "review", "A review decision follows its page's review; it is not edited here.");
+  async ownerRecord(api, rawId, expectedHeads, actor, rules = {}) {
+    const { id } = await this.getRecord(api, rawId), gate = ownerGate(this, api, id, actor, rules), d = gate();
     need(sameHeads(expectedHeads, d.heads), "stale", "The decision changed. Query it again and pass its current expectedHeads.");
-    return d;
+    return { d, write: patch => this.enqueue(() => { gate(); return api.mutate("decision", id, patch, { expectedHeads: d.heads, beforeWrite: gate }); }) };
   }
 
   async editVote(api, req, actor) {
-    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     const patch = editPatch(d, req.patch), def = Object.keys(patch).filter(f => V.DEFINITION.includes(f));
     if (def.length) {
       needF2(api);
@@ -333,7 +323,7 @@ class DecisionRequests {
     const eff = def.length
       ? V.editEffects(d, decisionRecords(api, "ballot", d.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: V.heldBallotsFor(api)(d.id) })
       : { recheck: false, voided: [] };
-    const rec = await this.enqueue(() => api.mutate("decision", d.id, P.withMovedLinks(api, d.values, patch), { expectedHeads: d.heads }));
+    const rec = await write(P.withMovedLinks(api, d.values, patch));
     return {
       decision: await this.describeWithRef(api, rec),
       changed: Object.keys(patch).map(f => (f === "rationale" ? "context" : f)),
@@ -364,7 +354,7 @@ class DecisionRequests {
   }
 
   async linkVote(api, req, actor) {
-    const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
+    const { d, write } = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     needF2(api);
     const add = linkItems(req.add, "add"), remove = linkItems(req.remove, "remove", { remove: true });
     ok(add.length || remove.length, "Pass add, remove or both.");
@@ -377,10 +367,7 @@ class DecisionRequests {
     }
     const patch = V.linkPatch(d.values, V.computeLinks(api, followedLinks(api, d.values), { add, remove }));
     if (!Object.keys(patch).length) return { decision: await this.describeWithRef(api, d), changed: [] };
-    return {
-      decision: await this.describeWithRef(api, await this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads }))),
-      changed: Object.keys(patch),
-    };
+    return { decision: await this.describeWithRef(api, await write(patch)), changed: Object.keys(patch) };
   }
 
   async tiebreakVote(api, req, actor) {
@@ -391,7 +378,7 @@ class DecisionRequests {
     need(team.tieBreaker && team.tieBreaker === actor, "not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
     need(d.values.owner !== actor, "owner", "This is your own vote: end it with decision.end and choice.");
     need(!hasConflicts(d), "conflict", E.conflict);
-    need(!d.archived && !V.pageDeleted(this.app, d), "archived", E.archived);
+    needLive(this.app, d, E.archived);
     const state = voteState(api, d), result = state?.result || {};
     need(state?.phase !== "closed" && state?.phase !== "draft", "not-open", E["not-open"]);
     need(state?.phase === "ended", "running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
@@ -402,7 +389,7 @@ class DecisionRequests {
     return { decision: await this.describeWithRef(api, (await api.tiebreak(d.id, req.choice)) || api.get("decision", d.id)) };
   }
 
-  async reopenVote(api, d, req) {
+  async reopenVote(api, d, req, write) {
     const state = voteState(api, d), f2 = teamOf(api).decisionFormat >= 2, v = d.values;
     let closesAt = "";
     if (req.closesAt !== undefined && req.closesAt !== "") {
@@ -415,7 +402,7 @@ class DecisionRequests {
       need(v.status !== "open", "format", "The deadline has passed, and only decision format 2 can move it.");
     }
     const patch = { ...(v.status !== "open" ? { status: "open" } : {}), ...(v.outcome ? { outcome: "" } : {}), ...(closesAt ? { closesAt } : {}) };
-    return Object.keys(patch).length ? this.enqueue(() => api.mutate("decision", d.id, patch, { expectedHeads: d.heads })) : d;
+    return Object.keys(patch).length ? write(patch) : d;
   }
 
   async queryDecisions(api, req) {

@@ -1,6 +1,6 @@
 "use strict";
 
-const { agentFolderOf } = require("../../orbit-core/collab/vault-paths");
+const { agentFolderOf, isNeverMappedPath } = require("../../orbit-core/collab/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const SCHEMA = 1;
@@ -13,10 +13,12 @@ const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
 const FORBIDDEN = new Set(["archive", "store", "private"]);
 const plain = v => Boolean(v && typeof v === "object" && !Array.isArray(v));
 const byteLen = s => new TextEncoder().encode(s).length;
+const folderKey = s => String(s || "").normalize("NFC").toLowerCase().normalize("NFC");
+const sameProject = (a, b) => Boolean(a && b && ["name", "folder", "repo", "docs"].every(k => a[k] === b[k]));
 
 const safeSegs = (s, max) => typeof s === "string" && Boolean(s) && s.length <= max && !UNSAFE.test(s)
   && s.split("/").every(p => p && p === p.trim() && !p.startsWith("."));
-const safeFolder = f => safeSegs(f, 512) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
+const safeFolder = f => safeSegs(f, 512) && !isNeverMappedPath(f) && f === f.trim() && !FORBIDDEN.has(agentFolderOf(f));
 
 function validate(value) {
   if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) {
@@ -35,7 +37,7 @@ function validate(value) {
     if (!safeFolder(v.folder)) throw new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
     if (typeof v.repo !== "string" || !REPO.test(v.repo) || /\/\.{1,2}$/.test(v.repo)) throw new Error(t("Project {id} needs a repository as owner/name.", { id }));
     if (v.docs !== undefined && !safeSegs(v.docs, 200)) throw new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-    const low = v.folder.toLowerCase();
+    const low = folderKey(v.folder);
     if (seen.has(low)) throw new Error(t("Two projects bind the same folder."));
     seen.add(low);
     projects[id] = { name, folder: v.folder, repo: v.repo, ...(v.docs !== undefined ? { docs: v.docs } : {}) };
@@ -68,7 +70,7 @@ function projectOf(projects, vaultPath) {
     map = new Map();
     for (const [id, p] of Object.entries(projects)) {
       if (typeof p?.folder !== "string" || !p.folder) continue;
-      const low = p.folder.toLowerCase();
+      const low = folderKey(p.folder);
       const root = low.split("/")[0];
       const bucket = map.get(root) || [];
       bucket.push({ low, prefix: `${low}/`, len: low.length, res: { id, ...p } });
@@ -79,7 +81,7 @@ function projectOf(projects, vaultPath) {
   }
   const clean = vaultPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
-  const low = clean.toLowerCase();
+  const low = folderKey(clean);
   return map.get(low.split("/")[0])?.find(e => low === e.low || low.startsWith(e.prefix))?.res || null;
 }
 
@@ -114,13 +116,14 @@ function renameFolder(projects, from, to) {
   const fromClean = from.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const toClean = to.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!fromClean || !toClean || fromClean === toClean) return null;
-  const fromLow = fromClean.toLowerCase();
+  const fromLow = folderKey(fromClean);
+  const depth = fromClean.split("/").length;
   let changed = false;
   const next = {};
   for (const [id, p] of Object.entries(projects || {})) {
-    const pLow = String(p.folder || "").toLowerCase();
+    const pLow = folderKey(p.folder);
     const inside = pLow === fromLow || pLow.startsWith(`${fromLow}/`);
-    next[id] = inside ? { ...p, folder: toClean + p.folder.slice(fromClean.length) } : p;
+    next[id] = inside ? { ...p, folder: [toClean, ...p.folder.split("/").slice(depth)].join("/") } : p;
     changed ||= inside;
   }
   return changed ? next : null;
@@ -140,5 +143,5 @@ function suggestBindings(app, existing = {}) {
 
 module.exports = {
   SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES,
-  safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
+  folderKey, sameProject, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder, suggestBindings,
 };

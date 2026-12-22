@@ -173,8 +173,8 @@ test("B-projects-10: a load that lands while the member types keeps the same fil
     typeInto(h, input, "日历");
     release();
     await h.settle();
-    assert.equal(h.view.headerEl.querySelector('input[data-field="filter"]'), input);
-    assert.equal(h.env.doc.activeElement, input);
+    assert.ok(h.view.headerEl.querySelector('input[data-field="filter"]') === input);
+    assert.ok(h.env.doc.activeElement === input);
     assert.equal(input.value, "日历");
   } finally {
     release();
@@ -195,8 +195,8 @@ test("R-projects-34: a refresh that changes nothing sends conditional requests a
     assert.equal(h.fake.log.filter(entry => entry.path === "/user").length, 0, "refresh does not check the account again");
     const after = shownRows(h.view);
     assert.equal(after.length, rows.length);
-    after.forEach((row, index) => assert.equal(row, rows[index]));
-    assert.equal(h.view.headerEl.querySelector('[data-group="tab"]'), tabs);
+    after.forEach((row, index) => assert.ok(row === rows[index]));
+    assert.ok(h.view.headerEl.querySelector('[data-group="tab"]') === tabs);
   } finally {
     await h.close();
   }
@@ -255,7 +255,7 @@ test("Approve shows on the row at once: the review chip turns from requested to 
   try {
     const chip = () => h.view.bodyEl.querySelector('.orbit-projects-row[data-number="3"] .orbit-projects-review .orbit-ui-chip');
     assert.equal(chip().dataset.tone, "orange");
-    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "" });
+    const posting = h.plugin.postToGitHub(h.plugin.project("demo"), 3, { action: "approve", body: "", revision: h.plugin.data.item({ repo: "o/r", number: 3 }) });
     await frames(h);
     assert.equal(chip()?.dataset.tone, "green", "the optimistic review shows before GitHub answers");
     await posting;
@@ -360,12 +360,13 @@ test("R-projects-30: every post asks first; the comment then shows at once as pe
     click(h.env, accept);
     await until(h, () => item.querySelector('li.orbit-ui-entry[data-state="pending"]'));
     assert.ok(item.querySelector('li.orbit-ui-entry[data-state="pending"]'), "the comment shows at once as pending");
-    assert.equal(input.value, "", "the editor is cleared");
+    assert.equal(input.value, "Looks good", "the editor keeps the draft until GitHub acknowledges it");
     releasePost();
     await h.settle();
     assert.equal(h.fake.log.filter(entry => entry.method === "POST" && entry.path.endsWith("/comments")).length, 1);
     assert.equal(item.querySelector('li.orbit-ui-entry[data-state="pending"]'), null);
     assert.equal(item.querySelectorAll("li.orbit-ui-entry").length, 2);
+    assert.equal(input.value, "", "the editor clears after acknowledgement");
 
     typeInto(h, input, "Second thought");
     click(h.env, item.querySelector('.orbit-ui-composer [data-action="comment"]'));
@@ -432,7 +433,7 @@ test("the item offers GitHub's one-step actions in its menu, and Back returns to
     click(h.env, item.querySelector('[data-action="back"]'));
     await h.settle();
     assert.equal(itemOf(h), null);
-    assert.equal(h.env.doc.activeElement, h.view.bodyEl.querySelector('.orbit-projects-row[data-number="6"]'));
+    assert.ok(h.env.doc.activeElement === h.view.bodyEl.querySelector('.orbit-projects-row[data-number="6"]'));
   } finally {
     await h.close();
   }
@@ -499,7 +500,7 @@ test("P-x-interaction-latency-21: choosing a tab, a scope or a state keeps the c
     click(h.env, h.view.headerEl.querySelector('[data-scope="everyone"]'));
     click(h.env, h.view.headerEl.querySelector('[data-state="all"]'));
     await h.settle();
-    ["tab", "scope", "state", "filter"].forEach((group, index) => assert.equal(h.view.headerEl.querySelector(`[data-group="${group}"]`), controls[index], group));
+    ["tab", "scope", "state", "filter"].forEach((group, index) => assert.ok(h.view.headerEl.querySelector(`[data-group="${group}"]`) === controls[index], group));
     assert.deepEqual([h.view.view.tab, h.view.view.scope, h.view.view.state], ["issues", "everyone", "all"]);
   } finally {
     await h.close();
@@ -577,7 +578,7 @@ test("P-projects-13: typing in the filter keeps every drawn row that still match
     await h.settle();
     const rows = shownRows(h.view);
     assert.deepEqual(rows.map(row => row.dataset.number), ["61", "63", "65"]);
-    for (const row of rows) assert.equal(row, kept.get(row.dataset.number));
+    for (const row of rows) assert.ok(row === kept.get(row.dataset.number));
     assert.equal(h.view.headerEl.querySelector('[data-tab="pulls"] .orbit-ui-count').textContent, "6", "the tab counts the scope, not the text filter");
   } finally {
     await h.close();
@@ -642,8 +643,10 @@ test("an item whose load fails before any section starts shows the failure with 
     await h.plugin.connect({ source: "token", token: "ghp_token_of_alice" });
     await h.settle();
     assert.ok(h.fake.log.some(entry => entry.path === "/repos/o/r/issues/12" || entry.path === "/repos/o/r/pulls/12"), "connecting loads the item");
-    assert.equal(item.dataset.loadPhase, "ready");
-    assert.match(item.querySelector(".orbit-projects-detail-header .orbit-projects-html").textContent, /Pull 12/);
+    const reconnected = itemOf(h);
+    assert.equal(item.isConnected, false, "the previous session's panel is retired");
+    assert.equal(reconnected.dataset.loadPhase, "ready");
+    assert.match(reconnected.querySelector(".orbit-projects-detail-header .orbit-projects-html").textContent, /Pull 12/);
   } finally {
     await h.close();
   }
