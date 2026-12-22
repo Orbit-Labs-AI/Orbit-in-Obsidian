@@ -29,6 +29,7 @@ const L = {
   uiKit: () => mod("uiKit", () => require("../orbit-core/ui/ui-kit")),
   git: () => mod("git", () => require("../orbit-core/node/git-history")),
   startup: () => mod("startup", () => require("../orbit-core/runtime/startup")),
+  guard: () => mod("guard", () => require("../orbit-core/runtime/post-processor")),
 };
 
 const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
@@ -54,6 +55,8 @@ const localDate = () => L.dates().todayIso();
 const foldPath = v => String(v ?? "").normalize("NFC").toLowerCase();
 const normLF = s => String(s ?? "").replace(/\r\n/g, "\n");
 const listOf = v => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
+const refused = (message, code) => require("../orbit-core/runtime/request-errors").requestRefusal(message, code);
+const peopleChange = (shown, chosen) => ({ add: chosen.filter(l => !shown.includes(l)), remove: shown.filter(l => !chosen.includes(l)) });
 const accessBlocks = v => Boolean(v && !v.ok && (v.enforced || v.reason === "loading" || v.reason === "protected"));
 const refusal = (p, r) => new Error(
   t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", {
@@ -229,11 +232,12 @@ function liveMentionExtension(extension) {
   const refresh = StateEffect.define(), rescan = StateEffect.define();
   const LITERAL_NODE = /code|fence|frontmatter|yaml|comment|link|url|math|html/i, RANGE_MAX_EXTEND = 65536;
 
+  let drawnFor = "";
   extension.mentionViews = new Set();
   extension.refreshMentions = () => {
     const rev = JSON.stringify([extension.plugin.getMembers().map(m => [m.id, m.label, m.aliases]), extension.plugin.settings?.excludedFolders, extension.disposed, language()]);
-    if (rev === extension.mentionRevision) return;
-    extension.mentionRevision = rev;
+    if (rev === drawnFor) return;
+    drawnFor = rev;
     for (const v of extension.mentionViews) v.dispatch({ effects: refresh.of(null) });
   };
   const makePill = (view, cls, text, label, onClick, extra) => {
@@ -610,7 +614,7 @@ class IdentityExtension {
     if (this.editorRegistered || this.disposed) return;
     this.editorRegistered = true;
     this.plugin.registerEditorSuggest(new (L.people().MentionSuggest)(this.app));
-    this.plugin.registerMarkdownPostProcessor((el, ctx) => this.renderMentions(el, ctx));
+    this.plugin.registerMarkdownPostProcessor(L.guard().guardedPostProcessor(this.app, this.plugin.manifest?.id || "orbit-identity", (el, ctx) => this.renderMentions(el, ctx)));
     for (const ext of [liveMentionExtension(this), contributionExtension(this)]) {
       if (ext && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(ext);
     }
@@ -1025,15 +1029,15 @@ class IdentityExtension {
       if (v?.file === file && v.editor?.getValue && typeof v.save === "function" && normLF(v.editor.getValue()) !== normLF(await this.vault.read(file))) await v.save();
     }
   }
-  async prepareNoteEdit(p, { editAccess = true, read = false } = {}) {
+  async prepareNoteEdit(p, { read = false } = {}) {
     this.plugin.validateNotePath(p);
     const file = this.vault.getAbstractFileByPath(p);
-    if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
+    if (!file || file.extension !== "md") throw refused(t("The selected Markdown note no longer exists."), "NOT_FOUND");
     await this.plugin.access?.ready?.();
     const actor = this.actor();
-    if (!actor) throw new Error(t("Refresh your own Git identity first."));
+    if (!actor) throw refused(t("Refresh your own Git identity first."), "NOT_READY");
     this.ws.assertWrite();
-    if (editAccess) this.plugin.access?.assert?.("edit", p, { actor });
+    this.plugin.access?.assert?.("edit", p, { actor });
     if (!read) return { file, actor };
     await this.settleEditors(file);
     const raw = await this.vault.read(file), parsed = L.props().parse(raw);
@@ -1041,19 +1045,19 @@ class IdentityExtension {
     return { file, actor, raw, fm: parsed.frontmatter };
   }
   async setAuthor(p, login) {
-    if (!L.login().validLogin(login) || !this.members().some(m => m.id === login)) throw new Error(t("Select a registered member."));
+    if (!L.login().validLogin(login) || !this.members().some(m => m.id === login)) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
     return this.setAuthors(p, { add: [login] });
   }
   async setAuthors(p, { add = [], remove = [], set } = {}) {
     const list = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
-    if (set !== undefined && !Array.isArray(set)) throw new Error(t("Contributors must be a list of GitHub logins."));
+    if (set !== undefined && !Array.isArray(set)) throw refused(t("Contributors must be a list of GitHub logins."), "INVALID_ARGUMENT");
     const { file, actor, raw, fm: fm0 } = await this.prepareNoteEdit(p, { read: true });
     const { canonicalAuthors, documentOwner } = L.meta(), { documentPermission } = L.folders(), { assertCanEdit } = L.perm();
     const before = canonicalAuthors(fm0), rev = authorRevision(fm0), owner = documentOwner(fm0);
     const members = new Set(this.members().map(m => m.id)), dropped = new Set(list(remove).map(loginOf));
     const wanted = (set !== undefined ? set : [...before, ...list(add)]).map(v => {
       const id = loginOf(v);
-      if (!L.login().validLogin(id) || (id !== L.props().AGENT_ID && !before.includes(id) && !members.has(id))) throw new Error(t("Select a registered member."));
+      if (!L.login().validLogin(id) || (id !== L.props().AGENT_ID && !before.includes(id) && !members.has(id))) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
       return id;
     });
     const authors = [...new Set(wanted)].filter(id => !dropped.has(id));
@@ -1081,36 +1085,44 @@ class IdentityExtension {
   }
   async setOwner(p, to) {
     const next = loginOf(to);
-    const { file, actor, fm } = await this.prepareNoteEdit(p, { editAccess: false, read: true });
-    if (!L.login().validLogin(next) || next === L.props().AGENT_ID || !this.members().some(m => m.id === next)) throw new Error(t("Select a registered member."));
+    const { file, actor, fm } = await this.prepareNoteEdit(p, { read: true });
+    if (!L.login().validLogin(next) || next === L.props().AGENT_ID || !this.members().some(m => m.id === next)) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
     const { documentOwner, canonicalAuthors } = L.meta(), owner = documentOwner(fm);
     if (!this.plugin.isAdmin?.(actor) && owner !== actor && !(!owner && canonicalAuthors(fm).includes(actor))) {
-      throw new Error(t("Only the page's owner or a maintainer can hand the page to another member."));
+      throw refused(t("Only the page's owner or a maintainer can hand the page to another member."), "FORBIDDEN");
     }
     if (owner === next) return { path: p, owner };
     const intent = await this.ws.audit({ action: "owner-change-intent", actor, path: p, before: { Owner: owner || "" }, after: { Owner: next } });
     await this.rewrite(file, cur => {
-      if (this.actor() !== actor || documentOwner(cur) !== owner) throw new Error(t("The owner changed while choosing; review the property again."));
+      if (this.actor() !== actor || documentOwner(cur) !== owner) throw refused(t("The owner changed while choosing; review the property again."), "CONFLICT");
+      this.plugin.access?.assert?.("edit", p, { actor, doc: accessDocOf(cur) });
       return { Owner: next, updated: localDate() };
     });
     await this.ws.audit({ action: "owner-change-completed", actor, path: p, intent });
     this.queueDecorate(p);
     return { path: p, owner: next };
   }
-  async setReviewers(p, set) {
+  async setReviewers(p, { add = [], remove = [], set } = {}) {
+    if (set !== undefined && !Array.isArray(set)) throw refused(t("Name the reviewers as a list of GitHub logins; an empty list removes all of them."), "INVALID_ARGUMENT");
     const { file, actor, fm: fm0 } = await this.prepareNoteEdit(p, { read: true });
-    const members = new Set(this.members().map(m => m.id)), wanted = [...new Set((set || []).map(loginOf))];
-    if (wanted.some(id => !L.login().validLogin(id) || id === L.props().AGENT_ID || !members.has(id))) throw new Error(t("Select a registered member."));
+    const members = new Set(this.members().map(m => m.id)), { reviewersOf } = L.review(), dropped = new Set(remove.map(loginOf));
+    const changed = fm => {
+      const before = reviewersOf(fm), wanted = [...new Set((set ?? [...before, ...add]).map(loginOf))].filter(id => !dropped.has(id));
+      if (wanted.some(id => !before.includes(id) && (id === L.props().AGENT_ID || !members.has(id)))) throw refused(t("Select a registered member."), "INVALID_ARGUMENT");
+      return wanted;
+    };
     const { documentPermission } = L.folders(), { assertCanEdit } = L.perm();
     assertCanEdit(documentPermission(fm0), actor);
-    if (JSON.stringify(L.review().reviewersOf(fm0)) === JSON.stringify(wanted) && has(fm0, "Reviewer")) return { path: p, reviewers: wanted };
+    let reviewers = changed(fm0);
+    if (JSON.stringify(reviewersOf(fm0)) === JSON.stringify(reviewers) && has(fm0, "Reviewer")) return { path: p, reviewers };
     await this.rewrite(file, fm => {
-      if (this.actor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
+      if (this.actor() !== actor) throw refused(t("The note or identity changed before updating the author."), "CONFLICT");
       assertCanEdit(documentPermission(fm), actor);
-      return { Reviewer: [...wanted], updated: localDate() };
+      reviewers = changed(fm);
+      return { Reviewer: [...reviewers], updated: localDate() };
     });
     this.queueDecorate(p);
-    return { path: p, reviewers: wanted };
+    return { path: p, reviewers };
   }
   async normalizeDocument(p, { final = false } = {}) {
     const { file, actor } = await this.prepareNoteEdit(p);
@@ -1373,14 +1385,14 @@ class IdentityExtension {
     return [
       mk(
         "Author", authors, editable, true,
-        b => L.people().pickMembers(this.app, authors, s => this.setAuthors(p, { set: s }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }], ...b }),
+        b => L.people().pickMembers(this.app, authors, s => this.setAuthors(p, peopleChange(authors, s)), { extra: [{ id: props.AGENT_ID, label: t("Agent") }], ...b }),
         l => this.setAuthors(p, { remove: [l] }),
         t("Choose document authors"), t("No document authors"), "Remove {name} from the document authors",
       ),
       mk(
         "Reviewer", reviewers, editable, true,
-        b => L.people().pickMembers(this.app, reviewers, s => this.setReviewers(p, s), b),
-        l => this.setReviewers(p, reviewers.filter(i => i !== l)),
+        b => L.people().pickMembers(this.app, reviewers, s => this.setReviewers(p, peopleChange(reviewers, s)), b),
+        l => this.setReviewers(p, { remove: [l] }),
         t("Choose reviewers"), t("No reviewers"), "Remove {name} from the reviewers",
       ),
       mk(
