@@ -205,6 +205,27 @@ describe("Owners and permissions: the interface keeps the rules it read last", (
     assert.match(box.issues.protection, /protection\.json is damaged/);
   });
 
+  it("a protection.json that Orbit Sync does not accept opens no protected folder in the interface either", async () => {
+    const protection = extra => JSON.stringify({ schema: 1, paths: ["Guides/"], allow: [], ...extra });
+    for (const text of [protection({ schema: 2, paths: ["Other/"] }), protection({ paths: "Guides/" }), protection({ paths: ["/Guides/"] }), protection({ paths: [], topLevel: "yes" }), "[]"]) {
+      const box = device(vault(null, { [PROTECTION]: protection() }));
+      await box.load();
+      box.disk.outside.write(PROTECTION, text);
+      await box.load();
+      assert.equal(box.mayEdit("Guides/a.md"), false, text);
+      assert.match(box.issues.protection || "", /protection\.json is damaged or comes from a newer version; the rules read last stay in force/, text);
+    }
+  });
+
+  it("without any version of protection.json that can be used, the interface protects the same built-in paths as Orbit Sync", async () => {
+    const box = device(vault(null, { [PROTECTION]: "{" })), none = device(vault(null));
+    for (const each of [box, none]) await each.load();
+    assert.deepEqual(["Guides/a.md", "Tools/obsidian/access.json", "AGENTS.md", "Notes/a.md"].map(path => box.mayEdit(path)), [false, false, false, true]);
+    assert.equal(box.mayEdit("Guides/a.md", "maint"), true);
+    assert.match(box.issues.protection, /no earlier version can be read\. A maintainer needs to repair it/);
+    assert.deepEqual([none.mayEdit("Guides/a.md"), none.issues.protection], [true, undefined], "a missing file protects nothing");
+  });
+
   it("a new device that finds a damaged file takes the newest version from Git that it can read", async t => {
     const lab = createGitLab(t, { files: vault(textOf(RULES, { enforce: false })) });
     const folder = lab.clone("maint", "maint");

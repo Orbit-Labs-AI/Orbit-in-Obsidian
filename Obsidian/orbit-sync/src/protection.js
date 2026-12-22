@@ -1,41 +1,18 @@
 "use strict";
 
 const { protectedFor } = require("../../orbit-core/collab/access");
-const { AGENT_FOLDERS } = require("../../orbit-collab-core/vault-paths");
-const { isObj } = require("./git");
 
-const SCHEMA = 1, MAX_ENTRIES = 200, MAX_LENGTH = 200, KEPT_DIR = "orbit-sync/kept";
+const KEPT_DIR = "orbit-sync/kept";
 const HOOK_MARK = "# orbit-sync managed pre-commit hook", COMMIT_TOKEN_REL = "orbit-sync/commit-token";
 const lower = v => String(v).toLowerCase(), topOf = p => String(p).split("/")[0];
 const keptFolder = now => `${KEPT_DIR}/${new Date(now).toISOString().replace(/:/g, "-")}`;
 const shellQuote = v => `'${String(v).replace(/'/g, "'\\''")}'`;
-const fail = detail => ({ error: "invalid", detail });
-
-function validEntry(v) {
-  if (typeof v !== "string" || !v || v.length > MAX_LENGTH || v.startsWith("/") || v.includes("\\") || /[\u0000-\u001f]/.test(v)) return false;
-  return v.replace(/\/$/, "").split("/").every(p => p && p !== "." && p !== "..");
-}
-
-function parseProtection(text) {
-  let raw;
-  try { raw = JSON.parse(text); } catch (e) { return fail(e.message); }
-  if (!isObj(raw)) return fail("not an object");
-  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : fail("schema");
-  const list = k => (raw[k] === undefined ? [] : Array.isArray(raw[k]) && raw[k].length <= MAX_ENTRIES && raw[k].every(validEntry) ? [...raw[k]] : null);
-  const paths = list("paths"), allow = list("allow");
-  if (!paths || !allow) return fail(paths ? "allow" : "paths");
-  for (const k of ["topLevel", "gitHook"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") return fail(k);
-  const { privateFolder: given = "" } = raw, privateFolder = typeof given === "string" ? given.replace(/\/$/, "") : "";
-  const named = validEntry(privateFolder) && !privateFolder.includes("/") && !privateFolder.startsWith(".") && privateFolder === privateFolder.trim();
-  if (given !== "" && !named) return fail("privateFolder");
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder };
-}
 
 const matcher = e => ({ text: lower(e), folder: e.endsWith("/") });
 const matches = (p, m) => (m.folder ? lower(p).startsWith(m.text) : lower(p) === m.text);
 
 function rulesFor(parsed, login) {
-  if (!parsed || parsed.error) return null;
+  if (!parsed) return null;
   const who = typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login) ? login : "";
   const allow = parsed.allow.filter(e => who || !e.includes("{login}")).map(e => matcher(e.replace(/\{login\}/g, who)));
   return { paths: parsed.paths.map(matcher), allow, topLevel: parsed.topLevel, gitHook: parsed.gitHook, login: who, source: { paths: parsed.paths, allow: parsed.allow } };
@@ -104,12 +81,4 @@ git diff --cached --name-status --no-renames -z | xargs -0 -n 200 sh -c ${shellQ
 `;
 }
 
-const agentDir = key => `${lower(AGENT_FOLDERS[key][0])}/`;
-const FALLBACK = Object.freeze({
-  schema: SCHEMA,
-  paths: ["AGENTS.md", "README.md", ".agents/", ".github/", ".gitignore", ".gitattributes", ".ignore", ".split-explorer", ...["guides", "memory", "templates", "tools"].map(agentDir)],
-  allow: [`${agentDir("memory")}members/{login}.md`, `${agentDir("memory")}members/{login}/`],
-  topLevel: false, gitHook: false,
-});
-
-module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, COMMIT_TOKEN_REL, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
+module.exports = { KEPT_DIR, HOOK_MARK, COMMIT_TOKEN_REL, rulesFor, isProtected, topOf, keptFolder, hookScript };

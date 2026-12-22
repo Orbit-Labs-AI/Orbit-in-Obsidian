@@ -4,6 +4,8 @@ const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
+const { parseEditRules } = require("../../orbit-core/collab/team-rules");
+const { readRules } = require("../../orbit-core/storage/rule-file");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { mergeFile } = require("./merge");
 const { keptFolder, isProtected } = require("./protection");
@@ -991,14 +993,10 @@ class AccessPart {
   async rulesIn(sha, p) {
     this.auditRules ||= new Map();
     if (this.auditRules.has(sha)) return this.auditRules.get(sha);
-    let val = null;
-    const blob = await this.blobAt(`${sha}:${p}`);
-    if (blob !== null) {
-      const folder = (await Promise.resolve().then(() => this.hooks.privateFolder?.()).catch(() => "")) || "";
-      const text = blob.toString("utf8"), parsed = access.parseAccess(text, { privateFolder: folder });
-      if (!text.trim() || parsed.errors.some(e => e.path === "")) val = undefined;
-      else if (parsed.enforce) val = { rules: parsed.rules };
-    }
+    const privateFolder = (await Promise.resolve().then(() => this.hooks.privateFolder?.()).catch(() => "")) || "";
+    const read = await readRules(async () => (await this.blobAt(`${sha}:${p}`))?.toString("utf8") ?? null, text => parseEditRules(text, { privateFolder }));
+    if (read.state === "unusable" && read.text === null) throw read.error;
+    const val = read.state === "unusable" ? undefined : read.value?.enforce ? { rules: read.value.rules } : null;
     this.auditRules.set(sha, val);
     return val;
   }

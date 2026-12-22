@@ -4,6 +4,7 @@ const { Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { readRules, readRuleFile, RuleFile } = require("../../orbit-core/storage/rule-file");
 const { t } = require("../../orbit-core/runtime/i18n");
 const {
@@ -32,17 +33,11 @@ const norm = s => fold(stripSlash(s));
 const within = (p, f) => { const a = norm(f), b = norm(p); return !a || b === a || b.startsWith(`${a}/`); };
 const isFolderObj = o => Array.isArray(o?.children) || (typeof TFolder === "function" && o instanceof TFolder) || o?.constructor?.name === "TFolder";
 const pulledPaths = d => new Set(["added", "modified", "deleted"].flatMap(f => (Array.isArray(d?.[f]) ? d[f] : [])).filter(p => typeof p === "string" && p));
-const invalidRules = errors => Object.assign(new Error("The file holds rules that this build cannot use."), { errors });
 const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-function parseProtection(text) {
-  const raw = JSON.parse(text);
-  return raw && typeof raw === "object" ? { paths: raw.paths, allow: raw.allow, privateFolder: typeof raw.privateFolder === "string" ? raw.privateFolder : "" } : null;
-}
-
 function wholeRules(text) {
-  const parsed = access.parseAccess(text);
-  if (parsed.errors.length) throw invalidRules(parsed.errors);
+  const parsed = parseEditRules(text);
+  if (parsed.errors.length) throw new Error("The file holds a rule that this build cannot use.");
   return parsed;
 }
 
@@ -80,11 +75,7 @@ class AccessHost {
       state: { enforce: false, rules: {}, errors: [], protection: null },
     });
     this.protectionRules = this.ruleFile("protection", parseProtection);
-    this.accessRules = this.ruleFile("access", text => {
-      const parsed = access.parseAccess(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" });
-      if (parsed.errors.some(i => !i.path)) throw invalidRules(parsed.errors);
-      return parsed;
-    });
+    this.accessRules = this.ruleFile("access", text => parseEditRules(text, { privateFolder: this.protectionRules.last?.value?.privateFolder || "" }));
   }
   teamFile(name) { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), name); }
   get file() { return this.teamFile("access.json"); }
@@ -143,9 +134,9 @@ class AccessHost {
     const syncShared = this.app.vault.adapter.exists(this.teamFile("sync.json")).catch(() => false);
     const protection = await this.protectionRules.load(), read = await this.accessRules.load(), shared = await syncShared;
     if (this.disposed) return;
-    const { enforce, rules } = read.value || { enforce: false, rules: {} };
+    const { enforce, rules } = read.value || { enforce: false, rules: {} }, guards = protectionInForce(protection);
     const errors = read.state === "unusable" ? read.error?.errors || [{ path: "", reason: read.text === null ? "unreadable" : "json" }] : read.value?.errors || [];
-    const key = JSON.stringify([enforce, rules, protection.value]), report = errors.length ? JSON.stringify(errors) : "";
+    const key = JSON.stringify([enforce, rules, guards]), report = errors.length ? JSON.stringify(errors) : "";
     if (report && report !== this.reported) {
       this.plugin.logger?.warn?.("access.invalid", {
         file: this.file, errors: errors.length, paths: errors.slice(0, 5).map(i => i.path), reasons: [...new Set(errors.map(i => i.reason))],
@@ -157,7 +148,7 @@ class AccessHost {
     const unread = [protection, read].filter(i => i.state === "unusable" && i.text === null), first = !this.loaded, before = this.loadedKey;
     this.readAgain(unread.length > 0);
     if (key !== before || !this.rulesRevision) this.rulesRevision = (this.rulesRevision || 0) + 1;
-    this.state = { enforce, rules, errors, protection: protection.value };
+    this.state = { enforce, rules, errors, protection: guards };
     this.managed = Boolean(read.state !== "missing" || protection.state !== "missing" || shared || enforce || Object.keys(rules).length);
     if (unread.every(i => i.known)) this.loaded = true;
     this.loadedKey = key;
@@ -477,7 +468,7 @@ class AccessHost {
       const { stdout } = await this.gitLog(git, ["--format=%H", `-n${MAX_HISTORY_ACCESS}`], [`:(literal)${path}`]);
       const specs = stdout.toString("utf8").split(/[\0\n]+/).filter(i => SHA.test(i)).map(sha => `${sha}:${path}`), blobs = await git.blobs(specs);
       for (const spec of specs) {
-        const read = await readRules(() => blobs.get(spec)?.text ?? null, use);
+        const { text = "", missing } = blobs.get(spec), read = await readRules(() => (missing ? null : text), use);
         if (read.state !== "unusable") return read.value;
       }
       return undefined;

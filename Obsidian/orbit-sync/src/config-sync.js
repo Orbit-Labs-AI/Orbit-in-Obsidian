@@ -10,8 +10,8 @@ const {
   reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves, restoreObsidianGit,
 } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
-const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
-const access = require("../../orbit-collab-core/access");
+const { rulesFor, hookScript, HOOK_MARK } = require("./protection");
+const { parseProtection, protectionInForce, parseEditRules } = require("../../orbit-core/collab/team-rules");
 const { fileText, readRules, RuleFile } = require("../../orbit-core/storage/rule-file");
 const trust = require("./trust");
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
@@ -759,16 +759,8 @@ class ConfigSync {
 
   get ruleFiles() {
     return (this._ruleFiles ||= {
-      protection: this._ruleFile("protection", text => {
-        const parsed = parseProtection(text);
-        if (parsed.error) throw Object.assign(new Error(parsed.detail || parsed.error), { rules: parsed });
-        return parsed;
-      }),
-      access: this._ruleFile("access", async text => {
-        const parsed = await this._parseAccess(text);
-        if (parsed.invalid) throw Object.assign(new Error("invalid"), { reasons: parsed.invalid.map(i => i.reason) });
-        return parsed;
-      }),
+      protection: this._ruleFile("protection", parseProtection),
+      access: this._ruleFile("access", text => this._parseAccess(text)),
     });
   }
   _ruleFile(name, parse) {
@@ -814,8 +806,7 @@ class ConfigSync {
   async protection() {
     await this._readyRole();
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
-    const read = await this.protectionFile(), parsed = read.value || (read.state === "unusable" ? FALLBACK : null);
-    const rules = parsed ? rulesFor(parsed, this.login) : null;
+    const read = await this.protectionFile(), rules = rulesFor(protectionInForce(read), this.login);
     if (read.state === "unusable") return { rules, hold: true, reason: "protection rules could not be read; held for safety" };
     this._followHook(rules);
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
@@ -834,12 +825,11 @@ class ConfigSync {
       this.warnOnce("protect.unreadable", { path, error: this._scrubErr(error) });
       if (this.role !== "maintainer") problem = t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path });
     } else if (read.state === "unusable") {
-      const { error: kind = "invalid", detail = "", schema } = error?.rules || {};
-      this.warnOnce(`protect.${kind}`, { path, detail, schema });
+      this.warnOnce(`protect.${error.newer ? "newer" : "invalid"}`, { path, detail: msgOf(error), schema: error.newer });
       problem = t("The protection rules ({path}) are damaged or come from a newer version. Until a maintainer repairs the file, members' changes to protected files wait on their devices.", { path });
     } else {
       if (read.state === "missing") this.warnOnce("protect.missing", { path });
-      this._followHook(value ? rulesFor(value, this.login) : null);
+      this._followHook(rulesFor(value, this.login));
     }
     this._showProblem("protection", problem);
     return read;
@@ -856,9 +846,8 @@ class ConfigSync {
     return { rules: st.rules, admins: this.trustedMaintainers(), actor, key: st.key, ...extra };
   }
   async _parseAccess(text) {
-    if (typeof text !== "string") return null;
-    const parsed = access.parseAccess(text, { privateFolder: (await this.privateFolder()) || "" });
-    return parsed.errors.some(i => i.path === "") ? { invalid: parsed.errors } : { enforce: parsed.enforce, rules: parsed.rules, key: sha1(text) };
+    const { enforce, rules } = parseEditRules(text, { privateFolder: (await this.privateFolder()) || "" });
+    return { enforce, rules, key: sha1(text) };
   }
   async access() {
     await this._readyRole();
@@ -891,13 +880,13 @@ class ConfigSync {
     if (!this.git) return null;
     await this._needTops();
     const p = this.teamPath("access.json");
-    let who = knownWho, text;
+    let who = knownWho;
     if (!who) { try { who = await this.authorship(p); } catch { return READ_FAILED; } }
     if (who.untracked || !who.sha) return null;
     if (this.auditCache?.sha === who.sha) return this.auditCache.value;
-    try { text = await this.textAt(who.sha, p); } catch { return READ_FAILED; }
-    const res = text == null ? null : await this._parseAccess(text);
-    return (this.auditCache = { sha: who.sha, value: res && !res.invalid ? res : null }).value;
+    const read = await readRules(() => this.textAt(who.sha, p), text => this._parseAccess(text));
+    if (read.state === "unusable" && read.text === null) return READ_FAILED;
+    return (this.auditCache = { sha: who.sha, value: read.value }).value;
   }
   async memberRoot() {
     const turn = this.rulesTurn;
@@ -915,7 +904,7 @@ class ConfigSync {
         ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
         : t("The edit rules ({path}) could not be read, and this device does not know them yet. Your changes wait here and are not lost; they sync once the rules can be read.", { path });
     } else if (read.state === "unusable") {
-      this.warnOnce("access.invalid-file", { path, reasons: (error?.reasons || ["json"]).slice(0, 5) });
+      this.warnOnce("access.invalid-file", { path, reasons: (error.errors || [{ reason: "json" }]).map(i => i.reason).slice(0, 5) });
       problem = value
         ? t("The edit rules ({path}) are damaged or come from a newer version; until a maintainer repairs the file, Orbit Sync keeps the rules it read last.", { path })
         : t("The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.", { path });

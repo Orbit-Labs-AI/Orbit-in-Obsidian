@@ -4,7 +4,8 @@ import { scratch, countingGit, installWindow, configSyncFor, pluginManager, conf
 import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 
 const { applyCommunityPlugins, applyAppConfig, pluginBusy, APP_CONFIG_RELOAD_WAIT_MS } = configApply;
-const { parseProtection, rulesFor } = require("../src/protection");
+const { rulesFor } = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 test("only plugins outside the team's list are turned off; a listed plugin that is not verified keeps running or stays off", async () => {
   const plugins = pluginManager(["kept", "unlisted", "orbit-sync"]);
