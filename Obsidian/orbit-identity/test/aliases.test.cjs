@@ -413,6 +413,10 @@ test("document.update forwards the reviewed document hash and fails clearly on o
   await assert.rejects(f.plugin.request(request), /unavailable/);
   let received; f.plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
   assert.equal(await f.plugin.request(request), "saved"); assert.deepEqual(received, [request.path, request.patch, request.expectedHash]);
+  for (const policyRevision of ["", "0123456789abcdef"]) {
+    assert.equal(await f.plugin.request({ ...request, policyRevision }), "saved");
+    assert.deepEqual(received, [request.path, request.patch, request.expectedHash, { policyRevision }]);
+  }
 });
 
 test("the canonical front matter writer matches the golden cases shared with TeamHub", () => {

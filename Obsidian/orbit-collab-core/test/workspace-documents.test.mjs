@@ -77,6 +77,25 @@ describe("a page's permission, priority and pinned ID on Board and for agents", 
     assert.equal(items(alice)[0].values.permission, "participants");
   });
 
+  it("an agent can guard a document update against a policy change that left the text unchanged", async t => {
+    const { devices: [alice, bob], exchange } = await team(t, { [PLAN]: page(BODY) }, ["alice", "bob"], { admins: ["bob"] });
+    const { dispatchRequest } = alice.load("orbit-identity/src/request-router.js");
+    alice.plugin.assertActive = () => assert.ok(!alice.plugin.disposed);
+    const query = async () => (await dispatchRequest(alice.plugin, { operation: "workspace.query" }, {})).find(row => row.source.path === PLAN).source;
+    const shown = await query(), request = { operation: "document.update", path: PLAN, patch: { permission: "team" }, expectedHash: shown.documentHash };
+    await change(bob, PLAN, { permission: "owner" });
+    await exchange();
+    await assert.rejects(dispatchRequest(alice.plugin, { ...request, policyRevision: "" }, {}), { code: "CONFLICT" });
+    assert.equal(shown.policyRevision, "");
+    const current = await query();
+    assert.equal(current.documentHash, shown.documentHash);
+    assert.equal(current.policyRevision, alice.documents.readDocument(alice.app, PLAN).revision);
+    assert.equal(alice.documents.readDocument(alice.app, PLAN).permission, "owner");
+    const saved = await dispatchRequest(alice.plugin, { ...request, policyRevision: current.policyRevision }, {});
+    assert.notEqual(saved.policyRevision, current.policyRevision);
+    assert.equal((await query()).policyRevision, saved.policyRevision);
+  });
+
   it("belong to the owner: nobody else opens or restricts the page, here or with a line of their own", async t => {
     const { devices: [alice, bob], exchange } = await team(t, { [PLAN]: page(BODY) });
     await change(alice, PLAN, { permission: "owner" });

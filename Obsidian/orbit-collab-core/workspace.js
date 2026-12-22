@@ -698,7 +698,9 @@ class WorkspaceService {
       const r = entry.record;
       if ((status && r.values.status !== status) || (kind && r.nativeKind !== kind) || (!includeArchived && r.values.archived)) continue;
       if ((needle && !entry.searchLower.includes(needle)) || (relFn && !relFn(r, who, ctx))) continue;
-      out.push(this.view(r));
+      const item = this.view(r);
+      if (item.source?.documentHash) item.source.policyRevision = this.parsed?.get(item.source.path)?.recorded?.revision || "";
+      out.push(item);
     }
     return out;
   }
