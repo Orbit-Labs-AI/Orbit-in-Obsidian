@@ -95,7 +95,7 @@ const qs = (el, s) => el?.querySelector(s), qsa = (el, s) => [...(el?.querySelec
 const hasCls = (el, c) => Boolean(el?.classList.contains(c)), rectOf = el => el.getBoundingClientRect();
 const onEl = (el, ev, fn, o) => el.addEventListener(ev, fn, o), sa = (el, k, v) => el?.setAttribute(k, String(v));
 const rowsOf = root => qsa(root, ".orbit-notify-row");
-const visRows = root => rowsOf(root).filter(i => i.getClientRects().length);
+const visRows = root => rowsOf(root).filter(i => !hasCls(i, "is-leaving") && i.getClientRects().length);
 const statusItem = (parent, icon, label, cls = "", title = "") => {
   const el = node(parent, "span", undefined, `orbit-notify-status-item${cls ? ` ${cls}` : ""}`);
   glyph(el, icon);
@@ -421,6 +421,7 @@ class ReminderView extends ItemView {
     else {
       list = node(root, "div", undefined, "orbit-notify-list");
       list.id = `${this.uid}-list`;
+      list.tabIndex = -1;
       sa(list, "role", "region");
       this.wire(list);
     }
@@ -1068,15 +1069,15 @@ class ReminderView extends ItemView {
     };
   }
   refocus(list, focus) {
-    const hdr = pane => qsa(list, '[data-action="pane"]').find(i => i.dataset.pane === pane && i.tabIndex >= 0);
+    const hdr = pane => qsa(list, '[data-action="pane"]').find(i => i.dataset.pane === pane && i.tabIndex >= 0) || qs(list, '[data-action="pane"][tabindex="0"]') || list;
     if (focus.pane !== undefined) {
       const same = qsa(list, `[data-action="${focus.action}"]`).find(i => i.dataset.pane === focus.pane && i.tabIndex >= 0);
-      return void (same || hdr(focus.pane) || qs(list, '[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
+      return void (same || hdr(focus.pane)).focus({ preventScroll: true });
     }
     const vis = id => visRows(list).find(i => i.dataset.id === id);
     const row = (focus.key && visRows(list).find(i => i.dataset.key === focus.key)) || vis(focus.id);
     if (row) return void ((focus.action && qs(row, `[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true });
-    (focus.near.map(vis).find(Boolean) || hdr(focus.section) || qs(list, '[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
+    (focus.near.map(vis).find(Boolean) || hdr(focus.section)).focus({ preventScroll: true });
   }
   paneHeader(pane, tab, id) {
     const [label, tone, describe] = PANE_LABELS[id] || [id, "", ""];

@@ -74,3 +74,12 @@ test("the first notification in a folded section glides the following sections f
   assert.ok(!mentions.classList.contains("is-folded"));
   assert.deepEqual(glides, ["translateY(-200px)"]);
 }));
+
+test("archiving the last visible row keeps keyboard focus inside the inbox", () => inbox(async ({ list, env }) => {
+  const archive = list.querySelector('[data-action="archive"]');
+  archive.focus();
+  archive.click();
+  await env.advance(1000);
+  const active = list.ownerDocument.activeElement;
+  assert.ok(active && list.contains(active) && !active.closest(".is-leaving"), "the keyboard stays in the inbox");
+}));
