@@ -666,13 +666,16 @@ class ConfigSync {
   }
   async trustedJson(p) { const text = await this.trustedText(p); if (text == null) return null; try { return JSON.parse(text); } catch { return undefined; } }
 
-  contestedList(p) {
-    return this.authorityMemo?.value.listFileAt?.(p)?.contested
-      ? t("Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.", { path: p, maintainers: this._maint() })
+  whyRefused(p, login) {
+    if (this.authorityMemo?.value.listFileAt?.(p)?.contested) {
+      return t("Two versions of {path} name different maintainers, so {maintainers} are in charge for now. One of them has to save the file with the right list.", { path: p, maintainers: this._maint() });
+    }
+    return this.signersView?.active && this.signersView.state === "pinned" && this.trustedMaintainers().includes(String(login || "").toLowerCase())
+      ? t("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.", { path: p, login })
       : "";
   }
   reportUntrusted(p, login) {
-    const text = this.contestedList(p)
+    const text = this.whyRefused(p, login)
       || t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path: p, login: login || "?", maintainers: this._maint() });
     this.problems.set(`untrusted-${p}`, text);
     this._notice(`untrusted:${p}:${login}`, text);

@@ -205,9 +205,9 @@ class HeldFiles {
   tellHeld(p, entry, { login = "", sha = "", quiet = false } = {}) {
     const id = this.buildOf(p), key = this.toldKey(p, entry);
     const text = {
-      untrusted: () => this.config.contestedList(p) || (this.refusedBuild(p, entry)
+      untrusted: () => (this.refusedBuild(p, entry)
         ? t("Orbit Sync moved {path} to {folder} so Obsidian will not load the unapproved file.", { path: p, folder: `.git/${KEPT_DIR}/` })
-        : (entry.found
+        : this.config.whyRefused(p, login) || (entry.found
         ? t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path: p, login: login || "?" })
         : (sha
           ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path: p, login: login || "?" })
