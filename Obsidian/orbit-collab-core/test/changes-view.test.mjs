@@ -355,13 +355,21 @@ describe("the changes view", () => {
     view.pick(other.dataset.key);
     await settle(3);
     assert.equal(view.pane.dataset.loadPhase, "refreshing");
-    assert.ok(caption.isConnected);
+    await view.loadComments();
+    assert.ok(caption.isConnected, "the first empty comment lookup keeps the displayed diff");
     assert.equal(view.pane.classList.contains("is-busy"), false);
     assert.equal(view.pane.querySelector(".orbit-ui-skeleton"), null);
     releaseBlobs();
     view.git.blobs = blobs;
     await settle();
     assert.equal(view.pane.dataset.loadPhase, "ready");
+    const comments = [{ id: "c1", createdAt: view.selection().change.at, body: "Check this" }];
+    h.app.plugins.plugins["orbit-identity"].api.comments = { pathThreads: async () => [{ id: "t1", comments }] };
+    await view.loadComments();
+    assert.ok(view.pane.querySelector(".orbit-changes-comment"));
+    comments.length = 0;
+    await view.loadComments();
+    assert.ok(!view.pane.querySelector(".orbit-changes-comment"));
     await view.onClose();
   });
 

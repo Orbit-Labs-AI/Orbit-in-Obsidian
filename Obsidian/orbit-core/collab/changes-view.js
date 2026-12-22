@@ -307,6 +307,7 @@ class ChangesView extends ItemView {
     clearTimeout(this.headTimer);
     clearTimeout(this.commentsTimer);
     this.headTimer = this.commentsTimer = this.versionComments = this.blobVersions = null;
+    this.commentsSignature = undefined;
     for (const stop of [this.stopHead, this.stopBus]) {
       try { stop?.(); } catch (err) { this._report("info", "changes.stop-failed", err); }
     }
@@ -682,7 +683,7 @@ class ChangesView extends ItemView {
         byKey.get(k).push({ thread, comment: c });
       }
     }
-    const sig = JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])]));
+    const sig = byKey.size ? JSON.stringify([...byKey].map(([k, l]) => [k, l.map(i => [i.comment.id, i.comment.body, i.comment.agent?.model || ""])])) : undefined;
     if (sig === this.commentsSignature) return;
     this.commentsSignature = sig;
     this.versionComments = byKey;
