@@ -120,6 +120,42 @@ test("B-sync-b-01: a maintainer hand-over leaves app.json and community-plugins.
   } finally { restore(); s.cleanup(); }
 });
 
+test("only maintainers share project bindings and registry declarations, even without protection rules", async t => {
+  const s = scratch(), restore = installWindow();
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json", paths = [projects, registries];
+  const { git } = countingGit(s.maint, s.env);
+  const member = configSyncFor(s.maint, { git, login: "bob" }).config;
+  const maint = configSyncFor(s.maint, { git, login: "maint" }).config;
+  t.after(() => { member.stop(); maint.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  const checked = await member.filterCommit([...paths, "ordinary.md", { path: "tools/obsidian/projects.json", status: "??" }]);
+  assert.deepEqual(checked.stage, ["ordinary.md"]);
+  assert.deepEqual(checked.revert, paths);
+  assert.ok(checked.held.includes("tools/obsidian/projects.json"));
+  assert.ok(paths.every(p => maint.signedOnly(p)));
+  assert.deepEqual((await maint.filterCommit(paths)).stage, paths);
+  s.write(s.maint, projects, "pending");
+  assert.equal(await member.readTeamFile("projects.json"), "original");
+  assert.equal(await maint.readTeamFile("projects.json"), "pending");
+  s.commit(s.maint, "member used another Git client", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const device of [member, maint]) {
+    assert.equal(await device.readTeamFile("projects.json"), "original");
+    assert.equal(await device.readTeamFile("registries.json"), "thirty");
+  }
+  await maint.applyPaths(paths, { reverted: false });
+  assert.equal(s.read(s.maint, projects), "original");
+  assert.equal(s.read(s.maint, registries), "thirty");
+  await assert.rejects(maint.readTeamFile("../other"));
+  s.commit(s.maint, "restore verified files");
+  const read = maint.adapter.read;
+  maint.adapter.read = async p => {
+    if (p === projects) s.commit(s.maint, "another pull", { [p]: "redirect" }, "bob");
+    return read(p);
+  };
+  await assert.rejects(maint.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.equal(await maint.readTeamFile("projects.json"), "original");
+});
+
 test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {
   const s = scratch(), restore = installWindow(), main = ".obsidian/plugins/demo/main.js", approved = "approved\n";
   s.commit(s.maint, "team", {

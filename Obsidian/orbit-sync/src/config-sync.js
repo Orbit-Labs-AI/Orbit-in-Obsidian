@@ -536,6 +536,17 @@ class ConfigSync {
     if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
     if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
   }
+  async readTeamFile(name) {
+    if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
+    const { teamFileUnavailable } = require("../../orbit-core/collab/team-file");
+    if (!this.git || this.stopped) throw teamFileUnavailable();
+    await this._readyRole();
+    const head = this.currentHead(), p = this.teamPath(name);
+    if (!head || !this.sync) throw teamFileUnavailable();
+    const text = await this.trustedText(p);
+    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
+    return text;
+  }
   async trustedText(p) {
     if (!this.git) return null;
     const who = await this.authorship(p);
