@@ -450,15 +450,13 @@ test("refusing another member's comment reaction speaks the member's language", 
 test("a change to access rules checks the file again in its write turn, including on first creation", async t => {
   const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
   const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
-  const { AccessHost } = (await createIdentityHost()).resolveModule("./access");
+  const { app, resolveModule } = await createIdentityHost();
+  const { AccessHost } = resolveModule("./access");
   const rule = who => ({ owners: [who], editors: [who], duty: "" });
   const text = rules => JSON.stringify({ schema: 1, enforce: true, rules });
   for (const present of [true, false]) {
     const disk = createMemoryDisk(), adapter = createAdapter(disk);
-    const app = {
-      vault: { adapter, getAbstractFileByPath: () => null, getRoot: () => ({ children: [] }) },
-      workspace: { trigger() {}, getLeavesOfType: () => [] },
-    };
+    app.vault.adapter = adapter;
     const notices = [];
     const host = new AccessHost({ app, getActor: () => "maint", isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.code) });
     t.after(() => { host.dispose(); disk.end(); });
