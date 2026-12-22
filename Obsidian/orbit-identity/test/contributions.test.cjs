@@ -2,75 +2,23 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { createClock } = require("../../orbit-testkit/clock.mjs");
 const { openPane } = require("./helpers/note-pane.cjs");
-const { createPageHost, page } = require("./helpers/page-host.cjs");
+const { page } = require("./helpers/page-host.cjs");
 
 const path = "Notes/Plan.md";
 const original = page({ Author: ["alice"], Owner: "alice" }, "Plan");
 
-function doc(text) {
-  const lines = text.split("\n");
-  return {
-    toString: () => text, sliceString: (a, b) => text.slice(a, b), length: text.length, lines: lines.length,
-    line: n => ({ text: lines[n - 1], to: lines.slice(0, n).join("\n").length }),
-  };
-}
-
 async function editors(t, initial = original) {
-  const clock = createClock({ now: "2026-12-10T12:00:00Z" });
-  const key = { of: value => value };
-  const sandbox = {
-    globals: { ...clock.globals(), MutationObserver: class { observe() {} disconnect() {} } },
-    overrides: {
-      "@codemirror/view": { EditorView: { updateListener: { of: listener => listener } } },
-      "@codemirror/state": { Transaction: { addToHistory: key, userEvent: key } },
-    },
-  };
-  const h = createPageHost({ actor: "bob", files: { [path]: initial }, obsidianExtra: { editorInfoField: "info" }, sandbox });
-  const file = h.fileAt(path);
-  let listen;
-  h.plugin.registerEditorExtension = value => { listen = value; };
-  h.extension.registerEditor();
-  t.after(() => h.extension.dispose());
-  await h.plugin.access.ready();
-  function open() {
-    const state = { doc: doc(initial), field: () => ({ file }), changes: change => change,
-      get selection() { return { ranges: [{ from: state.doc.length - 1 }], map() { return this; } }; } };
-    const getValue = () => state.doc.toString();
-    const cm = {
-      state,
-      dispatch({ changes, filter, userEvent }) {
-        const list = [changes].flat();
-        if (filter !== false && list.some(({ insert }) => !insert)) return;
-        change(list.reduceRight((text, { from, to = from, insert = "" }) => text.slice(0, from) + insert + text.slice(to), getValue()), userEvent, 0);
-      },
-    };
-    const view = { editor: { cm, getValue }, file, getMode: () => "source", getViewData: getValue, lastSavedData: initial };
-    h.leaves.push({ view });
-    const change = (text, event = "set", from = getValue().indexOf("Plan")) => {
-      const start = state.doc;
-      state.doc = doc(text);
-      cm.hasFocus = event !== "set";
-      listen({ docChanged: true, state, view: cm, transactions: [{
-        docChanged: true, isUserEvent: name => name === event, startState: { doc: start }, state,
-        changes: { iterChangedRanges: fn => fn(from, start.length, from, text.length) },
-      }] });
-      h.disk.set(path, text);
-      view.lastSavedData = text;
-    };
-    return { change, getValue };
-  }
-  const one = open(), two = open();
-  h.app.vault.on("modify", () => {
-    for (const pane of [one, two]) pane.change(h.disk.get(path), "set", 0);
-  });
+  const h = await openPane(t, { path, disk: initial });
+  const { one, clock } = h, two = await h.open();
   async function mirrored(text, event = "input", source = one) {
     source.change(text, event);
+    h.disk.outside.write(path, text);
     await clock.advance(15);
     (source === one ? two : one).change(text);
+    for (const pane of [one, two]) Object.assign(pane.view, { dirty: false, lastSavedData: text });
   }
-  return { ...h, clock, one, two, file, mirrored };
+  return { ...h, two, mirrored };
 }
 
 test("typing in either of two panes credits one contribution and undo in the other restores the original properties", async t => {
@@ -96,32 +44,32 @@ test("undo near the top of a short note takes the whole added property block bac
   await mirrored(one.getValue().replace("Plan A", "Plan"), "undo");
   await clock.advance(1500);
   assert.equal(one.getValue(), "Plan\n");
-  assert.equal(disk.get(path), "Plan\n");
-  assert.equal(writes.length, 2);
+  assert.equal(disk.text(path), "Plan\n");
+  assert.deepEqual(writes(), [path, path]);
 });
 
 test("a pane behind a pull never adds properties to either version", async t => {
   const { one, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
+  clock.setTimeout(() => disk.outside.write(path, "Plan from Git\n"), 1500);
   await mirrored("Plan A\n");
-  disk.set(path, "Plan from Git\n");
   await clock.advance(1500);
   assert.equal(one.getValue(), "Plan A\n");
-  assert.equal(disk.get(path), "Plan from Git\n");
-  assert.equal(writes.length, 0);
+  assert.equal(disk.text(path), "Plan from Git\n");
+  assert.deepEqual(writes(), []);
   assert.match(issues.contributors, /changed/);
 });
 
 test("a pull between saving the edit and the property write cannot receive the member's name", async t => {
   const { app, mirrored, clock, disk, writes, issues } = await editors(t, "Plan\n");
-  const process = app.vault.process;
+  const process = app.vault.process.bind(app.vault);
   app.vault.process = (file, change) => {
-    disk.set(path, "Plan from Git\n");
+    disk.outside.write(path, "Plan from Git\n");
     return process(file, change);
   };
   await mirrored("Plan A\n");
   await clock.advance(1500);
-  assert.equal(disk.get(path), "Plan from Git\n");
-  assert.equal(writes.length, 0);
+  assert.equal(disk.text(path), "Plan from Git\n");
+  assert.deepEqual(writes(), []);
   assert.match(issues.contributors, /changed/);
 });
 
@@ -137,13 +85,13 @@ test("a property refresh keeps the episode but a pulled body in both panes ends 
 });
 
 test("typing that Obsidian has not saved yet reaches the file together with its author", async t => {
-  const { leaves, mirrored, clock, disk, properties } = await editors(t, "Plan\n");
-  await mirrored("Plan A\n");
-  disk.set(path, "Plan\n");
-  for (const { view } of leaves) Object.assign(view, { lastSavedData: "Plan\n", dirty: true });
-  await clock.advance(1500);
-  assert.deepEqual(properties(path).Author, ["bob"]);
-  assert.match(disk.get(path), /Plan A\n$/);
+  const h = await openPane(t, { path, disk: "Plan\n" });
+  h.type("A");
+  await h.clock.advance(1499);
+  assert.equal(h.disk.text(path), "Plan\n");
+  await h.clock.advance(1);
+  assert.deepEqual(h.properties(path).Author, ["bob"]);
+  assert.match(h.disk.text(path), /Plan\nA$/);
 });
 
 test("text typed before an account switch is never credited to the new account", async t => {
@@ -151,8 +99,8 @@ test("text typed before an account switch is never credited to the new account",
   await mirrored("Plan A\n");
   state.actor = "carol";
   await clock.advance(1500);
-  assert.equal(disk.get(path), "Plan A\n");
-  assert.equal(writes.length, 0);
+  assert.equal(disk.text(path), "Plan A\n");
+  assert.deepEqual(writes(), []);
 });
 
 test("one undo after Orbit has added the member takes back what the member typed, and then the member's name goes too", async t => {
@@ -161,9 +109,9 @@ test("one undo after Orbit has added the member takes back what the member typed
   await h.clock.advance(3000);
   assert.deepEqual(h.properties(path).Author, ["alice", "bob"]);
   h.undo();
-  assert.equal(h.text(), h.disk.get(path).replace("typed by bob", ""), "the text goes, the properties stay");
+  assert.equal(h.text(), h.disk.text(path).replace("typed by bob", ""), "the text goes, the properties stay");
   await h.clock.advance(3000);
-  assert.deepEqual([h.disk.get(path), h.text()], [original, original]);
+  assert.deepEqual([h.disk.text(path), h.text()], [original, original]);
 });
 
 for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["a byte order mark and CRLF line ends", "\uFEFFPlan\r\n计划\r\n", "\r\n"]]) {
@@ -172,12 +120,12 @@ for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["
     h.type("typed by bob");
     await h.clock.advance(1600);
     assert.deepEqual(h.issues, {});
-    const { Author, updated } = h.properties(path), text = h.disk.get(path);
+    const { Author, updated } = h.properties(path), text = h.disk.text(path);
     assert.deepEqual([Author, updated, text.includes("\uFEFF")], [["bob"], "2026-12-10", false]);
     assert.ok(text.endsWith(`---${eol}${disk.slice(1)}typed by bob`), JSON.stringify(text));
     h.undo();
     await h.clock.advance(1600);
     assert.equal(h.text(), disk.slice(1).replace(/\r/g, ""));
-    if (eol === "\n") assert.equal(h.disk.get(path), disk, "byte for byte, as Obsidian keeps no CRLF without Orbit Sync");
+    if (eol === "\n") assert.equal(h.disk.text(path), disk, "byte for byte, as Obsidian keeps no CRLF without Orbit Sync");
   });
 }

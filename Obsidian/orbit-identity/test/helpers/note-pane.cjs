@@ -2,86 +2,63 @@
 
 const { createClock } = require("../../../orbit-testkit/clock.mjs");
 const { difference } = require("../../../orbit-testkit/obsidian/editor.mjs");
-const { createUndoHistory } = require("../../../orbit-testkit/obsidian/undo-history.mjs");
 const { createPageHost } = require("./page-host.cjs");
 
-const SAVE_MS = 2000;
-const shown = text => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-
-function docOf(text) {
-  const lines = text.split("\n");
-  return {
-    toString: () => text, sliceString: (from, to) => text.slice(from, to), length: text.length, lines: lines.length, eq: other => other.toString() === text,
-    line: number => ({ text: lines[number - 1], to: lines.slice(0, number).join("\n").length }),
-  };
-}
-
 async function openPane(t, { path, disk, actor = "bob" }) {
-  const clock = createClock({ now: "2026-12-10T12:00:00Z" }), annotation = name => ({ of: value => ({ name, value }) });
-  const host = createPageHost({
-    actor, files: { [path]: disk }, obsidianExtra: { editorInfoField: "info" },
-    sandbox: {
-      globals: { ...clock.globals(), MutationObserver: class { observe() {} disconnect() {} } },
-      overrides: {
-        "@codemirror/view": { EditorView: { updateListener: { of: listener => listener } } },
-        "@codemirror/state": { Transaction: { addToHistory: annotation("history"), userEvent: annotation("event") } },
-      },
-    },
-  });
+  const clock = createClock({ now: "2026-12-10T12:00:00Z" });
   let listen;
-  host.plugin.registerEditorExtension = value => { listen = value; };
+  const host = await createPageHost(t, {
+    actor, files: { [path]: disk }, clock,
+    overrides: { "@codemirror/view": { EditorView: { updateListener: { of: listener => { listen = listener; return listener; } } } } },
+  });
   host.extension.registerEditor();
-  t.after(() => host.extension.dispose());
   await host.plugin.access.ready();
   const file = host.fileAt(path);
-  const state = {
-    doc: docOf(shown(disk)), field: () => ({ file }), changes: change => change,
-    get selection() { return { ranges: [{ from: state.doc.length }], map() { return this; } }; },
-  };
-  const text = () => state.doc.toString(), history = createUndoHistory(text());
-  function change(list, userEvent) {
-    const before = state.doc, ranges = [];
-    let next = "", at = 0;
-    for (const { from, to = from, insert = "" } of list) {
-      next += before.sliceString(at, from);
-      ranges.push([from, to, next.length, next.length + insert.length]);
-      next += insert;
-      at = to;
+  async function open() {
+    const leaf = host.workspace.getLeaf("tab");
+    await leaf.openFile(file);
+    const { view } = leaf, { editor } = view, { cm, undo } = editor, { dispatch } = cm;
+    function tell(startState, event, changes) {
+      const { state } = cm, ranges = [];
+      if (startState.doc === state.doc) return;
+      let shift = 0;
+      for (const { from, to = from, insert = "" } of [changes].flat()) {
+        ranges.push([from, to, from + shift, from + shift + insert.length]);
+        shift += insert.length - (to - from);
+      }
+      listen({
+        docChanged: true, view: cm, state: { field: field => field === host.obsidian.editorInfoField ? view : null },
+        transactions: [{
+          docChanged: true, startState, state,
+          isUserEvent: name => event === name || event.startsWith(name + "."),
+          changes: { iterChangedRanges: visit => { for (const range of ranges) visit(...range); } },
+        }],
+      });
     }
-    state.doc = docOf(next + before.toString().slice(at));
-    listen({ docChanged: true, state, view: cm, transactions: [{
-      docChanged: true, isUserEvent: name => userEvent === name || userEvent.startsWith(`${name}.`), startState: { doc: before }, state,
-      changes: { iterChangedRanges: visit => { for (const range of ranges) visit(...range); } },
-    }] });
-    if (userEvent !== "set" && !view.dirty) { view.dirty = true; clock.globals().setTimeout(save, SAVE_MS); }
+    cm.dispatch = spec => {
+      const start = cm.state;
+      dispatch(spec);
+      tell(start, spec.userEvent || "", spec.changes);
+    };
+    editor.undo = () => {
+      const start = cm.state;
+      undo();
+      tell(start, "undo", difference(start.doc.toString(), cm.state.doc.toString()));
+    };
+    function change(text, userEvent = "set", from = editor.getValue().indexOf("Plan")) {
+      if (userEvent !== "set") { host.workspace.setActiveLeaf(leaf); cm.focus(); }
+      cm.dispatch({
+        changes: { from, to: cm.state.doc.length, insert: text.slice(from) },
+        selection: { anchor: Math.max(0, text.length - 1) }, userEvent,
+      });
+    }
+    return { change, getValue: editor.getValue, view };
   }
-  const cm = {
-    state, hasFocus: true,
-    dispatch({ changes, userEvent = "", annotations = [] }) {
-      const list = [changes].flat();
-      history.record(list.map(({ from, to = from, insert = "" }) => ({ from, to, insert })), !annotations.some(({ name, value }) => name === "history" && value === false));
-      change(list, userEvent);
-    },
-  };
-  const view = { file, getMode: () => "source", getViewData: text, lastSavedData: disk.replace(/^\uFEFF/, ""), dirty: false, editor: { cm, getValue: text } };
-  function save() {
-    view.dirty = false;
-    if (view.lastSavedData === text()) return;
-    view.lastSavedData = text();
-    host.disk.set(path, text());
-    host.emit("modify", file);
-  }
-  host.leaves.push({ view });
-  host.app.vault.on("modify", () => {
-    const next = host.disk.get(path).replace(/^\uFEFF/, "");
-    if (view.lastSavedData === next) return;
-    view.lastSavedData = next;
-    if (shown(next) !== text()) cm.dispatch({ changes: difference(text(), shown(next)), userEvent: "set" });
-  });
+  const one = await open(), text = one.getValue;
   return {
-    ...host, clock, text,
-    type: more => cm.dispatch({ changes: { from: state.doc.length, insert: more }, userEvent: "input.type" }),
-    undo: () => { const before = text(), after = history.move("undo"); if (after !== null) change([difference(before, after)], "undo"); },
+    ...host, open, one, file, text,
+    type: more => one.change(text() + more, "input.type", text().length),
+    undo: () => one.view.editor.undo(),
   };
 }
 
