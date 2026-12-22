@@ -1,29 +1,32 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Board
 
-English | [简体中文](README.zh-CN.md) · [Feature catalog](../../docs/human/en-US/orbit-collab/features.md) · [Collaboration Workflows guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Protocol](../orbit-collab-core/CONTRACT.md) · [Changelog](CHANGELOG.md)
+English | [简体中文](README.zh-CN.md)
 
-Multi-view team task workspace, embedded task/decision detail pane, review queue, mention triage, and team Message Board for **Orbit in Obsidian Team** (`0.1.0-dev.20`).
+Orbit Board lists the tasks that stand in the notes of a vault, and changes them there: as a list, a table, a board with columns or a whiteboard. Beside the tasks it shows the team's mentions, page reviews, votes, discussions and notices. It keeps no tasks of its own.
 
-## Key capabilities
+It is one of the 10 plugins of Orbit in Obsidian Team. It needs Orbit Identity, which reads and writes the notes. Orbit Decisions opens the votes, Orbit Comments the discussions, and Orbit Notify brings the notices.
 
-- **Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)**: **Related to me**, **Tasks**, **Decisions**, **Reviews**, **Mentions**, and **Message board**—with **Related to me** counts kept in strict 1:1 equality with Orbit Notify.
-- If someone else converts a mention first, **Ctrl+Enter** (**Cmd+Enter** on Mac) leaves your draft open. If you choose **Open the created task**, use **Undo** within ten seconds to recover your text. If you have opened **Convert to task** again, **Undo** puts the text into that dialog; if it already holds other text, **Undo** stays until you have finished there.
-- **Project** accepts an existing name when you leave the field. For a new name, press **Enter** to confirm or **Escape** to cancel. The task editor keeps the text and waits for your choice before saving. A subtask title, label or custom interval that you are still typing is saved with the task; you need not press **Enter** first.
-- If **History** cannot load in a task’s details, select **Retry**. Technical errors go to diagnostics instead of appearing in the task.
-- **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export). When saving a drag or **Tidy layout**, even on retry, Board keeps any cards a teammate has since moved in their new positions.
-- **Tasks in members' notes & embedded detail views (`OC-39`)**: A new task is a block in the task note of its first assignee (`任务与待办.md`), a whole-note task and a checkbox stay in their own note, and no second copy exists. Clicking any task or decision from Board or Orbit Notify opens the embedded Master-Detail pane directly inside Board rather than jumping to raw Markdown lines.
-- **Assigning tasks**: Folder rules alone do not block assigning tasks or asking for edit access through another member's existing Orbit task note. After a sync, Identity checks the current note as it saves, so you need not wait for another scan. Task permissions still apply.
-- **Editing the same task together**: When a teammate changes something else about a task while your change is being saved, both stay. If they changed the same field, Board keeps theirs and tells you. It does the same in lists, drags, details, dialogs and Notify's inbox.
-- **Document tasks, relations & Message Board**: Supports opted-in whole-note tasks (`orbit_kind: document-task`), parent/subtask/prerequisite/related graphs with real-time cycle rejection, in-place expanding team notices with multi-sender/agent addressing, and device-local view choices (`orbit-board-view:<login>`) alongside maintainer team defaults.
-- **One tab with Team activity**: Board and Orbit Notify's Team activity share one tab; the two icons at the start of the toolbar switch between them, and opening either one reuses that tab.
+## Where to look
 
-The getting started tour points to the Board button in the ribbon. Board asks Orbit Identity where to find each member’s task notes.
+- [Guide for members](../../docs/human/en-US/orbit-collab/tasks.md): find, make and change tasks, the whiteboard, tasks in your own pages.
+- [Contract](../../docs/agent/orbit-collab/contract/tasks.md): what is read, the task page, rights, relations, the whiteboard's files.
+- [Changelog](CHANGELOG.md).
 
-## Build and install
+The plugin is in `src/`. A change of a task always goes through `task-write.js`; the reading and writing of notes is in `workspace.js` of [Orbit Collab Core](../orbit-collab-core/README.md), and the format of a task page in `collab/` of [Orbit Core](../orbit-core/README.md).
+
+## Build, test, install
+
+From the repository root:
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-board
 bash Obsidian/orbit-board/install.sh "/path/to/your vault"
 ```
 
-Full documentation: [Collaboration Workflows Guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+The installer copies `main.js`, `manifest.json` and `styles.css`. Enable the plugin in Obsidian afterwards.
