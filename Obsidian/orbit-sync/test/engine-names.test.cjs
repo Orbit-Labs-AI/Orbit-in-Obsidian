@@ -5,6 +5,25 @@ const assert = require("node:assert/strict");
 const { pathClashes } = require("../src/engine");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
+test("a nested repository appears once under Not synced without exposing private paths or staging a gitlink", async t => {
+  const s = scratchRepos(), nested = "notes/project", hidden = "Private/project";
+  t.after(s.cleanup);
+  for (const folder of [nested, hidden]) {
+    s.git(s.bob, "clone", "-q", s.remote, folder);
+    s.write(s.bob, folder + "/plan.md", "not for the team\n");
+  }
+  s.write(s.bob, "notes/b.md", "ordinary edit\n");
+  const engine = engineFor(s, s.bob, { hooks: { privateFolder: () => "Private" } });
+  t.after(() => engine.stop());
+  await engine.cycle("manual");
+  assert.equal(s.remoteText("notes/b.md"), "ordinary edit\n");
+  assert.equal(s.git(s.remote, "ls-tree", "collab", "--", nested, hidden), "");
+  const skipped = engine.status().skipped;
+  assert.equal(skipped.length, 2);
+  assert.ok(skipped.some(i => i.path === nested + "/" && i.reason.includes("Git repository")));
+  assert.ok(skipped.some(i => i.path === "Private/" && i.reason === "inside the private folder"));
+});
+
 const clash = (listed, changed, configDir) => pathClashes(listed, changed, configDir).map(item => [item.path, item.with]);
 
 test("a pulled name that differs from another only in letter case is a clash, at any depth", () => {

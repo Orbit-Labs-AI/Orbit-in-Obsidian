@@ -1108,7 +1108,11 @@ class SyncEngine {
       for (const item of [{ path: entry.path, x: entry.x, y: entry.y }, ...(entry.from ? [{ path: entry.from, x: "D", y: " ", source: true }] : [])]) {
         if (item.source && skipped.some(o => o.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
         let p = item.path;
-        if (p.endsWith("/") || candidates.has(p)) continue;
+        if (candidates.has(p)) continue;
+        if (p.endsWith("/")) {
+          skipped.push({ path: p, reason: this.privatePath(p) ? "inside the private folder" : "a Git repository of its own" });
+          continue;
+        }
         const added = !tracked.has(p) && item.x !== "D", deleted = deletedOf(item);
         let reason = this.privatePath(p) ? "inside the private folder" : this.pendingHeld.get(p)?.kind === WAITS ? NOT_HERE_YET : added ? invalidName(p) || unsharedName(p, dotFolders) : "";
         if (!reason && added && p.includes("/")) {

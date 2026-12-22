@@ -43,6 +43,7 @@ module.exports = Object.assign({}, require("./common"), {
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
   "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "a Git repository of its own": "这个文件夹是独立的 Git 仓库，不随本库同步",
   "executable program": "可执行程序",
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
