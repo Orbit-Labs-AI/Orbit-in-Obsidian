@@ -427,7 +427,10 @@ class Lists {
   }
   deleteConfirmed(item, api) {
     const missing = p => typeof p === "string" && Boolean(p) && !fileOf(this.app, p) && !deletedDocument(this.app, p);
-    if (item.kind === "page") { const r = this.livePath(item.targetId, api); return !archivedPath(r, this.app) && !protectedPath(r) && missing(r); }
+    if (item.kind === "page") {
+      const r = this.livePath(item.targetId, api);
+      return api?.moves?.ready?.() !== false && !archivedPath(r, this.app) && !protectedPath(r) && missing(r);
+    }
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
     if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
     if (item.kind === "document") {
