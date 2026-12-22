@@ -2,6 +2,7 @@
 
 const { Modal, Notice } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { typingModal } = require("../../orbit-core/ui/composition");
 
 const kitMod = () => require("../../orbit-core/ui/ui-kit");
 const controlsMod = () => require("../../orbit-core/ui/controls");
@@ -137,7 +138,7 @@ function diagnosticText(d) {
   return `${t(msg)}${typeof d?.path === "string" ? ` (${d.path})` : ""}`;
 }
 
-class OrbitModal extends (Modal || class {}) {
+class OrbitModal extends typingModal(Modal || class {}) {
   constructor(plugin) { super(plugin.app); Object.assign(this, { plugin, busy: false, closed: false, revisions: {}, ends: [], refs: [] }); }
   onOpen() { this.closed = false; this.plugin.dialogs?.add(this); }
   frame(title, { narrow = false, cls = "" } = {}) {

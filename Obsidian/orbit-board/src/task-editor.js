@@ -7,6 +7,7 @@ const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { pickDecision, chipList } = require("../../orbit-collab-core/pickers");
 const { newId } = require("../../orbit-core/runtime/ids");
+const { composingKey } = require("../../orbit-core/ui/composition");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
@@ -395,7 +396,7 @@ class TaskEditorModal extends BoardModal {
     title.maxLength = 300;
     title.setAttribute("aria-label", title.placeholder);
     const add = () => { if (this.addTypedChild()) this.childInput.focus(); };
-    title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
+    title.addEventListener("keydown", e => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
     title.addEventListener("input", ready);

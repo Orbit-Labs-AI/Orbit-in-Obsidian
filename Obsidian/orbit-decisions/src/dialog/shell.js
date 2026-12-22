@@ -5,6 +5,7 @@ const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../../orbit-core/runtime/schedule");
 const { place } = require("../../../orbit-core/collab/store-layout");
 const { dateField } = require("../../../orbit-core/ui/date-picker");
+const { composingKey } = require("../../../orbit-core/ui/composition");
 const { deleteButton } = require("../../../orbit-collab-core/delete-button");
 const {
   openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps,
@@ -234,8 +235,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
   holdKeys() {
     if (this.keyScope || typeof Scope !== "function" || !this.app?.keymap) return;
     this.keyScope = new Scope(this.app.scope);
-    this.keyScope.register([], "Escape", () => { if (this.editing) this.cancelEdit(); else this.editContext(false); return false; });
-    this.keyScope.register(["Mod"], "Enter", () => { (this.editing ? this.editSaveButton : this.contextSave)?.click(); return false; });
+    this.keyScope.register([], "Escape", e => { if (composingKey(e)) return true; if (this.editing) this.cancelEdit(); else this.editContext(false); return false; });
+    this.keyScope.register(["Mod"], "Enter", e => { if (composingKey(e)) return true; (this.editing ? this.editSaveButton : this.contextSave)?.click(); return false; });
     this.app.keymap.pushScope(this.keyScope);
   }
 

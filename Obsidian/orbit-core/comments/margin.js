@@ -6,6 +6,7 @@ const { wordingOf, edition } = require("./edition");
 const { personColor } = require("../collab/person-style");
 const { t, language } = require("../runtime/i18n");
 const kit = require("../collab/ui-kit");
+const { composingKey } = require("../ui/composition");
 const { lineAt } = require("../collab/comment-anchor");
 const { nextFrame } = require("../runtime/frame");
 const {
@@ -95,6 +96,7 @@ class NoteCard {
       else if (!this.expanded && !e.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
     });
     el.addEventListener("keydown", e => {
+      if (composingKey(e)) return;
       if (e.key === "Escape" && this.expanded) { e.preventDefault(); rail.collapse(id, { focus: true }); return; }
       if (e.target === el && !this.expanded && !this.ghost && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
@@ -288,7 +290,7 @@ class DraftCard {
       onCancel: () => rail.cancelDraft(), onLive: () => rail.alive && rail.draft === this,
       onPosted: res => rail.posted(this, res), onLayout: () => rail.invalidateHeight?.(DRAFT),
     }));
-    el.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); rail.cancelDraft(); } });
+    el.addEventListener("keydown", e => { if (e.key === "Escape" && !composingKey(e)) { e.preventDefault(); rail.cancelDraft(); } });
     rail.elToId?.set(el, DRAFT);
     rail.invalidateHeight?.(DRAFT);
     rail.observe(el);

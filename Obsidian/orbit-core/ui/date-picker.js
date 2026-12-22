@@ -2,6 +2,7 @@
 const { Platform } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
+const { composingKey } = require("./composition");
 const { uiState } = require("./state");
 const { DAY_MS, dayKey: iso, today, exactDate, parseDay: fromIso, addDays, monthStart, daysInMonth: daysIn, addMonths, mondayIndex: weekday, cachedDtf, cachedRtf } = require("./dates");
 let dateStyles = false;
@@ -144,7 +145,7 @@ class DatePicker {
     this.renderMonth();
     input.addEventListener("input", () => this.onType());
     input.addEventListener("keydown", e => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (composingKey(e)) return;
       if (e.key === "Enter") { e.preventDefault(); const p = parseDate(input.value); if (p?.value) this.pick(p.value); else if (!p) this.close(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); this.days.get(iso(this.active))?.focus(); }
     });

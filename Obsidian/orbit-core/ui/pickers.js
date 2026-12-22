@@ -4,6 +4,7 @@ const { t, registerCatalogs } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
 const { frameBatched } = require("../runtime/schedule");
 const kit = require("./ui-kit");
+const { composingKey, typingModal } = require("./composition");
 const { uiState } = require("./state");
 const { archivedPath, within, safeNotePath } = require("../storage/vault-paths");
 let pickerStyles = false;
@@ -97,7 +98,7 @@ function rankSuggestions(items, typed, known, createItem) {
   return items;
 }
 
-class ListPicker extends Modal {
+class ListPicker extends typingModal(Modal) {
   constructor(app, options) {
     super(app);
     this.options = options;
@@ -137,7 +138,7 @@ class ListPicker extends Modal {
     this.renderSoon = frameBatched(() => this.render(), () => body.ownerDocument?.defaultView || globalThis);
     this.search.addEventListener("input", () => this.renderSoon());
     this.search.addEventListener("keydown", e => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (composingKey(e)) return;
       this.renderSoon.flush();
       if (e.key === "ArrowDown") { e.preventDefault(); this.rows()[0]?.focus(); }
       else if (e.key === "Enter") { e.preventDefault(); if (this.multiple) this.apply(); else this.rows()[0]?.click(); }
@@ -149,7 +150,7 @@ class ListPicker extends Modal {
   rows() { return [...this.list.querySelectorAll(".orbit-picker-row:not([aria-disabled='true'])")]; }
   listKey(e) {
     const rows = this.rows(), i = rows.indexOf(e.target);
-    if (i < 0 || e.isComposing) return;
+    if (i < 0 || composingKey(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const next = i + (e.key === "ArrowDown" ? 1 : -1);
@@ -404,7 +405,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   input.addEventListener("input", e => { if (!e.isComposing && !composing) { if (/[,，]/.test(input.value)) add(input.value); else suggest(); } });
   bindSuggestionField(el, input, list, () => { if (input.value.trim()) add(input.value); return true; });
   input.addEventListener("keydown", e => {
-    if (e.isComposing || e.keyCode === 229 || composing) return;
+    if (composingKey(e) || composing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (list.move(e.key === "ArrowDown" ? 1 : -1)) e.preventDefault();
       else if (e.key === "ArrowDown") { suggest(); e.preventDefault(); }
@@ -471,7 +472,7 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   input.addEventListener("input", () => { pending(false); suggest(); });
   bindSuggestionField(el, input, list, acceptKnown, display, pending);
   input.addEventListener("keydown", e => {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (composingKey(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!list.move(e.key === "ArrowDown" ? 1 : -1)) suggest(true); }
     else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); const item = list.current(); if (item) choose(item.value); else if (!input.value.trim()) choose(""); else if (!acceptKnown()) choose(input.value); }
     else if (e.key === "Escape" && (list.open || input.value !== display())) { e.preventDefault(); e.stopPropagation(); list.hide(); show(); }
