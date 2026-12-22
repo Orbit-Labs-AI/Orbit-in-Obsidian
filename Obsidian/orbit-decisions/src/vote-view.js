@@ -3,7 +3,7 @@
 const { createHash } = require("node:crypto");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const {
-  VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has,
+  VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
 const { decisionState, heldBallotsOf, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
@@ -99,10 +99,9 @@ function checkQuorum(api, quorum, eligible) {
 function deadlineIso(date, time = "") {
   const v = String(date || "").trim();
   if (!v) return "";
-  const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?$/.exec(v);
-  const c = /^(\d\d):(\d\d)$/.exec(String(time || "")) || [null, m?.[4] || "23", m?.[5] || "59"];
-  const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +c[1], +c[2]) : new Date(NaN);
-  must(Number.isFinite(d.getTime()), "Choose a valid deadline.");
+  const [day, clock = "23:59", extra] = v.split("T"), hm = time || clock;
+  const d = new Date(`${day}T${hm}`);
+  must(extra === undefined && validDate(day) && localDate(d) === day && localTime(d) === hm, "Choose a valid deadline.");
   return d.toISOString();
 }
 
@@ -365,10 +364,15 @@ function normalizeLogins(list, { clean = false, message = "Use valid GitHub logi
 
 function parseClosesAt(raw, { now = null, futureMessage = "closesAt must be in the future." } = {}) {
   if (raw === undefined || raw === "") return "";
-  const v = typeof raw === "string" ? raw.trim() : null;
+  const v = typeof raw === "string" ? raw.trim() : "";
   let iso = "";
-  if (v) { try { iso = /^\d{4}-\d\d-\d\d$/.test(v) ? deadlineIso(v) : new Date(v).toISOString(); } catch {} }
-  need(v !== null && (!v || iso), "invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
+  if (validDate(v.slice(0, 10))) {
+    if (v.length === 10) iso = safely(() => deadlineIso(v), "");
+    else if (/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/.test(v.slice(10))) {
+      iso = safely(() => new Date(v).toISOString(), "");
+    }
+  }
+  need(validIso(iso), "invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
   need(now === null || !iso || Date.parse(iso) > now, "invalid", futureMessage);
   return iso;
 }
