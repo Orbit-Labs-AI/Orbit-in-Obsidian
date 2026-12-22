@@ -4,6 +4,7 @@ const { t } = require("../runtime/i18n");
 const { optimisticLayer, optimistic } = require("../ui/optimistic");
 const { viewSnapshot } = require("../storage/view-snapshot");
 const entities = require("./entities");
+const { conditional, incomplete, readPages } = require("./pages");
 
 const { REPO_RE, repoKey, itemKey, revisionKey, mergeEntity, sameValue } = entities;
 const SNAPSHOT_VERSION = 1;
@@ -17,6 +18,9 @@ const MAX_ISSUE_SCAN_PAGES = 25;
 const MAX_LIST_ITEMS = 500;
 const PAGE_CONCURRENCY = 3;
 const PAGE_SIZE = 100;
+const INBOX_GROUP = 6;
+const INBOX_LIMIT = 200;
+const SEARCH_PAGE_SIZE = 50;
 const CARD_REUSE_MS = 3600000;
 const CARD_GONE_MS = 600000;
 const MAX_SESSION_CARDS = 400;
@@ -44,7 +48,7 @@ const remember = (m, k, v, max) => {
 };
 const dedupe = (m, k, fn) => {
   if (m.has(k)) return m.get(k);
-  const p = Promise.resolve().then(fn).finally(() => {
+  const p = Promise.resolve().then(() => fn(() => m.get(k) === p)).finally(() => {
     if (m.get(k) === p) m.delete(k);
   });
   m.set(k, p);
@@ -155,6 +159,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     repo: String(repo),
     file: pathOf(`repo-${slug(repo)}`),
     entities: new Map(),
+    checkedAt: new WeakMap(),
     queries: new Map(),
     details: new Map(),
     validators: new Map(),
@@ -193,6 +198,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       if (p.kind === "repo") {
         trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
         trimMap(p.details, 20, d => +d?.touchedAt || 0);
+        for (const [url, v] of p.validators) if (v.number && !p.details.has(v.number)) p.validators.delete(url);
         trimMap(p.validators, 300, v => +v?.at || 0);
         const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
         jobs.push([p.file, {
@@ -233,9 +239,12 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
     },
     ready: repo => loadOnce(rp(repo), (p, d) => {
       hydrate(p.entities, d.entities, posInt, Boolean);
-      for (const [n, row] of p.entities) if (row.checks) p.entities.set(n, mergeEntity(null, row));
       hydrate(p.queries, d.queries, k => k, e => Array.isArray(e?.pages));
       hydrate(p.details, d.details, posInt, Boolean);
+      for (const [n, row] of p.entities) {
+        const reviews = p.details.get(n)?.reviews;
+        if (row.checks || reviews) p.entities.set(n, mergeEntity(null, row, reviews));
+      }
       hydrate(p.validators, d.validators, k => k, v => typeof v?.etag === "string");
     }),
     cardsReady: () => loadOnce(cp(), (p, d) => hydrate(p.cards, d.cards, k => k, Boolean)),
@@ -251,8 +260,10 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       for (const inc of list) {
         if (!Number.isInteger(inc?.number)) continue;
         const prev = p.entities.get(inc.number);
-        const merged = mergeEntity(prev, inc);
-        if (prev && sameValue(prev, merged)) continue;
+        const merged = mergeEntity(prev, inc, p.details.get(inc.number)?.reviews);
+        const unchanged = prev && sameValue(prev, merged);
+        p.checkedAt.set(unchanged ? prev : merged, now());
+        if (unchanged) continue;
         p.entities.set(inc.number, merged);
         changed.push(itemKey(p.repo, inc.number));
       }
@@ -264,6 +275,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       const prev = p?.entities.get(n);
       const next = prev ? fn(prev) : null;
       if (!next || sameValue(prev, next)) return prev || null;
+      p.checkedAt.set(next, p.checkedAt.get(prev) || 0);
       p.entities.set(n, next);
       mark(p);
       return next;
@@ -285,30 +297,32 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       p.details.set(n, next);
       if (!sameValue({ ...prev, touchedAt: 0 }, { ...next, touchedAt: 0 })) mark(p);
     },
-    setValidator(repo, url, etag) {
+    setValidator(repo, url, etag, meta) {
       const p = rp(repo);
-      if (!p || !etag) return;
+      if (!p) return;
+      if (!etag) {
+        if (p.validators.delete(url)) mark(p);
+        return;
+      }
       const prev = p.validators.get(url);
-      if (prev?.etag === etag) { prev.at = now(); return; }
-      p.validators.set(url, { etag, at: now() });
-      mark(p);
+      const next = { ...meta, etag, at: now() };
+      p.validators.set(url, next);
+      if (!prev || !sameValue({ ...prev, at: next.at }, next)) mark(p);
     },
     dropValidators(repo, match) {
       const p = rp(repo, false);
       if (!p) return;
       let n = 0;
       for (const u of [...p.validators.keys()]) {
-        if (!match || match(u)) { p.validators.delete(u); n++; }
+        if (!match || match(u, p.validators.get(u))) { p.validators.delete(u); n++; }
       }
       if (n) mark(p);
     },
     putCard(k, card, etag = "") {
       const p = cp();
       if (!p) return;
-      const prev = p.cards.get(k);
-      const same = Boolean(prev && sameValue(prev.card, card) && prev.etag === etag);
       p.cards.set(k, { card, etag, at: now() });
-      if (!same) mark(p);
+      mark(p);
     },
     putInbox(val) {
       const p = ip();
@@ -377,7 +391,7 @@ function createRateTracker({ now = () => Date.now() } = {}) {
       }
       const b = bOf(String(e?.resource || "core").toLowerCase());
       b.remaining = 0;
-      b.resetAt = Math.max(+e?.reset || 0, t0 + 60000);
+      b.resetAt = +e?.reset > t0 ? +e.reset : b.resetAt > t0 ? b.resetAt : t0 + 60000;
     },
     noteSuccess(g = "default") {
       offline = false;
@@ -411,6 +425,18 @@ function createRateTracker({ now = () => Date.now() } = {}) {
       };
     },
   };
+}
+
+async function readChecks(gh, repo, sha, { previous, fresh } = {}) {
+  const base = `${gh.repoPath(repo)}/commits/${sha}`;
+  const read = (path, field, slim) => readPages(gh.conditional, gh.url(`${base}/${path}`, { per_page: PAGE_SIZE }), {
+    maxPages: 10, field, slim, previous, fresh,
+  });
+  const [runs, statuses] = await Promise.all([
+    read("check-runs", "check_runs", entities.slimCheckRun),
+    read("status", "statuses", entities.slimStatus),
+  ]);
+  return { runs: [...runs.rows, ...statuses.rows], pages: [...runs.pages, ...statuses.pages] };
 }
 
 async function runPool(items, limit, work) {
@@ -556,8 +582,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 7 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras] = clearables;
+  const clearables = Array.from({ length: 9 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -625,7 +651,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     else if (key.startsWith("detail:")) emit("detail", key.slice(7));
   });
 
-  async function client({ force = false } = {}) {
+  async function client({ force = false, background = false, group = "default" } = {}) {
     const cur = curSession();
     if (!cur.source) return null;
     const req = typeof http === "function" ? async request => {
@@ -638,19 +664,36 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const state = connection.state();
     if (!state.connected || state.actor !== cur.actor || state.source !== cur.source || state.base !== cur.apiBase
       || (cur.expectedActor || cur.actor) && state.login.toLowerCase() !== (cur.expectedActor || cur.actor).toLowerCase()) {
+      gate("core", { background, group });
       const login = await connection.restore({ ...cur, request: req, allowLoopbackHttp: allow, force });
-      if (!login) return null;
       assertCurrent();
+      if (!login) {
+        const problem = connection.problem?.();
+        if (problem?.code === "offline") tracker.setOnline(false);
+        if (problem?.code === "rate") tracker.noteRateError({ reset: problem.until });
+        if (problem?.transient) emit("status");
+        return null;
+      }
+      tracker.setOnline(true);
     }
     syncAccount();
-    return connection.client({ request: req, allowLoopbackHttp: allow, rate: tracker });
+    const rate = {
+      noteHeaders: tracker.noteHeaders,
+      request(resource, work) {
+        gate(resource, { background, group });
+        return guarded(work, group);
+      },
+    };
+    return connection.client({ request: req, allowLoopbackHttp: allow, rate });
   }
 
-  async function readyClient(repo) {
+  async function readyClient(repo, options) {
     if (repo) await db.ready(repo);
-    const gh = await client();
-    if (!gh) throw new GitHubError("auth", 401);
-    return gh;
+    const gh = await client(options);
+    if (gh) return gh;
+    const problem = connection.problem?.();
+    const code = problem?.code || "not-connected";
+    throw new GitHubError(code, code === "auth" ? 401 : 0, problem?.until, problem?.message);
   }
 
   function gate(r = "core", opts = {}) {
@@ -664,7 +707,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     try {
       const ans = await work();
       assertCurrent();
-      if (ans?.headers) tracker.noteHeaders(ans.headers);
       if (ans?.data?.rateLimit) tracker.noteGraphQL(ans.data.rateLimit);
       tracker.noteSuccess(group);
       return ans;
@@ -675,53 +717,45 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
   }
 
-  async function getCond(gh, repo, url, { accept, fresh = false, group = `detail:${repo}`, commitValidator = true, signal } = {}) {
-    const etag = fresh ? "" : db.rp(repo, false)?.validators.get(url)?.etag || "";
-    const a = await guarded(() => gh.conditional(url, { etag, fresh, ...(accept ? { accept } : {}), ...(signal ? { signal } : {}) }), group);
-    if (commitValidator && a.etag) db.setValidator(repo, url, a.etag);
-    return a;
-  }
-
-  async function fetchChecks(gh, repo, sha, { group, fresh = false, safe = false, cachedRuns = null } = {}) {
-    if (!sha) return null;
-    const rp = gh.repoPath(repo);
-    const u1 = gh.url(`${rp}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
-    const u2 = gh.url(`${rp}/commits/${sha}/status`);
-    const ask = (u, forceFresh = fresh) => {
-      const p = getCond(gh, repo, u, { fresh: forceFresh, group });
-      return safe ? p.catch(() => null) : p;
+  function cachedPages(repo, number, section, items) {
+    const validators = db.rp(repo)?.validators;
+    return url => {
+      const v = validators?.get(url);
+      if (v?.number !== number || v.section !== section || !Array.isArray(items) || v.length !== items.length) return null;
+      const rows = items.slice(v.offset, v.offset + v.size);
+      return rows.length === v.size && !rows.some(r => r.patchDropped) ? { ...v, url, rows } : null;
     };
-    let [r1, r2] = await Promise.all([ask(u1), ask(u2)]);
-    if (r1?.status === 304 && r2?.status === 304 && (safe || cachedRuns)) return { notMod: true, runs: cachedRuns || [] };
-    if (r1?.status === 304 && !cachedRuns) r1 = await ask(u1, true);
-    if (r2?.status === 304 && !cachedRuns) r2 = await ask(u2, true);
-    const prevRuns = Array.isArray(cachedRuns) ? cachedRuns : [];
-    const checkRuns = r1?.status === 304
-      ? prevRuns.filter(r => !String(r?.id || "").startsWith("status:"))
-      : (r1?.status === 200 && Array.isArray(r1.body?.check_runs) ? r1.body.check_runs.map(entities.slimCheckRun).filter(Boolean) : []);
-    const statuses = r2?.status === 304
-      ? prevRuns.filter(r => String(r?.id || "").startsWith("status:"))
-      : (r2?.status === 200 && Array.isArray(r2.body?.statuses) ? r2.body.statuses.map(entities.slimStatus).filter(Boolean) : []);
-    return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
-  async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
-    const out = [];
-    const pendingValidators = [];
-    let url = startUrl;
-    for (let pg = 0; url && pg < maxPages; pg++) {
-      gate("core", { background, group: `detail:${repo}` });
-      let ans = await getCond(gh, repo, url, { accept, fresh: fresh || pg > 0, commitValidator: false });
-      if (ans.status === 304) {
-        if (pg === 0) return { notModified: true, items: null };
-        ans = await getCond(gh, repo, url, { accept, fresh: true, commitValidator: false });
-      }
-      if (ans.etag) pendingValidators.push([url, ans.etag]);
-      if (Array.isArray(ans.body)) out.push(...ans.body);
-      url = ans.links?.next || "";
+  function savePages(repo, number, section, pages) {
+    const length = pages.reduce((n, p) => n + p.rows.length, 0);
+    const urls = new Set();
+    let offset = 0;
+    for (const { url, etag, links, size, total, rows } of pages) {
+      urls.add(url);
+      db.setValidator(repo, url, etag, { number, section, offset, length, links, size, total });
+      offset += rows.length;
     }
-    for (const [u, etag] of pendingValidators) db.setValidator(repo, u, etag);
-    return { notModified: false, items: out };
+    db.dropValidators(repo, (url, v) => v.number === number && v.section === section && !urls.has(url));
+  }
+
+  function invalidateItem(repo, number, kind) {
+    connection.forgetReads?.();
+    const key = itemKey(repo, number);
+    running.delete(`D:${key}|main`);
+    db.dropValidators(repo, (_, v) => v.number === number);
+    const prefix = `S:${repoKey(repo)}|`;
+    for (const k of running.keys()) {
+      if (k.startsWith(prefix) && k.slice(prefix.length).split(",").includes(String(number))) running.delete(k);
+    }
+    return LIST_STATES.filter(state => {
+      const lk = listKey(repo, kind, state);
+      const loading = running.delete(`L:${lk}`);
+      previews.delete(lk);
+      const stored = queryOf(repo, kind, state);
+      if (stored) db.putQuery(repo, kind, state, { ...stored, fetchedAt: 0, pages: stored.pages.map(page => ({ ...page, etag: "" })) });
+      return stored || loading;
+    });
   }
 
   function list({ repo, kind = "pulls", state = "open" } = {}) {
@@ -734,8 +768,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const stored = queryOf(repo, kind, state);
     const loading = running.has(`L:${lk}`);
     const error = listErrors.get(lk) || null;
-    if (!stored) return { items: null, fetchedAt: 0, complete: false, loading, error };
-    const ids = stored.pages.flatMap(p => p.ids || []);
+    if (!stored) return { items: previews.get(lk) || null, fetchedAt: 0, complete: false, loading, error };
+    const all = stored.pages.flatMap(p => p.ids || []);
+    const ids = [...new Set(all)].filter(id => {
+      const e = entityOf(repo, id);
+      return e && (state === "all" || (e.state === "open") === (state === "open"));
+    });
     const memo = listMemo.get(lk);
     let items = memo?.stored === stored && memo.len === ids.length
       && ids.every((id, i) => memo.items[i] === overlay(entityOf(repo, id)))
@@ -745,7 +783,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       items = ids.map(id => overlay(entityOf(repo, id))).filter(Boolean);
       listMemo.set(lk, { stored, len: ids.length, items });
     }
-    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete), loading, error };
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
   }
 
   function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, onChunk = null, signal } = {}) {
@@ -753,79 +791,58 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!LIST_KINDS.includes(kind) || !LIST_STATES.includes(state)) throw new GitHubError("invalid");
     syncAccount();
     const lk = listKey(repo, kind, state);
-    return dedupe(running, `L:${lk}`, async () => {
+    return dedupe(running, `L:${lk}`, async current => {
       try {
-        const gh = await readyClient(repo);
+        const gh = await readyClient(repo, { background, group: `list:${repo}` });
+        if (!current()) return list({ repo, kind, state });
         const stored = queryOf(repo, kind, state);
-        const prevPages = stored?.pages || [];
-        const pageUrl = p => gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: p });
-        const maxPages = kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES;
+        const previous = new Map();
+        for (const p of stored?.pages || []) {
+          if (!Array.isArray(p.ids) || !p.links) continue;
+          const rows = p.ids.map(id => entityOf(repo, id));
+          if (rows.every(Boolean)) previous.set(p.url, { ...p, rows, size: p.size ?? rows.length });
+        }
+        const url = gh.url(`${gh.repoPath(repo)}/${kind}`, { state, per_page: PAGE_SIZE, page: 1 });
+        const result = await readPages(gh.conditional, url, {
+          maxPages: kind === "issues" ? MAX_ISSUE_SCAN_PAGES : MAX_LIST_PAGES,
+          width: kind === "pulls" ? PAGE_CONCURRENCY : 1, limit: MAX_LIST_ITEMS, truncate: true,
+          previous: u => previous.get(u), fresh: fresh || listErrors.get(lk)?.code === "incomplete", signal,
+          slim: r => entities.slimItem(r, repo), key: r => r.number, include: r => kind !== "issues" || r.kind === "issue",
+          onChunk(rows, progress) {
+            if (!current()) return;
+            const chunk = rows.map(overlay);
+            if (!stored) {
+              previews.set(lk, [...(previews.get(lk) || []), ...chunk]);
+              emit("lists", lk);
+            }
+            onChunk?.(chunk, progress);
+          },
+        });
+        assertCurrent();
+        if (!current()) return list({ repo, kind, state });
         const changedCards = [];
-        const pages = [];
-        let collected = 0;
-
-        const fetchPage = async (idx, url) => {
-          const prev = prevPages[idx]?.url === url ? prevPages[idx] : null;
-          gate("core", { background, group: `list:${repo}` });
-          const ans = await guarded(() => gh.conditional(url, { etag: fresh ? "" : prev?.etag || "", ...(signal ? { signal } : {}) }), `list:${repo}`);
-          const notMod = ans.status === 304 && Boolean(prev);
-          const links = notMod ? (ans.links?.next || ans.links?.last ? ans.links : prev.links) : ans.links;
-          let ids;
-          if (notMod) {
-            ids = prev.ids;
-          } else {
-            const slim = (Array.isArray(ans.body) ? ans.body : []).map(e => entities.slimItem(e, repo)).filter(Boolean);
-            changedCards.push(...db.putEntities(repo, slim));
-            ids = (kind === "issues" ? slim.filter(e => e.kind === "issue") : slim).map(e => e.number);
-          }
-          pages[idx] = { url, etag: ans.etag || (notMod ? prev.etag : ""), links, ids };
-          collected += ids.length;
-          return { notMod, links, rows: ids.map(id => overlay(entityOf(repo, id))).filter(Boolean) };
-        };
-
-        const p1 = await fetchPage(0, pageUrl(1));
-        const lastPg = p1.links?.last ? Number(new URL(p1.links.last).searchParams.get("page")) : 0;
-        const est = Math.min(maxPages, lastPg > 0 ? lastPg : (p1.links?.next ? 2 : 1));
-        let complete = !p1.links?.next;
-        if (!complete && collected < MAX_LIST_ITEMS && !p1.notMod) {
-          db.putQuery(repo, kind, state, { pages: pages.filter(Boolean), fetchedAt: now(), complete: false });
-          emit("lists", lk);
-        }
-        if (p1.rows.length) onChunk?.(p1.rows, { page: 1, done: 1, total: est });
-
-        const total = kind === "pulls" ? Math.min(MAX_LIST_PAGES, lastPg || MAX_LIST_PAGES) : maxPages;
-        let nextUrl = p1.links?.next || "";
-        for (let pg = 2; !complete && pg <= total && collected < MAX_LIST_ITEMS && (kind === "pulls" || nextUrl);) {
-          const batch = kind === "pulls"
-            ? Array.from({ length: Math.min(PAGE_CONCURRENCY, total - pg + 1) }, (_, i) => [pg + i, pageUrl(pg + i)])
-            : [[pg, nextUrl]];
-          pg += batch.length;
-          const resList = await Promise.all(batch.map(async ([n, u]) => [n, await fetchPage(n - 1, u)]));
-          for (const [n, rec] of resList) {
-            if (rec.rows.length) onChunk?.(rec.rows, { page: n, done: n, total: Math.max(n, kind === "pulls" ? total : est) });
-            nextUrl = rec.links?.next || "";
-            if (!nextUrl) { complete = true; break; }
-          }
-        }
-
-        const trimmed = [];
         let budget = MAX_LIST_ITEMS;
-        for (const p of pages.filter(Boolean)) {
-          if (budget <= 0) { complete = false; break; }
-          if (p.ids.length <= budget) { trimmed.push(p); budget -= p.ids.length; }
-          else { trimmed.push({ ...p, ids: p.ids.slice(0, budget) }); budget = 0; complete = false; }
-        }
-        db.putQuery(repo, kind, state, { pages: trimmed, fetchedAt: now(), complete });
+        const pages = result.pages.map(p => {
+          const rows = p.rows.slice(0, budget);
+          budget -= rows.length;
+          if (previous.get(p.url) !== p) changedCards.push(...db.putEntities(repo, rows));
+          else for (const row of rows) db.rp(repo).checkedAt.set(row, now());
+          return { url: p.url, etag: rows.length === p.rows.length ? p.etag : "", links: p.links, size: p.size, ids: rows.map(r => r.number) };
+        });
+        db.putQuery(repo, kind, state, { pages, fetchedAt: now(), complete: result.complete });
         listErrors.delete(lk);
         emit("lists", lk);
         if (changedCards.length) emit("cards", [...new Set(changedCards)]);
         return list({ repo, kind, state });
       } catch (e) {
-        if (!background || !queryOf(repo, kind, state)) {
-          listErrors.set(lk, { code: errCode(e), message: e?.message || "", at: now() });
+        if (!current()) return list({ repo, kind, state });
+        if (!signal?.aborted && (!background || !queryOf(repo, kind, state) || !["offline", "rate", "not-connected"].includes(errCode(e)))) {
+          listErrors.set(lk, { code: errCode(e), message: e?.message || "", reset: e?.reset, at: now() });
         }
         emit("lists", lk);
         throw e;
+      } finally {
+        if (current()) previews.delete(lk);
       }
     });
   }
@@ -864,12 +881,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     syncAccount();
     const allWanted = [...new Set(numbers)].filter(n => Number.isInteger(n) && n > 0);
     if (!allWanted.length) return Promise.resolve(new Map());
-    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async () => {
+    return dedupe(running, `S:${repoKey(repo)}|${allWanted.join(",")}`, async current => {
       await db.ready(repo);
-      const gh = await client();
+      const group = `states:${repo}`;
+      const gh = await client({ background, group });
       if (!gh) return new Map();
       const combined = new Map();
-      const group = `states:${repo}`;
       for (let i = 0; i < allWanted.length; i += entities.PULL_STATE_BATCH) {
         const wanted = allWanted.slice(i, i + entities.PULL_STATE_BATCH);
         const revisions = new Map(wanted.map(n => [n, revisionKey(entityOf(repo, n))]));
@@ -877,21 +894,14 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         let batchStates = null;
         if (graphqlState !== "unavailable") {
           const ask = async v => {
-            gate("graphql", { background, group });
             const q = entities.pullStateQuery(repo, wanted, v);
-            return { q, res: await guarded(() => gh.graphql(q.query, q.variables), group) };
+            return { q, res: await gh.graphql(q.query, q.variables) };
           };
           for (const variant of graphqlState === "rollup" ? ["rollup"] : ["counts", "rollup"]) {
             try {
               const { q, res } = await ask(variant);
               if (res.data?.repository == null && res.errors?.length) {
                 const types = res.errors.map(e => String(e?.type || "").toUpperCase());
-                if (types.includes("RATE_LIMITED")) {
-                  const err = new GitHubError("rate", 429);
-                  tracker.noteRateError(err, group);
-                  emit("status");
-                  throw err;
-                }
                 if (types.includes("FORBIDDEN")) throw new GitHubError("permissions", 403);
               }
               if (variant === "counts" && entities.isSchemaError(res.errors)) { graphqlState = "rollup"; continue; }
@@ -910,25 +920,30 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           await runPool(wanted, 4, async n => {
             const e = entityOf(repo, n);
             const sha = e?.head?.sha || "";
-            const cachedChecks = detailOf(repo, n)?.checks;
-            gate("core", { background, group });
-            const [revR, chk] = await Promise.all([
-              getCond(gh, repo, gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE }), { group }).catch(() => null),
-              fetchChecks(gh, repo, sha, { group, safe: true, cachedRuns: cachedChecks?.sha === sha ? cachedChecks.runs : null }),
+            const previous = url => statePages.get(url);
+            const url = gh.url(`${gh.repoPath(repo)}/pulls/${n}/reviews`, { per_page: PAGE_SIZE });
+            const [reviews, checks] = await Promise.all([
+              readPages(gh.conditional, url, { maxPages: 5, slim: entities.slimReview, previous }).catch(() => null),
+              sha ? readChecks(gh, repo, sha, { previous }).catch(() => null) : null,
             ]);
-            const revs = revR?.status === 200 && Array.isArray(revR.body) ? revR.body.map(entities.slimReview).filter(Boolean) : null;
+            for (const page of reviews?.pages || []) {
+              const rows = page.rows.map(({ id, author, state }) => ({ id, author, state }));
+              remember(statePages, page.url, { ...page, rows }, 300);
+            }
+            for (const page of checks?.pages || []) remember(statePages, page.url, page, 300);
             const reqMeta = { requested: e?.requested || [], requestedTeams: e?.requestedTeams || [], at };
             batchStates.set(n, {
               draft: Boolean(e?.draft),
               state: e?.state || "open",
               updatedAt: e?.updatedAt || "",
               headSha: sha,
-              review: revs ? entities.reviewSummary(revs, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
-              checks: chk?.runs?.length ? entities.checksSummary(chk.runs, sha, at) : (e?.checks || entities.checksSummary([], sha, at)),
+              review: reviews ? entities.reviewSummary(reviews.rows, reqMeta) : (e?.review || entities.reviewSummary([], reqMeta)),
+              checks: checks ? entities.checksSummary(checks.runs, sha, at) : null,
               merge: e?.merge || { mergeable: "UNKNOWN", behind: null, state: null },
             });
           });
         }
+        if (!current()) return combined;
         applyStates(repo, batchStates, revisions);
         for (const [k, v] of batchStates) combined.set(k, v);
       }
@@ -941,18 +956,22 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return failedPosts.get(key);
   }
 
+  const checkOnly = entry => entry.unknown && entry.code !== "post-missing";
+
   function postMessage(e) {
     if (e.code === "pull-changed") return pullChanged().message;
+    if (e.code === "post-missing") return t("GitHub did not show this post. Your copy is saved. Choose Retry to confirm and check again before resending.");
     if (e.code === "post-matched") return t("A matching post is on GitHub; your copy was kept and not sent again.");
     if (e.unknown) return t("GitHub may have received this post; Retry checks without sending it again.");
-    return t("The post was not sent; your text is saved on this device.");
+    const reason = e.code ? new GitHubError(e.code).message : "";
+    return [reason, t("The post was not sent; your text is saved on this device.")].filter(Boolean).join(" ");
   }
 
   function failedFor(key) {
     if (!db.account) return [];
     const box = outbox(key);
     try {
-      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, message: postMessage(e) }));
+      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, checkOnly: checkOnly(e), message: postMessage(e) }));
     } catch { return []; }
   }
 
@@ -966,7 +985,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ? [...(s.comments || []), ...(s.reviews || [])].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")))
       : null;
     const revision = revisionKey(entity);
-    const checks = revision && s?.checks?.sha === entity.head.sha ? s.checks : null;
+    const checks = revision && s?.checks?.sha === entity.head.sha && sectionStates.get(key)?.checks !== "error" ? s.checks : null;
     const files = revision && s?.filesRevision === revision ? s.files : null;
     const comb = layer.apply(`detail:${key}`, { entity, body: s?.body || null, timeline: tl, checks, files });
     const extra = detailExtras.get(key);
@@ -982,7 +1001,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ["checks", "checks", mBusy],
       ["files", "files", fBusy],
     ]) {
-      sections[n] = map[n] || (s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle");
+      const state = map[n];
+      sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
     }
     if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
     if (!checks && sections.checks === "ready") sections.checks = mBusy ? "loading" : "idle";
@@ -999,25 +1019,27 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     };
   }
 
-  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, background, fresh, onData, onDone, revision } = {}) {
+  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, onData, onDone, revision, current = () => true } = {}) {
     const key = itemKey(repo, number);
     setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
     try {
-      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
+      const url = gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE });
+      const { rows, pages } = await readPages(gh.conditional, url, {
+        maxPages, slim: slimFn, key: r => r.id ?? r.path, accept, fresh,
+        previous: cachedPages(repo, number, sec, detailOf(repo, number)?.[sec]),
+      });
+      if (!current()) return [];
       if (revision) await verifyPull(gh, repo, number, revision);
-      if (!res.notModified && res.items) {
-        const arr = res.items.map(slimFn).filter(Boolean);
-        db.putDetail(repo, number, { [sec]: arr, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
-        onData?.(arr);
-      } else if (!detailOf(repo, number)?.[sec]) {
-        db.putDetail(repo, number, { [sec]: [] });
-      }
+      db.putDetail(repo, number, { [sec]: rows, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
+      savePages(repo, number, sec, pages);
+      onData?.(rows);
       setSec(key, sec, "ready");
       emit("detail", key);
       onDone?.(sec);
       return detailOf(repo, number)?.[sec] || [];
     } catch (e) {
+      if (!current()) return [];
       if (!revision || revisionKey(entityOf(repo, number)) === revisionKey(revision)) setSec(key, sec, "error");
       emit("detail", key);
       throw e;
@@ -1028,8 +1050,9 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     checkItem(repo, number);
     syncAccount();
     const key = itemKey(repo, number);
-    return dedupe(running, `D:${key}|main`, async () => {
-      const gh = await readyClient(repo);
+    return dedupe(running, `D:${key}|main`, async current => {
+      const gh = await readyClient(repo, { background, group: `detail:${repo}` });
+      if (!current()) return detail({ repo, number });
       const known = entityOf(repo, number);
       const rp = gh.repoPath(repo);
       let resolved = kind || known?.kind || "";
@@ -1042,22 +1065,31 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const loadItem = async () => {
         setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
-        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh });
-        if (ans.status === 200 && ans.body) {
-          let raw = ans.body;
-          if (pk === "issues" && raw.pull_request) {
-            resolved = "pull";
-            const prAns = await getCond(gh, repo, gh.url(`${rp}/pulls/${number}`), { accept: HTML_TYPE, fresh });
-            if (prAns.status === 200 && prAns.body) raw = prAns.body;
-          }
+        let url = gh.url(`${rp}/${pk}/${number}`);
+        const old = known && (pk !== "pulls" || known.base?.sha) && detailOf(repo, number)?.body;
+        const tag = db.rp(repo).validators.get(url);
+        const cached = old && tag?.number === number && tag.section === "body" ? tag : null;
+        let ans = await conditional(gh.conditional, url, cached, { accept: HTML_TYPE, fresh });
+        if (pk === "issues" && ans.body?.pull_request) {
+          resolved = "pull";
+          url = gh.url(`${rp}/pulls/${number}`);
+          ans = await conditional(gh.conditional, url, null, { accept: HTML_TYPE, fresh });
+        }
+        if (!current()) return null;
+        if (ans.status === 304) {
+          if (!entityOf(repo, number)) db.putEntities(repo, [known]);
+          db.rp(repo).checkedAt.set(known, now());
+          db.putDetail(repo, number, { body: old });
+        } else {
+          const raw = ans.body;
           const slim = entities.slimItem(raw, repo);
-          if (slim) {
-            db.putEntities(repo, [slim]);
-            emit("items", key);
-          }
+          if (slim?.number !== number) throw incomplete();
+          db.putEntities(repo, [slim]);
           db.putDetail(repo, number, {
             body: { html: typeof raw.body_html === "string" ? raw.body_html : null, text: typeof raw.body === "string" ? raw.body : "" },
           });
+          db.setValidator(repo, url, ans.etag, { number, section: "body" });
+          emit("items", key);
         }
         done("item");
         return entityOf(repo, number);
@@ -1065,9 +1097,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
       const loadReviews = () => loadSection(gh, repo, number, "reviews", `/pulls/${number}/reviews`, entities.slimReview, {
         accept: HTML_TYPE,
-        background,
         fresh,
-        onDone: onSection,
+        current, onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
           ...e,
           review: entities.reviewSummary(revs, { requested: e.requested || [], requestedTeams: e.requestedTeams || [], at: now() }),
@@ -1079,21 +1110,24 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         setSec(key, "checks", "loading");
         try {
           const prevChecks = detailOf(repo, number)?.checks;
-          const chk = await fetchChecks(gh, repo, sha, {
-            group: `detail:${repo}`,
-            fresh,
-            cachedRuns: prevChecks?.sha === sha ? prevChecks.runs : null,
+          const { runs, pages } = await readChecks(gh, repo, sha, {
+            fresh, previous: cachedPages(repo, number, "checks", prevChecks?.sha === sha ? prevChecks.runs : null),
           });
-          if (sha !== entityOf(repo, number)?.head?.sha) return;
-          if (chk && !(chk.notMod && prevChecks?.sha === sha)) {
-            const summary = entities.checksSummary(chk.runs, sha, now());
-            db.putDetail(repo, number, { checks: { sha, summary, runs: chk.runs } });
-            db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
-            emit("items", key);
-          }
+          if (!current() || sha !== entityOf(repo, number)?.head?.sha) return;
+          const summary = entities.checksSummary(runs, sha, now());
+          db.putDetail(repo, number, { checks: { sha, summary, runs } });
+          savePages(repo, number, "checks", pages);
+          db.patchEntity(repo, number, e => ({ ...e, checks: summary }));
+          emit("items", key);
           done("checks");
         } catch (e) {
-          if (sha === entityOf(repo, number)?.head?.sha) done("checks", "error");
+          if (current() && sha === entityOf(repo, number)?.head?.sha) {
+            if (e?.code === "incomplete") {
+              db.patchEntity(repo, number, row => ({ ...row, checks: null }));
+              emit("items", key);
+            }
+            done("checks", "error");
+          }
           throw e;
         }
       };
@@ -1102,12 +1136,13 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const itemP = loadItem();
       const tasks = [
         itemP,
-        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, background, fresh, onDone: onSection }),
+        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, current, onDone: onSection }),
       ];
       const checked = startedAsPull && known?.head?.sha;
       if (startedAsPull) tasks.push(loadReviews());
       if (checked) tasks.push(loadChecks(checked));
       const outcomes = await Promise.allSettled(tasks);
+      if (!current()) return detail({ repo, number });
       const latest = entityOf(repo, number);
       if (latest?.kind === "pull" && (!checked || checked !== latest.head?.sha)) {
         await Promise.allSettled([!startedAsPull && loadReviews(), loadChecks(latest.head?.sha || "")]);
@@ -1123,7 +1158,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const expected = revisionKey(revision);
     const matches = () => expected && expected === revisionKey(entityOf(repo, number));
     if (!matches()) throw pullChanged();
-    const pull = await guarded(() => gh.pull(repo, number, { fresh: true }), `detail:${repo}`);
+    const pull = await gh.pull(repo, number, { fresh: true });
     if (!matches() || pull?.number !== number) throw pullChanged();
     if (revisionKey(pull) !== expected) {
       const slim = entities.slimItem(pull, repo);
@@ -1136,14 +1171,14 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return pull;
   }
 
-  function loadFiles({ repo, number } = {}, { fresh = false } = {}) {
+  function loadFiles({ repo, number } = {}, { fresh = false, background = false } = {}) {
     checkItem(repo, number);
     syncAccount();
     const revision = entityOf(repo, number);
     const key = revisionKey(revision);
     if (!key) return Promise.reject(pullChanged());
     return dedupe(running, `D:${itemKey(repo, number)}|files:${key}`, async () => loadSection(
-      await readyClient(repo), repo, number, "files", `/pulls/${number}/files`, entities.slimFile,
+      await readyClient(repo, { background, group: `detail:${repo}` }), repo, number, "files", `/pulls/${number}/files`, entities.slimFile,
       { maxPages: 10, fresh: fresh || detailOf(repo, number)?.filesRevision !== key, revision }
     ));
   }
@@ -1153,11 +1188,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (graphqlState === "unavailable") return null;
     syncAccount();
     const revision = revisionKey(entityOf(repo, number));
-    const gh = await client();
-    if (typeof gh?.graphql !== "function") return null;
     try {
+      const gh = await client({ background: true, group: `extras:${repo}` });
+      if (typeof gh?.graphql !== "function") return null;
       const q = entities.pullThreadsQuery(repo, number);
-      const parsed = entities.parsePullExtras((await guarded(() => gh.graphql(q.query, q.variables), `extras:${repo}`)).data);
+      const parsed = entities.parsePullExtras((await gh.graphql(q.query, q.variables)).data);
       if (parsed) {
         const current = entityOf(repo, number);
         if (revisionKey(current) !== revision || (revision && parsed.headSha !== current.head.sha)
@@ -1172,42 +1207,70 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
   }
 
-  async function checkDelivery(repo, number, box, entry) {
-    const gh = await readyClient(null);
+  async function postHistory(gh, repo, number, entry) {
     const review = entry.kind === "review";
     const path = review ? `/pulls/${number}/reviews` : `/issues/${number}/comments`;
-    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE, ...(!review ? { sort: "created", direction: "desc" } : {}) });
-    const res = await guarded(() => gh.conditional(url, { fresh: true, accept: FULL_TYPE }), "posts");
+    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE });
     const login = connection.state().login?.toLowerCase();
-    const match = login && Array.isArray(res.body) && res.body.some(row => row?.id && row.user?.login?.toLowerCase() === login
-      && (row.body || "").trim() === entry.body.trim() && (!review || (row.state === entry.state && row.commit_id === entry.sha)));
-    const code = match ? "post-matched" : "post-unknown";
-    if (box.read().some(e => e.id === entry.id && e.unknown)) {
-      box.replace(entry.id, { ...entry, code });
-      emit("detail", itemKey(repo, number));
-    }
-    throw Object.assign(new Error(postMessage({ ...entry, code })), { code });
+    if (!login) throw sessionChanged();
+    const text = entry.body.replace(/\r\n/g, "\n");
+    const { rows } = await readPages(gh.conditional, url, {
+      maxPages: 50, fresh: true, accept: FULL_TYPE,
+      slim(row) {
+        if (!Number.isSafeInteger(row?.id) || row.id <= 0) return null;
+        const result = { id: row.id };
+        if (!entry.unknown || row.id <= entry.seenThroughId) return result;
+        if (!row.user?.login) return null;
+        if (row.user.login.toLowerCase() !== login) return result;
+        if (review && (!row.commit_id || !row.state)) return null;
+        if (review && (row.state !== entry.state || row.commit_id !== entry.sha)) return result;
+        if (typeof row.body !== "string" && !(review && row.body == null && !text)) return null;
+        if ((row.body || "").replace(/\r\n/g, "\n") === text) result.post = review ? entities.slimReview(row) : entities.slimComment(row);
+        return result;
+      },
+    });
+    assertCurrent();
+    return { seenThroughId: Math.max(0, ...rows.map(row => row.id)), match: rows.find(row => row.post)?.post };
   }
 
-  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta, retryId }) {
+  async function checkDelivery(repo, number, box, entry, resend) {
+    const gh = await readyClient(null, { group: "posts" });
+    const { seenThroughId, match } = await postHistory(gh, repo, number, entry);
+    if (!sameValue(box.read().find(e => e.id === entry.id), entry)) throw new GitHubError("invalid");
+    if (!match && !checkOnly(entry)) return resend(seenThroughId);
+    const delivered = match && Number.isSafeInteger(entry.seenThroughId);
+    const next = delivered ? null : { ...entry, code: match ? "post-matched" : "post-missing" };
+    box.replace(entry.id, next);
+    emit("detail", itemKey(repo, number));
+    if (delivered) return match;
+    throw Object.assign(new Error(postMessage(next)), { code: next.code });
+  }
+
+  function postMutation(options) {
+    const { repo, number, failMeta, retryId } = options;
     syncAccount();
-    const key = itemKey(repo, number);
-    const box = outbox(key);
+    const box = outbox(itemKey(repo, number));
     const old = box.read().find(e => (!retryId || e.id === retryId) && e.kind === failMeta.kind && e.event === failMeta.event && e.body === failMeta.body);
     if (retryId && !old) throw new GitHubError("invalid");
     if (old && box.active.has(old.id)) {
       if (old.sha !== failMeta.sha) throw pullChanged();
       return box.active.get(old.id);
     }
-    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old));
-    if (old && retryId && old.sha !== failMeta.sha) throw pullChanged();
+    const send = seenThroughId => writePost(options, box, old, seenThroughId);
+    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old, send));
+    return send();
+  }
+
+  function writePost({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }, box, old, seenThroughId) {
+    const key = itemKey(repo, number);
     pending.id = old?.id || `pending-${require("node:crypto").randomUUID()}`;
-    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: true };
-    box.replace(entry.id, entry);
+    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: false };
+    if (!old?.unknown) box.replace(entry.id, entry);
     let posted = null, attempted = false;
     const send = async submit => {
+      box.replace(entry.id, { ...entry, seenThroughId, unknown: true });
       attempted = true;
-      const result = await guarded(submit, "posts");
+      const result = await submit();
       if (!result?.id) throw new GitHubError("failed");
       return result;
     };
@@ -1215,7 +1278,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       key: [`detail:${key}`, `item:${key}`],
       patch: (rec, lk) => (lk.startsWith("detail:") ? { ...rec, timeline: [...(rec?.timeline || []), pending] } : patchEntity(rec)),
       write: async () => {
-        const gh = await readyClient(null);
+        const gh = await readyClient(null, { group: "posts" });
+        seenThroughId ??= (await postHistory(gh, repo, number, entry)).seenThroughId;
         posted = await writeFn(gh, send);
         const f = posted.kind === "review" ? "reviews" : "comments";
         const cur = detailOf(repo, number)?.[f] || [];
@@ -1227,8 +1291,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         ? Boolean(posted && (live?.timeline || []).some(e => e.id === posted.id))
         : Boolean(posted) && settledEntity(live)),
     }).catch(e => {
-      const refused = e?.status >= 400 && e.status < 500 && e.status !== 408;
-      if (valid() && (!attempted || refused)) box.replace(entry.id, { ...entry, unknown: false, code: errCode(e) });
+      const refused = e?.notSent || (e?.status >= 300 && e.status < 500 && e.status !== 408);
+      if (valid() && (attempted ? refused : !old?.unknown)) box.replace(entry.id, { ...entry, code: errCode(e) });
       throw e;
     }).finally(() => {
       box.active.delete(entry.id);
@@ -1238,24 +1302,39 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return job;
   }
 
+  async function ensureInbox() {
+    const part = db.ip();
+    if (!part || part.loaded) return part?.value || null;
+    const starting = !part.loading;
+    await db.inboxReady();
+    if (starting && !part.retired && part.value?.rows.length) emit("inbox");
+    return part.value;
+  }
+
   const ensureCards = () => (cardsLoading && cardsAccount === db.account
     ? cardsLoading
     : (cardsAccount = db.account, cardsLoading = db.cardsReady().then(() => emit("cards")).catch(() => null)));
+
+  function cardHit(card, fetchedAt = 0) {
+    return card ? { ...card, fetchedAt, stale: !fetchedAt || now() - fetchedAt >= CARD_REUSE_MS } : null;
+  }
 
   function lookup(url) {
     const at = parseCardUrl(url);
     if (!at || !isCardBaseCompatible(curSession().apiBase, { allowLoopbackHttp: loopbackHttpAllowed() })) return null;
     if (!syncAccount()) return null;
     const cp = db.cp(false);
-    if (!cp?.loaded) { void ensureCards(); return null; }
-    let best = at.kind === "issue" || at.kind === "pull" ? entities.cardOf(entityOf(at.repo, at.number)) : null;
-    const stored = cp.cards.get(cardKey(at))?.card || null;
-    if (stored && (!best || String(stored.updated || "") > String(best.updated || ""))) best = stored;
-    if (!best && at.kind === "commit" && at.sha.length < 40) {
+    if (!cp?.loaded) void ensureCards();
+    const row = at.number ? entityOf(at.repo, at.number) : null;
+    const hit = row && cardHit(entities.cardOf(row), db.rp(at.repo).checkedAt.get(row));
+    let stored = cp?.cards.get(cardKey(at));
+    if (!stored && cp && at.kind === "commit" && at.sha.length < 40) {
       const pfx = `${at.repo.toLowerCase()}@${at.sha}`;
-      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { best = e.card; break; }
+      for (const [k, e] of cp.cards) if (k.startsWith(pfx)) { stored = e; break; }
     }
-    return best;
+    const card = cardHit(stored?.card, stored?.at);
+    if (!card || !hit) return card || hit;
+    return card.updated > hit.updated || (card.updated === hit.updated && card.fetchedAt >= hit.fetchedAt) ? card : hit;
   }
 
   async function fetchCard(url, opts = {}) {
@@ -1269,30 +1348,29 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     if (!opts?.force) {
       const m = cardMemo.get(key);
       if (m?.gone && now() - m.gone.at < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
-      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || m.card || null;
+      if (m?.fetchedAt && now() - m.fetchedAt < CARD_REUSE_MS) return lookup(url) || cardHit(m.card, m.fetchedAt);
       syncAccount();
       await ensureCards();
       const s = db.cp(false)?.cards.get(key) || null;
-      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || s.card;
+      if (s?.card && now() - (+s.at || 0) < CARD_REUSE_MS) return lookup(url) || cardHit(s.card, s.at);
     }
     if (!valid()) return null;
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
-        const gh = await client();
+        const gh = await client({ background: !opts?.force, group: "cards" });
         if (!gh) return { card: null };
         await ensureCards();
-        gate("core", { group: "cards" });
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
         const s = db.cp(false)?.cards.get(key) || null;
-        const ans = await guarded(() => gh.conditional(gh.url(path), { etag: s?.etag || "" }), "cards");
+        const ans = await conditional(gh.conditional, gh.url(path), s?.card ? s : null);
         const card = ans.status === 304 && s ? s.card : cardSummary(ans.body, at);
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
           if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
         }
-        return { card };
+        return { card: card && lookup(url) };
       } catch (e) {
         if (!QUIET_FAILURES.has(errCode(e))) logger?.warn?.("projects.fetch-failed", { code: errCode(e) });
         if (e?.code === "access" && (e.status === 404 || e.status === 410)) {
@@ -1328,7 +1406,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     loadDetail,
     loadFiles,
     loadExtras,
-    invalidateItem: (repo, n) => db.dropValidators(repo, u => u.includes(`/${n}`) || u.endsWith("/pulls") || u.endsWith("/issues")),
+    invalidateItem,
     async comment({ repo, number, body, retryId }) {
       checkItem(repo, number);
       const text = String(body || "");
@@ -1353,11 +1431,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     async mergePull({ repo, number, method, revision }) {
       checkItem(repo, number);
-      const gh = await readyClient(repo);
+      const gh = await readyClient(repo, { group: "posts" });
       const pull = await verifyPull(gh, repo, number, revision);
       if (pull.state !== "open" || pull.draft) throw pullChanged();
       try {
-        const result = await guarded(() => gh.mergePull(repo, number, { method, sha: pull.head.sha }), "posts");
+        const result = await gh.mergePull(repo, number, { method, sha: pull.head.sha });
         if (result?.merged !== true) throw new Error(t("GitHub did not merge the pull request."));
       } catch (error) {
         if (error?.status !== 409) throw error;
@@ -1378,7 +1456,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const login = viewer.toLowerCase();
       const known = entityOf(repo, number);
       if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
-        throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+        throw new GitHubError("review-unavailable");
       }
       const pending = { kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
       const opinion = state !== "COMMENTED";
@@ -1391,7 +1469,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           requested: req,
           review: entities.reviewSummary(
             Object.entries(latest).map(([author, v]) => ({ author, state: v })),
-            { requested: req, requestedTeams: e?.requestedTeams || [], at: now() }
+            { requested: req, requestedTeams: e?.requestedTeams || [], at: now(), participants: [...(e?.review?.reviewedBy || []), login] }
           ),
         };
       };
@@ -1406,7 +1484,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         writeFn: async (gh, send) => {
           const p = await verifyPull(gh, repo, number, revision);
           if (event !== "COMMENT" && (p.state !== "open" || String(p.user?.login || "").toLowerCase() === login)) {
-            throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+            throw new GitHubError("review-unavailable");
           }
           const ans = await send(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }));
           db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));
@@ -1434,12 +1512,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           || !tracker.allows("core", { background: true, group: "heads" })) {
           return null;
         }
-        const gh = await client();
+        const gh = await client({ background: true, group: "heads" });
         if (!gh) return null;
         const k = `${repoKey(repo)}|${branch}`;
         const prev = heads.get(k);
         const refPath = String(branch).split("/").map(encodeURIComponent).join("/");
-        const ans = await guarded(() => gh.conditional(gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), { etag: prev?.etag || "" }), "heads");
+        const ans = await conditional(gh.conditional, gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), prev?.sha ? prev : null);
         const notMod = ans.status === 304 && Boolean(prev);
         const sha = notMod ? prev.sha : String(ans.body?.object?.sha || "");
         if (!SHA_RE.test(sha)) return null;
@@ -1452,33 +1530,32 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     inbox() {
       syncAccount();
-      const v = db.ip(false)?.value || null;
-      if (!v) void db.inboxReady().then(() => emit("inbox"), () => {});
+      const part = db.ip();
+      if (part && !part.loaded && !part.loading) void ensureInbox().catch(() => {});
+      const v = part?.value;
       return v ? { rows: v.rows, fetchedAt: v.fetchedAt } : null;
     },
     reviewRequests({ repos = [] } = {}, { background = true } = {}) {
       return dedupe(running, "inbox", async () => {
         const wanted = [...new Set((Array.isArray(repos) ? repos : []).filter(r => REPO_RE.test(String(r || ""))).map(String))];
         syncAccount();
-        const gh = wanted.length && connected() ? await client() : null;
+        const gh = wanted.length && connected() ? await client({ background, group: "inbox" }) : null;
         if (!gh) return null;
-        await db.inboxReady();
-        const prev = db.ip(false)?.value || null;
+        const prev = await ensureInbox();
         const used = {};
         const rows = new Map();
-        for (let i = 0; i < wanted.length; i += 10) {
-          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...wanted.slice(i, i + 10).map(r => `repo:${r}`)].join(" ");
-          const url = gh.url("/search/issues", { q, per_page: 50, sort: "updated", order: "desc" });
-          gate("search", { background, group: "inbox" });
-          const st = prev?.validators?.[url];
-          const ans = await guarded(() => gh.conditional(url, { etag: st?.etag || "" }), "inbox");
-          const found = ans.status === 304 && st
-            ? st.rows
-            : (Array.isArray(ans.body?.items) ? ans.body.items : []).map(entities.inboxRowOf).filter(Boolean);
-          used[url] = { etag: ans.etag || "", rows: found };
-          for (const r of found) rows.set(r.id, r);
+        for (let i = 0; i < wanted.length; i += INBOX_GROUP) {
+          const group = wanted.slice(i, i + INBOX_GROUP);
+          const q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...group.map(r => `repo:${r}`)].join(" ");
+          const url = gh.url("/search/issues", { q, per_page: SEARCH_PAGE_SIZE, sort: "updated", order: "desc" });
+          const result = await readPages(gh.conditional, url, {
+            maxPages: INBOX_LIMIT / SEARCH_PAGE_SIZE, limit: INBOX_LIMIT, truncate: true,
+            field: "items", slim: entities.inboxRowOf, previous: u => prev?.validators?.[u],
+          });
+          for (const page of result.pages) used[page.url] = page;
+          for (const row of result.rows) rows.set(row.id, row);
         }
-        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        const sorted = [...rows.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, INBOX_LIMIT);
         db.putInbox({ rows: sorted, fetchedAt: now(), validators: used });
         if (!sameValue(sorted, prev?.rows || null)) emit("inbox");
         return sorted;
@@ -1536,8 +1613,8 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
 
   async function cond(gh, url, fn) {
     const st = model.validators[url];
-    const ans = await gh.conditional(url, { etag: st?.etag || "" });
-    if (ans.status === 304 && st) return st.value;
+    const ans = await conditional(gh.conditional, url, st?.value ? st : null);
+    if (ans.status === 304) return st.value;
     const val = fn(ans.body);
     if (ans.etag) model.validators[url] = { etag: ans.etag, value: val };
     else delete model.validators[url];
@@ -1549,8 +1626,8 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     sync();
     touched.set(key, String(repo));
     const st = plugin.data.status();
-    if (background && (st.offline || (Number.isFinite(st.rate?.core?.remaining) && st.rate.core.remaining <= 50))) return get(repo);
-    const gh = await plugin.data.client();
+    if (background && st.offline) return get(repo);
+    const gh = await plugin.data.client({ background, group: `branch:${repo}` });
     if (!gh) return get(repo);
     const loadedFor = account;
     const base = gh.repoPath(repo);
@@ -1564,15 +1641,19 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
       sha: String(b?.commit?.sha || ""),
       at: String(b?.commit?.commit?.committer?.date || b?.commit?.commit?.author?.date || "") || null,
     }));
-    let checks = null;
+    let checks = null, pages = [];
     if (SHA_RE.test(head.sha)) {
-      const [runs, statuses] = await Promise.all([
-        cond(gh, gh.url(`${base}/commits/${head.sha}/check-runs`, { per_page: PAGE_SIZE }), b => (Array.isArray(b?.check_runs) ? b.check_runs : []).map(entities.slimCheckRun).filter(Boolean)),
-        cond(gh, gh.url(`${base}/commits/${head.sha}/status`), b => (Array.isArray(b?.statuses) ? b.statuses : []).map(entities.slimStatus).filter(Boolean)),
-      ]);
-      checks = entities.checksSummary([...runs, ...statuses], head.sha, now());
+      try {
+        const answer = await readChecks(gh, repo, head.sha, { previous: url => model.validators[url] });
+        checks = entities.checksSummary(answer.runs, head.sha, now());
+        pages = answer.pages;
+      } catch (error) {
+        if (error?.code !== "incomplete") throw error;
+        checks = { ...entities.checksSummary([], head.sha, now()), incomplete: true };
+      }
     }
     if (account !== loadedFor) return get(repo);
+    for (const page of pages) model.validators[page.url] = { ...page, repo: key };
     const state = { repo: String(repo), defaultBranch: branch, private: info.private, pushedAt: info.pushedAt, head: { ...head, checks }, fetchedAt: now() };
     const prev = model.repos[key];
     model.repos[key] = state;
@@ -1581,7 +1662,7 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
     const kept = new Set(Object.keys(model.repos));
     for (const u of Object.keys(model.validators)) {
       const m = /\/repos\/([^/]+)\/([^/?]+)/.exec(u);
-      const rk = m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "";
+      const rk = model.validators[u]?.repo || (m ? `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase() : "");
       const cm = /\/commits\/([0-9a-f]{40})\//i.exec(u);
       if (!rk || !kept.has(rk) || (cm && cm[1].toLowerCase() !== String(model.repos[rk]?.head?.sha || "").toLowerCase())) {
         delete model.validators[u];

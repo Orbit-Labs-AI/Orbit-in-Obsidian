@@ -394,6 +394,23 @@ test("an edit that fails after its thread was closed says so, and its words are 
   assert.equal(scene.form(later)?.getValue(), "Short, now rewritten at length");
 });
 
+test("a thread that is closed and opened again while an edit is being written closes its form when the edit lands", async () => {
+  let land = null;
+  const { scene, device, view, save } = await editing({ edit: (id, patch, write) => new Promise(resolve => { land = () => resolve(write(id, patch)); }) });
+  scene.form(view).type("Short, now rewritten at length");
+  await save();
+  view();
+  const again = scene.open(device.replies);
+  await settle();
+  land();
+  await settle();
+  assert.equal(scene.records[1].values.text, "Short, now rewritten at length");
+  assert.equal(scene.form(again) === undefined, true);
+  assert.equal(scene.doc.body.querySelector(".orbit-ui-toast"), null);
+  device.keeper.flush();
+  assert.equal(scene.stored(), null);
+});
+
 test("leaving an edit without a change asks nothing", async () => {
   const { scene } = await editing();
   scene.composer().options.onEscape();
