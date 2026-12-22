@@ -46,6 +46,51 @@ test("the store shares requests, caps parallelism, caches and expires failures",
   assert.equal(store.peek(post("13")), null, "and retried after a minute");
 });
 
+test("moving the clock back neither blocks a retry nor extends the next failure's delay", (t) => {
+  const { clock, CardStore, post } = postStore(t);
+  const store = new CardStore(null, () => {});
+  store.fail(post("1"), "error");
+  store.fail(post("2"), "gone");
+  clock.shiftWallClock(-3600e3);
+  clock.advanceSync(120e3);
+  assert.equal(store.peek(post("1")), null);
+  store.fail(post("1"), "error");
+  store.trim();
+  assert.ok(!store.failures.has("x:2"));
+  assert.equal(store.peek(post("1")).state, "error");
+  clock.advanceSync(60e3);
+  assert.equal(store.peek(post("1")), null);
+});
+
+test("moving the clock back keeps saved posts visible but due for refresh when online", async (t) => {
+  const { clock, network, CardStore, post } = postStore(t);
+  network.route("GET", () => true, { json: { ...fixtures.reply, id_str: "21" } });
+  const store = new CardStore(null, () => {});
+  await store.load(post("21"));
+  const reloaded = new CardStore(store.toJSON(), () => {});
+  assert.equal(reloaded.peek(post("21")).stale, false);
+  clock.shiftWallClock(-3600e3);
+  assert.equal(reloaded.peek(post("21")).stale, true);
+  reloaded.offline = true;
+  assert.equal(reloaded.peek(post("21")).stale, false);
+});
+
+for (const field of ["fetchedAt", "checkedAt"]) {
+  test(`moving the clock back marks a Projects ${field} hit stale for both display and fetch`, async (t) => {
+    const { clock, app, source } = cards(t);
+    const ref = source("registry").resolve("https://github.com/acme/tool/issues/1", true);
+    const cached = { title: "Cached", [field]: clock.now(), stale: false };
+    app.plugins.plugins["orbit-projects"] = { api: {
+      connected: () => true, lookup: () => cached, fetchCard: async () => ({ title: "Fresh" }),
+    } };
+    assert.equal(ref.provider.local(ref, app).stale, false);
+    assert.equal((await ref.provider.fetch(ref, { app })).data.title, "Cached");
+    clock.shiftWallClock(-3600e3);
+    assert.equal(ref.provider.local(ref, app).stale, true);
+    assert.equal((await ref.provider.fetch(ref, { app })).data.title, "Fresh");
+  });
+}
+
 test("saved posts survive a reload; other cache schemas are dropped", async (t) => {
   const { network, CardStore, post } = postStore(t);
   network.route("GET", () => true, { json: { ...fixtures.reply, id_str: "21" } });

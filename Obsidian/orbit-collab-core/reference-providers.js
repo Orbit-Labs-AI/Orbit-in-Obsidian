@@ -1,6 +1,7 @@
 "use strict";
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
+const { waitsFor } = require("../orbit-core/collab/review-waits");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { KIND, T, O, A } = require("./lifecycle-records");
 
@@ -170,6 +171,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
     if (!ub) continue;
     const users = [...(g.usersOf.get(k) || [])].filter(u => rem.has(u)).map(dp);
     if (ua) attachments.shared.push({ key: k, path: n.path, before: ub, after: ua, users });
+    else if (g.unchecked?.length) attachments.unchecked = g.unchecked;
     else {
       const v = exp.get("attachment:" + k), no = refused(n.path);
       const choice = no || v === "keep" ? "keep" : v === "archive" || (v === "delete" && action === "delete") ? v : "archive";
@@ -181,7 +183,7 @@ function plan(g, { action = "archive", paths = [], choices = new Map(), facts = 
   for (const a of attachments.collected) { counts.attachments.items++; counts.attachments[a.choice]++; }
   return {
     action, documents: [...rem].map(k => g.docs.get(k)).filter(Boolean).map(({ path, state }) => ({ path, state })),
-    items, shared, attachments, links, counts, affected: items.length > 0 || attachments.collected.some(a => !a.locked),
+    items, shared, attachments, links, counts, affected: items.length > 0 || Boolean(attachments.unchecked) || attachments.collected.some(a => !a.locked),
   };
 }
 
@@ -241,7 +243,7 @@ function scan(g, { facts = {} } = {}) {
       out.push({ type: "leak", key: k, kind: n.kind, id: n.id, reason: r, written: n.written, owner: n.owner || n.incharge });
     }
   }
-  for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
+  if (!g.unchecked?.length) for (const d of g.docs.values()) if (d.attachment && d.state === "live" && !d.managed && !attUsers(g, d.key, st.docLive)) {
     out.push({ type: "orphan-attachment", path: d.path, users: [...(g.usersOf.get(d.key) || [])].map(u => g.docs.get(u)?.path || u) });
   }
   return out;
@@ -296,7 +298,7 @@ function builtInProviders() {
   const K = keyOf, ks = (k, xs) => A(xs).map(x => K(k, x));
   return [
     def("task", "tasks", "person", c => {
-      const all = nat(c), recs = all.filter(r => r.nativeKind === "task" || (!r.nativeKind && r.kind === "task"));
+      const all = nat(c), recs = all.filter(r => nk(r) === "task");
       const seen = new Set(recs.map(r => r.id));
       const jt = J(c, "task").filter(r => r && !seen.has(r.id)), kids = new Map();
       for (const r of [...all, ...jt]) { const p = T(r.parentId || r.values?.parentId); if (p) push(kids, p, r.id); }
@@ -366,7 +368,11 @@ function builtInProviders() {
         for (const l of A(ps).slice(0, 50)) if (typeof l === "string" && l) o.push({ id: `${K(k, id)}>${l}`, owner: l, people: [l], of: K(k, id), may: NK });
       };
       for (const r of actNat(c)) put(nk(r), r.id, r.assignees);
-      for (const r of A(c.reviews)) if (r && T(r.path) && (r.state === "requested" || r.state === "changes-requested")) put("review", r.path, r.reviewers);
+      for (const r of A(c.reviews)) if (r && T(r.path)) {
+        const info = { ...r, reviewers: A(r.reviewers), authors: A(r.authors) };
+        const people = new Set([...info.reviewers, ...info.authors, r.requester]);
+        put("review", r.path, [...people].filter(actor => waitsFor(info, actor, r.requester)));
+      }
       for (const r of openDec(c)) put("decision", r.id, r.values?.eligible);
       return o;
     }),
@@ -411,7 +417,7 @@ function graphOf(c, reg) {
     note(e.to, { attachment: e.attachment === true });
     (e.attachment ? uses : links).push({ from: e.from, to: e.to });
   }
-  return buildGraph({ documents: [...docs.values()], records, links, uses });
+  return { ...buildGraph({ documents: [...docs.values()], records, links, uses }), unchecked: A(c.unchecked), canvasChange: c.canvasChange };
 }
 
 const _ = { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: todayIso, KIND };

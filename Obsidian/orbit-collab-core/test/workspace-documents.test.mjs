@@ -77,6 +77,25 @@ describe("a page's permission, priority and pinned ID on Board and for agents", 
     assert.equal(items(alice)[0].values.permission, "participants");
   });
 
+  it("an agent can guard a document update against a policy change that left the text unchanged", async t => {
+    const { devices: [alice, bob], exchange } = await team(t, { [PLAN]: page(BODY) }, ["alice", "bob"], { admins: ["bob"] });
+    const { dispatchRequest } = alice.load("orbit-identity/src/request-router.js");
+    alice.plugin.assertActive = () => assert.ok(!alice.plugin.disposed);
+    const query = async () => (await dispatchRequest(alice.plugin, { operation: "workspace.query" }, {})).find(row => row.source.path === PLAN).source;
+    const shown = await query(), request = { operation: "document.update", path: PLAN, patch: { permission: "team" }, expectedHash: shown.documentHash };
+    await change(bob, PLAN, { permission: "owner" });
+    await exchange();
+    await assert.rejects(dispatchRequest(alice.plugin, { ...request, policyRevision: "" }, {}), { code: "CONFLICT" });
+    assert.equal(shown.policyRevision, "");
+    const current = await query();
+    assert.equal(current.documentHash, shown.documentHash);
+    assert.equal(current.policyRevision, alice.documents.readDocument(alice.app, PLAN).revision);
+    assert.equal(alice.documents.readDocument(alice.app, PLAN).permission, "owner");
+    const saved = await dispatchRequest(alice.plugin, { ...request, policyRevision: current.policyRevision }, {});
+    assert.notEqual(saved.policyRevision, current.policyRevision);
+    assert.equal((await query()).policyRevision, saved.policyRevision);
+  });
+
   it("belong to the owner: nobody else opens or restricts the page, here or with a line of their own", async t => {
     const { devices: [alice, bob], exchange } = await team(t, { [PLAN]: page(BODY) });
     await change(alice, PLAN, { permission: "owner" });
@@ -84,6 +103,62 @@ describe("a page's permission, priority and pinned ID on Board and for agents", 
     await assert.rejects(change(bob, PLAN, { permission: "team" }), /permission/);
     await assert.rejects(change(bob, PLAN, { priority: "low" }), /permission/);
     assert.deepEqual(bob.paths(FOLDER).filter(path => path.includes("/bob--")), []);
+  });
+});
+
+describe("updating a document task and its shared settings together", () => {
+  const initial = page(BODY, "Author: [alice]\nOwner: alice\norbit_kind: document-task"), patch = { permission: "team", status: "in-review" };
+  async function restricted(t) {
+    const { devices: [alice] } = await team(t, { [PLAN]: initial }, ["alice"]);
+    const result = await change(alice, PLAN, { permission: "owner" });
+    const update = (fields = patch, revision = result.policyRevision) => alice.workspace.updateDocument(PLAN, fields, result.documentHash, { policyRevision: revision });
+    const policy = () => alice.documents.readDocument(alice.app, PLAN).permission;
+    return { alice, update, policy };
+  }
+
+  it("a refused note write leaves the permission and the text untouched", async t => {
+    const { alice, update, policy } = await restricted(t);
+    alice.gate.faults.fail("process", { path: PLAN, code: "EBUSY" });
+    await assert.rejects(update(), { code: "EBUSY" });
+    assert.deepEqual([alice.textOf(PLAN), policy()], [initial, "owner"]);
+  });
+
+  it("text added just before the note write survives and no permission is changed", async t => {
+    const { alice, update, policy } = await restricted(t);
+    const edited = initial + "Keep this sentence.\n";
+    alice.gate.faults.before("process", { path: PLAN }, () => alice.put(PLAN, edited));
+    await assert.rejects(update(), /Document changed/);
+    assert.deepEqual([alice.textOf(PLAN), policy()], [edited, "owner"]);
+  });
+
+  it("a stale policy revision refuses even a status change before the page is written", async t => {
+    const { alice, update, policy } = await restricted(t);
+    for (const fields of [patch, { status: "in-review" }]) await assert.rejects(update(fields, ""), { code: "CONFLICT" });
+    assert.deepEqual([alice.textOf(PLAN), policy()], [initial, "owner"]);
+  });
+
+  it("when the record cannot be written, the caller learns that the note was saved", async t => {
+    const { alice, update, policy } = await restricted(t);
+    alice.gate.faults.fail("append", { path: /tasks-db\//, code: "ENOSPC" });
+    await assert.rejects(update(), /note was saved.*shared settings/i);
+    assert.match(alice.textOf(PLAN), /orbit_status: in-review/);
+    assert.equal(policy(), "owner");
+  });
+
+  it("a new record between the writes survives and the partial result keeps its conflict code", async t => {
+    const { alice, update, policy } = await restricted(t);
+    alice.gate.faults.after("process", { path: PLAN }, () => alice.documents.taskStoreOf(alice.app).saveDocument(PLAN, { priority: "urgent" }));
+    await assert.rejects(update(), { code: "CONFLICT", message: /note was saved.*shared settings/i });
+    assert.match(alice.textOf(PLAN), /orbit_status: in-review/);
+    assert.deepEqual([policy(), alice.documents.readDocument(alice.app, PLAN).priority], ["owner", "urgent"]);
+  });
+
+  it("a second edit between the two writes is kept, and the page stays restricted", async t => {
+    const { alice, update, policy } = await restricted(t);
+    alice.gate.faults.after("process", { path: PLAN }, () => alice.put(PLAN, alice.textOf(PLAN) + "Newer text.\n"));
+    await assert.rejects(update(), /note was saved.*shared settings/i);
+    assert.match(alice.textOf(PLAN), /Newer text\.\n$/);
+    assert.equal(policy(), "owner");
   });
 });
 

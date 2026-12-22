@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { syncNow, waitSynced, writeNote, readDisk, exists, diskPath, git, sleep, pollUntil, reloadPlugins } from '../lib.mjs';
 
 const DIR = '产品与研发/生命周期';
-const A = DIR + '/甲 文档.md', B = DIR + '/乙.md', C = DIR + '/丙.md', D = DIR + '/丁.md', E = DIR + '/戊.md';
+const A = DIR + '/甲 文档.md', B = DIR + '/乙.md', C = DIR + '/丙.md', D = DIR + '/丁.md', E = DIR + '/戊.md', F = DIR + '/己.md';
 const IMG_A = DIR + '/lc-only-a.png', IMG_SHARED = DIR + '/lc-shared.png';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const request = (host, input) => host.eval(async input => {
@@ -55,6 +55,7 @@ export default {
       await writeNote(maint, C, '# 丙\n\n正文。\n');
       await writeNote(maint, D, '# 丁\n\n正文。\n');
       await writeNote(maint, E, '# 戊\n\n正文。\n');
+      await writeNote(maint, F, '# 己\n\n正文。\n');
       await until(() => maint.eval((a, b) => Boolean(window.app.vault.getAbstractFileByPath(a) && window.app.vault.getAbstractFileByPath(b)), IMG_A, IMG_SHARED));
       await request(maint, { operation: 'workspace.scan' });
     });
@@ -222,7 +223,7 @@ export default {
       ctx.check('and writes no operation', ((await operations(maint)).value?.length || 0) === before);
     });
 
-    await ctx.step('delete through the bridge and resume a planned operation after a reload', async () => {
+    await ctx.step('delete through the bridge, and what the next start does with an operation that was cut short', async () => {
       const dry = await request(maint, { operation: 'document.delete', paths: [C] });
       ctx.check('document.delete dry run returns the impact without writing', dry.ok && dry.value.dryRun === true && Array.isArray(dry.value.impact?.items), dry.ok ? { items: dry.value.impact.items.length, shared: dry.value.impact.shared.length } : dry.error);
       const applied = await request(maint, { operation: 'document.delete', paths: [C], dryRun: false, agent: { harness: 'Claude Code', model: 'Opus 5.5' } });
@@ -230,18 +231,25 @@ export default {
       const state = await maint.eval(path => window.app.plugins.plugins['orbit-identity'].api.references.linkState(path.split('/').pop().replace(/\.md$/, ''), ''), C);
       ctx.check('a link to 丙 now reads as deleted from the tombstone', state === 'deleted', state);
       const planned = await maint.eval(async path => {
-        const plugin = window.app.plugins.plugins['orbit-identity'];
-        const service = plugin.referencesService();
-        const ops = { id: crypto.randomUUID(), at: new Date().toISOString() };
-        const record = { schema: 1, id: ops.id, action: 'archive', actor: plugin.getActor(), device: plugin.deviceId(), at: ops.at, state: 'planned', documents: [{ path, to: '', documentId: '' }], items: [], attachments: [], supersedes: [], restores: [], errors: [] };
-        const top = window.app.vault.getRoot().children.find(child => /^archive$/i.test(child.name))?.name || 'Archive';
-        record.documents[0].to = top + '/resume-test/' + path;
-        await service.writeOp(record);
-        return { id: ops.id, to: record.documents[0].to };
+        const service = window.app.plugins.plugins['orbit-identity'].referencesService();
+        service.sched = () => {};
+        service.take = () => Promise.reject(Object.assign(new Error('The program ends here.'), { isHalt: true }));
+        const answer = await service.apply({ action: 'archive', paths: [path] }).then(() => 'done', error => error.message);
+        const { id, state, documents: [{ to }] } = service.operations().filter(op => op.documents[0].path === path).at(-1);
+        return { id, state, to, answer };
       }, E);
+      ctx.check('an archive that is cut short before the page moves leaves its plan and the page', planned.state === 'planned' && planned.answer === 'The program ends here.' && await exists(ctx.device('maint'), E), planned);
+      const older = await maint.eval(async path => {
+        const plugin = window.app.plugins.plugins['orbit-identity'], id = crypto.randomUUID();
+        const top = window.app.vault.getRoot().children.find(child => /^archive$/i.test(child.name))?.name || 'Archive', to = top + '/resume-test/' + path;
+        await plugin.referencesService().writeOp({ schema: 1, id, action: 'archive', actor: plugin.getActor(), device: plugin.deviceId(), at: new Date().toISOString(), state: 'planned', documents: [{ path, to, documentId: '' }], items: [], attachments: [], supersedes: [], restores: [], errors: [] });
+        return { id, to };
+      }, F);
       await reloadPlugins(maint, ['orbit-identity']);
-      const resumed = await until(async () => { const list = (await operations(maint)).value || []; const op = list.find(entry => entry.id === planned.id); return op && op.state !== 'planned' ? op : null; }, 60, 1000);
-      ctx.check('a planned operation left by a crash is resumed after the reload', resumed?.state === 'applied' && await exists(ctx.device('maint'), planned.to) && !(await exists(ctx.device('maint'), E)), resumed ? { state: resumed.state, errors: resumed.errors, moved: await exists(ctx.device('maint'), planned.to) } : 'still planned');
+      const ended = async id => until(async () => { const op = ((await operations(maint)).value || []).find(entry => entry.id === id); return op && op.state !== 'planned' ? op : null; }, 60, 1000);
+      const resumed = await ended(planned.id), refused = await ended(older.id);
+      ctx.check('the next start finishes the plan of a page that is unchanged', resumed?.state === 'applied' && await exists(ctx.device('maint'), planned.to) && !(await exists(ctx.device('maint'), E)), resumed ? { state: resumed.state, errors: resumed.errors, moved: await exists(ctx.device('maint'), planned.to) } : 'still planned');
+      ctx.check('a plan of an earlier build, which does not say what the page held, moves nothing', refused?.state === 'rolled-back' && await exists(ctx.device('maint'), F) && !(await exists(ctx.device('maint'), older.to)), refused ? { state: refused.state, errors: refused.errors } : 'still planned');
     });
 
     await ctx.step('scan and collect report without touching what people wrote', async () => {

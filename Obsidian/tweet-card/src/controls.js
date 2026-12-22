@@ -38,7 +38,8 @@ function isManagedVault(plugin) {
   return Boolean(typeof vault?.getAbstractFileByPath === 'function' && managedMarkers(app).some((p) => vault.getAbstractFileByPath(p)));
 }
 
-const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
+const inOwnText = (host) => Boolean(host.orbitCard?.where?.view || host.orbitCard?.where?.inPage?.(host));
+const resizable = (host) => inOwnText(host) && Boolean(host.orbitCard.where.view || /\.md$/i.test(host.orbitCard.where.sourcePath));
 
 function editorTarget(info) {
   return tryGet(() => {
@@ -118,8 +119,9 @@ async function editLine(plugin, host, accept, edit) {
   if (!ref || !host.isConnected) return false;
   const matches = link => sameUrl(link.url, ref.url) && accept(link);
   try {
-    if (!where?.view) {
-      return await rewriteNote(plugin, where?.sourcePath, (lines, text) => {
+    if (!inOwnText(host)) throw refused(noMatch());
+    if (!where.view) {
+      return await rewriteNote(plugin, where.sourcePath, (lines, text) => {
         const sec = where.section;
         const section = sec && sectionDigest(lf(text)) === sec.digest ? sec : null;
         const found = uniqueLink(lines, section, matches);

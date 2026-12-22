@@ -24,7 +24,7 @@ const DETAIL_CODES = Object.freeze({
 const STABLE = new Set(Object.keys(REQUEST_CODES));
 
 function requestRefusal(message, code, extra = {}) {
-  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", ...extra });
+  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", memberMessage: message, ...extra });
 }
 
 function stableCode(code) {

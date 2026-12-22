@@ -39,7 +39,7 @@ describe("each file is looked at again right before it goes", () => {
     const device = await startDevice(t, { [PLAN]: "![[Attachments/plan.png]]\n", [PICTURE]: "old" });
     device.gate.faults.after("trash", { path: PLAN }, () => device.put(PICTURE, "new"));
     const { operation } = await remove(device, [PLAN], { choices: { ["attachment:" + PICTURE]: "delete" } });
-    assert.deepEqual([device.has(PLAN), device.textOf(PICTURE), operation.attachments[0].choice, operation.errors[0].target], [false, "new", "keep", PICTURE]);
+    assert.deepEqual([device.has(PLAN), device.textOf(PICTURE), operation.attachments[0].choice, operation.errors[0]?.target], [false, "new", "keep", PICTURE]);
   });
 
   it("a picture stays when another page shows it by now, or when a page that may show it was replaced", async t => {
@@ -83,23 +83,22 @@ describe("each file is looked at again right before it goes", () => {
     await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
     device.gate.faults.after("read", { path: PLAN }, () => device.put(PLAN, FOREIGN));
     const answer = await device.service.intercept("delete", [device.file(PLAN)], { quiet: true });
-    assert.match(answer.failed.message, /changed in the meantime/);
+    assert.match(answer?.failed?.message || "", /changed in the meantime/);
     assert.equal(device.textOf(PLAN), FOREIGN);
   });
 });
 
 describe("what counts as a change", () => {
-  it("a changed property keeps the page, and the date and the author that Orbit sets itself do not", async t => {
-    const before = "---\nupdated: 2026-12-01\nAuthor:\n  - bob\norder: approved\n---\n# Order\n";
-    for (const [after, goes] of [
-      [before.replace("2026-12-01", "2026-12-22").replace("  - bob\n", "  - bob\n  - alice\n"), true],
-      [before.replace("approved", "cancelled by the customer"), false],
-      [before.replace("  - bob\n", "  - bob\n  - carol\n"), false],
-    ]) {
-      const device = await startDevice(t, { [PLAN]: before }), shown = await device.service.impact({ action: "delete", paths: [PLAN] });
-      device.put(PLAN, after);
+  it("the date and the author that Orbit still owes an edited page are written before the member is asked, and any later change of a property keeps the page", async t => {
+    const before = "---\nupdated: 2026-12-01\nAuthor:\n  - bob\norder: approved\n---\n# Order\n", stamped = before.replace("2026-12-01", "2026-12-22").replace("  - bob\n", "  - bob\n  - alice\n");
+    for (const [change, goes] of [[text => text, true], [text => text.replace("approved", "cancelled by the customer"), false], [text => text.replace("  - alice\n", "  - alice\n  - carol\n"), false]]) {
+      const device = await startDevice(t, { [PLAN]: before }), editor = openInEditor(device, PLAN, before);
+      device.plugin.extension.settleContribution = async file => { if (file.path === PLAN) editor.text = stamped; };
+      const shown = await device.service.impact({ action: "delete", paths: [PLAN] });
+      assert.equal(device.textOf(PLAN), stamped);
+      if (!goes) { device.leaves.length = 0; device.put(PLAN, change(stamped)); }
       const result = await remove(device, [PLAN], { shown }).then(() => true, () => false);
-      assert.deepEqual([result, device.textOf(PLAN)], goes ? [true, null] : [false, after]);
+      assert.deepEqual([result, device.textOf(PLAN)], goes ? [true, null] : [false, change(stamped)]);
     }
   });
 
@@ -123,6 +122,7 @@ describe("what counts as a change", () => {
     });
     const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md", "Notes/board.canvas"] });
     assert.deepEqual([operation.state, operation.errors, device.paths("Notes/")], ["applied", [], []]);
+    assert.equal(new Set(operation.documents.map(entry => entry.documentId)).size, 3, "the three archived pages stay distinguishable after their links change");
   });
 
   it("a page whose link was rewritten and whose text was edited too stays where it is", async t => {
@@ -144,22 +144,48 @@ describe("trying again", () => {
     assert.equal(device.textOf(PLAN), FOREIGN);
   });
 
-  it("archives the page that failed although a page it links went away after it", async t => {
-    const device = await startDevice(t, { "Notes/a.md": "[[Notes/b]]\n", "Notes/b.md": "b\n" });
-    device.gate.faults.fail("move", { path: "Notes/a.md", code: "EBUSY" });
-    device.gate.faults.after("move", { path: "Notes/b.md" }, ({ to }) => device.put("Notes/a.md", "[[" + to.replace(/\.md$/, "") + "]]\n"));
-    const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md"] });
-    assert.equal(operation.state, "partial");
-    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", []]);
+  it("never takes words that were typed and saved after the first attempt", async t => {
+    const before = pageWithId(8, "first\n"), typed = before + "刚输入、即将自动保存的正文\r\n", device = await startDevice(t, { [PLAN]: before });
+    device.gate.faults.fail("trash", { path: PLAN, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN]), editor = openInEditor(device, PLAN, before);
+    whileWaitingForSync(device, () => { editor.text = typed; });
+    device.gate.faults.after("read", { path: PLAN }, () => device.put(PLAN, typed));
+    assert.equal((await device.service.retry(operation.id)).state, "rolled-back");
+    assert.equal(device.textOf(PLAN), typed);
   });
 
-  it("finishes a batch with more failures than the record lists", async t => {
+  it("leaves a deletion that was already done as it was recorded, whatever page has its place now", async t => {
+    const device = await startDevice(t, { [PLAN]: pageWithId(8, "first\n"), [OTHER]: "other\n" });
+    await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+    device.gate.faults.fail("trash", { path: OTHER, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN, OTHER], { choices: { ["decision:" + DECISION]: "delete" } });
+    device.put(PLAN, FOREIGN);
+    const again = await device.service.retry(operation.id);
+    await device.restart();
+    assert.deepEqual([again.documents[0].documentId, device.textOf(PLAN), device.has(OTHER), device.shows("decision", DECISION)], [uuid(8), FOREIGN, false, false]);
+  });
+
+  it("archives the page whose link was rewritten but leaves another failed page that was replaced", async t => {
+    const device = await startDevice(t, { "Notes/a.md": "[[Notes/b]]\n", "Notes/b.md": "b\n", [OTHER]: "other\n" });
+    device.gate.faults.fail("move", { path: "Notes/a.md", code: "EBUSY" });
+    device.gate.faults.fail("move", { path: OTHER, code: "EBUSY" });
+    device.gate.faults.after("move", { path: "Notes/b.md" }, ({ to }) => device.put("Notes/a.md", "[[" + to.replace(/\.md$/, "") + "]]\n"));
+    const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/a.md", "Notes/b.md", OTHER] });
+    assert.equal(operation.state, "partial");
+    device.put(OTHER, FOREIGN);
+    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", [OTHER]]);
+    assert.equal(device.textOf(OTHER), FOREIGN);
+  });
+
+  it("finishes more failures than the record lists without touching an already completed path", async t => {
     const pages = Array.from({ length: 201 }, (_, number) => "Notes/a" + number + ".md");
-    const device = await startDevice(t, Object.fromEntries(pages.map(page => [page, page])));
-    device.gate.faults.fail("trash", { path: /^Notes\//, times: 201, code: "EBUSY" });
-    const { operation } = await remove(device, pages);
-    assert.deepEqual([operation.state, operation.errors.length], ["partial", 200]);
-    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", []]);
+    const device = await startDevice(t, { [PLAN]: "plan\n", ...Object.fromEntries(pages.map(page => [page, page])) });
+    device.gate.faults.fail("trash", { path: /^Notes\/a/, times: 201, code: "EBUSY" });
+    const { operation } = await remove(device, [PLAN, ...pages]);
+    assert.deepEqual([operation.state, operation.errors.length, device.has(PLAN)], ["partial", 200, false]);
+    device.put(PLAN, FOREIGN);
+    assert.deepEqual([(await device.service.retry(operation.id)).state, device.paths("Notes/")], ["applied", [PLAN]]);
+    assert.equal(device.textOf(PLAN), FOREIGN);
   });
 
   it("a page stays while a mention in it that the member keeps cannot become a task", async t => {
@@ -210,18 +236,33 @@ describe("a batch that is interrupted", () => {
     }
   });
 
-  it("is not resumed over a file that the member may no longer touch, even if Obsidian has not read it yet", async t => {
+  it("keeps the decision of a page that was only renamed outside Obsidian before the next start", async t => {
+    const page = pageWithId(8, "first\n"), device = await startDevice(t, { [PLAN]: page });
+    await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+    await cutAt(device, { op: "trash", path: PLAN, stage: "before" }, () => remove(device, [PLAN], { choices: { ["decision:" + DECISION]: "delete" } }));
+    device.stop();
+    device.drop(PLAN);
+    device.put(OTHER, page);
+    await device.restart();
+    assert.deepEqual([device.textOf(OTHER), device.shows("decision", DECISION)], [page, true]);
+  });
+
+  it("is not finished over a file that the member may no longer touch, neither by the next start nor by trying again", async t => {
     const contract = "Notes/Legal/a.md", device = await startDevice(t, { [PLAN]: "first\n", [contract]: "contract\n" }, { admins: ["maint"] });
     await cutAt(device, { op: "trash", path: "Notes", stage: "before" }, () => remove(device, ["Notes"]));
     device.drop(contract);
     device.put(contract, "contract\n", { indexed: false });
     device.put("Tools/obsidian/access.json", JSON.stringify(locked("Notes/Legal/")));
     await device.restart();
-    assert.deepEqual([device.textOf(contract), device.operations()], ["contract\n", ["delete:rolled-back"]]);
+    assert.deepEqual([device.textOf(contract), device.operations()], ["contract\n", ["delete:partial"]]);
+    device.indexFile(contract);
+    assert.equal((await device.service.retry(device.service.operations()[0].id)).state, "rolled-back");
+    assert.equal(device.textOf(contract), "contract\n");
+    assert.match(device.notices.at(-1), /You may not delete Notes\/Legal\/a\.md \(@maint\)/);
   });
 
   for (const action of ["delete", "archive"]) for (const targets of [[PLAN, OTHER], ["Notes"]]) {
-    it("a crash at any write of " + action + " " + targets.join(" and ") + " ends as confirmed, and all of it can come back", async () => {
+    it("a crash at any write of " + action + " " + targets.join(" and ") + " ends as confirmed, after the member settled what nobody can know, and all of it can come back", async () => {
       const choices = { ["decision:" + DECISION]: action, ["comment:" + THREAD]: action, ["attachment:" + PICTURE]: action };
       const seen = device => [PLAN, OTHER, PICTURE].map(device.has).concat(device.shows("decision", DECISION), device.shows("comment", THREAD) && device.has(OTHER), device.journal.get("task", TASK).values.archived !== true);
       await everyCrash({
@@ -238,9 +279,29 @@ describe("a batch that is interrupted", () => {
         check: async device => {
           await device.settle();
           if (!device.operations().length) { assert.deepEqual(new Set(seen(device)), new Set([true]), "nothing was planned, so nothing happened"); return; }
+          if (device.operations()[0] === action + ":partial") {
+            const { isTaken } = device.load("orbit-collab-core/lifecycle-steps.js"), [open] = device.service.operations();
+            assert.equal(action, "delete", "where an archived file went can always be seen");
+            assert.match(device.notices.join(), /interrupted during the delete of .* and cannot tell what became of it/);
+            assert.equal(device.shows("decision", DECISION), !isTaken(open, PLAN), "what belongs to a page with an unknown fate is untouched");
+            await device.service.retry(open.id);
+          }
           assert.deepEqual([new Set(seen(device)), device.operations()], [new Set([false]), [action + ":applied"]]);
-          if (action === "archive") await device.service.restore({ operation: device.service.operations()[0].id });
-          else for (const file of [PLAN, OTHER, PICTURE]) device.put(file, files[file]);
+          const [operation] = device.service.operations();
+          if (action === "archive") {
+            const from = device.paths("Archive/").find(path => path.endsWith("/" + PLAN));
+            device.put(from, FOREIGN);
+            const plan = await device.service.restore({ operation: operation.id, dryRun: true });
+            assert.deepEqual([plan.unsure.map(row => [row.path, row.why]), plan.moves.some(move => move.from === from)], [[[from, "changed"]], false]);
+            device.put(from, files[PLAN]);
+            await device.service.restore({ operation: operation.id });
+          } else {
+            device.put(PLAN, FOREIGN);
+            device.put(OTHER, pageWithId(10, "another page\n"));
+            await device.settle();
+            assert.equal(device.shows("decision", DECISION), false);
+            for (const file of [PLAN, OTHER, PICTURE]) device.put(file, files[file]);
+          }
           await device.settle();
           assert.deepEqual(new Set(seen(device)), new Set([true]));
         },
@@ -250,7 +311,7 @@ describe("a batch that is interrupted", () => {
 });
 
 describe("a page the member may not touch", () => {
-  it("never falls through to Obsidian's own trash: with a locked picture as its only dependent, while another batch runs, or while the rules load", async t => {
+  it("never falls through to Obsidian's own trash: with a locked picture as its only dependent, while another batch runs, without an account, or while the rules load", async t => {
     const files = { [PLAN]: "![[Attachments/plan.png]]\n", [PICTURE]: "picture", "Mine/a.md": "a\n" };
     const device = await startDevice(t, files, { admins: ["maint"], access: locked("Notes/", "Attachments/") });
     const { installIntercept } = device.load("orbit-collab-core/lifecycle-intercept.js"), trash = () => device.app.fileManager.trashFile(device.file(PLAN));
@@ -258,6 +319,10 @@ describe("a page the member may not touch", () => {
     await assert.rejects(trash(), /You may not delete Notes\/plan\.md \(@maint\)/);
     device.gate.faults.before("trash", { path: "Mine/a.md" }, () => assert.rejects(trash(), /You may not delete/));
     await remove(device, ["Mine/a.md"]);
+    device.as(null);
+    await assert.rejects(trash(), /Configure a GitHub noreply Git email/);
+    assert.equal(device.has(PLAN), true);
+    device.as("alice");
     device.plugin.access.loaded = false;
     await assert.rejects(trash(), /rules are still loading/);
     assert.deepEqual([device.has(PLAN), device.has("Mine/a.md")], [true, false]);
