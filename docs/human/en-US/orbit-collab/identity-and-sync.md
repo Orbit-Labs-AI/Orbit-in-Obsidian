@@ -108,7 +108,7 @@ If Git cannot verify a conflict copy, Orbit Sync leaves both files in place. If 
 
 Traditional Git sync plugins reload the entire file on disk when remote changes arrive—jumping your cursor, resetting scroll position, and wiping out your `Cmd+Z` / `Ctrl+Z` undo history.
 
-When a note you currently have open receives remote updates during a background pull, **Orbit Sync** computes a minimal CodeMirror 6 transaction patch and applies it directly into the live editor buffer. Your cursor stays anchored to the sentence you are typing, your scroll viewport remains steady, and pressing Undo still reverses only *your* own typing.
+When a note you currently have open receives remote updates during a background pull, **Orbit Sync** computes a minimal CodeMirror 6 transaction patch and applies it directly into the live editor buffer. Your cursor stays anchored to the sentence you are typing, your scroll viewport remains steady, and pressing Undo still reverses only *your* own typing. When a colleague renames, moves or archives that note, its tab goes along and you go on typing in the same place.
 
 ## Safety Guards, Recovery Journal, and Private Files
 
