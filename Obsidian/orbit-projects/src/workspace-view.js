@@ -191,7 +191,8 @@ class ProjectsView extends ItemView {
     if (this.focusAfterDraw !== null && mode === "list") {
       const k = this.focusAfterDraw;
       this.focusAfterDraw = null;
-      this.panels.get(this.view.tab)?.nav.focus(k);
+      const panel = this.panels.get(this.view.tab);
+      panel?.nav.focus(panel.rowKey(k));
     }
   }
 

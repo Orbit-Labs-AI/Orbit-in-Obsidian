@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
+import { click, createViewEnv, shownRows } from "./helpers/view-env.mjs";
 import { issue, pullRequest } from "./helpers/fake-github.mjs";
 import { answer, projectModules, projectSession, repo } from "./helpers/project-session.mjs";
 
@@ -234,4 +234,51 @@ test("Published scans only notes owned by the selected binding and follows neste
   h.view.pick({ project: "child" });
   await h.settle();
   assert.equal(paths(), "Projects/Demo/Sub/Child.md");
+});
+
+test("identical issue rows keep copy, open and task actions in the displayed repository", async t => {
+  const other = issue("o/s", 1);
+  const h = await createViewEnv({
+    tab: "issues", scope: "everyone", bindings: nested,
+    repos: { [repo]: { issues: [issue(repo, 1)] }, "o/s": { issues: [other] } },
+  });
+  t.after(() => h.close());
+  const act = name => click(h.env, shownRows(h.view)[0].querySelector('[data-action="' + name + '"]'));
+  const links = [];
+  h.view.copyLink = h.view.openExternal = url => links.push(url);
+  h.plugin.canCreateTask = () => true;
+  h.plugin.createTask = (project, entity) => links.push(project.repo + ":" + entity.repo);
+  h.view.pick({ project: "demo" });
+  await h.settle();
+  const first = shownRows(h.view)[0];
+  h.view.pick({ project: "child" });
+  await h.settle();
+  act("copy");
+  act("github");
+  act("task");
+  assert.deepEqual(links, [other.html_url, other.html_url, "o/s:o/s"]);
+  assert.ok(first !== shownRows(h.view)[0]);
+  other.html_url += "?updated=1";
+  await h.view.refresh(true);
+  await h.settle();
+  act("copy");
+  assert.equal(links.at(-1), other.html_url);
+  h.view.pick({ project: "demo" });
+  act("task");
+  assert.equal(links.length, 4);
+});
+
+test("a changed published target replaces its path and action even with the same hash and pull number", async t => {
+  const path = "Projects/Demo/Guide.md";
+  const h = await createViewEnv({ tab: "published", files: { [path]: publishedNote() }, repos: { [repo]: {} } });
+  t.after(() => h.close());
+  let opened;
+  h.view.openExternal = url => { opened = url; };
+  h.app._files.set(path, publishedNote("o/s", "new.md"));
+  h.plugin.changed("published");
+  await h.settle();
+  const row = shownRows(h.view)[0];
+  assert.match(row.textContent, /o\/s:docs\/new\.md/);
+  click(h.env, row.querySelector('[data-action="github"]'));
+  assert.equal(opened, "https://github.com/o/s/pull/4");
 });

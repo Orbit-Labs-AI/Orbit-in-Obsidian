@@ -1,5 +1,6 @@
 "use strict";
 
+const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
@@ -42,7 +43,13 @@ class ListPanel {
     this.rowsEl.classList.add("op-rows", `op-l${kind === "published" ? "u" : kind[0]}`);
     this.rows = keyedList(this.rowsEl, {
       key: m => m.key, sig: m => m.sig,
-      create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
+      create: m => {
+        const guard = fn => () => {
+          if (!this.disposed && this.rowOwner() === m.owner && (!m.row || this.view.plugin.projectOf(m.row.file.path)?.id === this.view.current()?.id)) return fn();
+          new Notice(t("The project changed; choose the item again."));
+        };
+        return this.kind === "published" ? this.publishedRow(m.row, guard) : this.itemRow(m.entity, guard);
+      },
       discard: n => this.clocks.get(n)?.stop(),
       keep: 0, firstPaint: LIST_FIRST_PAINT_ROWS, more: { root: view.bodyEl, page: LIST_PAGE_ROWS },
     });
@@ -75,10 +82,18 @@ class ListPanel {
     return { scope: this.kind === "published" ? "everyone" : this.view.view.scope, words: parts.filterWords(this.view.view.filter), viewer: this.view.viewer() };
   }
 
+  rowOwner() {
+    const p = this.view.current();
+    return JSON.stringify([this.view.data().account(), p?.id, p?.repo, p?.folder]);
+  }
+
+  rowKey(id, owner = this.rowOwner()) { return `${owner}:${id}`; }
+
   models(items) {
     if (!Array.isArray(items)) return null;
     const { scope, words, viewer } = this.filters();
-    const drawing = `${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
+    const owner = this.rowOwner();
+    const drawing = `${owner}|${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
     const session = this.view.plugin.reviewedThisSession;
     const ctx = `${drawing}|${scope}|${session?.size}|${words.join(" ")}`;
     if (this.memo?.items === items && this.memo.context === ctx) return this.memo.models;
@@ -86,11 +101,11 @@ class ListPanel {
     for (const it of items) {
       if (this.kind === "published") {
         if (words.length && !parts.matchesWords(`${it.file.basename} ${it.info.repo}:${it.info.path}`.toLowerCase(), words)) continue;
-        models.push({ key: it.file.path, sig: `${drawing}\u0000${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
+        models.push({ owner, key: this.rowKey(it.file.path, owner), sig: `${drawing}\u0000${it.info.repo}|${it.info.path}|${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
       } else {
         if (scope === "mine" && !parts.involves(it, viewer, session)) continue;
         if (words.length && !parts.matchesWords(parts.searchTextOf(it), words)) continue;
-        models.push({ key: String(it.number), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
+        models.push({ owner, key: this.rowKey(it.number, owner), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
       }
     }
     this.memo = { items, context: ctx, models };
@@ -215,10 +230,10 @@ class ListPanel {
     return row;
   }
 
-  itemRow(e) {
+  itemRow(e, guard) {
     const view = this.view;
     const plugin = view.plugin;
-    const row = this.makeRow(() => view.openItem(e.number), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
+    const row = this.makeRow(guard(() => view.openItem(e.number)), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
     const title = kit.cell(row, "mod-title op-row-t");
     title.title = e.title;
     kit.el(title, "span", "op-trunc", e.title);
@@ -238,7 +253,7 @@ class ListPanel {
       const revCell = kit.cell(row, "mod-chips orbit-projects-review");
       if (chip) controls.chip(revCell, chip);
       const diffCell = kit.cell(row, "mod-meta op-hm");
-      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, () => view.openItem(e.number));
+      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, guard(() => view.openItem(e.number)));
       const checks = kit.cell(row, "mod-icon orbit-projects-checks op-meta-i op-num");
       const mark = parts.checksKindOf(e.checks);
       if (mark) {
@@ -262,15 +277,15 @@ class ListPanel {
     this.clocks.set(row, controls.liveTime(updated, e.updatedAt));
     const actions = kit.cell(row, "mod-actions");
     const url = parts.itemUrl(e, plugin.settings.apiBase);
-    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", () => view.createTask(e));
-    parts.actionButton(actions, "link", t("Copy link"), "copy", () => view.copyLink(url));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(url));
+    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", guard(() => view.createTask(e)));
+    parts.actionButton(actions, "link", t("Copy link"), "copy", guard(() => view.copyLink(url)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(url)));
     return row;
   }
 
-  publishedRow({ file, info, changed, open }) {
+  publishedRow({ file, info, changed, open }, guard) {
     const view = this.view;
-    const row = this.makeRow(() => view.openNote(file), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
+    const row = this.makeRow(guard(() => view.openNote(file)), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
     kit.cell(row, "mod-title op-trunc", file.basename).title = file.path;
     kit.cell(row, "mod-meta op-hm", `${info.repo}:${info.path}`);
     kit.cell(row, "mod-num op-hs", `#${info.pr}`);
@@ -278,9 +293,9 @@ class ListPanel {
     controls.chip(sync, { text: changed ? t("Changed since publishing") : t("In step"), tone: changed ? "orange" : "green" });
     if (open) controls.chip(sync, { text: t("Pull request open"), tone: "blue" });
     const actions = kit.cell(row, "mod-actions");
-    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository…"), "publish", () => { void view.plugin.run(() => view.plugin.openPublish(file)); });
-    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", () => view.openNote(file));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`));
+    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository…"), "publish", guard(() => view.plugin.run(() => view.plugin.openPublish(file))));
+    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", guard(() => view.openNote(file)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`)));
     return row;
   }
 
