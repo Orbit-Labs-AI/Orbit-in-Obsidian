@@ -650,6 +650,16 @@ describe("a history that several members wrote at once", () => {
     }
   });
 
+  it("tells what happened after a record from the order of the commits, and from the times only while Git has not seen the record", async t => {
+    const id = "00000000-0000-4000-8000-000000000007", minute = n => T0 + n * 60000, step = n => ({ sha: n && sha(n), at: minute(n || 3) });
+    const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [add(`Collaboration/log/events/2026-11/${id}.json`, 50)])), on([1], commit(3, [rename(P, OLD, 1)], { login: "bob" })), on([2, 3], commit(4, [remove(OLD, 1)]))];
+    const { moves } = await opened(t, branchedGit(history, { head: sha(4) }), [P]), isLater = record => [step(1), step(2), step(3), step(4), step(0)].map(one => moves.isLater(one, record));
+    assert.deepEqual(isLater({ since: minute(90), event: id }), [false, true, true, true, false], "a clock an hour ahead, and a step that is in no commit");
+    assert.deepEqual(isLater({ since: minute(90), gone: sha(3) }), [false, true, false, true, false]);
+    assert.deepEqual(isLater({ since: minute(3), event: "not in Git" }), [false, false, true, true, true]);
+    assert.equal(new PathMoves({ app: appWith([P]), git: fakeGit(history), index: null }).isLater(step(3), {}), null, "nothing is known before the history is read");
+  });
+
   it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([1], commit(3, [rename(P, NEW, 1)], { login: "bob" })), on([2, 3], commit(4, [])), on([4], commit(5, [remove(OLD, 1)]))];
     const git = branchedGit(history, { head: sha(4) }), { app, moves } = await opened(t, git, [OLD, NEW]);
