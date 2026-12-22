@@ -1,6 +1,6 @@
 "use strict";
 
-const { Component, setIcon, Menu, Scope } = require("obsidian");
+const { Component, setIcon, Menu, Scope, Notice } = require("obsidian");
 const { liveMarkdown } = require("../collab/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
 const { safe, noteName, moveNode, placeInOrder, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
@@ -15,6 +15,7 @@ const { serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage
 const { decisionFrozen } = require("../collab/notification-links");
 
 const loadingKit = () => require("../ui/loading");
+const offerDraft = (...a) => require("../collab/closed-draft").offerDraft(...a);
 const agentTags = () => require("../collab/agent-tags");
 const attributionOf = (api, r) => safe(() => api?.comments?.attribution?.(r) || null);
 
@@ -232,30 +233,36 @@ function renderDiscussion(parent, options = {}) {
     if (draftStore.current) draftStore = draftStore.current();
     if (!ownDrafts || draftStore.get(key) === draft) return;
     if (!draftStore.has(key)) draftStore.set(key, { text: "", open: S.expanded, parentId: "" });
+    draft.notice?.close();
     draft = draftStore.get(key);
     S.edit = null;
     S.reopen = draft.editId || "";
     showText();
   };
+  const inUse = (own, store) => own === draft && store.get(key) === own && (!store.current || store.current() === store);
   const showText = () => {
     const text = draft.text || "";
-    if (S.composer && editorValue(S.composer) !== text) S.composer.setValue(text);
+    if (S.alive && S.composer && editorValue(S.composer) !== text) S.composer.setValue(text);
   };
   const putText = text => {
     draft.text = text;
     for (const v of views()) v.showText();
   };
-  const tellUnsaved = words => {
+  const offerBack = (body, author, offer) => offerDraft(body, {
+    authors: [author], actor: () => provider()?.getActor(), ...offer,
+    run: async action => { try { await action(); } catch (err) { new Notice(failureText(err, true)); } },
+  });
+  const tellUnsaved = (words, author) => {
     const body = app.workspace?.containerEl?.ownerDocument?.body || doc.body, path = topicKind === "document" ? renderPath() : "";
     const name = path ? noteName(path) : safe(() => provider()?.get(topicKind, topicId)?.values.title) || topicId;
+    const copy = require("../ui/comment-copy").copyAction(body.ownerDocument.defaultView, words);
     draft.notice?.close();
-    draft.notice = require("../ui/overlay").toast(body, ownDrafts && !draftStore.current ? {
-      text: t("What you wrote in “{name}” was not saved. The text is kept there.", { name }), timeoutMs: 0,
-      action: { label: t("Open"), onClick: () => app.workspace.trigger("orbit-comments:open-thread", { topicId }) },
+    draft.notice = offerBack(body, author, { timeoutMs: 0, ...(ownDrafts && !draftStore.current ? {
+      text: t("What you wrote in “{name}” was not saved. The text is kept there.", { name }),
+      label: t("Open"), reopen: () => app.workspace.trigger("orbit-comments:open-thread", { topicId }),
     } : {
-      text: t("What you wrote in “{name}” was not saved. Copy it, then send it again.", { name }), timeoutMs: 0,
-      action: require("../ui/comment-copy").copyAction(body.ownerDocument.defaultView, words),
-    });
+      text: t("What you wrote in “{name}” was not saved. Copy it, then send it again.", { name }), label: copy.label, reopen: copy.onClick,
+    }) });
   };
   const resetReply = () => { draft.parentId = ""; draft.parentHeads = undefined; };
   const renderPath = () => safe(() => {
@@ -502,8 +509,8 @@ function renderDiscussion(parent, options = {}) {
     } catch (err) {
       if (entry.recordId || landed(api, entry.token)) { sent(entry.recordId || entry.token); return; }
       Object.assign(entry, { state: "failed", message: failureText(err, false) });
-      const current = original === draft && (!sending.current || sending.current() === sending);
-      if (current && !views().some(v => v.onView())) tellUnsaved(entry.text);
+      const current = inUse(original, sending);
+      if (current && !views().some(v => v.onView())) tellUnsaved(entry.text, entry.actor);
       if (!original.text?.trim()) restorePost(entry, original, current);
     } finally { sending.touch?.(key); for (const v of views()) v.refresh(); }
   }
@@ -676,8 +683,9 @@ function renderDiscussion(parent, options = {}) {
     }
   }
 
-  function offerEditBack(id, kept) {
-    const undo = () => {
+  function offerEditBack({ id, actor }, kept) {
+    const reopen = () => {
+      adoptDraft();
       endUndo(id);
       if (draft.editDrafts?.[id]) return;
       (draft.editDrafts ||= {})[id] = kept;
@@ -686,7 +694,7 @@ function renderDiscussion(parent, options = {}) {
       (views().find(v => v.edits(id)) || member).editRecord(id);
     };
     endUndo(id);
-    (draft.discarded ||= new Map()).set(id, require("../ui/overlay").toast(doc.body, { text: t("Draft discarded."), timeoutMs: 10000, action: { label: t("Undo"), onClick: undo } }));
+    (draft.discarded ||= new Map()).set(id, offerBack(doc.body, actor, { text: t("Draft discarded."), reopen }));
   }
 
   function cancelEdit(edit) {
@@ -696,7 +704,7 @@ function renderDiscussion(parent, options = {}) {
     if (!onItsWay) forgetEdit(edit.id);
     else if (draft.editId === edit.id) draft.editId = "";
     refresh();
-    if (kept && !onItsWay) offerEditBack(edit.id, kept);
+    if (kept && !onItsWay) offerEditBack(edit, kept);
   }
 
   function editSaved(id, text, record) {
@@ -708,10 +716,10 @@ function renderDiscussion(parent, options = {}) {
     touchDraft();
   }
 
-  function editFailed(id, text, msg) {
+  function editFailed({ id, actor }, text, msg) {
     const seen = views().filter(v => v.onView());
     (views().find(v => v.edits(id)) || seen[0])?.tell(msg, id);
-    if (!seen.length) tellUnsaved(text);
+    if (!seen.length) tellUnsaved(text, actor);
   }
 
   const topicText = (api, id) => safe(() => {
@@ -744,8 +752,9 @@ function renderDiscussion(parent, options = {}) {
     const save = () => {
       if (saveBtn.disabled || S.edit !== edit) return;
       const text = editorValue(edit.editor), seen = { heads: edit.heads, original: edit.original, shown: edit.shown, topic: edit.topic, agreed: edit.agreed };
+      const own = draft, store = draftStore, failed = msg => { if (inUse(own, store)) editFailed(edit, text, msg); };
       edit.saving = text;
-      void write((live, actor) => saveEdit(edit, text, seen, live, actor), "", { control: saveBtn, failed: msg => editFailed(edit.id, text, msg) }).then(ok => {
+      void write((live, actor) => saveEdit(edit, text, seen, live, actor), "", { control: saveBtn, failed }).then(ok => {
         edit.saving = null;
         if (ok === false && S.edit === edit && focusIsFree(edit.form)) edit.editor?.focus();
       });
