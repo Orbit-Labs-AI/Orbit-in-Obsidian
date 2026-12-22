@@ -12,12 +12,6 @@
     "Obsidian/orbit-decisions/README.zh-CN.md": {
       "build outside Older builds: 0.1.0-dev.20": 1
     },
-    "Obsidian/orbit-identity/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-identity/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
     "Obsidian/orbit-notify/README.md": {
       "build outside Older builds: 0.1.0-dev.20": 1
     },
@@ -226,19 +220,6 @@
       "code: [\"@login · time：content\",\"评论：\"] / [\"@login · 时间：内容\",\"评论：\"]": 1,
       "numbers: [2 2] / [2]": 1,
       "numbers: [3] / []": 1
-    },
-    "Obsidian/orbit-identity/README.md": {
-      "code: [\"Archive this document with what belongs to it\",\"Restore this archived document with what went with it\"] / [\"连同关联内容一起归档当前文档\",\"连同关联内容一起恢复此归档文档\"]": 1,
-      "code: [\"Create attributed Markdown note\"] / [\"创建带署名的 Markdown 笔记\"]": 1,
-      "code: [\"Edit my alias\"] / [\"编辑我的别名\"]": 1,
-      "code: [\"Make text narrower\",\"Make text wider\",\"Reset text width\"] / [\"加宽正文\",\"缩窄正文\",\"重置正文宽度\"]": 1,
-      "code: [\"Normalize all document properties\",\"Normalize document properties\"] / [\"规范化全部文档属性\",\"规范化当前文档属性\"]": 1,
-      "code: [\"Open identity and collaboration status\"] / [\"打开身份与协作状态\"]": 1,
-      "code: [\"Open the getting started guide\",\"Show me around: a tour of the interface\"] / [\"带我逛逛：界面导览\",\"打开新手指南\"]": 1,
-      "code: [\"Owners and permissions of this note\"] / [\"当前笔记的负责人与权限\"]": 1,
-      "code: [\"Rebuild caches and clean up\"] / [\"重建缓存与清理\"]": 1,
-      "code: [\"Set document priority and permission\"] / [\"设置文档优先级与权限\"]": 1,
-      "numbers: [12] / []": 1
     },
     "Obsidian/orbit-notify/CHANGELOG-0.0.md": {
       "code: [\"Agent/collaboration/accounts/<login>/notify--<device>.json\"] / [\"Agent/collaboration/accounts/<login>/notify--<设备>.json\"]": 1,
@@ -921,6 +902,7 @@
       "bold: The dialog.": 1,
       "bold: The item (0.1.0-dev.12).": 1,
       "bold: The kit sweep": 1,
+      "bold: The list is never empty, and nobody is on it whom no maintainer named (0.1.0-dev.23).": 1,
       "bold: The maintainer chain (0.1.0-dev.12).": 1,
       "bold: The maintainers' shared step.": 1,
       "bold: The migration.": 1,
@@ -1189,22 +1171,6 @@
       "bold: 确定性格式二计票规则": 1,
       "bold: 行内零摩擦发起投票": 1,
       "bold: 还没保存的文字": 1
-    },
-    "Obsidian/orbit-identity/README.md": {
-      "bold: Canonical seven properties (`OC-36 B`)": 1,
-      "bold: Document lifecycle & attachment manifest": 1,
-      "bold: Folder owners & edit permissions": 1,
-      "bold: GitHub identity & aliases": 1,
-      "bold: Page reviews": 1,
-      "bold: Text width, onboarding & shared host": 1
-    },
-    "Obsidian/orbit-identity/README.zh-CN.md": {
-      "bold: GitHub 成员识别与别名": 1,
-      "bold: 严格七属性与自动署名（`OC-36 B`）": 1,
-      "bold: 文档生命周期与附件清单": 1,
-      "bold: 正文行宽、新手导览与宿主底座": 1,
-      "bold: 目录负责人与编辑护栏": 1,
-      "bold: 页面审阅": 1
     },
     "Obsidian/orbit-notify/README.md": {
       "bold: Board-aligned inbox sections (`OC-37 B`, `OC-38 B`)": 1,

@@ -24,7 +24,7 @@ Looking for Simplified Chinese? Switch to the [简体中文产品文档](../zh-C
 | --- | --- |
 | [Complete Feature Catalog (Team & Personal)](orbit-collab/features.md) | Plain-language reference covering every feature across all twelve domains in both Team and Personal editions, with entry points, settings, and storage boundaries. |
 | [Suite Overview & Quickstart](orbit-collab/index.md) | Suite positioning, first-run setup, capabilities matrix across all 10 plugins, and reading paths by role. |
-| [Architecture & Trust Model](orbit-collab/architecture.md) | Three-layer architecture, standalone plugin resilience, local-first Git event logs and CRDT state, and fail-closed security boundaries. |
+| [Architecture](../../agent/orbit-collab/architecture.md) | How the plugins are built and work together: packages, start, how changes travel, and why. |
 | [Identity & Sync Guide](orbit-collab/identity-and-sync.md) | Automatic GitHub identity resolution, folder ownership rules, three-way word/YAML/JSON merging, live editor patching, how quickly changes travel, and private note isolation. |
 | [Navigation & Rich Content](orbit-collab/navigation-and-content.md) | Three-pane Human/Agent file explorer, review and log filters, Mermaid and Pele diagrams, vault heatmaps, and smart link cards. |
 | [Collaboration Workflows](orbit-collab/collaboration-workflows.md) | Multi-view task boards, margin-anchored comments and Git change rails, decentralized voting, unified inbox, and calibrated activity analytics. |
