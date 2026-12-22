@@ -489,6 +489,18 @@ for (const [what, own] of [["the same build", "v1"], ["another build", "v0"]]) {
   }));
 }
 
+for (const own of ["v1", "v0"]) test(`a plugin that was installed by hand (${own}) stays as it is when a member's build v1 of it arrives while Obsidian is closed`, () => withTeam(byHand, async team => {
+  const bob = team.device("bob", { enabled: ["tasks", "gallery"] });
+  written(bob, own);
+  await bob.start();
+  const before = galleryIn(bob);
+  await bob.quit();
+  team.push("a member shares her plugin", build("gallery", "v1").files, "carol");
+  await bob.open().start();
+  await bob.restart();
+  assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, keptAside(bob), galleryIn(bob)], [`gallery ${own}\n`, own, [], before]);
+}));
+
 test("a plugin file that comes with a member's build and was not here before is kept out, also beside files that were", () => withTeam(byHand, async team => {
   const bob = team.device("bob", { enabled: ["tasks", "gallery"] }), { [file("gallery", "styles.css")]: styles, ...own } = build("gallery", "v1").files;
   for (const [p, text] of Object.entries(own)) bob.write(p, text);

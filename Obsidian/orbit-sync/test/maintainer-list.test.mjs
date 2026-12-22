@@ -42,6 +42,13 @@ test("a maintainer who was taken off does not come back with his own late change
   assert.deepEqual(await everywhere(device => parsed(device.read(SYNC)).join()), all("maint,"));
 });
 
+test("a maintainer who was named in place of another one is in charge on every device once the version with his name is back, whatever the other one's late change was", async t => {
+  const { team, everywhere } = await meeting(t, { start: ["maint", "carol"], onBranch: ["maint", ["maint", "dave"]], offline: ["carol", ["maint", "carol"], alpha], inCharge: "maint" });
+  await everywhere(maintainers);
+  assert.deepEqual(await everywhere(maintainers), all("maint,dave"));
+  assert.deepEqual(parsed(team.remote(SYNC)), ["maint,dave", ""]);
+});
+
 test("two maintainers who took each other off both stay in charge, no device decides it by itself, and the first one who saves the list settles it", async test => {
   const { team, maintainer, everywhere } = await meeting(test, { start: ["maint", "carol"], onBranch: ["maint", ["maint"]], offline: ["carol", ["carol"], alpha], inCharge: "maint" });
   assert.deepEqual(await everywhere(maintainers), all("carol,maint"));
