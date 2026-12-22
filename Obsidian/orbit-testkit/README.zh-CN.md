@@ -111,6 +111,8 @@ test("a write and a refresh at the same time show both what was written and what
 });
 ```
 
+运行较慢的场景可以用 `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);` 分开注册，每个用例单独计时。同一种子下，顺序与 `explore` 设置 `swaps: 1` 时相同：先跑两种基本顺序，再跑六种单次插队的顺序。单独跑某次插队时，会先记录基准顺序。各用例只共用调度计划，请在场景内部创建设备。可选的插队次数不足时，缺少的用例会报错。
+
 失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值里 `followed` 为 `false`，所以请把探索本身也留着。
 
 场景每次运行必须做同样的事：时间、随机值和文件都要取自传给它的对象。

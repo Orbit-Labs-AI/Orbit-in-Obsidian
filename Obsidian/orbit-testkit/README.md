@@ -111,6 +111,8 @@ test("a write and a refresh at the same time show both what was written and what
 });
 ```
 
+For slow scenarios, register `for (const [name, run] of oneSwapCases(scenario, { runs: 8, seed: 17 })) test(name, run);`. Each case has its own timeout. The same seed selects the same orders as `explore` with `swaps: 1`: two initial orders, then six swaps. A swap run alone first records the baseline. The cases share only the plan, so create the test devices inside the scenario. If there are too few swaps, the missing cases fail.
+
 A failure prints the order and a `replay: [...]` option. Paste it into the options of `explore()` and the test runs exactly this order: a regression test. If the repaired code can no longer reach the order, the replay passes and its result says `followed: false`, so keep the exploration beside it.
 
 A scenario must do the same in every run: take time, random values and files from what it is given.
