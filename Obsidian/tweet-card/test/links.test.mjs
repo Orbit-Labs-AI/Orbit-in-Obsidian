@@ -116,3 +116,20 @@ test("only http(s) links and allow-listed media hosts survive", () => {
 test("the syndication token matches X's embed derivation", () => {
   assert.equal(syndicationToken("2061747648764530968"), "4zx65ymnem5");
 });
+
+test("removing a width never turns a numeric label ending into another width or drops it on a later switch", () => {
+  for (const [label, escaped] of [
+    ["Report|2026", "Report\\|2026"], ["Q|03", "Q\\|03"], ["A|77|000", "A|77\\|000"],
+    ["Odd\\|123", "Odd\\|123"], ["Even\\\\|123", "Even\\\\\\|123"], ["Long|12345", "Long|12345"],
+  ]) {
+    const card = '[' + label + '|480](https://example.com/report "card")';
+    const plain = "[" + escaped + "](https://example.com/report)";
+    const reset = apply(card, resizeLink(card, null, shortText));
+    assert.equal(parseLinkLine(reset).width, null, label);
+    assert.equal(parseLinkLine(reset).name, escaped);
+    assert.equal(apply(reset, switchLink(reset, false, false, shortText)), plain);
+    assert.equal(apply(card, switchLink(card, false, false, shortText)), plain);
+    assert.equal(apply(plain, switchLink(plain, true, false, shortText)), reset);
+    assert.equal(apply(card, resizeLink(card, 640, shortText)), card.replace("|480", "|640"));
+  }
+});

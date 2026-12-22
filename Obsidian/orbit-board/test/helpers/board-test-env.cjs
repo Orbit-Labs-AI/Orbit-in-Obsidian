@@ -2,6 +2,7 @@
 
 const path = require("node:path");
 const { createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
+const { describeApp, describeElement, describeHost, describeView, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const BOARD_SRC_DIR = path.resolve(__dirname, "../../src");
 const COLLAB_CORE_DIR = path.resolve(__dirname, "../../../orbit-collab-core");
@@ -379,6 +380,7 @@ class FakeElement extends Events {
     return this.querySelectorAll(selector)[0] || null;
   }
 }
+printsAs(FakeElement, describeElement);
 
 function createDomFixture() {
   const doc = new Events();
@@ -514,6 +516,7 @@ function createHost({ renderHook } = {}) {
       leaf.app.document.body.appendChild(this.containerEl);
     }
   }
+  printsAs(ItemView, describeView);
 
   class Modal extends Component {
     constructor(app) {
@@ -803,6 +806,7 @@ async function createBoardFixture({
     loadLocalStorage: key => localStore.get(key) ?? null,
     saveLocalStorage: (key, val) => { localStore.set(key, val); },
   };
+  printsAs(app, describeApp);
 
   const loaded = loadBoard(host);
   const OrbitBoardPlugin = loaded.pluginModule;
@@ -836,7 +840,7 @@ async function createBoardFixture({
     plugin.onunload();
   };
 
-  return {
+  return printsAs({
     ...loaded,
     host,
     app,
@@ -858,7 +862,7 @@ async function createBoardFixture({
     bumpRevision,
     bumpBoardLayout,
     cleanup,
-  };
+  }, describeHost);
 }
 
 module.exports = {

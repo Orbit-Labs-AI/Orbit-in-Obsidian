@@ -1,0 +1,191 @@
+{
+ "obsidian": "1.15.1",
+ "answers": [
+  {
+   "name": "load",
+   "answer": null,
+   "events": [
+    "create notes",
+    "create notes/a.md",
+    "create notes/sub",
+    "create notes/sub/b.md",
+    "create pic.png"
+   ]
+  },
+  {
+   "name": "create",
+   "answer": "notes/c.md",
+   "events": [
+    "create notes/c.md"
+   ]
+  },
+  {
+   "name": "create what is there",
+   "answer": "! File already exists.",
+   "events": []
+  },
+  {
+   "name": "create in no folder",
+   "answer": "! ENOENT: no such file or directory, open '/Users/member/Vault/none/x.md'",
+   "events": []
+  },
+  {
+   "name": "a name with a colon",
+   "answer": "! File name cannot contain any of the following characters: \\ / :",
+   "events": []
+  },
+  {
+   "name": "modify",
+   "answer": null,
+   "events": [
+    "modify notes/c.md"
+   ]
+  },
+  {
+   "name": "process",
+   "answer": "cc!",
+   "events": [
+    "modify notes/c.md"
+   ]
+  },
+  {
+   "name": "process without a change",
+   "answer": "cc!",
+   "events": []
+  },
+  {
+   "name": "append",
+   "answer": null,
+   "events": [
+    "modify notes/c.md"
+   ]
+  },
+  {
+   "name": "rename onto another",
+   "answer": "! Destination file already exists!",
+   "events": []
+  },
+  {
+   "name": "rename the case only",
+   "answer": null,
+   "events": [
+    "rename notes/C.md from notes/c.md"
+   ]
+  },
+  {
+   "name": "rename a folder",
+   "answer": null,
+   "events": [
+    "rename Docs from notes",
+    "rename Docs/C.md from notes/C.md",
+    "rename Docs/a.md from notes/a.md",
+    "rename Docs/sub from notes/sub",
+    "rename Docs/sub/b.md from notes/sub/b.md"
+   ]
+  },
+  {
+   "name": "files",
+   "files": [
+    "Docs/C.md",
+    "Docs/a.md",
+    "Docs/sub/b.md",
+    "pic.png"
+   ],
+   "children": [
+    "C.md",
+    "a.md",
+    "sub"
+   ]
+  },
+  {
+   "name": "delete a full folder",
+   "answer": "! Path is a directory: rm returned EISDIR (is a directory) /Users/member/Vault/Docs/sub",
+   "events": []
+  },
+  {
+   "name": "delete it with force",
+   "answer": null,
+   "events": [
+    "delete Docs/sub",
+    "delete Docs/sub/b.md"
+   ]
+  },
+  {
+   "name": "trash",
+   "answer": null,
+   "events": [
+    "delete pic.png"
+   ]
+  },
+  {
+   "name": "create a folder in none",
+   "answer": "New/deep",
+   "events": [
+    "create New",
+    "create New/deep"
+   ]
+  },
+  {
+   "name": "copy",
+   "answer": "New/a2.md",
+   "events": [
+    "create New/a2.md"
+   ]
+  },
+  {
+   "name": "another program writes",
+   "answer": null,
+   "events": [
+    "create Docs/out.md"
+   ]
+  },
+  {
+   "name": "read drops the byte order mark",
+   "answer": "o",
+   "events": []
+  },
+  {
+   "name": "a cached read before the change is seen",
+   "answer": "o",
+   "events": [
+    "modify Docs/out.md"
+   ]
+  },
+  {
+   "name": "another program deletes",
+   "answer": null,
+   "events": [
+    "delete Docs/out.md"
+   ]
+  },
+  {
+   "name": "read what is missing",
+   "answer": "ENOENT",
+   "events": []
+  },
+  {
+   "name": "plugin data that is missing",
+   "answer": null,
+   "events": []
+  },
+  {
+   "name": "settings on the disk",
+   "answer": "{\n  \"useMarkdownLinks\": true\n}",
+   "events": [
+    "config-changed useMarkdownLinks"
+   ]
+  },
+  {
+   "name": "paths",
+   "paths": [
+    ".obsidian/app.json",
+    ".obsidian/appearance.json",
+    ".trash/pic.png",
+    ".trash/x.md",
+    "Docs/C.md",
+    "Docs/a.md",
+    "New/a2.md"
+   ]
+  }
+ ]
+}
