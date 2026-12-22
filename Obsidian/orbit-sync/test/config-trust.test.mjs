@@ -152,8 +152,63 @@ test("only maintainers share project bindings and registry declarations, even wi
     if (p === projects) s.commit(s.maint, "another pull", { [p]: "redirect" }, "bob");
     return read(p);
   };
-  await assert.rejects(maint.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.equal(await maint.readTeamFile("projects.json"), "original", "a read overtaken by one pull retries at the new commit");
   assert.equal(await maint.readTeamFile("projects.json"), "original");
+});
+
+test("an invalid or newer sync.json still lets the last verified maintainers decide the bindings and registries", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json", registries = "Tools/obsidian/registries.json";
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), [projects]: "original", [registries]: "thirty" });
+  s.commit(s.maint, "broken description", { [SYNC]: "{" });
+  s.commit(s.maint, "unauthorized edits", { [projects]: "redirect", [registries]: "one" }, "bob");
+  for (const error of ["invalid", "newer"]) {
+    if (error === "newer") s.commit(s.maint, "newer description", { [SYNC]: JSON.stringify({ schema: 99, maintainers: ["bob"] }) });
+    await config.readSync();
+    assert.equal(config.syncError?.error, error);
+    assert.deepEqual(config.trustedMaintainers(), ["maint"]);
+    assert.equal(await config.readTeamFile("projects.json"), "original");
+    assert.equal(await config.readTeamFile("registries.json"), "thirty");
+  }
+});
+
+test("a vault with no sync.json reads its local bindings only until the team starts sharing settings", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  const projects = "Tools/obsidian/projects.json";
+  s.commit(s.maint, "local bindings", { [projects]: "standalone" });
+  s.write(s.maint, projects, "pending");
+  assert.equal(await config.readTeamFile("projects.json"), "pending");
+  assert.equal(await config.readTeamFile("registries.json"), null);
+  s.commit(s.maint, "enable sharing", { [SYNC]: syncFile(["maint"]), [projects]: "verified" });
+  s.write(s.maint, projects, "redirect");
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
+});
+
+test("an unfinished team file check is not an absent file and never falls back to disk", async t => {
+  const s = scratch(), restore = installWindow();
+  const { git } = countingGit(s.maint, s.env);
+  const config = configSyncFor(s.maint, { git, login: "bob" }).config;
+  t.after(() => { config.stop(); restore(); s.cleanup(); });
+  s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), "Tools/obsidian/projects.json": "verified" });
+  await config.readSync();
+  const read = config.trustedText.bind(config);
+  config.trustedText = async () => { throw new Error("Git could not verify the commit"); };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  let reads = 0;
+  config.trustedText = async () => {
+    s.commit(s.maint, "another pull", { "note.md": String(++reads) });
+    return "stale";
+  };
+  await assert.rejects(config.readTeamFile("projects.json"), { code: "NOT_READY" });
+  assert.ok(reads > 1 && reads <= 3);
+  config.trustedText = read;
+  assert.equal(await config.readTeamFile("projects.json"), "verified");
 });
 
 test("a damaged local plugin file is replaced from the commit the team manifest approves", async t => {

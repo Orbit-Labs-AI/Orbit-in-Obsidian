@@ -571,13 +571,24 @@ class ConfigSync {
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
     const { teamFileUnavailable } = require("../../orbit-collab-core/team-file");
-    if (!this.git || this.stopped) throw teamFileUnavailable();
-    await this._readyRole();
-    const head = this.currentHead(), p = this.teamPath(name);
-    if (!head || !this.sync) throw teamFileUnavailable();
-    const text = await this.trustedText(p);
-    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
-    return text;
+    for (let tries = 0; this.git && !this.stopped && tries < HEAD_TRIES; tries++) {
+      const head = this.currentHead();
+      if (!head) break;
+      try {
+        await this._readyRole();
+        const p = this.teamPath(name);
+        const local = this.syncError?.error === "missing" && (await this.authorship(this.teamPath("sync.json"))).untracked && !this.trustedMaintainers().length;
+        const text = local ? (await this._readBytes(p))?.toString("utf8") ?? null : await this.trustedText(p);
+        if (head !== this.currentHead() || head !== this.trustHeadOid) continue;
+        if (this.stopped || (!local && !this.sync && !this.trustedMaintainers().length)) break;
+        return text;
+      } catch (error) {
+        if (head !== this.currentHead()) continue;
+        this.warnOnce(`trust.team-file-read:${name}`, { path: this.teamPath(name), error: errTag(error) });
+        break;
+      }
+    }
+    throw teamFileUnavailable();
   }
   async trustedText(p) {
     if (!this.git) return null;

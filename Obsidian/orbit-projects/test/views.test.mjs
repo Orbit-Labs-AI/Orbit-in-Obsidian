@@ -345,6 +345,48 @@ async function confirmShown(h) {
   return until(h, () => h.env.doc.querySelector('.orbit-ui-confirm [data-action="confirm"]'));
 }
 
+test("while Orbit Sync starts the Projects tab and settings wait rather than report invalid or missing bindings", async t => {
+  const h = await createViewEnv({ open: false });
+  t.after(() => h.close());
+  h.app.plugins.enabledPlugins.add("orbit-sync");
+  await h.plugin.loadBindings();
+  h.view.onOpen();
+  await h.settle();
+  h.plugin._settingTab.display();
+  for (const el of [h.view.contentEl, h.plugin._settingTab.containerEl]) {
+    assert.doesNotMatch(el.textContent, /projects file is invalid|No project folder is bound/);
+    assert.match(el.textContent, /Waiting for Orbit Sync/);
+  }
+  assert.equal(listRequests(h.fake).length, 0);
+  h.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => h.app._files.get("Tools/obsidian/projects.json") } };
+  h.app.workspace.trigger("orbit-sync:team-settings");
+  await h.settle();
+  assert.equal(h.plugin.project("demo")?.repo, "o/r");
+  assert.doesNotMatch(h.view.contentEl.textContent, /Waiting for Orbit Sync/);
+});
+
+test("a delayed check keeps an already verified pull request open without approving an upload", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  t.after(() => h.close());
+  const api = { readTeamFile: async () => h.app._files.get("Tools/obsidian/projects.json") };
+  h.app.plugins.plugins["orbit-sync"] = { api };
+  await h.plugin.loadBindings();
+  const opened = await openItem(h, 3), verify = api.readTeamFile;
+  assert.ok(opened);
+  api.readTeamFile = async () => { throw teamFileUnavailable(); };
+  h.app.workspace.trigger("orbit-sync:team-settings");
+  await h.settle();
+  assert.equal(h.plugin.project("demo")?.repo, "o/r");
+  assert.ok(itemOf(h) === opened, "the review stays open");
+  assert.doesNotMatch(h.view.contentEl.textContent, /projects file is invalid/);
+  await assert.rejects(h.plugin.checkBinding("Projects/Demo/README.md", { ...h.plugin.project("demo"), project: "demo" }), { code: "NOT_READY" });
+  api.readTeamFile = verify;
+  h.app.workspace.trigger("orbit-sync:changed", { state: "synced" });
+  await h.settle();
+  assert.ok(!h.plugin.bindingsProblem);
+  assert.ok(itemOf(h) === opened);
+});
+
 test("a comment being written is still there after Orbit Sync could not verify the bindings for a moment", async () => {
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
   try {
