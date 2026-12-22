@@ -34,6 +34,22 @@ test("a copy of an approved report waits for a separate review; a request on it 
   assert.equal(alice.review(COPY), "changes-requested, round 1");
 });
 
+for (const [name, change] of [
+  ["a member deletes the green line from the finished page", text => text.replace(/^> \[!success.*\n\n/m, "")],
+  ["an agent writes the finished page anew without its line", () => pageText(["bob"], { line: "" })],
+]) test(`a copy that nobody has read stays unapproved when ${name}`, async t => {
+  const { team, alice, bob, decisionId } = await approved(t);
+  alice.write(COPY, alice.text().replace("Body", "Text that nobody has read"));
+  await team.sync();
+  assert.equal(bob.review(COPY), "pending, round 1");
+  alice.edit(change);
+  await team.sync();
+  assert.equal(bob.review(COPY), "pending, round 1");
+  assert.equal((await bob.run(reviews => reviews.check(COPY))).state, "pending");
+  assert.equal(bob.reviews.pageOf(decisionId), "");
+  assert.notEqual((await ask(alice, COPY)).decisionId, decisionId);
+});
+
 test("a first check on a cold device cannot publish a copy with the original's approval", async t => {
   const { team, alice, decisionId } = await approved(t);
   alice.write(COPY, alice.text());

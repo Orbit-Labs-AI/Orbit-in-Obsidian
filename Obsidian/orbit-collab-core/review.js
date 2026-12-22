@@ -175,13 +175,13 @@ class ReviewService {
     if (!(f instanceof TFile) || f.extension !== "md" || !this.allowed(f.path)) throw new Error(t("This page is not available for review."));
     return f;
   }
-  routes() { return { moves: this.plugin.api?.moves, lifecycle: this.plugin.api?.documentLifecycle }; }
+  routes() {
+    return { moves: this.plugin.api?.moves, lifecycle: this.plugin.api?.documentLifecycle, exists: p => this.app.vault.getAbstractFileByPath(p) instanceof TFile };
+  }
   home(decision, candidate = "") {
-    const routes = this.routes(), paths = new Set(this.hooks.get(decision.id));
+    const paths = new Set(this.hooks.get(decision.id));
     if (candidate) paths.add(candidate);
-    const named = namedPage(decision, routes);
-    if (named && !this.callouts.has(named) && this.app.vault.getAbstractFileByPath(named) instanceof TFile) paths.add(named);
-    return homePage(decision, [...paths], routes);
+    return homePage(decision, [...paths], this.routes());
   }
   decisionsByPage() {
     const api = this.plugin.api, pages = new Map();

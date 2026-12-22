@@ -13,14 +13,14 @@ function copyOutlived(p, named, lifecycle) {
   return Boolean(born) && born.commit !== gone.commit && born.at < gone.at;
 }
 
-function homePage(decision, pages, { moves = null, lifecycle = null } = {}) {
+function homePage(decision, pages, { moves = null, lifecycle = null, exists = () => false } = {}) {
   const named = linkedPath(decision?.values?.rationale), only = pages.length === 1 ? pages[0] : "";
   if (!named || samePath(only, named)) return only;
   const leftAt = p => quietly(() => moves?.history?.(p), []).find(m => samePath(m.from, named) && m.at >= beganAt(decision))?.at;
   const moved = pages.map(p => ({ p, at: leftAt(p) })).filter(m => Number.isFinite(m.at)).sort((a, b) => a.at - b.at)[0];
   if (moved) return moved.p;
   const now = quietly(() => moves?.resolve?.(named), named), here = pages.find(p => samePath(p, now));
-  return here || (only && !copyOutlived(only, named, lifecycle) ? only : "");
+  return here || (only && !exists(now) && !copyOutlived(only, named, lifecycle) ? only : "");
 }
 
 function namedPage(decision, { moves = null, lifecycle = null } = {}) {

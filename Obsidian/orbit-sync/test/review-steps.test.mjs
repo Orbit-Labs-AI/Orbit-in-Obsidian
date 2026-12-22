@@ -64,6 +64,18 @@ test("a reviewer may replace a copy's hook with the copy's own decision, not wit
   await judge(bob, before, copy);
 });
 
+test("a reviewer may attach a copy's own review even when the original no longer carries its review line", async t => {
+  const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
+  const copy = "Docs/another.md";
+  await bob.run(reviews => reviews.request(PAGE));
+  await bob.step("approved");
+  const before = bob.text(), original = bob.row().decisionId;
+  bob.write(copy, before);
+  bob.edit(text => text.replace(/^> \[!success.*\n\n/m, ""));
+  assert.notEqual((await bob.run(reviews => reviews.request(copy))).decisionId, original);
+  await judge(bob, before, copy);
+});
+
 test("a replacement review syncs only for a current reviewer missing from the previous voter list", async t => {
   const team = teamOf(t, { authors: ["alice"] }), bob = await team.device("bob");
   await bob.run(reviews => reviews.request(PAGE));
