@@ -1464,7 +1464,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (this.repairDraft?.revision !== recorded) this.repairDraft = { revision: recorded, picks: {}, chosen: {} };
     const draft = this.repairDraft, plan = draft.plan = repairOf(api, d, draft), { versions, picks, quorum, values: v, kept, proposal, after } = plan, multiple = v.mode === "multiple";
     const waits = kept.status === "open" && after?.phase === "ended" ? V.stateNote(after, api, d)?.text || (after.outcome ? optionLabel(v, after.outcome) : t("final counts")) : "";
-    memo(this, "repair", this.repairEl, true, [recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.ready, waits, writable], box => {
+    memo(this, "repair", this.repairEl, true, [recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.missingTasks, plan.ready, waits, writable], box => {
       heading(box, "Resolve conflicts");
       el(box, "p", "orbit-ui-field-help", t("Two devices saved different versions of: {fields}. Choose what stays.", {
         fields: Object.keys(d.conflicts).map(f => t(V.CONFLICT_LABELS[f])).join(t(", ")),
@@ -1483,15 +1483,29 @@ class DecisionRenderChild extends MarkdownRenderChild {
         const full = choices.find(c => c.pressed)?.full;
         if (full) el(el(box, "div", "od-cfl"), "pre", "", full);
       };
-      const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t(multiple ? "final counts" : "No result"));
-      const choose = (f, list, disabled = false) => row(f, list.map(x => ({ text: label(f, x), pressed: kept[f] === x, disabled, pick: () => { draft.chosen[f] = x; if (f === "status") delete draft.chosen.outcome; } })));
+      const optionIds = V.optionIds(v), labels = optionIds.map(id => plainLabel(optionLabel(v, id)));
+      const label = (f, x) => {
+        if (f === "status") return { text: t(x === "closed" ? "Closed" : "Voting") };
+        if (f === "closesAt") return { text: x ? dateLabel(x) : t("No deadline") };
+        if (!x) return { text: t(multiple ? "final counts" : "No result") };
+        const full = optionLabel(v, x), text = plainLabel(full), number = optionIds.indexOf(x) + 1;
+        if (text && !text.endsWith("…") && labels.indexOf(text) === labels.lastIndexOf(text)) return { text };
+        return { text: `${text} · ${t("Option {number}", { number })}`, hint: full, full };
+      };
+      const choose = (f, list, disabled = false) => row(f, list.map(x => ({ ...label(f, x), pressed: kept[f] === x, disabled, pick: () => { draft.chosen[f] = x; if (f === "status") delete draft.chosen.outcome; } })));
       const quorums = () => row("quorum", quorum.choices.map(({ value, reached }) => ({
         text: this.versionText("quorum", value, api).short, pressed: quorum.value === value, disabled: !reached, pick: () => { draft.picks.quorum = value; },
         hint: (versions.quorum || []).filter(e => e.value === value).map(e => `${personName(api, e.by || e.actor)} · ${dateLabel(e.at)}`)[0] || "",
       })));
       for (const f of Object.keys(versions)) {
         if (f === "quorum") quorums();
-        else row(f, this.versionChoices(f, versions[f], api).map(({ value, ...c }) => ({ ...c, pressed: V.stable(picks[f]) === V.stable(value), pick: () => { draft.picks[f] = value; } })));
+        else {
+          const choices = this.versionChoices(f, versions[f], api);
+          if (f === "taskId" && plan.unlink) choices.push({ value: "", text: t("Remove task link") });
+          row(f, choices.map(({ value, ...c }) => ({
+            ...c, disabled: f === "taskId" && plan.missingTasks.includes(value), pressed: V.stable(picks[f]) === V.stable(value), pick: () => { draft.picks[f] = value; },
+          })));
+        }
       }
       if (!versions.quorum && quorum.choices.length) quorums();
       if (plan.asked) { choose("status", ["open", "closed"]); if (plan.outcomes.length > 1 || !multiple) choose("outcome", plan.outcomes, kept.status !== "closed"); }
@@ -1499,7 +1513,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (waits) warn("Its deadline has passed, so the votes decide: {result}", { result: waits });
       if (plan.fromVotes) {
         const state = proposal.status !== "closed" ? [t("Voting"), ...(proposal.closesAt ? [t("Closes {date}", { date: dateLabel(proposal.closesAt) })] : [])]
-          : multiple || proposal.outcome ? [t("Closed"), label("outcome", proposal.outcome)] : [t("No result")];
+          : multiple || proposal.outcome ? [t("Closed"), label("outcome", proposal.outcome).text] : [t("No result")];
         el(box, "p", "od-note", t("From the votes: {state}", { state: state.join(" · ") }));
       }
       const actions = el(box, "div", "od-flex");

@@ -133,6 +133,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Allow Other with a written answer": "允许投“其他”并填写回答",
   "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
   "Linked task unavailable": "关联任务不可用",
+  "Remove task link": "取消关联任务",
   "Decision created": "决策已创建",
   "Copy block": "复制代码块",
   "Created decision reference": "已创建的决策引用",
