@@ -240,6 +240,14 @@ describe("orbit-core safe Markdown escaping rules", () => {
     ]) assert.doesNotMatch(escapeHtmlOutsideCode(source), formed, source);
   });
 
+  it("splits every tag in inline code, because an address before it can take the backtick and leave the tag as text", () => {
+    for (const tag of ["<b>", "<b>>", "<<b>>", "<br/>", "<textarea>>"]) {
+      const source = "https://example.org/`" + tag + "` text";
+      assert.doesNotMatch(escapeHtmlOutsideCode(source), /<[a-z/!?]/i, tag);
+      assert.equal(shown(source), source);
+    }
+  });
+
   it("never hands Obsidian a tag or an outside image in one piece where it may read code as text", () => {
     const random = createRandom(), image = "![shot](https://example.org/a.png)";
     const tokens = ["`", "`", "`", "``", "```", "$", "$", "%%", "|", "\\", "\\`", "text", " ", " ", "[", "]", "(", ")", "!", "*", "**", "_", "==", "~~", "#tag", "<", "&lt;", "https://example.org/", "<https://example.org/b>", "[link](https://example.org/a)", image, image, image, "![r]", "![shot][r]", "<img src=https://example.org/a.png>", "<b>", "`<b>`", "`" + image + "`", "![plan](plan.png)", "![[plan]]"];

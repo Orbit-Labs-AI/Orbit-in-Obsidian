@@ -66,3 +66,8 @@ test("a class diagram in a list item, a quote or a callout reaches the plugin th
     assert.equal(escapeHtmlOutsideCode(text), text, first);
   }
 });
+
+test("of the tags in such a code block only the <<name>> and the line breaks of a diagram stay whole", () => {
+  const sent = escapeHtmlOutsideCode("- a\n  ~~~\n  <b>> <<b>> <br/> <br a>\n  ~~~");
+  assert.equal(sent.replaceAll("\u2060", "|"), "- a\n  ~~~\n  <|b>> <<b>> <br/> <|br a>\n  ~~~");
+});

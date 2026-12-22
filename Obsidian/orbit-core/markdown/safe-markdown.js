@@ -18,7 +18,7 @@ const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
 const TAG_START = /[A-Za-z/!?]/, MATH_LT = "\\lt ";
-const BREAK = "\u2060", TAG_OR_IMAGE = /<(?!br *\/?>|[a-z]+>>)(?=[a-z/!?])|!(?=\[)/gi;
+const BREAK = "\u2060", TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi, TAG_OR_IMAGE_IN_BLOCK = /<(?!br *\/?>|(?<=<<)[a-z]+>>)(?=[a-z/!?])|!(?=\[)/gi;
 const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
 const CONTAINERS = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
 const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
@@ -28,7 +28,7 @@ const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", 
 const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
 const referenceKey = label => label.replace(/\s+/g, " ").trim().toLowerCase().toUpperCase();
 const startsTagOrImage = (last, next) => last === "!" ? next === "[" : last === "<" && TAG_START.test(next);
-const keptApart = text => text.replace(TAG_OR_IMAGE, found => found + BREAK);
+const keptApart = (text, parts = TAG_OR_IMAGE) => text.replace(parts, found => found + BREAK);
 const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
 
 function decodeEntities(text) {
@@ -173,7 +173,7 @@ function escapeLines({ parts, lines, kinds }, policy) {
     const eol = parts[2 * index + 1] || "", kind = kinds[index];
     if (kind !== "text") {
       flush();
-      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line), eol);
+      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line, TAG_OR_IMAGE_IN_BLOCK), eol);
       return;
     }
     const depth = (/^[ \t>]*/.exec(line)[0].match(/>/g) || []).length;
