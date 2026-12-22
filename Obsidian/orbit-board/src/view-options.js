@@ -5,8 +5,7 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { formatFrequency } = require("../../orbit-collab-core/pickers");
 const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants");
-const { pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = require("./ui");
-const { INVOLVED } = require("./panels");
+const { pluginApi, friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, INVOLVED, kitLoading } = require("./ui");
 const { BOARD_TABS: TABS, categoryOfTab, groupStarts } = require("../../orbit-collab-core/categories");
 
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
@@ -320,7 +319,7 @@ const viewOptions = {
     if (mode === "decisions" && typeof decisions?.create === "function") {
       return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
     }
-    if (mode === "notices" && require("./panels").notifyApi(app)) {
+    if (mode === "notices" && require("./notice-dialog").notifyApi(app)) {
       return { label: "New notice", action: "new-notice", run: () => { void this.plugin.run("New notice", () => this.composeNotice(), this.primaryButton, this); } };
     }
     return null;

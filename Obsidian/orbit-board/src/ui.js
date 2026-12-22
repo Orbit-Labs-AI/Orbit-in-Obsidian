@@ -14,6 +14,7 @@ const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
 const OTHER_ASSIGNEES = "@unregistered";
+const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
@@ -552,7 +553,7 @@ function followTasks(api, tasks) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, INVOLVED, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,

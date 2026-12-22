@@ -14,6 +14,27 @@ const strings = v => Array.isArray(v) && v.every(x => typeof x === "string") ? v
 const readNumber = fn => { try { const v = fn(); return Number.isFinite(v) ? v : null; } catch { return null; } };
 const readText = fn => { try { const v = fn(); return v == null ? null : String(v); } catch { return null; } };
 
+const decActivity = r => r.history?.at(-1)?.at || "";
+
+function linkedDecisions(snap, task) {
+  const decisions = snap?.decisions || [], own = task?.values?.decisionId || "", found = [];
+  if (own) found.push({ id: own, record: decisions.find(r => r.id === own) || null, own: true });
+  const linking = decisions.filter(r => r.id !== own && (
+    r.values?.taskId === task?.id || (Array.isArray(r.values?.links) && r.values.links.some(l => l.kind === "task" && l.target === task?.id))
+  )).sort((a, b) => decActivity(b).localeCompare(decActivity(a)) || a.id.localeCompare(b.id));
+  for (const r of linking) found.push({ id: r.id, record: r, own: false });
+  return found;
+}
+
+function indexBallots(ballots) {
+  const map = new Map();
+  for (const i of Array.isArray(ballots) ? ballots : []) {
+    const did = i?.values?.decisionId || (typeof i?.id === "string" && i.id.includes("--") ? i.id.slice(0, i.id.indexOf("--")) : "");
+    if (did) (map.get(did) || map.set(did, []).get(did)).push(i);
+  }
+  return map;
+}
+
 function journalKindsOf(detail) {
   if (!detail || typeof detail !== "object") return null;
   const kinds = strings(detail.kinds) || strings(detail.keys)?.map(k => k.includes("/") ? k.slice(0, k.indexOf("/")) : "");
@@ -95,5 +116,6 @@ function applyTaskDelta(tasks, touched, read) {
 
 module.exports = {
   PROVIDER_FRESH_MS, ACTION_DEADLINE_MS, DATA_WAIT_MS,
+  decActivity, linkedDecisions, indexBallots,
   providerId, frozenSameList, journalKindsOf, recordDeltaOf, readNumber, readText, applyTaskDelta, ReadModel,
 };

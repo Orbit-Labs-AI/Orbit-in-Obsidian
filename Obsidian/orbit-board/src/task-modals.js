@@ -19,7 +19,7 @@ const { newId } = require("../../orbit-core/runtime/ids");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, property, titleCase,
-  conflicted, same, copy, short, dateTime, taskTitle, friendly, richText, sourceMarkdown,
+  conflicted, same, copy, short, dateTime, taskTitle, friendly, fileName, richText, sourceMarkdown,
   renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank, changedFields, assertUnchanged,
   renderConflicts, canShowStatus, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
   openTaskLocation, commentsApi, commentsPlaceholder, localDay, options, collator,
@@ -31,7 +31,8 @@ const {
   BoardModal, kitButton, kitField, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 } = require("./modals");
-const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisionStates, watchVotes } = require("./panels");
+const { breadcrumb, coldRecord, retryCold } = require("./rows");
+const { linkedDecisionStates, watchVotes } = require("./decision-state");
 
 const docState = () => require("../../orbit-core/collab/document-state");
 const ACTIVITY_DEADLINE_MS = 15000, MAX_LINKS = 20;

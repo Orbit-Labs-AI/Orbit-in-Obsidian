@@ -14,7 +14,6 @@ const kitMod = () => require("../../orbit-collab-core/ui-kit");
 const notifySections = () => require("../../orbit-collab-core/notify-sections");
 const readModel = () => require("./read-model");
 const taskModals = () => require("./task-modals");
-const panelsModule = () => require("./panels");
 const viewOptionsMod = () => require("./view-options");
 const sharedTab = () => require("../../orbit-core/collab/shared-tab");
 
@@ -110,15 +109,11 @@ function sharedRouter(app) {
   };
 }
 
-function indexBallots(ballots) {
+function cachedBallots(ballots) {
   if (!Array.isArray(ballots) || !ballots.length) return EMPTY_MAP;
   let map = ballotIndexCache.get(ballots);
   if (map) return map;
-  map = new Map();
-  for (const item of ballots) {
-    const did = item?.values?.decisionId || (typeof item?.id === "string" && item.id.includes("--") ? item.id.slice(0, item.id.indexOf("--")) : "");
-    if (did) (map.get(did) || map.set(did, []).get(did)).push(item);
-  }
+  map = readModel().indexBallots(ballots);
   ballotIndexCache.set(ballots, map);
   return map;
 }
@@ -126,16 +121,15 @@ function indexBallots(ballots) {
 function installPanels() {
   if (panelsInstalled) return;
   panelsInstalled = true;
-  const p = panelsModule();
   Object.assign(
     OrbitBoardView.prototype,
     viewOptionsMod().viewOptions,
     require("./tasks-panel").tasksPanel,
-    p.mentionsPanel,
-    p.reviewsPanel,
-    p.decisionsPanel,
-    p.postsPanel,
-    p.noticesPanel,
+    require("./mentions-panel").mentionsPanel,
+    require("./reviews-panel").reviewsPanel,
+    require("./decisions-panel").decisionsPanel,
+    require("./posts-panel").postsPanel,
+    require("./notices-panel").noticesPanel,
     require("./whiteboard-panel").whiteboardPanel,
   );
 }
@@ -325,7 +319,7 @@ class OrbitBoardView extends ItemView {
         } else {
           const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
           entry.cleanup = () => host.dispose();
-          const stopSummary = panelsModule().mountDecisionSummary(host, this.plugin, app, id, { embedded: true });
+          const stopSummary = require("./decision-summary").mountDecisionSummary(host, this.plugin, app, id, { embedded: true });
           entry.cleanup = () => { stopSummary(); host.dispose(); };
         }
       }
@@ -607,7 +601,7 @@ class OrbitBoardView extends ItemView {
     const context = { ...relations(snapshot), broadcast };
     const matchFn = compileTaskFilter({ filters }, snapshot.actor, context);
     const waitingFn = todo ? compileTaskFilter({ filters: { ...filters, assignee: "" } }, snapshot.actor, context) : null;
-    const mentionText = mentionMode ? panelsModule().mentionText : null;
+    const mentionText = mentionMode ? require("./mentions-panel").mentionText : null;
     const out = [];
     for (const task of snapshot.tasks) {
       const isMent = task.nativeKind === "mention" || task.nativeKind === "request";
@@ -737,7 +731,7 @@ class OrbitBoardView extends ItemView {
       } else if (tab === "notices") {
         count = this.noticeCount(snapshot);
       } else if (tab === "decisions") {
-        const { decisionWaits } = panelsModule();
+        const { decisionWaits } = require("./decision-state");
         const m = this.tabMember("decisions");
         const ctx = this.decisionContext(snapshot);
         const todo = m === "@me" ? this.notifyKeys("decisions", snapshot) : null;
@@ -1370,7 +1364,7 @@ class OrbitBoardPlugin extends Plugin {
       if (this.assembled?.identity === identity && this.assembled.value.tasks === taskList) return this.assembled.value;
       const value = {
         available: true, loading, actor, canWrite, quarantined: quarantinedPaths, tasks: taskList, members: members.value, views: views.value,
-        decisions: decisions.value, ballots: ballots.value, ballotsByDecision: indexBallots(ballots.value), comments: comments.value, errors, reason,
+        decisions: decisions.value, ballots: ballots.value, ballotsByDecision: cachedBallots(ballots.value), comments: comments.value, errors, reason,
       };
       return (this.assembled = { identity, value }).value;
     } catch (error) {
@@ -1561,7 +1555,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!view) return null;
     let member;
     if (path) {
-      const { INVOLVED } = panelsModule();
+      const { INVOLVED } = ui();
       view.focusReview = path;
       view.setSearch("");
       member = view.targetMember("reviews");
@@ -1619,7 +1613,7 @@ class OrbitBoardPlugin extends Plugin {
     return taskModals().openConvertTask(this, cur);
   }
 
-  linkMention(record, onLinked) { return panelsModule().linkMention(this, record, onLinked); }
+  linkMention(record, onLinked) { return require("./mentions-panel").linkMention(this, record, onLinked); }
 
   async openDecision(id, options = {}) {
     if ((options?.inBoard || options?.view === "detail") && !options?.modal) {
@@ -1631,7 +1625,7 @@ class OrbitBoardPlugin extends Plugin {
     }
     const api = pluginApi(this.app, "orbit-decisions");
     if (api?.version === 1 && typeof api.openDecision === "function") return api.openDecision(id, options);
-    new (panelsModule().DecisionSummaryModal)(this, id).open();
+    new (require("./decision-summary").DecisionSummaryModal)(this, id).open();
   }
 
   openDiscussion(id, { anchor = null } = {}) {

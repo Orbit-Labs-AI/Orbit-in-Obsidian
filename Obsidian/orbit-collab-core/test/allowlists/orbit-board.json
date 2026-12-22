@@ -49,15 +49,7 @@
       ".orbit-board-lane-header:is(:hover, :focus-within) > .orbit-ui-icon-btn { opacity }"
     ]
   },
-  "module-only-reexports": {
-    "orbit-board/src/reviews-panel.js": [
-      "only re-exports"
-    ]
-  },
   "module-size": {
-    "orbit-board/src/panels.js": [
-      "more than 1000 lines"
-    ],
     "orbit-board/src/plugin.js": [
       "more than 1000 lines"
     ],
@@ -66,11 +58,6 @@
     ],
     "orbit-board/src/tasks-panel.js": [
       "more than 1000 lines"
-    ]
-  },
-  "module-unreached": {
-    "orbit-board/src/reviews-panel.js": [
-      "no plugin loads it"
     ]
   },
   "plugin-private-read": {

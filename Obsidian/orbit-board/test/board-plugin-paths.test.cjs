@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const path = require("node:path");
 const { createBoardFixture, createHost } = require("./helpers/board-test-env.cjs");
 const { ACTION_DEADLINE_MS, DATA_WAIT_MS } = require("../src/read-model.js");
@@ -355,36 +355,27 @@ test("The ribbon item's id does not depend on the interface language; its toolti
   assert.equal(f.view.contentEl.querySelectorAll(".orbit-board-bar").length, 1);
 });
 
+const boardModules = sandbox => sandbox.loaded()
+  .filter(file => path.dirname(file) === path.resolve(__dirname, "../src"))
+  .map(file => path.basename(file));
+
+test("Each Board tab and dialog loads without the plugin, the view or another tab", () => {
+  for (const name of ["tasks-panel", "mentions-panel", "reviews-panel", "posts-panel", "decisions-panel", "notices-panel", "notice-dialog", "decision-summary"]) {
+    const sandbox = createSandbox(createHost());
+    sandbox.source(`orbit-board/src/${name}.js`);
+    const hosts = boardModules(sandbox).filter(file => file !== `${name}.js` && /^(?:plugin|board-view|.*-panel)\.js$/.test(file));
+    assert.deepEqual(hosts, [], name);
+  }
+});
+
 test("Loading the plugin evaluates no view panel, dialog or view option until a view or dialog needs it", async () => {
-  const srcDir = path.resolve(__dirname, "../src"), evaluated = new Set();
-  const host = createHost();
-  const core = require("../../orbit-collab-core/core.js");
-  const cache = new Map();
-  const load = filename => {
-    filename = path.resolve(filename);
-    if (cache.has(filename)) return cache.get(filename).exports;
-    const module = { exports: {} };
-    cache.set(filename, module);
-    evaluated.add(filename);
-    const localRequire = name => {
-      if (name === "obsidian") return host;
-      if (name === "./core") return core;
-      if (!name.startsWith(".")) return require(name);
-      let target = path.resolve(path.dirname(filename), name);
-      if (!path.extname(target)) target += ".js";
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", fs.readFileSync(filename, "utf8"))(localRequire, module, module.exports, filename, path.dirname(filename));
-    return module.exports;
-  };
-  const Plugin = load(path.join(srcDir, "plugin.js"));
-  const lazy = ["task-modals", "tasks-panel", "rows", "view-options", "whiteboard-panel", "decisions-panel", "posts-panel", "reviews-panel", "mentions-panel", "task-activity", "modals"]
-    .map(name => path.join(srcDir, `${name}.js`));
+  const sandbox = createSandbox(createHost());
+  const Plugin = sandbox.source("orbit-board/src/plugin.js");
   const app = { workspace: { on: () => ({}), getLeavesOfType: () => [], getActiveFile: () => null }, vault: { adapter: { exists: async () => false }, on: () => ({}), getName: () => "Vault" },
     metadataCache: { on: () => ({}) }, plugins: { plugins: {} } };
   const plugin = new Plugin(app, { id: "orbit-board", version: "test" });
   await plugin.onload();
-  assert.deepEqual(lazy.filter(file => evaluated.has(file)).map(file => path.basename(file)), []);
+  assert.deepEqual(boardModules(sandbox).filter(file => !["plugin.js", "board-view.js", "catalog.js"].includes(file)), []);
   plugin.onunload();
 });
 

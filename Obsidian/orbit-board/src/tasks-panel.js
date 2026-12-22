@@ -14,7 +14,7 @@ const {
   docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask,
 } = require("./ui");
 const { relationRefuser, relatedTasks } = require("./modals");
-const { warmRecord, linkedDecisions } = require("./panels");
+const { linkedDecisions } = require("./read-model");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { NATURAL } = require("./view-options");
 
@@ -1331,7 +1331,7 @@ const tasksPanel = {
     const writable = !this.taskLock(task, snapshot);
     const linked = linkedDecisions(snapshot, task);
     const openDec = async id => {
-      await warmRecord(this.plugin, "decision", id);
+      await rowsMod().warmRecord(this.plugin, "decision", id);
       return this.openDetail ? this.openDetail("decision", id) : this.plugin.openDecision(id);
     };
     const decisions = linked.length === 1
