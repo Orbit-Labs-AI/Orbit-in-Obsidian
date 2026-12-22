@@ -449,19 +449,17 @@ class ConfigSync {
     const shared = ctx || await this.syncTrustHead(null), head = shared?.headOid ?? this.trustHeadOid, roster = this.memo.roster, epoch = this.trustEpoch;
     if (this.authorityMemo?.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
     const chain = await trust.maintainerAuthority(this.git, {
-      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.state.maintainers ?? this.authorityList,
-      verifiedSync: this.state.maintainerRoot || this.verifiedSync,
+      ...this.trustOptions(), context: shared, syncPaths: this.syncPaths(), members: this.members(), anchor: this.trustedMaintainers(), root: this.state.maintainerRoot,
       parseMaintainers: text => { const p = policy.parseSync(text); return p.error ? null : p.maintainers; },
     });
     if (chain.error) return chain;
     if (shared?.signers) await this.noteSigners(shared.signers);
     if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
-    const value = chain.versions.length || chain.ambiguous ? chain : trust.authorityOf(this.trustedMaintainers());
-    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return value;
-    this.authorityMemo = { head, roster, value };
+    if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return chain;
+    this.authorityMemo = { head, roster, value: chain };
     this._setProblem("maintainer-history", chain.ambiguous && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
     if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha);
-    return value;
+    return chain;
   }
   adoptMaintainers(list, root) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
@@ -575,10 +573,7 @@ class ConfigSync {
     for (const [k, v] of this.memo.texts) if (!memo.texts.has(k)) memo.texts.set(k, v);
     this.memo = memo;
     this.trustHeadOid = "";
-    if (Array.isArray(memo.maintainers) && this.authorityList === null) {
-      this.authorityList = [...memo.maintainers];
-      this.verifiedSync = this.syncPaths().map(p => memo.who.get(p)).find(who => who?.trusted && OID_RE.test(who.sha))?.sha;
-    }
+    if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
     if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
   }
   async readTeamFile(name) {

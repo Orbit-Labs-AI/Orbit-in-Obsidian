@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const nodePath = require("node:path");
-const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch, blobOid: gitBlobOid } = require("./git");
+const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, isAncestor, catCheck, catBatch, blobOid: gitBlobOid } = require("./git");
 const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-collab-core/vault-paths");
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
@@ -361,6 +361,12 @@ function ancestorsOf(graph, start) {
 }
 
 const intersectLists = ls => (ls.length ? ls.slice(1).reduce((k, l) => k.filter(x => l.includes(x)), [...ls[0]]) : null);
+const samePeople = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+function onMainLine(graph, candidates) {
+  let at = candidates.length > 1 ? graph.tip : "";
+  while (at && !candidates.includes(at)) at = graph.parents.get(at)?.[0];
+  return at || candidates[0];
+}
 const emptyChain = (error, cause = null) => Object.freeze({
   kind: "chain", key: `chain-error:${error}`, error, cause: cause ? String(cause?.message || cause) : "",
   maintainers: Object.freeze([]), versions: Object.freeze([]), headTrusted: false, roster: false, ambiguous: false, allows: () => false,
@@ -370,12 +376,12 @@ async function maintainerChain(git, opts = {}) {
   const ctx = opts.context || { signatures: new Map() }, hs = await resolveHeadState(git, ctx);
   const syncPaths = [...new Set((opts.syncPaths || []).filter(p => typeof p === "string" && p))];
   const members = Array.isArray(opts.members) ? opts.members : [];
-  const anchor = Array.isArray(opts.anchor) ? opts.anchor.map(x => String(x).toLowerCase()) : null;
+  const anchor = Array.isArray(opts.anchor) && opts.anchor.length ? opts.anchor.map(x => String(x).toLowerCase()) : null;
   const signers = opts.signers?.active ? opts.signers : null;
   if (!hs) return emptyChain("no-head");
   if (!syncPaths.length) return emptyChain("no-path");
   const sigPart = signers ? `${signers.compromised ? 1 : 0}:${(signers.roots || []).join(",")}:${signersHash(signers)}` : "";
-  const key = [syncPaths.join("\0"), members.length ? JSON.stringify(members) : "", anchor ? anchor.join(",") : "-", opts.verifiedSync || "", sigPart].join("\x1f");
+  const key = [syncPaths.join("\0"), members.length ? JSON.stringify(members) : "", anchor ? anchor.join(",") : "-", opts.root || "", sigPart].join("\x1f");
   if (!hs.chains.has(key)) {
     const p = buildMaintainerChain(git, hs, { ...opts, syncPaths, members, anchor, signers, context: ctx }).catch(e => emptyChain("unreadable", e));
     hs.chains.set(key, p);
@@ -385,7 +391,7 @@ async function maintainerChain(git, opts = {}) {
 }
 
 async function buildMaintainerChain(git, hs, opts) {
-  const { syncPaths, members, anchor, signers, context } = opts;
+  const { syncPaths, members, anchor, root, signers, context } = opts;
   const parseList = typeof opts.parseMaintainers === "function" ? opts.parseMaintainers : lenientMaintainers;
   const prefixes = trustPrefixes(opts);
   const [graph, byPath] = await Promise.all([loadHistoryGraph(git, hs, prefixes), loadPrefixHistory(git, hs, prefixes)]);
@@ -409,17 +415,26 @@ async function buildMaintainerChain(git, hs, opts) {
     const r = touching.get(sha);
     return r && (r.parents?.length || 0) <= 1 && !syncBefore.get(sha) && blobAt(sha).startsWith("blob:") && signed(sha);
   });
-  const known = opts.verifiedSync ? ancestorsOf(graph, opts.verifiedSync) : null;
-  const firstUse = geneses.length === 1 && !anchor && !known;
-  const decisive = new Set(geneses.filter(sha => firstUse || known?.has(sha) || anchor?.includes(loginAt(touching.get(sha)))));
+  const writer = sha => loginAt(touching.get(sha)), firstUse = !anchor && !root && new Set(geneses.map(writer)).size === 1;
+  const remembered = geneses.includes(root), counts = sha => (remembered ? sha === root : firstUse || Boolean(anchor?.includes(writer(sha))));
+  const traceable = Boolean(anchor) && !remembered && (!root || await isAncestor(git, root, hs.headOid));
+  const decisive = new Set(geneses.filter(sha => traceable || counts(sha)));
   const lists = await readNamedLists(git, [...touching.values()].filter(r => signed(r.sha.toLowerCase())), {
     decisive, oidOf: r => oidOfTag(blobAt(r.sha)), loginAt,
     parse: t => { const l = parseList(t); return Array.isArray(l) ? l.map(x => String(x).toLowerCase()) : null; },
   });
   const listOfBlob = id => lists.get(oidOfTag(id)) || null;
-  const accepted = [...decisive].filter(sha => { const l = loginAt(touching.get(sha)), m = listOfBlob(blobAt(sha)); return Boolean(l) && Array.isArray(m) && m.includes(l); });
-  const genesis = accepted.length === 1 ? accepted[0] : null;
-  const adopted = genesis ? ancestorsOf(graph, genesis) : new Set(), adoptedList = genesis ? listOfBlob(blobAt(genesis)) || [] : null;
+  const roster = rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members)));
+  const history = { graph, touching, blobAt, listOfBlob, loginAt, signed, roster };
+  const genesis = onMainLine(graph, [...decisive].filter(sha => listOfBlob(blobAt(sha))?.includes(writer(sha)))
+    .filter(sha => counts(sha) || chainFrom(history, sha).leadsTo(anchor)));
+  if (genesis) return chainFrom(history, genesis);
+  const known = authorityOf(anchor), ambiguous = geneses.length > 0 && !geneses.some(counts);
+  return Object.freeze({ ...known, key: `${known.key}:${ambiguous}`, error: null, versions: Object.freeze([]), headTrusted: false, roster, ambiguous });
+}
+
+function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roster }, genesis) {
+  const adopted = ancestorsOf(graph, genesis), adoptedList = listOfBlob(blobAt(genesis));
   const versions = [], seenOf = new Map(), beforeOf = new Map(), blobOf = new Map(), allowed = new Set(), empty = new Set(), maxCache = new WeakMap();
   const maximal = seen => {
     if (!maxCache.has(seen)) { const l = [...seen]; maxCache.set(seen, l.filter(i => !l.some(o => o !== i && versions[o].ancestors.has(i)))); }
@@ -437,6 +452,7 @@ async function buildMaintainerChain(git, hs, opts) {
     const blob = r ? blobAt(sha) : (parents.length ? blobOf.get(parents[0]) ?? MISSING : MISSING);
     const beforeList = inForce.length ? intersectLists(inForce.map(i => versions[i].maintainers)) : (adopted.has(sha) && sha !== genesis ? adoptedList : null);
     beforeOf.set(sha, beforeList || []);
+    if (inForce.length) for (const p of parents) if (!seenOf.get(p)?.size) for (const s of ancestorsOf(graph, p)) if (!beforeOf.get(s).length) beforeOf.set(s, beforeList);
     blobOf.set(sha, blob);
     let seen = parentSeen;
     if (sha === genesis || (r && !(inForce.length && inForce.every(i => versions[i].blob === blob)) && beforeList?.includes(loginAt(r)) && signed(sha))) {
@@ -453,8 +469,7 @@ async function buildMaintainerChain(git, hs, opts) {
     kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify([genesis, versions.map(v => [v.sha, v.maintainers])]), "utf8"))}`, error: null,
     maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
-    roster: rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members))),
-    ambiguous: !genesis && (geneses.length > 1 || (geneses.length === 1 && !decisive.size)),
+    roster, ambiguous: false, leadsTo: list => [headList, ...beforeOf.values()].some(l => samePeople(l, list)),
     allows: c => {
       const s = typeof c?.sha === "string" ? c.sha.toLowerCase() : "";
       if (allowed.has(s)) return true;
