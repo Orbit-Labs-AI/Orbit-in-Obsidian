@@ -240,6 +240,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `contract(name, cases, { provider: startReal, fake: startFake })` in `contracts/index.mjs` runs every case with a fresh provider and passes the test context to its factory. The suites cover Identity during startup and comments registration, Sync without an engine, Notify subscriptions, capability ownership and journal member edits. The corresponding factories in `fakes/index.mjs` implement these slices only. For other behavior use the real plugin or add a case against both before extending a fake.
 
+## Plugin and store lifecycles
+
+`pluginCases` runs the same registration and unload checks for all ten Team plugins. `storeCases` writes a value, closes the writer, opens a fresh module cache over the same disk and reads the value twice. The adapters in `test/store-contracts.test.mjs` cover the journal, document policy, legacy document metadata, history, project snapshots, notification delivery, sync conflicts and card heights. A new adapter supplies `read`, `write` and, when applicable, `close`.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.

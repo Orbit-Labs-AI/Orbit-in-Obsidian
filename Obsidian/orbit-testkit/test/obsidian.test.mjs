@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createObsidian } from "../obsidian.mjs";
+import { contract, pluginCases } from "../contracts/index.mjs";
 
 test("plugins load in order on an empty vault, then files, metadata and the restored layout become available", async t => {
   const host = createObsidian({ files: { "a.md": "text" } });
@@ -69,18 +70,9 @@ test("modal controls, menus, commands, notices and registered handlers belong to
   assert.deepEqual(events, ["x", "closed", "menu", "go"]);
 });
 
-for (const folder of ["orbit-identity", "orbit-sync", "split-explorer", "orbit-notify", "orbit-comments", "orbit-decisions", "orbit-projects", "orbit-board", "diagrams", "tweet-card"]) {
-  test(folder + " registers and unloads its real plugin without a second plugin or a global app", async t => {
-    const host = createObsidian();
-    t.after(() => host.dispose());
-    const plugin = await host.clock.until(host.load(folder));
-    assert.ok(plugin instanceof host.obsidian.Plugin);
-    const { id } = plugin.manifest;
-    assert.ok(host.app.plugins.getPlugin(id) === plugin);
-    await host.unload(id);
-    assert.equal(host.app.plugins.getPlugin(id), null);
-    assert.equal(host.app.commands.listCommands().length, 0);
-    assert.equal(host.postProcessors.size, 0);
-    assert.equal(host.extensions.size, 0);
-  });
-}
+const folders = ["orbit-identity", "orbit-sync", "split-explorer", "orbit-notify", "orbit-comments", "orbit-decisions", "orbit-projects", "orbit-board", "diagrams", "tweet-card"];
+contract("plugin", pluginCases, Object.fromEntries(folders.map(folder => [folder, t => {
+  const host = createObsidian();
+  t.after(() => host.dispose());
+  return { host, folder };
+}])));

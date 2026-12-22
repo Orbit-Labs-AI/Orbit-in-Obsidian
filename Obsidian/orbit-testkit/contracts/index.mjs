@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 
+export { pluginCases, storeCases } from "./lifecycle.mjs";
 export { identityCases, notifyCases, syncCases } from "./providers.mjs";
 export { capabilityCases, journalCases } from "./shared.mjs";
 

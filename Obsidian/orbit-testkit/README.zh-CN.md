@@ -240,6 +240,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `contracts/index.mjs` 的 `contract(name, cases, { provider: startReal, fake: startFake })` 为每个用例分别创建真实实现和替身，把测试上下文传给工厂。现有用例覆盖身份插件启动和批注注册、同步引擎未启动时的响应、通知订阅、能力归属和日志里的成员修改。`fakes/index.mjs` 的工厂仅模拟这些场景。测其他行为请用真实插件，或先写两边都运行的契约再扩充替身。
 
+## 插件和存储的生命周期
+
+十个团队版插件共用 `pluginCases` 检查注册与卸载。`storeCases` 写入一个值，关闭写入方，换一份模块缓存从同一磁盘重开，再读取两次。`test/store-contracts.test.mjs` 中的适配覆盖日志、页面权限、旧版页面元数据、历史、项目快照、通知投递、同步冲突和卡片高度。新适配需提供 `read`、`write`，如有关闭操作再提供 `close`。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。
