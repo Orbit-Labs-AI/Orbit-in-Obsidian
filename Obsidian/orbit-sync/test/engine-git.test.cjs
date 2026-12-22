@@ -100,6 +100,32 @@ function hangingExecFile(record) {
   };
 }
 
+for (const command of ["fetch", "push"]) {
+  test(`${command} may take more than two minutes, but two awake minutes without progress still stop it`, async () => {
+    const clock = fakeClock(), record = { kills: 0, options: [] }, stderr = new EventEmitter();
+    let argv;
+    const git = createGit({ cwd: os.tmpdir(), binary: "git", clock, execFile(...args) {
+      argv = args[1];
+      return Object.assign(hangingExecFile(record)(...args), { stderr });
+    } });
+    const running = git.run([command, "origin"], { timeout: 120000 }).catch(error => error);
+    for (const n of [25, 50, 75]) {
+      await clock.advance(75000);
+      stderr.emit("data", Buffer.from(`Writing objects: ${n}%\r`));
+      assert.equal(record.kills, 0);
+    }
+    assert.ok(argv.includes("--progress"));
+    await clock.advance(119999);
+    assert.equal(record.kills, 0);
+    await clock.advance(1);
+    assert.equal((await running).code, "TIMEOUT");
+    stderr.emit("data", Buffer.from("late output"));
+    assert.equal(record.kills, 1);
+    assert.equal(clock.pending(), 0);
+    assert.equal(stderr.listenerCount("data"), 0);
+  });
+}
+
 for (const timersPause of [false, true]) {
   test(`a local writing Git command is ended by its timeout only after that much time awake, never right after the computer slept (timers ${timersPause ? "pause" : "run"} during sleep)`, async () => {
     const clock = fakeClock(), record = { kills: 0, options: [] };

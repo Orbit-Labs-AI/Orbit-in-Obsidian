@@ -85,7 +85,7 @@ function classify(text) {
   return "";
 }
 
-function awakeDeadline(limitMs, onExpire, clock) {
+function awakeDeadline(limitMs, onExpire, clock, progress) {
   let awake = 0, last = clock.now(), sched = Math.min(TIMEOUT_TICK_MS, limitMs), h = null, stopped = false;
   const arm = () => { h = clock.setTimeout(tick, sched); h?.unref?.(); };
   const tick = () => {
@@ -97,8 +97,16 @@ function awakeDeadline(limitMs, onExpire, clock) {
     sched = Math.min(TIMEOUT_TICK_MS, limitMs - awake);
     arm();
   };
+  const restart = () => {
+    if (stopped) return;
+    awake = 0;
+    last = clock.now();
+    clock.clearTimeout(h);
+    arm();
+  };
+  progress?.on?.("data", restart);
   arm();
-  return () => { stopped = true; clock.clearTimeout(h); };
+  return () => { stopped = true; clock.clearTimeout(h); progress?.off?.("data", restart); };
 }
 
 function chunksOf(paths, limit = CHUNK) {
@@ -374,9 +382,11 @@ function createGit({
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
   function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
+    const transfer = args[0] === "fetch" || args[0] === "push";
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
-      ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
+      ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []),
+      ...(transfer ? [args[0], "--progress", ...args.slice(1)] : args),
     ];
     const opts = { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true };
     return new Promise((resolve, reject) => {
@@ -420,7 +430,7 @@ function createGit({
         reject(new GitError(err.message, { code: err.code || null, args }));
         return;
       }
-      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock);
+      if (!settled) stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock, transfer ? child?.stderr : null);
       child?.stdin?.on?.("error", () => {});
       if (input !== null) child?.stdin?.end(input);
       else child?.stdin?.end();
