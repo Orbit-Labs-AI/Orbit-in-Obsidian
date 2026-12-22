@@ -887,13 +887,29 @@ class WorkspaceService {
       fail(this.scopeError);
     }
   }
-  async configure(scope) {
-    const next = validateScope({ ...this.scope, ...scope });
-    await this.ensureStore();
-    const p = place("scope"), adapter = this.adapter;
-    assertPhysicalPath(adapter.getBasePath?.(), p);
-    if (await adapter.exists(p)) JSON.parse(await adapter.read(p));
-    await adapter.write(p, `${JSON.stringify(next, null, 2)}\n`);
+  async configure(scope, { expected } = {}) {
+    const actor = this.actor;
+    await this.enqueue(async () => {
+      await this.ensureStore();
+      const p = place("scope"), adapter = this.adapter, file = this.fileAt(p);
+      assertPhysicalPath(adapter.getBasePath?.(), p);
+      const update = text => {
+        this.assertActor(actor);
+        const raw = text === undefined ? this.scope : JSON.parse(text);
+        const current = validateScope(raw);
+        if (expected && Object.keys(scope).some(key => !sameJson(current[key], expected[key]))) {
+          fail("The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.");
+        }
+        const next = validateScope({ ...current, ...scope });
+        if (text !== undefined && sameJson(current, next)) return text;
+        return `${JSON.stringify({ ...raw, ...next }, null, 2)}\n`;
+      };
+      if (file instanceof TFile) await this.vault.process(file, update);
+      else {
+        if (this.scopeConfigured || await adapter.exists(p)) fail("Settings disappeared. Restore the reviewed scope.");
+        await this.vault.create(p, update());
+      }
+    });
     await this.loadScope();
     await this.scan();
     return clone(this.scope);

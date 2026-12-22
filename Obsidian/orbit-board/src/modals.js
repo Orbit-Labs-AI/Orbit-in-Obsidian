@@ -216,11 +216,17 @@ class ScopeModal extends BoardModal {
     const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
     save.type = "submit";
     const lines = n => n.value.split("\n").map(p => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    const expected = copy(svc.scope);
+    const lists = () => {
+      const folders = lines(watched);
+      return { watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) };
+    };
+    const shown = lists();
     form.addEventListener("submit", e => {
       e.preventDefault();
       void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        const api = await this.plugin.readyProvider(true);
+        await api.workspace.configure(changedFields(shown, lists()), { expected });
         this.close();
       }, save);
     });
