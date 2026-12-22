@@ -57,7 +57,6 @@ const frame = () => require('../../orbit-core/runtime/frame');
 const winOf = (el) => el?.ownerDocument?.defaultView || window;
 const isPeleRenderer = (v) => Boolean(v) && typeof v.mount === 'function' && typeof v.render === 'function';
 const peleOf = (m) => (typeof m?.registerExternalDiagrams === 'function' ? null : isPeleRenderer(globalThis.pele) ? globalThis.pele : null);
-const canCache = (text, opts) => !opts?.math && !opts?.sanitize && !/^\s*click\s/m.test(text);
 const distFromView = (r, h) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
 
 function unquote(str) {
@@ -161,7 +160,18 @@ function releaseDiagnostics(plugin) {
   try { Promise.resolve(sink.detach?.(plugin.manifest?.id || 'orbit-diagrams')).catch(() => {}); } catch {}
 }
 
-const peleKey = (p, text, opts) => hashKey(`p\0${Number(Boolean(p.settings?.theme))}\0${opts?.fontSize || ''}\0${opts?.config ? JSON.stringify(opts.config) : ''}\0${text}`);
+function peleKey(plugin, text, options) {
+  if (options?.math || options?.sanitize || /^\s*click\s/m.test(text)) return null;
+  try {
+    const key = JSON.stringify(options ?? {}, (_, value) => {
+      if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'number' && !Number.isFinite(value)) throw new TypeError();
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError();
+      return value;
+    });
+    return hashKey(`p\0${Number(plugin.settings.theme)}\0${key}\0${text}`);
+  } catch { return null; }
+}
+
 const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < (el.ownerDocument.defaultView?.innerHeight || 0); };
 
 function isPele() {
@@ -185,8 +195,8 @@ function installPeleWrapper(plugin, pele) {
     return new DiagramHandle(plugin, el, text, opts);
   };
   const render = (text, opts) => {
-    if (plugin.unloaded || !canCache(text, opts)) return pele.render(text, opts);
-    const key = peleKey(plugin, text, opts);
+    const key = plugin.unloaded ? null : peleKey(plugin, text, opts);
+    if (!key) return pele.render(text, opts);
     const hit = plugin.svgLru.get(key);
     if (hit) return { ...hit, svg: require('./full-view').isolateSvgText(hit.svg) };
     const result = pele.render(text, opts);
@@ -271,14 +281,15 @@ class DiagramHandle {
       this.inner = new (require('./heatmap').HeatmapMount)(plugin, el, text, this.options);
     } else {
       const opts = plugin.mountOptions(this.options);
-      const cacheKey = canCache(text, opts) ? peleKey(plugin, text, opts) : null;
-      const hit = cacheKey && opts.zoom === false && plugin.svgLru.get(cacheKey);
+      const { onRender, ...drawing } = opts;
+      const cacheKey = opts.zoom === false ? peleKey(plugin, text, drawing) : null;
+      const hit = cacheKey && plugin.svgLru.get(cacheKey);
       const node = hit && parseSvg(el.ownerDocument, hit.svg);
       if (node) {
         require('./full-view').isolateCopy(node);
         el.replaceChildren(node);
         const result = { ...hit, svg: node.outerHTML || hit.svg };
-        opts.onRender?.(result);
+        onRender?.(result);
         this.inner = {
           source: text,
           result,
@@ -457,8 +468,8 @@ class DiagramsPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
     if (this.unloaded) return;
-    for (const k of ['widths', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
-    for (const k of ['sources', 'mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
+    for (const k of ['sources', 'heatmapTargets', 'watchers', 'deferred', 'lazyObservers', 'folderTexts']) this[k] = new Map();
+    for (const k of ['mountedHandles', 'heatmaps', 'queued', 'folderMaps']) this[k] = new Set();
     const svgLru = createByteLru();
     Object.assign(this, {
       handles: new WeakMap(), palettes: new WeakMap(), fontsWatched: new WeakSet(),
@@ -545,6 +556,9 @@ class DiagramsPlugin extends Plugin {
     }
     for (const obs of this.lazyObservers?.values() || []) obs.disconnect();
     this.deferred?.clear();
+    this.sources?.clear();
+    this.heatmapTargets?.clear();
+    if (this.heatmapParses) this.heatmapParses.length = 0;
     this.svgLru?.clear();
     this.checkCache?.clear();
     if (!this.peleMode && this.watchers?.size) {
@@ -717,6 +731,7 @@ class DiagramsPlugin extends Plugin {
     const signature = this.sig();
     if (signature !== this.signature) {
       this.signature = signature;
+      this.sources.clear();
       this.svgLru.clear();
       const mc = this.mc();
       this.mermaid.initialize(this.settings.theme ? mc.mermaidConfig(this.paletteFor(document).palette) : mc.obsidianConfig());
@@ -810,9 +825,10 @@ class DiagramsPlugin extends Plugin {
   }
 
   drawHeatmap(model, id) {
-    for (const doc of this.documents()) {
+    const target = this.heatmapTargets.get(id);
+    for (const doc of target?.doc ? [target.doc, ...this.documents()] : this.documents()) {
       const svg = doc.getElementById(id);
-      if (svg) return require('./heatmap').drawHeatmap(model, svg, this.paletteFor(document).palette, this.widths.get(id) || 640);
+      if (svg) return require('./heatmap').drawHeatmap(model, svg, this.paletteFor(doc).palette, target?.width || 640);
     }
   }
 
