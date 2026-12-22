@@ -11,16 +11,19 @@ const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy, short,
   taskTitle, friendly, fileName, sourceMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
-  changedFields, assertUnchanged, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
-  adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath, docPolicyOf,
-  noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
+  changedFields, changedElsewhere, renderConflicts, canShowStatus, errorText, localDay, options, kitControls,
+  adminState, documentLinks, taskFields, holdsRelated, plainTitleOf, memberTaskNotePath,
+  noteAccessRefusal, taskCreateTargetPath,
 } = require("./ui");
+const { shownOf } = require("./task-change");
+const { taskRefusal } = require("./task-rights");
+const { writeTask, createTask } = require("./task-write");
 const {
   BoardModal, kitButton, kitField, sortableList, draftTasks, relatedLinkState, removeRelation, relatedTasks,
 } = require("./modals");
 const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const {
-  clampMarkdown, decisionOf, guardTaskWrite, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
+  clampMarkdown, decisionOf, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
   permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn, renderDocList, statusChoices,
   taskListRow, taskRelations, taskRow,
 } = require("./task-parts");
@@ -418,13 +421,10 @@ class TaskEditorModal extends BoardModal {
   renderRelated() {
     if (!this.relatedBox) return;
     this.clearBox(this.relatedBox);
-    const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId, api = this.plugin.provider?.() || null;
-    const cur = this.id ? byId.get(this.id) : null;
+    const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId;
+    const cur = this.id ? byId.get(this.id) : null, refusal = cur ? taskRefusal(this.plugin, cur, snap, true) : null;
     const draftRec = { ...(cur || { id: this.id }), values: { ...cur?.values, related: this.related } };
-    const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
-    const accRef = cur?.source?.path ? noteAccessRefusal(this.app, api, cur.source.path, { action: "edit", actor: snap.actor, doc: docPolicyOf(cur) }) : null;
-    const locked = this.locked || quarantined || Boolean(accRef) || Boolean(cur && !canWriteTask(cur, snap.actor, true, api, this.app));
-    const reason = accRef?.text || (quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : "");
+    const locked = this.locked || Boolean(refusal), reason = refusal?.text || "";
     const ownRows = this.related.map(id => {
       const row = taskListRow(byId.get(id), id, null);
       return locked ? { ...row, removeDisabled: true, ...(reason ? { removeHint: reason, hint: row.hint || reason } : {}) } : row;
@@ -527,17 +527,18 @@ class TaskEditorModal extends BoardModal {
       };
       if (!values.title) throw new Error("Enter a title.");
       if (!values.description.trim()) delete values.description;
-      const notes = [], api = await this.plugin.readyProvider(true), live = api.get("task", this.candidate.id);
-      if (!live || conflicted(live)) throw new Error("Source is unavailable.");
-      if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
-      const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), values, { candidate: live });
-      if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
+      const notes = [];
       let reused;
-      const task = await api.workspace.promote(this.candidate.id, values, { notes, onReuse: prior => { reused = prior; } });
+      const create = async (api, { beforeWrite }) => {
+        const live = api.get("task", this.candidate.id);
+        if (!live || conflicted(live)) throw new Error("Source is unavailable.");
+        if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
+        return api.workspace.promote(live.id, values, { notes, onReuse: prior => { reused = prior; }, beforeWrite });
+      };
+      const task = await createTask(this.plugin, { values, candidate: this.candidate, create, actor: this.draftActor });
       if (reused) { this.reused = reused; return; }
       this.created = task;
       this.saved = true;
-      this.plugin.notify();
       if (notes.length && !this.disposed) this.showCreated(notes[0]);
       else this.close();
     } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
@@ -667,15 +668,14 @@ class TaskEditorModal extends BoardModal {
     }
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snap.available && !live, assignees = [...(this.selectedAssignees || [])];
-    const targetPath = cur?.source?.path || (!this.record && api
+    const targetPath = !this.record && api
       ? taskCreateTargetPath(this.app, api, snap, { assignees, assignee: assignees[0] || "", parentId: String(this.rawField("parentId") || "") }, { candidate: this.candidate })
-      : "");
-    const accRef = targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor, ...(cur ? { doc: docPolicyOf(cur) } : {}) }) : null;
-    const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
+      : "";
+    const refusal = cur ? taskRefusal(this.plugin, cur, snap, true) : targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor }) : null;
     const msg = this.existing ? "This mention is already a task. Your text is still here and was not saved." : this.error
       || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
         : !snap.canWrite ? snap.reason : missing ? "Source is unavailable."
-        : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : accRef ? accRef.text
+        : refusal ? refusal.text
         : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
         : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
     this.setStatus(this.live, msg, this.error ? "error" : "warning");
@@ -691,41 +691,33 @@ class TaskEditorModal extends BoardModal {
     }
     this.reload.hidden = !changed;
     this.reload.disabled = !snap.available || this.saving;
-    this.save.disabled = Boolean(this.existing) || !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
+    this.save.disabled = Boolean(this.existing) || !snap.canWrite || Boolean(refusal) || this.unsupported.length > 0 || this.saving || missing;
+  }
+
+  async saveDraft(draft) {
+    const { id, plugin, draftActor: actor, conflictBase: conflicts } = this;
+    if (!this.record) return createTask(plugin, { values: draft, actor, create: api => api.mutate("task", id, draft, { resolve: false }) });
+    const cKeys = Object.keys(conflicts), set = changedFields(this.base, draft);
+    if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
+    for (const k of cKeys) if (!this.resolutions[k]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(k) }));
+    for (const k of cKeys) set[k] = draft[k];
+    if (this.inline) for (const k of Object.keys(set)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete set[k];
+    for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete set[f];
+    const shown = shownOf(this.record, Object.keys(set).filter(k => !cKeys.includes(k)));
+    try { return (await writeTask(plugin, id, { set, shown, conflicts }, { actor })).saved; }
+    catch (error) { throw error.fields?.length ? changedElsewhere(error.fields) : error; }
   }
 
   async submit() {
     this.saving = true;
     try {
       const draft = this.draft();
-      let api, patch = draft, resolve = false, heads = null;
-      if (this.record) {
-        const res = await guardTaskWrite(this.plugin, this.app, this.id, { resolve: true, follow: true, missingMsg: "Task unavailable. Your inputs are kept." });
-        api = res.api;
-        const cur = res.current;
-        if (!same(this.conflictBase, cur.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
-        const cKeys = Object.keys(this.conflictBase);
-        if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
-        for (const k of cKeys) if (!this.resolutions[k]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(k) }));
-        patch = changedFields(this.base, draft);
-        for (const k of cKeys) patch[k] = draft[k];
-        assertUnchanged(taskFields(this.record), taskFields(cur), Object.keys(patch).filter(k => !cKeys.includes(k)));
-        heads = cur.heads;
-        resolve = cKeys.length > 0;
-        if (this.inline) for (const k of Object.keys(patch)) if (!INLINE_FIELDS.has(k) && k !== "assignees") delete patch[k];
-        for (const f of ["parentId", "permission", "archived"]) if (!Object.hasOwn(this.base, f) && same(this.rawField(f), this.initialControls[f])) delete patch[f];
-      } else {
-        api = await this.plugin.readyProvider(true);
-        const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), patch);
-        if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
-      }
       let result = null;
-      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(heads ? { expectedHeads: heads } : {}) }); }
+      try { result = await this.saveDraft(draft); }
       catch (err) {
-        if ((patch.related || patch.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
+        if ((draft.related || draft.children) && /Unsupported native task field/.test(String(err?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
         throw err;
       }
-      this.plugin.notify();
       const failed = Array.isArray(result?.children) ? result.children.filter(i => i && (i.error || i.ok === false)) : [];
       if (failed.length) {
         const byId = taskRelations(this.plugin.snapshot()).byId;

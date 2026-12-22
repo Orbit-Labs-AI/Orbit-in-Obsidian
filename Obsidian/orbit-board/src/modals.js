@@ -2,15 +2,16 @@
 
 const { Modal, Component, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { canEdit } = require("../../orbit-collab-core/permissions");
 const graph = require("../../orbit-collab-core/task-graph");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { place } = require("../../orbit-collab-core/store-layout");
 const {
   element, input, conflicted, same, copy, changedFields, assertUnchanged, errorText, chip, openMenu, kitControls,
-  plainTitleOf, taskIndexOf, docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask, holdsRelated,
+  plainTitleOf, taskIndexOf, isQuarantinedTask, holdsRelated,
 } = require("./ui");
+const { taskRefusal } = require("./task-rights");
+const { writeTask } = require("./task-write");
 
 const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
 let dialogSerial = 0, listSerial = 0;
@@ -381,37 +382,29 @@ function draftTasks(tasks, draft, adopted = []) {
   return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
 }
 
-function sideState(snapshot, plugin, task) {
-  if (!task) return { writable: false, reason: t("Unavailable task") };
-  if (conflicted(task)) return { writable: false, reason: t("Task has unresolved conflicts: {title}", { title: plainTitleOf(task) }) };
-  if (isQuarantinedTask(snapshot, task)) return { writable: false, reason: t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }) };
-  if (snapshot && !snapshot.canWrite) return { writable: false, reason: t(snapshot.reason || "Read-only") };
-  if (!canEdit(task, snapshot?.actor)) return { writable: false, reason: t("You may not edit “{title}”.", { title: plainTitleOf(task) }) };
-  const api = plugin?.provider?.() || null;
-  const ref = task.source?.path && api ? noteAccessRefusal(plugin.app, api, task.source.path, { action: "edit", actor: snapshot?.actor, doc: docPolicyOf(task) }) : null;
-  return ref ? { writable: false, reason: ref.text } : { writable: true, reason: "" };
-}
+const about = (task, reason) => t("{field}: {value}", { field: plainTitleOf(task), value: reason });
 
-function keptRelation(snapshot, plugin, task) {
+function keptRelation(snapshot, task, refusal) {
   const title = plainTitleOf(task);
   return isQuarantinedTask(snapshot, task) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title })
-    : t("Stored on “{title}” and cannot be removed: {reason}", { title, reason: sideState(snapshot, plugin, task).reason });
+    : t("Stored on “{title}” and cannot be removed: {reason}", { title, reason: refusal.text });
 }
 
 function relatedLinkState(snapshot, plugin, record, otherId) {
   const other = taskIndexOf(snapshot?.tasks)?.byId.get(otherId) || null;
   const fromHas = Boolean((record?.values?.related || []).includes(otherId)), toHas = Boolean((other?.values?.related || []).includes(record?.id));
-  const fromSt = sideState(snapshot, plugin, record), toSt = sideState(snapshot, plugin, other);
-  if ((fromHas && fromSt.writable) || (toHas && toSt.writable)) return { canRemove: true, reason: "", other, fromHas, toHas };
+  const mine = taskRefusal(plugin, record, snapshot), theirs = taskRefusal(plugin, other, snapshot);
+  if ((fromHas && !mine) || (toHas && !theirs)) return { canRemove: true, reason: "", other, fromHas, toHas };
   const reason = (!other || (!fromHas && !toHas)) ? t("Stored on an unavailable task and cannot be removed here.")
-    : !toSt.writable ? keptRelation(snapshot, plugin, other) : fromSt.reason;
+    : theirs ? keptRelation(snapshot, other, theirs) : mine.text;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
 
-function relationRefuser(snapshot, tasks = snapshot.tasks) {
+function relationRefuser(snapshot, plugin, tasks = snapshot.tasks) {
   const prepared = graph.prepare(tasks), mapOf = list => new Map(list.filter(r => r?.id).map(r => [r.id, r]));
   const byId = mapOf(tasks), stored = tasks === snapshot.tasks ? byId : mapOf(snapshot.tasks);
-  const editable = r => { const s = stored.get(r.id); return !s || (!conflicted(s) && !isQuarantinedTask(snapshot, s) && canEdit(s, snapshot.actor)); };
+  const refusalOf = r => { const task = stored.get(r.id); return task ? taskRefusal(plugin, task, snapshot) : null; };
+  const editable = r => !refusalOf(r);
   return (kind, from, to) => {
     const reason = from === to ? graph.REASONS.self : prepared.refusal(kind, from, to);
     if (reason) return t(reason);
@@ -421,54 +414,45 @@ function relationRefuser(snapshot, tasks = snapshot.tasks) {
       const ok = [src, tgt].some(r => (!stored.get(r.id) || holdsRelated(stored.get(r.id))) && editable(r));
       return ok ? "" : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
     }
-    if (!editable(tgt)) return t("You may not edit “{title}”.", { title: plainTitleOf(tgt) });
+    const refusal = refusalOf(tgt);
+    if (refusal) return about(tgt, refusal.text);
     if (kind === "parent" && (src.values.permission === "owner" || src.values.permission === "participants") && !editable(src)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(src) });
     return "";
   };
 }
 
-async function editRelation(plugin, id, field, change, shown) {
-  for (let i = 0; ; i++) {
-    const api = await plugin.readyProvider(true), task = api.get("task", id);
-    if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
-    if (isQuarantinedTask(plugin.snapshot(), task)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }));
-    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
-    if (task.source?.path) await assertNoteAccess(plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
-    const cur = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
-    if (shown !== undefined && !same(cur, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
-    const next = change(cur);
-    if (same(next, cur)) return false;
-    try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
-    catch (err) { if (i >= 2 || !/changed/i.test(String(err?.message || ""))) throw err; }
-  }
+async function editRelation(plugin, id, change, actor) {
+  try { return Boolean((await writeTask(plugin, id, change, { actor })).before); }
+  catch (error) { throw error.task ? new Error(about(error.task, errorText(error))) : error; }
 }
 
 async function addRelation(plugin, kind, from, to) {
-  const snap = plugin.snapshot(), refused = relationRefuser(snap)(kind, from, to);
+  const snap = plugin.snapshot(), actor = snap.actor, refused = relationRefuser(snap, plugin)(kind, from, to);
   if (refused) throw new Error(refused);
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
-  if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to)?.values.parentId || "");
-  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.includes(from) ? l : [...l, from]);
+  if (kind === "parent") return editRelation(plugin, to, { set: { parentId: from }, shown: { parentId: find(to)?.values.parentId || "" } }, actor);
+  if (kind === "blocks") return editRelation(plugin, to, { add: { blockedBy: [from] } }, actor);
   if (relatedTasks(snap, find(from)).includes(to)) return false;
-  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && sideState(snap, plugin, find(id)).writable) || [];
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && !taskRefusal(plugin, find(id), snap)) || [];
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
-  return editRelation(plugin, store, "related", l => l.includes(other) ? l : [...l, other]);
+  return editRelation(plugin, store, { add: { related: [other] } }, actor);
 }
 
 async function removeRelation(plugin, kind, from, to) {
-  if (kind === "parent") return editRelation(plugin, to, "parentId", v => v === from ? "" : v);
-  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.filter(id => id !== from));
-  const snap = plugin.snapshot(), find = id => taskIndexOf(snap.tasks)?.byId.get(id);
+  const snap = plugin.snapshot(), actor = snap.actor, find = id => taskIndexOf(snap.tasks)?.byId.get(id);
+  if (kind === "parent") return editRelation(plugin, to, task => task.values.parentId === from ? [{ set: { parentId: "" }, shown: { parentId: from } }] : [], actor);
+  if (kind === "blocks") return editRelation(plugin, to, { remove: { blockedBy: [from] } }, actor);
   const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));
   if (!storing.length) {
-    const ref = [find(to), find(from)].filter(Boolean).map(r => sideState(snap, plugin, r)).find(s => !s.writable);
-    if (ref) throw new Error(ref.reason);
+    const held = [find(to), find(from)].filter(Boolean).map(task => [task, taskRefusal(plugin, task, snap)]).find(([, refusal]) => refusal);
+    if (held) throw new Error(about(held[0], held[1].text));
     return false;
   }
   let changed = false, kept = "";
   for (const [id, peer] of storing) {
-    if (!sideState(snap, plugin, find(id)).writable) kept ||= keptRelation(snap, plugin, find(id));
-    else if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+    const refusal = taskRefusal(plugin, find(id), snap);
+    if (refusal) kept ||= keptRelation(snap, find(id), refusal);
+    else if (await editRelation(plugin, id, { remove: { related: [peer] } }, actor)) changed = true;
   }
   if (kept) throw new Error(kept);
   return changed;

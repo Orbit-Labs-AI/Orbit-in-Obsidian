@@ -251,11 +251,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   publicApi() {
-    const needApi = ws => {
-      const api = this.provider();
-      if (ws ? !api?.workspace : !api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-      return api;
-    };
+    const inWords = asked => asked.catch(error => { throw Object.assign(require("../../orbit-core/runtime/error-text").memberError(ui().errorText(error), error), { code: error?.code }); });
     const run = (label, fn) => (...a) => this.run(label, () => fn.apply(this, a));
     return {
       version: 1,
@@ -274,19 +270,10 @@ class OrbitBoardPlugin extends Plugin {
       openNotices: run("Open message board", this.openNotices),
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
-      createTask: values => {
-        const api = needApi(true), { taskCreateTargetPath, MEMBER_ROOT, assertNoteAccess } = ui();
-        const target = taskCreateTargetPath(this.app, api, this.snapshot(), values) || `${MEMBER_ROOT}/`;
-        const check = require("./task-guard").taskGuard(this, "", { actor: api.getActor() });
-        return assertNoteAccess(this.app, api, target, { action: "edit" }).then(() => { check(); return api.workspace.createTask(values); });
-      },
-      updateTask: (id, patch, { actor, shown, ...opts } = {}) => {
-        const api = needApi(false), { assertNoteAccess, docPolicyOf } = ui(), record = api.get?.("task", id);
-        const beforeWrite = require("./task-guard").taskGuard(this, id, { actor: actor ?? api.getActor(), shown });
-        beforeWrite();
-        const write = () => api.mutate("task", id, patch, { ...opts, beforeWrite });
-        return record?.source?.path ? assertNoteAccess(this.app, api, record.source.path, { action: "edit", doc: docPolicyOf(record) }).then(write) : write();
-      },
+      createTask: values => inWords(require("./task-write").createTask(this, { values, create: (api, options) => api.workspace.createTask(values, undefined, options) })),
+      updateTask: (id, patch, { actor, shown, expectedHeads } = {}) => inWords(
+        require("./task-write").writeTask(this, id, { set: patch, shown, ...(shown ? {} : { heads: expectedHeads }) }, { actor }).then(done => done.task),
+      ),
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, opts) => (await this.readyProvider(true)).workspace.exportCanvas(ids, opts),
     };
@@ -386,8 +373,8 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   canWrite() { const api = this.provider(); try { return Boolean(api?.getActor()) && api.errors().length === 0 && !workspaceBlocks(api); } catch { return false; } }
-  holdDrag(view, token, { heads = null, lane = null } = {}) { this.dragged = token; this.dragHeads = heads; this.dragLane = lane; this.dragView = view; }
-  releaseDrag(token = this.dragged) { if (this.dragged !== token) return false; this.dragged = this.dragHeads = this.dragLane = this.dragView = null; return true; }
+  holdDrag(view, token, { shown = null, lane = null } = {}) { this.dragged = token; this.dragShown = shown; this.dragLane = lane; this.dragView = view; }
+  releaseDrag(token = this.dragged) { if (this.dragged !== token) return false; this.dragged = this.dragShown = this.dragLane = this.dragView = null; return true; }
   changed(source) { if (this.serials && source in this.serials) this.serials[source]++; for (const w of [...(this.readyWaiters || [])]) w.check(); this.notify(); }
   rawJournalRevision(api) { return typeof api?.journalRevision === "function" ? (readText(() => api.journalRevision()) ?? `s${this.serials.journal}`) : `s${this.serials.journal}`; }
   journalKindKey(kind, api = this.provider()) { return api ? this.model.journalKey(providerId(api), kind, this.rawJournalRevision(api), this.serials.identity) : null; }
@@ -536,12 +523,16 @@ class OrbitBoardPlugin extends Plugin {
     return api;
   }
 
+  assertActor(actor) {
+    if (this.provider()?.getActor() !== actor) throw Object.assign(new Error("The account changed before this was saved, so nothing was changed. Try again."), { code: "account" });
+  }
+
   async readyProvider(write = false) {
     const api = this.liveProvider(), actor = api.getActor();
     await this.freshProvider(api);
     if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
     if (this.provider() !== api) throw new Error("Orbit Identity reloaded during this action. Retry with the current provider.");
-    if (write && actor) require("./task-guard").taskGuard(this, "", { actor })();
+    if (write && actor) this.assertActor(actor);
     return write ? this.writableProvider() : api;
   }
 

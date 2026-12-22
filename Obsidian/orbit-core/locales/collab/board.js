@@ -86,7 +86,6 @@ module.exports = Object.assign({}, require("../shared/board"), require("../share
   "The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.": "扫描范围已被修改。你的输入还在，请重新打开对话框查看最新设置。",
   "Tasks in these fixed groups cannot be reordered. Switch to Table or Board to move them.": "这些固定分组不能手动排序。请切换到表格或看板再移动任务。",
   "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
-  "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
   "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
   "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
   "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",

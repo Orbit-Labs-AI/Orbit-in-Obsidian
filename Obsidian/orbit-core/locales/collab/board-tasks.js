@@ -33,7 +33,6 @@ module.exports = Object.assign({}, require("../shared/board"), {
   "Related document “{from}” was restored": "关联文档「{from}」已恢复",
   "Update Orbit Identity to save related tasks and subtasks.": "请更新 Orbit Identity，才能保存关联任务和子任务。",
   "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "这两项任务都无法由你记录这条关联：你无权编辑它们，或它们是行内待办或旧版任务。",
-  "You may not edit “{title}”.": "你无权编辑“{title}”。",
   "You may not add subtasks to “{title}”.": "你无权为“{title}”添加子任务。",
   "Only formal tasks can be related.": "只有正式任务可以建立关系。",
   "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",

@@ -257,10 +257,9 @@ function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = nul
   return parent?.source?.personal && parent.source.path ? parent.source.path : memberTaskNotePath(app, snapshot, assignees[0] || actor);
 }
 
-function canWriteTask(record, actor, resolve = false, api = null, app = null) {
+function canWriteTask(record, actor, resolve = false) {
   if (!record || record.lifecycle) return false;
-  const allowed = resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
-  return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
+  return resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
 }
 
 function hierarchy(records, parents = parentsOf(records)) {
@@ -447,9 +446,11 @@ function firstRank(tasks, id = "") {
   return between(null, { values: { rank: lowest } }) - offset;
 }
 
+const changedElsewhere = fields => new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(fields.map(fieldLabel))].join(", ") }));
+
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
-  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(changed.map(fieldLabel))].join(", ") }));
+  if (changed.length) throw changedElsewhere(changed);
 }
 
 function renderConflicts(parent, record, snapshot) {
@@ -563,7 +564,7 @@ module.exports = {
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
-  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
+  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
   renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
   kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,

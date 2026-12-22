@@ -321,7 +321,7 @@ test("A row whose task took a new revision without a visible change drags with t
   const row = rowOf(f, "t1");
   assert.equal(row, before, "the row is kept");
   row.emit("dragstart", { dataTransfer: transfer(), target: row });
-  assert.deepEqual(f.plugin.dragHeads, ["h2"]);
+  assert.deepEqual(f.plugin.dragShown.heads, ["h2"]);
   row.emit("dragend", { target: row });
 });
 
@@ -366,7 +366,7 @@ test("A shared card handed to another assignee leaves only its source lane, even
   assert.deepEqual([...f.stored(task.id).assignees], ["bob", "carol"]);
   assert.equal(f.view.sortFor("tasks"), sort);
   const parent = await f.createTask({ title: "Parent", assignees: ["bob"] });
-  await f.view.nestTask(task.id, parent.id, f.stored(task.id).heads, "bob", "carol");
+  await f.view.nestTask(f.shown(task.id), parent.id, "bob", "carol");
   assert.deepEqual([...f.stored(task.id).assignees], ["bob"]);
   assert.equal(f.stored(task.id).values.parentId, parent.id);
 });
