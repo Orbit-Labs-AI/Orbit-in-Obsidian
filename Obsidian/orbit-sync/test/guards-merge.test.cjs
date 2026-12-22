@@ -50,6 +50,24 @@ test("A missing final newline stays missing, and two additions at the same place
   assert.equal(textOf(merge("n.md", "# Log\n\n- one\n", "# Log\n\n- one\n- mine\n", "# Log\n\n- one\n- theirs\n")), "# Log\n\n- one\n- mine\n- theirs\n");
 });
 
+test("Merging a finished merge with the same other side again changes nothing: no added passage appears twice", () => {
+  const base = "# Log\n\n- one\n", theirs = `${base}- theirs\n`;
+  for (const mine of ["- mine\n", "- mine\n\nMore words.\n", "- theirs\n- mine\n"]) {
+    const once = textOf(merge("n.md", base, base + mine, theirs));
+    assert.equal(once.split("- theirs\n").length, 2, once);
+    assert.equal(textOf(merge("n.md", base, once, theirs)), once);
+    assert.equal(textOf(merge("n.md", base, theirs, once)), once);
+  }
+});
+
+test("A paragraph that both sides added at one place appears once, also beside blank lines and another change", () => {
+  const base = "First.\nSecond.\n\n", pulled = "First.\nSecond.\n\nPulled.\n\n", editor = "First.\n\nTyped.\nSecond.\n\nPulled.\n\n";
+  for (const result of [merge("n.md", base, editor, pulled), merge("n.md", base, pulled, editor)]) {
+    assert.equal(textOf(result), editor);
+    assert.equal(result.conflicts.length, 0);
+  }
+});
+
 test("Where both sides changed the same words the note keeps ours, and the conflict record carries theirs and the base", () => {
   const result = merge("n.md", "# T\n\nThe meeting is on Monday.\n", "# T\n\nThe meeting is on Tuesday.\n", "# T\n\nThe meeting is on Friday.\n");
   assert.equal(textOf(result), "# T\n\nThe meeting is on Tuesday.\n");

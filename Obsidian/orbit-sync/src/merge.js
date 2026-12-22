@@ -29,10 +29,20 @@ const extension = path => {
   return d > 0 ? n.slice(d + 1) : d === 0 ? n.slice(1) : "";
 };
 
+function slidDown(hunks, a, b) {
+  let endA = a.length, endB = b.length;
+  return hunks.map(h => ({ ...h })).reverse().map(h => {
+    const slides = () => (h.a0 === h.a1 ? b[h.b0] === b[h.b1] : h.b0 === h.b1 && a[h.a0] === a[h.a1]);
+    while (h.a1 < endA && h.b1 < endB && slides()) { h.a0++; h.a1++; h.b0++; h.b1++; }
+    endA = h.a0; endB = h.b0;
+    return h;
+  }).reverse();
+}
+
 function matches(a, b) {
   const pairs = [];
   let i = 0, j = 0;
-  for (const h of diffKeys(a, b, MAX_D)) {
+  for (const h of slidDown(diffKeys(a, b, MAX_D), a, b)) {
     while (i < h.a0 && j < h.b0) pairs.push([i++, j++]);
     i = h.a1;
     j = h.b1;
@@ -63,6 +73,7 @@ function chunks(base, ours, theirs) {
   return res;
 }
 
+const holds = (all, part) => all.some((_, at) => at + part.length <= all.length && part.every((v, i) => v === all[at + i]));
 const settle = c => (same(c.ours, c.base) || same(c.ours, c.theirs) ? c.theirs : same(c.theirs, c.base) ? c.ours : null);
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 
@@ -113,7 +124,7 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     const hunk = { base: join(c.base), ours: join(c.ours), theirs: join(c.theirs) };
     const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
     if (prose && !c.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
-      add(hunk.ours.startsWith(hunk.theirs) ? hunk.ours : hunk.theirs.startsWith(hunk.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
+      add(holds(c.ours, c.theirs) ? hunk.ours : holds(c.theirs, c.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
       continue;
     }
     const m = prose ? mergeTokens(hunk.base, hunk.ours, hunk.theirs) : null;
