@@ -26,6 +26,7 @@ const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
 const taskGraphMod = () => require("./task-graph");
+const unsettledMod = () => require("./unsettled-tasks");
 const stable = v => historyMod().stable(v);
 
 let _unified = null;
@@ -96,6 +97,7 @@ const stripMarkers = s => String(s).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "
 const historyPath = p => typeof p === "string" && (within(p, place("history")) || within(p, place("historyPacks")));
 const deltaSize = d => d.changed.length + d.removed.length + (d.headsOnly?.length || 0);
 const frozenDelta = d => Object.freeze(Object.fromEntries(Object.entries(d).map(([k, list]) => [k, Object.freeze([...list])])));
+const pulledNotes = d => ([d?.added, d?.modified].every(Array.isArray) ? [...d.added, ...d.modified].filter(p => typeof p === "string" && /\.md$/i.test(p)) : null);
 const invalidPatch = msg => Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
 const hasLegacyOrbit = fm => Boolean(fm && typeof fm === "object" && Object.keys(fm).some(k => k.startsWith("orbit_")));
 const namesPeople = (raw, aliases = []) => raw.includes("@") || PEOPLE_KEY_RE.test(raw) || aliases.some(a => raw.includes(a));
@@ -395,6 +397,7 @@ class WorkspaceService {
     }));
   }
   set historyStore(v) { this._historyStore = v; }
+  get unsettled() { return (this._unsettled ||= new (unsettledMod().UnsettledTasks)()); }
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
   localFile(name) { return `${this.plugin.manifest?.dir || `${this.vault.configDir || ".obsidian"}/plugins/orbit-identity`}/${name}`; }
@@ -746,6 +749,7 @@ class WorkspaceService {
       if (this.allowedSource(Array.isArray(f.children) ? `${f.path}/orbit-scope-probe.md` : f.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, f.path, f)) this.schedule();
     }));
+    reg(this.app.workspace.on("orbit-sync:pulling", d => { if (!this.disposed) this.unsettled.pullBegins(pulledNotes(d)); }));
     reg(this.app.workspace.on("orbit-sync:pulled", d => this.pulled(d)));
     reg(this.app.workspace.on("orbit-identity:lifecycle", () => { if (!this.disposed) this.schedule(); }));
     reg(this.app.workspace.on("orbit-moves:changed", () => {
@@ -763,6 +767,8 @@ class WorkspaceService {
   }
   pulled(detail) {
     if (this.disposed || !detail || typeof detail !== "object") return;
+    const notes = pulledNotes(detail);
+    this.unsettled.pullEnds(notes, { failed: notes?.length === 0 && Boolean(detail.after) && detail.after === detail.before });
     const pick = keys => keys.flatMap(k => (Array.isArray(detail[k]) ? detail[k] : []));
     const allPaths = pick(["added", "modified", "deleted", "changed"]);
     if (allPaths.some(historyPath)) this.historyStore.invalidate?.();
@@ -956,7 +962,7 @@ class WorkspaceService {
     if (this.disposed || this.plugin.storeMoving) return Promise.resolve();
     if (this.running) { this.pending = true; return this.running; }
     this.running = (async () => {
-      do { this.pending = false; await this.scanOnce(); } while (this.pending && !this.disposed);
+      do { this.pending = false; await this.scanOnce(); if (!this.pending) await this.settleTasks(); } while (this.pending && !this.disposed);
     })().catch(e => { this.fail(e); throw e; }).finally(() => { this.running = null; });
     return this.running;
   }
@@ -1006,7 +1012,7 @@ class WorkspaceService {
     const generation = this.scopeLoad || 0;
     const scopeChanged = () => Boolean(this.scopeError) || generation !== (this.scopeLoad || 0);
     const checkScope = () => { if (scopeChanged()) fail(this.scopeError || "Watched scope changed during scanning. Refresh before continuing."); };
-    const moved = this.movedPaths = new Set(), left = p => [...moved].some(pre => within(p, pre));
+    const moved = this.movedPaths = new Set(), left = p => [...moved].some(pre => within(p, pre)), landed = this.unsettled.landed();
     await this.syncRoster();
     checkScope();
     const sourceFiles = this.vault.getMarkdownFiles().filter(f => this.allowedSource(f.path));
@@ -1087,22 +1093,49 @@ class WorkspaceService {
     const proseOnly = listingHeld ? this.proseOnlyEntries(entries) : null;
     const same = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
     let change = {};
-    const reconciled = new Set();
     if (!same && proseOnly?.length) change = this.applyProseOnly(proseOnly, entries, context, keyOf);
     else if (!same) {
       change = await this.commitScanEntries({
-        entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope, reconciled,
+        entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope,
       });
     }
     this.diagnostics = [];
     this.publish(change);
-    for (const p of forced) if (!reconciled.has(p)) this.forcedPaths.delete(p);
+    for (const p of forced) this.forcedPaths.delete(p);
+    this.unsettled.indexed(landed.filter(([p]) => !this.quarantine.has(p)));
     if (parseChanged) this.sourceCacheChanged();
     if (this.actor && (!(same || change.records === EMPTY_RECORDS) || !this.settled || this.flushPlan)) this.schedulePersist();
     if (rescan) this.schedule();
   }
 
-  async commitScanEntries({ entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope, reconciled }) {
+  async settleTasks() {
+    const { unsettled } = this, open = unsettled.open(this.records), written = new Set(), told = open.length > 0 && this.toldOfPulls();
+    let next = Infinity;
+    for (const { record, status, task } of open) {
+      const p = record.source.path, doc = this.documents.get(p), actor = this.actor;
+      if (this.disposed || written.has(p) || this.quarantine.has(p) || (!(told && task.madeHere) && doc?.values.owner !== actor)) continue;
+      let wait = unsettled.waits(task);
+      if (!wait) {
+        await this.readyAccess();
+        if (!canEdit(record, actor, { admin: false }) || !canEdit(doc, actor) || this.accessDenied(this.accessVerdict("edit", p, { doc: this.accessDoc(doc), actor }))) continue;
+        try {
+          this.assertSourceEditor(record);
+          unsettled.tried(task);
+          await this.writeManaged(record, { status }, "native-bases-reconcile", null);
+          written.add(p);
+          this.forcedPaths.add(p);
+          this.pending = true;
+        } catch (e) {
+          wait = unsettled.waits(task) || unsettledMod().BLOCKED_WAIT_MS;
+          if (wait === Infinity) this.warn("workspace.settle-failed", { path: p, error: errMsg(e) });
+        }
+      }
+      if (wait) next = Math.min(next, wait);
+    }
+    if (next < Infinity) this.armTimer("settleTimer", next, () => { void this.scan().catch(() => {}); });
+  }
+
+  async commitScanEntries({ entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope }) {
     const next = new Map(), signatures = new Map(), documents = new Map();
     const keepPrior = p => {
       for (const [id, r] of next) if (r.source.path === p) next.delete(id);
@@ -1143,32 +1176,19 @@ class WorkspaceService {
         depths.set(r, depth);
       }
     }
-    const disagreements = new Map();
+    const { unsettled } = this, first = this.restored || this.publishedLayout === null;
     for (const r of [...next.values()]) {
       const before = this.records.get(r.id), p = r.source.path;
-      if (!r.source.managed || !before || before === r || failed.has(p) || disagreements.has(p) || reconciled.has(p)) continue;
-      if (before.source.documentHash === r.source.documentHash || left(p)) continue;
-      const boxChg = r.source.checkbox !== before.source.checkbox, stChg = r.values.status !== before.values.status;
-      const mismatch = (r.values.status === "done") !== (r.source.checkStatus === "done");
-      if (boxChg && stChg && mismatch) { disagreements.set(p, "checkbox and status changed incompatibly; review both values."); continue; }
-      const reposition = r.source.personal && stChg && r.source.section !== r.values.status;
-      if ((boxChg !== stChg && mismatch) || reposition) {
-        if (!canEdit(r, this.actor, { admin: false }) || this.accessDenied(this.accessVerdict("edit", p, { doc: this.accessDoc(documents.get(p)), actor: this.actor }))) continue;
-        try {
-          await this.writeManaged(r, { status: boxChg && !stChg && mismatch ? r.source.checkStatus : r.values.status }, "native-bases-reconcile", null);
-          reconciled.add(p);
-          keepPrior(p);
-          this.forcedPaths.add(p);
-          this.pending = true;
-        } catch (e) { disagreements.set(p, e.message); }
-      }
+      if (!r.source.managed || failed.has(p) || left(p)) continue;
+      const madeHere = !first && Boolean(before) && !unsettled.arrived(p);
+      if (!unsettled.read(r, before, { madeHere })) quarantine(p, "reconcile", "checkbox and status changed incompatibly; review both values.");
     }
-    for (const [p, msg] of disagreements) quarantine(p, "reconcile", msg);
     for (const [id, r] of next) if (left(r.source.path)) next.delete(id);
     for (const p of [...signatures.keys()]) if (left(p)) { signatures.delete(p); documents.delete(p); }
     for (const p of [...failed.keys()]) if (left(p)) failed.delete(p);
     checkScope();
-    const key = reconciled.size ? "" : keyOf(), since = new Date().toISOString();
+    unsettled.keep(next);
+    const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
     for (const [r, depth] of depths) if (next.get(r.id) === r) { r.depth = depth; r.parentId = r.values.parentId || ""; }
@@ -1186,7 +1206,7 @@ class WorkspaceService {
     for (const [p, prob] of failed) if (!this.quarantine.has(p)) this.warn("workspace.quarantined", { path: p, stage: prob.stage });
     Object.assign(this, {
       records: next, files: signatures, documents, stateKey: key, journalSeen: journalRevision, queryCache: null,
-      lastCleanScan: !failed.size && !moved.size && !reconciled.size ? { context, entries } : null,
+      lastCleanScan: !failed.size && !moved.size ? { context, entries } : null,
     });
     const named = this.publishedLayout === layout && this.publishedGeneration === generation;
     const delta = named ? recordsDelta(prevRecs, next, derivedBefore) : null;
@@ -1649,6 +1669,7 @@ class WorkspaceService {
     const api = this.app.plugins?.plugins?.["orbit-sync"]?.api;
     return typeof api?.pause === "function" && typeof api?.resume === "function" && typeof api?.status === "function" ? api : null;
   }
+  toldOfPulls() { try { return !["off", "unsupported"].includes(this.syncApi().status().state); } catch { return false; } }
   async compactHistory({ dryRun = false } = {}) {
     this.assertWrite();
     const actor = this.actor;
@@ -2865,7 +2886,7 @@ class WorkspaceService {
   }
   dispose() {
     this.disposed = true;
-    for (const k of ["timer", "packTimer", "repairTimer", "boardTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer"]) {
+    for (const k of ["timer", "settleTimer", "packTimer", "repairTimer", "boardTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer"]) {
       clearTimeout(this[k]);
       this[k] = null;
     }
