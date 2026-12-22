@@ -225,6 +225,8 @@ From 0.1.0 the guide has three paths (`path()`): `setup` while the vault has no 
 
 Reacquire `app.plugins.plugins["orbit-identity"]?.api` for every action; do not cache across reloads. Require `api.version === 1`; native workspace consumers additionally need `api.workspace.version === 1`.
 
+During a rolling update a plugin may meet an older build of a peer. Callers MUST use the peer's `api` method when present. Only when that method is missing MAY the caller use the previous entry point or field. A false, empty or null result is an answer, not a reason to retry through the old field. For example, the suite language resolver reads Identity's `api.preferences().language` before falling back to its language setting.
+
 ```js
 api.getActor()                         // lowercase login or null
 api.refresh({ identity: true })        // optional Git reread, journal refresh
