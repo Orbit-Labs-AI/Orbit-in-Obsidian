@@ -3,7 +3,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { seededRepos, engineFor } = require("./engine-helpers.cjs");
+const { seededRepos, engineFor, gitWith } = require("./engine-helpers.cjs");
 const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { createOperation, operationText, withState } = createSandbox().source("orbit-collab-core/lifecycle-records.js");
 const layout = require("../../orbit-collab-core/store-layout");
@@ -138,6 +138,23 @@ test("a pack that is cut or lost explains nothing: it stays for the team, and so
   assert.equal((await store.sync()).count, 2);
   assert.equal(store.left(packs), 2);
 });
+
+for (const [command, left] of [["update-index", 40], ["write-tree", 0]]) {
+  test(`a pack that is cut before git ${command} of the same commit never takes the events with it that only it holds`, async t => {
+    const store = await openStore(t), { s, engine } = store;
+    await store.compact();
+    const body = store.under("log/packs/events").find(p => !p.endsWith(".index.json")), whole = s.read(s.bob, body), half = whole.slice(0, whole.length / 2);
+    let cut = false;
+    engine.git = gitWith(s.env, s.bob, args => {
+      if (!cut && args[0] === command) { cut = true; s.write(s.bob, body, half); }
+      return null;
+    });
+    engine.dirty = true;
+    await engine.cycle("timer");
+    assert.ok(cut);
+    assert.deepEqual([store.left(EVENTS), s.remoteText(body)], [left, left ? half : whole]);
+  });
+}
 
 for (const [from, to] of [[STORE, "notes/Collaboration"], [`${STORE}/log`, "notes/log"], [`${STORE}/log`, `${STORE}/old-log`]]) {
   test(`moving ${from} to ${to} leaves the records in the team's store until somebody decides`, async t => {

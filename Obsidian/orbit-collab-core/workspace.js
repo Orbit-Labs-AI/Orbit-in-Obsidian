@@ -1843,7 +1843,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -2015,6 +2015,14 @@ class WorkspaceService {
     }
     if (written) await this.scan();
   }
+  patchedItem(path, raw, rec, patch) {
+    const next = patchBlock(raw, rec, patch, false, this.members());
+    if (rec.source.stable) return next;
+    let found = null;
+    try { found = this.parsedRecords(path, next).find(item => item.id === rec.id); } catch {}
+    if (!found?.source.stable || found.source.line !== rec.source.line) fail("Orbit cannot give this item an ID of its own where it stands, so nothing was changed. Edit the item in its note, then try again.");
+    return next;
+  }
   updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
   async _updateTask(id, patch, options = {}) {
     this.assertWrite();
@@ -2060,7 +2068,7 @@ class WorkspaceService {
           const live = this.parsedRecords(file.path, raw).find(i => i.id === id);
           assertCanEdit(live, actor, patch);
           this.validateRelations(id, { ...live.values, ...patch }, live.values);
-          return patchBlock(raw, rec, patch, false, this.members());
+          return this.patchedItem(file.path, raw, rec, patch);
         });
         await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
       }
@@ -2158,7 +2166,7 @@ class WorkspaceService {
       }, raw => {
         assertCanEdit(this.parsedRecords(file.path, raw).find(i => i.id === id), actor);
         if (rec.source.structure === "document") frontmatter = splitFrontmatter(raw, parseYaml).properties;
-        const next = frontmatter ? raw : patchBlock(raw, rec, {}, false, this.members());
+        const next = frontmatter ? raw : this.patchedItem(file.path, raw, rec, {});
         pinnedHash = digest(next);
         return next;
       });
@@ -2186,13 +2194,14 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
-      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      const existing = this.promotedTask(id);
       if (existing) onReuse?.(existing);
       return existing;
     };

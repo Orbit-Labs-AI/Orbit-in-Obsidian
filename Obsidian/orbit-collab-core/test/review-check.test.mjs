@@ -14,6 +14,17 @@ test("a first lookup starts reading the review line even if nobody opens a list"
   assert.ok(bob.heard.some(([event, path]) => event === "orbit-reviews:changed" && path === PAGE));
 });
 
+test("while the line of an approved page is still being read after a start, the page does not wait for its reviewer again", async t => {
+  const team = reviewTeam(t), bob = await team.device("bob");
+  await bob.step("approved");
+  await team.sync();
+  const cold = await team.device("bob", { start: false });
+  await team.settle(cold.plugin.currentRefresh());
+  assert.equal(cold.row().state, "approved");
+  await team.settle(cold.reviews.warming);
+  assert.equal(cold.row().state, "approved");
+});
+
 test("before the first index a review check reads the journal and the page, and distinguishes a page outside review", async t => {
   const team = reviewTeam(t);
   const alice = await team.device("alice");
@@ -45,6 +56,14 @@ test("a success line cannot stand in for a readable approval, and an unavailable
   await assert.rejects(check(bob, PLAIN), { code: "NOT_READY" });
   bob.plugin.currentRefresh = async () => { throw new Error("offline"); };
   await assert.rejects(check(bob), { code: "NOT_READY" });
+});
+
+test("a refused review check explains which properties need attention without exposing storage errors", async t => {
+  const team = reviewTeam(t), bob = await team.device("bob");
+  bob.edit(raw => raw.replace("Reviewer:", "Reviewer: []\nReviewer:"));
+  await assert.rejects(check(bob), { code: "NOT_READY", message: /a property appears twice/ });
+  bob.hooks.set("read", () => { throw new Error("internal file details"); });
+  await assert.rejects(check(bob), { code: "NOT_READY", message: /review could not be verified/ });
 });
 
 test("a request made at startup reads the existing decision instead of replacing it while the journal is still empty", async t => {
