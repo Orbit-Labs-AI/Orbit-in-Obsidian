@@ -13,13 +13,13 @@ Orbit Split View divides the file list in the left sidebar into panes: people's 
 
 ## The panes
 
-The upper pane holds the folders that everybody needs, the middle pane the other folders with files for people. The maintainers choose them. The Agent pane is folded at first.
+The upper pane holds the folders that everybody needs, the middle pane the other folders with files for people. The maintainers choose them. The Agent pane is folded at first; its row has only the mark and the button for new notes.
 
 | In the row of a pane | What it does |
 | --- | --- |
 | The mark at the left end | Folds or unfolds the pane. On an open pane it appears when the pointer comes near |
 | The icon of a folder | A click shows this folder alone, a second click all folders of the pane. A right-click opens the folder's menu |
-| **New note (right-click: new folder)** | Makes a note in the folder that you clicked last in this pane. If you clicked none and the pane shows several folders, you choose one |
+| **New note (right-click: new folder)** | Makes a note in the folder that you clicked last in this pane, or else in the folder that the pane shows. If it shows several, you choose one |
 | The tray, with a number | Lists the pages in the pane's folders that wait for your review |
 | **Logs**, **Agent docs** | Show the logs or the agent docs in this pane until you restart Obsidian. At first the pane leaves them out |
 
@@ -44,7 +44,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 
 - The menu of a file or folder also makes a new note or folder in that place.
 - A link such as `[[Work/Meetings/retro]]` makes the note in `Work/Meetings`, and the folders that are missing.
-- If a new note would land where you may not write, it goes to the folder chosen in the upper pane, or else to your own folder.
+- Obsidian's own command for a new note uses the place that you set in Obsidian. If you may not write there, the note goes to the folder of the upper pane, or else to your own folder.
 - Just after the start of Obsidian, a new note can take up to 5 seconds, until Orbit knows your rights.
 
 ## Move files
@@ -166,6 +166,6 @@ Settings marked **Team** are the same for everybody. Only maintainers change the
 | **Show the history** | Opens the history |
 | **Save the current split** | The same as the command |
 | **Merge .split-explorer line by line** | For Git without Orbit Sync: keeps the rules of both sides |
-| **Language** | The language of Orbit Identity, if it is on |
+| **Language** | The language of Orbit Identity. Without that plugin you choose it here |
 
 Files and folders whose name begins with a dot are in the Agent pane. **Show hidden items** hides them or puts them into the other section, and **Hidden item patterns** holds exceptions. `.git`, `.trash` and the folder with Obsidian's settings are never shown. With **Two lists** you also find **Agent section position** and **Section labels**.
