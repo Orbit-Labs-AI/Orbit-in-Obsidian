@@ -317,6 +317,7 @@ module.exports = {
   "Invalid editors.": "编辑者列表无效。",
   "Ask to edit": "申请编辑",
   "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
+  "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
   "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
   "Working…": "处理中…",
   "Revised": "已修改",

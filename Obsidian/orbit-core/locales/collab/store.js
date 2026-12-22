@@ -241,7 +241,6 @@ module.exports = Object.assign({}, require("./decision-refusals"), require("../s
   "Collaboration data is not writable; the history flush stopped.": "协作数据当前无法写入，历史记录已暂停写入。",
   "Supply changed fields only; owner and authors are managed by identity.": "只提交有变化的字段；所有者和作者由身份自动管理。",
   "Only comments record the agent that wrote them.": "只有评论会记录撰写它的智能体。",
-  "Document permissions are still loading. Wait a moment and try again.": "文档权限还在加载，请稍等片刻再试。",
   "Document permissions could not be read yet, so notes that you are not in charge of stay read-only. Orbit tries again by itself.": "还没能读到文档权限，不归你负责的笔记暂时只读。Orbit 会自动重试。",
   "This note was moved or deleted meanwhile. Nothing was saved; open it and try again.": "这篇笔记刚刚被移动或删除，没有保存任何内容。请重新打开后再试。",
   "Document permissions could not be read again. Orbit keeps the last known ones and tries again.": "暂时读不到最新的文档权限。Orbit 会先沿用上次读到的内容，并自动重试。",
