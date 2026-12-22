@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { require, syncFile } from "./config-fixtures.mjs";
-import { SYNC, NOTE, device, joined, team } from "./team-device.mjs";
+import { ACCESS, SYNC, NOTE, access, device, joined, team } from "./team-device.mjs";
 
 const { signsIn } = require("../../orbit-core/collab/document-records");
 const { MaintainerTerms, changesIn } = require("../src/maintainer-terms");
@@ -72,6 +72,33 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     s.commitAs(s.carol, "as a maintainer", { [recordsOf("carol")]: s.read(s.carol, recordsOf("carol")) + sets("carol", "Later", "owner") });
     await bob.sync();
     assert.deepEqual(await heldWhenBobWrites(s, bob, ["Free", "Later", "Locked"], "after"), ["Later", "Locked"]);
+  });
+
+  it("a term that began and ended while a device was away counts as any other", async t => {
+    const s = carolsTeam(t, { pages: { Closed: "alice", Between: "alice", Opened: "alice", Free: "alice" }, alices: sets("alice", "Opened", "owner"), carols: sets("carol", "Closed", "owner") }), bob = await joined(s);
+    s.dave = s.clone("dave");
+    names(s, ["maint", "dave"]);
+    s.commitAs(s.dave, "dave's records", { [recordsOf("dave")]: sets("dave", "Between", "owner") + sets("dave", "Opened", "team") });
+    names(s, ["maint", "erin"]);
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Between", "Closed", "Free", "Opened"], "back again"), ["Between", "Closed"]);
+  });
+
+  it("where commits bear ordinary e-mail addresses, what a former maintainer opened stays closed only until Identity has the members' names", async t => {
+    const s = scratchRepos("orbit-named-"), names = [], people = [["maint", "Mai Nt"], ["carol", "Carol Ro"], ["alice", "Alice Li"], ["bob", "Bob Bo"]].map(([id, label]) => ({ id, label }));
+    t.after(s.cleanup);
+    s.carol = s.clone("carol");
+    for (const [dir, { id, label }] of [[s.maint, people[0]], [s.carol, people[1]]]) for (const [option, value] of [["user.name", label], ["user.email", `${id}@example.org`]]) s.git(dir, "config", option, value);
+    s.commitAs(s.maint, "the team's files", { [SYNC]: syncFile(["maint", "carol"]), [ACCESS]: access(), ...Object.fromEntries(["Closed", "Opened"].map(name => [page(name), bodyOf()])), [recordsOf("alice")]: sets("alice", "Opened", "owner") });
+    s.commitAs(s.carol, "carol's records", { [recordsOf("carol")]: sets("carol", "Closed", "owner") + sets("carol", "Opened", "team") });
+    s.commitAs(s.maint, "handed on", { [SYNC]: syncFile(["maint"]) });
+    const bob = await joined(s, "bob", { members: names });
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed", "Opened"], "without names"), ["Closed", "Opened"]);
+    names.push(...people);
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed", "Opened"], "with names"), ["Closed"]);
+    names.splice(0);
+    bob.restart();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed", "Opened"], "restarted"), ["Closed"], "the device remembers the names of the maintainers");
   });
 
   it("somebody who hands the role on and gets it back is judged line by line: as a maintainer in both terms, as a member in between", async t => {

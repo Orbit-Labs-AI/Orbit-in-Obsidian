@@ -71,6 +71,11 @@ describe("a device that has never known the team and cannot verify who maintains
     assert.deepEqual(await leaves(s, bob, "now"), [GUIDE, HANDBOOK, MONEY, NOTE, DIARY, IDEA]);
   });
 
+  it("keeps a member's notes in 私有 back also when the vault has a file there already", async t => {
+    const s = withBase(t), bob = newDevice(s, notItsAuthor(s, { ...RULES, "私有/README.md": "what this folder is for\n" }));
+    assert.deepEqual([await leaves(s, bob, "now", [NOTE, MINE]), bob.skipped()["私有/"]], [[NOTE], "inside the private folder"]);
+  });
+
   it("waits with everything while the committed edit rules are damaged, names that as a second cause, and goes on when somebody has repaired them", async t => {
     const s = withBase(t), folder = notItsAuthor(s, { ...RULES, [ACCESS]: DAMAGED }), bob = newDevice(s, folder);
     assert.deepEqual(await leaves(s, bob, "damaged", [MONEY, NOTE]), []);
