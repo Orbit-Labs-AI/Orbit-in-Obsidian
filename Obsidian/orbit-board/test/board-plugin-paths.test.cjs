@@ -21,6 +21,12 @@ const countCalls = (object, name) => {
   return counter;
 };
 
+test("the Board exposes its ribbon target for the tour", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  assert.ok(f.plugin.api.ribbonElement() === f.plugin.ribbon);
+});
+
 test("A view never waits for Identity's refresh: onOpen paints the header and the list at once", async t => {
   const f = await createBoardFixture({ refresh: never, snapshot: { tasks: [] } });
   t.after(() => f.cleanup());
