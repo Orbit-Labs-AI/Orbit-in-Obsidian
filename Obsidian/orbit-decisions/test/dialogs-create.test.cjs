@@ -27,7 +27,58 @@ async function createDialog(defaults = {}) {
   return { host, modal, opened };
 }
 
+async function proposal() {
+  const host = await dialogHost();
+  const id = "33333333-3333-4333-8333-333333333333";
+  await host.device.journal.mutate("task", id, {
+    title: "Linked task", description: "", status: "todo", assignee: "alice", priority: "none",
+    labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1000, archived: false,
+  });
+  host.plugin.saveReference = async () => "Notes/Ref.md";
+  host.plugin.openDecision = () => {};
+  const result = host.plugin.proposeFromTask(id);
+  await host.settle();
+  const [modal] = host.plugin.modals;
+  assert.ok(modal);
+  return { host, id, modal, result };
+}
+
 describe("new decision", () => {
+  it("a cancelled task proposal resolves without creating a decision", async () => {
+    const { host, modal, result } = await proposal();
+    modal.close();
+    assert.equal(await result, null);
+    assert.equal(host.api.list("decision").length, 0);
+  });
+
+  it("closing a task proposal during its write waits for the created decision", async () => {
+    const { host, id, modal, result } = await proposal();
+    const gate = host.device.holdNextWrite();
+    let finished = false;
+    void result.then(() => { finished = true; });
+    const write = modal.create();
+    await host.settle();
+    modal.close();
+    await host.settle();
+    const answeredEarly = finished;
+    gate.resolve();
+    await write;
+    assert.equal(answeredEarly, false);
+    const record = await result;
+    assert.equal(record?.values.taskId, id);
+    assert.equal(host.api.get("decision", record.id).values.taskId, id);
+  });
+
+  it("closing a task proposal during a failed write reports no creation", async () => {
+    const { host, modal, result } = await proposal();
+    const gate = host.device.holdNextWrite(), write = modal.create();
+    await host.settle();
+    modal.close();
+    gate.reject(new Error("Write refused"));
+    await assert.rejects(write, /Write refused/);
+    assert.equal(await result, null);
+    assert.equal(host.api.list("decision").length, 0);
+  });
   it("builds a decision's definition from the form's values alone", async () => {
     const host = await dialogHost();
     const { decisionDefinition } = host.load("orbit-decisions/src/modals.js");

@@ -160,6 +160,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
   "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
   "inside the private folder": "位于私有文件夹中，不会同步",
+  "the team's version could not be saved here yet: another program has the file open, or this device cannot create it; Orbit Sync tries again by itself": "团队的新版还没能存到这台设备上：文件正被别的程序打开，或者这台设备无法创建它；Orbit 同步会自动重试",
   "symbolic link": "符号链接，不会同步",
   "signing is unavailable on this device, so this maintainer change stays here until Git can sign it": "这台设备暂时无法签名，这项维护者更改先留在本设备上，等 Git 能签名后再同步",
   "Git could not sign on this device ({error}), so changes to the team settings and plugins stay here until it can.": "Git 无法在这台设备上签名（{error}），所以对团队设置和插件的更改先留在本设备上，等能签名后再同步。",
