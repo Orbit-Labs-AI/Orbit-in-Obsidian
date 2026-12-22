@@ -205,7 +205,9 @@ class PauseFile {
   pause(manual) { return this.change(now => ({ ...now, manual })); }
   async resume() {
     const changedAt = await this.changedAt();
-    return this.change(now => ({ manual: null, holds: now.holds.filter(h => !h.operationId || !this.judge(h, changedAt).dead) }));
+    return this.change(({ manual, holds }) => ({
+      manual: null, holds: manual && !this.passed(manual) ? holds : holds.filter(h => !h.operationId || !this.judge(h, changedAt).dead),
+    }));
   }
   async hold({ reason, operationId = "" }) {
     const token = randomUUID(), hold = { token, reason, ...(operationId ? { operationId } : {}), pid: process.pid, at: this.clock.now() };

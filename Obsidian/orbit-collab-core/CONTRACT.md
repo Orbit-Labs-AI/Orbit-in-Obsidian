@@ -1740,7 +1740,7 @@ From 0.1.0-dev.23, code of the suite that changes many files holds Orbit Sync in
 
 ##### When the hold of an operation ends
 
-An operation is work that leaves something half done when it stops in the middle. It names itself with an ID, has a record of its own, and answers `isOver()` from that record. One rule decides, at the end of the work (`withSyncHold`) and at every later look (`settleHold(app, operation)`): the hold ends only when the record says that the operation is finished, was taken back or never began. An exception, an unload, a refused retry, a crash and a record that cannot be read all leave it: an `isOver()` that throws or answers anything but `true` counts as not over. Besides that only the member's **Resume** ends it.
+An operation is work that leaves something half done when it stops in the middle. It names itself with an ID, has a record of its own, and answers `isOver()` from that record. One rule decides, at the end of the work (`withSyncHold`) and at every later look (`settleHold(app, operation)`): the hold ends only when the record says that the operation is finished, was taken back or never began. An exception, an unload, a refused retry, a crash and a record that cannot be read all leave it: an `isOver()` that throws or answers anything but `true` counts as not over. Besides that only the member's **Resume** ends it, and only while the member has not paused: a Resume, or a `sync.resume` of an agent, that ends a pause leaves the operation's hold.
 
 | Operation | Over when | Who goes on with it |
 | --- | --- | --- |

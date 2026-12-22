@@ -66,6 +66,28 @@ test("resuming by hand never ends the hold of work that is still running", async
   assert.equal(await pause.look(), null);
 });
 
+test("whoever ends their own pause does not share an interrupted operation with it: that takes a second resume, when only the operation holds sync", async () => {
+  for (const until of [0, 60 * MINUTE]) {
+    const { clock, start } = computer(), before = start();
+    await before.pause.hold({ reason: "archiving", operationId: "op-1" });
+    before.quit();
+    const { pause } = start();
+    await pause.pause({ until: until && clock.now() + until, by: "bob", at: clock.now() });
+    await pause.resume();
+    assert.deepEqual([(await pause.look()).paused, await asked(pause)], [null, ["archiving (left)"]]);
+    await pause.resume();
+    assert.equal(await pause.look(), null);
+  }
+  const { clock, start } = computer(), before = start();
+  await before.pause.hold({ reason: "archiving", operationId: "op-1" });
+  before.quit();
+  const { pause } = start();
+  await pause.pause({ until: clock.now() + MINUTE, by: "bob", at: clock.now() });
+  await clock.advance(2 * MINUTE);
+  await pause.resume();
+  assert.equal(await pause.look(), null, "a pause that is over does not count");
+});
+
 test("a timed pause ends on time and takes nothing with it that was written meanwhile", async () => {
   await explore(async ({ program, run }) => {
     const app = program({ files: { [FILE]: JSON.stringify({ until: 1, by: "bob", at: 0 }) } });
