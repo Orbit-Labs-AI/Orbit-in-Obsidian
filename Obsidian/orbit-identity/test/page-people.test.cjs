@@ -91,6 +91,16 @@ test("a page that the member may not edit keeps its owner, reviewers and authors
   }
 });
 
+test("a choice of people that is refused tells the member who is in charge, or what has to be repaired", async t => {
+  const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
+  for (const [options, reason] of [[{ access: rules, actor: "bob" }, /@carol/], [{ files: { [PLAN]: "---\nAuthor: [alice\n---\nText\n" } }, /Notes\/Plan\.md/]]) {
+    const host = await open(t, options), { readableError } = host.load("orbit-core/runtime/error-text.js");
+    host.extension.personFields(PLAN, {}, { actor: host.state.actor, editable: true, authors: ["alice"], members: host.plugin.getMembers() })[0].choose();
+    const error = await host.picks[0].choose(["alice", "bob"]).then(() => null, refused => refused);
+    assert.match(readableError(error), reason);
+  }
+});
+
 test("the owner of a page hands it over where the rules let the owner edit, and a maintainer always may", async t => {
   const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
   const owner = await open(t, { access: rules });
@@ -150,7 +160,7 @@ test("a page that is moved, replaced or protected right before its people change
   const happenings = {
     moved: [host => host.app.vault.rename(host.fileAt(PLAN), GUIDE), "CONFLICT", GUIDE],
     replaced: [async host => { await host.app.vault.delete(host.fileAt(PLAN)); await host.app.vault.create(PLAN, UNSORTED); }, "CONFLICT", PLAN],
-    protected: [async host => { host.disk.outside.write("Tools/obsidian/protection.json", JSON.stringify({ paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
+    protected: [async host => { host.disk.outside.write("Tools/obsidian/protection.json", JSON.stringify({ schema: 1, paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
     "another account": [async host => { host.state.actor = "carol"; }, "CONFLICT", PLAN],
   };
   for (const [name, [happen, code, where]] of Object.entries(happenings)) {

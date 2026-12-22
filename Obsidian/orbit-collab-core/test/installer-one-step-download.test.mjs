@@ -4,12 +4,13 @@ import { createServer } from "node:https";
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-import { LABEL, TEAM, install, release, root, run, shellInstaller, vault } from "./helpers/one-step-installer.mjs";
+import { LABEL, TEAM, run, shellInstaller, teamInstaller } from "./helpers/one-step-installer.mjs";
 
 function download(check) {
   return async t => {
     const openssl = await run("openssl", ["version"]).then(() => true, () => false);
     if (!openssl) return t.skip("openssl is not available to make a test certificate");
+    const { install, release, root, vault } = teamInstaller(t);
     const certs = mkdtempSync(path.join(root, "certs-"));
     await run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
       "-keyout", path.join(certs, "key.pem"), "-out", path.join(certs, "cert.pem")]);
@@ -45,12 +46,12 @@ function download(check) {
     const base = `https://127.0.0.1:${server.address().port}`;
     const env = { ORBIT_INSTALL_API: base, ORBIT_INSTALL_WEB: base, CURL_CA_BUNDLE: path.join(certs, "cert.pem"), SSL_CERT_FILE: path.join(certs, "cert.pem") };
     t.after(() => new Promise(resolve => server.close(resolve)));
-    await check({ env, requests });
+    await check({ env, requests, install, vault });
   };
 }
 
 shellInstaller(() => {
-  it("latest uses the stable release unless --pre selects a verified development build", download(async ({ env }) => {
+  it("latest uses the stable release unless --pre selects a verified development build", download(async ({ install, vault, env }) => {
     const stable = await install(["--vault", vault("Download Stable"), "--yes"], { env });
     assert.equal(stable.code, 4, stable.out);
     assert.match(stable.out, /release orbit-collab-v0\.0\.9 has no SHA256SUMS file, so it cannot be verified/, "latest without --pre takes the newest release, 0.0.9, not a development build, a draft or another tool");
@@ -61,14 +62,14 @@ shellInstaller(() => {
     assert.ok(existsSync(path.join(target, ".obsidian", "plugins", "orbit-diagrams", "main.js")));
   }));
 
-  it("an overridden API receives no token without explicit permission", download(async ({ env, requests }) => {
+  it("an overridden API receives no token without explicit permission", download(async ({ install, vault, env, requests }) => {
     const withheld = await install(["--vault", vault("Download Withheld"), "--yes", "--version", LABEL], { env: { ...env, FAKE_GH_TOKEN: "test-token", GITHUB_TOKEN: "test-token" } });
     assert.equal(withheld.code, 0, withheld.out);
     assert.ok(requests.length > 0 && requests.every(item => item.auth === null), "an overridden API address gets no token without the test switch");
     assert.match(withheld.out, /no token is sent to https:\/\/127\.0\.0\.1/);
   }));
 
-  it("the API receives the token but redirects and forged assets never do", download(async ({ env, requests }) => {
+  it("the API receives the token but redirects and forged assets never do", download(async ({ install, vault, env, requests }) => {
     const tokened = await install(["--vault", vault("Download Token"), "--yes", "--version", LABEL], { env: { ...env, FAKE_GH_TOKEN: "test-token", ORBIT_INSTALL_SEND_TOKEN: "1" } });
     assert.equal(tokened.code, 0, tokened.out);
     const api = requests.filter(item => item.path.startsWith("/repos/")), storage = requests.filter(item => item.path.startsWith("/storage/"));
@@ -77,7 +78,7 @@ shellInstaller(() => {
     assert.ok(requests.every(item => !item.path.includes("escape")), "asset entries with a forged ID or name are ignored");
   }));
 
-  it("unreachable and insecure downloads leave the vault unchanged", download(async ({ env }) => {
+  it("unreachable and insecure downloads leave the vault unchanged", download(async ({ install, vault, env }) => {
     const offline = await install(["--vault", vault("No Network"), "--yes"], { env: { ...env, ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" } });
     assert.equal(offline.code, 4, offline.out);
     assert.match(offline.out, /cannot reach .* Nothing was changed/);

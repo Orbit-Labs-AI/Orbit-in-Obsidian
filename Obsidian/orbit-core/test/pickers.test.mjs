@@ -1,7 +1,11 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { createRequire } from "node:module";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 import { createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
+
+const { memberError } = createRequire(import.meta.url)("../runtime/error-text.js");
 
 const KIT_KEY = Symbol.for("orbit.kitStyles.v1");
 
@@ -44,7 +48,7 @@ describe("list picker", () => {
     const first = deferred();
     const open = pickers.openListPicker({}, { items: [{ id: "a", title: "Alpha" }], onApply: () => first.promise });
     open.contentEl.querySelector(".orbit-picker-row").click();
-    first.reject(new Error("Not allowed"));
+    first.reject(memberError("Not allowed"));
     await first.promise.catch(() => {});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(open.contentEl.querySelector(".orbit-picker-error")?.textContent, "Not allowed");
@@ -53,10 +57,29 @@ describe("list picker", () => {
     const closing = pickers.openListPicker({}, { items: [{ id: "a", title: "Alpha" }], onApply: () => second.promise });
     closing.contentEl.querySelector(".orbit-picker-row").click();
     closing.close();
-    second.reject(new Error("Not allowed"));
+    second.reject(memberError("Not allowed"));
     await second.promise.catch(() => {});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(notices, ["Not allowed"]);
+  });
+
+  for (const [name, choose] of [
+    ["the list picker", (source, app, save) => source("orbit-core/ui/pickers.js").openListPicker(app, { items: [{ id: "a", title: "Alpha" }], onApply: save })],
+    ["the member picker", (source, app, save) => source("orbit-core/collab/people.js").pickMember(app, save, true)],
+    ["the picker of several members", (source, app, save) => source("orbit-core/collab/people.js").pickMembers(app, [], save)],
+  ]) it(`${name} says that the choice is not saved when the system refuses, without its message or a path, and leaves the cause to the diagnostics`, async t => {
+    const host = createObsidian();
+    t.after(() => host.dispose());
+    await host.start([]);
+    const records = [];
+    host.app.orbitDiagnostics = { version: 2, push: record => records.push(record) };
+    const denied = Object.assign(new Error("EACCES: permission denied, open '/Users/reader/vault/a.jsonl'"), { code: "EACCES", errno: -13, syscall: "open" });
+    choose(host.sandbox().source, host.app, async () => { throw denied; });
+    const modal = [...host.modals][0], error = () => modal.contentEl.querySelector('[role="alert"]').textContent;
+    (modal.contentEl.querySelector(".orbit-picker-row, .orbit-member-row") ?? modal.contentEl.querySelector(".mod-primary")).click();
+    await host.clock.advance(100);
+    assert.equal(error(), "未保存。");
+    assert.deepEqual(records.map(({ event, data }) => [event, data.error.code]), [["save.failed", "EACCES"]]);
   });
 
   it("folds each item's text once when it opens, and only the query on each keystroke, drawing once per frame", () => {
@@ -161,6 +184,30 @@ describe("suggestion list of the label and combo fields", () => {
     assert.equal(input.value, "Website");
     assert.equal(field.value, "Website");
     assert.deepEqual(changes, ["Website"]);
+  });
+
+  it("a dialog that saves takes the label or interval still being typed, and a new project name waits for its Enter", () => {
+    const env = setup(), changes = [];
+    const field = (name, options = {}) => env.pickers[name](env.element("div"), { ...options, onChange: value => changes.push(value) });
+    const type = (el, text) => { const input = el.querySelector("input"); input.focus(); input.value = text; env.event(input, "input"); return input; };
+    const labels = field("tokenField", { value: ["design"], suggestions: () => ["design", "docs"] });
+    const label = type(labels, " docs ");
+    assert.equal(labels.acceptDraft(), true);
+    assert.deepEqual([labels.value, label.value, env.doc.querySelector(".orbit-picker-suggest")], [["design", "docs"], "", null]);
+    const cycle = field("frequencyField", { value: "every 2 weeks" });
+    type(cycle, "3");
+    assert.equal(cycle.acceptDraft(), true);
+    assert.equal(cycle.value, "every 3 weeks");
+    const project = field("comboField", { options: () => ["Web"] });
+    const name = type(project, "web");
+    assert.equal(project.acceptDraft(), true);
+    assert.equal(project.value, "Web");
+    type(project, "Winter campaign");
+    assert.equal(project.acceptDraft(), false);
+    assert.deepEqual([project.value, name.value, env.doc.querySelector(".orbit-picker-suggest")], ["Web", "Winter campaign", null]);
+    assert.deepEqual(changes, [["design", "docs"], "every 3 weeks", "Web"]);
+    for (const el of [labels, cycle]) assert.equal(el.acceptDraft(), true);
+    assert.equal(changes.length, 3, "nothing typed changes nothing");
   });
 
   it("a new project survives blur as uncommitted text and Enter after refocus chooses it, not the first other project", () => {

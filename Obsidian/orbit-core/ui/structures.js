@@ -121,9 +121,7 @@ function dialog(host, { title = "", hero, size = "default", footer = true, statu
     dispose,
   };
   function failedText(err, spec) {
-    return require("../runtime/error-text").actionError(err, cause => {
-      require("../runtime/frame").reportUncaught(docOf(modal.contentEl)?.defaultView, cause, DIALOG_FAILED_EVENT, { action: spec.action || "primary" });
-    });
+    return require("./action-error").actionError(err, docOf(modal.contentEl)?.defaultView, DIALOG_FAILED_EVENT, spec.action || "primary");
   }
   async function runPrimary(btn, spec) {
     if (pressing) return;

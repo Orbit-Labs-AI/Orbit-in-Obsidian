@@ -207,8 +207,7 @@ function busy(control, task, { onSlow = null } = {}) {
   const { runBusy } = require("../../orbit-core/ui/loading"), { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
   let run = null;
   return runBusy(control, () => (run = task())).catch(err => {
-    if (err?.code !== LOAD_TIMEOUT_CODE) throw err;
-    if (!onSlow) throw new Error("Loading took too long.");
+    if (err?.code !== LOAD_TIMEOUT_CODE || !onSlow) throw err;
     onSlow();
     return run;
   });

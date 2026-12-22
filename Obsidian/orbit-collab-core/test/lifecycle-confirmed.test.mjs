@@ -11,6 +11,28 @@ async function deviceWith(t, files, options = {}) {
   await device.start();
   return device;
 }
+test("archive destinations must be inside an archive and belong to just one root", async t => {
+  const device = await deviceWith(t, { "Notes/a.md": "a", "Notes/b.md": "b" });
+  const paths = ["Notes/a.md"];
+  for (const to of ["Notes/renamed.md", "Archive/../live.md", "Archive/.hidden/x", "Collaboration/Archive/x", "Archive", 3]) {
+    await assert.rejects(device.service.apply({ action: "archive", paths, to, dryRun: true }), { code: "INVALID_ARGUMENT", message: /inside the archive/ });
+  }
+  await assert.rejects(device.service.apply({ action: "archive", paths: [...paths, "Notes/b.md"], to: "Archive/one.md" }), /inside the archive/);
+  assert.deepEqual(device.operations(), []);
+  await device.service.apply({ action: "archive", paths, to: "归档/mine/a.md" });
+  assert.ok(device.has("归档/mine/a.md"));
+});
+
+test("a document operation cannot take the store, its parent, hidden files or an archive", async t => {
+  const device = await deviceWith(t, { "Agent/collaboration/events/a.json": "data", "Archive/page.md": "page", "Notes/mine.md": "keep" });
+  for (const action of ["archive", "delete"]) {
+    for (const path of ["Collaboration/store.json", "Collaboration", "Agent", "Agent/collaboration/events", ".obsidian", "Archive/page.md", "/"]) {
+      await assert.rejects(device.service.apply({ action, paths: ["Notes/mine.md", path], dryRun: true }), { code: "INVALID_ARGUMENT", message: /not a live document/ }, path);
+    }
+  }
+  assert.deepEqual(device.operations(), []);
+});
+
 function whileWaiting(device, change) {
   const { service } = device, original = service.withSync.bind(service);
   service.withSync = (work, options) => original(async () => { await change(); return work(); }, options);
@@ -49,10 +71,10 @@ test("trying again finishes only what failed, and never touches a new page at th
   assert.deepEqual([device.has("Attachments/b.png"), device.shows("decision", DECISION)], [false, false]);
 });
 
-test("after a quit in the middle of a deletion the next start finishes it only for the same page and the same account", async t => {
+test("after a quit in the middle of a deletion the next start finishes it only for the same page and the same account, and asks about a page that changed", async t => {
   for (const [what, change, expected] of [
     ["unchanged", () => {}, ["applied", false, false]],
-    ["rewritten", device => device.put("Notes/a.md", "rewritten by bob\n"), ["rolled-back", true, true]],
+    ["rewritten", device => device.put("Notes/a.md", "rewritten by bob\n"), ["partial", true, true]],
     ["another account", device => device.as("carol"), ["rolled-back", true, true]],
   ]) {
     const device = await deviceWith(t, { "Notes/a.md": "a\n" }, { admins: ["carol"] });
@@ -64,6 +86,41 @@ test("after a quit in the middle of a deletion the next start finishes it only f
     await device.restart();
     assert.deepEqual([device.service.operations()[0].state, device.has("Notes/a.md"), device.shows("decision", DECISION)], expected, what);
     assert.equal(device.notices.length, what === "unchanged" ? 0 : 1, what);
+    if (what !== "rewritten") continue;
+    assert.match(device.notices[0], /interrupted during the delete of Notes\/a\.md and cannot tell what became of it/);
+    assert.equal((await device.service.retry(device.service.operations()[0].id)).state, "rolled-back", "trying again never takes what changed");
+    assert.deepEqual([device.textOf("Notes/a.md"), device.shows("decision", DECISION), device.service.partials().length], ["rewritten by bob\n", true, 0]);
+  }
+});
+
+test("settling what lost its page archives only the items the maintainer was shown", async t => {
+  const other = uuid(2), device = await deviceWith(t, { "Notes/a.md": "a\n", "Notes/b.md": "b\n" });
+  await device.journal.mutate("decision", DECISION, decisionAbout("Notes/a.md"));
+  await device.journal.mutate("decision", other, decisionAbout("Notes/b.md"));
+  const moveAway = async name => { await device.vault.rename(device.file("Notes/" + name), "Archive/" + name); await device.workspace.scan(); };
+  await device.vault.createFolder("Archive");
+  await moveAway("a.md");
+  const shown = await device.service.settleImpact({});
+  assert.deepEqual(shown.items.map(item => item.id), [DECISION]);
+  await moveAway("b.md");
+  await device.service.settle({ choices: Object.fromEntries(shown.items.map(item => [item.key, item.choice])), dryRun: false, shown });
+  assert.deepEqual([device.shows("decision", DECISION), device.shows("decision", other)], [false, true]);
+});
+
+test("a service that is stopped leaves no listener on the vault or the workspace, however often the plugin is reloaded", async t => {
+  const device = await deviceWith(t, { "Notes/a.md": "a\n" }), { LifecycleService } = device.load("orbit-collab-core/lifecycle-service.js");
+  const listeners = [device.app.vault, device.app.workspace].map(source => {
+    const own = new Set(), { on, offref } = source;
+    t.mock.method(source, "on", (name, callback) => { const reference = on(name, callback); own.add(reference); return reference; });
+    t.mock.method(source, "offref", reference => { offref(reference); own.delete(reference); });
+    return own;
+  });
+  for (let round = 0; round < 2; round += 1) {
+    const service = new LifecycleService(device.plugin);
+    await service.start();
+    assert.ok(listeners.every(own => own.size > 0));
+    service.dispose();
+    assert.deepEqual(listeners.map(own => own.size), [0, 0]);
   }
 });
 

@@ -18,6 +18,9 @@ async function device(t, login, files) {
   return host;
 }
 const verdict = (host, actor) => { const { ok, reason } = host.plugin.api.access.can("edit", PLAN, { actor }); return ok ? "may edit" : reason; };
+const deliver = (from, to) => {
+  for (const [file, text] of Object.entries(from.disk.tree())) if (file.includes("/tasks-db/")) to.disk.outside.write(file, text);
+};
 async function save(host, change) {
   host.plugin.openDocumentPolicy(host.vault.getFileByPath(PLAN));
   const dialog = host.modal();
@@ -122,6 +125,49 @@ test("until the permissions have been read, a page is closed to everybody whom t
   assert.equal(verdict(host, "bob"), "may edit");
 });
 
+for (const enforce of [false, true]) test("a malformed maintainer file only blocks pages whose policy is uncertain and enforced: " + enforce, async t => {
+  const owner = await device(t, "alice", VAULT);
+  await save(owner, { permission: "owner" });
+  const sync = "Tools/obsidian/sync.json", other = "Notes/Other.md";
+  const bob = await device(t, "bob", {
+    ...owner.disk.tree(), [other]: TEXT, [sync]: '{"maintainers": ["carol"],}',
+    "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce, rules: {} }),
+  });
+  await bob.clock.advance(6000);
+  assert.equal(bob.plugin.adminsKnown(), false);
+  const access = bob.plugin.api.access;
+  assert.equal(access.can("edit", other, { actor: "bob" }).ok, true);
+  assert.equal(Boolean(bob.plugin.access.editRefusal(PLAN, { actor: "bob" })), enforce);
+  assert.equal(bob.plugin.isAdmin("carol"), false);
+  assert.ok(bob.plugin.problems().some(problem => problem.includes(sync)));
+  bob.disk.outside.write(sync, VAULT[sync]);
+  await bob.clock.advance(6000);
+  assert.equal(bob.plugin.isAdmin("carol"), true);
+  assert.equal(bob.plugin.problems().some(problem => problem.includes(sync)), false);
+  assert.equal(verdict(bob, "bob"), "document");
+});
+
+test("retrying an editor list applies both members' additions and removals and shows them before saving", async t => {
+  const owner = await device(t, "alice", VAULT);
+  await save(owner, { permission: "participants", editors: ["eve", "frank"] });
+  const mine = await device(t, "carol", owner.disk.tree());
+  mine.plugin.openDocumentPolicy(mine.vault.getFileByPath(PLAN));
+  const form = mine.modal();
+  await mine.settle();
+  form.draft.editors = ["frank", "dave", "grace"];
+  await save(owner, { editors: ["eve", "bob", "grace"] });
+  deliver(owner, mine);
+  const { taskStoreOf, readDocument } = mine.source("orbit-core/collab/document-store.js");
+  await taskStoreOf(mine.app).reload();
+  await form.submit();
+  assert.equal(form.closed, false);
+  const expected = ["bob", "dave", "grace"];
+  assert.deepEqual([...form.draft.editors].sort(), expected);
+  await form.submit();
+  assert.equal(form.closed, true);
+  assert.deepEqual([...readDocument(mine.app, PLAN, { Owner: "alice" }).editors].sort(), expected);
+});
+
 for (const [member, changes, incoming] of [
   ["carol", { priority: "high" }, { permission: "owner" }],
   ["bob", { priority: "high" }, { permission: "participants", editors: ["bob"] }],
@@ -133,7 +179,7 @@ for (const [member, changes, incoming] of [
   await mine.settle();
   Object.assign(form.draft, changes);
   assert.equal((await save(owner, incoming)).closed, true);
-  for (const [file, text] of Object.entries(owner.disk.tree())) if (file.includes("/tasks-db/")) mine.disk.outside.write(file, text);
+  deliver(owner, mine);
   const { taskStoreOf, readDocument } = mine.source("orbit-core/collab/document-store.js");
   await taskStoreOf(mine.app).reload();
   await form.submit();
@@ -156,7 +202,7 @@ test("when a page changes again before the second try, the third try still saves
   form.draft.priority = "high";
   for (const change of [{ permission: "owner" }, { permission: "participants", editors: ["bob"] }]) {
     assert.equal((await save(owner, change)).closed, true);
-    for (const [file, text] of Object.entries(owner.disk.tree())) if (file.includes("/tasks-db/")) carol.disk.outside.write(file, text);
+    deliver(owner, carol);
     await taskStoreOf(carol.app).reload();
     await form.submit();
     assert.deepEqual([form.closed, form.patch()], [false, { priority: "high" }]);

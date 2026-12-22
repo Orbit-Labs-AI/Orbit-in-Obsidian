@@ -1,9 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-import { createRequire } from "node:module";
+import { createClock } from "../../../orbit-testkit/clock.mjs";
+import loader from "../../../orbit-testkit/loader.cjs";
 import { describeDocument, describeElement, describeWindow, printsAs } from "../../../orbit-testkit/print.mjs";
 
-const nodeRequire = createRequire(import.meta.url);
 const NATIVE_FOCUS_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
 const DEFAULT_WIDTH_PX = 320;
 const selectorCache = new Map();
@@ -781,10 +779,12 @@ export function renderEnv(options = {}) {
     created: 0, createdText: 0, inserted: 0, moved: 0, removed: 0,
     layoutReads: 0, layoutReadsOutsideFrame: 0, forcedLayouts: 0, thrash: 0, focusCalls: 0,
   };
-  const state = { now: 0, serial: 0, dirty: false, inFrame: false, wroteInFrame: false };
-  const frameQueue = new Map();
-  const timers = new Map();
-  const idleQueue = new Map();
+  const state = { dirty: false, inFrame: false, wroteInFrame: false };
+  const clock = createClock({ now: 0, onError(error) {
+    if (!state.inFrame) throw error;
+    env.errors.push(error);
+  } });
+  clock.hide({ everyMs: 1 });
   const taskQueue = [];
   const ports = new Set();
   const liveObservers = new Set();
@@ -931,73 +931,28 @@ export function renderEnv(options = {}) {
   counts.created = 0;
   counts.inserted = 0;
 
-  win.performance = { now: () => state.now };
-  win.setTimeout = (fn, ms = 0) => {
-    state.serial += 1;
-    timers.set(state.serial, { fn, at: state.now + Math.max(0, Number(ms) || 0), serial: state.serial });
-    return state.serial;
-  };
-  win.clearTimeout = id => {
-    timers.delete(id);
-  };
+  const globals = clock.globals({ plan: (_kind, work) => taskQueue.push(work) });
+  win.performance = globals.performance;
+  win.setTimeout = clock.setTimeout;
+  win.clearTimeout = clock.clearTimeout;
   if (settings.frames) {
-    win.requestAnimationFrame = fn => {
-      state.serial += 1;
-      frameQueue.set(state.serial, fn);
-      return state.serial;
-    };
-    win.cancelAnimationFrame = id => {
-      frameQueue.delete(id);
-    };
+    win.requestAnimationFrame = clock.requestAnimationFrame;
+    win.cancelAnimationFrame = clock.cancelAnimationFrame;
   }
   if (settings.idle) {
-    win.requestIdleCallback = (fn, { timeout } = {}) => {
-      state.serial += 1;
-      const id = state.serial;
-      const entry = { fn, timer: null };
-      if (Number.isFinite(timeout)) {
-        entry.timer = win.setTimeout(() => {
-          if (!idleQueue.has(id)) return;
-          idleQueue.delete(id);
-          fn({ didTimeout: true, timeRemaining: () => 0 });
-        }, timeout);
-      }
-      idleQueue.set(id, entry);
-      return id;
-    };
-    win.cancelIdleCallback = id => {
-      const entry = idleQueue.get(id);
-      if (!entry) return;
-      if (entry.timer !== null) win.clearTimeout(entry.timer);
-      idleQueue.delete(id);
-    };
+    win.requestIdleCallback = clock.requestIdleCallback;
+    win.cancelIdleCallback = clock.cancelIdleCallback;
   }
   if (settings.channel) {
-    win.MessageChannel = class {
+    win.MessageChannel = class extends globals.MessageChannel {
       constructor() {
-        const first = { onmessage: null, closed: false, peer: null };
-        const second = { onmessage: null, closed: false, peer: null };
-        for (const [port, peer] of [[first, second], [second, first]]) {
-          port.peer = peer;
-          port.postMessage = data => {
-            if (port.closed) return;
-            taskQueue.push(() => {
-              if (!peer.closed && typeof peer.onmessage === "function") peer.onmessage({ data });
-            });
-          };
-          port.close = () => {
-            port.closed = true;
-          };
-          ports.add(port);
-        }
-        this.port1 = first;
-        this.port2 = second;
+        super();
+        ports.add(this.port1);
+        ports.add(this.port2);
       }
     };
   }
-  if (settings.yieldApi) {
-    win.scheduler = { yield: () => new Promise(resolve => taskQueue.push(resolve)) };
-  }
+  if (settings.yieldApi) win.scheduler = globals.scheduler;
   win.getComputedStyle = element => {
     env.readLayout();
     return { display: element.hidden ? "none" : "block", getPropertyValue: () => "" };
@@ -1106,49 +1061,22 @@ export function renderEnv(options = {}) {
     };
   }
 
-  const runTimersUntil = target => {
-    for (;;) {
-      let next = null;
-      for (const [id, timer] of timers) {
-        if (timer.at <= target && (!next || timer.at < next.timer.at || (timer.at === next.timer.at && timer.serial < next.timer.serial))) next = { id, timer };
-      }
-      if (!next) break;
-      timers.delete(next.id);
-      state.now = Math.max(state.now, next.timer.at);
-      next.timer.fn();
-    }
-    state.now = Math.max(state.now, target);
-  };
-
+  Object.defineProperty(env, "now", { get: clock.now });
   Object.assign(env, {
     win,
     doc,
-    get now() {
-      return state.now;
-    },
-    spend(ms) {
-      state.now += ms;
-    },
-    advance(ms) {
-      runTimersUntil(state.now + ms);
-    },
+    spend: clock.spend,
+    advance: clock.advanceSync,
     frame() {
       for (const element of [...scrollQueue]) {
         scrollQueue.delete(element);
         element.dispatchEvent(new FakeEvent("scroll"));
       }
-      const callbacks = [...frameQueue.values()];
-      frameQueue.clear();
       state.inFrame = true;
       state.wroteInFrame = false;
+      let ran;
       try {
-        for (const callback of callbacks) {
-          try {
-            callback(state.now);
-          } catch (error) {
-            env.errors.push(error);
-          }
-        }
+        ran = clock.frameSync();
       } finally {
         state.inFrame = false;
         state.wroteInFrame = false;
@@ -1164,7 +1092,7 @@ export function renderEnv(options = {}) {
         }
       }
       state.dirty = false;
-      return callbacks.length;
+      return ran;
     },
     task() {
       const next = taskQueue.shift();
@@ -1178,18 +1106,9 @@ export function renderEnv(options = {}) {
       return batch.length;
     },
     idle({ timeRemaining = 50 } = {}) {
-      const deadlineAt = state.now + timeRemaining;
-      const batch = [...idleQueue.entries()];
-      for (const [id, entry] of batch) {
-        idleQueue.delete(id);
-        if (entry.timer !== null) win.clearTimeout(entry.timer);
-        entry.fn({ didTimeout: false, timeRemaining: () => Math.max(0, deadlineAt - state.now) });
-      }
-      return batch.length;
+      return clock.idleSync(timeRemaining);
     },
-    settle() {
-      return new Promise(resolve => setImmediate(resolve));
-    },
+    settle: clock.settle,
     async drain({ maxSteps = 100000 } = {}) {
       for (let step = 0; step < maxSteps; step += 1) {
         await env.settle();
@@ -1197,18 +1116,17 @@ export function renderEnv(options = {}) {
           env.task();
           continue;
         }
-        if (frameQueue.size || scrollQueue.size || resizeQueue.size) {
+        const next = clock.pending();
+        if (next.some(entry => entry.kind === "frame") || scrollQueue.size || resizeQueue.size) {
           env.frame();
           continue;
         }
-        if (idleQueue.size) {
+        if (next.some(entry => entry.kind === "idle")) {
           env.idle();
           continue;
         }
-        if (timers.size) {
-          let at = Infinity;
-          for (const timer of timers.values()) at = Math.min(at, timer.at);
-          runTimersUntil(at);
+        if (next.length) {
+          clock.advanceSync(next[0].inMs);
           continue;
         }
         return step;
@@ -1218,7 +1136,11 @@ export function renderEnv(options = {}) {
     pending() {
       let openPorts = 0;
       for (const port of ports) if (!port.closed && typeof port.onmessage === "function") openPorts += 1;
-      return { frames: frameQueue.size, timers: timers.size, idles: idleQueue.size, tasks: taskQueue.length, ports: openPorts };
+      const pending = clock.pending();
+      const frames = pending.filter(entry => entry.kind === "frame").length;
+      const idles = pending.filter(entry => entry.kind === "idle").length;
+      const timers = pending.filter(entry => entry.kind === "timeout" || (entry.kind === "idle" && Number.isFinite(entry.inMs))).length;
+      return { frames, timers, idles, tasks: taskQueue.length, ports: openPorts };
     },
     listeners({ connected = false } = {}) {
       let total = 0;
@@ -1277,21 +1199,5 @@ export function renderEnv(options = {}) {
 }
 
 export function loadIsolated(file) {
-  const cache = new Map();
-  const load = target => {
-    const absolute = path.resolve(target);
-    if (cache.has(absolute)) return cache.get(absolute).exports;
-    const module = { exports: {} };
-    cache.set(absolute, module);
-    const source = fs.readFileSync(absolute, "utf8");
-    const localRequire = specifier => {
-      if (!specifier.startsWith(".")) return nodeRequire(specifier);
-      let resolved = path.resolve(path.dirname(absolute), specifier);
-      if (!path.extname(resolved)) resolved += ".js";
-      return load(resolved);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", source)(localRequire, module, module.exports, absolute, path.dirname(absolute));
-    return module.exports;
-  };
-  return load(file);
+  return loader.createSandbox({}, { globals: {} }).require(file);
 }

@@ -40,7 +40,8 @@ async function pluginsSettled(plugins, waitMs = PLUGIN_SETTLE_WAIT_MS) {
 async function readJson(adapter, p, onErr = undefined) {
   try {
     if (adapter.exists && !(await adapter.exists(p))) return null;
-    return JSON.parse(await adapter.read(p));
+    const text = await adapter.read(p);
+    return text === "" ? null : JSON.parse(text);
   } catch { return onErr; }
 }
 
@@ -226,13 +227,13 @@ async function reloadPlugin(app, id, between = null, { capture, busy = null, set
   if (!plugins?.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
   if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
   if (!plugins.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
-  if (busy?.()) return { reloaded: false, error: "busy" };
+  if (busy?.() || signal?.aborted) return { reloaded: false, error: "busy" };
   const before = allLeaves(app).map(leaf => {
     const parent = leaf.parent, root = leaf.getRoot?.();
     const side = root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
     return { leaf, state: leaf.getViewState(), parent, index: parent?.children?.indexOf(leaf) ?? -1, side };
   });
-  await unloadBuild(app, id, signal);
+  await unloadBuild(app, id);
   let betweenError = "", lost = [], ok = false, rolledBack = false;
   try {
     try { if (between) await between(); } catch (e) { betweenError = String(e?.message || e); }
@@ -241,7 +242,7 @@ async function reloadPlugin(app, id, between = null, { capture, busy = null, set
   } finally {
     try { await plugins.loadManifests?.(); } catch {}
     const attempt = await capture?.(id);
-    if (attempt !== false) ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal }));
+    if (attempt !== false) ({ ok, rolledBack } = await enableBuild(app, id, { attempt }));
   }
   const extra = betweenError ? { betweenError } : {};
   return ok ? { reloaded: true, restored: await restoreLeaves(app, lost), rolledBack, ...extra } : { reloaded: false, error: "load", rolledBack, lost, ...extra };

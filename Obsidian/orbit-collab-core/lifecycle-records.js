@@ -10,6 +10,7 @@ const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const A = v => (Array.isArray(v) ? v : []);
 const F = Object.freeze, S = s => s.split(" ");
 const MAX_E = 200;
+const DAY = 864e5, UNDO_TAKEOVER_MS = DAY;
 const ACTIONS = S("archive delete restore"), STATES = S("planned partial applied rolled-back");
 const IC = S("keep archive delete left restore"), STEPS = S("fact flag field purge promote none"), AC = S("keep archive delete");
 const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
@@ -20,6 +21,7 @@ const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9
 const CTL = /[\x00-\x1f\x7f]/, CTLS = /[\x00-\x1f\x7f]+/g;
 
 const live = o => o?.state === "applied" || o?.state === "partial";
+const isLater = (a, b) => !b.restores.includes(a.id) && (a.restores.includes(b.id) || (Date.parse(a.at) - Date.parse(b.at) || (a.id > b.id ? 1 : -1)) > 0);
 const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
 const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
 const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
@@ -90,6 +92,14 @@ function restoredRecords(file, source) {
   return paths;
 }
 
+function undoDue(o, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
+  if (!o || o.action === "restore") return { due: false, firstSeen };
+  if (o.actor === actor) return { due: true, firstSeen };
+  const s = admin ? (Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now) : firstSeen;
+  return { due: admin && now - s >= takeoverMs, firstSeen: s };
+}
+const pendingOn = (l, d) => A(l).filter(o => o?.state === "planned" && o.device === d);
+
 function validAction(v) {
   keys(v, AKEYS);
   chk(hdrOk(v) && st(v.id, 64) && v.id && ALOGIN.test(T(v.actor)) && AK.includes(v.action) && st(v.target, 1100) && st(v.cause, 1100)
@@ -109,6 +119,6 @@ const actionLine = a => {
 const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); return `${d}/${tm.slice(0, 7)}/${dev}.actions.jsonl`; };
 
 module.exports = {
-  AC, KEYS, STATES, live, validOperation, operationText, parseOperation, operationAt, createOperation, withState, restoredRecords,
-  validAction, createAction, actionLine, actionFile, KIND, T, O, A, st, chk, pick,
+  AC, KEYS, STATES, live, isLater, validOperation, operationText, parseOperation, operationAt, createOperation, withState, restoredRecords,
+  DAY, UNDO_TAKEOVER_MS, undoDue, pendingOn, validAction, createAction, actionLine, actionFile, KIND, T, O, A, S, st, chk, pick,
 };

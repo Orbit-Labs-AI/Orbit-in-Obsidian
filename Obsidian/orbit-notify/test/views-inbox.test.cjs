@@ -180,7 +180,63 @@ test("a pane whose last row is archived folds only after that row has left, so t
   } finally { env.done(); }
 });
 
-test("a vote that becomes incomplete hides the count but still lets other members vote", async () => {
+test("an inbox vote sends the question and options it showed and redraws them after a stale click without archiving the row", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch now?", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } });
+    const row = { id: hex(73), targetId: "d1", kind: "decision", category: "vote", title: decision.values.title, reason: "Your vote is requested" };
+    const plugin = inboxPlugin(env, { api, reminders: [row], store: memoryStore({ "ui:tab": "todo" }) });
+    const sent = [];
+    let archived = 0;
+    plugin.archiveTodos = () => { archived++; };
+    plugin.decisionsApi = () => ({ vote: async (id, choices, { shown } = {}) => {
+      sent.push([id, choices, shown?.title, shown?.options[0].label]);
+      if (shown?.title !== decision.values.title) throw new Error("Review the new question.");
+    } });
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const button = () => view.contentEl.querySelector('[data-action="vote:yes"]');
+    assert.equal(button()?.textContent, "Yes");
+    decision.values = { ...decision.values, title: "Wait a month?", options: [{ id: "yes", label: "Wait" }, { id: "no", label: "No" }] };
+    button().click();
+    await env.advance(1500);
+    assert.deepEqual(sent, [["d1", ["yes"], "Launch now?", "Yes"]]);
+    assert.equal(archived, 0);
+    assert.equal(button()?.textContent, "Wait");
+    assert.equal(view.contentEl.querySelector(".orbit-notify-card-title")?.textContent, "Wait a month?");
+    button().click();
+    await env.advance(1000);
+    assert.deepEqual(sent[1], ["d1", ["yes"], "Wait a month?", "Wait"]);
+    assert.equal(archived, 1);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a vote card drawn in a later frame takes its question and buttons from one read", async () => {
+  const env = await viewsEnv();
+  try {
+    const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
+      values: { status: "open", title: "Launch now?", mode: "single", owner: "alice", eligible: ["bob"], quorum: 1, closesAt: "",
+        options: [{ id: "yes", label: "Launch" }, { id: "no", label: "No" }] } };
+    const api = identityApi({ records: { decision: [decision] } }), plugin = inboxPlugin(env, { api });
+    plugin.decisionsApi = () => ({ vote: () => {} });
+    const view = openView(env, env.ReminderView, plugin);
+    const row = { id: hex(74), targetId: "d1", kind: "decision", category: "decision-edited", title: decision.values.title, reason: "Your vote is requested" };
+    const data = { api, actor: "bob", roster: [], todo: [row], tab: "todo" };
+    const { facts } = view.rowItem(row, data);
+    decision.values = { ...decision.values, title: "Wait a month?", options: [{ id: "yes", label: "Wait" }, { id: "no", label: "No" }] };
+    const card = view.todoRow(row, data, facts).node;
+    assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Launch now?");
+    assert.equal(card.querySelector('[data-action="vote:yes"]').textContent, "Launch");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+test("a vote that becomes incomplete says so beside its count and still lets other members vote", async () => {
   const env = await viewsEnv();
   try {
     const decision = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {}, history: [],
@@ -198,13 +254,11 @@ test("a vote that becomes incomplete hides the count but still lets other member
     assert.ok(card().querySelector('[data-action="vote:yes"]'));
     revision++;
     const held = card();
-    assert.match(held.textContent, /选票|cannot be read/);
-    assert.doesNotMatch(held.textContent, /0\/1/);
+    assert.match(held.textContent, /0\/1.*(选票|cannot be read)/);
     assert.ok(!held.querySelector('[data-action="vote:yes"]'));
     revision++;
     const other = card();
-    assert.match(other.textContent, /选票|cannot be read/);
-    assert.doesNotMatch(other.textContent, /0\/1/);
+    assert.match(other.textContent, /0\/1.*(选票|cannot be read)/);
     assert.ok(other.querySelector('[data-action="vote:yes"]'));
     await view.onClose();
   } finally { env.done(); }
@@ -257,6 +311,30 @@ test("a comment card of a page that was archived shows the shared Archive chip",
     assert.ok(card);
     assert.equal(card.querySelector(".orbit-document-state")?.dataset.documentState, "archived");
     assert.equal(card.querySelector(".orbit-notify-card-title").textContent, "Plan");
+    await view.onClose();
+  } finally { env.done(); }
+});
+
+for (const kind of ["edit", "mention"]) test(`archiving a displayed ${kind} leaves new text unread when the feed has updated the row before the inbox redraws`, async () => {
+  const env = await viewsEnv();
+  try {
+    const api = identityApi(), row = activityRow(1, { kind }), actor = api.getActor();
+    const version = head => ({ ...row, head, ...(kind === "edit" ? { editHeads: { [row.id]: head } } : { mentionChange: hex(3) }) });
+    const shown = version(hex(11)), next = version(hex(12));
+    if (kind === "mention") next.parts = [row.id, hex(2)];
+    const plugin = inboxPlugin(env, { api, inbox: [shown] }), view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.advance(2000);
+    const archive = () => rowsOf(view)[0].querySelector('[data-action="archive"]').click();
+    await plugin.delivery.ingest(actor, { rows: [next] }, api);
+    assert.equal(plugin.delivery.inbox(actor)[0].head, next.head);
+    archive();
+    await env.advance(1000);
+    assert.equal(plugin.activityRead(shown), true);
+    assert.equal(plugin.activity(actor)[0].read, false);
+    archive();
+    await env.advance(1000);
+    assert.equal(plugin.activity(actor)[0].read, true);
     await view.onClose();
   } finally { env.done(); }
 });

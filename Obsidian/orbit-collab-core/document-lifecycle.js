@@ -3,7 +3,8 @@
 const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { isUuid } = require("../orbit-core/runtime/ids");
-const { place, recordAt, currentLayout, monthFolder, inStore } = require("./store-layout");
+const { place, recordAt, currentLayout, inStore } = require("./store-layout");
+const { documentIdOf } = require("./file-evidence");
 const { _p: { has } } = require("./path-moves");
 const { SHA, inOrder, nfc, once, stepOf } = require("./page-stays");
 
@@ -26,17 +27,11 @@ function validRecord(v, n = "") {
   return v;
 }
 
-function documentIdOf(s) {
-  const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(s || ""));
-  const m = fm && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/mi.exec(fm[1]);
-  return m && isUuid(m[1].toLowerCase()) ? m[1].toLowerCase() : "";
-}
-
 class DocumentLifecycle {
   constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
     Object.assign(this, {
       app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
-      records: new Map(), files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(), trk: new Map(), sig: "", added: new Map(),
+      records: new Map(), files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(), trk: new Map(), sig: "",
     });
     this.unw = moves?.watch?.({ key: "lifecycle", ingest: info => this.ingest(info), snapshot: () => [...this.bids], restore: part => this.rest(part) }) || null;
   }
@@ -125,21 +120,21 @@ class DocumentLifecycle {
     this.rTm = setTimeout(() => { void this.loadRecords().then(() => { if (!this.read) this.chg(); }).catch(() => {}); }, d);
   }
   async loadRecords() {
-    const { _ } = require("./lifecycle-service"), root = place("documents");
-    const res = await _.load(this.app, {
-      root, dirs: fs => (currentLayout() === 2 ? fs.filter(f => monthFolder(_.base(f))) : [root]),
+    const { loadRecords, statK } = require("./lifecycle-load");
+    const res = await loadRecords(this.app, {
+      key: "documents",
       files: this.files, records: this.records, problems: this.problems, stamps: this.st, dead: () => this.dead,
       parse: async (f, ad) => {
         const st = Number.isFinite(f.size) ? { size: f.size } : await ad.stat?.(f.path);
         if (st?.size > 8192) throw new Error("too large");
         const s = await ad.read(f.path);
         if (s.length > 8192) throw new Error("too large");
-        const r = validRecord(JSON.parse(s), _.base(f.path));
+        const r = validRecord(JSON.parse(s), f.path.split("/").pop());
         if (currentLayout() === 2 && recordAt("documents", r.id, r.at) !== f.path) throw new Error("wrong month");
-        this.wr.add(r.id);
-        return { id: r.id, rec: r, stamp: _.statK(st) };
+        return { id: r.id, rec: r, stamp: statK(st) };
       },
     });
+    if (res) for (const id of this.records.keys()) this.wr.add(id);
     this.lines = null;
     if (res) try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch {}
   }
@@ -242,35 +237,14 @@ class DocumentLifecycle {
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
   }
-  async addedIn(path, since) {
-    if (!this.added.has(path)) {
-      const { stdout } = await this.git.run(["log", "--diff-filter=A", "--format=%H", `--since=${Math.floor(since / 1000)}`, "--", path]);
-      const sha = String(stdout).trim().split("\n").at(-1);
-      if (SHA.test(sha)) this.added.set(path, sha);
-    }
-    return this.added.get(path) || "";
-  }
-  wasDeleted(p, since) { return this.passages(p).some(e => e.event === "deleted" && e.at >= since); }
-  async textOf(blob) { return (await this.git.blobs([blob])).get(blob)?.text ?? null; }
-  async returned(p, { since = 0, until = Infinity, isOwn = null } = {}) {
-    const line = this.passages(p), all = line.filter(e => e.event === "deleted" && e.at >= since && e.at <= until);
-    if (!all.length || !this.git || !this.head) return false;
-    const blobAt = async commit => {
-      const spec = `${commit}:${p}`, found = (await this.git.blobs([spec], { check: true })).get(spec);
-      return found?.present ? found.id || spec : "";
-    };
-    try {
-      let first = isOwn ? null : all.at(-1);
-      if (isOwn) for (const e of all) if (await isOwn(e)) { first = e; break; }
-      if (!first) return false;
-      let { blob } = first, gone = true;
-      for (const e of line.slice(line.indexOf(first) + 1)) {
-        gone = e.event === "deleted";
-        if (gone) blob = e.blob;
-        else if (!["created", "restored"].includes(e.event) || await blobAt(e.commit) !== blob) return false;
-      }
-      return !gone || Boolean(await blobAt(this.head));
-    } catch { return false; }
+  async survivedArchive(path, copy) {
+    const { head, git } = this;
+    if (!head || !git?.blobs) return null;
+    const last = this.history(path).at(-1), arrival = this.history(copy).at(-1);
+    if (!last?.commit || !arrival?.commit) return null;
+    if (last.commit !== arrival.commit || (last.event !== "deleted" && !(last.event === "archived" && nfc(last.to) === nfc(copy)))) return false;
+    const specs = [path, copy].map(p => head + ":" + p), entries = await git.blobs(specs, { check: true });
+    return this.head === head && specs.every(spec => entries.get(spec)?.present);
   }
   history(p) {
     try {
@@ -292,6 +266,9 @@ class DocumentLifecycle {
         at: Number.isFinite(e.at) ? e.at : null, by: e.by || null, commit: e.commit || null,
       }));
     } catch { return []; }
+  }
+  deletionsAt(p, since = 0) {
+    return this.passages(p).filter(e => e.event === "deleted" && !e.exit?.to && e.at >= since).map(({ at, by, commit }) => ({ at, by, commit }));
   }
   deletedPaths() {
     try {
@@ -328,4 +305,4 @@ class DocumentLifecycle {
   }
 }
 
-module.exports = { DocumentLifecycle, recordId, recordText, documentIdOf };
+module.exports = { DocumentLifecycle, recordId, recordText };

@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { createIdentityHost, deferred } = require("./helpers/identity-host.cjs");
+const { createPageHost } = require("./helpers/page-host.cjs");
 const { createSandbox } = require("../../orbit-testkit/loader.cjs");
 
 const STARTUP_KEY = Symbol.for("orbit.startup.v1");
@@ -448,36 +449,52 @@ test("refusing another member's comment reaction speaks the member's language", 
   await assert.rejects(host.plugin.api.mutate("reaction", "c1--someone", { commentId: "c1", value: "+1" }), /只能修改自己的评论回应/);
 });
 
-test("a change to access rules checks the file again in its write turn, including on first creation", async t => {
-  const { createPageHost } = require("./helpers/page-host.cjs");
+test("a change to access rules is worked out again in its write turn: what a pull brought meanwhile stays, a first file is never written over, and another account changes nothing", async t => {
   const rule = who => ({ owners: [who], editors: [who], duty: "" });
   const text = rules => JSON.stringify({ schema: 1, enforce: true, rules });
   for (const present of [true, false]) {
-    const { disk, vault, plugin } = await createPageHost(t, { actor: "maint", admins: ["maint"], files: { "Budget/": "" } });
-    const host = plugin.access, adapter = vault.adapter, notices = [];
-    plugin.notifyError = err => notices.push(err.code);
+    const { disk, vault, plugin, state } = await createPageHost(t, { actor: "maint", admins: ["maint", "carol"], files: { "Budget/": "" } });
+    const host = plugin.access, { adapter } = vault, notices = [];
+    let inTurn = null;
+    plugin.notifyError = err => notices.push(err.message);
     const file = host.file, rules = { "Plans/": rule("maint") };
     if (present) disk.outside.write(file, text(rules));
     await host.ready();
-    const pulled = text({ ...rules, "Salaries/": rule("carol") });
-    let waiting = true;
     for (const op of ["process", "write"]) {
       const run = adapter[op];
       adapter[op] = (p, ...args) => {
-        if (p === file && waiting) { waiting = false; disk.outside.write(p, pulled); }
+        if (p === file && inTurn) { const act = inTurn; inTurn = null; act(); }
         return run(p, ...args);
       };
     }
-    await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
-    assert.equal(disk.text(file), pulled);
+    const pulled = text({ ...rules, "Salaries/": rule("carol") }), pull = () => { inTurn = () => disk.outside.write(file, pulled); };
+    pull();
+    if (!present) {
+      await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
+      assert.equal(disk.text(file), pulled);
+    }
     await host.set("Notes/", rule("maint"));
     assert.deepEqual(Object.keys(host.rules()).sort(), ["Notes/", "Plans/", "Salaries/"]);
-    waiting = true;
+    pull();
     host.followRename(vault.getFolderByPath("Budget"), "Plans");
     await host.queue;
-    assert.equal(disk.text(file), pulled);
-    assert.deepEqual(notices, ["NOT_READY"]);
+    const saved = disk.text(file);
+    assert.deepEqual(Object.keys(JSON.parse(saved).rules).sort(), ["Budget/", "Salaries/"]);
+    assert.deepEqual(notices, []);
+    inTurn = () => { state.actor = "carol"; };
+    await assert.rejects(host.set("Team/", rule("maint")), { code: "NOT_READY" });
+    assert.equal(disk.text(file), saved);
   }
+});
+
+test("a first file of access rules that was begun is finished, also when the account changes at that moment, because an empty one would count as damaged", async t => {
+  const { disk, vault, plugin, state } = await createPageHost(t, { actor: "maint", admins: ["maint", "carol"] });
+  const host = plugin.access, { adapter } = vault, { process: run } = adapter;
+  await host.ready();
+  adapter.process = (p, ...args) => { if (p === host.file) state.actor = "carol"; return run(p, ...args); };
+  await host.set("First/", { owners: ["maint"] });
+  assert.equal(state.actor, "carol");
+  assert.deepEqual(Object.keys(JSON.parse(disk.text(host.file)).rules), ["First/"]);
 });
 
 test("a rename of a ruled folder is followed after a sync cycle that pulled nothing, and held back only for the paths a pull names", async t => {
@@ -506,9 +523,11 @@ test("a rename of a ruled folder is followed after a sync cycle that pulled noth
 
 test("Identity refuses a handoff when the device choice cannot be read", async t => {
   const files = { ".obsidian/plugins/orbit-sync/device.json": '{"enabled":' };
-  const { app, source, io } = await createIdentityHost(t, { files });
+  const { app, source, io, clock } = await createIdentityHost(t, { files });
   const { restoreObsidianGit } = source("orbit-identity/src/sync-takeover.js");
-  await assert.rejects(restoreObsidianGit(app), /device\.json/);
+  const refused = assert.rejects(restoreObsidianGit(app), /device\.json/);
+  await clock.advance(200);
+  await refused;
   assert.deepEqual(io().filter(entry => entry.write).map(entry => entry.path), []);
 });
 
@@ -600,7 +619,7 @@ test("the access rules load reads the two rule files and only checks that the sy
   const host = await started(t, { files });
   await host.plugin.access.ready();
   const reads = host.io().filter(({ op }) => op === "readFile").map(entry => entry.path);
-  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")), ["Tools/obsidian/access.json"]);
+  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")).sort(), ["Tools/obsidian/access.json", "Tools/obsidian/protection.json"]);
   assert.equal(host.plugin.access.managed, true);
 });
 

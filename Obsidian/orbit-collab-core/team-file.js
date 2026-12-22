@@ -14,7 +14,7 @@ function teamFileReader(app) {
 }
 
 async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, before) => raw === before, check } = {}) {
-  const changed = () => Object.assign(new Error(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path })), { code: "NOT_READY" });
+  const changed = () => Object.assign(require("../orbit-core/runtime/error-text").memberError(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path })), { code: "NOT_READY" });
   if (typeof adapter.process !== "function") throw teamFileUnavailable();
   if (expected === null) {
     if (await adapter.exists(path)) throw changed();
@@ -25,8 +25,8 @@ async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, 
   try {
     await adapter.process(path, raw => {
       if (expected === null ? raw !== "" : !matches(raw, expected)) throw changed();
-      check?.();
-      return next;
+      if (expected !== null) check?.();
+      return typeof next === "function" ? next(raw) : next;
     });
   } catch (error) {
     if (error?.code === "ENOENT") throw changed();

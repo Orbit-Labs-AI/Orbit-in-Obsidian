@@ -226,7 +226,7 @@ test("a reply this device cannot read stays in its thread as a held entry with i
   vault.put(eventPath(event), JSON.stringify(event, null, 2));
   await alice.journal.refresh();
   assert.equal(alice.journal.heldRecord("comment", replyId)?.hold, "newer");
-  alice.comments.heldComments();
+  alice.comments.heldIn("document", thread.id);
   await new Promise(resolve => setTimeout(resolve, 20));
   const seen = await alice.comments.thread(thread.id);
   const held = seen.comments.find(comment => comment.id === replyId);
@@ -260,15 +260,21 @@ test("threads filter by state, writer, author and time and page with a cursor", 
   await assert.rejects(alice.comments.threads({ limit: 1000 }), { code: "INVALID_ARGUMENT" });
 });
 
-test("an agent writes with its operator's rights and never more: a page the operator may not edit refuses the comment", async () => {
+test("an agent may discuss a visible page its operator cannot edit, but may not move the range or resolve another member's thread", async () => {
   const locked = "---\nOwner: alice\norbit_permission: owner\n---\n# Locked\nOnly alice edits this page.\n";
   const vault = sharedVault({ "Notes/locked.md": locked }), alice = device(vault), bob = device(vault, { actor: "bob" });
   await alice.workspace.scan(); await bob.workspace.scan();
-  await assert.rejects(bob.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "x", agent: AGENT }), /edit|permission|owner/i);
+  const review = await bob.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "Check the wording.", agent: AGENT });
+  assert.deepEqual(review.comments[0].authors, ["agent", "bob"]);
+  const from = locked.indexOf("Locked"), anchor = await bob.comments.capture({ path: "Notes/locked.md", from, to: from + 6, expectedHash: md.digest(locked) });
+  await assert.rejects(bob.comments.reattach(review.id, anchor, { expectedHeads: review.heads, expectedSourceHash: anchor.documentHash, agent: AGENT }), /edit|permission/i);
   const own = await alice.comments.post({ path: "Notes/locked.md", selector: { quote: "Only alice edits this page." }, text: "mine", agent: AGENT });
   assert.equal(own.comments[0].author, "alice");
   await bob.journal.refresh();
-  await assert.rejects(bob.comments.reply({ threadId: own.id, text: "x", agent: AGENT, expectedHeads: own.heads }), /edit|permission|owner/i);
+  const reply = await bob.comments.reply({ threadId: own.id, text: "I agree.", agent: AGENT, expectedHeads: own.heads });
+  assert.deepEqual(reply.comments[1].authors, ["agent", "bob"]);
+  await assert.rejects(bob.comments.setState({ id: own.id, resolved: true, agent: AGENT, expectedHeads: own.heads }), /owner/i);
+  assert.equal(vault.files.get("Notes/locked.md"), locked);
 });
 
 test("AUD-08: an event write that fails halfway leaves no partial event or staging file, and the journal stays loadable", async () => {

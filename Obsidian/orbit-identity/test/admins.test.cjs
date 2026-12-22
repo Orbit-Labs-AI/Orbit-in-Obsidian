@@ -124,6 +124,7 @@ test("a damaged team file leaves the admins unknown until a good read and never 
   const host = await started(t, { login: "bob", files: { ...MARKER, [SYNC_FILE]: "{ not json" } });
   await host.clock.advance(1000);
   assert.equal(host.plugin.adminsKnown(), false);
+  assert.ok(host.plugin.problems().some(problem => problem.includes(SYNC_FILE) && problem.includes("invalid")));
   host.vault.adapter.unwatch();
   host.disk.outside.write(SYNC_FILE, syncFile(["carol"])[SYNC_FILE]);
   await host.clock.advance(5000);
@@ -135,4 +136,5 @@ test("a damaged team file leaves the admins unknown until a good read and never 
   host.disk.outside.write(SYNC_FILE, syncFile(["dave"])[SYNC_FILE]);
   await host.clock.advance(5000);
   assert.deepEqual(host.plugin.admins(), ["dave"]);
+  assert.ok(!host.plugin.problems().some(problem => problem.includes(SYNC_FILE)));
 });

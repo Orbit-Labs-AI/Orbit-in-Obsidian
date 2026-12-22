@@ -309,7 +309,7 @@ class TweetCardPlugin extends Plugin {
       if (!current()) return;
       card.shown = res;
       if (!res) provider.renderLoading(host, ref);
-      else if (res.state === 'ok') provider.render(host, res.data, this.settings, ref);
+      else if (res.state === 'ok') provider.render(host, res.data, { ...this.settings, offline: this.offline }, ref);
       else provider.renderStatus(host, res.state, ref, RETRYABLE.has(res.state) ? () => this.retry(host) : null);
       addControls(this, host);
       card.onChange?.();
@@ -480,10 +480,14 @@ class TweetCardPlugin extends Plugin {
 
   refreshCardsOf(text) {
     const ids = this.cardIdsOf(text);
-    this.store.forget([...ids]);
+    const unmounted = new Set(ids);
     for (const h of this.mountedHosts()) {
-      if (ids.has(h.orbitCard.ref.id)) this.remount(h, { force: true, keep: h.orbitCard.shown });
+      const { ref, shown } = h.orbitCard;
+      if (!ids.has(ref.id)) continue;
+      unmounted.delete(ref.id);
+      this.remount(h, { force: true, keep: shown });
     }
+    this.store.forget(unmounted);
     return ids.size;
   }
 

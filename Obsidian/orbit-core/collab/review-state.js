@@ -133,10 +133,10 @@ function staleBanner(row, callout, actor) {
   return ["", ...row.reviewers].some(by => bannerLine(callout.state, row.reviewers, by, row.decisionId) === line);
 }
 
-function reviewAttachment(fm, state, id, restart = false) {
+function reviewAttachment(fm, { state, by = "" }, id, restart = false) {
   const legacy = legacyReview(fm);
   if (legacy && !restart) return { patch: { orbit_review_decision: id } };
-  const banner = bannerLine(state, reviewersOf(fm), "", id, { legacy });
+  const banner = bannerLine(state, reviewersOf(fm), by, id, { legacy });
   return legacy ? { banner, patch: legacyPatch("pending", 0, id) } : { banner };
 }
 

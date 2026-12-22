@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { answer, item, repo } from "./helpers/session-fixture.mjs";
+import { projectSession } from "./helpers/project-host.mjs";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
-import { createViewEnv } from "./helpers/view-env.mjs";
+import { createViewEnv } from "./helpers/project-view.mjs";
 
 function page(url, rows, etag, next = 0) {
   const link = new URL(url);
@@ -18,14 +20,15 @@ for (const [name, change] of [
   ["closed", rows => rows.splice(0, 1)],
 ]) test("a pull request " + name + " while a list is read leaves the list complete, without a gap or a repeated row", async t => {
   const rows = Array.from({ length: 240 }, (_, i) => pullRequest(repo, 300 - i));
-  const fake = createFakeGitHub({ repos: { [repo]: { pulls: rows } } });
+  const clock = createClock();
+  const fake = createFakeGitHub({ now: clock.now, repos: { [repo]: { pulls: rows } } });
   const send = fake.request;
   let left = 1;
   fake.request = req => {
     if (pageNumber(new URL(req.url)) === 2 && left-- > 0) change(rows);
     return send(req);
   };
-  const h = await createViewEnv({ fake, open: false });
+  const h = await createViewEnv({ clock, fake, open: false });
   t.after(() => h.close());
   const data = h.plugin.data, during = [];
   data.subscribe(e => { if (e.reason === "lists" && data.list({ repo }).items) during.push(data.list({ repo }).items.map(r => r.number)); });
@@ -98,17 +101,18 @@ test("a failed later page leaves the saved list, its row data and its validators
   assert.equal(saved.error?.code, "failed");
   assert.equal(h.data.item({ repo, number: 3 }), null);
   await h.data.flush();
-  const file = [...h.app._configFiles].find(([p]) => p.includes("/snapshots/repo-"));
+  const file = Object.entries(h.host.disk.tree()).find(([p]) => p.includes("/snapshots/repo-"));
   assert.deepEqual(JSON.parse(file[1]).queries["pulls:open"].pages.map(p => p.etag), ["original", "last"]);
 });
 
 test("a failed background page offers Retry over the previous rows", async t => {
   const rows = Array.from({ length: 101 }, (_, i) => pullRequest(repo, 101 - i, { author: "alice" }));
-  const fake = createFakeGitHub({ repos: { [repo]: { pulls: rows } } });
+  const clock = createClock();
+  const fake = createFakeGitHub({ now: clock.now, repos: { [repo]: { pulls: rows } } });
   const send = fake.request;
   let fail = false;
   fake.request = req => fail && pageNumber(new URL(req.url)) === 2 ? answer({}, 503) : send(req);
-  const h = await createViewEnv({ fake });
+  const h = await createViewEnv({ clock, fake });
   t.after(() => h.close());
   rows[0].title = "Changed";
   fail = true;
@@ -123,10 +127,10 @@ test("a conditional list reload asks for the actual rows when a cached entity ha
   const h = await projectSession(t, ({ etag }) => etag ? answer(null, 304) : answer(pulls(1), 200, { etag: "list" }));
   await h.data.loadList({ repo });
   await h.data.flush();
-  const [key, raw] = [...h.app._configFiles].find(([p]) => p.includes("/snapshots/repo-"));
+  const [key, raw] = Object.entries(h.host.disk.tree()).find(([p]) => p.includes("/snapshots/repo-"));
   const snapshot = JSON.parse(raw);
   delete snapshot.entities[1];
-  h.app._configFiles.set(key, JSON.stringify(snapshot));
+  h.host.disk.outside.write(key, JSON.stringify(snapshot));
   h.plugin.connection.resetSession();
   const shown = await h.data.loadList({ repo });
   assert.equal(shown.items[0]?.number, 1);
@@ -198,7 +202,8 @@ test("a 304 without cached content gets one unconditional retry, never an empty 
 });
 
 test("a later conversation page failure keeps the saved comments visible with Retry", async t => {
-  const fake = createFakeGitHub({ repos: { [repo]: { pulls: pulls(1) } } });
+  const clock = createClock();
+  const fake = createFakeGitHub({ now: clock.now, repos: { [repo]: { pulls: pulls(1) } } });
   const send = fake.request;
   let fail = false;
   fake.request = req => {
@@ -207,7 +212,7 @@ test("a later conversation page failure keeps the saved comments visible with Re
     if (pageNumber(url) === 1) return page(url, [{ id: 1, body: "First" }], "first", 2);
     return fail ? answer({}, 503) : page(url, [{ id: 2, body: "Second" }], "second");
   };
-  const h = await createViewEnv({ fake, scope: "everyone" });
+  const h = await createViewEnv({ clock, fake, scope: "everyone" });
   t.after(() => h.close());
   h.view.openItem(1);
   await h.settle();

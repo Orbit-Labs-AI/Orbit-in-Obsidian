@@ -37,6 +37,25 @@ it("reading one row for three edits covers all three after a restart and on a de
   assert.ok(laptop.rows().length > 0 && laptop.rows().every(row => !row.read));
 });
 
+it("opening edit history marks only the version it shows even if the same row grows while it opens", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  const first = team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, bob);
+  const [opened] = bob.plugin.delivery.inbox("bob");
+  const second = team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  bob.plugin.openEditHistory = async span => {
+    assert.equal(span.change.head, first);
+    await finish(team, bob);
+  };
+  await bob.plugin.openActivity("bob", opened.id, bob.api);
+  const [current] = bob.plugin.activity("bob");
+  assert.deepEqual([current.id, current.change.head, current.read], [opened.id, second, false]);
+  assert.equal(bob.plugin.activityRead(opened), true);
+  await bob.restart();
+  assert.deepEqual(bob.unread().map(row => row.id), [opened.id]);
+});
+
 it("reading the old edit between analysis and delivery leaves a new edit unread and opens it at its own base", async t => {
   const team = createTeam(t, { files: plan() });
   const bob = await team.ready("bob");
@@ -102,6 +121,70 @@ it("a legacy read mark on the original row does not cover a continuation with it
   team.commit("carol", plan("One.", "Two."), { session: SESSION });
   await finish(team, bob);
   assert.deepEqual(bob.plugin.activity("bob").filter(r => !r.read).map(r => r.change?.base), [first]);
+});
+
+it("a row read while its longer version is being saved stays unread, and the next part starts where the reader stopped", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, bob);
+  const { delivery } = bob.plugin, { save } = delivery;
+  let clicked = false;
+  delivery.save = async (state, change) => {
+    if (!clicked && state.actors.bob.inbox[0]?.added === 2) { clicked = true; readAll(bob); }
+    return save(state, change);
+  };
+  const second = team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await finish(team, bob);
+  assert.ok(clicked);
+  assert.deepEqual(bob.rows().map(row => [row.added, row.read]), [[2, false]]);
+  readAll(bob);
+  team.commit("carol", plan("One.", "Two.", "Three."), { session: SESSION });
+  await finish(team, bob);
+  assert.deepEqual(bob.plugin.activity("bob").filter(r => !r.read).map(r => [r.added, r.change?.base]), [[1, second]]);
+});
+
+it("after an update in the middle of a session, a row read in the older build covers only what it showed", async t => {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob");
+  const first = team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, bob);
+  bob.plugin.store().set(`r:${bob.rows()[0].id}`, 1);
+  await team.clock.until(bob.flush());
+  bob.end();
+  await team.clock.settle();
+  const rewrite = (path, change) => { const value = JSON.parse(bob.disk.text(path)); change(value); bob.disk.outside.write(path, JSON.stringify(value)); };
+  rewrite(bob.stateFile, value => { delete value.coverage; });
+  for (const path of bob.accountFiles()) rewrite(path, value => { delete value.entries["feed:parts"]; });
+  team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await team.clock.advance(3 * MINUTE);
+  await bob.start();
+  await finish(team, bob);
+  assert.deepEqual(bob.plugin.activity("bob").map(r => [r.added, r.change?.base === first, r.read]), [[1, true, false], [1, false, true]]);
+});
+
+it("reading an older edit on a second device before syncing keeps both versions read without a new banner", async t => {
+  const team = createTeam(t, { files: plan() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  team.commit("carol", plan("One."), { session: SESSION });
+  await finish(team, desk);
+  team.commit("carol", plan("One.", "Two."), { session: SESSION });
+  await finish(team, laptop);
+  readAll(laptop);
+  team.clock.sleepComputer(9 * HOUR);
+  const [older] = desk.plugin.delivery.inbox("bob");
+  readAll(desk);
+  const banners = desk.banners.length;
+  await team.share(desk, laptop);
+  await finish(team, desk);
+  await laptop.cycle();
+  assert.deepEqual([laptop.unread().length, desk.unread().length, desk.banners.length - banners], [0, 0, 0]);
+  const [newer] = desk.plugin.delivery.inbox("bob");
+  assert.notEqual(newer.head, older.head);
+  desk.plugin.markActivity([newer.id], false, "bob");
+  await team.share(desk, laptop);
+  assert.equal(laptop.unread().length, 1);
+  assert.equal(laptop.plugin.activityRead(older), true);
 });
 
 it("a read mark arriving after a longer version of the session never hides the unseen tail", async t => {
@@ -257,6 +340,21 @@ for (const early of [false, true]) it("a typo corrected after a " + (early ? "fi
   team.commit("alice", mention(corrected, "@小鲍 revise the offer."), { session: SESSION });
   await finish(team, laptop);
   assert.deepEqual(laptop.unread().map(r => r.kind), ["mention"]);
+});
+
+it("a corrected mention and a new one that reach the second device together: only the new one is unread there", async t => {
+  const team = createTeam(t, { files: mention() });
+  const desk = await team.ready("bob", "desk"), laptop = await team.ready("bob", "laptop");
+  team.commit("alice", mention("@小鲍 please chekc the budget of the spring event."), { session: SESSION });
+  await finish(team, desk);
+  readAll(desk);
+  await team.share(desk, laptop);
+  team.commit("alice", mention("@小鲍 please check the budget of the spring event.", "@小鲍 and call the printer about the posters today."), { session: SESSION });
+  for (const device of [laptop, desk]) {
+    await finish(team, device);
+    assert.deepEqual(device.rows().map(row => [row.line, row.read]).sort(), [[6, true], [7, false]], device.name);
+  }
+  assert.equal(laptop.banners.length, 1);
 });
 
 it("a single unread mention row covers every line that joined it when another device pulls the lines separately", async t => {

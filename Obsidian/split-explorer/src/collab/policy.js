@@ -435,6 +435,7 @@ class PolicyController {
 
   protects(p) { return Boolean(p) && this.mayChange('edit', p, null, { quiet: true })?.kind === 'protected'; }
   usesNoteRules() { return this._standing().role !== 'none'; }
+  ruleMoves() { return this.isMaintainer() ? this.identityApi()?.moves : null; }
 
   mayWriteSetting(key) {
     const { locked, shared } = this.policyState();
@@ -455,9 +456,9 @@ class PolicyController {
     return kind === 'loading' || (kind === 'unknown' && this.identityApi()?.membersReady?.() !== true);
   }
 
-  async whenReady() {
+  async whenReady(waiting = () => false) {
     const until = Date.now() + READY_WAIT_MS;
-    while (this._settling() && Date.now() < until && !this.plugin.unloading) await new Promise((r) => scheduleTimeout(r, READY_POLL_MS));
+    while ((this._settling() || waiting()) && Date.now() < until && !this.plugin.unloading) await new Promise((r) => scheduleTimeout(r, READY_POLL_MS));
   }
 
   mayChange(op, from = null, to = null, opts = {}) {

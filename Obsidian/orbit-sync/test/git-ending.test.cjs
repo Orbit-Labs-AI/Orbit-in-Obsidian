@@ -103,6 +103,20 @@ test("an output that may be incomplete, because a program still holds it, is nev
   assert.equal((await outcome(running)).code, "TIMEOUT");
 });
 
+test("a command that is asked to stop ends as at its deadline: with the program it started, and what it had put out by then is no answer", posix, async t => {
+  for (const [git, waits] of [[["./helper > /dev/null &", "wait"], true], [["./helper &", "echo one of several lines"], false]]) {
+    const s = standIn(t, { git, helper: ["exec sleep 600"] }), stop = new AbortController();
+    const running = s.git.text(["fetch", "origin"], { signal: stop.signal });
+    running.catch(() => {});
+    await until("the program runs", () => s.pid("helper") && alive(s.pid("git")) === waits);
+    stop.abort();
+    if (!waits) { await settle(); await s.clock.advance(ENDING_GRACE_MS); }
+    assert.equal((await outcome(running)).code, "STOPPED");
+    if (waits) await until("the program has ended", () => !alive(s.pid("helper")));
+    assert.equal(s.clock.pending(), 0);
+  }
+});
+
 test("on Windows a stopped command ends with everything it started, and the exit code that leaves is no answer", async () => {
   const windows = Object.create(process, { platform: { value: "win32" } });
   const { createGit: createWindowsGit } = createSandbox({}, { globals: { process: windows } }).source("orbit-sync/src/git.js");

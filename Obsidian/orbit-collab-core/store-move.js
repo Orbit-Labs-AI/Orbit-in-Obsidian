@@ -5,6 +5,7 @@ const nodePath = require("node:path");
 const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = require("./store-layout");
 const { generatedPage, prose } = require("./store-pages");
 const { assertPhysicalPath, statMtimeMs } = require("../orbit-core/storage/vault-paths");
+const { isAbsent } = require("../orbit-core/storage/absent");
 
 const PDEV = new Set(["accounts", "devices", "anchors"]);
 const DER = new Set(["index", "members", "memberFolders"]);
@@ -30,7 +31,7 @@ async function mkdir(ad, d) {
 
 async function walk(ad, root) {
   const files = [], folders = [];
-  if (!await ad.exists(root)) return { files, folders };
+  if (await isAbsent(ad, root)) return { files, folders };
   for (const q = [root]; q.length;) {
     const d = q.shift(), l = await ad.list(d);
     folders.push(d);
@@ -111,7 +112,7 @@ async function rmEmpty(app, dirs) {
 }
 
 async function relink(app, moves, planned) {
-  const { maskBackticks, resolveFrom } = require("./lifecycle-service");
+  const { maskBackticks, resolveFrom } = require("./lifecycle-registries");
   const ad = app.vault.adapter, res = { relinked: 0, unresolved: [] };
   const has = async p => { try { return Boolean(p) && await ad.exists(p); } catch { return false; } };
   const rel = (d, p) => {
@@ -233,6 +234,7 @@ async function migrate(app, { tidy = false, actor, at = new Date().toISOString()
   Object.assign(res, await relink(app, mvs, new Map([...plM].map(([p, pl]) => [p, pl.target]))));
   if (!tidy) {
     await mkdir(ad, rootOf(2));
+    progress({ done, total: work.length, path: markerPath() });
     await ad.write(markerPath(), JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2) + "\n");
     res.marker = true;
   }

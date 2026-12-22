@@ -7,7 +7,8 @@ import { scratch, countingGit, installWindow, configSyncFor, pluginManager, conf
 import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
 
 const { applyCommunityPlugins, applyAppConfig, pluginBusy, APP_CONFIG_RELOAD_WAIT_MS } = configApply;
-const { parseProtection, rulesFor } = require("../src/protection");
+const { rulesFor } = require("../src/protection");
+const { parseProtection } = require("../../orbit-core/collab/team-rules");
 
 test("only plugins outside the team's list are turned off; a listed plugin that is not verified keeps running or stays off", async () => {
   const plugins = pluginManager(["kept", "unlisted", "orbit-sync"]);
@@ -509,4 +510,44 @@ test("a reload waits for drafts, focus and overlays in any pop-out, including ba
   assert.equal(config.idle(null), false);
   app.workspace.floatingSplit.children.shift();
   assert.equal(config.idle(null), true);
+});
+
+for (const [when, step] of [["between its unload and its load", "loadManifests"], ["while it still unloads", "disablePlugin"]]) {
+  test(`a plugin whose reload has begun is on again when Orbit Sync itself is unloaded ${when}`, async t => {
+    const { config, plugins } = reloadDevice(t), { plugin } = config, reached = Promise.withResolvers(), go = Promise.withResolvers(), run = plugins[step];
+    plugin.unloading = new AbortController();
+    plugins[step] = async (...args) => { reached.resolve(); await go.promise; return run(...args); };
+    config.reloads.set("alpha", { settings: false });
+    const work = config.runReloads();
+    await reached.promise;
+    plugin.unloading.abort();
+    config.stop();
+    go.resolve();
+    await work;
+    assert.ok(plugins.plugins.alpha);
+    plugin.unloading.abort();
+    config.running = true;
+    config.reloads.set("alpha", { settings: false });
+    await config.runReloads();
+    assert.equal(plugins.disabled.length, 1, "none begins once it goes away");
+  });
+}
+
+test("Orbit Sync restarts for its own update only after the plugin it is reloading is back", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugins } = reloadDevice(t, ["alpha", "orbit-sync"]), reached = Promise.withResolvers(), go = Promise.withResolvers(), manifests = plugins.loadManifests, seen = [];
+  config.reloadSelf = () => { config.reloads.delete("orbit-sync"); seen.push(Boolean(plugins.plugins.alpha)); };
+  plugins.loadManifests = async () => { reached.resolve(); await go.promise; return manifests(); };
+  config.reloads.set("alpha", { settings: false });
+  config.reloads.set("orbit-sync", { settings: false });
+  const work = config.runReloads();
+  await reached.promise;
+  config.scheduleReloads();
+  await clock.advance(4000);
+  assert.deepEqual(seen, []);
+  go.resolve();
+  await work;
+  await clock.advance(4000);
+  assert.deepEqual(seen, [true]);
 });

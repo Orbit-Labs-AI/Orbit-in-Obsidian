@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import nodePath from "node:path";
 import { require } from "./config-fixtures.mjs";
-import { createTeam, build, listOf, release, file, syncFile, SYNC, MANIFEST, LIST } from "./held-device.mjs";
+import { createTeam, build, listOf, release, file, syncFile, notices, SYNC, MANIFEST, LIST } from "./held-device.mjs";
 
 const { configureI18n } = require("../../orbit-core/runtime/i18n");
 configureI18n(() => "en");
@@ -21,7 +23,7 @@ function setup(t, extra = {}) {
     await device.cycle();
     assert.equal(engine.state.state, "synced", engine.state.detail);
   };
-  return { s: team.s, dir, config, engine, git, read, write, cycle, remote: team.remote };
+  return { s: team.s, dir, config, engine, git, read, write, cycle, remote: team.remote, push: team.push };
 }
 
 test("an updater's whole build stays local until the team manifest approves it, without holding notes or unlisted plugins", async t => {
@@ -44,6 +46,42 @@ test("an updater's whole build stays local until the team manifest approves it, 
   assert.ok(!config.status().problems.some(text => /example.*manifest/i.test(text)));
 });
 
+test("a plugin waiting for its listing does not hold back a complete release in the same manifest", async t => {
+  const { write, cycle, remote, read } = setup(t, release({ example: "v1", other: "v1" }));
+  write(build("other", "v2").files);
+  await cycle();
+  const released = listOf({ example: "v2", other: "v1" });
+  write({ ...files("v2"), ...released });
+  await cycle();
+  await cycle();
+  assert.equal(remote(file("other")), "other v1\n");
+  assert.equal(read(file("other")), "other v2\n");
+  for (const p of paths) assert.equal(remote(p), files("v2")[p]);
+  assert.equal(remote(MANIFEST), released[MANIFEST]);
+});
+
+test("a manifest changing a waiting plugin's listing cannot go out with just the other plugin's build", async t => {
+  const original = release({ example: "v1", other: "v1" });
+  const { write, cycle, remote } = setup(t, original);
+  write({ ...build("other", "v2").files, ...files("v2"), ...listOf({ example: "v2", other: "v3" }) });
+  await cycle();
+  for (const p of Object.keys(original)) assert.equal(remote(p), original[p]);
+});
+
+test("an update listed in the second manifest file waits for its own listing and does not hold back a release of the first", async t => {
+  const listed = version => ({ [SECOND]: listOf({ other: version })[MANIFEST] }), other = file("other");
+  const { write, cycle, remote } = setup(t, { ...build("other", "v1").files, ...listed("v1") });
+  write(build("other", "v2").files);
+  await cycle();
+  write({ ...files("v2"), [MANIFEST]: manifest("v2") });
+  await cycle();
+  for (const p of paths) assert.equal(remote(p), files("v2")[p]);
+  assert.equal(remote(other), "other v1\n");
+  write(listed("v2"));
+  await cycle();
+  assert.equal(remote(other), "other v2\n");
+});
+
 test("a maintainer's pending update survives plugin verification before the first commit", async t => {
   const { read, config, write } = setup(t);
   write(files("v2"));
@@ -51,6 +89,27 @@ test("a maintainer's pending update survives plugin verification before the firs
   config.resolveRole();
   await config.verifyPluginBuild("example");
   for (const p of paths) assert.equal(read(p), files("v2")[p]);
+});
+
+test("a device that keeps an update back takes the later build that another maintainer's device publishes", async t => {
+  const { read, config, write, cycle, remote, push } = setup(t);
+  write(files("v2"));
+  await cycle();
+  push("approved update", release({ example: "v3" }));
+  await cycle();
+  for (const p of paths) {
+    assert.equal(read(p), files("v3")[p]);
+    assert.equal(remote(p), files("v3")[p]);
+  }
+  assert.ok(!config.status().problems.some(text => /example/.test(text)));
+});
+
+test("a maintainer who removes a listed plugin removes it for the team", async t => {
+  const { dir, write, cycle, remote } = setup(t);
+  write({ [LIST]: JSON.stringify(["other"]) });
+  for (const p of paths) fs.rmSync(nodePath.join(dir, p));
+  await cycle();
+  for (const p of paths) assert.equal(remote(p), null);
 });
 
 test("an older build on a maintainer's device goes back to the approved commit instead of publishing a downgrade", async t => {
@@ -64,6 +123,8 @@ test("an older build on a maintainer's device goes back to the approved commit i
     assert.equal(read(p), files("v2")[p]);
     assert.equal(remote(p), files("v2")[p]);
   }
+  assert.equal(notices.filter(text => /example.*manifest/i.test(text)).length, 1);
+  assert.ok(!notices.some(text => /managed by @maint/.test(text)));
 });
 
 test("only files from the same earlier revision count as an old local build", async t => {
@@ -150,24 +211,26 @@ test("an update that replaces an older build after the check is never undone as 
   }
 });
 
-for (const raced of [MAIN, MANIFEST]) {
-  test(`replacing ${raced} after the check cannot publish part of a plugin or its manifest`, async t => {
-    const { s, dir, git, write, cycle, remote } = setup(t);
+const later = { [MAIN]: "different", [MANIFEST]: manifest("v3") };
+for (const raced of [MAIN, MANIFEST]) for (const [command, shared, outcome] of [["update-index", "v1", "keeps all of it back"], ["write-tree", "v2", "publishes what was checked, whole"]]) {
+  test(`replacing ${raced} between the check and git ${command} ${outcome}`, async t => {
+    const { s, dir, read, git, write, cycle, remote } = setup(t), { run, trimmed } = git;
     write({ ...files("v2"), [MANIFEST]: manifest("v2"), [NOTE]: "draft" });
-    const trimmed = git.trimmed;
     let swapped = false;
-    git.trimmed = async (args, opts) => {
-      if (!swapped && args[0] === "write-tree") {
+    const racing = call => async (args, opts) => {
+      if (!swapped && args[0] === command) {
         swapped = true;
-        write({ [raced]: raced === MAIN ? "different" : manifest("v3") });
+        write({ [raced]: later[raced] });
         s.git(dir, "add", "--", raced);
       }
-      return trimmed(args, opts);
+      return call(args, opts);
     };
+    Object.assign(git, { run: racing(run), trimmed: racing(trimmed) });
     await cycle();
     assert.ok(swapped);
     assert.equal(remote(NOTE), "draft");
-    for (const p of paths) assert.equal(remote(p), files("v1")[p]);
-    assert.equal(remote(MANIFEST), manifest("v1"));
+    for (const p of paths) assert.equal(remote(p), files(shared)[p]);
+    assert.equal(remote(MANIFEST), manifest(shared));
+    assert.equal(read(raced), later[raced]);
   });
 }

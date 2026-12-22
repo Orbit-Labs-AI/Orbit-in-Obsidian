@@ -13,7 +13,7 @@ async function rowsFor(host) {
 }
 
 export default {
-  name: 'same-account', title: 'Two devices of one login: read a row and archive a to-do on A → B identical', devices: ['maint', 'bob1', 'bob2'], timeout: 300000,
+  name: 'same-account', title: 'Mark a mention read and archive a to-do; the same account sees both changes on its second device', devices: ['maint', 'bob1', 'bob2'], timeout: 300000,
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     const date = await commitOld(maint, ctx.device('maint'), {

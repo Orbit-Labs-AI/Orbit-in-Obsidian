@@ -24,7 +24,7 @@ const gitHist = () => (_git ||= require("../node/git-history"));
 const stagedFiles = () => (_staged ||= require("../storage/staged-files"));
 
 const OPTS = new Set([
-  "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits",
+  "adapter", "actor", "onChange", "onRemoved", "externalTask", "externalDocument", "fileStat", "limits",
   "checkIgnore", "team", "isAdmin", "logger", "configDir", "storeEvents", "nextFrame",
 ]);
 const J_FILE = /^[0-9a-f-]{36}\.json$/;
@@ -39,7 +39,6 @@ const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device 
 const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
 const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
-const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing was changed. Check the account in Orbit Identity and try again.";
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
 const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
 const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
@@ -178,7 +177,7 @@ class Journal {
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
     Object.assign(this, {
       logger: o.logger ?? null, adapter: o.adapter, actor: o.actor,
-      onChange: o.onChange ?? (() => {}), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
+      onChange: o.onChange ?? (() => {}), onRemoved: fn(o.onRemoved, null), externalTask: o.externalTask ?? (() => false), externalDocument: o.externalDocument ?? (() => null),
       _adminOf: fn(o.isAdmin, () => false), storeEvents: o.storeEvents === true, _nextFrame: fn(o.nextFrame, null),
       team: fn(o.team, () => null), _fileStat: fn(o.fileStat, null),
       _checkIgnore: fn(o.checkIgnore, list => gitIgnores(this._base(), list)),
@@ -242,7 +241,7 @@ class Journal {
   serialize(fn) { return this._chain("_q", fn); }
   _assertOpen() { ensure(!this._disposed, CLOSED); }
   _change(fn) { return this.serialize(() => { this._assertOpen(); return fn(); }); }
-  _assertActor(actor) { ensure(this.actor() === actor, ACCOUNT_CHANGED); }
+  _assertActor(actor) { ensure(this.actor() === actor, C.ACCOUNT_CHANGED); }
   _assertOwnerOrAdmin(owner, actor) { ensure(owner === actor || this.isAdmin(actor), ADMIN_LOST); }
   get stats() { return this._stats; }
   errors() { return clone(this.diagnostics); }
@@ -1573,13 +1572,13 @@ class Journal {
         ? Object.keys(patch).filter(f => ["permission", "editors"].includes(f)) : [];
       if (policy.length && policy.length < Object.keys(patch).length) {
         const p1 = this._plan(kind, id, Object.fromEntries(Object.entries(patch).filter(([f]) => !policy.includes(f))), options);
-        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined }, p1);
+        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined, event: undefined }, p1);
         return this._commit([p1, p2], options);
       }
       return this._commit([this._plan(kind, id, patch, options)], options);
     });
   }
-  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null } = {}, after = null) {
+  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null, event: eventId = newId() } = {}, after = null) {
     const actor = this.requireActor();
     ensure(has(C.FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
     this._notHeld(`${kind}/${id}`);
@@ -1699,7 +1698,7 @@ class Journal {
     };
     checkLinked();
     const event = {
-      schema: C.VERSION, id: newId(), entity: kind, entityId: id,
+      schema: C.VERSION, id: eventId, entity: kind, entityId: id,
       actor: onBehalf ? prev.values.owner : actor, at,
       parents: prev?.heads || [], patch: prev ? { ...clone(patch), ...(auth || {}) } : values,
     };
@@ -1733,10 +1732,16 @@ class Journal {
     for (const folder of new Set(named.map(C.parentOf))) await this.ensureFolder(folder);
     for (const p of [...named, ...gone]) assertPhysicalPath(base, p);
     for (const f of files) ensure(f.torn || !await this.adapter.exists(f.path), UUID_COL);
+    const removals = new Map();
+    if (this.onRemoved) for (const p of gone) removals.set(p, await this.adapter.read(p));
     await guard?.();
-    return stagedFiles().publishFiles(this.adapter, {
+    const published = await stagedFiles().publishFiles(this.adapter, {
       files, gone, allowed, left: (path, err) => this.logger?.warn?.("journal.file-left", { path, error: err?.code || err?.name || "Error" }),
     });
+    for (const [p, source] of removals) {
+      try { this.onRemoved(p, source); } catch (err) { this.logger?.warn?.("journal.removal-notice", { path: p, error: err?.name }); }
+    }
+    return published;
   }
   async _commit(plans, { beforeWrite, onPending } = {}) {
     const last = plans.at(-1), right = () => { for (const p of plans) p.recheck(); };
@@ -2082,8 +2087,14 @@ class Journal {
     if (written) await this.load();
     return written;
   }
+  async _sharesPacks(ids) {
+    const shared = await this._checkIgnore([...ids].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])) === false;
+    this.passNotes = shared ? [] : [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }];
+    return shared;
+  }
   async _dropTorn() {
     const torn = new Map(this._held.files.filter(f => f.kind === "invalid" && !f.key).map(f => [recordName("events", f.path).slice(0, -5), f.path]).filter(([id]) => isUuid(id)));
+    const holders = new Map();
     let dropped = 0;
     for (const [pack, { index, derived }] of torn.size ? this._packs : []) {
       let events = C.NONE;
@@ -2091,14 +2102,14 @@ class Journal {
         const text = await this._readFile(`${C.PACKS_OF()}/${pack}.json`, C.MAX_PACK_BYTES + 1, C.PACK_MISSING);
         if ([...torn.keys()].some(id => text.includes(id))) ({ events } = P.packBody(JSON.parse(text), text, `${pack}.json`, derived ? null : index || null));
       } catch {}
-      for (const ev of events) {
-        const p = torn.get(ev.id);
-        if (p !== C.eventPath(ev) || !await this._isTorn(p).catch(() => false)) continue;
-        this._assertOpen();
-        await this.adapter.remove(p);
-        torn.delete(ev.id);
-        dropped++;
-      }
+      for (const ev of events) if (torn.get(ev.id) === C.eventPath(ev)) holders.set(torn.get(ev.id), pack);
+    }
+    if (!holders.size || !await this._sharesPacks(new Set(holders.values()))) return 0;
+    for (const p of holders.keys()) {
+      if (!await this._isTorn(p).catch(() => false)) continue;
+      this._assertOpen();
+      await this.adapter.remove(p);
+      dropped++;
     }
     return dropped;
   }
@@ -2138,11 +2149,7 @@ class Journal {
           summary.events += pack.events.length;
           touched.push(...pack.files);
         }
-        const files = [...written.flatMap(p => p.files), ...[...plan.holders].flatMap(id => [`${C.PACKS_OF()}/${id}.json`, `${C.PACKS_OF()}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this._checkIgnore(files)) === true; } catch {}
-        this.passNotes = ignored ? [{ path: `${C.PACKS_OF()}/`, message: C.PACKS_IGNORED() }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
+        if (!await this._sharesPacks([...summary.packs, ...plan.holders])) return { ...summary, reason: "ignored" };
         const ordered = C.retireOrder([...written.flatMap(p => p.events), ...plan.packed]);
         const byEntity = new Map();
         for (const ev of ordered) {

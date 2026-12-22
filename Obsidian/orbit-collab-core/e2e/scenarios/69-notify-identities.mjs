@@ -42,7 +42,7 @@ const setWidth = (host, width) => host.eval(async width => {
 const board = (host, body) => pluginRequest(host, 'orbit-notify', { operation: 'notify.board', ...body });
 
 export default {
-  name: 'notify-identities', title: 'Notify: cards draw sender and recipients without overlap at sidebar widths 240-420 px with one tooltip; a notice to several identities is read by each for itself; the board lists, reads and opens a comment thread',
+  name: 'notify-identities', title: 'Fit names in a narrow inbox, deliver one notice to several identities and follow a comment thread',
   devices: ['maint', 'bob1'], fixture: 'teamhub', timeout: 900000,
   async run(ctx) {
     const { maint, bob1: bob } = ctx.hosts;

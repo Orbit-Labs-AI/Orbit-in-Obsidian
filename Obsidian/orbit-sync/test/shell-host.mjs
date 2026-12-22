@@ -144,6 +144,7 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
     exists: async path => files.has(path),
     read: async path => { if (!files.has(path)) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return files.get(path); },
     write: async (path, text) => { files.set(path, text); },
+    copy: async (from, to) => { files.set(to, files.get(from)); },
     list: async () => ({ files: [], folders: [] }),
   };
   const storage = new Map();
@@ -157,14 +158,14 @@ export function makeApp({ layoutReady = true, files = new Map(), plugins = {} } 
 
 export function makeEngine(overrides = {}) {
   const engine = {
-    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
+    state: { state: "synced", message: "", detail: "", at: 1, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], paused: null, branch: "collab", upstream: "origin/collab", setAside: [] },
     stopped: false, running: null, syncs: [], wakes: [], reconnects: [], hooks: {},
     status() { return { ...this.state, running: Boolean(this.running) }; },
     set(patch) { Object.assign(this.state, patch); this.hooks.onStatus?.(this.status()); },
     sync(reason) { this.syncs.push(reason); return Promise.resolve(this.status()); },
     wake(reason) { this.wakes.push(reason); },
     reconnect(reason) { this.reconnects.push(reason); },
-    touch() {}, markDirty() {}, stop() { this.stopped = true; },
+    touch() {}, markDirty() {}, stop() { this.stopped = true; }, retire() { this.stop(); return Promise.resolve(this.running); },
     ...overrides,
   };
   return engine;

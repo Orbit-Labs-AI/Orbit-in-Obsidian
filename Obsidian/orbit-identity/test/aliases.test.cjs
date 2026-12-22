@@ -262,6 +262,19 @@ test("existing handwritten and equivalent-name folders are not adopted or overwr
   await assert.rejects(g.helper.ensure("alice"), /equivalent/); assert.equal(g.renames.length, 0);
 });
 
+test("renaming a member folder saves what is typed in an open note, and never writes it over a version that reached the file a moment ago", async () => {
+  const f = fixture(); await addFolder(f, "Notes");
+  const file = await f.app.vault.create("Notes/Open.md", "Old line.\n"), view = { file, lastSavedData: "Old line.\n", dirty: true, getViewData: () => "Old line, typed.\n", save: async () => { file.raw = view.getViewData(); } };
+  view.editor = { getValue: view.getViewData };
+  f.state.leaves = [{ view }];
+  file.raw = "Team line.\n";
+  await assert.rejects(f.helper.settleEds("alice"), /This note changed a moment ago/);
+  assert.equal(file.raw, "Team line.\n");
+  file.raw = view.lastSavedData;
+  await assert.rejects(f.helper.settleEds("alice"), { retryAfter: 2000 });
+  assert.equal(file.raw, "Old line, typed.\n");
+});
+
 test("an equivalent alias keeps the exact spelling of both owned folders without a rename", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   f.state.alwaysUpdateLinks = false;
@@ -492,6 +505,10 @@ test("document.update forwards the reviewed document hash and fails clearly on o
   await assert.rejects(f.plugin.request(request), /unavailable/);
   let received; f.plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
   assert.equal(await f.plugin.request(request), "saved"); assert.deepEqual(received, [request.path, request.patch, request.expectedHash]);
+  for (const policyRevision of ["", "0123456789abcdef"]) {
+    assert.equal(await f.plugin.request({ ...request, policyRevision }), "saved");
+    assert.deepEqual(received, [request.path, request.patch, request.expectedHash, { policyRevision }]);
+  }
 });
 
 test("the canonical front matter writer matches the golden cases shared with TeamHub", () => {

@@ -90,13 +90,13 @@ node --test scripts/release-policy.test.mjs
 
 ## 分支与发布
 
-`main` 只保存已发布的版本。团队协作版在 `orbit-collab` 上开发，个人效率版在 `orbit-personal` 上开发，两者通过 `scripts/sync-orbit-core.mjs` 共享 `Obsidian/orbit-core`。一个版本通过合并提交的版本发布拉取请求进入 `main`，打上 `orbit-collab-v<version>` 或 `orbit-personal-v<version>` 标签，并附中英文说明发布；开发版可以作为预发布版本发布。见[发布流程](docs/releases.md)（英文）。
+`main` 只保存已发布的版本。团队协作版在 `orbit-collab` 上开发，个人效率版在 `orbit-personal` 上开发，两者通过 `scripts/sync-orbit-core.mjs` 共享 `Obsidian/orbit-core`。一个版本通过合并提交的版本发布拉取请求进入 `main`，打上 `orbit-collab-v<version>` 或 `orbit-personal-v<version>` 标签，并附中英文说明发布；开发版可以作为预发布版本发布。见[发布流程](docs/releases.zh-CN.md)。
 
-本仓库延续了始于 [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools) 的开发：历史、提交哈希和标签都保持不变，引用它们的既有记录依然有效（[仓库历史](docs/repository-history.md)，英文）。
+本仓库延续了始于 [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools) 的开发：历史、提交哈希和标签都保持不变，引用它们的既有记录依然有效（[旧版本](docs/releases.zh-CN.md#旧版本)）。
 
 ## 参与贡献
 
-提交议题或拉取请求之前，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）；AI 编程 Agent 还需遵循 [AGENTS.md](AGENTS.md)（英文）。
+提交议题或拉取请求之前，请阅读 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)；AI 编程 Agent 还需遵循 [AGENTS.zh-CN.md](AGENTS.zh-CN.md)。
 
 ## 许可证
 

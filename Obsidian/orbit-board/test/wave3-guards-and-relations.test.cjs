@@ -84,6 +84,28 @@ test("An agent can update a permitted task after a pull, but not after the manag
   assert.ok(f.memory.texts.get(f.path) === changed, "neither caller may edit an ordinary note");
 });
 
+test("A new task and a converted mention reach a teammate's managed note immediately after a pull", async t => {
+  const f = await memberFolderRules(t);
+  f.memory.put("Notes/Ask.md", "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n");
+  await f.service.scan();
+  await f.settle();
+  const mention = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
+  for (const [title, open] of [["For Bob", () => f.plugin.openNewTask()], ["Slides", () => { void f.taskModalsModule.openConvertTask(f.plugin, mention); }]]) {
+    open();
+    const editor = [...f.plugin.modals].at(-1);
+    editor.setField("title", title);
+    editor.setField("assignees", ["bob"]);
+    f.memory.put(f.path, f.memory.texts.get(f.path) + `\n手写一行：${title}\n`);
+    editor.updateDestination();
+    assert.ok(!editor.save.disabled, editor.live.textContent);
+    editor.form.emit("submit");
+    await f.settle();
+    assert.ok(editor.disposed, editor.live.textContent);
+    assert.equal(f.service.list().find(r => r.values.title === title)?.source.path, f.path);
+    assert.ok(f.memory.texts.get(f.path).includes(`手写一行：${title}`));
+  }
+});
+
 test("A drop between tied tasks can reorder a teammate's managed note immediately after a pull", async t => {
   const f = await memberFolderRules(t);
   for (const [title, rank, login] of [["B", 100, "bob"], ["C", 100, "bob"], ["D", 300, "alice"]]) {
@@ -94,7 +116,7 @@ test("A drop between tied tasks can reorder a teammate's managed note immediatel
   const visible = () => f.view.visibleTasks(f.plugin.snapshot());
   const [first, second, moved] = visible();
   f.memory.put(f.path, f.memory.texts.get(f.path) + "\n手写一行\n");
-  await f.view.dropTask(moved.id, "todo", second.id, moved.heads);
+  await f.view.dropTask(moved, "todo", second.id);
   await f.settle();
   assert.deepEqual(visible().map(r => r.id), [first.id, moved.id, second.id]);
   assert.match(f.memory.texts.get(f.path), /手写一行/);
@@ -341,8 +363,9 @@ test("V3-06: Board access guards block denied writes across API, documentControl
     ? { ok: false, reason: "protected", enforced: true, owners: ["alice-admin"] }
     : prevRule(_a, p);
   f.bumpRevision();
+  const write = () => f.moduleOf("orbit-board/src/task-write.js").writeTask(f.plugin, "t-alice", { set: {} });
   assert.ok(f.view.taskLock(f.state.tasks[0], f.plugin.snapshot()), "ownTaskFile must be locked when access.can denies");
-  await assert.rejects(() => f.view.editable("t-alice"), /alice-admin/);
+  await assert.rejects(write, /alice-admin/);
   await assert.rejects(() => f.view.archiveTask(f.state.tasks[0], true), /alice-admin/);
 
   accessRule = (_a, p) => p.includes("Alice (@alice)")
@@ -356,7 +379,7 @@ test("V3-06: Board access guards block denied writes across API, documentControl
     : prevRule(_a, p);
   readyCount = 0;
   f.bumpRevision();
-  await assert.doesNotReject(() => f.view.editable("t-alice"));
+  await assert.doesNotReject(write);
   assert.equal(readyCount, 1, "loading state awaits access.ready()");
 
   flipsToAllowed = false;
@@ -364,7 +387,7 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   accessRule = (_a, p) => p.includes("Alice (@alice)")
     ? (readyCount > 0 ? { ok: false, reason: "protected", enforced: true, owners: ["carol"] } : { ok: false, reason: "loading" })
     : prevRule(_a, p);
-  await assert.rejects(() => f.view.editable("t-alice"), /@carol/);
+  await assert.rejects(write, /@carol/);
 
   accessRule = (_a, notePath) => deniedPaths.has(notePath) || notePath.includes("Bob (@bob)") || notePath === "docs/locked.md"
     ? { ok: false, reason: "protected", enforced: true, owners: ["bob"] }
@@ -465,24 +488,7 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
     }
     return { id };
   };
-  const unlinkCalls = [];
-  f.identityApi.workspace = {
-    ...f.identityApi.workspace,
-    quarantined: [],
-    linkMention: async (mId, tId, heads, link) => {
-      unlinkCalls.push({ mId, tId, heads: [...(heads || [])], link });
-      const rec = f.state.tasks.find(item => item.id === tId);
-      if (rec && JSON.stringify(rec.heads) !== JSON.stringify(heads)) {
-        throw new Error("The item changed while you were reviewing it.");
-      }
-      if (rec) {
-        rec.values = { ...rec.values, mentions: (rec.values.mentions || []).filter(m => m !== mId) };
-        rec.heads = [`h${++seq}`];
-      }
-      return { ok: true };
-    },
-    toggleTask: async () => ({ ok: true }),
-  };
+  f.identityApi.workspace = { ...f.identityApi.workspace, quarantined: [] };
 
   f.view.selectTab("tasks", "");
   f.view.layout = "list";
@@ -495,7 +501,7 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   const p1 = f.view.editTask(t1, { status: "in-progress" }, statusBtn, "Change status");
   const p2 = f.view.editTask(t1, { priority: "high" }, prioBtn, "Change priority");
   await flushMicrotasks();
-  assert.equal(calls.length, 1, "Second write waits in editQueue until first finishes");
+  assert.equal(calls.length, 1, "Second write waits until the first finishes");
   assert.deepEqual(calls[0].expectedHeads, ["h1"]);
 
   t1.heads = ["h-sibling"];
@@ -560,10 +566,12 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   assert.equal(calls.length, 6, "Second queued saveField runs sequentially");
   assert.deepEqual(calls[5].expectedHeads, [`h${seq}`]);
   gates[5].resolve();
-  await pUnlink;
+  await flushMicrotasks();
 
-  assert.equal(unlinkCalls.length, 1);
-  assert.deepEqual(unlinkCalls[0].heads, [`h${seq - 1}`], "unlinkMention receives fresh heads after prior writes");
+  assert.equal(calls.length, 7);
+  assert.deepEqual([calls[6].patch, calls[6].expectedHeads], [{ mentions: [] }, [`h${seq}`]], "unlinkMention receives fresh heads after prior writes");
+  gates[6].resolve();
+  await pUnlink;
 
   const displayedAgain = JSON.parse(JSON.stringify(t1));
   t1.values.priority = "low";
@@ -571,7 +579,7 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   detail.saveField("priority", "medium", null, displayedAgain);
   await flushMicrotasks();
   assert.match(detail.banner.textContent, /changed since it was displayed|review it/i);
-  assert.equal(calls.length, 6, "Same-field concurrent edit did not call api.mutate");
+  assert.equal(calls.length, 7, "Same-field concurrent edit did not call api.mutate");
   detail.onClose();
 });
 
@@ -687,7 +695,7 @@ test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales whil
   for (const unused of ["decisions", "identity", "store", "notify", "notify-sections", "projects", "stats", "storage", "sync"]) {
     assert.equal(new RegExp(`locales/collab/${unused}["']`).test(pluginSource), false, `plugin.js must not register unused catalog ${unused}`);
   }
-  for (const notifFile of ["plugin.js", "panels.js", "task-modals.js", "tasks-panel.js"]) {
+  for (const notifFile of ["plugin.js", "posts-panel.js", "task-detail.js", "tasks-panel.js"]) {
     const content = fs.readFileSync(path.join(srcDir, notifFile), "utf8");
     assert.match(content, /orbit-core\/collab\/notification-links/, `${notifFile} uses orbit-core/collab/notification-links`);
     assert.equal(/orbit-(?:collab-)?core\/(?:collab\/)?notifications["']/.test(content), false, `${notifFile} must not import notifications.js`);

@@ -3,6 +3,7 @@ const { afterEach, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const md = require("../markdown");
+const { createClock } = require("../../orbit-testkit/clock.mjs");
 const { makeHint, hintPath } = require("../anchor-hints");
 const { anchorHash } = require("../comment-anchor");
 const { sharedVault, device, disposeDevices, documentThread, CommentsService } = require("./comment-service-fixture.cjs");
@@ -89,6 +90,46 @@ test("a note with a heading inside a numbered step takes comments like any other
   await alice.comments.refresh();
   assert.equal(alice.comments.location(id).quote, "被评论的一段文字。");
   assert.deepEqual((await alice.comments.threads({ path: "Notes/a.md" })).threads[0].anchor.headings, ["步骤"]);
+});
+
+test("a reviewer without page editing rights can explain a requested change and continue an existing discussion", async t => {
+  const { openTaskStore, taskStoreOf } = require("../../orbit-core/collab/document-store");
+  const { canEdit } = require("../permissions");
+  const path = "Notes/a.md", frontmatter = { Owner: "alice", Author: ["alice"], Reviewer: ["carol"] };
+  const raw = "---\nAuthor:\n  - alice\nOwner: alice\nReviewer:\n  - carol\n---\n> [!danger] Agent 撰写 · 待 carol 审阅\n\nThe price is 100.\n";
+  const vault = sharedVault({ [path]: raw }), members = ["alice", "carol"].map(id => ({ id }));
+  const node = device(vault, { actor: "carol", members }), { app, comments, workspace } = node, adapter = app.vault.adapter;
+  app.metadataCache = { getFileCache: () => ({ frontmatter }), on: () => ({}) };
+  adapter.append = async (file, text) => adapter.write(file, (vault.files.get(file) || "") + text);
+  const close = openTaskStore(app, { actor: () => "alice", device: () => "alice-pc", isAdmin: () => false });
+  t.after(close);
+  const store = taskStoreOf(app);
+  await store.whenReady();
+  const from = raw.indexOf("The price"), span = { from, to: from + 17 }, thread = await documentThread(node, vault, span);
+  const documentHash = md.digest(raw);
+  const anchor = await comments.capture({ path, expectedHash: documentHash, from, to: from + 9 });
+  for (const permission of ["owner", "participants"]) {
+    await store.saveDocument(path, { permission }, { frontmatter });
+    workspace.documentsChanged();
+    const readCache = app.metadataCache.getFileCache;
+    app.metadataCache.getFileCache = () => null;
+    assert.equal(comments.canHint(thread.id), false, "the old editor list is not authority while the new page metadata is missing");
+    app.metadataCache.getFileCache = readCache;
+    assert.equal(comments.canHint(thread.id), false, "the new policy already applies before the scheduled scan");
+    await assert.rejects(comments.changeRange(thread.id, anchor), /may edit/);
+    assert.equal(await comments.persistHint(thread.id, { path, documentHash, from, to: from + 9, source: "mapped" }), false);
+    await workspace.scan();
+    assert.equal(workspace.documents.get(path).values.permission, permission);
+    assert.equal(canEdit(workspace.documents.get(path), "carol"), false);
+    assert.equal(comments.canWrite("document", thread.id), true);
+    const post = await documentThread(node, vault, { ...span, text: "Please check the price." });
+    assert.equal(post.values.owner, "carol");
+    const reply = await comments.add({ topicKind: "document", topicId: thread.id, expectedParentHeads: thread.heads, ...comments.revision("document", thread.id), text: "Here is why." });
+    assert.equal(reply.values.parentId, thread.id);
+    assert.equal(comments.canHint(post.id), false);
+  }
+  assert.equal(vault.files.get(path), raw);
+  assert.equal(vault.writes.includes(path), false);
 });
 
 async function rangeChange() {
@@ -195,6 +236,23 @@ test("packing keeps a chosen range without loading the thread; automatic hints c
   assert.deepEqual(hintNames(vault, id), [selected]);
 });
 
+test("a device that cannot read a thread's records keeps the range a member chose for it, however old the choice is", async () => {
+  const { vault, bob, id, anchor } = await rangeChange();
+  await bob.comments.changeRange(id, anchor);
+  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own), hint = JSON.parse(vault.files.get(selected));
+  vault.files.set(selected, JSON.stringify({ ...hint, at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  const event = [...vault.files.keys()].find(file => file.includes("/events/") && vault.files.get(file).includes(id));
+  vault.files.set(event, JSON.stringify({ ...JSON.parse(vault.files.get(event)), patch: { ...JSON.parse(vault.files.get(event)).patch, mood: "from a newer build" } }));
+  const older = device(vault, { actor: "alice" });
+  await older.journal.load();
+  await older.workspace.scan();
+  await older.comments.hints.load();
+  assert.ok(older.journal.heldRecord("comment", id), "the thread is set aside on this device");
+  assert.deepEqual(older.journal.errors(), []);
+  await older.comments.cleanHints();
+  assert.deepEqual(hintNames(vault, id), [selected]);
+});
+
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
   const vault = sharedVault(), alice = device(vault);
   const root = await documentThread(alice, vault);
@@ -205,6 +263,89 @@ test("a device never deletes another device's hint for a thread that its own jou
   assert.equal(bob.comments.hints.get(root.id).length, 1);
   await bob.comments.cleanHints();
   assert.deepEqual(hintNames(vault, root.id), [hintPath(root.id, "alice", "aaaaaaaa")]);
+});
+
+async function pageWithChoices(t) {
+  const path = "Notes/a.md", raw = "---\nOwner: alice\n---\nOriginal\nFirst choice\nSecond choice\n";
+  const vault = sharedVault({ [path]: raw }), alice = device(vault, { members: ["alice", "bob", "carol"].map(id => ({ id })) });
+  const policy = { state: "ready", revision: "", permission: "team", editors: [] };
+  t.after(require("../../orbit-core/runtime/shared").registerShared(alice.app, "taskStore", {
+    get state() { return policy.state; },
+    read: (name, facts) => ({ ...facts, ...policy }),
+  }));
+  const span = quote => ({ from: raw.indexOf(quote), to: raw.indexOf(quote) + quote.length });
+  const { id, values: { anchor } } = await documentThread(alice, vault, span("Original"));
+  const { comments, workspace } = alice, at = Date.now();
+  const choose = (writer, device, quote, offset) => comments.hints.write(makeHint({
+    topicId: id, writer, device, source: "selected", anchor, path, raw, ...span(quote), at: new Date(at + offset).toISOString(),
+  }));
+  await choose("bob", "aaaaaaaa", "First choice", 0);
+  const later = () => choose("carol", "bbbbbbbb", "Second choice", 1);
+  const scan = async () => { workspace.documentsChanged([path]); await workspace.scan(); await comments.refresh(); };
+  return { vault, comments, id, policy, later, scan, first: hintPath(id, "bob", "aaaaaaaa") };
+}
+
+test("a provider without a policy revision check cannot erase or overwrite a shared choice during an upgrade", async t => {
+  const { comments, id, vault, first, later } = await pageWithChoices(t);
+  await later();
+  comments.workspace.documentPolicyCurrent = undefined;
+  await comments.cleanHints();
+  await comments.refresh();
+  assert.ok(vault.files.has(first));
+  assert.equal(comments.canChangeRange(id), false);
+  assert.equal(comments.location(id).quote, "Original");
+  delete comments.workspace.documentPolicyCurrent;
+  await comments.refresh();
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "Second choice");
+});
+
+test("a queued comment position cannot be saved after the page policy changes ahead of the index", async t => {
+  const { vault, bob, id, map } = await rangeChange();
+  const policy = { state: "ready", revision: "", permission: "team" };
+  t.after(require("../../orbit-core/runtime/shared").registerShared(bob.app, "taskStore", { read: () => policy }));
+  const read = bob.app.vault.read;
+  bob.app.vault.read = file => {
+    Object.assign(policy, { revision: "restricted", permission: "owner" });
+    return read(file);
+  };
+  assert.equal(await map(), false);
+  assert.equal(hintNames(vault, id).length, 0);
+});
+
+test("cached comment positions follow page rights even when neither the note nor the roster changes", async t => {
+  const { comments, id, policy, scan } = await pageWithChoices(t);
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "First choice");
+  Object.assign(policy, { permission: "owner", revision: "owner" });
+  await scan();
+  assert.equal(comments.location(id).quote, "Original");
+  Object.assign(policy, { permission: "participants", editors: ["bob"], revision: "bob" });
+  await scan();
+  assert.equal(comments.location(id).quote, "First choice");
+});
+
+for (const phase of ["loading", "outdated", "removing"]) test("a newer choice cannot erase the only eligible range while page rights are " + phase, async t => {
+  const { comments, id, policy, scan, vault, first, later } = await pageWithChoices(t);
+  await later();
+  const restrict = () => Object.assign(policy, { state: "ready", permission: "participants", editors: ["bob"], revision: "bob" });
+  if (phase === "loading") policy.state = "loading";
+  if (phase === "outdated") restrict();
+  if (phase === "removing") {
+    const exists = vault.adapter.exists;
+    t.mock.method(vault.adapter, "exists", async path => { if (path === first && !policy.revision) restrict(); return exists(path); });
+  }
+  await comments.cleanHints();
+  assert.ok(vault.files.has(first));
+  restrict();
+  await scan();
+  assert.equal(comments.location(id).quote, "First choice");
+  Object.assign(policy, { permission: "team", revision: "all" });
+  await scan();
+  await comments.cleanHints();
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "Second choice");
+  assert.ok(!vault.files.has(first), "the newer choice now counts");
 });
 
 test("a later selection from a former editor cannot retire a current editor's shared choice", async () => {
@@ -313,6 +454,67 @@ test("a comment is written once under the ID its caller chose, as a new thread a
   await assert.rejects(answer(), /changed/);
   await assert.rejects(alice.comments.add({ id: "not-an-id", topicKind: "document", topicId: root.id, parentId: root.id, text: "Refused", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads }), /ID/);
   assert.deepEqual(alice.journal.list("comment").map(comment => comment.values.text).sort(), ["Answered once", "Begun once"]);
+});
+
+test("confirming a changed passage takes two matching refreshes at least five seconds apart", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const path = "Notes/a.md", passage = "A passage of some length that will be edited inside.";
+  const note = "Intro line.\n\n" + passage + "\n\nOutro line.\n";
+  const vault = sharedVault({ [path]: note }), alice = device(vault, { members: [{ id: "alice" }] });
+  const from = note.indexOf(passage), { id } = await documentThread(alice, vault, { from, to: from + passage.length });
+  const change = async word => {
+    vault.put(path, note.replace("some", word));
+    await alice.workspace.scan();
+    await alice.comments.refresh();
+    await alice.comments.refresh();
+  };
+  await change("a certain");
+  await clock.advance(4900);
+  assert.equal(hintNames(vault, id).length, 0);
+  await change("a different");
+  await clock.advance(4999);
+  await alice.comments.refresh();
+  await clock.advance(0);
+  assert.equal(hintNames(vault, id).length, 0);
+  await clock.advance(151);
+  const hints = alice.comments.hints.get(id);
+  assert.deepEqual(hints.map(h => [h.source, h.quote]), [["confirmed", passage.replace("some", "a different")]]);
+});
+
+test("a failed automatic position write reaches diagnostics with its topic and no passage text", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const vault = sharedVault(), alice = device(vault), { id } = await documentThread(alice, vault);
+  const errors = [], path = "Notes/a.md", write = vault.adapter.write;
+  alice.comments.logger = { error: (event, error, data) => errors.push([event, error.message, data]), perf() {}, dispose() {} };
+  vault.adapter.write = async (file, text) => {
+    if (file.includes("/anchors/")) throw new Error("ENOSPC");
+    return write(file, text);
+  };
+  alice.comments.noteMapped(id, { path, documentHash: md.digest(vault.files.get(path)), from: 8, to: 23 });
+  await clock.advance(2000);
+  assert.deepEqual(errors, [["comments.hints-write-failed", "ENOSPC", { topicId: id }]]);
+  assert.equal(hintNames(vault, id).length, 0);
+});
+
+test("a held reply can arrive after the first lookup, with one read at a time and at most three tries", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const vault = sharedVault(), alice = device(vault), root = await documentThread(alice, vault);
+  const id = randomUUID(), missing = randomUUID(), file = "replies/late.json", lost = "replies/lost.json";
+  const held = (key, path) => ({ kind: "comment", id: key, key: "comment/" + key, hold: "newer", paths: [path] });
+  vault.put("replies/edit.json", JSON.stringify({ entity: "comment", entityId: id, patch: { text: "later edit" } }));
+  alice.journal.held = () => ({ records: [{ ...held(id, file), paths: [file, "replies/edit.json"] }, held(missing, lost)] });
+  const lookup = () => alice.comments.heldIn("document", root.id);
+  const reads = path => vault.reads.filter(p => p === path).length;
+  lookup(); lookup();
+  await clock.settle();
+  assert.deepEqual([reads(file), reads(lost)], [1, 1]);
+  vault.put(file, JSON.stringify({ entity: "comment", entityId: id, actor: "bob", patch: { documentId: root.id, parentId: root.id } }));
+  for (let i = 0; i < 5; i++) { lookup(); await clock.settle(); }
+  assert.deepEqual(lookup().map(r => [r.id, r.parentId, r.actor]), [[id, root.id, "bob"]]);
+  assert.deepEqual([reads(file), reads(lost)], [2, 3]);
 });
 
 test("hint cleanup runs again only when hints, comments or a time boundary changed", async () => {

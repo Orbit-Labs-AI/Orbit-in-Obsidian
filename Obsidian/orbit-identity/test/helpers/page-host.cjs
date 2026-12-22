@@ -17,7 +17,7 @@ async function createPageHost(t, {
     files: {
       "Tools/obsidian/sync.json": JSON.stringify({ maintainers: admins }), ...files,
       ...(access && { "Tools/obsidian/access.json": JSON.stringify(access) }),
-      ...(protection && { "Tools/obsidian/protection.json": JSON.stringify(protection) }),
+      ...(protection && { "Tools/obsidian/protection.json": JSON.stringify({ schema: 1, ...protection }) }),
     },
   });
   const { app, vault, disk } = host;

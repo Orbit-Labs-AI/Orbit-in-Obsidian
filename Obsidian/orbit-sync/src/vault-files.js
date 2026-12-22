@@ -2,6 +2,7 @@
 
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { flushFile } = require("../../orbit-core/storage/vault-paths");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
 const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
 
@@ -36,11 +37,6 @@ class VaultFiles {
     return { file: this.at(p), fresh: nodePath.join(folder, FRESH, id, ...parts), claim: nodePath.join(folder, TAKEN, id, ...parts) };
   }
 
-  async flush(file) {
-    const handle = await this.fs.open(file, "r+");
-    try { await handle.sync(); } finally { await handle.close(); }
-  }
-
   replace(p, was, next, options) {
     return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
   }
@@ -53,7 +49,7 @@ class VaultFiles {
     try {
       if (next !== null) {
         await ensureWrite(this.fs, fresh, next);
-        await this.flush(fresh);
+        await flushFile(this.fs, fresh);
         const own = (await this.fs.stat(mode || isNew ? fresh : file)).mode & 0o777;
         await this.fs.chmod(fresh, mode === "100755" ? own | ((own >> 2) & 0o111) : own);
       }
@@ -114,9 +110,17 @@ class VaultFiles {
     const gone = new Map(files.filter(f => !f.now).map(f => [pathKey(f.path), f])), out = new Map(files.map(f => [f.path, f]));
     for (const f of files) {
       const old = f.now && !f.was ? gone.get(pathKey(f.path)) : null;
-      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was }); }
+      if (old && await sameFile(this.fs, this.at(f.path), this.at(old.path))) { out.delete(old.path); out.set(f.path, { ...f, was: old.was, from: old.path }); }
     }
     return [...out.values()];
+  }
+
+  async respell(from, to) {
+    const old = from.split("/"), parts = to.split("/");
+    for (const [i, part] of parts.entries()) {
+      const at = name => this.at([...parts.slice(0, i), name].join("/"));
+      if (old[i] !== part) await this.fs.rename(at(old[i]), at(part)).catch(() => {});
+    }
   }
 
   async inPlaceOfFolder(p, known) {
@@ -149,12 +153,14 @@ class VaultFiles {
     });
     for (const f of files.filter(i => isPlain(i.now))) {
       const { fresh } = await this.placesOf(id, f.path);
-      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await this.flush(fresh);
+      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await flushFile(this.fs, fresh);
       else await this.fs.unlink(fresh).catch(() => {});
     }
   }
 
   async landOne(id, f, { cut, folders, lent }) {
+    if (f.from) await this.respell(f.from, f.path);
+    if (!f.now && await this.inPlaceOfFolder(f.path, folders)) return DONE;
     const { path: p, was, now } = f, { file, fresh, claim } = await this.placesOf(id, p), versions = versionsOf(f), there = await this.look(file, p, versions);
     if (there.folder) {
       if (now?.mode === GITLINK || (!now && was?.mode !== GITLINK)) return DONE;

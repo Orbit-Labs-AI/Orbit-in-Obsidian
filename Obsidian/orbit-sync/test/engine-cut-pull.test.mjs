@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { createTeam } from "../../orbit-testkit/devices.mjs";
 import { gitFailure } from "../../orbit-testkit/git.mjs";
+import { joinNote } from "../src/note-merge.js";
 
 const RECORD = ".git/orbit-sync/pull.json", LOCK = ".git/index.lock", PENDING = ".git/orbit-sync/held-merges.json";
 const PAGES = ["team/a.md", "team/b.md", "team/c.md", "team/d.md"];
@@ -31,7 +32,7 @@ const MOMENTS = {
 const LANDING = Object.keys(MOMENTS).slice(3, 8);
 
 async function cutOff(team, device, moment, reason = "timer") {
-  const [fits, stage] = MOMENTS[moment];
+  const [fits, stage] = MOMENTS[moment] ?? moment;
   let reached = false;
   device.gate.cutWith(entry => { if (reached || !fits(entry)) return null; reached = true; return stage; });
   const ended = new Promise(resolve => device.gate.program.endings.add(resolve));
@@ -218,6 +219,22 @@ describe("a pull that is cut off", () => {
     });
   }
 
+  it("renames a page and a folder whose text did not change and whose name did only in letter case", async t => {
+    const { team, bob } = await together(t, { files: { ...START, "drafts/a.md": "a\n", "drafts/deep/b.md": "b\n" } });
+    if (!bob.disk.ignoresCase) { t.skip("this disk tells the two names apart"); return; }
+    bob.disk.outside.write("drafts/own.tmp", "ignored\n");
+    bob.disk.outside.write(".git/info/exclude", "*.tmp\n");
+    const elsewhere = team.lab.clone("maint", "by-hand"), git = (...args) => team.lab.git(elsewhere, ...args);
+    git("mv", "mine.md", "Mine.md");
+    git("mv", "drafts", "moving");
+    git("mv", "moving", "Drafts");
+    git("commit", "-q", "-m", "capital letters");
+    git("push", "-q", "origin", "collab");
+    await bob.sync("timer");
+    followsTeam(team, bob, ["Mine.md", "Drafts/a.md", "Drafts/deep/b.md"], "renamed");
+    assert.deepEqual(bob.paths().filter(name => /^(mine|drafts)/i.test(name)), ["Drafts/a.md", "Drafts/deep/b.md", "Drafts/own.tmp", "Mine.md"]);
+  });
+
   it("renames a page whose name changed only in letter case, without a second copy or a conflict", async t => {
     const { team, bob } = await together(t, { files: { ...START, "team/Plan.md": page("plan", 1) } });
     if (!bob.disk.ignoresCase) { t.skip("this disk tells the two names apart"); return; }
@@ -275,7 +292,7 @@ describe("the record of a pull", () => {
     assert.deepEqual(record.files, Object.fromEntries(Object.keys(change).sort(byName).map(name => [name, { was: entry(before, name), now: entry(target, name), before }])));
   });
 
-  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
+  for (const [what, spoil, state] of [["cannot be read for a moment", bob => bob.faults.fail("readFile", { path: RECORD, times: 3, code: "EBUSY" }), "waiting"], ["is damaged", bob => bob.disk.outside.write(RECORD, "{\"schema\":1,"), "blocked"]]) {
     it(`stops every commit while it ${what}, and says so`, async t => {
       const { team, bob } = await alone(t), { open, close } = closedFolders(t), change = changeOf(team, 1);
       team.lab.push("maint", change);
@@ -340,6 +357,22 @@ describe("a change that waits for its owner while a pull lands", () => {
     });
   }
 
+  const written = entry => entry.op === "writeFile" && entry.path.endsWith(RULED);
+  for (const [when, stop] of Object.entries({
+    "the disk is full": async (team, bob) => { bob.faults.tear("writeFile", { path: new RegExp(`${RULED}$`), keep: 0, code: "ENOSPC" }); await bob.sync("timer"); bob.faults.assertUsed(); bob.restart(); },
+    "Obsidian ends": (team, bob) => cutOff(team, bob, [written, "inside"]),
+  })) {
+    it(`keeps the member's sentence and the whole of the team's version when ${when} while the merged note is written`, async t => {
+      const { team, bob } = await setup(t);
+      team.lab.push("maint", pages(1));
+      await stop(team, bob);
+      assert.ok([`${OWN}${page(RULED, 0)}`, `${OWN}${page(RULED, 1)}`].includes(bob.text(RULED)), "the note is whole at any time");
+      await bob.sync("startup");
+      await bob.sync("manual");
+      withBoth(team, bob);
+    });
+  }
+
   it("goes on with a held move, and leaves a held page that the team deleted on this device", async t => {
     const { team, bob } = await setup(t), moved = "team/mine.md";
     bob.rename("mine.md", moved);
@@ -360,11 +393,12 @@ describe("a change that waits for its owner while a pull lands", () => {
   it("takes in the team's version, like a note that is open, whichever read of Git fails after the files have arrived", async t => {
     const OPEN = "open.md";
     let editor = null, typed = "", version = 1, failed = true;
-    const { team, bob } = await setup(t, device => ({ editors: async list => (editor === null || !(await list()).includes(OPEN) ? null : {
-      paths: [OPEN], composing: () => [], holdReload() {}, close() {},
-      read: async () => ({ text: editor.text, seen: [], base: editor.base }),
-      write: async (name, text) => { editor = { text, base: text }; device.write(name, text); return true; },
-    }) }));
+    const { team, bob } = await setup(t, device => ({ saveEditors: () => {
+      const disk = device.text(OPEN), { text } = editor ? joinNote(OPEN, editor.base, editor.text, disk) : { text: disk };
+      if (editor) editor = { text, base: text };
+      if (text !== disk) device.write(OPEN, text);
+      return { saved: text === disk ? [] : [OPEN], failed: [] };
+    } }));
     for (let nth = 0; failed; nth += 1, version += 1) {
       let arrived = false, index = 0;
       failed = false;
@@ -375,6 +409,7 @@ describe("a change that waits for its owner while a pull lands", () => {
       bob.faults.after("git update-ref", {}, () => { arrived = true; });
       bob.faults.fail(op => arrived && /^git (cat-file|ls-tree|hash-object)$/.test(op) && index++ === nth && (failed = true), { code: () => gitFailure("fatal: unable to create thread: Resource temporarily unavailable\n") });
       await bob.sync("timer");
+      await bob.sync("manual");
       await bob.sync("manual");
       assert.equal(bob.text(RULED), `${OWN}${page(RULED, version)}`, `read ${nth} failed: the held note`);
       assert.equal(teamsText(team, OPEN), `${page(OPEN, version)}${typed}`, `read ${nth} failed: the open note`);
@@ -625,36 +660,31 @@ describe("a pull while somebody else works in the same repository", () => {
 describe("a note that is open during a pull takes the team's change", () => {
   const SETTINGS = ".obsidian/app.json", NOTE = "team/a.md", OLD = "first\n\nlast\n";
 
-  for (const [when, { verifyObsidian, read = value => value, state }] of Object.entries({
+  for (const [when, { verifyObsidian, unreadable = 0, state }] of Object.entries({
     "also when the pulled settings cannot be checked": { verifyObsidian: busy, state: "error" },
-    "also when the note cannot be read at the first try": { read: (value, count) => (count === 1 ? busy() : value), state: "synced" },
+    "also when the note cannot be read at the first try": { unreadable: 1, state: "synced" },
   })) {
     it(`${when}, and its old text never goes back to the team`, async t => {
-      const opened = [], closed = [];
-      let typed = OLD, reads = 0;
+      let pane = { base: OLD, text: OLD }, failures = 0;
       const hooks = device => ({
         verifyObsidian,
-        saveEditors: () => { if (device.text(NOTE) !== typed) device.write(NOTE, typed); },
-        editors: async list => {
-          if (!(await list()).includes(NOTE)) return null;
-          opened.push(NOTE);
-          return {
-            paths: [NOTE], composing: () => [], holdReload() {}, close: () => closed.push(NOTE),
-            read: async () => read({ text: typed, seen: [], base: OLD }, reads += 1),
-            write: async (name, text) => { typed = text; device.write(name, text); return true; },
-          };
+        saveEditors: () => {
+          if (failures-- > 0) return { saved: [], failed: [NOTE] };
+          const disk = device.text(NOTE), { text } = joinNote(NOTE, pane.base, pane.text, disk);
+          pane = { base: text, text };
+          if (text !== disk) device.write(NOTE, text);
+          return { saved: text === disk ? [] : [NOTE], failed: [] };
         },
       });
       const { team, bob } = await alone(t, { files: { ...START, [NOTE]: OLD, [SETTINGS]: "{}\n" }, hooks });
       team.lab.push("maint", { [NOTE]: "first by the team\n\nlast\n", [SETTINGS]: "{\"a\":1}\n" });
-      bob.faults.after("git update-ref", {}, () => { typed = "first\n\nlast by bob\n"; });
+      bob.faults.after("git update-ref", {}, () => { pane.text = "first\n\nlast by bob\n"; failures = unreadable; });
       await bob.sync("timer");
       assert.equal(bob.status().state, state, bob.status().detail);
       await bob.sync("manual");
       await bob.sync("manual");
-      assert.equal(typed, "first by the team\n\nlast by bob\n");
-      assert.equal(teamsText(team, NOTE), typed);
-      assert.deepEqual(closed, opened, "every editor session ends");
+      assert.equal(pane.text, "first by the team\n\nlast by bob\n");
+      assert.equal(teamsText(team, NOTE), pane.text);
     });
   }
 });
