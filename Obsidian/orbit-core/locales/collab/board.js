@@ -83,6 +83,7 @@ module.exports = Object.assign({}, require("../shared/board"), require("../share
   "Choose a view to update first.": "请先选择需要更新的视图。",
   "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
   "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
+  "The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.": "扫描范围已被修改。你的输入还在，请重新打开对话框查看最新设置。",
   "Tasks in these fixed groups cannot be reordered. Switch to Table or Board to move them.": "这些固定分组不能手动排序。请切换到表格或看板再移动任务。",
   "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
   "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",

@@ -902,7 +902,9 @@ class WorkspaceService {
         }
         const next = validateScope({ ...current, ...scope });
         if (text !== undefined && sameJson(current, next)) return text;
-        return `${JSON.stringify({ ...raw, ...next }, null, 2)}\n`;
+        const result = text === undefined ? next : { ...raw };
+        for (const key of Object.keys(next)) if (Object.hasOwn(scope, key)) result[key] = next[key];
+        return `${JSON.stringify(result, null, 2)}\n`;
       };
       if (file instanceof TFile) await this.vault.process(file, update);
       else {

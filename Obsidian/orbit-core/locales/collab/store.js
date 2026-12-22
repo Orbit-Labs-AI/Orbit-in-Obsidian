@@ -5,7 +5,6 @@ module.exports = Object.assign({}, require("./decision-refusals"), require("../s
   "Use a safe Markdown roster source path.": "请使用安全的 Markdown 成员名单来源路径。",
   "Shared scope is being validated; wait before scanning or writing.": "正在校验扫描范围设置，请稍候再扫描或写入。",
   "Shared scope settings were removed. Restore and review them before scanning.": "扫描范围设置已被删除。请恢复并检查后再扫描。",
-  "The scan scope changed elsewhere. Your input is still here; reopen the dialog to review the new settings.": "扫描范围已被修改。你的输入还在，请重新打开对话框查看最新设置。",
   "Settings disappeared. Restore the reviewed scope.": "扫描范围设置文件已消失。请恢复之前确认过的设置。",
   "Local exclusions are unavailable; scanning is stopped.": "本机排除设置不可用，已停止扫描。",
   "Invalid orbit_document_id; review the source identity.": "orbit_document_id 无效，请检查原文的文档标识。",
