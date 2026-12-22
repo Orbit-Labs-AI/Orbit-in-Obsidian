@@ -951,7 +951,7 @@ function removeGallery() {
 }
 
 export default {
-  name: 'kit', title: 'UI kit: gallery of every helper (widgets, charts, loading, overlays, controls, structures, timeline, composer, diff) in light and dark at 1,000 and 600 px, with interaction, computed-style and contrast checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
+  name: 'kit', title: 'UI kit controls: compare layouts at 1,000 and 600 px and check contrast in light and dark themes', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
   async run(ctx) {
     const host = ctx.hosts.maint;
     await waitSynced(host);
