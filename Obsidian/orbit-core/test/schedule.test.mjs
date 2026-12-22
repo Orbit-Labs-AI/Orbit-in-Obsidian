@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched } = require("../runtime/schedule.js");
+const { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, WAKE_RECHECK_MS, frameBatched, wakeDelay } = require("../runtime/schedule.js");
 
 function fakeWindow({ hidden = false, frames = true } = {}) {
   const callbacks = new Map();
@@ -158,5 +158,28 @@ describe("orbit-core runtime/schedule frameBatched", () => {
     batched.flush();
     assert.deepEqual(runs, ["now"]);
     assert.equal(win.pendingFrames(), 0);
+  });
+});
+
+describe("orbit-core runtime/schedule: waiting for a moment", () => {
+  it("a moment is noticed at most WAKE_RECHECK_MS after the computer wakes, however long its timer stood still during sleep", () => {
+    const deadline = 10 * 3600000, slept = 8 * 3600000;
+    let wall = 0, waited = 0, noticedAt = null;
+    const wait = ms => { waited += 1; return ms; };
+    const step = () => {
+      const delay = wakeDelay(deadline, wall);
+      if (delay === 0) { noticedAt = wall; return false; }
+      wall += wait(delay) + (waited === 10 ? slept : 0);
+      return true;
+    };
+    while (step()) assert.ok(waited < 100);
+    assert.ok(noticedAt >= deadline && noticedAt - deadline <= WAKE_RECHECK_MS, `noticed ${noticedAt - deadline} ms late`);
+  });
+
+  it("a near moment is waited for exactly, a passed one is due at once, and without a moment there is nothing to wait for", () => {
+    assert.equal(wakeDelay(5000, 2000), 3000);
+    assert.equal(wakeDelay(2000, 5000), 0);
+    assert.equal(wakeDelay(365 * 86400000, 0), WAKE_RECHECK_MS);
+    for (const nothing of [NaN, Infinity, null, undefined, "2026-12-24"]) assert.equal(wakeDelay(nothing, 0), null);
   });
 });
