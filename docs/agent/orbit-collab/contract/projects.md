@@ -87,7 +87,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 2. A result needs all its pages. If rows move between them during the reading, they are read once more; if rows move again, the stored result stays.
 3. A part of an item that cannot be read says so and keeps what was stored; reactions, comments on lines and commits are just missing. A background request without an answer changes nothing.
 4. Checks that cannot be read completely are not shown, so nothing looks passed by mistake. Checks and files of an earlier commit never stand beside a newer one.
-5. A list ends after 500 rows, a conversation after 500 comments and 500 reviews, the files after 1,000, comments on lines after 40 threads. The conversation and the files say where they were cut and link to GitHub.
+5. A list ends after 500 rows, a conversation after 500 comments and 500 reviews, the files after 1,000: each says so and links to GitHub. Comments on lines end after 40 threads.
 6. GitHub's text is shown without scripts, forms and styles; an image becomes a link. Only `https:` links work, in the browser.
 
 ## Actions on GitHub
@@ -111,9 +111,9 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 
 1. The page lies in a bound folder, the member may edit it, and it has no review or an approved one. Without a complete answer of Orbit Identity no team page is published.
 2. A copy of the text goes out, without comments, review lines, the properties in `SUITE_KEYS`, every `orbit_…` and any with a link into the vault. Links into the vault become text, embedded files `(attachment: name)`. Code stays as it is.
-3. The proposed path is that of the last publication, else `<docs>/<name>.md`. Without `docs` the page's language decides between `docs/human/zh-CN/` and `docs/human/en-US/`.
+3. The path is the last publication's, else `<docs>/<name>.md`; without `docs` the language picks `docs/human/zh-CN/` or `docs/human/en-US/`. A record means the page that was at `page` at the time `at`, wherever it is now; if unsure, the dialog says so.
 4. The page goes to a new branch `docs/<name>-<YYYYMMDD>` with a pull request, or to an open pull request of the member whose branch begins with `docs/`. A different file there is replaced only after a question.
-5. Text, review, right to edit, binding and account are those of the open dialog. They are checked again before each step; if one has changed, or an editor holds unsaved text, publishing stops.
+5. Text, review, right to edit, binding and account are those of the open dialog, checked before each step; if one changed, or a pane shows unsaved text, publishing stops.
 6. Nothing on GitHub is ever deleted. The next **Publish** goes on where the last one stopped:
 
 | Stopped at | On GitHub then | The next **Publish** |
@@ -124,7 +124,7 @@ Source: `Obsidian/orbit-projects/src/bindings.js`, `Obsidian/orbit-projects/src/
 | **the publication record** | Everything | Writes the record |
 
 7. If the page has changed since, or somebody else changed the branch, it asks **Start a new publication of {path}?** and starts afresh.
-8. At the end the record is written and the page's older ones are removed.
+8. The record comes last. Older ones that are surely the page's go.
 
 ## Errors
 

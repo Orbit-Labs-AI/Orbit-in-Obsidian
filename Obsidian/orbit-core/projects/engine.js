@@ -414,7 +414,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       items = ids.map(id => overlay(entityOf(repo, id))).filter(Boolean);
       listMemo.set(lk, { stored, len: ids.length, items });
     }
-    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), loading, error };
+    return { items, fetchedAt: stored.fetchedAt || 0, complete: Boolean(stored.complete && items.length === all.length), continues: stored.complete === false, loading, error };
   }
 
   function loadList({ repo, kind = "pulls", state = "open" } = {}, { fresh = false, background = false, force = false, onChunk = null } = {}) {

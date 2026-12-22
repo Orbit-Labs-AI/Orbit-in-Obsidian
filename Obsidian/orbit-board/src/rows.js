@@ -4,7 +4,7 @@ const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
-const { pluginApi, errorText, kitLoading } = require("./ui");
+const { pluginApi, errorText, kitLoading, friendly, stripMd, fileName, inlineMark, openMenu } = require("./ui");
 
 const THREAD = ".orbit-board-discussion-slot";
 const ENTRY_ICONS = Object.freeze({
@@ -17,6 +17,112 @@ const splitClasses = cls => String(cls || "").split(/\s+/).filter(Boolean);
 const shownRow = n => !n.hidden && (!n.closest?.(".orbit-ui-group") || n.closest(".orbit-ui-group").classList.contains("is-open"));
 const entryKey = e => `notify:${e.id}`;
 const entrySig = e => JSON.stringify([e.id, e.kind, e.title, e.text, e.sender, e.at, language()]);
+
+const notifySections = () => require("../../orbit-collab-core/notify-sections");
+
+const PANEL_CFG = {
+  mentions: { cols: "20px minmax(0, 1fr) 64px 76px", detailCol: "2 / -1" },
+  reviews: { cols: "20px minmax(0, 1fr) 144px 64px 76px", detailCol: "2 / -1" },
+  posts: { cols: "20px minmax(0, 1fr) 64px 76px", detailCol: "2 / -1" },
+  decisions: { cols: "20px minmax(0, 1fr) 188px 52px 64px", detailCol: "" },
+  notices: { cols: "20px minmax(0, 1fr) 76px", detailCol: "2 / -1" },
+};
+
+const appOf = v => v.app || v.plugin.app;
+const runView = (v, label, fn, ctrl = null) => void v.plugin.run(label, fn, ctrl, v);
+
+const plain = s => stripMd(s).replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+const folderOf = p => { const f = String(p || "").split("/").slice(0, -1).join("/"); return f ? friendly(f) : ""; };
+
+function openDetailOf(view, kind, id, opts) {
+  if (typeof view.openDetail === "function") {
+    if (!view.openDetail(kind, id, opts)) return false;
+    const snap = view.plugin.snapshot();
+    return (kind === "decision" ? snap.decisions : snap.tasks).some(record => record.id === id);
+  }
+  return kind === "decision" ? view.plugin.openDecision(id, opts) : view.plugin.openTask(id, opts);
+}
+
+function syncPanel(view, mode, { groups = [], empty = null, older = null } = {}) {
+  const cfg = PANEL_CFG[mode];
+  return syncPanelGroups(view, {
+    mode, cols: cfg.cols, detailCol: cfg.detailCol, className: `is-${mode}`,
+    compact: view.opt("density", mode) === "compact", groups, empty, older,
+  });
+}
+
+function groupSpec(prefix, id, title, items, opts = {}) {
+  const key = `${prefix}:${id}`;
+  const { iconFn, ...rest } = opts;
+  const spec = {
+    key, pageKey: key, datasetGroup: id, title,
+    count: Array.isArray(items) ? items.length : (opts.count ?? 0),
+    folded: true, items: typeof items === "function" ? items : () => items, ...rest,
+  };
+  if (iconFn) Object.defineProperty(spec, "icon", { get: iconFn, enumerable: true });
+  return spec;
+}
+
+function panelRow(view, body, {
+  focusKey, className, onOpen, kind, trail, title, titleTip,
+  unread, meta, metaTip, num, numLabel, people, peopleLabel, snapshot, time,
+}) {
+  const row = itemRow(body, { focusKey, className, onOpen });
+  if (kind) kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), kind.icon, kind.label || "", kind.tone || "");
+  const titleCell = kit.cell(row, "mod-title orbit-board-cell is-title");
+  if (trail) kit.el(titleCell, "span", "orbit-board-trail", trail);
+  const titleEl = kit.el(titleCell, "span", "orbit-board-title", title);
+  if (titleTip) titleEl.title = titleTip;
+  const marks = kit.el(titleCell, "span", "orbit-board-marks");
+  if (unread) {
+    row.classList.add("is-unread");
+    inlineMark(marks, { text: t("Unread"), tone: "accent" });
+  }
+  if (meta !== undefined) {
+    const cls = typeof meta === "object" ? meta.cls : "is-folder";
+    const text = typeof meta === "object" ? meta.text : meta;
+    const cell = kit.cell(row, `mod-meta orbit-board-cell ${cls}`, text);
+    if (metaTip) cell.title = metaTip;
+  }
+  if (num !== undefined) {
+    const cls = typeof num === "object" ? num.cls : "";
+    const text = typeof num === "object" ? num.text : num;
+    const cell = kit.cell(row, `mod-num orbit-board-cell${cls ? ` ${cls}` : ""}`, text);
+    if (numLabel !== undefined) cell.setAttribute("aria-label", numLabel);
+  }
+  if (people !== undefined) {
+    const cell = kit.cell(row, "mod-icon orbit-board-cell is-people");
+    if (people) view.renderPeople(cell, people, snapshot, { max: 3 });
+    if (peopleLabel) cell.setAttribute("aria-label", peopleLabel);
+  }
+  if (time !== undefined) timeCell(row, time);
+  const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+  return { row, titleCell, marks, actions };
+}
+
+function wireMenu(view, row, actions, key, getEntries, { button = true, context = true } = {}) {
+  if (button) {
+    const more = rowAction(actions, `${key}-more`, {
+      icon: "more-horizontal", label: t("More actions"), action: "more", hasPopup: "menu",
+      onClick: e => openMenu(view.plugin, getEntries(), e, more, view),
+    });
+  }
+  if (context) {
+    row.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      openMenu(view.plugin, getEntries(), e, row, view);
+    });
+  }
+}
+
+const headingTrail = rec => (Array.isArray(rec.source?.headings) ? rec.source.headings : [])
+  .map(i => plain(typeof i === "string" ? i : i?.text ?? i?.title ?? "")).filter(Boolean);
+
+function breadcrumb(rec) {
+  const trail = headingTrail(rec);
+  const name = plain(fileName(rec.source?.path || rec.values?.note)).toLocaleLowerCase();
+  return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
+}
 
 function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   const row = kit.row(list, { onOpen: onOpen ? e => { if (!e?.target?.closest?.(THREAD)) onOpen(e); } : undefined });
@@ -358,6 +464,8 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
 }
 
 module.exports = {
+  appOf, runView, notifySections, plain, folderOf, headingTrail, breadcrumb,
+  openDetailOf, syncPanel, groupSpec, panelRow, wireMenu,
   itemRow, kindIcon, timeCell, rowAction, threadLast, syncPanelGroups,
   notifyEntries, joinWaiting, splitWaiting, waitingSpec, renderEntryRow, fillEntryRow, entryKey, entrySig,
   coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow,

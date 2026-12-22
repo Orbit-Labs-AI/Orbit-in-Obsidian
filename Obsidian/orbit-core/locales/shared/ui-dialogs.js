@@ -8,6 +8,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Change priority": "更改优先级",
   "Change due date": "更改截止日期",
   "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
+  "The account changed before this was saved, so nothing was changed. Try again.": "保存前账户已切换，因此没有做任何改动。请重试。",
   "Clipboard access is unavailable.": "无法访问剪贴板。",
   "No recorded activity yet.": "还没有活动记录。",
   "Created the task": "创建了任务",

@@ -247,7 +247,7 @@ class ProjectsView extends ItemView {
     if (this.search.input.value !== this.view.filter && this.search.input.ownerDocument.activeElement !== this.search.input) this.search.set(this.view.filter);
     for (const id of TAB_IDS) {
       const c = project ? this.countFor(id, project) : null;
-      const txt = c === null ? "" : String(c);
+      const txt = c === null ? "" : `${c}${this.listOf(id, project)?.continues ? "+" : ""}`;
       parts.onceKey(this.drawnKeys, `count:${id}`, txt, null, () => this.tabs.setCount(id, txt));
     }
     this.scopeControl.el.hidden = this.stateControl.el.hidden = tab === "published";
@@ -297,9 +297,11 @@ class ProjectsView extends ItemView {
     return project && scan?.project === project.id && scan.repo === project.repo && scan.folder === project.folder ? scan : null;
   }
 
+  listOf(tab, project) { return project && tab !== "published" ? this.data().list({ repo: project.repo, kind: tab, state: this.view.state }) : null; }
+
   countFor(tab, project) {
     if (tab === "published") return this.publishedFor(project)?.rows.length ?? null;
-    const list = this.data().list({ repo: project.repo, kind: tab, state: this.view.state });
+    const list = this.listOf(tab, project);
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
     const viewer = this.viewer();
@@ -314,8 +316,9 @@ class ProjectsView extends ItemView {
   drawBanners(mode, project) {
     const plugin = this.plugin;
     const s = mode === "list" || mode === "item" ? this.data().status() : null;
+    const { tab, state } = this.view, list = mode === "list" ? this.listOf(tab, project) : null;
     const specs = [
-      plugin.bindingsProblem && { key: "bindings", tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) },
+      plugin.bindingsProblem && { key: "bindings", ...plugin.bindingNotice() },
       project?.broken && s && {
         key: `folder:${project.folder}`, tone: "error", icon: "folder-x", text: t("The folder {folder} does not exist.", { folder: project.folder }),
         actions: plugin.isMaintainer() ? [{ label: t("Edit repository binding…"), action: "edit-binding", onClick: () => plugin.openBindModal({ existing: project }) }] : [],
@@ -327,6 +330,10 @@ class ProjectsView extends ItemView {
       !s?.offline && s?.blockedUntil > Date.now() && {
         key: `limited:${s.blockedUntil}`, tone: "warning", icon: "gauge",
         text: t("GitHub's request limit is reached until {time}; showing the saved list.", { time: new Date(s.blockedUntil).toLocaleTimeString() }),
+      },
+      list?.continues && {
+        key: `newest:${project.repo}|${tab}|${state}`, tone: "info", text: t("Only the newest {count} are loaded here; older ones are on GitHub.", { count: list.items.length }),
+        actions: [{ label: t("Open on GitHub"), icon: "external-link", action: "github", onClick: () => this.openExternal(parts.listUrl(project.repo, tab, state, plugin.settings.apiBase)) }],
       },
     ].filter(Boolean);
     parts.onceKey(this.drawnKeys, "banners", `${specs.map(x => `${x.key}:${x.text}`).join("\n")}|${language()}`, null, () => {
@@ -434,7 +441,8 @@ class ProjectsView extends ItemView {
   drawNone(sec) {
     const plugin = this.plugin;
     const m = plugin.isMaintainer();
-    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${language()}`, sec, () => {
+    parts.onceKey(this.drawnKeys, "none", `${m ? 1 : 0}|${plugin.bindingsWaiting}|${language()}`, sec, () => {
+      if (plugin.bindingsWaiting) return;
       const box = kit.empty(sec, m ? {
         icon: VIEW_ICON,
         text: t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues."),
@@ -467,6 +475,7 @@ class ProjectsView extends ItemView {
   drawFreshness(mode) {
     let next = { state: "fresh", at: undefined };
     if (mode === "identity") next = { state: "waiting", text: t("Waiting for Orbit Identity…") };
+    else if (this.plugin.bindingsWaiting) next = { state: "waiting", text: this.plugin.bindingNotice().text };
     else if (mode === "list" || mode === "item") {
       const s = this.data().status();
       const shown = mode === "item" ? this.item?.status() : this.panels.get(this.view.tab)?.status();

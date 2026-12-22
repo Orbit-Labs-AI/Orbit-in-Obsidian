@@ -29,7 +29,7 @@
 | `collab/` | 协作基础原语（`changes.js` 与 `changes-view.js`、`comment-anchor.js`、`comment-render.js`、`edit-refusal.js`、`flash.js`、`mentions.js`、`personal-tasks.js`、`properties.js` 与 `property-order.js`、`resend.js`、`review-waits.js`、`team-rules.js`（团队规则文件的含义）、`trajectory.js`、`vault-paths.js`）。 |
 | `locales/` | 按 `shared/`、`collab/` 与 `personal/` 拆分的界面多语言词典。 |
 | `styles/` | 组件库的样式层（`tokens.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`loading.css`、`overlay.css`、`controls.css`、`collab-people.css`、`structures.css`、`charts.css`、`stats.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`diff-view.css`、`timeline.css`、`split-explorer.css`、`flash.css`），由 `ui/kit-styles.js` 以每个文档一份样式表的方式注入；插件的样式表只含自己的规则。 |
-| `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，请求最大 1 MiB），规避 `obsidian eval` 内联长字符串截断损坏问题；Git 读取器（`git-history.js`）、Git 程序规则（`git-binary.js`：可信位置、干净的环境变量、在 macOS 上一次解析系统转接程序）以及 `git-ignores.js`。 |
+| `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，请求最大 1 MiB），规避 `obsidian eval` 内联长字符串截断损坏问题；Git 读取器（`git-history.js`）、笔记历史共用的改名追踪（`git-lineage.js`）、Git 程序规则（`git-binary.js`：可信位置、干净的环境变量、在 macOS 上一次解析系统转接程序）以及 `git-ignores.js`。 |
 | `test/` | 覆盖打包器解析、能力总线隔离、诊断日志脱敏与休眠守卫、动效与组件库样式规则、具名导入检查（`core-named-imports.test.mjs`）以及核心工具的 Node 单元测试。 |
 
 如果账户记录的时间比本机晚了一天多，Orbit 会保留这条记录，但暂不合并。等本机时间赶上，下次读取或修改时会重新合并这些记录，已被后续操作替代的旧版本除外。

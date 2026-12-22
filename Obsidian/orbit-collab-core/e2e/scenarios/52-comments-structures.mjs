@@ -65,7 +65,7 @@ async function open(host, path, mode) {
 
 export default {
   name: 'comments-structures', fixture: 'teamhub', devices: ['maint'], timeout: 300000,
-  title: 'Structure selection mode by keyboard: the hotkey command outlines the structure at the cursor, arrows walk siblings and parents, Shift takes neighbours, Enter comments on the code block as a structure that the editor draws as a box; a Reading view selection across a formula and a table becomes one comment',
+  title: 'Select a code block by keyboard and comment across a formula and a table in Reading view',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     await waitSynced(maint);

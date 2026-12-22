@@ -14,7 +14,7 @@ const {
 const { NOT_LOADED, assertCanEdit, canEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
-const { DOCUMENTS_CHANGED, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
+const { DOCUMENTS_CHANGED, assertPolicyRevision, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
 
@@ -93,7 +93,7 @@ const steadyForm = r => {
 };
 const volatileForm = r => stable([r.heads, VOLATILE_KEYS.map(k => r.source?.[k] ?? null)]);
 const recordChange = (a, b) => (steadyForm(a) !== steadyForm(b) ? "changed" : volatileForm(a) === volatileForm(b) ? "" : "heads");
-const sameDocument = (a, b) => a.file === b.file && a.documentKey === b.documentKey && stable([a.values, a.assignees, a.source]) === stable([b.values, b.assignees, b.source]);
+const sameDocument = (a, b) => a.file === b.file && a.documentKey === b.documentKey && a.policyRevision === b.policyRevision && stable([a.values, a.assignees, a.source]) === stable([b.values, b.assignees, b.source]);
 const primaryText = r => r.source.text.split("\n")[(r.source.primaryLine ?? r.source.line) - r.source.line] || "";
 const stripMarkers = s => String(s).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
 const historyPath = p => typeof p === "string" && (within(p, place("history")) || within(p, place("historyPacks")));
@@ -426,10 +426,13 @@ class WorkspaceService {
     const doc = readDocument(this.app, path, fm);
     return doc.state === "loading" ? earlier : doc.revision ? doc : null;
   }
+  documentPolicyCurrent(path) {
+    const indexed = this.documents.get(path), doc = readDocument(this.app, path);
+    return Boolean(indexed) && doc.state !== "loading" && doc.revision === indexed.policyRevision;
+  }
   documentsChanged(paths = null) {
     if (this.disposed || taskStoreOf(this.app)?.state === "loading") return;
-    const asParsed = p => { const doc = readDocument(this.app, p); return doc.state !== "loading" && doc.revision === (this.parsed.get(p).recorded?.revision || ""); };
-    for (const p of paths || [...this.parsed?.keys() || []].filter(p => !asParsed(p))) {
+    for (const p of paths || [...this.parsed?.keys() || []].filter(p => !this.documentPolicyCurrent(p))) {
       const namesake = this.records.get(readDocument(this.app, p).documentId)?.source.path;
       for (const page of [p, namesake]) if (page) this.outdated.add(page);
     }
@@ -704,7 +707,9 @@ class WorkspaceService {
       const r = entry.record;
       if ((status && r.values.status !== status) || (kind && r.nativeKind !== kind) || (!includeArchived && r.values.archived)) continue;
       if ((needle && !entry.searchLower.includes(needle)) || (relFn && !relFn(r, who, ctx))) continue;
-      out.push(this.view(r));
+      const item = this.view(r);
+      if (item.source?.documentHash) item.source.policyRevision = this.parsed?.get(item.source.path)?.recorded?.revision || "";
+      out.push(item);
     }
     return out;
   }
@@ -1295,7 +1300,7 @@ class WorkspaceService {
     const records = written || this.scanPage(path, raw, members, { yaml: onceYaml, recorded, documentHash: rawHash, editorHash: lfHash });
     return {
       stamp, recorded, records,
-      document: { ...this.documentSnapshot(path, raw, { fm, recorded, documentHash: rawHash, editorHash: lfHash }), documentKey, file },
+      document: { ...this.documentSnapshot(path, raw, { fm, recorded, documentHash: rawHash, editorHash: lfHash }), documentKey, file, policyRevision: recorded?.revision || "" },
       signature: rawHash, context: namesPeople(raw, aliases) ? context : layout,
     };
   }
@@ -1579,7 +1584,7 @@ class WorkspaceService {
       if (typeof fp !== "string" || typeof stamp !== "string" || typeof signature !== "string" || !Array.isArray(records) || !document || typeof document !== "object" || parsed.has(fp)) continue;
       const file = this.fileAt(fp);
       if (!(file instanceof TFile) || !this.allowedSource(fp) || records.some(r => !okRec(r, fp) || next.has(r.id))) continue;
-      const { recorded = null, ...known } = document, parse = { stamp, recorded, records, document: { ...known, file }, signature, context: namesMembers ? stored.context : layout };
+      const { recorded = null, ...known } = document, parse = { stamp, recorded, records, document: { ...known, file, policyRevision: recorded?.revision || "" }, signature, context: namesMembers ? stored.context : layout };
       parsed.set(fp, parse);
       for (const r of records) next.set(r.id, r);
       files.set(fp, signature);
@@ -1841,7 +1846,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) { options.onReuse?.(tracked); return tracked; }
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -2013,6 +2018,14 @@ class WorkspaceService {
     }
     if (written) await this.scan();
   }
+  patchedItem(path, raw, rec, patch) {
+    const next = patchBlock(raw, rec, patch, false, this.members());
+    if (rec.source.stable) return next;
+    let found = null;
+    try { found = this.parsedRecords(path, next).find(item => item.id === rec.id); } catch {}
+    if (!found?.source.stable || found.source.line !== rec.source.line) fail("Orbit cannot give this item an ID of its own where it stands, so nothing was changed. Edit the item in its note, then try again.");
+    return next;
+  }
   updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
   async _updateTask(id, patch, options = {}) {
     this.assertWrite();
@@ -2058,7 +2071,7 @@ class WorkspaceService {
           const live = this.parsedRecords(file.path, raw).find(i => i.id === id);
           assertCanEdit(live, actor, patch);
           this.validateRelations(id, { ...live.values, ...patch }, live.values);
-          return patchBlock(raw, rec, patch, false, this.members());
+          return this.patchedItem(file.path, raw, rec, patch);
         });
         await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
       }
@@ -2156,7 +2169,7 @@ class WorkspaceService {
       }, raw => {
         assertCanEdit(this.parsedRecords(file.path, raw).find(i => i.id === id), actor);
         if (rec.source.structure === "document") frontmatter = splitFrontmatter(raw, parseYaml).properties;
-        const next = frontmatter ? raw : patchBlock(raw, rec, {}, false, this.members());
+        const next = frontmatter ? raw : this.patchedItem(file.path, raw, rec, {});
         pinnedHash = digest(next);
         return next;
       });
@@ -2184,13 +2197,14 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes, onReuse } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
     const tracked = () => {
-      const existing = this.findRecord(i => i.source.managed && i.values.sourceId === id);
+      const existing = this.promotedTask(id);
       if (existing) onReuse?.(existing);
       return existing;
     };
@@ -2787,8 +2801,10 @@ class WorkspaceService {
     const raw = await this.vault.read(file), snapshot = this.documentSnapshot(path, raw);
     if (snapshot.source.documentHash !== expectedHash) fail("Document changed; refresh before editing properties.");
     const checkAuthor = cur => {
-      const fm = splitFrontmatter(cur, parseYaml).properties, rec = this.documentSnapshot(path, cur);
+      const fm = splitFrontmatter(cur, parseYaml).properties, policy = readDocument(this.app, path, fm);
+      const rec = this.documentSnapshot(path, cur, { fm, recorded: policy });
       assertCanEdit(rec, actor, patch);
+      assertPolicyRevision(options.policyRevision, policy);
       this.assertEditDoc(path, rec, actor);
       if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(k => !DOC_META_KEYS.has(k))) fail("Mark the source as orbit_kind: document-task before editing its execution properties.");
       const task = this.parsedRecords(path, cur).find(i => i.source.structure === "document");
@@ -2802,28 +2818,38 @@ class WorkspaceService {
     const recorded = {}, changes = {};
     for (const [k, v] of Object.entries(patch)) if (["priority", "permission", "editors", "decisionId"].includes(k)) recorded[k] = v; else if (MAP[k]) changes[MAP[k]] = v;
     if (patch.assignees !== undefined || patch.assignee !== undefined) recorded.assignees = loginList(patch.assignees ?? patch.assignee);
-    const check = cur => {
-      this.assertSourceEditor(snapshot, file, actor);
+    const check = (cur, shown) => {
+      this.assertSourceEditor(shown, file, actor);
       options.beforeWrite?.();
-      if (digest(cur) !== expectedHash) fail("Document changed; refresh before editing properties.");
+      if (digest(cur) !== shown.source.documentHash) fail("Document changed; refresh before editing properties.");
       return checkAuthor(cur);
     };
-    const frontmatter = check(await this.vault.read(file)), whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
+    const whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
     if (whole && !whole.source.stable) recorded.documentId = whole.id;
-    let documentHash = expectedHash;
-    const saved = Object.keys(recorded).length ? await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter }) : readDocument(this.app, path, frontmatter);
+    const needsRecord = Object.keys(recorded).length > 0;
+    let written, saved;
     if (Object.keys(changes).length) {
+      if (needsRecord && taskStoreOf(this.app)?.state !== "ready") throw Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" });
       await processNote(this.vault, file, cur => {
-        check(cur);
+        check(cur, snapshot);
         const next = patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
         this.parseWritten(path, next, this.members());
-        documentHash = digest(next);
+        written = this.documentSnapshot(path, next);
         return next;
       });
     }
+    try {
+      if (needsRecord) {
+        const frontmatter = check(await this.vault.read(file), written || snapshot);
+        saved = await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter });
+      } else saved = readDocument(this.app, path);
+    } catch (error) {
+      if (!written) throw error;
+      throw Object.assign(new Error(t("The note was saved, but Orbit could not confirm the shared settings; review both before trying again."), { cause: error }), { code: error?.code || "FAILED" });
+    }
     await this.audit({ action: "document-properties-completed", actor, path, intent });
     await this.scan();
-    return { path, documentHash, policyRevision: saved.revision };
+    return { path, documentHash: (written || snapshot).source.documentHash, policyRevision: saved.revision };
   }
   async saveRecorded(path, patch, options) {
     const store = taskStoreOf(this.app);

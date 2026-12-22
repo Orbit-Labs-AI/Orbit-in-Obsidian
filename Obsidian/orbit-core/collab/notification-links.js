@@ -38,10 +38,12 @@ function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   } catch { return null; }
 }
 
-function pageStands(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle) return exists(app, path);
-  const { status, live } = followMoves(app, path, lifecycle);
-  return live || (status?.state === "archived" && exists(app, status.path));
+function standingPage(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle) return exists(app, path) ? path : "";
+  try {
+    const { current, status, live } = followMoves(app, path, lifecycle);
+    return live ? current : status?.state === "archived" && exists(app, status.path) ? status.path : "";
+  } catch { return ""; }
 }
 
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
@@ -126,4 +128,4 @@ function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
 
-module.exports = { documentLifecycle, deletedDocument, pageStands, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };
+module.exports = { documentLifecycle, deletedDocument, standingPage, documentEvents, reviewPagePath, reviewPage, boundDecision, decisionDiscussionHidden, decisionFrozen, assertDecisionDiscussion, documentArchived, deletedThread };

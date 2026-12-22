@@ -38,7 +38,7 @@ const pageState = (host, taskId = '') => host.eval(async (page, taskId) => {
 
 export default {
   name: 'notify-hidden', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 600000,
-  title: 'Notify with its window hidden: the page reports hidden and draws no frame, a mention and a task arrive from the other device, Notify cycles, lists both and asks for their banners while still hidden, and the open inbox draws them at once when the window is shown',
+  title: 'Receive a mention and a task with the window hidden and no animation frames, then show both in the inbox',
   async run(ctx) {
     const { maint, bob1: bob } = ctx.hosts;
     await waitSynced(maint); await waitSynced(bob);

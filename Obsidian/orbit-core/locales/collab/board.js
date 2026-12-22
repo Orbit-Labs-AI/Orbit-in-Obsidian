@@ -36,7 +36,6 @@ module.exports = Object.assign({}, require("../shared/board"), require("../share
   "Propose decision": "发起决策",
   "Unavailable decision": "不可用的决策",
   "Task needs resolution": "任务待解决冲突",
-  "Linked decision": "关联决策",
   "{field} · conflicting versions": "{field} · 冲突版本",
   "Resolve task conflicts": "解决任务冲突",
   "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
