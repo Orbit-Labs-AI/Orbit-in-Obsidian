@@ -40,13 +40,10 @@ function fakeClock(start = 1_700_000_000_000) {
   return clock;
 }
 
-function scratchRepos(prefix = "orbit-sync-engine-") {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+function reposIn(root) {
   const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
-  const remote = path.join(root, "remote.git");
-  git(root, "init", "-q", "--bare", "-b", "collab", remote);
+  const [remote, maint, bob] = ["remote.git", "maint", "bob"].map(name => path.join(root, name));
   const clone = login => {
     const dir = path.join(root, login);
     git(root, "clone", "-q", remote, dir);
@@ -55,12 +52,6 @@ function scratchRepos(prefix = "orbit-sync-engine-") {
   };
   const write = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
   const read = (dir, rel) => { try { return fs.readFileSync(path.join(dir, rel), "utf8"); } catch { return null; } };
-  const maint = clone("maint");
-  git(maint, "checkout", "-q", "-b", "collab");
-  write(maint, "README.md", "init\n");
-  write(maint, "notes/a.md", "a\n");
-  git(maint, "add", "-A"); git(maint, "commit", "-q", "-m", "seed"); git(maint, "push", "-q", "-u", "origin", "collab");
-  const bob = clone("bob");
   const remoteText = rel => { try { return git(remote, "show", `collab:${rel}`); } catch { return null; } };
   const head = dir => git(dir, "rev-parse", "HEAD").trim();
   const commitAs = (dir, message, files) => {
@@ -71,6 +62,33 @@ function scratchRepos(prefix = "orbit-sync-engine-") {
     git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", message); git(dir, "push", "-q", "origin", "collab");
   };
   return { root, env, git, remote, maint, bob, clone, write, read, remoteText, head, commitAs, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+function scratchRepos(prefix = "orbit-sync-engine-") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix)), s = reposIn(root), { git, maint, remote } = s;
+  fs.writeFileSync(s.env.GIT_CONFIG_GLOBAL, "");
+  git(root, "init", "-q", "--bare", "-b", "collab", remote);
+  s.clone("maint");
+  git(maint, "checkout", "-q", "-b", "collab");
+  s.write(maint, "README.md", "init\n");
+  s.write(maint, "notes/a.md", "a\n");
+  git(maint, "add", "-A"); git(maint, "commit", "-q", "-m", "seed"); git(maint, "push", "-q", "-u", "origin", "collab");
+  s.clone("bob");
+  return s;
+}
+
+const seeds = new Map();
+async function seededRepos(t, name, build) {
+  if (!seeds.has(name)) {
+    const seed = scratchRepos("orbit-sync-seed-");
+    process.once("exit", seed.cleanup);
+    seeds.set(name, Promise.resolve(build(seed)).then(() => seed));
+  }
+  const seed = await seeds.get(name), s = reposIn(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-copy-")));
+  t.after(s.cleanup);
+  fs.cpSync(seed.root, s.root, { recursive: true, preserveTimestamps: true });
+  for (const config of [s.maint, s.bob].map(dir => path.join(dir, ".git", "config"))) fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(seed.remote, s.remote));
+  return s;
 }
 
 function gitCalls(env, dir, calls) {
@@ -89,4 +107,4 @@ function engineFor(s, dir, { hooks = {}, settings = {}, clock, calls = null, git
   return new SyncEngine({ git: runner, fs: fs.promises, root: dir, hooks, settings: { fetchMs: 10000, auditDelayMs: 0, ...settings }, ...(clock ? { clock } : {}) });
 }
 
-module.exports = { fakeClock, scratchRepos, engineFor, gitCalls, settle };
+module.exports = { fakeClock, scratchRepos, seededRepos, engineFor, gitCalls, settle };
