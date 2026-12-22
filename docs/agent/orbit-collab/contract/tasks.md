@@ -8,7 +8,7 @@ English | [简体中文](tasks.zh-CN.md)
 
 What Orbit reads as a task or a mention, how it writes a member's task page, who may change a task, and where the whiteboard keeps its positions. A task has one home, the note in which it stands; what Board lists is read from the notes. The page `rights` says who may do what, the page `sync` how two versions of a task page are merged, the [journal](journal.md) how changes are recorded. The [guide for members](../../../human/en-US/orbit-collab/tasks.md) explains what they see.
 
-Source: `workspace.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js` and `personal-tasks.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
+Source: `workspace.js`, `task-files.js`, `discussion-projection.js`, `unsettled-tasks.js`, `task-relations.js`, `relevance.js`, `board-positions.js`, `board-layout.js` and `canvas.js` in `Obsidian/orbit-collab-core`; `markdown.js`, `mentions.js`, `task-note-format.js`, `personal-tasks.js` and `frontmatter-patch.js` in `Obsidian/orbit-core/collab`; `Obsidian/orbit-core/tasks/task-graph.js`; `task-write.js`, `task-change.js` and `task-rights.js` in `Obsidian/orbit-board/src`
 
 ## Records
 
