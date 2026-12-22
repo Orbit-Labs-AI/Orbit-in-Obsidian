@@ -62,11 +62,43 @@ async function shellInstaller(name, args, { commands = {}, vaults = null, env = 
     writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults }));
   }
   const options = { env: { PATH: bin + path.delimiter + process.env.PATH, HOME: home, TMPDIR: root, ...env }, encoding: "utf8", timeout: TIMEOUT_MS };
-  const result = await run("bash", [shortened, ...args, "--yes"], options).then(done => ({ code: 0, ...done }), error => error);
+  const launch = ["-c", 'printf "%s" "$$" > "$HOME/main"; exec bash "$@"', "bash"];
+  const result = await run("bash", [...launch, shortened, ...args, "--yes"], options).then(done => ({ code: 0, ...done }), error => error);
   return { code: result.code, out: result.stdout + result.stderr };
 }
 
 describe("the one-step installer for macOS and Linux, disturbed halfway", { skip: !supported && "bash installer" }, () => {
+  it("puts every plugin back when the disk is full, because the half-written copy goes first", async () => {
+    const target = vault("full", FEW);
+    const before = tree(target);
+    const full = 'echo "cp: No space left on device" >&2; exit 1';
+    const { code, out } = await shellInstaller("full", ["--offline", release, "--vault", target], { commands: { cp: [
+      'case "$last" in',
+      '  */plugins/orbit-decisions/.orbit-new.*) if [ ! -e "$HOME/full" ]; then printf half > "$last"; printf "%s" "$last" > "$HOME/full"; ' + full + "; fi;;",
+      "esac",
+      'case "$last" in */.orbit-new.*) if [ -e "$HOME/full" ] && [ -e "$(cat "$HOME/full")" ]; then ' + full + "; fi;; esac",
+      'exec /bin/cp "$@"',
+    ] } });
+    assert.notEqual(code, 0, out);
+    assert.match(out, /No space left on device/);
+    assert.match(out, /the previous installation was restored/);
+    assert.deepEqual(tree(target), before, out);
+  });
+
+  for (const command of ["mkdir", "mktemp"]) {
+    it("leaves nothing behind and raises no false alarm when Ctrl+C comes right after " + command + " has created something in the vault", async () => {
+      const target = vault("ctrl-c-" + command);
+      const before = tree(target);
+      const { code, out } = await shellInstaller("ctrl-c-" + command, ["--offline", release, "--vault", target], { commands: { [command]: [
+        '"$(PATH=/usr/bin:/bin command -v ' + command + ')" "$@" || exit 1',
+        'case "$last" in */plugins/orbit-identity*) kill -INT "$(cat "$HOME/main")";; esac',
+      ] } });
+      assert.equal(code, 130, out);
+      assert.deepEqual(tree(target), before, out);
+      assert.doesNotMatch(out, /could not restore/);
+    });
+  }
+
   it("never overwrites an enabled list that someone else changes meanwhile, and puts the plugins back", async () => {
     const target = vault("changed meanwhile", ["orbit-identity"]), before = tree(target);
     const { code, out } = await shellInstaller("changed meanwhile", ["--offline", release, "--vault", target], {
@@ -103,7 +135,7 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
 });
 
 describe("install.mjs, interrupted halfway", { skip: !supported && "POSIX signals" }, () => {
-  for (const signal of ["SIGINT", "SIGTERM"]) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     it("puts back every plugin and the enabled list after " + signal, async () => {
       const target = vault(signal, ["orbit-identity", "orbit-board"]), before = tree(target);
       const hook = [

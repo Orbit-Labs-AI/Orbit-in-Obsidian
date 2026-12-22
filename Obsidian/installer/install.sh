@@ -426,15 +426,21 @@ matches() {
   fi
 }
 
+staged_file=""
+discard_stage() {
+  [[ -n "$staged_file" ]] || return 0
+  safe_target "$staged_file" && rm -f -- "$staged_file" || { warn "cannot remove $staged_file."; return 1; }
+  staged_file=""
+}
+
 put_file() {
-  local tmp
   safe_target "$2" || return 1
-  tmp="$(mktemp "${2%/*}/.orbit-new.XXXXXX")" || return 1
-  staged_files+=("$tmp")
-  cp -p -- "$1" "$tmp" || return 1
-  command -p cmp -s "$1" "$tmp" || return 1
-  if [[ "$1" != "$backup/"* ]]; then chmod 644 "$tmp" || return 1; fi
-  mv -f -- "$tmp" "$2" || return 1
+  staged_file="$(trap '' INT TERM HUP; exec mktemp "${2%/*}/.orbit-new.XXXXXX")" || return 1
+  cp -p -- "$1" "$staged_file" || return 1
+  command -p cmp -s "$1" "$staged_file" || return 1
+  if [[ "$1" != "$backup/"* ]]; then chmod 644 "$staged_file" || return 1; fi
+  mv -f -- "$staged_file" "$2" || return 1
+  staged_file=""
 }
 
 unpack_archive() {
@@ -452,14 +458,14 @@ unpack_archive() {
   unzip -q -o -- "$arc" -d "$stage" >/dev/null 2>&1 || die_u "${arc##*/} could not be unpacked." 5
 }
 
-created=(); staged_files=(); targets=(); originals=(); replacements=()
+created=(); targets=(); originals=(); replacements=()
 save_original() {
   [[ -f "$1" ]] || return 0
   cp -p -- "$1" "$2" && command -p cmp -s "$1" "$2" || die_u "cannot back up $1."
 }
 
 create_dir() {
-  if [[ ! -d "$1" ]]; then mkdir -- "$1"; created+=("$1"); fi
+  if [[ ! -d "$1" ]]; then created+=("$1"); mkdir -- "$1"; fi
 }
 
 change_file() {
@@ -475,20 +481,22 @@ change_file() {
 
 restore() {
   local i file old failed=0
+  discard_stage || failed=1
   for ((i = ${#targets[@]} - 1; i >= 0; i--)); do
     file="${targets[$i]}"; old="${originals[$i]}"
     if matches "$file" "$old"; then continue; fi
     if safe_target "$file"; then
-      if [[ -n "$old" ]]; then put_file "$old" "$file" || failed=1
+      if [[ -n "$old" ]]; then
+        put_file "$old" "$file" || failed=1
+        discard_stage || failed=1
       else rm -f -- "$file" || failed=1
       fi
     fi
     matches "$file" "$old" || { warn "cannot restore $file."; failed=1; }
   done
-  for file in "${staged_files[@]:-}"; do
-    if [[ -n "$file" && -f "$file" ]]; then rm -f -- "$file" || failed=1; fi
+  for ((i = ${#created[@]} - 1; i >= 0; i--)); do
+    if [[ -d "${created[$i]}" ]]; then rmdir -- "${created[$i]}" || failed=1; fi
   done
-  for ((i = ${#created[@]} - 1; i >= 0; i--)); do rmdir -- "${created[$i]}" || failed=1; done
   return "$failed"
 }
 
