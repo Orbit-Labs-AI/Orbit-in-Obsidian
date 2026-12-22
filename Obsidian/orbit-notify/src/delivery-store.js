@@ -10,13 +10,19 @@ const isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const canon = v => (Array.isArray(v) ? `[${v.map(canon).join(",")}]` : isObj(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}` : JSON.stringify(v ?? null));
 const prefsOf = v => ({ schema: v?.schema, ...(isObj(v) ? Object.fromEntries(PREFERENCE_KEYS.filter(k => Object.hasOwn(v, k)).map(k => [k, v[k]])) : {}), actors: {} });
 const splitActors = actors => {
-  const bodies = {}, cursors = {};
+  const bodies = {}, cursors = {}, coverage = Object.create(null);
   for (const [login, bucket] of Object.entries(isObj(actors) ? actors : {})) {
     const { cursor = null, ...body } = isObj(bucket) ? bucket : {};
+    if (Array.isArray(body.inbox)) body.inbox = body.inbox.map(row => {
+      if (!row?.parts && !row?.mentionChange) return row;
+      const { parts, mentionChange, ...legacy } = row;
+      (coverage[login] ||= {})[row.id] = { parts, mentionChange };
+      return legacy;
+    });
     bodies[login] = body;
     cursors[login] = cursor;
   }
-  return { bodies, cursors };
+  return { bodies, cursors, coverage };
 };
 const validMeta = v => isObj(v) && v.format === 1 && Number.isSafeInteger(v.seq) && v.seq >= 0 && isObj(v.cursors);
 const deliveryFolder = ({ basePath, pluginDir, device }) => (
@@ -25,9 +31,9 @@ const deliveryFolder = ({ basePath, pluginDir, device }) => (
 );
 
 class DeliveryStore {
-  constructor({ folder = "", files = fs.promises, readData, writeData, initial, onStripFailed = () => {} }) {
+  constructor({ folder = "", files = fs.promises, readData, writeData, initial, onStripFailed = () => {}, onEmptyState = () => {} }) {
     Object.assign(this, {
-      folder, files, readData, writeData, initial, onStripFailed,
+      folder, files, readData, writeData, initial, onStripFailed, onEmptyState,
       mode: folder ? "device" : "data", seq: 0, moved: "",
       written: { bodies: null, cursors: null, preferences: null },
       pendingMove: false, pendingStrip: false, folderReady: false, queue: Promise.resolve(), writes: 0, source: "data",
@@ -37,6 +43,7 @@ class DeliveryStore {
     let text;
     try { text = await this.files.readFile(paths.join(this.folder, name), "utf8"); }
     catch (e) { return e?.code === "ENOENT" ? { found: false } : { found: false, unreadable: e }; }
+    if (!text.replace(/\0+/g, "").trim()) return { found: false, empty: true };
     try { return { found: true, value: JSON.parse(text) }; }
     catch (e) { return { found: true, invalid: e }; }
   }
@@ -57,6 +64,8 @@ class DeliveryStore {
     const mark = legacyText ? createHash("sha256").update(legacyText).digest("hex") : "";
     if (legacyText) this.pendingStrip = true;
     if (!stored.found) {
+      if (stored.empty) this.onEmptyState(DELIVERY_STATE_FILE);
+      if (validMeta(curs.value)) this.seq = curs.value.seq;
       if (legacyText) { this.pendingMove = true; this.moved = mark; }
       return data ?? this.initial();
     }
@@ -68,8 +77,16 @@ class DeliveryStore {
     this.seq = Math.max(file.seq, okCurs ? curs.value.seq : 0);
     this.moved = file.moved;
     const split = splitActors(actors);
-    this.written.bodies = JSON.stringify(split.bodies);
+    this.written.bodies = JSON.stringify([split.bodies, file.coverage || {}]);
     this.written.cursors = JSON.stringify(split.cursors);
+    for (const [login, body] of Object.entries(actors)) {
+      if (!Array.isArray(body.inbox)) continue;
+      for (const row of body.inbox) {
+        const info = file.coverage?.[login]?.[row?.id];
+        if (info?.parts) row.parts = info.parts;
+        if (info?.mentionChange) row.mentionChange = info.mentionChange;
+      }
+    }
     const base = isObj(data) ? data : this.initial();
     if (legacyText && mark !== file.moved) {
       this.pendingMove = true;
@@ -85,11 +102,15 @@ class DeliveryStore {
     return run;
   }
   async write(state) {
-    if (this.mode !== "device") return void await this.writeData(state);
-    const { bodies, cursors } = splitActors(state?.actors), bText = JSON.stringify(bodies), cText = JSON.stringify(cursors);
+    const { bodies, cursors, coverage } = splitActors(state?.actors);
+    if (this.mode !== "device") {
+      for (const [login, body] of Object.entries(bodies)) body.cursor = cursors[login];
+      return void await this.writeData({ ...state, actors: bodies });
+    }
+    const bText = JSON.stringify([bodies, coverage]), cText = JSON.stringify(cursors);
     if (this.pendingMove || bText !== this.written.bodies) {
       const seq = this.seq + 1;
-      await this.writeFile(DELIVERY_STATE_FILE, `{"format":1,"seq":${seq},"moved":${JSON.stringify(this.moved)},"actors":${bText},"cursors":${cText}}\n`);
+      await this.writeFile(DELIVERY_STATE_FILE, `${JSON.stringify({ format: 1, seq, moved: this.moved, actors: bodies, coverage, cursors })}\n`);
       Object.assign(this, { seq, pendingMove: false });
       Object.assign(this.written, { bodies: bText, cursors: cText });
     } else if (cText !== this.written.cursors) {
@@ -109,7 +130,7 @@ class DeliveryStore {
     const target = paths.join(this.folder, name), tmp = `${target}.tmp`;
     if (!this.folderReady) { await this.files.mkdir(this.folder, { recursive: true }); this.folderReady = true; }
     this.writes++;
-    await this.files.writeFile(tmp, text, "utf8");
+    await this.files.writeFile(tmp, text, { encoding: "utf8", flush: true });
     try { await this.files.rename(tmp, target); }
     catch (e) { await Promise.resolve(this.files.rm(tmp, { force: true })).catch(() => {}); throw e; }
   }

@@ -1,0 +1,76 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+
+import { createTeam, page, DAY, HOUR, MINUTE, SESSION, OTHER_SESSION } from "./helpers/member-devices.mjs";
+
+const plan = (...lines) => ({ "Notes/plan.md": page(["# Plan", ...lines], { Owner: "bob" }) });
+const TASK = { id: createHash("sha256").update("a task").digest("hex"), kind: "task", targetId: "t-1", category: "assignment", title: "Plan the trip", reason: "Assigned to you" };
+const shown = device => device.rows().map(row => [row.id, row.read]).sort();
+
+async function readAndUnread(t) {
+  const team = createTeam(t, { files: plan() });
+  const bob = await team.ready("bob", "bob", { reminders: () => [TASK] });
+  for (const [session, line] of [[SESSION, "@小鲍 please look."], [OTHER_SESSION, "@小鲍 and sign it."]]) {
+    team.commit("alice", plan(line), { session });
+    await bob.pulled();
+    await team.clock.advance(2 * MINUTE);
+    if (session === SESSION) bob.read(...bob.rows().map(row => row.id));
+  }
+  assert.deepEqual([...new Set(bob.rows().map(row => row.read))].sort(), [false, true]);
+  await team.clock.advance(20 * MINUTE);
+  return { team, bob };
+}
+
+describe("a delivery state that a power cut left without content", () => {
+  it("is rebuilt from Git and the account: the inbox comes back with its read marks, without a banner, and Notify goes on", async t => {
+    for (const left of ["", "\0".repeat(4096), "\n"]) {
+      const { team, bob } = await readAndUnread(t);
+      const before = shown(bob);
+      const banners = bob.banners.length;
+      await team.clock.until(bob.flush());
+      bob.end();
+      bob.disk.outside.write(bob.stateFile, left);
+      await bob.start();
+      await team.clock.advance(5 * MINUTE);
+      assert.equal(bob.plugin.lastError, "");
+      assert.deepEqual(shown(bob), before);
+      assert.equal(bob.banners.length, banners);
+      assert.deepEqual(bob.warnings().map(entry => entry.event), ["notify.state-empty"]);
+      team.commit("carol", plan("@小鲍 one more."), { session: "c3d4e5f6a1b2" });
+      await bob.pulled();
+      await team.clock.advance(2 * MINUTE);
+      assert.equal(bob.banners.length, banners + 1);
+      await bob.restart();
+      assert.equal(bob.cursor(), bob.head());
+      assert.deepEqual(bob.warnings(), []);
+    }
+  });
+
+  it("and a new device of the account still remind at the end of a snooze that runs", async t => {
+    const { team, bob } = await readAndUnread(t);
+    await team.clock.until(bob.plugin.snooze(TASK.id, HOUR));
+    await team.clock.until(bob.flush());
+    bob.end();
+    bob.disk.outside.write(bob.stateFile, "");
+    await bob.start();
+    const laptop = await team.device("bob", "laptop", { reminders: () => [TASK] });
+    await team.share(bob, laptop);
+    await team.clock.advance(MINUTE);
+    const before = [bob.banners.length, laptop.banners.length];
+    await team.clock.advance(HOUR);
+    assert.deepEqual([bob.banners.length, laptop.banners.length], [before[0] + 1, before[1] + 1]);
+  });
+
+  it("is told apart from a state that holds something: that one stays as it is and stops the delivery", async t => {
+    const { team, bob } = await readAndUnread(t);
+    await team.clock.until(bob.flush());
+    bob.end();
+    bob.disk.outside.write(bob.stateFile, "{ \"format\": 1, \"seq\"");
+    await bob.start();
+    await team.clock.advance(DAY);
+    assert.equal(bob.plugin.delivery, undefined);
+    assert.match(bob.plugin.lastError, /^Notification state could not be loaded/);
+    assert.equal(bob.disk.text(bob.stateFile), "{ \"format\": 1, \"seq\"");
+  });
+});

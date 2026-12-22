@@ -134,7 +134,10 @@ function ruleMatch(rules, it, skipPath = null) {
   return null;
 }
 
-const ruleSection = (r, it, skip = null) => ruleMatch(r, it, skip)?.section ?? null;
+function ruleSection(rules, item, skip = null) {
+  const match = ruleMatch(rules, item, skip);
+  return match?.literal ? match.section : item.legacySection ?? match?.section ?? null;
+}
 const ruleKind = (r, it) => ruleMatch(r, it)?.kind;
 const isLiteralLineFor = (l, p) => parseRules([l])[0]?.literal === p.toLowerCase();
 const isLiteralKindLineFor = (l, p) => parseKindRules([l])[0]?.literal === p.toLowerCase();

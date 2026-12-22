@@ -54,7 +54,7 @@ function decisionDefinition({
   title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1",
   deadline = "", time = "", open = false, priority = "none", permission = "team", rationale = "", taskId = "",
 } = {}, { api = null, now = Date.now() } = {}) {
-  const opts = labels.map(l => String(l).trim()).filter(Boolean);
+  const opts = labels.map(V.optionText).filter(Boolean);
   P.must(opts.length >= 2 && opts.length <= 20, "A decision needs 2–20 option labels.");
   const closesAt = V.deadlineIso(deadline, time), status = open ? "open" : "draft";
   const valid = V.validateDecisionInput({ title, labels: opts, mode, allowOther, eligible, quorum, closesAt, api, now: status === "open" ? now : null });
@@ -131,7 +131,8 @@ class OpenDecisionModal extends Modal {
     const older = V.olderDecisions(api), docs = V.decisionDocuments(this.plugin);
     Object.assign(this, { api, reviews: reviewsByDecision(this.app), members: U.membersKey(api) });
     this.documents = new Map(records.map(r => [r.id, docs.of(r, this.reviews?.get(r.id))]));
-    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r)]));
+    const now = Date.now();
+    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r, now)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
     const empty = !api ? t(P.NO_IDENTITY) : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
     Object.assign(this.emptyEl, { textContent: empty, hidden: !empty });
@@ -147,7 +148,7 @@ class OpenDecisionModal extends Modal {
     if (older) setLabel(this.olderButton, t("Show {count} older decisions", { count: older }));
     clearTimeout(this.deadlineTimer);
     if (!empty) {
-      const soon = Math.min(...[...this.votes.values()].map(v => V.nextDeadlineDelay(v)).filter(Number.isFinite));
+      const soon = Math.min(...[...this.votes.values()].map(v => V.voteWakeDelay(v, now)).filter(Number.isFinite));
       if (Number.isFinite(soon)) this.deadlineTimer = setTimeout(() => this.renderList(), soon);
     }
   }
@@ -158,7 +159,7 @@ class OpenDecisionModal extends Modal {
     const v = this.votes.get(r.id), rev = this.reviews?.get(r.id);
     return JSON.stringify([
       r.heads, V.hasConflicts(r), r.archived ? [r.archived.at || "", r.archived.derived || ""] : null,
-      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.other, !!v.result?.empty] : null,
+      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.incomplete, !!v.result?.other, !!v.result?.empty] : null,
       rev ? [rev.state, rev.round] : null, documentStateKey(this.documents?.get(r.id)), this.members, language(),
     ]);
   }
@@ -375,15 +376,13 @@ class CreateDecisionModal extends Modal {
   async create() {
     if (this.busy || this.createdId) return;
     const def = this.definition();
-    this.source?.assertCurrent();
     this.busy = true;
     try {
       const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
-      this.source?.assertCurrent();
       V.checkTask(api, def.taskId);
       const id = newId();
-      const record = await P.queued(this.plugin, () => api.mutate("decision", id, def));
+      const record = await require("./owner-gate").writeNewDecision(this.plugin, api, this.actor, id, def, this.source?.assertCurrent);
       this.createdId = id;
       this.finish(record);
       if (!this.opened || !this.plugin.active) {

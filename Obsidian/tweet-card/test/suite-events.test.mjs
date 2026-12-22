@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeWindow, installGlobals } from "./fake-dom.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { describeView, printsAs } from "../../orbit-testkit/print.mjs";
 import { explore } from "../../orbit-testkit/schedule.mjs";
 import { CACHE_PATH, makeApp, settle, startPlugin } from "./plugin-host.mjs";
 
@@ -20,6 +21,31 @@ function projectsApp(cards, { connected = true } = {}) {
 const ISSUE_3 = "https://github.com/acme/widgets/issues/3";
 const ISSUE_4 = "https://github.com/acme/widgets/issues/4";
 const card = (number, title) => ({ kind: "issue", repo: "acme/widgets", number, title, state: "open", author: "maint", updated: "2026-11-01T00:00:00Z" });
+
+test("connected GitHub cards look up and fetch the canonical target without rewriting the pasted link", async () => {
+  const { app } = projectsApp({});
+  const api = app.plugins.plugins["orbit-projects"].api;
+  const calls = [];
+  api.lookup = url => { calls.push(url); return null; };
+  api.fetchCard = async url => { calls.push(url); return { repo: "acme/widgets", title: "Widgets" }; };
+  for (const [pasted, suffix] of [
+    ["https://github.com/acme/widgets.git", ""],
+    ["https://www.github.com/acme/widgets", ""],
+    ["http://github.com/acme/widgets", ""],
+    ["http://www.github.com/acme/widgets/pull/3/files", "/pull/3"],
+    ["https://www.github.com/acme/widgets/issues/4#discussion", "/issues/4"],
+    ["https://www.github.com/acme/widgets/commit/ABC1234", "/commit/abc1234"],
+  ]) {
+    const ref = resolve(pasted, true);
+    const target = "https://github.com/acme/widgets" + suffix;
+    githubProvider.local(ref, app);
+    assert.equal((await githubProvider.fetch(ref, { app })).state, "ok");
+    assert.deepEqual(calls.splice(0), [target, target, target]);
+    assert.equal(ref.url, pasted);
+  }
+  assert.ok(!githubProvider.match("https://github.com.example.org/acme/widgets"));
+  assert.ok(!githubProvider.match("https://user@github.com/acme/widgets"));
+});
 
 async function twoGithubCards() {
   const cards = { [ISSUE_3]: card(3, "Three"), [ISSUE_4]: card(4, "Four") };
@@ -102,6 +128,25 @@ test("a connection change lets GitHub cards that waited for a connection load ag
     setup.restoreRender();
     restore();
   }
+});
+
+test("a detection setting redraws connected GitHub cards outside Markdown leaves and releases detached ones", async (t) => {
+  const restore = installGlobals();
+  const { plugin, app, state, cards, hosts, restoreRender } = await twoGithubCards();
+  t.after(() => { plugin.onunload(); restoreRender(); restore(); });
+  const [visible, removed] = hosts;
+  removed.remove();
+  cards[ISSUE_3] = card(3, "Updated title");
+  app.pluginData = { settings: { namedLinks: !plugin.settings.namedLinks } };
+  await plugin.onExternalSettingsChange();
+  assert.equal(visible.querySelectorAll("a").length, 1);
+  assert.equal(visible.querySelectorAll(".tweet-card-menu").length, 1);
+  assert.equal(visible.orbitCard.shown.data.title, "Updated title");
+  assert.equal(plugin.hosts.has(removed), false);
+  assert.doesNotMatch(removed.textContent, /Four/);
+  state.connected = false;
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  assert.doesNotMatch(visible.textContent, /Updated title/);
 });
 
 test("a change of the folder owners' rules redraws the cards' controls, not their content", async () => {
@@ -248,6 +293,28 @@ test("only public GitHub responses survive in Cards, even on upgrading an older 
   assert.equal(host.orbitCard.shown?.data?.title, undefined);
 });
 
+test("Identity updates for the same account preserve the GitHub connection retry interval", async (t) => {
+  const restore = installGlobals();
+  const { app } = projectsApp({}, { connected: false });
+  let actor = "alice";
+  app.plugins.plugins["orbit-identity"] = { api: { getActor: () => actor } };
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  const handler = network.handler;
+  t.after(() => { plugin.onunload(); network.handler = handler; restore(); });
+  let requests = 0;
+  network.handler = async () => { requests += 1; return response(404, {}); };
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, resolve(ISSUE_3, true), null, { view: printsAs({}, describeView) });
+  await settle();
+  assert.equal(host.orbitCard.shown.state, "connect");
+  for (const [login, count] of [["alice", 1], ["alice", 1], ["bob", 2], ["bob", 2], [null, 3], [null, 3]]) {
+    actor = login;
+    app.workspace.trigger("orbit-identity:changed");
+    await settle();
+    assert.equal(requests, count);
+  }
+});
+
 test("an account change separates pending requests and removes the last account's displayed title", async () => {
   await explore(async ({ step, after, run }) => {
     after(installGlobals());
@@ -276,6 +343,28 @@ test("an account change separates pending requests and removes the last account'
     assert.equal(host.orbitCard.shown?.data?.title, "second");
     assert.equal(plugin.store.peek(ref), null);
   }, { timers: false });
+});
+
+test("a late deletion notice for the last account never hides the card from the next one", async (t) => {
+  const restore = installGlobals();
+  const { app } = projectsApp({});
+  const answers = [];
+  app.plugins.plugins["orbit-projects"].api.fetchCard = () => new Promise((resolve) => { answers.push(resolve); });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const ref = resolve(ISSUE_3, true);
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, ref, null, { view: printsAs({}, describeView) });
+  await settle();
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  await settle();
+  assert.equal(answers.length, 2);
+  answers[1](card(3, "Visible to me"));
+  await settle();
+  answers[0]({ state: "gone" });
+  await settle();
+  assert.equal(host.orbitCard.shown.data.title, "Visible to me");
+  assert.equal(plugin.store.peek(ref), null);
 });
 
 test("a public response stays available offline but unloading Cards leaves no Projects title on a mounted host", async (t) => {

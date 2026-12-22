@@ -1,10 +1,12 @@
 "use strict";
 const { archivedPath, safePath } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { rowId, FEED } = require("../../orbit-collab-core/notifications");
+const { FEED, RECENT } = require("../../orbit-collab-core/notifications");
+const { rowId, partsOf, combined, MAX_PARTS } = require("../../orbit-core/collab/activity-parts");
 const { DAY, headSigOf } = require("./common");
+const { FeedRetries, backoff } = require("./feed-retries");
 
-const BACKOFF = [5000, 30000, 120000, 300000];
+const QUIET_FAILURES = 2, NAMED_FAILURES = 20;
 const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"], FEED_BUSY_RETRY_MS = 2000;
 const IDENTITY_BUSY = "ORBIT_NOTIFY_IDENTITY_BUSY", IDENTITY_CHANGED = "ORBIT_NOTIFY_IDENTITY_CHANGED";
@@ -34,9 +36,19 @@ class ActivityFeed {
     });
     this.memory = this.fresh("");
   }
-  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null, held: new Set() }; }
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), early: false, eventsTo: "", backfill: null, window: null, held: new Set(), retries: new FeedRetries(() => this.clock()) }; }
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
-  hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
+  hasHeld(actor) { return this.memory.actor === actor && (this.memory.early || this.memory.held.size > 0); }
+  awaits(actor, { path = "", commentId = "" } = {}) {
+    if (this.status.actor === actor && this.status.failures > 0 && this.status.failures <= QUIET_FAILURES) return true;
+    if (this.memory.actor !== actor) return false;
+    return commentId ? this.memory.retries.items().some(([, e]) => e.commentId === commentId) : this.memory.held.has(path);
+  }
+  postpone(key, error, item) {
+    if (FATAL.includes(error?.code)) throw error;
+    return this.memory.retries.postpone(key, error, item);
+  }
+  retryIn() { const ms = this.memory.retries.nextIn(); return ms === undefined ? {} : { retryIn: ms }; }
   heldPaths(actor) { return this.memory.actor === actor ? [...this.memory.held] : []; }
   modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-core/collab/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
@@ -63,7 +75,7 @@ class ActivityFeed {
     if (this.memory.actor !== actor) this.memory = this.fresh(actor);
     if (!force && this.clock() < this.retryAt) return {};
     const root = this.root(), headSig = root ? await this.headSignature(root) : "", cursorNow = this.delivery.cursor(actor);
-    if (!force && headSig && headSig === this.lastHeadSig && cursorNow && cursorNow === this.lastHeadCursor && !this.hasHeld(actor) && !this.memory.backfill && this.status.state === "ok") return {};
+    if (!force && headSig && headSig === this.lastHeadSig && cursorNow && cursorNow === this.lastHeadCursor && !this.hasHeld(actor) && !this.memory.retries.size && !this.memory.backfill && this.status.state === "ok") return {};
     let result = {};
     try {
       if (!root) throw new Error("Git activity needs a desktop vault folder.");
@@ -100,18 +112,18 @@ class ActivityFeed {
         this.memory = this.fresh(actor);
         const notice = { id: rowId(actor, "history-rewritten", cursor?.head || "", plan.head), kind: "notice", reason: "history-rewritten", base: cursor?.head || "", head: plan.head, at: this.clock() };
         await this.ingest(actor, api, { notices: [notice], cursor: { head: plan.head, at: this.clock() } });
-      } else if (plan.action === "window") result = await this.window(actor, api, git, mods, plan);
+      } else if (plan.action === "window") result = await this.window(actor, api, git, mods, plan, force);
       else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      if (plan.action !== "window") this.memory.held = new Set();
+      if (plan.action !== "window") { this.memory.held = new Set(); this.memory.early = false; }
       const freshUntil = plan.action === "settle" || plan.action === "rewritten" ? this.clock() + 120000 : this.status.freshUntil || 0;
       this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) };
       this.retryAt = 0;
-      if (headSig && !result.more && !this.hasHeld(actor)) { this.lastHeadSig = headSig; this.lastHeadCursor = this.delivery.cursor(actor) || ""; }
+      if (headSig && !result.more && !this.hasHeld(actor) && !this.memory.retries.size) { this.lastHeadSig = headSig; this.lastHeadCursor = this.delivery.cursor(actor) || ""; }
       else if (force || result.more) this.lastHeadSig = "";
     } catch (e) {
       this.lastHeadSig = "";
       await this.fail(actor, api, e);
-      result = e?.code === IDENTITY_BUSY ? { retry: true } : {};
+      result = e?.code === IDENTITY_BUSY ? { retry: true } : { retryIn: this.retryAt - this.clock() };
     }
     return result;
   }
@@ -135,34 +147,39 @@ class ActivityFeed {
     const [commits, graph] = await Promise.all([git.log(base, head, { details: true }), git.graph(base, head)]);
     return { base, head, commits, graph };
   }
-  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
+  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }, force = false) {
     const mem = this.memory, started = this.clock();
     mem.window = await this.windowOf(git, base, head);
     const { commits, graph } = mem.window, index = new Map(commits.map((c, i) => [c.sha, i])), now = this.clock();
     for (const c of commits) if (!mem.arrived.has(c.sha)) mem.arrived.set(c.sha, now);
     if (mem.arrived.size > 50000) for (const sha of [...mem.arrived.keys()].slice(0, mem.arrived.size - 50000)) mem.arrived.delete(sha);
     const relMap = new Map(), rel = p => (relMap.has(p) ? relMap.get(p) : relMap.set(p, this.relevant(p, api)).get(p));
-    const recent = (this.delivery.state.actors[actor]?.recent || []).filter(e => now - e.at < 21600000);
+    const recent = this.delivery.state.actors[actor]?.recent || [], legacy = quiet && this.legacyBefore?.(actor);
+    const historical = row => legacy && row.at <= legacy;
+    const read = row => !historical(row) && this.delivery.shared?.read?.(row) === true;
     const { units } = groupChanges(commits, {
       now, arrived: sha => mem.arrived.get(sha) || now, seeds: recent,
       bulk: c => (c.paths || []).filter(e => /\.md$/i.test(e.path) && rel(e.path)).length > 20,
       relevant: (p, prev) => rel(p) || Boolean(prev && rel(prev)),
     });
-    const doneKey = u => `${u.key}\0${u.type === "bulk" ? u.commit.sha : `${u.paths[0]}\0${u.last}`}`;
+    const doneKey = u => `${u.key}\0${u.type === "bulk" ? u.commit.sha : `${u.paths[0]}\0${u.last}${u.early ? "\0early" : ""}`}`;
     const liveKeys = new Set(units.map(doneKey));
     for (const k of mem.done) if (!liveKeys.has(k)) mem.done.delete(k);
+    mem.retries.keep((k, event) => event || liveKeys.has(k));
     const idOf = e => `${e.key}\0${e.sender}\0${e.paths[0]}`, remembered = new Map(recent.map(e => [idOf(e), e]));
     const thawed = new Set();
     const journal = {
       get: (k, id) => api.get(k, id), list: k => api.list(k),
       hidden: (k, id) => (typeof api.hidden === "function" ? api.hidden(k, id) : null),
       packedEvent: (id, k, b) => (typeof api.packedEvent === "function" ? api.packedEvent(id, k, b) : null),
-      thaw: spec => {
+      isCold: (k, id) => typeof api.isCold !== "function" || api.isCold(k, id) === true,
+      thaw: async spec => {
         if (typeof api.thaw !== "function") return 0;
         const keys = Array.isArray(spec?.keys) ? spec.keys.filter(k => !thawed.has(k)) : null;
         if (keys && !keys.length) return 0;
+        const count = await api.thaw(keys ? { ...spec, keys } : spec);
         for (const k of keys || []) thawed.add(k);
-        return api.thaw(keys ? { ...spec, keys } : spec);
+        return count;
       },
     };
     const maintainers = await this.maintainers().catch(() => []);
@@ -180,10 +197,22 @@ class ActivityFeed {
       await this.events(actor, api, git, analyze, from, head, quiet, since);
       mem.eventsTo = head;
     }
-    const waiting = units.filter(u => u.finished && u.sender !== actor && !mem.done.has(doneKey(u)));
-    mem.held = new Set(units.filter(u => u.type === "change" && !u.finished && u.sender !== actor).flatMap(u => u.paths));
+    await this.eventsAgain(actor, api, analyze, force);
+    const lanesOf = u => (u.type === "change" ? u.paths.map(p => `${u.sender}\0${p}`) : []), stopped = new Set();
+    mem.early = units.some(u => u.early && u.sender !== actor);
+    const waiting = units.filter(u => (u.finished || u.early) && u.sender !== actor && !mem.done.has(doneKey(u)));
+    const mayRead = u => {
+      const wait = lanesOf(u).some(k => stopped.has(k)) || (!force && mem.retries.waits(doneKey(u)));
+      if (wait) for (const k of lanesOf(u)) stopped.add(k);
+      return !wait;
+    };
+    const holdPages = () => {
+      mem.held = new Set(units.filter(u => u.sender !== actor && !mem.done.has(doneKey(u)) && ((u.type === "change" && !u.finished) || mem.retries.has(doneKey(u))))
+        .flatMap(u => u.paths || (u.commit.paths || []).map(e => e.path)));
+    };
+    holdPages();
     let rows = [], notices = [], remove = [], pendingDone = [], next = 0, more = false, dirty = false;
-    const pendingRemembered = new Map();
+    const pendingRemembered = new Map(), mustBeUnread = new Set();
     const flush = async () => {
       if (!rows.length && !notices.length && !remove.length && !pendingRemembered.size) {
         for (const k of pendingDone) mem.done.add(k);
@@ -192,8 +221,9 @@ class ActivityFeed {
       }
       const merged = new Map(remembered);
       for (const [k, v] of pendingRemembered) { merged.delete(k); merged.set(k, v); }
-      const batch = { rows, notices, remove, quiet, recent: [...merged.values()].filter(e => now - e.at < 21600000).slice(-300) };
-      await this.ingest(actor, api, batch);
+      const batch = { rows, notices, remove, quiet, recent: [...merged.values()].slice(-RECENT), unread: [...mustBeUnread] };
+      if ((await this.ingest(actor, api, batch)).status === "stale") return false;
+      mustBeUnread.clear();
       for (const k of pendingDone) mem.done.add(k);
       for (const [k, v] of pendingRemembered) { remembered.delete(k); remembered.set(k, v); }
       rows = []; notices = []; remove = []; pendingDone = []; pendingRemembered.clear(); dirty = false;
@@ -202,87 +232,128 @@ class ActivityFeed {
       if (!unit.base) return null;
       if (unit.type === "bulk") {
         const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
-        return { addRows: part.rows, addNotices: part.notices, drop: null, gone: [] };
+        return { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       }
       const names = new Set(unit.paths);
       const span = commits.slice(index.get(unit.first) ?? 0, (index.get(unit.last) ?? commits.length - 1) + 1)
         .filter(c => (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
-      const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false };
+      const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false,
+        mentionRead: id => read({ kind: "mention", id, path: unit.path, at: unit.at }) };
       const part = await analyze(unit.base, unit.last, { scope, commits: span, limits: UNLIMITED });
-      const ep = this.episode(actor, unit, pending);
+      if (unit.early) part.rows = part.rows.filter(r => r.kind === "mention" || r.kind === "assignment");
+      const alone = { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
+      if (alone.failed.length) return alone;
+      try { return await joined(unit, part, scope, pending); } catch (error) { return { ...alone, failed: [{ path: unit.path, error }] }; }
+    };
+    const resumedMentions = async (unit, part, scope, inbox) => {
+      const other = [];
+      const mentions = part.rows.filter(r => r.kind === "mention");
+      if (!mentions.length) return other;
+      const mentionChange = rowId(actor, "mentions", unit.paths[0], unit.sender, unit.key);
+      const prior = inbox.find(r => r.mentionChange === mentionChange);
+      let fresh = mentions;
+      if (prior?.head) {
+        const known = new Set(inbox.filter(r => r.mentionChange === mentionChange).flatMap(partsOf));
+        if (prior.head === unit.last || mentions.every(r => partsOf(r).every(id => known.has(id)))) fresh = [];
+        else {
+          const delta = await analyze(prior.head, unit.last, { scope, limits: UNLIMITED });
+          if (delta.failed?.length) throw delta.failed[0].error;
+          fresh = delta.rows.filter(r => r.kind === "mention" && !known.has(r.id));
+        }
+      }
+      for (const row of fresh) {
+        const next = { ...row, mentionChange };
+        if (prior && !read(prior) && partsOf(prior).length + partsOf(next).length <= MAX_PARTS) {
+          if (!historical(prior)) mustBeUnread.add(prior);
+          other.push(combined(prior, next));
+        } else other.push(next);
+      }
+      return other;
+    };
+    const joined = async (unit, part, scope, pending) => {
+      const inbox = this.delivery.state.actors[actor]?.inbox || [];
+      const other = part.rows.filter(r => r.kind !== "edit" && r.kind !== "mention");
+      other.push(...await resumedMentions(unit, part, scope, inbox));
+      if (unit.early) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
+      const own = unit.paths.map(p => rowId(actor, "edit", p, unit.sender, unit.key));
+      const previous = inbox.find(r => r.kind === "edit" && r.parts?.some(id => own.includes(id)));
+      if (previous && unit.at <= previous.at) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
+      const ep = this.episode(actor, unit, pending, read, own);
       let edits = part.rows.filter(r => r.kind === "edit");
       const extraNotices = [];
       if (ep) {
         const allPaths = [...new Set([...unit.paths, ep.path, ep.change.path])];
         const epSpan = await git.log(ep.change.base, unit.last, { details: true, paths: allPaths });
         const net = await analyze(ep.change.base, unit.last, { scope: { ...scope, paths: allPaths }, commits: epSpan, limits: UNLIMITED });
-        edits = net.rows.filter(r => r.kind === "edit").slice(0, 1).map(r => ({ ...r, id: ep.id }));
+        if (net.failed?.length) throw net.failed[0].error;
+        edits = net.rows.filter(r => r.kind === "edit").slice(0, 1).map(r => combined(ep, r));
+        if (!historical(ep)) mustBeUnread.add(ep);
         extraNotices.push(...net.notices);
       }
-      const own = unit.paths.map(p => rowId(actor, "edit", p, unit.sender, unit.key)), kept = new Set(edits.map(r => r.id));
+      const kept = new Set(edits.map(r => r.id));
       const undone = !edits.length && await this.restored(git, sameText, ep ? ep.change.base : unit.base, unit.last, [...unit.paths, ...(ep ? [ep.path, ep.change.path] : [])]);
       const gone = edits.length || undone ? [...own, ...(ep ? [ep.id] : [])].filter(id => !kept.has(id)) : [];
-      return { addRows: [...part.rows.filter(r => r.kind !== "edit"), ...edits], addNotices: [...extraNotices, ...part.notices], drop: new Set([...gone, ...kept]), gone };
+      return { addRows: [...other, ...edits], addNotices: [...extraNotices, ...part.notices], failed: [], drop: new Set([...gone, ...kept]), gone };
     };
+    const unread = (u, p) => ({ id: rowId(actor, "notice", "git-failed", p || "", u.key), kind: "notice", reason: "git-failed", ...(p ? { path: p } : {}), at: u.at || this.clock() });
     while (next < waiting.length) {
       if (this.disposed || !this.current(actor, api)) throw this.identityError(actor, api);
       if (this.clock() - started > 15000) { more = true; break; }
       const slice = [], busy = new Set();
       while (next < waiting.length && slice.length < 4) {
-        const unit = waiting[next], keys = unit.type === "change" ? unit.paths.map(p => `${unit.sender}\0${p}`) : [];
+        const unit = waiting[next], keys = lanesOf(unit);
         if (slice.length && keys.some(k => busy.has(k))) break;
+        if (!mayRead(unit)) { next++; continue; }
         for (const k of keys) busy.add(k);
         slice.push(unit);
         next++;
       }
       const snapshot = [...rows], outcomes = await Promise.allSettled(slice.map(u => one(u, snapshot)));
       for (let i = 0; i < outcomes.length; i++) {
-        const u = slice[i], out = outcomes[i];
-        if (out.status === "rejected") {
-          if (FATAL.includes(out.reason?.code)) throw out.reason;
-          notices.push({ id: rowId(actor, "notice", "git-failed", u.path || "", u.key), kind: "notice", reason: "git-failed", ...(u.path ? { path: u.path } : {}), at: u.at || this.clock() });
-        } else if (out.value) {
+        const u = slice[i], out = outcomes[i], failed = out.status === "rejected" ? [{ path: u.path, error: out.reason }] : out.value?.failed || [];
+        if (failed.length && this.postpone(doneKey(u), failed[0].error)) { for (const k of lanesOf(u)) stopped.add(k); continue; }
+        mem.retries.drop(doneKey(u));
+        if (out.value) {
           const { addRows, addNotices, drop, gone } = out.value;
           if (drop?.size) rows = rows.filter(r => !drop.has(r.id));
           rows.push(...addRows); notices.push(...addNotices); remove.push(...gone);
         }
+        notices.push(...failed.slice(0, NAMED_FAILURES).map(f => unread(u, f.path)));
         pendingDone.push(doneKey(u));
-        if (u.type === "change" && u.base) {
+        if (u.type === "change" && u.base && u.finished) {
           const k = idOf(u);
           pendingRemembered.delete(k);
           pendingRemembered.set(k, { key: u.key, sender: u.sender, paths: u.paths.slice(0, 8), base: u.base, at: u.at, firstAt: u.firstAt || u.at, session: u.session || "" });
         }
         dirty = true;
       }
-      if (rows.length + notices.length >= 40) await flush();
+      if (rows.length + notices.length >= 40 && await flush() === false) return { more: true };
     }
-    await flush();
-    if (quiet && more) return { more };
-    const open = units.filter(u => u.sender !== actor && !mem.done.has(doneKey(u))).map(u => (u.type === "bulk" ? u.commit.sha : u.first));
-    const settled = this.settle(mem.window, open), cursor = this.delivery.cursor(actor);
+    if (await flush() === false) return { more: true };
+    holdPages();
+    if (quiet && (more || mem.retries.size)) return { more, ...this.retryIn() };
+    const events = mem.retries.items().map(([, e]) => commits.find(c => (c.paths || []).some(p => p.path === e.path))?.sha || "");
+    const open = [...units.filter(u => u.sender !== actor && (u.early || !mem.done.has(doneKey(u)))).map(u => (u.type === "bulk" ? u.commit.sha : u.first)), ...events];
+    const settled = events.includes("") ? null : this.settle(mem.window, open), cursor = this.delivery.cursor(actor);
     if (settled && settled !== cursor?.head && (settled !== base || !cursor)) await this.ingest(actor, api, { cursor: { head: settled, at: this.clock() } });
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) mem.backfill = null;
-    return { more };
+    return { more, ...this.retryIn() };
   }
   async restored(git, sameText, base, head, names) {
     if (!base || !head || typeof sameText !== "function") return false;
     const list = [...new Set(names.filter(Boolean))];
-    let blobs;
-    try { blobs = await git.blobs(list.flatMap(p => [`${base}:${p}`, `${head}:${p}`])); }
-    catch (e) { if (FATAL.includes(e?.code)) throw e; return false; }
+    const blobs = await git.blobs(list.flatMap(p => [`${base}:${p}`, `${head}:${p}`]));
     const first = c => list.map(p => blobs.get(`${c}:${p}`)).find(b => typeof b?.text === "string")?.text;
     return sameText(first(base), first(head));
   }
-  episode(actor, unit, pending = []) {
+  episode(actor, unit, pending, isRead, own) {
     if (!unit.sender || unit.sender.startsWith("email:")) return null;
     const listed = new Set(pending.map(r => r.id)), names = new Set(unit.paths);
     const inbox = [...pending, ...(this.delivery.state.actors[actor]?.inbox || []).filter(r => !listed.has(r.id))];
-    const own = new Set(unit.paths.map(p => rowId(actor, "edit", p, unit.sender, unit.key)));
-    const isRead = r => !listed.has(r.id) && (() => { try { return Boolean(this.delivery.shared?.read?.(r)); } catch { return r.read === true; } })();
     const first = unit.firstAt || unit.at;
     return inbox.filter(r => r.kind === "edit" && r.sender === unit.sender && (names.has(r.path) || names.has(r.change?.path)) && r.change?.base
-      && !own.has(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r)).sort((a, b) => b.at - a.at)[0] || null;
+      && partsOf(r).length < MAX_PARTS && !own.includes(r.id) && r.at <= unit.at && first - r.at < DAY && !isRead(r)).sort((a, b) => b.at - a.at)[0] || null;
   }
   settle({ base, head, graph }, open) {
     if (!open.length) return head;
@@ -303,10 +374,21 @@ class ActivityFeed {
     for (const sha of chain.reverse()) { if (held.has(sha)) break; found = sha; }
     return found;
   }
+  eventNotice(actor, { path, eventId, commentId }) {
+    return { id: rowId(actor, "notice", "git-failed", path, eventId), kind: "notice", reason: "git-failed", path, ...(commentId ? { commentId } : {}), at: this.clock() };
+  }
   async events(actor, api, git, analyze, from, head, quiet, commits) {
     const batch = (a, b, limits, given) => analyze(a, b, { scope: { pages: false }, limits, ...(given ? { commits: given } : {}) });
+    const take = (part, a, b) => {
+      const notices = [...(part.notices || [])];
+      for (const { path, eventId, commentId, error } of part.failed || []) {
+        const event = { path, eventId, commentId, from: a, to: b, quiet };
+        if (!this.postpone(`event\0${path}`, error, event)) notices.push(this.eventNotice(actor, event));
+      }
+      return this.ingest(actor, api, { rows: part.rows, notices, quiet });
+    };
     const whole = await batch(from, head, LIMITS, commits);
-    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, quiet });
+    if (!whole.tooLarge) return take(whole, from, head);
     let start = from, rest = [...whole.tooLarge.commits];
     while (start !== head) {
       let budget = 200, part, to;
@@ -317,10 +399,24 @@ class ActivityFeed {
         if (budget === 1) throw new Error("A commit is too large to analyze.");
         budget = Math.max(1, Math.floor(budget / 2));
       }
-      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, quiet });
+      await take(part, start, to);
       const at = rest.indexOf(to);
       rest = at < 0 ? [] : rest.slice(at + 1);
       start = to;
+    }
+  }
+  async eventsAgain(actor, api, analyze, force) {
+    const { retries } = this.memory;
+    for (const [key, e] of retries.items()) {
+      if (!force && retries.waits(key)) continue;
+      let part, error;
+      try { part = await analyze(e.from, e.to, { scope: { pages: false, eventPaths: [e.path] }, limits: UNLIMITED, final: retries.last(key) }); error = part.failed?.[0]?.error; }
+      catch (err) { error = err; }
+      if (error && this.postpone(key, error, e)) continue;
+      const rows = part?.rows || [], notices = [...(part?.notices || [])];
+      if (error && !rows.length) notices.push(this.eventNotice(actor, e));
+      await this.ingest(actor, api, { rows, notices, quiet: e.quiet });
+      retries.drop(key);
     }
   }
   async splitPoint(git, from, rest, budget, head) {
@@ -332,6 +428,7 @@ class ActivityFeed {
     if (this.disposed || !this.current(actor, api)) throw this.identityError(actor, api);
     const res = await this.delivery.ingest(actor, { rows: [], notices: [], ...batch }, api);
     if (res.status === "unavailable") throw this.identityError(actor, api, res.transient === true);
+    return res;
   }
   identityError(actor, api, transient = false) {
     let same = false;
@@ -348,7 +445,8 @@ class ActivityFeed {
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
     this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
     this.memory.held = new Set();
-    this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
+    this.memory.early = false;
+    this.retryAt = now + backoff(failures);
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); } catch {}
   }

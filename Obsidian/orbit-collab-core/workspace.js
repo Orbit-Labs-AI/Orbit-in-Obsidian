@@ -2,7 +2,7 @@
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { safeNotePath } = require("../orbit-core/storage/vault-paths");
+const { atomicWriteFile, safeNotePath } = require("../orbit-core/storage/vault-paths");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
@@ -11,9 +11,10 @@ const {
   assertPhysicalPath, within, inScope, validateScope, loginList,
   splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers,
 } = require("./markdown");
-const { assertCanEdit, canEdit } = require("./permissions");
+const { NOT_LOADED, assertCanEdit, canEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
+const { DOCUMENTS_CHANGED, readDocument, taskStoreOf } = require("../orbit-core/collab/document-store");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
 const { todayIso } = require("../orbit-core/runtime/dates");
 
@@ -26,10 +27,9 @@ const accountStateMod = () => require("./account-state");
 const relevanceMod = () => require("./relevance");
 const compactMod = () => require("./history-compact");
 const taskGraphMod = () => require("./task-graph");
+const unsettledMod = () => require("./unsettled-tasks");
 const stable = v => historyMod().stable(v);
 
-let _unified = null;
-const unifiedStore = () => (_unified ||= require("../orbit-core/storage/unified-store"));
 const ORDER_RANK = new Map(ORDER.map((k, i) => [k, i]));
 const propertyRank = k => ORDER_RANK.get(k) ?? ORDER.length;
 const fail = msg => { throw new Error(msg); };
@@ -96,8 +96,8 @@ const stripMarkers = s => String(s).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "
 const historyPath = p => typeof p === "string" && (within(p, place("history")) || within(p, place("historyPacks")));
 const deltaSize = d => d.changed.length + d.removed.length + (d.headsOnly?.length || 0);
 const frozenDelta = d => Object.freeze(Object.fromEntries(Object.entries(d).map(([k, list]) => [k, Object.freeze([...list])])));
+const pulledNotes = d => ([d?.added, d?.modified].every(Array.isArray) ? [...d.added, ...d.modified].filter(p => typeof p === "string" && /\.md$/i.test(p)) : null);
 const invalidPatch = msg => Object.assign(new Error(msg), { code: "INVALID_ARGUMENT" });
-const hasLegacyOrbit = fm => Boolean(fm && typeof fm === "object" && Object.keys(fm).some(k => k.startsWith("orbit_")));
 const namesPeople = (raw, aliases = []) => raw.includes("@") || PEOPLE_KEY_RE.test(raw) || aliases.some(a => raw.includes(a));
 const memberAliasesOf = members => (members || []).flatMap(m => (Array.isArray(m?.aliases) ? m.aliases : [])).filter(a => typeof a === "string" && a.trim()).map(a => a.trim());
 
@@ -380,7 +380,7 @@ class WorkspaceService {
       storeReadyFor: "", writtenParses: new Map(), sourceCacheTimer: null, sourceCacheDirty: false, sourceCacheWrite: null,
       quarantine: new Map(), vaultGeneration: 0, relationMemo: new WeakMap(), projections: new WeakMap(),
       recorded: { archived: new Set(), deleted: new Set() }, packTimer: null, packStarted: false, packResult: null,
-      repairTimer: null, movesSeen: 0, parentTitles: null, _taskStore: null, _docMetaCache: new Map(),
+      repairTimer: null, movesSeen: 0, parentTitles: null, outdated: new Set(),
     });
     this.firstPublication = new Promise(resolve => { this.firstPublished = resolve; });
   }
@@ -395,6 +395,7 @@ class WorkspaceService {
     }));
   }
   set historyStore(v) { this._historyStore = v; }
+  get unsettled() { return (this._unsettled ||= new (unsettledMod().UnsettledTasks)()); }
   fileAt(p) { return this.vault.getAbstractFileByPath(p); }
   warn(ev, d) { this.plugin.logger?.warn?.(ev, d); }
   localFile(name) { return `${this.plugin.manifest?.dir || `${this.vault.configDir || ".obsidian"}/plugins/orbit-identity`}/${name}`; }
@@ -418,17 +419,22 @@ class WorkspaceService {
     }
     return this[field];
   }
-  taskStore() {
-    if (!this._taskStore) {
-      this._taskStore = unifiedStore().createUnifiedStore({
-        adapter: this.adapter, folderOf: col => place(col),
-        actor: () => this.actor || "", device: () => accountStateMod().deviceIdOf(this.app) || "local",
-        cacheFile: this.localFile("tasks-db.cache.json"),
-      });
-    }
-    return this._taskStore;
+  recordedOf(path, fm, earlier = null) {
+    const doc = readDocument(this.app, path, fm);
+    return doc.state === "loading" ? earlier : doc.revision ? doc : null;
   }
-  docMetaOf(path) { return this._taskStore?.getDocMeta?.(path) || this._docMetaCache.get(path) || null; }
+  documentsChanged(paths = null) {
+    if (this.disposed || taskStoreOf(this.app)?.state === "loading") return;
+    const asParsed = p => { const doc = readDocument(this.app, p); return doc.state !== "loading" && doc.revision === (this.parsed.get(p).recorded?.revision || ""); };
+    for (const p of paths || [...this.parsed?.keys() || []].filter(p => !asParsed(p))) {
+      const namesake = this.records.get(readDocument(this.app, p).documentId)?.source.path;
+      for (const page of [p, namesake]) if (page) this.outdated.add(page);
+    }
+    if (this.outdated.size) this.schedule();
+  }
+  scanPage(path, raw, members, { yaml = parseYaml, recorded = this.recordedOf(path, splitFrontmatter(raw, yaml).properties), ...hashes } = {}) {
+    return scanMarkdown(path, raw, yaml, members, { ...hashes, recorded, taken: id => taskStoreOf(this.app)?.documentIdTaken(id, path) === true });
+  }
   members() {
     return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.()
       || [...this.roster, ...this.journal.list("member").map(r => ({ id: r.id, ...r.values }))];
@@ -453,6 +459,7 @@ class WorkspaceService {
       owner: v.owner || "", permission: v.permission || "team",
       editors: Array.isArray(v.editors) ? v.editors : [],
       assignees: Array.isArray(source.assignees) ? source.assignees : (Array.isArray(v.assignees) ? v.assignees : []),
+      ...(source.state ? { state: source.state } : {}),
     };
   }
   accessVerdict(action, path, { doc, to, actor = this.actor } = {}) {
@@ -461,6 +468,7 @@ class WorkspaceService {
   }
   accessDenied(v) { return Boolean(v && !v.ok && (v.enforced || ["loading", "protected", "manage", "unknown"].includes(v.reason))); }
   assertAccess(action, path, opts = {}) {
+    if (typeof this.plugin.access?.assert === "function") return this.plugin.access.assert(action, path, opts);
     const v = this.accessVerdict(action, path, opts);
     if (!this.accessDenied(v)) return;
     const host = this.plugin.access, owners = Array.isArray(v.owners) && v.owners.length ? ` (${v.owners.map(id => `@${id}`).join(", ")})` : "";
@@ -706,6 +714,7 @@ class WorkspaceService {
       catch (e) { this.warn("workspace.store-check-failed", { error: e?.message || "Error" }); }
     }
     void this.loadArchived();
+    this.documentsChanged();
     await this.scan();
     this.schedulePacking();
   }
@@ -720,6 +729,7 @@ class WorkspaceService {
       if (this.allowedSource(f.path)) this.schedule();
     }));
     reg(this.vault.on("modify", f => {
+      if (historyPath(f.path)) this.historyStore.invalidate?.(f.path);
       this.boardFileChanged(f.path);
       if (f.path === place("scope")) return onScope();
       if (this.allowedSource(f.path) || f.path === this.scope.rosterSource) this.schedule();
@@ -746,7 +756,9 @@ class WorkspaceService {
       if (this.allowedSource(Array.isArray(f.children) ? `${f.path}/orbit-scope-probe.md` : f.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, f.path, f)) this.schedule();
     }));
+    reg(this.app.workspace.on("orbit-sync:pulling", d => { if (!this.disposed) this.unsettled.pullBegins(pulledNotes(d)); }));
     reg(this.app.workspace.on("orbit-sync:pulled", d => this.pulled(d)));
+    reg(this.app.workspace.on(DOCUMENTS_CHANGED, d => this.documentsChanged(d?.paths)));
     reg(this.app.workspace.on("orbit-identity:lifecycle", () => { if (!this.disposed) this.schedule(); }));
     reg(this.app.workspace.on("orbit-moves:changed", () => {
       if (this.disposed) return;
@@ -763,11 +775,11 @@ class WorkspaceService {
   }
   pulled(detail) {
     if (this.disposed || !detail || typeof detail !== "object") return;
+    const notes = pulledNotes(detail);
+    this.unsettled.pullEnds(notes, { failed: notes?.length === 0 && Boolean(detail.after) && detail.after === detail.before });
     const pick = keys => keys.flatMap(k => (Array.isArray(detail[k]) ? detail[k] : []));
     const allPaths = pick(["added", "modified", "deleted", "changed"]);
     if (allPaths.some(historyPath)) this.historyStore.invalidate?.();
-    const dbPaths = allPaths.filter(p => typeof p === "string" && within(p, place("tasksDb")));
-    if (dbPaths.length && this._taskStore) void this._taskStore.invalidate(dbPaths).catch(() => {});
     const named = pick(["added", "modified", "deleted"]).filter(p => typeof p === "string" && /\.md$/i.test(p));
     if (!named.length) return;
     for (const p of named) this.forcedPaths.add(p);
@@ -780,7 +792,6 @@ class WorkspaceService {
   vaultChanged(p, f = null, { removed = false } = {}) {
     if (typeof p === "string" && !inStore(p) && !hiddenPath(p) && this.couldHoldSources(p, f)) this.vaultGeneration++;
     if (historyPath(p)) { if (removed) this.historyStore.invalidate?.(); else this.historyStore.invalidate?.(p); }
-    if (typeof p === "string" && this._taskStore && within(p, place("tasksDb"))) void this._taskStore.invalidate([p]).catch(() => {});
     this.boardFileChanged(p);
   }
   storeEntryRemoved(p, f = null) {
@@ -956,7 +967,7 @@ class WorkspaceService {
     if (this.disposed || this.plugin.storeMoving) return Promise.resolve();
     if (this.running) { this.pending = true; return this.running; }
     this.running = (async () => {
-      do { this.pending = false; await this.scanOnce(); } while (this.pending && !this.disposed);
+      do { this.pending = false; await this.scanOnce(); if (!this.pending) await this.settleTasks(); } while (this.pending && !this.disposed);
     })().catch(e => { this.fail(e); throw e; }).finally(() => { this.running = null; });
     return this.running;
   }
@@ -1006,7 +1017,7 @@ class WorkspaceService {
     const generation = this.scopeLoad || 0;
     const scopeChanged = () => Boolean(this.scopeError) || generation !== (this.scopeLoad || 0);
     const checkScope = () => { if (scopeChanged()) fail(this.scopeError || "Watched scope changed during scanning. Refresh before continuing."); };
-    const moved = this.movedPaths = new Set(), left = p => [...moved].some(pre => within(p, pre));
+    const moved = this.movedPaths = new Set(), left = p => [...moved].some(pre => within(p, pre)), landed = this.unsettled.landed();
     await this.syncRoster();
     checkScope();
     const sourceFiles = this.vault.getMarkdownFiles().filter(f => this.allowedSource(f.path));
@@ -1020,7 +1031,7 @@ class WorkspaceService {
     let parseChanged = false, rescan = false;
     const leftOnDisk = p => { moved.add(p); this.goneOnDisk.add(p); if (!goneBefore.has(p)) rescan = true; };
     for (const p of [...parsed.keys()]) if (!listedPaths.has(p)) { parsed.delete(p); parseChanged = true; }
-    for (const p of [...this.writtenParses.keys()]) if (!listedPaths.has(p)) this.writtenParses.delete(p);
+    for (const paths of [this.writtenParses, this.outdated]) for (const p of [...paths.keys()]) if (!listedPaths.has(p)) paths.delete(p);
     const results = new Array(sourceFiles.length), failed = new Map(), misses = [];
     for (let index = 0; index < sourceFiles.length; index++) {
       if (this.disposed) return;
@@ -1028,8 +1039,8 @@ class WorkspaceService {
       const file = sourceFiles[index], listed = file.path;
       try {
         if (file.stat.size > this.scope.maxFileBytes) fail("Source exceeds 1 MiB; narrow or split it.");
-        const p = file.path, stamp = stampOf(file.stat, true), earlier = parsed.get(p) || null, metaAt = this.docMetaOf(p)?.updatedAt || "";
-        const hit = stamp && earlier?.stamp === stamp && (earlier.metaAt || "") === metaAt && fits(earlier) && !forced.has(p);
+        const p = file.path, stamp = stampOf(file.stat, true), earlier = parsed.get(p) || null;
+        const hit = stamp && earlier?.stamp === stamp && fits(earlier) && !forced.has(p) && !this.outdated.has(p);
         if (!hit) { parsed.delete(p); misses.push({ index, file, path: p, listed, stamp, earlier }); }
         else {
           if (this.fileAt(p) !== file) fail("Source moved or was replaced during scanning; refresh the scope.");
@@ -1054,11 +1065,10 @@ class WorkspaceService {
           checkScope();
           if (file.path !== p || this.fileAt(p) !== file || !this.allowedSource(p)) fail("Source moved or was replaced during scanning; refresh the scope.");
           if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) fail("Source exceeds 1 MiB; narrow or split it.");
-          const rawHash = digest(raw), metaAt = this.docMetaOf(p)?.updatedAt || "";
-          const reuse = earlier?.signature === rawHash && (earlier.metaAt || "") === metaAt && fits(earlier);
+          const rawHash = digest(raw), outdated = this.outdated.delete(p), reuse = !outdated && earlier?.signature === rawHash && fits(earlier);
           const parse = reuse
             ? this.reusedParse(earlier, stamp, file)
-            : this.parseSource(p, raw, rawHash, { stamp, file, context, layout, members, aliases, metaAt });
+            : this.parseSource(p, raw, rawHash, { stamp, file, context, layout, members, aliases, earlier });
           if (stamp && stampOf(file.stat, true) === stamp) { parsed.set(p, parse); parseChanged = true; }
           if (isPersonalTaskPath(p)) this.personalPaths.add(p);
           results[index] = { path: p, parse };
@@ -1076,7 +1086,7 @@ class WorkspaceService {
     }
     const entries = results.filter(Boolean);
     const keyOf = () => digest(
-      `${context}\0${entries.filter(e => !failed.has(e.path) && !left(e.path)).map(e => `${e.path}\0${e.parse.signature}${e.parse.metaAt ? `\0${e.parse.metaAt}` : ""}`).join("\0")}\0\0`
+      `${context}\0${entries.filter(e => !failed.has(e.path) && !left(e.path)).map(e => `${e.path}\0${e.parse.signature}${e.parse.recorded ? `\0${e.parse.recorded.revision}` : ""}`).join("\0")}\0\0`
       + `${[...failed].filter(([p]) => !left(p)).map(([p, prob]) => `${p}\0${prob.message}\0${this.files.get(p) || ""}`).join("\0")}`,
     );
     let journalRevision;
@@ -1087,22 +1097,49 @@ class WorkspaceService {
     const proseOnly = listingHeld ? this.proseOnlyEntries(entries) : null;
     const same = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
     let change = {};
-    const reconciled = new Set();
     if (!same && proseOnly?.length) change = this.applyProseOnly(proseOnly, entries, context, keyOf);
     else if (!same) {
       change = await this.commitScanEntries({
-        entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope, reconciled,
+        entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope,
       });
     }
     this.diagnostics = [];
     this.publish(change);
-    for (const p of forced) if (!reconciled.has(p)) this.forcedPaths.delete(p);
+    for (const p of forced) this.forcedPaths.delete(p);
+    this.unsettled.indexed(landed.filter(([p]) => !this.quarantine.has(p)));
     if (parseChanged) this.sourceCacheChanged();
     if (this.actor && (!(same || change.records === EMPTY_RECORDS) || !this.settled || this.flushPlan)) this.schedulePersist();
     if (rescan) this.schedule();
   }
 
-  async commitScanEntries({ entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope, reconciled }) {
+  async settleTasks() {
+    const { unsettled } = this, open = unsettled.open(this.records), written = new Set(), told = open.length > 0 && require("./sync-hold").syncRuns(this.app);
+    let next = Infinity;
+    for (const { record, status, task } of open) {
+      const p = record.source.path, doc = this.documents.get(p), actor = this.actor;
+      if (this.disposed || written.has(p) || this.quarantine.has(p) || (!(told && task.madeHere) && doc?.values.owner !== actor)) continue;
+      let wait = unsettled.waits(task);
+      if (!wait) {
+        await this.readyAccess();
+        if (!canEdit(record, actor, { admin: false }) || !canEdit(doc, actor) || this.accessDenied(this.accessVerdict("edit", p, { doc: this.accessDoc(doc), actor }))) continue;
+        try {
+          this.assertSourceEditor(record);
+          unsettled.tried(task);
+          await this.writeManaged(record, { status }, "native-bases-reconcile", null);
+          written.add(p);
+          this.forcedPaths.add(p);
+          this.pending = true;
+        } catch (e) {
+          wait = unsettled.waits(task) || unsettledMod().BLOCKED_WAIT_MS;
+          if (wait === Infinity) this.warn("workspace.settle-failed", { path: p, error: errMsg(e) });
+        }
+      }
+      if (wait) next = Math.min(next, wait);
+    }
+    if (next < Infinity) this.armTimer("settleTimer", next, () => { void this.scan().catch(() => {}); });
+  }
+
+  async commitScanEntries({ entries, failed, moved, left, context, layout, generation, journalRevision, keyOf, checkScope }) {
     const next = new Map(), signatures = new Map(), documents = new Map();
     const keepPrior = p => {
       for (const [id, r] of next) if (r.source.path === p) next.delete(id);
@@ -1143,32 +1180,19 @@ class WorkspaceService {
         depths.set(r, depth);
       }
     }
-    const disagreements = new Map();
+    const { unsettled } = this, first = this.restored || this.publishedLayout === null;
     for (const r of [...next.values()]) {
       const before = this.records.get(r.id), p = r.source.path;
-      if (!r.source.managed || !before || before === r || failed.has(p) || disagreements.has(p) || reconciled.has(p)) continue;
-      if (before.source.documentHash === r.source.documentHash || left(p)) continue;
-      const boxChg = r.source.checkbox !== before.source.checkbox, stChg = r.values.status !== before.values.status;
-      const mismatch = (r.values.status === "done") !== (r.source.checkStatus === "done");
-      if (boxChg && stChg && mismatch) { disagreements.set(p, "checkbox and status changed incompatibly; review both values."); continue; }
-      const reposition = r.source.personal && stChg && r.source.section !== r.values.status;
-      if ((boxChg !== stChg && mismatch) || reposition) {
-        if (!canEdit(r, this.actor, { admin: false }) || this.accessDenied(this.accessVerdict("edit", p, { doc: this.accessDoc(documents.get(p)), actor: this.actor }))) continue;
-        try {
-          await this.writeManaged(r, { status: boxChg && !stChg && mismatch ? r.source.checkStatus : r.values.status }, "native-bases-reconcile", null);
-          reconciled.add(p);
-          keepPrior(p);
-          this.forcedPaths.add(p);
-          this.pending = true;
-        } catch (e) { disagreements.set(p, e.message); }
-      }
+      if (!r.source.managed || failed.has(p) || left(p)) continue;
+      const madeHere = !first && Boolean(before) && !unsettled.arrived(p);
+      if (!unsettled.read(r, before, { madeHere })) quarantine(p, "reconcile", "checkbox and status changed incompatibly; review both values.");
     }
-    for (const [p, msg] of disagreements) quarantine(p, "reconcile", msg);
     for (const [id, r] of next) if (left(r.source.path)) next.delete(id);
     for (const p of [...signatures.keys()]) if (left(p)) { signatures.delete(p); documents.delete(p); }
     for (const p of [...failed.keys()]) if (left(p)) failed.delete(p);
     checkScope();
-    const key = reconciled.size ? "" : keyOf(), since = new Date().toISOString();
+    unsettled.keep(next);
+    const key = keyOf(), since = new Date().toISOString();
     const prevRecs = this.records, prevDocs = this.documents, derivedBefore = new Map();
     for (const r of next.values()) if (prevRecs.get(r.id) === r) derivedBefore.set(r, derivedKey(r));
     for (const [r, depth] of depths) if (next.get(r.id) === r) { r.depth = depth; r.parentId = r.values.parentId || ""; }
@@ -1186,7 +1210,7 @@ class WorkspaceService {
     for (const [p, prob] of failed) if (!this.quarantine.has(p)) this.warn("workspace.quarantined", { path: p, stage: prob.stage });
     Object.assign(this, {
       records: next, files: signatures, documents, stateKey: key, journalSeen: journalRevision, queryCache: null,
-      lastCleanScan: !failed.size && !moved.size && !reconciled.size ? { context, entries } : null,
+      lastCleanScan: !failed.size && !moved.size ? { context, entries } : null,
     });
     const named = this.publishedLayout === layout && this.publishedGeneration === generation;
     const delta = named ? recordsDelta(prevRecs, next, derivedBefore) : null;
@@ -1250,39 +1274,40 @@ class WorkspaceService {
     if (earlier.document.file !== file) earlier.document = { ...earlier.document, file };
     return earlier;
   }
-  parseSource(path, raw, rawHash, { stamp, file, context, layout, members, aliases = memberAliasesOf(members), metaAt = this.docMetaOf(path)?.updatedAt || "" }) {
+  parseSource(path, raw, rawHash, { stamp, file, context, layout, members, aliases = memberAliasesOf(members), earlier = null }) {
     const lfHash = editorHashOf(raw, rawHash);
     let cachedYaml, yamlParsed = false;
     const onceYaml = text => (yamlParsed ? cachedYaml : (yamlParsed = true, cachedYaml = parseYaml(text)));
     const fm = splitFrontmatter(raw, onceYaml).properties;
-    const documentKey = fm.orbit_document_id || this.docMetaOf(path)?.documentId || "";
+    const recorded = this.recordedOf(path, fm, earlier?.recorded), documentKey = (recorded ? recorded.documentId : fm.orbit_document_id) || "";
     if (documentKey && !TASK_ID.test(documentKey)) fail("Invalid orbit_document_id; review the source identity.");
-    const records = this.takeWrittenParse(path, rawHash, context) || scanMarkdown(path, raw, onceYaml, members, { documentHash: rawHash, editorHash: lfHash });
+    const written = this.takeWrittenParse(path, rawHash, context, recorded?.revision || "");
+    const records = written || this.scanPage(path, raw, members, { yaml: onceYaml, recorded, documentHash: rawHash, editorHash: lfHash });
     return {
-      stamp, metaAt, records,
-      document: { ...this.documentSnapshot(path, raw, { fm, documentHash: rawHash, editorHash: lfHash }), documentKey, file },
+      stamp, recorded, records,
+      document: { ...this.documentSnapshot(path, raw, { fm, recorded, documentHash: rawHash, editorHash: lfHash }), documentKey, file },
       signature: rawHash, context: namesPeople(raw, aliases) ? context : layout,
     };
   }
-  takeWrittenParse(path, hash, context) {
+  takeWrittenParse(path, hash, context, revision) {
     const w = this.writtenParses.get(path);
     if (!w) return null;
     this.writtenParses.delete(path);
-    return w.hash === hash && w.context === context ? w.records : null;
+    return w.hash === hash && w.context === context && w.revision === revision ? w.records : null;
   }
-  rememberWrittenParse(path, text, records, members) {
-    this.writtenParses.set(path, { hash: digest(text), context: this.parseContext(members), records });
-    return records;
+  parseWritten(path, text, members) {
+    const recorded = this.recordedOf(path, splitFrontmatter(text, parseYaml).properties);
+    this.writtenParses.set(path, { hash: digest(text), context: this.parseContext(members), revision: recorded?.revision || "", records: this.scanPage(path, text, members, { recorded }) });
   }
   prepareWritten(path, next, members = this.members(), maxError = "Member task note exceeds 1 MiB.") {
     if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) fail(maxError);
-    this.rememberWrittenParse(path, next, scanMarkdown(path, next, parseYaml, members), members);
+    this.parseWritten(path, next, members);
     return next;
   }
   parsedRecords(path, raw, rawHash = digest(raw), members = this.members()) {
     const c = this.parsed?.get(path);
-    if (c && c.signature === rawHash && (c.context === this.parseContext(members) || c.context === this.layoutContext())) return c.records;
-    return scanMarkdown(path, raw, parseYaml, members);
+    if (c && c.signature === rawHash && (c.context === this.parseContext(members) || c.context === this.layoutContext()) && !this.outdated.has(path)) return c.records;
+    return this.scanPage(path, raw, members);
   }
   async goneFromDisk(path, error) {
     if (error?.code === "ENOENT" || !this.fileAt(path)) return true;
@@ -1349,7 +1374,7 @@ class WorkspaceService {
   }
   writeBaselineDisk(snapshot) {
     const p = this.localIndexPath(snapshot.observer);
-    return unifiedStore().atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
+    return atomicWriteFile(this.adapter, p, `${JSON.stringify(snapshot)}\n`, {
       queueKey: `baseline:${p}`, allowHiddenRoots: this.localHiddenRoots(),
     });
   }
@@ -1435,8 +1460,7 @@ class WorkspaceService {
     for (const [id, pair] of pairs) if (this.movedBetweenTaskFiles(pair)) pairs.delete(id);
     kept = kept.filter(id => !sameId(id) || pairs.has(id));
     if (pairs.size) {
-      let latest = new Map();
-      try { latest = await this.historyStore.latest([...pairs.keys()], actor); } catch (e) { this.warn("history.latest-failed", { error: e.message }); }
+      const latest = await this.historyStore.latest([...pairs.keys()], actor);
       kept = kept.filter(id => !pairs.has(id) || !latest.has(id) || !sameChange(latest.get(id), id, pairs.get(id)));
       check();
     }
@@ -1542,7 +1566,7 @@ class WorkspaceService {
       if (typeof fp !== "string" || typeof stamp !== "string" || typeof signature !== "string" || !Array.isArray(records) || !document || typeof document !== "object" || parsed.has(fp)) continue;
       const file = this.fileAt(fp);
       if (!(file instanceof TFile) || !this.allowedSource(fp) || records.some(r => !okRec(r, fp) || next.has(r.id))) continue;
-      const parse = { stamp, records, document: { ...document, file }, signature, context: namesMembers ? stored.context : layout };
+      const { recorded = null, ...known } = document, parse = { stamp, recorded, records, document: { ...known, file }, signature, context: namesMembers ? stored.context : layout };
       parsed.set(fp, parse);
       for (const r of records) next.set(r.id, r);
       files.set(fp, signature);
@@ -1585,11 +1609,11 @@ class WorkspaceService {
         if ((parse.context !== context && parse.context !== layout) || this.quarantine.has(fp) || typeof parse.stamp !== "string") continue;
         const records = parse.records.map(r => ({ ...r, childIds: undefined, progress: undefined, relatedIds: undefined }));
         const { values, assignees, source, documentKey } = parse.document;
-        entries.push([fp, parse.stamp, parse.signature, records, { values, assignees, source, documentKey }, parse.context === layout ? 0 : 1]);
+        entries.push([fp, parse.stamp, parse.signature, records, { values, assignees, source, documentKey, recorded: parse.recorded || undefined }, parse.context === layout ? 0 : 1]);
       }
       const text = `${JSON.stringify({ schema: 1, identity: this.sourceCacheIdentity(layout), context, entries })}\n`;
       if (Buffer.byteLength(text, "utf8") > 16777216) { this.warn("workspace.source-cache-too-large", { notes: entries.length }); return; }
-      await unifiedStore().atomicWriteFile(this.adapter, p, text, {
+      await atomicWriteFile(this.adapter, p, text, {
         queueKey: `source-cache:${p}`, allowHiddenRoots: this.localHiddenRoots(),
       });
     }).catch(e => { this.sourceCacheDirty = true; this.warn("workspace.source-cache-failed", { error: errName(e) }); });
@@ -1781,13 +1805,14 @@ class WorkspaceService {
     const boardKind = (personalMod().isPersonalTaskPath(path) || path.endsWith("/个人看板.md"))
       && require("../orbit-core/collab/board-page").boardNoteKind(raw, path.slice(path.lastIndexOf("/") + 1));
     const documentHash = pre?.documentHash ?? digest(raw), editorHash = pre?.editorHash ?? editorHashOf(raw, documentHash);
-    const meta = this.docMetaOf(path), priority = meta?.priority || fm.orbit_priority || undefined;
+    const recorded = pre?.recorded !== undefined ? pre.recorded : readDocument(this.app, path, fm), priority = recorded ? recorded.priority : fm.orbit_priority || undefined;
     return {
+      ...(recorded?.state === "loading" ? { state: recorded.state } : {}),
       values: {
-        owner: documentOwner(fm), authors: documentAuthors(fm), permission: meta?.permission || fm.orbit_permission || "team",
-        editors: loginList(meta?.editors ?? fm.orbit_editors), ...(priority !== undefined ? { priority } : {}),
+        owner: documentOwner(fm), authors: documentAuthors(fm), permission: recorded ? recorded.permission : fm.orbit_permission || "team",
+        editors: loginList(recorded ? [...recorded.editors] : fm.orbit_editors), ...(priority !== undefined ? { priority } : {}),
       },
-      assignees: loginList(meta?.assignees ?? fm.orbit_assignees),
+      assignees: loginList(recorded ? [...recorded.assignees] : fm.orbit_assignees),
       source: { path, documentHash, editorHash, ...(boardKind ? { boardKind } : {}) },
     };
   }
@@ -1920,8 +1945,8 @@ class WorkspaceService {
   assertActor(actor) { this.assertWrite(); if (this.actor !== actor) fail("Identity changed before the workspace write."); }
   assertEditorClean(p, expectedHash) {
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const view = leaf.view;
-      if (view.file?.path === p && view.editor?.getValue && digest(lfOf(view.editor.getValue())) !== expectedHash) {
+      const { view } = leaf, shown = view.file?.path !== p ? undefined : typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
+      if (typeof shown === "string" && digest(lfOf(shown)) !== expectedHash) {
         fail("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
       }
     }
@@ -2153,24 +2178,18 @@ class WorkspaceService {
       const file = this.fileAt(rec.source.path);
       if (!(file instanceof TFile) || !this.allowedSource(file.path) || this.diagnostics.length) fail("Source cannot be pinned safely.");
       this.assertEditDoc(file.path, this.documents.get(file.path), actor);
-      let pinnedHash, storedInDb = false;
+      let pinnedHash, frontmatter = null;
       const intent = await this.auditedProcess(file, {
         action: "pin-source", actor, taskId: id, rec, expectedHash: rec.source.documentHash,
         changedMsg: "Source document changed. Refresh before linking.",
       }, raw => {
         assertCanEdit(this.parsedRecords(file.path, raw).find(i => i.id === id), actor);
-        if (rec.source.structure === "document") {
-          const fm = splitFrontmatter(raw, parseYaml).properties;
-          if (!hasLegacyOrbit(fm)) { storedInDb = true; pinnedHash = digest(raw); return raw; }
-          const next = patchProperties(raw, { orbit_document_id: rec.id }, this.propertyOptions(file.path));
-          pinnedHash = digest(next);
-          return next;
-        }
-        const next = patchBlock(raw, rec, {}, false, this.members());
+        if (rec.source.structure === "document") frontmatter = splitFrontmatter(raw, parseYaml).properties;
+        const next = frontmatter ? raw : patchBlock(raw, rec, {}, false, this.members());
         pinnedHash = digest(next);
         return next;
       });
-      if (storedInDb) this._docMetaCache.set(file.path, await this.taskStore().setDocMeta(file.path, { documentId: rec.id }));
+      if (frontmatter) await this.saveRecorded(file.path, { documentId: rec.id }, { frontmatter });
       await this.audit({ action: "pin-source-completed", actor, taskId: id, intent, path: file.path });
       await this.scan();
       const pinned = this.get(id);
@@ -2337,10 +2356,10 @@ class WorkspaceService {
     if (!(liveFile instanceof TFile) || !this.allowedSource(live)) return 0;
     const liveRec = [...this.records.values()].find(r => r.source.path === live);
     if (liveRec) this.assertSourceEditor(liveRec, liveFile, actor);
-    const { parsePersonalTasks, removeBlocks } = personalMod();
+    const { parsePersonalTasks, removeBlocks, sameTaskBlock } = personalMod();
     const rawLive = await this.vault.read(liveFile), liveParsed = parsePersonalTasks(rawLive);
     if (!liveParsed || this.documentSnapshot(live, rawLive).values.owner !== actor) return 0;
-    const liveData = new Map(liveParsed.tasks.map(task => [task.data.id, task.data]));
+    const liveTasks = new Map(liveParsed.tasks.map(task => [task.data.id, task]));
     let healed = 0;
     for (const page of pages) {
       const pageFile = this.fileAt(page);
@@ -2356,7 +2375,7 @@ class WorkspaceService {
         this.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
         const parsed = parsePersonalTasks(rawPage);
         if (!parsed) continue;
-        const dupIds = parsed.tasks.filter(t => liveData.has(t.data.id) && stable(liveData.get(t.data.id)) === stable(t.data)).map(t => t.data.id);
+        const dupIds = parsed.tasks.filter(t => liveTasks.has(t.data.id) && sameTaskBlock(liveTasks.get(t.data.id), t)).map(t => t.data.id);
         if (!dupIds.length) continue;
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
@@ -2494,7 +2513,7 @@ class WorkspaceService {
     await this.rolledAt(actor);
     this.rollTimes[actor] = now;
     try {
-      await unifiedStore().atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
+      await atomicWriteFile(this.adapter, this.localFile("rollover.json"), `${JSON.stringify({ schema: 1, last: this.rollTimes })}\n`, {
         allowHiddenRoots: this.localHiddenRoots(),
       });
     } catch {}
@@ -2590,7 +2609,7 @@ class WorkspaceService {
     this.assertActor(actor);
     await this.readyAccess();
     if (!ids.length) return;
-    const { isRolledTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, updatePersonalTask } = personalMod();
+    const { isRolledTaskPath, parsePersonalTasks, removeBlocks, insertBlocks, sameTaskBlock, updatePersonalTask } = personalMod();
     const fromFile = this.fileAt(from), toFile = this.fileAt(to), first = this.records.get(ids[0]), members = this.members();
     if (!first || ids.some(id => this.records.get(id)?.source.path !== from)) fail("A task to move is no longer in its note.");
     this.assertSourceEditor(first, fromFile, actor);
@@ -2610,8 +2629,8 @@ class WorkspaceService {
       if (toFile) { this.assertSourceEditor(toDoc, toFile, actor); assertCanEdit(toDoc, actor); this.assertEditDoc(to, toDoc, actor); }
       else this.assertAccess("create", to, { actor });
       const base = rawTo ?? this.rolledDocument(fromDoc.values.owner || actor, to, rawFrom.includes("\r\n") ? "\r\n" : "\n");
-      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(t => [t.data.id, t.data])), taken = removeBlocks(rawFrom, ids);
-      for (const b of taken.blocks) if (there.has(b.data.id) && stable(there.get(b.data.id)) !== stable(b.data)) {
+      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(t => [t.data.id, t])), taken = removeBlocks(rawFrom, ids);
+      for (const b of taken.blocks) if (there.has(b.data.id) && !sameTaskBlock(there.get(b.data.id), b)) {
         fail("A task is in both member task notes with different data; both are kept for review.");
       }
       const fresh = taken.blocks.filter(b => !there.has(b.data.id)), moved = new Set(ids), title = id => this.records.get(id)?.values.title;
@@ -2799,44 +2818,40 @@ class WorkspaceService {
       return fm;
     };
     this.assertSourceEditor(snapshot, file, actor);
-    const initialFm = checkAuthor(raw);
+    checkAuthor(raw);
     const intent = await this.audit({ action: "document-properties-intent", actor, path, patch });
-    const metaPatch = {};
-    for (const k of ["priority", "permission", "editors", "decisionId"]) if (patch[k] !== undefined) metaPatch[k] = patch[k];
-    if (patch.assignees !== undefined || patch.assignee !== undefined) metaPatch.assignees = loginList(patch.assignees ?? patch.assignee);
-    let resultHash = expectedHash;
-    if (!hasLegacyOrbit(initialFm)) {
+    const recorded = {}, changes = {};
+    for (const [k, v] of Object.entries(patch)) if (["priority", "permission", "editors", "decisionId"].includes(k)) recorded[k] = v; else if (MAP[k]) changes[MAP[k]] = v;
+    if (patch.assignees !== undefined || patch.assignee !== undefined) recorded.assignees = loginList(patch.assignees ?? patch.assignee);
+    const check = cur => {
       this.assertSourceEditor(snapshot, file, actor);
       options.beforeWrite?.();
-      const cur = await this.vault.read(file);
       if (digest(cur) !== expectedHash) fail("Document changed; refresh before editing properties.");
-      checkAuthor(cur);
-      this._docMetaCache.set(path, await this.taskStore().setDocMeta(path, metaPatch));
-      this.forcedPaths.add(path);
-    } else {
+      return checkAuthor(cur);
+    };
+    const frontmatter = check(await this.vault.read(file)), whole = this.parsedRecords(path, raw).find(i => i.source.structure === "document");
+    if (whole && !whole.source.stable) recorded.documentId = whole.id;
+    let documentHash = expectedHash;
+    const saved = Object.keys(recorded).length ? await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter }) : readDocument(this.app, path, frontmatter);
+    if (Object.keys(changes).length) {
       await this.vault.process(file, cur => {
-        this.assertSourceEditor(snapshot, file, actor);
-        options.beforeWrite?.();
-        if (digest(cur) !== expectedHash) fail("Document changed; refresh before editing properties.");
-        checkAuthor(cur);
-        const changes = Object.fromEntries(Object.entries(patch).filter(([k]) => MAP[k]).map(([k, v]) => [MAP[k], v]));
-        if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
-        const task = this.parsedRecords(path, cur).find(i => i.source.structure === "document");
-        if (task && !task.source.stable) changes.orbit_document_id = task.id;
-        changes.updated = todayIso();
-        const next = patchProperties(cur, changes, this.propertyOptions(path)), members = this.members();
-        this.rememberWrittenParse(path, next, scanMarkdown(path, next, parseYaml, members), members);
-        resultHash = digest(next);
+        check(cur);
+        const next = patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
+        this.parseWritten(path, next, this.members());
+        documentHash = digest(next);
         return next;
       });
-      if (this._taskStore && Object.keys(metaPatch).length) {
-        const saved = await this._taskStore.setDocMeta(path, metaPatch).catch(() => null);
-        if (saved) this._docMetaCache.set(path, saved);
-      }
     }
     await this.audit({ action: "document-properties-completed", actor, path, intent });
     await this.scan();
-    return { path, documentHash: resultHash };
+    return { path, documentHash, policyRevision: saved.revision };
+  }
+  async saveRecorded(path, patch, options) {
+    const store = taskStoreOf(this.app);
+    if (!store) throw Object.assign(new Error(NOT_LOADED), { code: "NOT_READY" });
+    const saved = await store.saveDocument(path, patch, options);
+    this.outdated.add(path);
+    return saved;
   }
   async exportCanvas(ids, { title = "Orbit tasks" } = {}) {
     this.assertWrite();
@@ -2874,14 +2889,13 @@ class WorkspaceService {
   }
   dispose() {
     this.disposed = true;
-    for (const k of ["timer", "packTimer", "repairTimer", "boardTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer"]) {
+    for (const k of ["timer", "settleTimer", "packTimer", "repairTimer", "boardTimer", "baselineTimer", "persistRetryTimer", "sourceCacheTimer"]) {
       clearTimeout(this[k]);
       this[k] = null;
     }
     void this.writeSourceCache();
     void this.flushHistory({ final: true }).catch(() => {}).finally(() => this.flushBaseline());
     void this._historyStore?.dispose?.()?.catch?.(() => {});
-    this._taskStore?.dispose?.();
   }
 }
 

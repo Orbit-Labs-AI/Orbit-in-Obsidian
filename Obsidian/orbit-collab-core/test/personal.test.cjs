@@ -3,6 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
+const { openTaskStore, readDocument } = require("../../orbit-core/collab/document-store");
 const md = require("../markdown"), personal = require("../personal-tasks"), core = require("../core");
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
@@ -14,7 +15,8 @@ function fixture(entries = {}, initialActor = "alice") {
   const put = (p, raw) => { files.set(p, raw); if (!objects.has(p)) objects.set(p, new TFile(p, raw)); objects.get(p).stat.size = Buffer.byteLength(raw); };
   for (const [p, raw] of Object.entries(entries)) put(p, raw);
   const adapter = { exists: async p => files.has(p) || folders.has(p), read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing"); return files.get(p); },
-    write: async (p, raw) => { put(p, raw); writes.push(p); }, rename: async (from, to) => { put(to, files.get(from)); files.delete(from); objects.delete(from); }, list: async p => ({ files: [...files.keys()].filter(file => file.startsWith(`${p}/`) && !file.slice(p.length + 1).includes("/")), folders: [] }) };
+    write: async (p, raw) => { put(p, raw); writes.push(p); }, rename: async (from, to) => { put(to, files.get(from)); files.delete(from); objects.delete(from); }, append: async (p, text) => { put(p, (files.get(p) || "") + text); writes.push(p); },
+    list: async p => { const inside = [...files.keys()].filter(f => f.startsWith(`${p}/`)).map(f => f.slice(p.length + 1)); return { files: inside.filter(f => !f.includes("/")).map(f => `${p}/${f}`), folders: [...new Set(inside.filter(f => f.includes("/")).map(f => `${p}/${f.split("/")[0]}`))] }; } };
   const vault = { adapter, getMarkdownFiles: () => [...objects.values()].filter(file => file.extension === "md"), getAbstractFileByPath: p => objects.get(p) || null,
     read: file => adapter.read(file.path), createFolder: async p => folders.add(p), on: () => ({}),
     create: async (p, raw) => { if (files.has(p)) throw new Error("Exists"); put(p, raw); writes.push(p); return objects.get(p); },
@@ -23,6 +25,7 @@ function fixture(entries = {}, initialActor = "alice") {
   const plugin = { app, getActor: () => actor, validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); },
     registerEvent() {}, getMembers: () => [{ id: "alice", label: "Alice A" }, { id: "bob", label: "Bob B" }],
     extension: { async ensureMemberFolders(login) { folderCalls.push(login); const tasksPath = memberPath(login), memberFolder = tasksPath.slice(0, tasksPath.lastIndexOf("/")); folders.add(memberFolder); return { memberFolder, tasksPath, weeklyFolder: `团队/进展汇报/周报/${login}`, boardPath: `${memberFolder}/看板.md` }; } } };
+  openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
   plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
   service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
@@ -125,7 +128,7 @@ test("an explicitly restricted member document is not bypassed by appending a ne
   const p = memberPath("bob"), raw = fm({ orbit_author: "bob", orbit_permission: "owner" }, "Manual member content\n");
   const f = fixture({ [p]: raw });
   await assert.rejects(f.service.createTask({ title: "Do not append", assignees: ["bob"] }), /permission/); assert.equal(f.files.get(p), raw);
-  const uncertain = fixture({ "Notes/doc.md": fm({ author: "Alice Smith" }, "Manual") });
+  const uncertain = fixture({ "Notes/doc.md": fm({ author: "Alice Smith" }, "Manual") }); await uncertain.service.scan();
   const unchanged = uncertain.files.get("Notes/doc.md");
   await assert.rejects(uncertain.service.updateDocument("Notes/doc.md", { permission: "owner" }, md.digest(unchanged)), /Only the owner can change permissions/);
   assert.equal(uncertain.files.get("Notes/doc.md"), unchanged);
@@ -216,17 +219,29 @@ test("legacy managed notes and inline todos retain their original location and g
   f.as("bob"); await assert.rejects(update(f, id, { status: "todo" }), /permission/);
 });
 
-test("document permissions are owner-only and use full-document CAS without reformatting other JSON/YAML fields", async () => {
-  const raw = '---\n{ "orbit_author" : "alice", "custom" : [1, 2], "orbit_priority" : "low" }\n---\n# Manual\n\nParagraph @bob\n';
+test("document permissions are owner-only, are recorded beside the page and never in it, and use full-document CAS", async () => {
+  const raw = '---\n{ "orbit_author" : "alice", "custom" : [1, 2], "orbit_priority" : "low" }\n---\n# Manual\n\nParagraph @bob\n', edited = `${raw}More\n`;
   const f = fixture({ "Notes/doc.md": raw }); await f.service.scan();
+  const facts = () => { const { permission, priority, editors } = readDocument(f.app, "Notes/doc.md", { orbit_author: "alice", orbit_priority: "low" }); return [permission, priority, editors]; };
   const result = await f.service.updateDocument("Notes/doc.md", { priority: "urgent", permission: "owner", editors: ["bob"] }, md.digest(raw));
-  const changed = f.files.get("Notes/doc.md"); assert.equal(result.documentHash, md.digest(changed));
-  assert.ok(changed.includes('"custom" : [1, 2]')); assert.ok(changed.endsWith("# Manual\n\nParagraph @bob\n"));
-  assert.equal(md.splitFrontmatter(changed, parseYaml).properties.orbit_permission, "owner");
+  assert.deepEqual([f.files.get("Notes/doc.md"), result.documentHash, facts()], [raw, md.digest(raw), ["owner", "urgent", ["bob"]]]);
+  f.put("Notes/doc.md", edited);
   await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(raw)), /changed/);
-  f.as("bob"); await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(changed)), /permission/);
+  f.as("bob"); await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(edited)), /permission/);
   f.as("alice"); const audit = f.service.audit.bind(f.service); f.service.audit = async data => { const id = await audit(data); f.as("bob"); return id; };
-  await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(changed)), /Identity changed/); assert.equal(f.files.get("Notes/doc.md"), changed);
+  await assert.rejects(f.service.updateDocument("Notes/doc.md", { priority: "low" }, md.digest(edited)), /Identity changed/);
+  assert.deepEqual([f.files.get("Notes/doc.md"), facts()], [edited, ["owner", "urgent", ["bob"]]]);
+});
+
+test("the execution properties of a document task stay in its page, without reformatting other JSON/YAML fields", async () => {
+  const raw = '---\n{ "orbit_kind" : "document-task", "orbit_author" : "alice", "custom" : [1, 2] }\n---\n# Manual\n\nParagraph @bob\n';
+  const f = fixture({ "Notes/doc.md": raw }); await f.service.scan();
+  const result = await f.service.updateDocument("Notes/doc.md", { status: "in-review", priority: "high" }, md.digest(raw)), changed = f.files.get("Notes/doc.md");
+  const { orbit_status: status, orbit_priority: priority } = md.splitFrontmatter(changed, parseYaml).properties;
+  assert.deepEqual([result.documentHash, status, priority], [md.digest(changed), "in-review", undefined]);
+  assert.ok(changed.includes('"custom" : [1, 2]') && changed.endsWith("# Manual\n\nParagraph @bob\n"));
+  const { values } = f.service.list().find(item => item.nativeKind === "document-task");
+  assert.deepEqual([values.status, values.priority], ["in-review", "high"]);
 });
 
 test("inline todos under an assigned section remain editable without treating the structural heading as a task relation", async () => {

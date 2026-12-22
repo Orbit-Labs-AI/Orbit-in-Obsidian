@@ -5,6 +5,7 @@ const { STRINGS, lang } = require('./strings');
 const { protectedLines, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
+const EDITOR_BUFFER = Symbol('fileless editor');
 const STEP = 80;
 const DEAD_ZONE = 3;
 const UNREADABLE = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
@@ -36,16 +37,17 @@ function isManagedVault(plugin) {
 
 const resizable = (host) => Boolean(host.orbitCard?.where?.view || /\.md$/i.test(host.orbitCard?.where?.sourcePath || ''));
 
-function notePath(host) {
-  const w = host.orbitCard?.where;
-  if (!w) return '';
-  if (w.view) return tryGet(() => w.view.state.field(editorInfoField, false)?.file?.path) || '';
-  return w.sourcePath || '';
+function editorTarget(info) {
+  return tryGet(() => {
+    const file = info?.file;
+    return file === null ? EDITOR_BUFFER : file?.path;
+  });
 }
 
 function refusalOf(plugin, path) {
   if (plugin?.markerError) void plugin.probeManagedVault();
   if (plugin?.unloaded || plugin?._managedVault === null) return lang.T.rulesLoading;
+  if (path === EDITOR_BUFFER) return null;
   if (!path) return tryGet(() => !isManagedVault(plugin)) ? null : lang.T.rulesLoading;
   const access = pluginApi(plugin?.app, 'orbit-identity')?.access;
   let refused;
@@ -70,7 +72,11 @@ function refusalOf(plugin, path) {
   return lang.T.noEditRight(list);
 }
 
-const refusal = (plugin, host) => refusalOf(plugin, notePath(host));
+function refusal(plugin, host) {
+  const where = host.orbitCard?.where;
+  const target = where?.view ? editorTarget(tryGet(() => where.view.state.field(editorInfoField, false))) : where?.sourcePath;
+  return refusalOf(plugin, target);
+}
 
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
@@ -248,7 +254,7 @@ function toggleLine(plugin, checking, editor, info) {
   const link = parseLinkLine(text);
   if (!link || insideBlock(editor, lineNo)) return false;
   if (checking) return true;
-  const denied = refusalOf(plugin, info?.file?.path);
+  const denied = refusalOf(plugin, editorTarget(info));
   if (denied) {
     new Notice(denied);
     return true;
@@ -379,6 +385,6 @@ function listen(plugin, doc) {
 }
 
 module.exports = {
-  managedMarkers, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
+  managedMarkers, editorTarget, refusalOf, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
   openMenu, lineMenu, toggleLine, addControls, listen,
 };

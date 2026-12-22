@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const nodePath = require("node:path");
 const { digest } = require("../orbit-core/markdown/markdown");
 
-const MAX_BYTES = 2097152;
+const MAX_BYTES = 2097152, MISSES_MAX = 128, NO_MATCH = Symbol();
 const TEXTS_MAX_BYTES = 16 * 1024 * 1024;
 const OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const COMMIT_HDR = /^C([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -78,6 +78,7 @@ function createGitHistorySource({ git }) {
     const results = wanted.length ? await git.blobs(wanted, { maxBytes: MAX_BYTES }) : new Map();
     for (const b of wanted) {
       const e = results.get(b), val = e && typeof e.text === "string" && !e.truncated ? e.text : undefined;
+      if (val === undefined) continue;
       known.set(b, val);
       knownBytes += sizeOf(val);
     }
@@ -85,6 +86,7 @@ function createGitHistorySource({ git }) {
     for (const b of blobs) {
       if (!b || local.has(b)) continue;
       const v = known.get(b);
+      if (v === undefined) continue;
       local.set(b, v);
       known.delete(b);
       known.set(b, v);
@@ -105,10 +107,17 @@ function createGitHistorySource({ git }) {
       let touched = null;
       if (from && typeof git.diff === "function" && logs.size) {
         try {
-          touched = new Set();
-          for (const e of await git.diff(from, head)) {
-            if (e.path) touched.add(e.path);
-            if (e.oldPath) touched.add(e.oldPath);
+          if (typeof git.isAncestor === "function" && [...logs.values()].some(e => e.misses.size)) {
+            if (await git.isAncestor(from, head)) {
+              const names = await log(["--format=", "--name-only", "--no-renames", "-m", "-z"], `${from}..${head}`);
+              touched = new Set(names.split("\0"));
+            }
+          } else {
+            touched = new Set();
+            for (const e of await git.diff(from, head)) {
+              if (e.path) touched.add(e.path);
+              if (e.oldPath) touched.add(e.oldPath);
+            }
           }
         } catch { touched = null; }
       }
@@ -143,15 +152,24 @@ function createGitHistorySource({ git }) {
     const { stdout } = await git.run(["log", ...options, rev, "--", ...spec], { maxBuffer: 64 * 1024 * 1024 });
     return Buffer.isBuffer(stdout) ? stdout.toString("utf8") : String(stdout || "");
   };
-  const readLog = async (name, rev) => parseFileLog(await log(LOG, rev, [`:(literal)${name}`]));
-
-  const renameAt = (sha, side, name) => once([sha, side, name].join("\0"), async () => {
-    if (typeof git.diff !== "function") return null;
-    for (const parent of (await log(["-1", "--format=%P"], sha)).trim().split(/\s+/).filter(Boolean)) {
-      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob);
-      if (found) return { path: found.path, oldPath: found.oldPath, newBlob: found.newBlob, parent };
+  const readLog = async (name, rev) => {
+    const spec = [`:(literal)${name}`], list = parseFileLog(await log(LOG, rev, spec));
+    if (typeof git.diff === "function" && list.some(x => x.blob && !x.isNew)) {
+      const merges = await log(["--merges", "-m", "--no-renames", "--diff-filter=A", "--format=%H %P"], rev, spec);
+      const parents = new Map(merges.trim().split("\n").map(line => { const [sha, ...ids] = line.split(" "); return [sha, ids]; }));
+      for (const item of list) if (parents.has(item.sha)) item.originalParents = parents.get(item.sha);
     }
-    return null;
+    return list;
+  };
+
+  const renamesAt = ({ sha, originalParents }, side, name) => once([sha, side, name].join("\0"), async () => {
+    if (typeof git.diff !== "function") return [];
+    const entries = [], parents = originalParents || (await log(["-1", "--format=%P"], sha)).trim().split(/\s+/).filter(Boolean);
+    for (const parent of parents) {
+      const found = (await git.diff(parent, sha)).find(e => e[side] === name && e.oldPath && e.path && e.oldPath !== e.path && e.newBlob);
+      if (found) entries.push({ oldPath: found.oldPath, newBlob: found.newBlob, parent });
+    }
+    return entries;
   });
 
   const lineage = async (path, head) => {
@@ -159,18 +177,17 @@ function createGitHistorySource({ git }) {
     for (let n = 0; n < work.length && n < NAMES_MAX; n++) {
       const { name, rev, heir } = work[n], list = await (heir ? once(rev + "\0" + name, () => readLog(name, rev)) : readLog(name, rev)), own = new Map();
       for (const found of list) if (!items.has(found.sha)) { const item = { ...found }; own.set(item.sha, item); items.set(item.sha, item); }
-      if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...[...own.keys()].filter(sha => !inner.has(sha))]; }
+      if (heir) { const inner = new Set(list.flatMap(x => x.parents)); heir.parents = [...heir.parents, ...list.map(x => x.sha).filter(sha => !inner.has(sha))]; }
       const stands = new Set();
       for (const item of own.values()) {
         const parents = item.parents.filter(sha => own.has(sha)), stood = parents.filter(sha => stands.has(sha));
         if (item.blob || (!item.deleted && stood.length)) stands.add(item.sha);
         if (item.deleted) {
-          const away = stood.length === parents.length ? await renameAt(item.sha, "oldPath", name) : null;
+          const [away] = stood.length === parents.length ? await renamesAt(item, "oldPath", name) : [];
           if (away) item.blob = away.newBlob;
           if (away || stood.length < parents.length) item.deleted = false;
-        } else if (item.blob && item.isNew && !stood.length) {
-          const origin = await renameAt(item.sha, "path", name);
-          if (origin) work.push({ name: origin.oldPath, rev: origin.parent, heir: item });
+        } else if (item.blob && (item.originalParents || (item.isNew && !stood.length))) {
+          for (const origin of await renamesAt(item, "path", name)) work.push({ name: origin.oldPath, rev: origin.parent, heir: item });
         }
       }
     }
@@ -190,8 +207,8 @@ function createGitHistorySource({ git }) {
   const lineageOf = async path => {
     const head = await currentHead(), cached = logs.get(path);
     if (cached && cached.head === head && (head || Date.now() - cached.at < 60000)) return cached.promise;
-    const promise = lineage(path, head || "HEAD");
-    logs.set(path, { at: Date.now(), head, path, promise });
+    const misses = new Set(), promise = lineage(path, head || "HEAD").then(order => ({ order, misses }));
+    logs.set(path, { at: Date.now(), head, path, promise, misses });
     while (logs.size > LOGS_MAX) logs.delete(logs.keys().next().value);
     promise.catch(() => { if (logs.get(path)?.promise === promise) logs.delete(path); });
     return promise;
@@ -219,12 +236,14 @@ function createGitHistorySource({ git }) {
       if (found !== undefined) return { index: found, nearest: false };
     }
     if (typeof locate !== "function") return null;
+    let complete = true;
     const placed = async (list, when = () => "far") => {
       const read = await texts(list.map(i => commits[i].blob)), out = [];
       for (const index of list) {
         const body = read(commits[index].blob);
         let place = null;
-        if (typeof body === "string") try { place = locate(body, when(index)); } catch {}
+        if (typeof body !== "string") { complete = false; continue; }
+        try { place = locate(body, when(index)); } catch { complete = false; }
         if (place && Number.isInteger(place.from) && Number.isInteger(place.to) && place.to > place.from) out.push({ index, place });
       }
       return out;
@@ -242,17 +261,25 @@ function createGitHistorySource({ git }) {
       const [found] = await placed(batch);
       if (found) return { ...found, nearest: false };
     }
-    return null;
+    return complete ? NO_MATCH : null;
   };
 
   return Object.freeze({
     kind: "git",
     git,
     revision: () => readRootHeadSync(git.root) || lastHead,
-    async versions(path, { blob = "", hash = "", at = null, locate = null } = {}, { base: baseId = "", after: afterId = "", limit = Infinity } = {}) {
+    async versions(path, { blob = "", hash = "", at = null, locate = null, binding = "" } = {}, { base: baseId = "", after: afterId = "", limit = Infinity } = {}) {
       if (typeof path !== "string" || !path || (!blob && !hash && typeof locate !== "function")) return null;
-      const order = await lineageOf(path), commits = order.filter(x => x.blob || x.deleted), bound = commits.length ? await bind(commits, { blob, hash, at, locate }, baseId) : null;
-      if (!bound) return null;
+      const { order, misses } = await lineageOf(path);
+      const key = binding && JSON.stringify([binding, blob, hash, at, baseId]);
+      if (key && misses.has(key)) return null;
+      const commits = order.filter(x => x.blob || x.deleted);
+      const bound = commits.length ? await bind(commits, { blob, hash, at, locate }, baseId) : null;
+      if (bound === NO_MATCH && key) {
+        misses.add(key);
+        if (misses.size > MISSES_MAX) misses.delete(misses.values().next().value);
+      }
+      if (!bound || bound === NO_MATCH) return null;
       const first = commits[bound.index], later = [];
       for (const item of after(order, first)) {
         if (!item.blob && !item.deleted) continue;

@@ -1,6 +1,6 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
+const { unquoteFenceLine, parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
@@ -13,7 +13,7 @@ const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(|image-set\s*\(|position\s*:\s*fixed/i;
 const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
-const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/m;
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
 const TAG_START = /[A-Za-z/!?]/, INDENTED_CODE = /^(?: {4}|\t)/;
@@ -23,7 +23,6 @@ const NAMED_ENTITIES = Object.freeze({ colon: ":", sol: "/", amp: "&", lt: "<", 
 
 const getObsidian = () => { try { return require("obsidian"); } catch { return null; } };
 const referenceKey = label => label.trim().replace(/\s+/g, " ").toLowerCase();
-const extractDest = raw => (raw.startsWith("<") ? raw.slice(1, raw.includes(">") ? raw.indexOf(">") : raw.length) : raw.split(/\s+/)[0]);
 const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
 
 function decodeEntities(text) {
@@ -33,15 +32,14 @@ function decodeEntities(text) {
 }
 const normalizeCss = raw => String(raw ?? "").replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/\\([0-9a-f]{1,6})[ \t\r\n\f]?/gi, (_, hex) => codePoint(parseInt(hex, 16))).replace(/\\([^\r\n\f0-9a-f])/gi, "$1");
-const escapeRawHtml = text => String(text ?? "").replace(/<(?=[A-Za-z/!?])/g, "&lt;");
 
 function splitPlainTextParagraphs(source) {
   if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
   const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source, trimmed = normalized.trim();
-  if (!trimmed) return null;
-  if (!normalized.includes("\n")) return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  if (!trimmed || PLAIN_LINE_BLOCK_TRIGGER.test(normalized)) return null;
+  if (!normalized.includes("\n")) return [normalized];
   const paragraphs = trimmed.split(/\n{2,}/);
-  return paragraphs.some(p => !p || p.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(p)) ? null : paragraphs;
+  return paragraphs.some(p => !p || p.includes("\n")) ? null : paragraphs;
 }
 function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}) {
   const decoded = decodeEntities(String(value ?? "").trim()).replace(/[\u0000-\u001f\u007f\s]+/g, "");
@@ -54,9 +52,9 @@ function safeUrl(value, attrName = "", tagName = "", { vaultMedia = false } = {}
   if (!m) return true;
   return ALLOWED_PROTOCOLS.has(m[1].toLowerCase()) && (!lowerAttr || lowerAttr === "href" || lowerAttr === "data-href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
 }
-function isRemoteImageUrl(url) {
-  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/[\u0000- ]+/g, "");
-  return REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned);
+function isRemoteImageUrl(url, policy) {
+  const cleaned = decodeEntities(String(url ?? "").trim()).replace(/\\([:/])/g, "$1").replace(/[\u0000- ]+/g, "");
+  return (REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned)) || policy.blockImage?.(cleaned);
 }
 function inlineMathEnd(text, start) {
   if (text.startsWith("$$", start)) { const close = text.indexOf("$$", start + 2); return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1; }
@@ -68,78 +66,123 @@ function inlineMathEnd(text, start) {
   }
   return -1;
 }
-function bracketEnd(text, open) {
-  let depth = 0;
-  for (let at = open; at < text.length; at++) {
+function imageBrackets(text) {
+  const stack = [], ends = new Map();
+  for (let at = 0; at < text.length; at++) {
     if (text[at] === "\\") { at++; continue; }
-    if (text[at] === "[") depth++;
-    else if (text[at] === "]" && --depth === 0) return at;
-    else if (text[at] === "\n" && text[at + 1] === "\n") return -1;
+    if (text[at] === "`") { at = codeSpanEnd(text, at) - 1; continue; }
+    if (text[at] === "[") stack.push(at);
+    else if (text[at] === "]" && stack.length) ends.set(stack.pop(), at);
   }
-  return -1;
+  return ends;
 }
-function remoteImageAt(text, start, remoteRefs) {
-  if (text[start + 2] === "[") return null;
-  const altEnd = bracketEnd(text, start + 1);
-  if (altEnd < 0) return null;
-  const alt = text.slice(start + 2, altEnd);
-  if (text[altEnd + 1] === "(") {
-    const close = text.indexOf(")", altEnd + 2);
-    return close >= 0 && isRemoteImageUrl(extractDest(text.slice(altEnd + 2, close).trim())) ? { end: close + 1, alt } : null;
+function remoteDestinationEnd(text, at, inline, policy) {
+  while (/\s/.test(text[at] || "")) at++;
+  const angle = text[at] === "<";
+  if (angle) at++;
+  const from = at;
+  let depth = 0;
+  for (; at < text.length; at++) {
+    const c = text[at];
+    if (c === "\\") { at++; continue; }
+    if (angle) { if (c === ">") break; continue; }
+    if (/\s/.test(c) || (c === ")" && !depth)) break;
+    if (c === "(") depth++;
+    if (c === ")") depth--;
   }
-  if (text[altEnd + 1] === "[") {
-    const labelEnd = text.indexOf("]", altEnd + 2);
-    return labelEnd >= 0 && remoteRefs.has(referenceKey(text.slice(altEnd + 2, labelEnd) || alt)) ? { end: labelEnd + 1, alt } : null;
+  if (!isRemoteImageUrl(text.slice(from, at), policy)) return -1;
+  if (!inline) return at;
+  if (angle) at++;
+  while (/\s/.test(text[at] || "")) at++;
+  if (text[at] === '"' || text[at] === "'" || text[at] === "(") {
+    const close = text[at] === "(" ? ")" : text[at];
+    for (at++; at < text.length && text[at] !== close; at++) if (text[at] === "\\") at++;
+    at++;
+    while (/\s/.test(text[at] || "")) at++;
   }
-  return remoteRefs.has(referenceKey(alt)) ? { end: altEnd + 1, alt } : null;
+  return text[at] === ")" ? at + 1 : -1;
 }
-function escapeInlineParagraph(text, remoteRefs) {
+function remoteImageEnd(text, start, altEnd, ends, remoteRefs, policy) {
+  if (text[altEnd + 1] === "(") return remoteDestinationEnd(text, altEnd + 2, true, policy);
+  if (!remoteRefs.size) return -1;
+  const labelEnd = ends.get(altEnd + 1);
+  const label = labelEnd && text.slice(altEnd + 2, labelEnd);
+  const key = referenceKey(label || text.slice(start + 2, altEnd));
+  return remoteRefs.has(key) ? (labelEnd || altEnd) + 1 : -1;
+}
+function escapeInlineParagraph(text, remoteRefs, policy) {
   if (!text.includes("<") && !text.includes("![")) return text;
+  const ends = text.includes("![") ? imageBrackets(text) : null;
+  const skip = new Map();
   let out = "", i = 0;
   while (i < text.length) {
+    if (skip.has(i)) { i = skip.get(i); continue; }
     const ch = text[i];
     if (ch === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
     if (ch === "`") { const end = codeSpanEnd(text, i); out += text.slice(i, end); i = end; continue; }
-    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { out += text.slice(i, end).replaceAll("<", MATH_LT); i = end; continue; } }
-    if (ch === "!" && text[i + 1] === "[") { const image = remoteImageAt(text, i, remoteRefs); if (image) { out += escapeRawHtml(image.alt); i = image.end; continue; } }
-    out += ch === "<" && TAG_START.test(text[i + 1] || "") ? "&lt;" : ch;
+    if (ch === "$") { const end = inlineMathEnd(text, i); if (end > 0) { out += policy.math(text.slice(i, end)); i = end; continue; } }
+    if (ch === "!" && ends?.has(i + 1)) {
+      const altEnd = ends.get(i + 1);
+      const end = remoteImageEnd(text, i, altEnd, ends, remoteRefs, policy);
+      if (end > 0) { skip.set(altEnd, end); i += 2; continue; }
+    }
+    if (ch === "<" && TAG_START.test(text[i + 1] || "")) {
+      const tag = policy.tag && /^<[^<>]*>/.exec(text.slice(i))?.[0];
+      if (tag && !tag.includes("![")) { out += policy.tag(tag); i += tag.length; continue; }
+      out += "&lt;";
+    } else out += ch;
     i++;
   }
   return out;
 }
-function remoteReferencesOf(lines) {
-  const remote = new Set();
+function fenceTracker() {
   let fence = null;
+  return line => {
+    const { depth, rest } = unquoteFenceLine(line);
+    if (fence && depth < fence.depth) fence = null;
+    if (fence) {
+      if (depth === fence.depth && isFenceClose(rest, fence)) fence = null;
+      return true;
+    }
+    const open = parseFenceOpen(rest);
+    if (!open || /^[ >]*\t/.test(line)) return false;
+    fence = { ...open, depth };
+    return true;
+  };
+}
+const referenceContent = line => line.replace(/^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))+[ \t]*/, "");
+function remoteReferencesOf(lines, policy) {
+  const remote = new Set();
+  const fenced = fenceTracker();
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "");
-    if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
-    if ((fence = parseFenceOpen(line))) continue;
-    const def = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(.*)$/.exec(line);
+    if (fenced(lines[i])) continue;
+    const line = referenceContent(lines[i]);
+    const def = /^ {0,3}\[((?:\\.|[^\]\\\n])+)\]:[ \t]*(.*)$/.exec(line);
     if (!def) continue;
     let rest = def[2].trim();
-    if (!rest && i + 1 < lines.length) rest = lines[i + 1].replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "").trim();
-    const target = extractDest(rest);
-    if (target && isRemoteImageUrl(target)) remote.add(referenceKey(def[1]));
+    if (!rest && i + 1 < lines.length) rest = referenceContent(lines[i + 1]);
+    if (remoteDestinationEnd(rest, 0, false, policy) > 0) remote.add(referenceKey(def[1]));
   }
   return remote;
 }
-function escapeHtmlOutsideCode(markdown) {
+function escapeHtmlOutsideCode(markdown, policy = { math: text => text.replaceAll("<", MATH_LT) }) {
   const text = String(markdown ?? "");
   if (!text.includes("<") && !text.includes("![")) return text;
-  const parts = text.split(/(\r?\n)/), remoteRefs = text.includes("![") ? remoteReferencesOf(parts.filter((_, idx) => idx % 2 === 0)) : new Set();
+  const parts = text.split(/(\r?\n)/), remoteRefs = text.includes("![") ? remoteReferencesOf(parts.filter((_, idx) => idx % 2 === 0), policy) : new Set();
   const out = [];
-  let fence = null, math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
-  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs)); chunk = []; } };
+  const fenced = fenceTracker();
+  let math = false, chunk = [], prevBlank = true, inList = false, inCode = false;
+  const flush = () => { if (chunk.length) { out.push(escapeInlineParagraph(chunk.join(""), remoteRefs, policy)); chunk = []; } };
   for (let i = 0; i < parts.length; i += 2) {
     const line = parts[i], eol = parts[i + 1] || "", blank = !line.trim();
-    if (fence) { out.push(line, eol); if (isFenceClose(line, fence)) fence = null; prevBlank = false; continue; }
-    if (math) { out.push(line.replaceAll("<", MATH_LT), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
+    if (!math && fenced(line)) { flush(); out.push(line, eol); inCode = false; prevBlank = false; continue; }
+    if (math) { out.push(policy.math(line), eol); if (closesMathBlock(line)) math = false; prevBlank = false; continue; }
     if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (prevBlank || inCode);
     if (inCode && !blank) { flush(); out.push(line, eol); prevBlank = false; continue; }
-    const open = blank ? null : parseFenceOpen(line);
-    if (open || (!blank && opensMathBlock(line))) {
+    if (!blank && opensMathBlock(line)) {
       flush();
-      if (open) { fence = open; out.push(line, eol); } else { math = true; out.push(line.replaceAll("<", MATH_LT), eol); }
+      math = true;
+      out.push(policy.math(line), eol);
       prevBlank = false;
       continue;
     }

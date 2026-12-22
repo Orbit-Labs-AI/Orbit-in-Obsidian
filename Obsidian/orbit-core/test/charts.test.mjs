@@ -82,6 +82,65 @@ describe("charts: an update is the chart's one source of truth", () => {
     assert.equal(Number(plot.querySelector(".orbit-ui-chart-selected").getAttribute("x1")), expected);
   });
 
+  it("line and area paths break across missing days and the keyboard tooltip distinguishes a gap from zero", () => {
+    const { env, charts } = setup();
+    const x = ["a", "b", "c", "d", "e"], values = [10, 0, null, 20, 30];
+    const chart = charts.lineChart(env.host(), { x, series: [{ id: "a", values }], area: true, selected: 2, size: SIZE, format: value => `${value} words` });
+    try {
+      const plot = env.plotOf(chart);
+      assert.equal(plot.querySelector(".orbit-ui-chart-line").getAttribute("d").match(/M/g)?.length, 2);
+      assert.equal(plot.querySelector(".orbit-ui-chart-area").getAttribute("d").match(/Z/g)?.length, 2);
+      chart.el.focus();
+      assert.equal(tipValue(env), "–");
+      assert.ok(!plot.querySelector(".orbit-ui-chart-dot.is-shown"));
+      chart.el.dispatchEvent(env.event("keydown", { key: "ArrowLeft" }));
+      assert.equal(tipValue(env), "0 words");
+      assert.ok(plot.querySelector(".orbit-ui-chart-dot.is-shown"));
+      chart.update({ series: [{ id: "a", values: x.map(() => null) }] });
+      assert.equal(plot.querySelector(".orbit-ui-chart-line").getAttribute("d"), "");
+      assert.ok(!plot.querySelector(".orbit-ui-chart-end"));
+    } finally { chart.destroy(); }
+  });
+
+  it("the average line keeps the same gaps as a member's estimated days", () => {
+    const { env } = setup();
+    const { catalog } = env.orbit("stats/stats-widgets.js");
+    const model = { widgets: [{ id: "trend", metrics: ["words"] }], metrics: { words: { label: "Words" } } };
+    const [def] = catalog(model), body = env.host();
+    const days = [10, 12, 0, 30, 35].map((words, i) => ({ day: String(i), series: { alice: { words } } }));
+    let line;
+    try {
+      def.draw({
+        def, model, body, stats: { days }, choice: { metric: "words" }, scope: "alice", estimated: day => day === "2",
+        width: () => SIZE.width, height: () => SIZE.height, chart: chart => (line = chart), dayIndex: () => -1,
+        entry: () => null, color: () => "blue", series: () => [{ id: "alice", counted: true }], text: key => key, date: day => day,
+      });
+      const paths = [...env.plotOf(line).querySelectorAll(".orbit-ui-chart-line")];
+      assert.deepEqual(paths.map(p => p.getAttribute("d").match(/M/g)?.length), [2, 2]);
+    } finally { line?.destroy(); }
+  });
+
+  it("a sparkline leaves missing days blank, including its last day, and keeps the real zero", () => {
+    const { env, charts } = setup();
+    const values = [10, 0, null, 20, null];
+    const chart = charts.sparkline(env.host(), { values, size: SIZE, format: value => `${value} words` });
+    try {
+      const plot = env.plotOf(chart), hit = plot.querySelector(".orbit-ui-chart-hit");
+      assert.equal(plot.querySelector(".orbit-ui-chart-line").getAttribute("d").match(/M/g)?.length, 2);
+      assert.equal(plot.querySelector(".orbit-ui-chart-area").getAttribute("d").match(/Z/g)?.length, 2);
+      const dot = plot.querySelector(".orbit-ui-chart-dot.mod-spark:not(.is-hover)");
+      assert.equal(dot.getAttribute("visibility"), "hidden");
+      env.pointer(hit, "pointermove", { clientX: SIZE.width / 2 });
+      assert.equal(tipValue(env), "–");
+      assert.ok(!plot.querySelector(".orbit-ui-chart-dot.is-shown"));
+      env.pointer(hit, "pointermove", { clientX: SIZE.width / 4 });
+      assert.equal(tipValue(env), "0 words");
+      chart.update({ values: [1, 2, 3, 4, 0] });
+      assert.notEqual(dot.getAttribute("visibility"), "hidden");
+      assert.equal(plot.querySelector(".orbit-ui-chart-line").getAttribute("d").match(/M/g)?.length, 1);
+    } finally { chart.destroy(); }
+  });
+
   it("a punch card's tooltip takes the format of its last update (B-core-ui-07)", async () => {
     const { env, charts } = setup();
     const matrix = Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (_, hour) => (day === 2 && hour === 9 ? 6 : 0)));

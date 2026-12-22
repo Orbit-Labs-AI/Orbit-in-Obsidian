@@ -37,7 +37,8 @@ function newestOf(steps) {
   const own = [...new Set(steps)];
   return own.length < 2 ? own : own.filter(s => !own.some(o => o !== s && writtenAfter(o, s)));
 }
-const outweighs = (a, b) => (a.version - b.version || WEIGHT[a.state] - WEIGHT[b.state] || a.round - b.round || a.at - b.at || (a.id > b.id ? 1 : -1)) > 0;
+const compareStates = (a, b) => WEIGHT[a] - WEIGHT[b];
+const outweighs = (a, b) => (a.version - b.version || compareStates(a.state, b.state) || a.round - b.round || a.at - b.at || (a.id > b.id ? 1 : -1)) > 0;
 function standing(steps) {
   if (steps.length < 2) return steps[0] || FIRST;
   const top = steps.reduce((a, b) => (outweighs(b, a) ? b : a));
@@ -101,4 +102,4 @@ function roundAt(decision, ballots = [], at = Infinity) {
   return replay(decision, ballots, Number.isNaN(limit) ? Infinity : limit).round;
 }
 
-module.exports = { replay, roundAt, CLOSED_STATES };
+module.exports = { replay, roundAt, CLOSED_STATES, compareStates };

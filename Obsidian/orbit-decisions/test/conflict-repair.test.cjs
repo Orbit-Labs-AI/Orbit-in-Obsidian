@@ -224,7 +224,9 @@ describe("a linked task that disappears while a decision is in conflict", () => 
     await repair.resolve();
     await team.sync();
     for (const d of team.devices) assert.deepEqual([d.get(id).values.priority, d.get(id).values.taskId], ["high", first]);
-    await assert.rejects(change({ priority: "urgent" }), /Linked task is missing/);
+    await change({ priority: "urgent" });
+    assert.deepEqual([one.get(id).values.priority, one.get(id).values.taskId], ["urgent", first]);
+    await assert.rejects(change({ taskId: newId() }), /Linked task is missing/);
     await assert.rejects(one.decide({ taskId: first }), /Linked task is missing/);
   });
 

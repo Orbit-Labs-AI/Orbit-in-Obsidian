@@ -40,6 +40,53 @@ test("a page is cut to the size cap before its limit and says that more items wa
   assert.equal(pages.decodeCursor(huge.next).id, "big");
 });
 
+test("a page counts the UTF-8 bytes of its JSON, including separators, without skipping the first item of the next page", () => {
+  const items = Array.from({ length: 20 }, (_, i) => ({ id: "n" + i, time: 100 - i, out: { pad: "你".repeat(1000) } }));
+  const page = pages.pageOf(items);
+  assert.equal(page.bytes, Buffer.byteLength(JSON.stringify(page.items.map(i => i.out))));
+  assert.ok(page.bytes <= 32768 && page.trimmed);
+  assert.equal(pages.pageOf(items, { cursor: pages.decodeCursor(page.next) }).items[0].id, items[page.items.length].id);
+});
+
+test("notify.get keeps the selected comment whole and marks any shortened context with its length without splitting an emoji", async () => {
+  const { host } = boardHost({ list: [] });
+  const body = "测".repeat(9999) + "!", context = "x".repeat(1999) + "😀".repeat(3500);
+  const row = { id: "item", kind: "comment", commentId: "target", topicId: "root", topicKind: "document" };
+  host.activityMap = () => new Map([[row.id, row]]);
+  host.commentsPluginApi = () => ({ thread: async () => ({ comments: [
+    { id: "root", author: "alice", body: context }, { id: "gone", deleted: true, body: "old" }, { id: "target", author: "alice", body },
+  ] }) });
+  const { thread } = await host.getRequest({ id: row.id });
+  assert.deepEqual(thread.comments.map(c => c.id), ["root", "target"]);
+  const [prior, selected] = thread.comments;
+  assert.equal(selected.body.length, body.length);
+  assert.ok(selected.body.endsWith("!") && !selected.truncated);
+  assert.equal(prior.truncated, true);
+  assert.equal(prior.length, context.length);
+  assert.ok(context.startsWith(prior.body) && Buffer.from(prior.body).toString() === prior.body);
+  assert.ok(Buffer.byteLength(prior.body + selected.body) <= 32768);
+});
+
+test("assignments and completions name their task, a page assignment does not, and to-dos sort by arrival without recording a visit", async () => {
+  const { host } = boardHost({ list: [] }), time = Date.parse("2026-12-01T12:00:00Z");
+  const task = { topicKind: "task", topicId: "t1" }, todo = { id: "todo", kind: "task", targetId: "t1", category: "assignment" };
+  const rows = [{ id: "assigned", kind: "assignment", reason: "assigned-task", at: time - 1000, ...task },
+    { id: "done", kind: "task", reason: "completed-your-task", at: time + 1000, ...task },
+    { id: "page", kind: "assignment", reason: "assigned-page", at: time - 2000 }];
+  host.activityMap = () => new Map(rows.map(r => [r.id, r]));
+  host.todos = () => [todo];
+  host.arrivals = (actor, input, options) => {
+    assert.equal(actor, "bob");
+    assert.equal(options.record, false);
+    return new Map(input.map(r => [r.id, time]));
+  };
+  host.provider().get = (kind, id) => kind === "task" && id === "t1" ? { values: { title: "Plan", status: "done" } } : null;
+  const page = await host.boardRequest({});
+  assert.deepEqual(page.items.map(i => [i.id, i.task]), [["done", "t1"], ["todo", "t1"], ["assigned", "t1"], ["page", undefined]]);
+  assert.equal(page.items[1].at, new Date(time).toISOString());
+  for (const id of ["assigned", "done", "todo"]) assert.equal((await host.getRequest({ id })).taskInfo.title, "Plan");
+});
+
 test("a board query is refused when a field has a wrong value, and a cursor of the other order is refused", () => {
   assert.deepEqual({ ...pages.boardQuery({}, refuse), kinds: null }, { scope: "all", order: "newest", limit: 20, cursor: null, unread: false, kinds: null, path: "", thread: "" });
   for (const input of [{ scope: "mine-all" }, { order: "up" }, { limit: 0 }, { limit: 101 }, { cursor: "x" }, { unread: "yes" }, { kind: [] }, { kind: ["Bad Kind"] }, { path: "" }, { order: "oldest", cursor: "n:1:abc" }]) {

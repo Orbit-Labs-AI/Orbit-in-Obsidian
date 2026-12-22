@@ -8,6 +8,7 @@ const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
 const FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([0-9a-f-]{36})\.json$/;
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768;
+const CLOCK_KEY = "@orbit:clock:";
 const FUTURE = DAY, REMOTE_CEILING_BUFFER = 60000, DEBOUNCE = 1500, READ_BATCH = 16, STATE_READ_COALESCE_MS = 50;
 const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
 const LIVE_KEY = Symbol.for("orbit.accountStates.live.v1");
@@ -51,7 +52,10 @@ const newer = (a, b) => !b || a.at > b.at || (a.at === b.at && a.device > b.devi
 const sameEntry = (a, b) => Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value)));
 function changedKeys(before, after) {
   const keys = new Set();
-  for (const [k, e] of after || []) if (!sameEntry(e, before?.get(k))) keys.add(k);
+  for (const [k, e] of after || []) {
+    const prev = before?.get(k);
+    if (!sameEntry(e, prev) || ((e.skew || prev.skew) && JSON.stringify(e.skew) !== JSON.stringify(prev.skew))) keys.add(k);
+  }
   for (const k of before?.keys() || []) if (!after?.has(k)) keys.add(k);
   return keys;
 }
@@ -61,6 +65,12 @@ function sameStat(a, b) {
   const ma = statMtimeMs(a), mb = statMtimeMs(b);
   return Number.isFinite(ma) && ma === mb;
 }
+
+function clockMarks(key, entry) {
+  return Object.entries(entry.skew || {}).map(([device, at]) => [[key, device, at], entry.at]);
+}
+const slots = ([, entry]) => 1 + (entry.skew ? Object.keys(entry.skew).length : 0);
+const countSlots = list => list.reduce((total, pair) => total + slots(pair), 0);
 
 class ReplicatedState {
   constructor(app, options = {}) {
@@ -179,10 +189,19 @@ class ReplicatedState {
       if (utf8Bytes(text) > MAX_BYTES) { if (isOwn) this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only."); return; }
       const parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) });
       if (this.login && parsed.login !== this.login) return;
-      const entries = new Map(), nowMs = this.clock(), ceiling = nowMs + (isOwn ? FUTURE : FUTURE - REMOTE_CEILING_BUFFER);
-      for (const [k, e] of Object.entries(parsed.entries)) {
-        const item = { value: e[0], at: Math.min(e[1], ceiling) };
+      const entries = new Map(), nowMs = this.clock(), marks = [];
+      for (const [k, [value, at]] of Object.entries(parsed.entries)) {
+        if (isOwn && at > nowMs + FUTURE) continue;
+        if (/^@orbit:clock:\d+$/.test(k) && Array.isArray(value) && value.length === 3 && typeof value[0] === "string" && typeof value[1] === "string" && DEVICE.test(value[1]) && Number.isSafeInteger(value[2])) {
+          marks.push([value, at]);
+          continue;
+        }
+        const item = { value, at };
         if (this.keepEntry(k, item, nowMs)) entries.set(k, item);
+      }
+      for (const [[key, device, stamp], at] of marks) {
+        const item = entries.get(key);
+        if (item?.at === at && stamp >= at) (item.skew ||= {})[device] = stamp;
       }
       if (isOwn) {
         this.ownText = text;
@@ -221,13 +240,21 @@ class ReplicatedState {
     const changed = new Set();
     for (const k of keys) {
       const own = this.own.get(k);
-      let winner = own && this.keepEntry(k, own, time) ? { value: own.value, at: own.at, device: this.device } : null;
+      const live = e => e && e.at <= time + FUTURE && this.keepEntry(k, e, time);
+      let masked = null;
+      const mask = e => {
+        if (e?.skew && live(e)) for (const [device, stamp] of Object.entries(e.skew)) (masked ||= new Set()).add(`${device}:${stamp}`);
+      };
+      mask(own);
+      for (const m of this.others.values()) mask(m.get(k));
+      let winner = live(own) && !masked?.has(`${this.device}:${own.at}`) ? { value: own.value, at: own.at, device: this.device } : null;
       for (const [name, m] of this.others) {
         const e = m.get(k);
-        if (!e || !this.keepEntry(k, e, time)) continue;
+        if (!live(e)) continue;
         let dev = this.fileDevices.get(name);
         if (dev === undefined) this.fileDevices.set(name, (dev = FILE.exec(name)[2]));
-        const cand = { value: e.value, at: e.at, device: dev };
+        if (masked?.has(`${dev}:${e.at}`)) continue;
+        const cand = { value: e.value, at: Math.min(e.at, time + FUTURE - REMOTE_CEILING_BUFFER), device: dev };
         if (newer(cand, winner)) winner = cand;
       }
       const prev = this.merged.get(k);
@@ -267,9 +294,17 @@ class ReplicatedState {
     }
     const keys = [];
     for (const [k, v] of items) {
-      const cur = this.own.get(k), curM = explicit ? null : this.merged.get(k);
+      if (explicit && this.merged.get(k)?.at > time) continue;
+      const current = this.merged.get(k), cur = this.own.get(k), curM = explicit ? null : current;
       if (cur && cur.at >= time && (!curM || cur.at >= curM.at) && sameEntry(cur, { value: v, at: cur.at })) continue;
-      this.own.set(k, { value: v, at: Math.min(Math.max(time, cur ? cur.at + 1 : 0, curM ? curM.at + 1 : 0), nowMs + FUTURE) });
+      const next = { value: v, at: Math.min(Math.max(time, cur ? cur.at + 1 : 0, curM ? curM.at + 1 : 0), nowMs + FUTURE) };
+      if (this.refreshAfter && current && next.at - current.at < this.refreshAfter && sameEntry(current, { value: v, at: current.at })) continue;
+      if (cur?.skew) for (const [device, stamp] of Object.entries(cur.skew)) if (stamp >= next.at) (next.skew ||= {})[device] = stamp;
+      if (!explicit) for (const [name, entries] of this.others) {
+        const peer = entries.get(k);
+        if (peer?.at >= next.at) (next.skew ||= {})[FILE.exec(name)[2]] = peer.at;
+      }
+      this.own.set(k, next);
       keys.push(k);
     }
     if (!keys.length) return this;
@@ -318,16 +353,25 @@ class ReplicatedState {
       list.filter(([k, e]) => this.isImmortal(k, e)),
       list.filter(([k, e]) => !this.isImmortal(k, e)).sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at),
     ];
-    if (entries.length > MAX_ENTRIES) {
+    if (countSlots(entries) > MAX_ENTRIES) {
       const [kept, cands] = split(entries);
-      if (kept.length > MAX_ENTRIES) { this.readOnly = true; throw new Error("Immortal state entries alone exceed the maximum entry limit."); }
-      entries = [...kept, ...cands.slice(Math.max(0, cands.length - (MAX_ENTRIES - kept.length)))];
+      let remaining = MAX_ENTRIES - countSlots(kept);
+      if (remaining < 0) { this.readOnly = true; throw new Error("Immortal state entries alone exceed the maximum entry limit."); }
+      entries = kept;
+      for (const pair of cands.reverse()) if (slots(pair) <= remaining) { entries.push(pair); remaining -= slots(pair); }
       this.own = new Map(entries);
       this.trimmed = true;
     }
     const encode = list => {
       const payload = { schema: SCHEMA, ...(this.login ? { login: this.login } : {}), namespace: this.namespace, device: this.device, entries: {} };
-      for (const [k, e] of [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) payload.entries[k] = [e.value, e.at];
+      let index = 0;
+      for (const [k, e] of [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+        payload.entries[k] = [e.value, e.at];
+        if (e.skew) for (const mark of clockMarks(k, e)) {
+          while (this.own.has(CLOCK_KEY + index)) index++;
+          payload.entries[CLOCK_KEY + index++] = mark;
+        }
+      }
       return `${JSON.stringify(payload)}\n`;
     };
     let text = encode(entries);
@@ -337,7 +381,9 @@ class ReplicatedState {
       if (used > MAX_BYTES) { this.readOnly = true; throw new Error("Immortal state entries alone exceed the 1 MiB file limit."); }
       const selected = [...kept], sizes = [];
       for (let i = cands.length - 1; i >= 0; i--) {
-        const pair = cands[i], est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 3;
+        const pair = cands[i], marks = pair[1].skew ? clockMarks(...pair) : [];
+        const est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 3
+          + marks.reduce((n, mark) => n + utf8Bytes(JSON.stringify([CLOCK_KEY + MAX_ENTRIES, mark])), 0);
         if (used + est <= FIT_BYTES) { used += est; selected.push(pair); sizes.push(est); }
         else this.trimmed = true;
       }

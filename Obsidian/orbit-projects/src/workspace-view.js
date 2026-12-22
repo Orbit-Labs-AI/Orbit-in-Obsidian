@@ -1,6 +1,6 @@
 "use strict";
 
-const { ItemView, TFile } = require("obsidian");
+const { ItemView, TFile, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
@@ -78,6 +78,7 @@ class ProjectsView extends ItemView {
 
   onClose() {
     this.closed = true;
+    this.resumeAge = null;
     for (const k of ["cancelDraw", "cancelVisible", "stopPolling"]) { this[k]?.(); this[k] = null; }
     this.contentEl.ownerDocument.defaultView?.clearTimeout(this.publishedTimer);
     for (const off of this.listeners || []) off();
@@ -98,6 +99,15 @@ class ProjectsView extends ItemView {
   current() {
     const p = this.plugin;
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
+  }
+  checkDetail() {
+    if (!this.detail) return;
+    const project = this.current();
+    if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
+    this.detail = null;
+    this.item?.dispose();
+    this.item = null;
+    new Notice(t("The project changed; choose the item again."));
   }
   mode() {
     const p = this.plugin;
@@ -182,16 +192,19 @@ class ProjectsView extends ItemView {
     if (!this.shownNow() && !this.cancelVisible) {
       this.cancelVisible = whenVisible(this, () => { this.cancelVisible = null; this.invalidate(); });
     }
+    this.checkDetail();
     const mode = this.mode();
     const project = this.current();
     this.drawHeader(mode, project);
     this.drawBanners(mode, project);
     this.drawBody(mode, project);
     this.drawFreshness(mode);
+    if (this.resumeAge != null && this.shownNow()) this.refreshWhenVisible(this.resumeAge);
     if (this.focusAfterDraw !== null && mode === "list") {
       const k = this.focusAfterDraw;
       this.focusAfterDraw = null;
-      this.panels.get(this.view.tab)?.nav.focus(k);
+      const panel = this.panels.get(this.view.tab);
+      panel?.nav.focus(panel.rowKey(k));
     }
   }
 
@@ -264,10 +277,11 @@ class ProjectsView extends ItemView {
     if (!list.items) return null;
     if (this.view.scope === "everyone") return list.items.length;
     const viewer = this.viewer();
+    const session = this.plugin.reviewedThisSession;
     const memo = this.countMemo.get(tab);
-    if (memo?.items === list.items && memo.viewer === viewer) return memo.count;
-    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer) ? 1 : 0), 0);
-    this.countMemo.set(tab, { items: list.items, viewer, count });
+    if (memo?.items === list.items && memo.viewer === viewer && memo.reviews === session?.size) return memo.count;
+    const count = list.items.reduce((n, e) => n + (parts.involves(e, viewer, session) ? 1 : 0), 0);
+    this.countMemo.set(tab, { items: list.items, viewer, reviews: session?.size, count });
     return count;
   }
 
@@ -337,9 +351,8 @@ class ProjectsView extends ItemView {
     const tab = this.view.tab;
     const panel = this.panelFor(tab);
     for (const [k, other] of this.panels) other.show(k === tab);
-    if (tab === "published" && this.publishedStale && this.published && this.shownNow()) {
-      this.publishedStale = false;
-      void panel.loadNow({ quiet: true });
+    if (tab === "published" && this.publishedStale && this.published && panel.requestedKey === panel.key() && this.shownNow()) {
+      void panel.scanPublished(this.current());
     }
     panel.update();
   }
@@ -450,18 +463,26 @@ class ProjectsView extends ItemView {
   onChanged(d) {
     const { reason = "", keys = [] } = d && typeof d === "object" ? d : {};
     if (this.closed || IGNORED_REASONS.has(reason)) return;
+    if (reason === "bindings") this.checkDetail();
     if (this.builtLanguage !== language()) { this.relabel(); return; }
     const p = this.current();
     if (["lists", "items", "links", "repos"].includes(reason)) {
       const r = lower(p?.repo);
       if (p && keys.length && !keys.some(k => k === r || k.startsWith(`${r}|`) || k.startsWith(`${r}#`))) return;
     }
-    if (!reason || reason === "lists" || reason === "published" || reason === "bindings") this.publishedStale = true;
+    if (!reason || reason === "published" || reason === "bindings") this.publishedStale = true;
+    if (reason === "lists" || reason === "items") this.updatePublishedPulls(p);
+    if (reason === "bindings" && this.published) {
+      const pub = this.published;
+      if (p?.id !== pub.project || p.repo !== pub.repo || p.folder !== pub.folder) this.published = null;
+      else pub.rows = pub.rows.filter(row => this.plugin.projectOf(row.file.path)?.id === p.id);
+    }
     if (reason === "links") this.item?.forgetLinks();
     if (reason === "connection" || reason === "identity") {
       const session = this.plugin.sessionKey?.();
       if (session !== this.drawnSession) {
         this.drawnSession = session;
+        this.published = null;
         this.loadedKeys.clear();
         this.countMemo.clear();
         this.drawnKeys.repoRequested = "";
@@ -478,13 +499,24 @@ class ProjectsView extends ItemView {
     this.invalidate();
   }
 
-  onWindowFocus() {
+  onWindowFocus() { this.refreshWhenVisible(REVALIDATE_AFTER_MS); }
+  onOnline() { this.refreshWhenVisible(0); }
+
+  refreshWhenVisible(age) {
     if (this.closed) return;
+    const threshold = Math.min(this.resumeAge ?? age, age);
+    if (!this.shownNow()) {
+      this.resumeAge = threshold;
+      this.invalidate();
+      return;
+    }
+    this.resumeAge = null;
     const mode = this.mode();
     const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
-    if (shown && (!shown.fetchedAt || Date.now() - shown.fetchedAt >= REVALIDATE_AFTER_MS)) void this.revalidate({ quiet: true });
+    const project = this.current();
+    if (project && shown) void this.plugin.repoStates?.revalidate(project.repo);
+    if (shown && (!threshold || !shown.fetchedAt || Date.now() - shown.fetchedAt >= threshold)) void this.revalidate({ quiet: true });
   }
-  onOnline() { if (!this.closed) void this.revalidate({ quiet: true }); }
 
   onNoteChange(file, oldPath) {
     if (typeof file?.path === "string") this.publishedMemo.delete(file.path);
@@ -545,16 +577,18 @@ class ProjectsView extends ItemView {
   refresh(force = false) { return this.revalidate({ force: Boolean(force) }); }
 
   show({ project, number } = {}) {
+    if (project !== undefined && !this.plugin.project(project)) throw new Error(t("This project or repository is no longer bound; nothing was opened."));
     const changed = typeof project === "string" && Boolean(project) && project !== this.current()?.id;
     if (typeof project === "string" && project) { this.view.project = project; this.rememberProject(project); }
-    if (Number.isInteger(number)) this.detail = { number };
-    else if (number === null || changed) this.detail = null;
+    if (Number.isInteger(number)) return this.openItem(number);
+    if (number === null || changed) this.detail = null;
     this.invalidate();
   }
   openItem(n) {
-    if (!Number.isInteger(n)) return;
+    const project = this.current();
+    if (!project || !Number.isInteger(n)) return;
     if (!this.detail) this.listScroll = this.bodyEl?.scrollTop || 0;
-    this.detail = { number: n };
+    this.detail = { number: n, repo: project.repo, project: project.id };
     this.invalidate();
   }
   closeDetail() {
@@ -631,22 +665,31 @@ class ProjectsView extends ItemView {
     ]);
   }
 
-  async loadPublished(project) {
-    const files = folderNotes(this.app, project.folder, 5000);
-    const open = new Set((this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items || []).map(p => p.number));
-    const repoLow = lower(project.repo);
+  updatePublishedPulls(project) {
+    const pub = this.published;
+    if (!project || pub?.project !== project.id) return;
+    const pulls = this.data().list({ repo: project.repo, kind: "pulls", state: "open" }).items;
+    if (pub.pulls === pulls) return;
+    pub.pulls = pulls;
+    const open = new Set((pulls || []).filter(p => p.state === "open").map(p => p.number));
+    pub.rows = pub.rows.map(row => ({ ...row, open: lower(row.info.repo) === lower(project.repo) && open.has(row.info.pr) }));
+  }
+
+  async loadPublished(project, signal) {
+    const files = folderNotes(this.app, project.folder, 5000, f => this.plugin.projectOf(f.path)?.id === project.id);
     const rows = [];
     const seen = new Set();
     let records = new Map();
     try { records = await publications().latestPublications(this.plugin); } catch {}
     for (const file of files) {
+      if (signal?.aborted) return;
       const rec = records.get(file.path) || null;
       const rawProp = rec ? `record:${rec.id}` : this.plugin.frontmatterOf(file)?.[PROPERTY];
       if (!rawProp || typeof rawProp !== "string") continue;
       const stamp = Number.isFinite(file.stat?.mtime) && Number.isFinite(file.stat?.size) ? `${file.stat.mtime}:${file.stat.size}` : "";
       const prev = this.publishedMemo.get(file.path);
       if (stamp && prev?.stamp === stamp && prev.rawProp === rawProp) {
-        if (prev.info) { seen.add(file.path); rows.push({ file, info: prev.info, changed: prev.changed, open: lower(prev.info.repo) === repoLow && open.has(prev.info.pr) }); }
+        if (prev.info) { seen.add(file.path); rows.push({ file, info: prev.info, changed: prev.changed }); }
         continue;
       }
       const info = prev?.rawProp === rawProp ? prev.info : rec ? publications().publicationInfo(rec) : parsePublished(rawProp);
@@ -655,17 +698,20 @@ class ProjectsView extends ItemView {
       let changed = true;
       try {
         const raw = await this.app.vault.cachedRead(file);
+        if (signal?.aborted) return;
         if (!stamp && prev && !prev.stamp && prev.raw === raw && prev.info?.hash === info.hash) changed = prev.changed;
         else {
           changed = textHash(prepare(raw).text) !== info.hash;
           this.publishedMemo.set(file.path, { stamp, rawProp, info, raw: stamp ? null : raw, changed });
         }
       } catch {}
-      rows.push({ file, info, changed, open: lower(info.repo) === repoLow && open.has(info.pr) });
+      rows.push({ file, info, changed });
     }
+    if (signal?.aborted) return;
     for (const p of [...this.publishedMemo.keys()]) if (!seen.has(p) && this.plugin.projectOf(p)?.id === project.id) this.publishedMemo.delete(p);
     rows.sort((a, b) => Number(b.changed) - Number(a.changed) || PATH_COLLATOR.compare(a.file.path, b.file.path));
-    this.published = { project: project.id, rows, at: Date.now() };
+    this.published = { project: project.id, rows, at: Date.now(), repo: project.repo, folder: project.folder };
+    this.updatePublishedPulls(project);
   }
 }
 

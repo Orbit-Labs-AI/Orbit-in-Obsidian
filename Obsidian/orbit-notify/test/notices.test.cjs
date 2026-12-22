@@ -158,8 +158,8 @@ test("qa-26: a release, Orbit's own notice and a report recorded before the mess
   const legacy = { id: rowId("bob", "agent", JSON.stringify([paths, [], [], summary])), group: `agent:page:${paths[0]}`, kind: "agent", reason: "agent-finished", sender: "bob", senders: ["bob"],
     path: paths[0], paths, decisions: [], tasks: [], summary, agent: true, request: true, at, count: 1 };
   const releasePath = "Agent/collaboration/releases/orbit-collab-v0.1.0.json";
-  bob.plugin.releaseCache = new Map([[releasePath, { stamp: "1:1", text: "", record: { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
-    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "" } }]]);
+  bob.plugin.verifiedReleases = { by: "", records: new Map([[releasePath, { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
+    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "", path: releasePath }]]) };
   const release = { id: rowId("bob", "release", "orbit-collab", "0.1.0"), group: "release:orbit-collab:0.1.0", kind: "release", reason: "release-published", sender: "alice", senders: ["alice"], path: releasePath, line: 0, at, count: 1 };
   const orbit = { id: rowId("bob", "feed-unavailable", at), kind: "notice", reason: "feed-unavailable", at };
   await bob.plugin.delivery.ingest("bob", { rows: [legacy, release] }, bob.api);
@@ -344,6 +344,121 @@ test("a notice through the bridge always names its agent, with or without co-sen
   await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, key: "orbit:x", body: "x" }), /belong to Orbit's own notices/);
 });
 
+test("an unreadable address folder or address file never turns an agent-only message into a member announcement", async () => {
+  for (const operation of ["list", "read", "stat"]) {
+    const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+    const prior = await bob.plugin.postNotice({ to: ["alice"], body: "First." });
+    await alice.plugin.notices({ force: true });
+    await bob.plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." });
+    const normal = vault.adapter[operation];
+    vault.adapter[operation] = async path => {
+      if (path.includes("notice-addresses")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return normal(path);
+    };
+    await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+    await alice.plugin.delivery.refresh("alice", [], alice.api);
+    assert.equal(alice.banners.length, 0);
+    assert.deepEqual(alice.plugin.noticesMemo.list.map(i => i.record.id), [prior.notice.id]);
+    vault.adapter[operation] = normal;
+    await alice.plugin.ingestNotices("alice", alice.api);
+    assert.deepEqual(alice.plugin.activity("alice").map(r => r.path), [prior.path]);
+  }
+});
+
+test("a failed withdrawal or expiry leaves the original agent recipients in place", async () => {
+  for (const expire of [false, true]) {
+    const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+    const sent = await bob.plugin.postNotice({ to: ["*@Codex@GPT-6"], body: "Agents only." });
+    const remove = vault.adapter.remove;
+    vault.adapter.remove = async path => {
+      if (path === sent.path) throw Object.assign(new Error("locked"), { code: "EPERM" });
+      return remove(path);
+    };
+    if (expire) await bob.plugin.pruneNotices("bob", await bob.plugin.notices({ force: true }), Date.now() + 100 * 86400000);
+    else await assert.rejects(bob.plugin.withdrawNotice(sent.notice.id), /locked/);
+    assert.equal(vault.files.size, 2);
+    await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+    assert.equal(alice.plugin.activity("alice").length, 0);
+    vault.adapter.remove = remove;
+    await bob.plugin.withdrawNotice(sent.notice.id);
+    assert.equal(vault.files.size, 0);
+  }
+});
+
+test("a withdrawal rechecks its sender after looking up the notice", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const { notice } = await plugin.postNotice({ to: ["alice"], body: "Check the plan." });
+  const list = vault.adapter.list;
+  vault.adapter.list = async path => { plugin.current = () => false; return list(path); };
+  await assert.rejects(plugin.withdrawNotice(notice.id), error => error.code === "CONFLICT");
+  assert.equal(vault.files.size, 1);
+});
+
+test("simultaneous retries with the same key write one notice; the queue survives a failed write and checks the author again", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const request = { operation: "notify.notice", agent: { harness: "Codex", model: "GPT-6" }, body: "Ready.", to: ["alice"], key: "agent:ready" };
+  const write = vault.adapter.write;
+  vault.adapter.write = async () => { throw new Error("locked"); };
+  await assert.rejects(plugin.request(request), /locked/);
+  vault.adapter.write = write;
+  const both = await Promise.all([plugin.request(request), plugin.request(request)]);
+  assert.deepEqual(both.map(r => r.status).sort(), ["duplicate", "posted"]);
+  assert.equal(both[0].notice, both[1].notice);
+  assert.equal(vault.files.size, 1);
+  const list = vault.adapter.list;
+  vault.adapter.list = async path => { plugin.current = () => false; return list(path); };
+  await assert.rejects(plugin.request({ ...request, key: "another" }), error => error.code === "CONFLICT");
+  assert.equal(vault.files.size, 1);
+});
+
+test("a retry never creates another notice when the key lookup failed", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const options = { to: ["alice"], key: "noon", body: "Lunch." };
+  await plugin.postNotice(options);
+  const list = vault.adapter.list;
+  vault.adapter.list = async () => { throw new Error("busy"); };
+  await assert.rejects(plugin.postNotice(options), error => error.code === "NOT_READY");
+  vault.adapter.list = list;
+  assert.equal((await plugin.postNotice(options)).duplicate, true);
+  assert.equal(vault.files.size, 1);
+});
+
+test("a key posted on two offline devices gives recipients the earliest notice, without hiding the same key from another sender", async () => {
+  const vault = memoryVault(), alice = device("alice", vault), bob = device("bob", vault);
+  const post = { to: ["alice"], key: "noon", body: "Lunch." };
+  const one = await bob.plugin.postNotice(post);
+  const duplicate = { ...one.notice, id: "9b8f1e2a-3c4d-4e5f-8a6b-7c8d9e0f1a2b", at: new Date(Date.parse(one.notice.at) + 1000).toISOString() };
+  await vault.adapter.write(one.path.replace(one.notice.id, duplicate.id), JSON.stringify(duplicate));
+  const two = await device("carol", vault).plugin.postNotice(post);
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.deepEqual(alice.plugin.activity("alice").map(r => r.path).sort(), [one.path, two.path].sort());
+});
+
+test("a review's automatic key includes its recipients, title and body; identical addresses in another order do not repost", async () => {
+  const vault = memoryVault(), { plugin } = device("bob", vault);
+  const review = extra => plugin.request({ operation: "notify.review", summary: "Ready.", to: ["alice"], ...extra });
+  const results = await Promise.all([review({}), review({ to: ["carol"] }), review({ title: "Plan" }), review({ body: "Read the plan." })]);
+  assert.equal(new Set(results.map(r => r.notice)).size, 4);
+  const both = await review({ to: ["alice", "carol"] });
+  assert.equal((await review({ to: ["carol", "alice"] })).notice, both.notice);
+  assert.equal(vault.files.size, 5);
+});
+
+test("after a notice is written, a temporary failure of local delivery answers pending and the next refresh delivers it once", async () => {
+  for (const failure of [async () => ({ status: "unavailable", transient: true }), async () => { throw new Error("busy"); }]) {
+    const vault = memoryVault(), { plugin, api } = device("bob", vault);
+    const ingest = plugin.delivery.ingest;
+    plugin.delivery.ingest = failure;
+    const sent = await plugin.request({ operation: "notify.notice", agent: { harness: "Codex", model: "GPT-6" }, body: "Ready." });
+    assert.equal(sent.status, "pending");
+    assert.ok(sent.id && sent.notice);
+    plugin.delivery.ingest = ingest;
+    await plugin.ingestNotices("bob", api, { force: true });
+    assert.deepEqual(plugin.activity("bob").map(r => r.id), [sent.id]);
+    assert.equal(vault.files.size, 1);
+  }
+});
+
 test("an address record is an orphan only when its notice file is gone, not when the notice does not read on this device", async () => {
   const vault = memoryVault(), bob = device("bob", vault);
   const posted = await bob.plugin.postNotice({ to: ["alice", "alice@Codex@GPT-6"], body: "For alice and her Codex." });
@@ -370,4 +485,23 @@ test("an agent's read marks and remembered identities expire like the member's o
   const { prefixes } = Notify.ACCOUNT_RETENTION;
   assert.equal(prefixes["ia:"], prefixes["r:"]);
   assert.equal(prefixes["ix:"], prefixes["r:"]);
+});
+
+test("a review report names refused pages without claiming a request was made for them", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), calls = [];
+  const paths = ["Notes/Locked.md", "Notes/Open.md", "Notes/Approved.md"];
+  vault.getAbstractFileByPath = p => paths.includes(p) ? { path: p, extension: "md" } : null;
+  bob.api.reviews = {
+    check: async p => ({ state: p === paths[2] ? "approved" : "pending" }),
+    get: p => ({ state: p === paths[2] ? "approved" : "pending" }),
+    async ensureDecision(p) {
+      calls.push(p);
+      if (p === paths[0]) throw new Error("Ask @alice to request a review.");
+    },
+  };
+  const result = await bob.plugin.request({ operation: "notify.review", summary: "Report", paths });
+  assert.deepEqual(calls, paths.slice(0, 2));
+  assert.deepEqual(result.skipped?.map(item => [item.path, item.reason]), [[paths[0], "Ask @alice to request a review."]]);
+  const item = (await bob.plugin.notices({ force: true })).find(row => row.record.id === result.notice);
+  assert.deepEqual([...item.record.paths], paths.slice(1));
 });

@@ -8,7 +8,7 @@ const { UUID_RE: UUID } = require("../runtime/ids");
 const HASH = /^[0-9a-f]{64}$/;
 const ANCHOR_KEYS = ["documentHash", "documentKey", "from", "kind", "path", "prefix", "quote", "suffix", "textHash", "to"];
 const ANCHOR_KEY_STR = ANCHOR_KEYS.join(",");
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const ANCHOR_CONTEXT = 64, MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
 const EVIDENCE_MIN = 18, OWN_SHARE = 0.6, SPAN_SLACK = 3, ALIGNED = 6, KEEP = 0.75;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16], EDGE = [24, 16, 12, 8, 6, 4, 3];
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
@@ -40,10 +40,20 @@ function validateAnchor(a) {
     || !(a.documentKey === "" || UUID.test(a.documentKey)) || (a.kind !== "document" && a.kind !== "range")
     || !Number.isInteger(a.from) || !Number.isInteger(a.to) || a.from < 0 || a.to < a.from || a.to > 1048576
     || ["quote", "prefix", "suffix"].some(k => typeof a[k] !== "string" || a[k].includes("\0"))
-    || a.quote.length > 4000 || a.prefix.length > 64 || a.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+    || a.quote.length > 4000 || a.prefix.length > ANCHOR_CONTEXT || a.suffix.length > ANCHOR_CONTEXT) throw new Error("Invalid document comment anchor.");
   if (a.kind === "document" ? a.from || a.to || a.quote || a.prefix || a.suffix : !a.quote.trim() || a.to - a.from !== a.quote.length) throw new Error("Invalid document comment range.");
   validatedAnchors.set(a, { id: nextAnchorId++, hash: "", ...a });
   return a;
+}
+
+function cutAt(text, at) {
+  const end = Math.max(0, Math.min(text.length, at));
+  return text.codePointAt(end - 1) > 0xffff ? end - 1 : end;
+}
+
+function safeSlice(text, start, end) {
+  const from = Math.max(0, start);
+  return text.slice(text.codePointAt(from - 1) > 0xffff ? from + 1 : from, cutAt(text, end));
 }
 
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -52,7 +62,7 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
   return validateAnchor({
     kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
     from: r ? from : 0, to: r ? to : 0, quote: r ? text.slice(from, to) : "",
-    prefix: r ? text.slice(Math.max(0, from - 64), from) : "", suffix: r ? text.slice(to, to + 64) : "",
+    prefix: r ? safeSlice(text, from - ANCHOR_CONTEXT, from) : "", suffix: r ? safeSlice(text, to, to + ANCHOR_CONTEXT) : "",
   });
 }
 
@@ -396,6 +406,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
-  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
+  ANCHOR_CONTEXT, DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
+  commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix, cutAt, safeSlice,
 };

@@ -1,0 +1,112 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { createIdentityHost, TFile } = require("./helpers/identity-host.cjs");
+
+const PLAN = "Notes/Plan.md", TEXT = "---\nOwner: alice\n---\n\nText\n";
+const VAULT = {
+  "Collaboration/store.json": "{\"schema\":1}\n", "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["carol"] }),
+  "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: {} }), [PLAN]: TEXT,
+};
+
+async function device(t, login, files) {
+  const host = await createIdentityHost({ login, files });
+  t.after(() => { if (!host.plugin.disposed) host.plugin.unload(); });
+  host.app.metadataCache.getFileCache = file => (file?.path === PLAN ? { frontmatter: { Owner: "alice" } } : null);
+  host.vault.read = async file => host.vault.files.get(file.path);
+  host.resolveModule("../../orbit-collab-core/markdown").splitFrontmatter = () => ({ properties: { Owner: "alice" } });
+  host.vault.adapter.append = async (path, text) => { host.vault.files.set(path, (host.vault.files.get(path) || "") + text); };
+  host.vault.adapter.getBasePath = () => "/synthetic/none";
+  await host.plugin.onload();
+  await host.layout();
+  await host.clock.advance(1000);
+  return host;
+}
+const verdict = (host, actor) => { const { ok, reason } = host.plugin.api.access.can("edit", PLAN, { actor }); return ok ? "may edit" : reason; };
+async function save(host, change) {
+  host.plugin.openDocumentPolicy(new TFile(PLAN));
+  const dialog = host.state.modals.at(-1);
+  await host.settle();
+  Object.assign(dialog.draft, change);
+  await dialog.submit();
+  await host.settle();
+  return dialog;
+}
+
+test("a page that its owner restricts in the dialog is restricted at once, after a restart and on every other device, and its text stays as it is", async t => {
+  const alice = await device(t, "alice", VAULT);
+  assert.equal(verdict(alice, "bob"), "may edit");
+  const told = alice.count("orbit-access:changed"), dialog = await save(alice, { permission: "owner" });
+  assert.equal(dialog.closed, true);
+  assert.equal(verdict(alice, "bob"), "document");
+  assert.ok(alice.count("orbit-access:changed") > told, "open notes and boards ask again");
+  assert.equal(alice.vault.files.get(PLAN), TEXT);
+  const files = Object.fromEntries(alice.vault.files);
+  for (const login of ["alice", "bob"]) {
+    const later = await device(t, login, files);
+    assert.deepEqual([verdict(later, "bob"), verdict(later, "alice"), verdict(later, "carol")], ["document", "may edit", "may edit"], login);
+  }
+});
+
+test("only the owner or a maintainer changes who may edit a page, whatever the dialog lets through", async t => {
+  const bob = await device(t, "bob", VAULT), dialog = await save(bob, { permission: "owner" });
+  assert.equal(dialog.closed, false);
+  assert.equal(verdict(bob, "dave"), "may edit");
+  assert.equal([...bob.vault.files.keys()].some(path => path.includes("tasks-db")), false);
+});
+
+test("the page dialog explains when a restriction is only a notice and follows changes to enforcement", async t => {
+  const host = await device(t, "alice", { ...VAULT, "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: false, rules: {} }) });
+  host.plugin.openDocumentPolicy(new TFile(PLAN));
+  const dialog = host.state.modals.at(-1);
+  await host.settle();
+  const nodes = el => [el, ...el.children.flatMap(nodes)];
+  const hint = () => nodes(dialog.form).some(el => !el.hidden && /can still edit the text/.test(el.text));
+  const choose = value => {
+    const radio = nodes(dialog.form).find(el => el.tag === "input" && el.value === value);
+    radio.checked = true;
+    radio.handlers.change();
+  };
+  assert.equal(hint(), false);
+  for (const permission of ["owner", "participants"]) {
+    choose(permission);
+    assert.ok(hint(), permission);
+    host.plugin.access.state.enforce = true;
+    host.app.workspace.trigger("orbit-access:changed");
+    assert.equal(hint(), false);
+    host.plugin.access.state.enforce = false;
+    host.app.workspace.trigger("orbit-access:changed");
+    assert.ok(hint());
+    assert.equal(dialog.draft.permission, permission);
+    choose("team");
+    assert.equal(hint(), false);
+  }
+  dialog.close();
+});
+
+test("the page dialog explains a pending permission check before enabling Save", async t => {
+  const host = await createIdentityHost({ login: "bob", files: VAULT });
+  t.after(() => host.plugin.unload());
+  host.vault.read = async file => host.vault.files.get(file.path);
+  await host.plugin.onload();
+  await host.plugin.access.ready();
+  host.plugin.openDocumentPolicy(new TFile(PLAN));
+  await host.settle();
+  const dialog = host.state.modals.at(-1);
+  assert.match(dialog.errorEl.text, /permissions are still loading/);
+  assert.ok(dialog.saveButton.disabled);
+  await assert.rejects(dialog.read(), { code: "NOT_READY" });
+});
+
+test("until the permissions have been read, a page is closed to everybody whom they could leave out, and says that it is loading", async t => {
+  const host = await createIdentityHost({ login: "bob", files: VAULT });
+  t.after(() => host.plugin.unload());
+  host.app.metadataCache.getFileCache = () => ({ frontmatter: { Owner: "alice" } });
+  await host.plugin.onload();
+  await host.plugin.access.ready();
+  assert.deepEqual([verdict(host, "bob"), verdict(host, "alice")], ["loading", "may edit"]);
+  await host.layout();
+  await host.clock.advance(1000);
+  assert.equal(verdict(host, "bob"), "may edit");
+});

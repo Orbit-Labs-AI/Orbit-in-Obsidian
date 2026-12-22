@@ -124,6 +124,35 @@ describe("decision dialog writes", () => {
     modal.close();
   });
 
+  for (const press of ["Save answer", "Withdraw"]) for (const foreign of [true, false]) {
+    it(`${press} during a save follows the last local write but never an unseen answer from another device (${foreign ? "remote" : "local"})`, async () => {
+      const host = await dialogHost(), key = `${DECISION_ID}--alice`;
+      await host.decision();
+      if (press === "Withdraw") await host.ballot(DECISION_ID, ["a"]);
+      const modal = host.openDialog(), child = modal.child, gate = host.device.holdNextWrite();
+      host.click(child.optionElements.get("b").control);
+      await host.settle();
+      if (press === "Save answer") {
+        host.click(child.optionElements.get("other").control);
+        Object.assign(child.draft, { otherText: "Local answer", dirty: true });
+        host.click(child.saveButton);
+      } else host.click(child.withdrawButton);
+      await host.settle();
+      if (foreign) {
+        const laptop = host.another();
+        await laptop.journal.refresh();
+        await laptop.journal.mutate("ballot", key, { decisionId: DECISION_ID, choices: ["other"], otherText: "保留原文", withdrawn: false });
+      }
+      gate.resolve();
+      await host.settle(20);
+      modal.close();
+      const saved = host.api.get("ballot", key).values;
+      assert.equal(saved.otherText, foreign ? "保留原文" : press === "Save answer" ? "Local answer" : "");
+      assert.equal(saved.withdrawn, !foreign && press === "Withdraw");
+      assert.equal(host.device.counts.mutate, foreign ? 1 : 2);
+    });
+  }
+
   for (const timing of ["before the timer", "during a write", "after a successful write with a queued choice"]) {
     it(`a newer written answer arriving ${timing} survives blur and closing the multiple-choice dialog`, async () => {
       const host = await dialogHost(), key = `${DECISION_ID}--alice`;

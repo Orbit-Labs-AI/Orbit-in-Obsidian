@@ -57,7 +57,6 @@ const githubRepoOf = url => { const m = GITHUB_REMOTE.exec(String(url || "").tri
 const pathList = v => (Array.isArray(v) ? v.filter(i => typeof i === "string" && i) : null);
 const listsOf = d => ({ added: pathList(d?.added), modified: pathList(d?.modified), deleted: pathList(d?.deleted) });
 const freshProbe = () => ({ last: new Map(), ignored: 0, refused: false });
-const composingIn = v => { try { return v?.editor?.cm?.composing === true; } catch { return false; } };
 const bytesText = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
 const clock = at => {
   try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); }
@@ -74,12 +73,6 @@ const button = (p, label, onClick, { variant = "", size, hook } = {}) => {
 const smallBtn = (p, label, onClick, hook, variant = "quiet") => button(p, label, onClick, { variant, size: "small", hook });
 const busyAction = (ctrl, fn) => require("../../orbit-core/ui/loading").runBusy(ctrl, () => fn(), { deadlineMs: ACTION_DEADLINE_MS });
 const clashNames = list => `${list.slice(0, 3).map(i => `${i.with} ↔ ${i.path}`).join(", ")}${list.length > 3 ? ", …" : ""}`;
-const lf = v => String(v).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-const restoreEncoding = (text, raw) => {
-  if (typeof raw !== "string") return text;
-  const body = /\r\n/.test(raw) ? text.replace(/\r?\n/g, "\r\n") : text;
-  return raw.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
-};
 
 async function pathGit() {
   const fs = require("node:fs"), np = require("node:path");
@@ -92,35 +85,6 @@ async function pathGit() {
     } catch {}
   }
   return "";
-}
-
-function smallestChange(a, b) {
-  let s = 0, ea = a.length, eb = b.length;
-  const max = Math.min(ea, eb), hi = c => c >= 0xd800 && c <= 0xdbff, lo = c => c >= 0xdc00 && c <= 0xdfff;
-  while (s < max && a.charCodeAt(s) === b.charCodeAt(s)) s++;
-  while (ea > s && eb > s && a.charCodeAt(ea - 1) === b.charCodeAt(eb - 1)) { ea--; eb--; }
-  if (s > 0 && hi(a.charCodeAt(s - 1)) && (lo(a.charCodeAt(s)) || lo(b.charCodeAt(s)))) s--;
-  if (ea < a.length && lo(a.charCodeAt(ea)) && ((ea > s && hi(a.charCodeAt(ea - 1))) || eb === s || hi(b.charCodeAt(eb - 1)))) { ea++; eb++; }
-  return { from: s, to: ea, insert: b.slice(s, eb) };
-}
-
-function minimalChanges(a, b) {
-  if (a === b) return [];
-  const { diffKeys } = require("../../orbit-collab-core/diff");
-  const al = a.match(/[^\n]*\n|[^\n]+/g) || [], bl = b.match(/[^\n]*\n|[^\n]+/g) || [], starts = new Array(al.length + 1);
-  starts[0] = 0;
-  for (let i = 0; i < al.length; i++) starts[i + 1] = starts[i] + al[i].length;
-  const changes = diffKeys(al, bl).map(h => {
-    const f = starts[h.a0], sm = smallestChange(a.slice(f, starts[h.a1]), bl.slice(h.b0, h.b1).join(""));
-    return { from: f + sm.from, to: f + sm.to, insert: sm.insert };
-  });
-  return changes.length ? changes : [smallestChange(a, b)];
-}
-
-function hostTransaction(cm) {
-  if (cm?.Transaction) return cm.Transaction;
-  try { const tr = cm?.state?.update?.({}); if (tr?.constructor?.addToHistory?.of) return tr.constructor; } catch {}
-  try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
 function panelSection(parent, label, count) {
@@ -385,7 +349,7 @@ class SyncPanel extends Modal {
     }
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
     list.classList.add("orbit-sync-held");
-    const ask = typeof p.plugin("orbit-identity")?.access?.askToEdit === "function";
+    const ask = typeof p.editRequestAccess()?.askToEdit === "function";
     for (const i of held) {
       const r = kit.row(list), label = i.from ? `${i.from} → ${i.path}` : i.path, title = kit.cell(r, "mod-title", label);
       title.setAttribute("title", label);
@@ -553,16 +517,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   set tracker(v) { this._tracker = v; }
   get presence() { return (this._presence ||= new (require("./presence").PresenceBoard)()); }
   set presence(v) { this._presence = v; }
+  get notes() { return (this._notes ||= new (require("./open-notes").OpenNotes)(this)); }
 
   async onload() {
     Object.assign(this, {
       active: true, lastError: "", unloading: new AbortController(), local: { ...DEFAULTS }, team: { ...TEAM_DEFAULTS },
       probe: freshProbe(), lastInput: Date.now(), lastTyping: 0, lastTickAt: Date.now(),
       scheduler: startupScheduler(this.app), log: createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" }),
-      storeReady: null, _store: null, _tracker: null, _presence: null, configSync: null,
+      storeReady: null, _store: null, _tracker: null, _presence: null, _notes: null, configSync: null,
     });
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     this.followStore();
+    this.register(this.guardNotes(MarkdownView));
     this.layoutSync = new LayoutSync(this);
     this.layoutSync.preload({ storeReady: () => this.storeLayoutReady() });
     this.statusEl = this.addStatusBarItem();
@@ -593,6 +559,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.api = Object.freeze({
       version: 1,
       status: () => this.statusInfo(),
+      gitBinary: () => this.local?.gitBinary || "",
+      hasPendingReloads: () => Boolean(this.configSync?.reloads?.size),
       syncNow: () => this.syncNow(),
       pause: ms => this.pause(ms),
       resume: () => this.resume(),
@@ -603,6 +571,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      readTeamFile: async name => {
+        if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
+        return this.configSync.readTeamFile(name);
+      },
       delivery: p => this.delivery(p),
     });
     const touch = f => {
@@ -634,10 +606,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     clearTimeout(this.conflictTimer);
     window.clearInterval(this.sessionTimer);
     this.sessionTimer = null;
+    this.landing?.dispose();
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     this.engine?.stop();
     void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch {}
+    this._notes?.session?.close();
     this.api = undefined;
     try { this.layoutSync?.stop(); } catch {}
     for (const v of this.markdownViews()) v.containerEl?.querySelector?.(".orbit-sync-presence")?.remove();
@@ -647,6 +621,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       queueMicrotask(() => {
         if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
         if (config) {
+          void Promise.resolve(config.lendHeld?.()).catch(() => {});
           void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
           void Promise.resolve(config.removeHook?.()).catch(() => {});
         }
@@ -729,6 +704,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (git.version) engine.gitVersion = git.version;
     await this.configSync?.ensureState?.();
     if (!this.active || this.engine !== engine) return;
+    if (await this.configSync?.finishOwnUpdate?.()) return;
+    if (!this.active || this.engine !== engine) return;
     void this.startConfig();
     if (!this.local.enabled || this.local.letObsidianGit) {
       this.render();
@@ -793,7 +770,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { SyncEngine } = require("./engine"), { createGit } = require("./git");
     const { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
-    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env });
+    this.landing?.dispose();
+    const landing = (this.landing = require("./landing").createLanding(this.app, { logger: this.log }));
+    const git = createGit({ execFile: (...a) => { engine?.countGit(); return execFile(...a); }, cwd: root, binary, env: process.env, land: landing.write });
     const cfg = (m, fb) => (...a) => this.configSync?.[m]?.(...a) || fb;
     return (engine = new SyncEngine({
       git, fs, root,
@@ -812,6 +791,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onPrivateSorted: r => this.onPrivateSorted(r),
         onStatus: s => { this.render(); this.claim(s); },
         saveEditors: () => this.saveEditors(),
+        holdRenames: () => landing.holdRenames(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: ({ count, records }) => new Notice(records
           ? t("{count} files vanished from this device at once, {records} of them shared records of Orbit (comments, decisions, tasks). Nothing was deleted for the team. Restore them in the sync status.", { count, records })
@@ -821,6 +801,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
+        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),
         pulled: d => this.announcePulled(d),
@@ -834,9 +816,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         signersFile: cfg("signersFile", false),
         afterRevert: ps => this.configSync?.afterRevert?.(ps),
         keepsLocal: cfg("keepsLocal", false),
+        settleConfig: cfg("settleConfig", null),
         members: () => this.membersList(),
-        devices: () => [this.identity()?.deviceId?.(), this.plugin("orbit-split-explorer")?.deviceId].filter(i => typeof i === "string" && i),
+        devices: () => {
+          const split = this.plugin("orbit-split-explorer");
+          const device = typeof split?.api?.deviceId === "function" ? split.api.deviceId() : split?.deviceId;
+          return [this.identity()?.deviceId?.(), device].filter(i => typeof i === "string" && i);
+        },
         onConflicts: () => this.queueConflicts(0),
+        onEditorKept: ({ path, folder }) => {
+          const note = path.split("/").pop().replace(/\.md$/i, "");
+          new Notice(t("Another program changed the passage of “{note}” that you are typing in. Your text stays; the other version was saved to {folder}.", { note, folder: `${folder}/` }), 15000);
+        },
         commitTrailer: s => trailerBlock(this._tracker ? this._tracker.sessionsFor(s, Date.now()) : []),
         afterCommit: (s, d) => { this._tracker?.committed(s); this.announceCommit(s, d); void this.configSync?.afterCommit?.(s, d)?.catch?.(() => {}); },
         hot: () => (this._presence ? this._presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()) : false),
@@ -860,9 +851,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
+          const home = api.reviews?.pageOf?.(id) || "";
+          const row = home ? api.reviews.get?.(home) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),
             owner: String(r.values?.owner || ""), rationale: String(r.values?.rationale || ""),
+            home, review: row?.decisionId === id && !row.incomplete && !row.loading ? { by: row.by, state: row.state } : null,
+            eligible: r.values?.eligible,
             options: Array.isArray(r.values?.options) ? r.values.options.map(o => String(o?.id || "")) : [],
           };
         }
@@ -920,150 +915,22 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
 
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(l => l.view).filter(v => v instanceof MarkdownView && v.file && v.editor); }
-  async saveEditors() { for (const v of this.markdownViews()) { try { await v.save(); } catch {} } }
-  async editorSession(list) {
-    const views = this.markdownViews();
-    if (!views.length) return null;
-    const changing = new Set(await list()), open = new Map();
-    for (const v of views) if (changing.has(v.file.path)) open.set(v.file.path, [...(open.get(v.file.path) || []), v]);
-    if (!open.size) return null;
-    const saves = new Map([...open.keys()].map(p => [p, []])), state = new Map(), wrapped = [], heldReloaded = new WeakSet();
-    let reloadHeld = false;
-    for (const [p, items] of open) {
-      for (const view of items) {
-        const start = typeof view.lastSavedData === "string" ? view.lastSavedData : null, entry = { start, seen: start, reload: null };
-        state.set(view, entry);
-        const orig = view.setViewData;
-        if (typeof orig !== "function") continue;
-        const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
-        const wrapper = function (...args) {
-          const sourceMode = typeof view.getMode !== "function" || view.getMode() === "source";
-          const mirrored = (open.get(p) || []).some(o => o !== view && !heldReloaded.has(o) && (typeof o.getMode !== "function" || o.getMode() === "source") && o.getViewData?.() === args[0]);
-          if (reloadHeld && view.editor?.cm && sourceMode && !mirrored) return;
-          if (reloadHeld && !sourceMode) heldReloaded.add(view);
-          try {
-            const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
-            entry.reload = { at: saves.get(p).length, base: text };
-            entry.seen = text;
-          } catch {}
-          return orig.apply(this, args);
-        };
-        try { view.setViewData = wrapper; wrapped.push({ view, own, orig, wrapper }); } catch {}
-      }
+  saveEditors() { return this.notes.saveAll(); }
+  editorSession(list) { return this.notes.open(list); }
+  writeThroughEditor(view, text, from = null, panes = [view], disk = null) { return require("./open-notes").writeThrough(this.app, view, { text, from, disk, panes }); }
+  guardNotes(View) {
+    const plugin = this, proto = View?.prototype, names = ["loadFileInternal", "writeData"], restore = [];
+    if (names.some(name => typeof proto?.[name] !== "function")) {
+      if (typeof proto?.save === "function") this.log?.warn?.("sync.note-guard-missing", { methods: names.filter(name => typeof proto[name] !== "function") });
+      return () => {};
     }
-    const ref = this.app.vault.on("modify", file => {
-      const texts = saves.get(file?.path);
-      if (!texts) return;
-      for (const v of open.get(file.path)) {
-        const e = state.get(v), text = typeof v.lastSavedData === "string" ? v.lastSavedData : null;
-        if (text !== null && text !== e.seen) {
-          e.seen = text;
-          if (texts.at(-1) !== text && texts.length < 20) texts.push(text);
-        }
-      }
-    });
-    const liveViews = p => {
-      const vs = (open.get(p) || []).filter(v => v.file?.path === p && v.editor && v.containerEl?.isConnected);
-      const act = this.app.workspace?.activeLeaf?.view;
-      return act && vs.includes(act) && vs[0] !== act ? [act, ...vs.filter(v => v !== act)] : vs;
-    };
-    return {
-      paths: [...open.keys()],
-      holdReload: on => { reloadHeld = Boolean(on); },
-      composing: () => [...open].filter(([p, items]) => items.some(v => v.file?.path === p && v.containerEl?.isConnected && composingIn(v))).map(([p]) => p),
-      read: async p => {
-        const v = liveViews(p)[0], texts = saves.get(p) || [];
-        if (!v) return { text: null, seen: [...texts] };
-        const e = state.get(v), saved = typeof v.lastSavedData === "string" ? v.lastSavedData : null;
-        if (saved !== null && saved !== e.seen && !texts.includes(saved)) return { text: v.getViewData(), seen: [...texts], base: saved };
-        return { text: v.getViewData(), seen: e.reload ? texts.slice(0, e.reload.at) : [], base: e.reload ? e.reload.base : e.start };
-      },
-      write: async (p, text, from = null) => {
-        const vs = liveViews(p);
-        if (vs.length) return this.writeThroughEditor(vs[0], text, from, vs);
-        const file = this.app.vault.getAbstractFileByPath(p);
-        if (!file || file.children) return false;
-        const raw = await this.app.vault.adapter?.read?.(p).catch(() => null);
-        await this.app.vault.modify(file, restoreEncoding(text, raw));
-        return true;
-      },
-      redirect: async (fromPath, toPath, text) => {
-        const target = this.app.vault.getAbstractFileByPath(toPath);
-        if (!target || target.children) return false;
-        let moved = false;
-        for (const v of (open.get(fromPath) || []).filter(x => x.containerEl?.isConnected)) {
-          let leaf = null;
-          try { this.app.workspace.iterateAllLeaves(i => { if (i?.view === v) leaf = i; }); } catch {}
-          if (leaf && typeof leaf.openFile === "function") {
-            await leaf.openFile(target, { active: false });
-            const lv = leaf.view;
-            if (lv && lv.getViewData?.() !== text) {
-              if (lv.editor?.cm && (typeof lv.getMode !== "function" || lv.getMode() === "source")) await this.writeThroughEditor(lv, text);
-              else if (typeof lv.setViewData === "function") lv.setViewData(text, false);
-            }
-            moved = true;
-          }
-        }
-        return moved;
-      },
-      close: () => {
-        reloadHeld = false;
-        this.app.vault.offref(ref);
-        for (const i of wrapped) {
-          try {
-            if (i.view.setViewData === i.wrapper) {
-              if (i.own) i.view.setViewData = i.orig;
-              else delete i.view.setViewData;
-            }
-          } catch {}
-        }
-      },
-    };
-  }
-  async writeThroughEditor(view, text, from = null, views = [view]) {
-    if (views.some(composingIn)) return "changed";
-    const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
-    const current = editing ? editor.getValue() : view.getViewData();
-    if (from !== null && (lf(current) !== from || views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
-    let diskRaw = null;
-    try { diskRaw = await this.app.vault.adapter.read(view.file.path); } catch {}
-    if (views.some(composingIn)) return "changed";
-    const fresh = editing ? editor.getValue() : view.getViewData();
-    if (fresh !== current || (from !== null && views.some(i => i !== view && lf(i.getViewData()) !== from))) return "changed";
-    const encoded = restoreEncoding(text, diskRaw);
-    if (current !== text && !editing) view.setViewData(encoded, false);
-    else if (current !== text) {
-      const changes = minimalChanges(current, text), cm = editor.cm;
-      if (cm && typeof cm.dispatch === "function") {
-        const Tr = hostTransaction(cm);
-        cm.dispatch({
-          changes: changes.length === 1 ? changes[0] : changes,
-          userEvent: "orbit-sync.merge",
-          ...(Tr?.addToHistory?.of ? { annotations: [Tr.addToHistory.of(false)] } : {}),
-        });
-      } else {
-        for (let i = changes.length - 1; i >= 0; i--) {
-          editor.replaceRange(changes[i].insert, editor.offsetToPos(changes[i].from), editor.offsetToPos(changes[i].to));
-        }
-      }
+    for (const name of names) {
+      const own = Object.hasOwn(proto, name), native = proto[name];
+      const guarded = function (...args) { return plugin.active ? plugin.notes[name](this, native, args) : native.apply(this, args); };
+      proto[name] = guarded;
+      restore.push(() => { if (proto[name] === guarded) { if (own) proto[name] = native; else delete proto[name]; } });
     }
-    if (diskRaw !== null && lf(diskRaw) === lf(text)) {
-      if (typeof view.lastSavedData === "string" || "lastSavedData" in view) view.lastSavedData = diskRaw;
-      return true;
-    }
-    await view.save();
-    try {
-      const afterDisk = await this.app.vault.adapter.read(view.file.path), now = view.getViewData();
-      if (lf(afterDisk) !== lf(now) && view.lastSavedData === now) { view.lastSavedData = lf(afterDisk); await view.save(); }
-      if (typeof diskRaw === "string" && (/\r\n/.test(diskRaw) || diskRaw.startsWith("\uFEFF")) && typeof this.app.vault.adapter.write === "function") {
-        const curDisk = await this.app.vault.adapter.read(view.file.path), fixed = restoreEncoding(lf(curDisk), diskRaw);
-        if (fixed !== curDisk) {
-          await this.app.vault.adapter.write(view.file.path, fixed);
-          if (typeof view.lastSavedData === "string" || "lastSavedData" in view) view.lastSavedData = fixed;
-        }
-      }
-    } catch {}
-    return true;
+    return () => { for (const back of restore) back(); };
   }
 
   async afterIntegrate({ changed, before, git } = {}) {
@@ -1269,6 +1136,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     })();
   }
   async releaseObsidianGit() {
+    try { await this.configSync?.lendHeld?.(); } catch (e) { this.reportFailure("sync.held-not-lent", e); }
     try { await this.configSync?.suspendAppearance?.(); } catch {}
     try { await this.configSync?.removeHook?.(); } catch {}
     this.claimed = false;
@@ -1413,10 +1281,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
   async discardHeld(p) { this.requireSyncing(); const r = await this.engine.discardHeld(p); this.render(); return r; }
   async mergeDeferred(p) { this.requireSyncing(); const r = await this.engine.mergeDeferred(p); this.render(); return r; }
+  editRequestAccess() {
+    const identity = this.plugin("orbit-identity"), access = identity?.api?.access;
+    return typeof access?.askToEdit === "function" ? access : identity?.access;
+  }
   async askToEdit(p) {
     const e = this.engine?.heldEntry?.(p);
     if (!e) throw new Error(t("This change is no longer held."));
-    const host = this.plugin("orbit-identity")?.access;
+    const host = this.editRequestAccess();
     if (typeof host?.askToEdit !== "function") throw new Error(t("Orbit Identity is needed to ask for edit access."));
     const owner = e.owners[0] || "";
     await host.askToEdit(e.ruled || e.path, owner);
