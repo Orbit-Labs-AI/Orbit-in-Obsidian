@@ -37,13 +37,18 @@ export function previousInputs(root, test) {
   return null;
 }
 
+export function recordingEnvironment(run = process.env.ORBIT_TEST_RUN, nodeOptions = "") {
+  if (!run) return {};
+  return {
+    ORBIT_TEST_RUN: run,
+    NODE_OPTIONS: [nodeOptions, "--import=" + preload.href].filter(Boolean).join(" "),
+  };
+}
+
 export function startRecording(root, { alone, passThrough }) {
   const filtered = passThrough.some(arg => /^--test-(name-pattern|skip-pattern|only|rerun-failures|shard)\b|tag-filter/.test(arg));
   const dir = mkdtempSync(path.join(os.tmpdir(), "orbit-tests-"));
-  const env = {
-    NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=" + preload.href].filter(Boolean).join(" "),
-    ORBIT_TEST_RUN: JSON.stringify({ root, dir, alone }),
-  };
+  const env = recordingEnvironment(JSON.stringify({ root, dir, alone }), process.env.NODE_OPTIONS);
   function finish(passed) {
     const records = new Map();
     for (const file of readdirSync(dir)) {

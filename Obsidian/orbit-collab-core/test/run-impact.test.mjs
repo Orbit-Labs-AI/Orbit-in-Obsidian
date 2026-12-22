@@ -84,6 +84,32 @@ test("a change reaches importers, file readers, children and directory listings,
   await assert.rejects(run("--changed", "no-such-revision"));
 });
 
+test("clean budget probe environments still record bundle and render inputs on a warm run", async t => {
+  const helper = new URL("./helpers/budgets.mjs", import.meta.url).href;
+  const setup = `import { test } from "node:test";
+    import assert from "node:assert/strict";
+    import { probeCounters, probeRender } from ${JSON.stringify(helper)};
+    process.env.NODE_OPTIONS = "--not-a-probe-option";
+    const options = { obsidianRoot: process.cwd() };`;
+  const plugin = "Obsidian/orbit-board/src/plugin.js";
+  const fixture = prefix + "helpers/board-test-env.cjs";
+  const { run, list, at } = suite(t, {
+    [prefix + "counters.test.mjs"]: setup + 'test("load", async () => assert.equal((await probeCounters("orbit-board", options)).onload.state, "resolved"));',
+    [prefix + "render.test.mjs"]: setup + 'test("render", () => assert.rejects(probeRender("board", options), /board fixture reached/));',
+    [prefix + "unrelated.test.mjs"]: quiet,
+    "Obsidian/orbit-board/manifest.json": '{"id":"orbit-board","name":"test"}',
+    "Obsidian/orbit-board/main.js": "module.exports = class { load() {} unload() {} };",
+    [plugin]: "module.exports = 1;",
+    [fixture]: 'exports.createDomFixture = () => { throw new Error("board fixture reached"); };',
+  });
+  await run();
+  assert.deepEqual(await list("--changed"), []);
+  writeFileSync(at(plugin), "module.exports = 2;");
+  assert.deepEqual(await list("--changed"), ["counters.test.mjs"]);
+  writeFileSync(at(fixture), "");
+  assert.deepEqual(await list("--changed"), ["counters.test.mjs", "render.test.mjs"]);
+});
+
 test("alone gives each file an empty working and temporary folder, removes both, and reports the slowest files", async t => {
   const file = `import { test } from "node:test";
     import { writeFileSync } from "node:fs";
