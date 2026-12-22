@@ -14,16 +14,36 @@ class ReplyDrafts {
   get(actor, topicId) { return this.byThread.get(this.key(actor, topicId)) || null; }
   opened(actor, topicId) { const draft = this.get(actor, topicId); return draft?.open ? draft : null; }
   start(actor, topicId, target, unread) {
-    const draft = this.get(actor, topicId) || { actor, topicId, text: "", at: this.now(), open: false };
+    const draft = this.get(actor, topicId) || { actor, topicId, text: "", at: this.now(), open: false, version: 0, boxes: new Set() };
+    if (draft.pending) return draft;
+    if (draft.commentId !== target.commentId) draft.version++;
     if (!draft.open) draft.keepsPlace = unread;
     Object.assign(draft, target, { open: true });
     this.byThread.set(this.key(actor, topicId), draft);
     this.revision++;
     return draft;
   }
-  write(draft, text) { draft.text = text; draft.at = this.now(); }
-  putAside(draft) { if (draft.text.trim()) { draft.open = false; this.revision++; } else this.drop(draft); }
-  drop(draft) { this.byThread.delete(this.key(draft.actor, draft.topicId)); this.revision++; }
+  current(draft) { return this.get(draft.actor, draft.topicId) === draft; }
+  write(draft, text) {
+    if (draft.pending || !this.current(draft)) return;
+    draft.text = text;
+    draft.at = this.now();
+    draft.version++;
+    for (const box of draft.boxes) if (box.field.value !== text) box.field.value = text;
+  }
+  close(draft, keep = false) {
+    if (!this.current(draft)) return;
+    draft.open = false;
+    if (!keep || !draft.text.trim()) this.byThread.delete(this.key(draft.actor, draft.topicId));
+    this.revision++;
+    for (const box of draft.boxes) box.close();
+    draft.boxes.clear();
+  }
+  sending(draft, pending, error = "") {
+    draft.pending = pending;
+    draft.error = error;
+    for (const box of draft.boxes) box.sync(true);
+  }
   unsaved() { return [...this.byThread.values()].some(d => Boolean(d.text.trim()) && this.now() - d.at < UNSAVED_FOR_MS); }
 }
 const draftsOf = plugin => (plugin.replies ||= new ReplyDrafts());
@@ -52,7 +72,12 @@ class ReplyBoxes {
   }
   boxOf(draft, doc) {
     let box = this.boxes.get(draft.topicId);
-    if (box?.draft !== draft || box.el.ownerDocument !== doc) this.boxes.set(draft.topicId, box = this.build(draft, doc));
+    if (box?.draft !== draft || box.el.ownerDocument !== doc) {
+      box?.draft.boxes.delete(box);
+      box = this.build(draft, doc);
+      this.boxes.set(draft.topicId, box);
+      draft.boxes.add(box);
+    }
     return box;
   }
   build(draft, doc) {
@@ -61,7 +86,6 @@ class ReplyBoxes {
     const target = node(el, "div", undefined, "orbit-ui-meta orbit-notify-composer-for");
     const field = box.field = node(el, "textarea", undefined, "orbit-notify-composer-input");
     Object.assign(field, { rows: 2, value: draft.text });
-    field.setAttribute("aria-label", t("Reply"));
     const actions = node(el, "div", undefined, "orbit-notify-todo-actions"), reason = node(el, "p", undefined, "orbit-notify-row-error");
     reason.setAttribute("role", "alert");
     const button = (label, action, variant, onClick) => {
@@ -69,8 +93,8 @@ class ReplyBoxes {
       made.dataset.action = action;
       return made;
     };
-    const send = button("Send", "send", "primary", () => { void this.send(box, send, reason); });
-    button("Cancel", "cancel", "", () => { if (!field.readOnly) this.close(box, () => this.drafts.drop(draft)); });
+    const send = button("Send", "send", "primary", () => { void this.send(box, send); });
+    const cancel = button("Cancel", "cancel", "", () => { if (!draft.pending) this.drafts.close(draft); });
     field.addEventListener("input", () => this.drafts.write(draft, field.value));
     field.addEventListener("keydown", e => {
       const sends = e.key === "Enter" && (e.metaKey || e.ctrlKey);
@@ -78,34 +102,47 @@ class ReplyBoxes {
       e.preventDefault();
       e.stopPropagation();
       if (sends) { if (!e.repeat) send.click(); }
-      else if (!field.readOnly) this.close(box, () => this.drafts.putAside(draft));
+      else if (!draft.pending) this.drafts.close(draft, true);
     });
+    box.close = () => this.close(box);
+    box.sync = (notify = false) => {
+      field.readOnly = send.disabled = cancel.disabled = Boolean(draft.pending);
+      reason.textContent = draft.error ? t(draft.error) : "";
+      if (notify && draft.error && (!el.isConnected || el.closest(".is-leaving")) && this.view.alive) {
+        this.view.viewError = draft.error;
+        void this.view.render(true);
+      }
+    };
     box.show = (row, leadId) => {
       box.row = row;
+      field.setAttribute("aria-label", t("Reply"));
+      send.querySelector(".orbit-ui-btn-label").textContent = t("Send");
+      cancel.querySelector(".orbit-ui-btn-label").textContent = t("Cancel");
+      box.sync();
       field.placeholder = t("Reply to {name}", { name: draft.name });
       target.textContent = [t("Reply to {name}", { name: draft.name }), draft.about].filter(Boolean).join(" · ");
       target.hidden = draft.commentId === leadId;
     };
     return box;
   }
-  send(box, control, reason) {
-    const { draft, field } = box, { plugin } = this.view;
+  send(box, control) {
+    const { draft, field } = box, { plugin } = this.view, drafts = this.drafts;
+    if (draft.pending || !drafts.current(draft) || !draft.boxes.has(box)) return;
+    drafts.write(draft, field.value);
+    const text = draft.text.trim(), version = draft.version;
+    if (!text) return;
+    drafts.sending(draft, true);
     return loading().runBusy(control, async () => {
-      this.drafts.write(draft, field.value);
-      const text = draft.text.trim();
-      if (!text) return;
-      reason.textContent = "";
-      field.readOnly = true;
       if (!plugin.sameIdentity(draft.actor, plugin.provider())) throw new Error(ERR.changed);
       await plugin.replyToComment({ topicId: draft.topicId, commentId: draft.commentId, rows: rowIds(box.row).map(id => ({ id })) }, text);
-      if (field.value.trim() === text) this.close(box, () => this.drafts.drop(draft));
+      if (draft.version === version) drafts.close(draft);
     }, { deadlineMs: SEND_DEADLINE_MS }).catch(e => {
-      reason.textContent = t(e?.code === LOAD_TIMEOUT_CODE ? "It is not certain that the reply was sent. Look at the thread before you send it again." : e?.message || ERR.unavailable);
-    }).finally(() => { field.readOnly = false; });
+      if (!drafts.current(draft) || draft.version !== version) return;
+      drafts.sending(draft, false, e?.code === LOAD_TIMEOUT_CODE ? "It is not certain that the reply was sent. Look at the thread before you send it again." : e?.message || ERR.unavailable);
+    });
   }
-  close(box, end) {
+  close(box) {
     const card = box.el.closest(".orbit-notify-row"), held = box.el.contains(box.el.ownerDocument.activeElement);
-    end();
     if (this.boxes.get(box.draft.topicId) === box) this.boxes.delete(box.draft.topicId);
     box.el.remove();
     if (held) card?.querySelector('[data-action="reply"]')?.focus({ preventScroll: true });
@@ -132,7 +169,10 @@ class ReplyBoxes {
     const { selectionStart: from, selectionEnd: to } = field;
     return { restore: () => { if (doc.activeElement === field || !field.isConnected) return; field.focus({ preventScroll: true }); field.setSelectionRange?.(from, to); } };
   }
-  clear() { this.boxes.clear(); }
+  clear() {
+    for (const box of this.boxes.values()) box.draft.boxes.delete(box);
+    this.boxes.clear();
+  }
 }
 
 module.exports = { ReplyBoxes };
