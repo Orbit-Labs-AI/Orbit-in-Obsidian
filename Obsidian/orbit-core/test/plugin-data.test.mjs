@@ -112,6 +112,20 @@ describe("orbit-core runtime/plugin-data: reading a plugin's settings", () => {
 });
 
 describe("orbit-core runtime/plugin-data: saving a plugin's settings", () => {
+  it("an explicit replacement writes only over the unreadable version the member saw", async () => {
+    const box = fixture(BROKEN);
+    const replacing = await waitingOut(() => box.readPluginData(box.plugin));
+    box.put(FILE, '{ "width": 510 }');
+    assert.equal(await box.savePluginData(box.plugin, { width: 200 }, { replacing }), "changed");
+    assert.equal(box.onDisk(), '{ "width": 510 }');
+    box.put(FILE, BROKEN);
+    const check = () => { throw new Error("No longer allowed"); };
+    await assert.rejects(waitingOut(() => box.savePluginData(box.plugin, { width: 200 }, { replacing, check })), /No longer allowed/);
+    assert.equal(box.onDisk(), BROKEN);
+    assert.equal(await waitingOut(() => box.savePluginData(box.plugin, { width: 200 }, { replacing })), "saved");
+    assert.equal(box.onDisk(replacing.copy), BROKEN);
+  });
+
   it("a save is checked on the disk, and an outside write right after it is still noticed by Obsidian", async () => {
     const box = fixture('{ "width": 280 }');
     assert.equal(await box.savePluginData(box.plugin, { width: 340, folder: undefined }), "saved");
