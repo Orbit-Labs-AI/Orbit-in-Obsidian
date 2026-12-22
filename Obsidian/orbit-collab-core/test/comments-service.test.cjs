@@ -1,6 +1,7 @@
 "use strict";
 const { afterEach, test } = require("node:test");
 const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
 const md = require("../markdown");
 const { makeHint, hintPath } = require("../anchor-hints");
 const { anchorHash } = require("../comment-anchor");
@@ -133,6 +134,21 @@ test("a reply to a document thread reads and hashes its note twice, not three ti
   vault.reads.length = 0;
   await alice.comments.add({ topicKind: "document", topicId: root.id, parentId: root.id, text: "Reply", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads });
   assert.equal(vault.reads.filter(file => file === "Notes/a.md").length, 2);
+});
+
+test("a comment is written once under the ID its caller chose, as a new thread and as a reply", async () => {
+  const vault = sharedVault(), alice = device(vault), [threadId, replyId] = [randomUUID(), randomUUID()];
+  await alice.workspace.scan();
+  const anchor = await alice.comments.capture({ path: "Notes/a.md", expectedHash: md.digest(vault.files.get("Notes/a.md")), from: 7, to: 25 });
+  const begin = () => alice.comments.add({ id: threadId, topicKind: "document", anchor, text: "Begun once", expectedSourceHash: anchor.documentHash, expectedTopicHeads: [] });
+  const root = await begin();
+  assert.deepEqual([root.id, root.values.documentId], [threadId, threadId]);
+  const answer = () => alice.comments.add({ id: replyId, topicKind: "document", topicId: root.id, parentId: root.id, text: "Answered once", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads });
+  assert.equal((await answer()).id, replyId);
+  await assert.rejects(begin(), /changed/);
+  await assert.rejects(answer(), /changed/);
+  await assert.rejects(alice.comments.add({ id: "not-an-id", topicKind: "document", topicId: root.id, parentId: root.id, text: "Refused", ...alice.comments.revision("document", root.id), expectedParentHeads: root.heads }), /ID/);
+  assert.deepEqual(alice.journal.list("comment").map(comment => comment.values.text).sort(), ["Answered once", "Begun once"]);
 });
 
 test("hint cleanup runs again only when hints, comments or a time boundary changed", async () => {
