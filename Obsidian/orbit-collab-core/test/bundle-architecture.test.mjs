@@ -64,6 +64,11 @@ const COLLAB_DYNAMIC_KEYS = {
     "Authors",
     "Waiting for your acceptance",
     "Update Orbit",
+    "Counting",
+    "No votes by the deadline",
+    "Too few voters by the deadline",
+    "No votes by the deadline, extended to {date}",
+    "Too few voters by the deadline, extended to {date}",
   ],
   "orbit-identity": [
     "Retired deleted-document log record",

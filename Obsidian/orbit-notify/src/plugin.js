@@ -78,8 +78,8 @@ const LOCAL_CATALOG = Object.freeze({
   "Not set": "未设置", "All identified members": "所有成员", "No minimum": "不限", "Linked task unavailable": "关联任务不可用",
   "{field}: {changes}": "{field}：{changes}", "{field}: {from} → {to}": "{field}：{from} → {to}",
   "Broke the tie: {option}": "拍板：{option}", "Voting ended at the deadline": "投票已截止",
-  "Tied, waiting for {name}": "平票，等待 {name} 拍板", "Tied": "平票", "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
-  "Admin": "管理员", "Cleared": "已清空", "Counting": "计票中", "Change history": "变更历史",
+  "Tied": "平票",
+  "Admin": "管理员", "Cleared": "已清空", "Change history": "变更历史",
 });
 
 registerCatalogs([
