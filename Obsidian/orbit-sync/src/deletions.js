@@ -1,0 +1,58 @@
+"use strict";
+
+const { placeOf, inStore } = require("../../orbit-collab-core/store-layout");
+const { packedIds } = require("../../orbit-core/collab/packed-ids");
+
+const MASS_DELETE = 100, STORE_DELETE = 20, PACK_BYTES = 16 * 1048576;
+const NEVER_LOOSE = new Set(["events", "packs", "historyPacks"]);
+const EXPIRING = new Set(["anchors", "index", "diagnostics", "explorer", "staging", "notices", "noticeAddresses"]);
+const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), PACKS = new Set(PACKED_IN.values());
+const place = p => placeOf(p)?.key;
+const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
+const indexOf = body => body.replace(/\.json$/, ".index.json");
+
+function doubtful(deleted) {
+  const pages = [], records = [];
+  for (const p of deleted) (inStore(p) ? records : pages).push(p);
+  const many = records.filter(p => !EXPIRING.has(place(p))).length > STORE_DELETE;
+  return [...(pages.length > MASS_DELETE ? pages : []), ...(many ? records : records.filter(p => NEVER_LOOSE.has(place(p))))];
+}
+
+function packBodies(paths) {
+  const all = new Set(paths.filter(p => p.includes("/packs/") && PACKS.has(place(p))));
+  return [...all].filter(p => !p.endsWith(".index.json") && all.has(indexOf(p)));
+}
+
+async function recordsIn(engine, bodies, written) {
+  const pairs = bodies.flatMap(p => [p, indexOf(p)]), shas = await engine.headBlobs(pairs.filter(p => !written.has(p)));
+  const known = (engine.packedCache ||= new Map()), keyOf = p => [p, indexOf(p)].map(file => shas.get(file) || "").join(" ");
+  const blobs = await engine.catBlobs(bodies.filter(p => !known.has(keyOf(p))).flatMap(p => keyOf(p).split(" ")).filter(Boolean), { maxBytes: PACK_BYTES });
+  const read = p => (written.has(p) ? engine.fs.readFile(engine.workFile(p), "utf8").catch(() => "") : blobs.get(shas.get(p))?.toString("utf8") ?? "");
+  const found = await Promise.all(bodies.map(async file => {
+    const key = keyOf(file), ids = known.get(key) || packedIds({ file, index: await read(indexOf(file)), body: await read(file) });
+    if (![file, indexOf(file)].some(p => written.has(p))) known.set(key, ids);
+    return ids;
+  }));
+  return new Set(found.flat());
+}
+
+async function lostFiles(engine, { deleted, written, tracked }) {
+  const doubted = doubtful(deleted), gone = new Set(deleted), fresh = new Set(written);
+  const [was, now] = await Promise.all([engine.headBlobs(doubted), engine.hashFiles(written.filter(p => !tracked.has(p)))]);
+  const without = shas => { const live = new Set(shas); return p => !live.has(was.get(p)); };
+  let lost = doubted.filter(without(now.values()));
+  if (!lost.some(inStore)) return lost;
+  const names = new Set(lost.filter(inStore).map(nameOf)), staying = [...tracked].filter(p => !gone.has(p));
+  const twins = staying.filter(p => names.has(nameOf(p)) && inStore(p) && !fresh.has(p));
+  lost = lost.filter(without((await engine.headBlobs(twins)).values()));
+  const packs = packBodies([...staying, ...written]), isFresh = p => fresh.has(p) || fresh.has(indexOf(p));
+  const compacting = new Set(packs.filter(p => fresh.has(p) && !tracked.has(p)).map(place));
+  for (const bodies of [packs.filter(isFresh), packs.filter(p => !isFresh(p))]) {
+    if (!lost.some(p => PACKED_IN.has(place(p)))) break;
+    const ids = await recordsIn(engine, bodies, fresh);
+    lost = lost.filter(p => !PACKED_IN.has(place(p)) || !ids.has(nameOf(p).replace(/\.json$/, "")));
+  }
+  return compacting.has("historyPacks") ? lost.filter(p => place(p) !== "history") : lost;
+}
+
+module.exports = { MASS_DELETE, STORE_DELETE, doubtful, lostFiles };

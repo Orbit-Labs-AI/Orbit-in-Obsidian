@@ -121,7 +121,7 @@ Each device also remembers which signers file it trusts: the first one it sees, 
 
 Accidental folder drags or misfired external scripts can delete dozens of files in a split second. **Orbit Sync** protects the team with two independent safety nets:
 
-- **Mass-deletion guard**: If a sync cycle detects bulk file deletions crossing the safety threshold, **Orbit Sync** pauses those deletions automatically and prompts you to **confirm** intentional cleanup or **restore** the missing notes in one click.
+- **Mass-deletion guard**: If a sync cycle detects bulk file deletions crossing the safety threshold, **Orbit Sync** pauses those deletions automatically and prompts you to **confirm** intentional cleanup or **restore** the missing notes in one click. Orbit's own records (comments, decisions, tasks) are guarded more strictly: when the collaboration folder or a part of it vanishes from one device, nothing is deleted for the team, and **restore** brings the files back.
 - **Bounded recovery journal**: Before applying merges, normalizations, or overwrites, **Orbit Identity** and **Orbit Sync** record content-addressed recovery receipts under `Collaboration/journal/` (automatically compacting older snapshots into cold archives so vault size stays lean). Any receipt can be inspected and restored cleanly.
 
 ### Automatic Private Folder Isolation

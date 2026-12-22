@@ -1,10 +1,8 @@
 "use strict";
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const Module = require("node:module");
-const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
+const { seededRepos, engineFor } = require("./engine-helpers.cjs");
 
 const notices = [];
 const HOST = new Proxy({ Platform: {}, setIcon() {}, Modal: class Modal { constructor(app) { this.app = app; } }, Notice: class Notice { constructor(text) { notices.push(text); } } }, { get: (target, key) => (key in target ? target[key] : class {}) });
@@ -80,30 +78,16 @@ function openVault(folder) {
   return { app, text, put, open, trashed };
 }
 
-let merged = null;
-async function mergedTeam() {
-  const s = scratchRepos("orbit-conflicts-seed-");
-  process.once("exit", s.cleanup);
+async function mergeBoth(s) {
   s.commitAs(s.maint, "before", side("base"));
   s.git(s.bob, "pull", "-q", "--ff-only");
   s.commitAs(s.maint, "theirs", side("theirs"));
   for (const [p, content] of Object.entries(side("ours"))) s.write(s.bob, p, content);
   await engineFor(s, s.bob).cycle("manual");
-  return s;
 }
 
 async function createConflicts(t, { hooks = {}, identity = null } = {}) {
-  const seed = await (merged ||= mergedTeam()), root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-conflicts-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.cpSync(seed.root, root, { recursive: true, preserveTimestamps: true });
-  const [bob, maint, remote] = ["bob", "maint", "remote.git"].map(name => path.join(root, name));
-  for (const clone of [bob, maint]) {
-    const config = path.join(clone, ".git", "config");
-    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(seed.remote, remote));
-  }
-  const env = { ...seed.env, HOME: root, GIT_CONFIG_GLOBAL: path.join(root, "gitconfig") };
-  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
-  const vault = openVault(bob), engine = engineFor({ env }, bob, { hooks });
+  const s = await seededRepos(t, "conflicts", mergeBoth), vault = openVault(s.bob), engine = engineFor(s, s.bob, { hooks });
   const plugin = { app: vault.app, engine, conflictFolder: () => FOLDER, conflictFolders: () => [FOLDER] };
   if (identity) vault.app.plugins.plugins["orbit-identity"] = { api: identity };
   const store = new ConflictStore(plugin);
@@ -113,15 +97,10 @@ async function createConflicts(t, { hooks = {}, identity = null } = {}) {
     ...vault, plugin, engine, store,
     record: p => records.get(p),
     choose: (p, choice) => store.resolve(records.get(p).id, choice),
-    closed: p => !fs.existsSync(path.join(bob, `${FOLDER}/${records.get(p).id}.json`)),
+    closed: p => s.read(s.bob, `${FOLDER}/${records.get(p).id}.json`) === null,
     sync: async () => { engine.dirty = true; await engine.cycle("manual"); return engine.status().state; },
-    shared: p => { try { return git(remote, "show", `collab:${p}`); } catch { return null; } },
-    elsewhere(p, content) {
-      git(maint, "pull", "-q", "--ff-only", "origin", "collab");
-      fs.writeFileSync(path.join(maint, p), content);
-      git(maint, "commit", "-q", "-a", "-m", "more");
-      git(maint, "push", "-q", "origin", "collab");
-    },
+    shared: s.remoteText,
+    elsewhere: (p, content) => s.commitAs(s.maint, "more", { [p]: content }),
   };
 }
 
