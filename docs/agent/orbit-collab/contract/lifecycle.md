@@ -35,7 +35,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 3. An item of kind `file` keeps hashes of what a file held; one of kind `belongs` says to which of the `documents` an item belongs. No record holds a title or text.
 4. A record takes at most 5,000 documents, 20,000 items and 4 MiB. A folder that does not fit is recorded as one document. A path of more than 400 characters is refused.
 5. `at` is later than in every related record that the device knows, even if its clock is slow. Records more than 24 hours ahead do not count here.
-6. A record that is not valid is ignored and listed as `unreadable-operation`.
+6. A record that is not valid is listed as `unreadable-operation` and ignored, from the next start on also by a device that had read it before.
 
 | `step` | What is done with the item |
 | --- | --- |
@@ -59,7 +59,7 @@ Source: `Obsidian/orbit-collab-core/` (`lifecycle-service.js`, `lifecycle-steps.
 | `moved` | Its page stands at another path |
 | `archived` | Its page went into an archive |
 | `deleted` | Git shows that its page was deleted, and it stands nowhere else |
-| `unknown` | The file is missing and no commit says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder |
+| `unknown` | The file is missing and no commit that Orbit has read says why, it is not clear which of two pages of this name is meant, or Orbit does not read this folder |
 
 ## What belongs to a page
 
@@ -195,7 +195,7 @@ For agents, `CONFLICT` says that a file was not what Orbit expected and nothing 
 | `api.references.intercept("archive", files)` | For a plugin that archives files itself: `applied` or `cancelled` (it moves nothing), or `native` (it goes on) |
 | `api.references.recordState(kind, id)` | What an operation says about an item: `kept`, `archived` or `deleted` |
 | `api.references.linkState(target, source)` | `live`, `archived` or `deleted` |
-| `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null`. Before storing the answer, await `current()` and pass `sure` |
+| `api.moves.resolve(path, { sure })` | Where the page is: the path itself while a file is there, else its new path, or `null` when it is gone or not known yet. Before storing the answer, await `current()` and pass `sure` |
 | `api.moves.trail(path, { since, gone })` | For a record that must not land on another page: the places where the page may be that had this path then |
 | `api.documentLifecycle` | `status(path)`, `history(path)`, `deletionsAt(path, since)`, `deletedPaths()` |
 | `orbit-moves:changed`, `orbit-identity:lifecycle`, `orbit-references:changed`, `orbit-lifecycle:health` | Pages moved; a state changed; operations or files came or went; a check ended |
