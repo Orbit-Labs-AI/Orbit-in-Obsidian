@@ -5,7 +5,7 @@ import { loadModules } from "./modules.mjs";
 const { core } = loadModules();
 const {
   parseRules, ruleSection, linesForMove, renameInRules, renameInRuleText, ruleLinesOf,
-  vaultRulesForMove, hasConflict, withoutConflict, sourcedLines, ruleMatch, shareLines,
+  mergeRuleText, vaultRulesForMove, hasConflict, withoutConflict, sourcedLines, ruleMatch, shareLines,
 } = core("rules");
 const { VAULT_RULES_HEADER } = core("constants");
 
@@ -186,4 +186,12 @@ test("sharing a device's rules appends them to the vault's and keeps the split t
   assert.equal(shareLines(null, ["AGENTS.md"], items), "AGENTS.md\n");
   assert.equal(shareLines("/System\n", ["/System", "/Archive"], items), "/System\n/Archive\n", "a line the vault has is not repeated");
   assert.equal(shareLines("/System\n!/System\n", ["/System"], items), "/System\n!/System\n/System\n", "unless it has to win again");
+});
+
+test("lines that two devices added merge, contradicting changes of one line are a conflict", () => {
+  const base = "# header\n/AgentA\n";
+  const merged = mergeRuleText(base, base + "/AgentB\n", base + "/AgentC\n");
+  assert.equal(merged.conflict, false);
+  assert.deepEqual(merged.text.split("\n").sort(), ["", "# header", "/AgentA", "/AgentB", "/AgentC"]);
+  assert.deepEqual(mergeRuleText(base, "# header\n!/AgentA\n", "# header\n/Other\n"), { conflict: true, text: null });
 });

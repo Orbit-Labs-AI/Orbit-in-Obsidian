@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadModules } from "./modules.mjs";
 import { team, identityWith } from "./vault-device.mjs";
+
+test("a moved note's own links are repaired in prose, titles and images, and stay as they are in code of every kind", () => {
+  const { relinkMoved } = loadModules().core("disk-move");
+  const lines = [
+    ["# Title"], [""],
+    ["Prose [link [with] brackets](other.md) and ![img](pic.png).", "Prose [link [with] brackets](../../sub/other.md) and ![img](../../sub/pic.png)."], [""],
+    ["Inline ``[do not](touch.md)`` code."], [""],
+    ["```markdown"], ["[fence](other.md)"], ["```"], [""],
+    ["````markdown"], ["```md"], ["[nested](other.md)"], ["```"], ["````"], [""],
+    ["~~~md"], ["[tilde](other.md)"], ["~~~"],
+  ];
+  const moved = relinkMoved(lines.map(([line]) => line).join("\n"), "sub/note.md", "deep/dir/note.md", { exists: path => ["sub/other.md", "sub/pic.png"].includes(path) });
+  assert.equal(moved, lines.map(([line, repaired = line]) => repaired).join("\n"));
+});
 
 for (const action of ["Undo", "Restore"]) test(action + " of an archive keeps other notes linked to their original neighbour, not a namesake", async t => {
   const { d } = await team(t, {

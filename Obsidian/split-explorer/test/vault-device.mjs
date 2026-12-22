@@ -145,7 +145,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
     openSettings: () => host.app.setting.openTabById(PLUGIN_ID),
     setting(name) {
       const rows = [...plugin.settingTab.containerEl.querySelectorAll(".setting-item")];
-      return rows.find(row => row.querySelector(".setting-item-name")?.textContent === name) ?? null;
+      return rows.find(row => row.querySelector(".setting-item-name")?.firstChild?.textContent === name) ?? null;
     },
     write(field, text) {
       host.dom.click(field);
@@ -194,8 +194,9 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
       for (const path of device.shared()) if (!theirs.includes(path)) changes[path] = null;
       return device.pull(changes, options);
     },
-    async open() {
+    async open({ early = false } = {}) {
       await clock.until(host.start([entry()]));
+      if (early) return device;
       await clock.advance(START_MS);
       await device.settle();
       return device;
@@ -204,11 +205,11 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
       sandbox = host.sandbox();
       return host.load(entry());
     },
-    restart() {
+    restart(options) {
       end();
       disk.restart();
       start();
-      return device.open();
+      return device.open(options);
     },
     async dispose() {
       identity?.setMoves?.(null);

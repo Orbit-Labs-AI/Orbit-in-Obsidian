@@ -219,6 +219,7 @@ test("property writes record the real pre-write value and reject intervening edi
   assert.equal(undo.failed, true);
   assert.deepEqual(undo.properties, []);
   assert.equal(d.properties("a.md").workspace, "backlog");
+  assert.deepEqual(d.notices(), [d.source("orbit-core/split-explorer/strings-core.js").getT().stalePlan], "the reason is the outdated plan, not the YAML");
 });
 
 test("renames after property removal are recorded and literal hidden selections follow parents", async t => {

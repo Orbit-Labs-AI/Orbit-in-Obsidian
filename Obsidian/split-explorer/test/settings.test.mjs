@@ -120,6 +120,14 @@ test("rule drafts retain an absent-file baseline through redraws and further typ
   assert.equal(field().value, "/Draft\n/More", "a refused draft stays in the field");
 });
 
+test("the names that a pane adds for its folders stand in both languages", () => {
+  for (const [language, first, second] of [["en", "Alpha", "Beta"], ["zh", "甲", "乙"]]) {
+    const strings = STRINGS[language];
+    for (const key of ["switcherPrev", "switcherNext", "showAllPane", "paneOptions"]) assert.ok(strings[key], language + " " + key);
+    for (const key of ["switcherPrevFolders", "switcherHiddenFolders"]) assert.match(strings[key]([first, second]), new RegExp(first + ".*" + second), language + " " + key);
+  }
+});
+
 test("Chinese is the default and explicit English/host-language settings remain available", () => {
   assert.equal(sanitizeSettings({}).language, "zh");
   assert.equal(sanitizeSettings({ language: "en" }).language, "en");

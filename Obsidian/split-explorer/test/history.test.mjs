@@ -6,7 +6,7 @@ import { loadModules } from "./modules.mjs";
 const { core } = loadModules();
 const {
   parseHistory, sortEntries, historyFile, undoneIds, revertLines, revertText, laterNames,
-  actionableEntry, planRevert, planSnapshot, describeEntry, lineCounts, formatTime,
+  entriesNewerThan, actionableEntry, planRevert, planSnapshot, describeEntry, lineCounts, formatTime,
 } = core("history");
 const { STRINGS } = core("strings-core");
 
@@ -119,6 +119,16 @@ test("same-time entries order base-36 sequence IDs numerically across z to 10", 
     assert.deepEqual(sortEntries([a, b, a]).map((item) => item.id), [b.id, a.id]);
     assert.deepEqual(sortEntries([b, a]).map((item) => item.id), [b.id, a.id]);
     assert.deepEqual(sortEntries([a, a]).map((item) => item.id), [a.id]);
+  }
+});
+
+test("an entry that names another as its parent is newer, also when its device's clock is behind", () => {
+  const parent = entry({ id: "parent", time: "2026-11-10T10:05:00.000Z", clock: 5, device: "devA" });
+  const child = entry({ id: "child", time: "2026-11-10T10:00:00.000Z", clock: 6, refs: ["parent"], device: "devB" });
+  for (const entries of [[parent, child], [child, parent]]) {
+    const sorted = sortEntries(entries);
+    assert.deepEqual(sorted.map((item) => item.id), ["child", "parent"]);
+    assert.deepEqual(entriesNewerThan(sorted, parent).map((item) => item.id), ["child"]);
   }
 });
 

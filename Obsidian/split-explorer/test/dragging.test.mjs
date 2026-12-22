@@ -81,3 +81,20 @@ test("a drop where the item already is says so at the pointer only, and other re
   await drag.drop("Work/Plan");
   assert.match(d.lastNotice(), /into itself/);
 });
+
+test("the rights are asked for the place an item would really get, in the archive and on a folder of the switcher", async t => {
+  const { d, identity } = await team(t, { files: { ".split-explorer": "/Archive\n", "Work/Plan/doc.md": "doc", "Archive/log/x.md": "x" } });
+  const { access } = identity.plugin.api;
+  const { can } = access;
+  const asked = [];
+  access.can = (action, path, options) => { if (options?.to) asked.push([path, options.to]); return can(action, path, options); };
+  const [doc] = d.items("Work/Plan/doc.md");
+  d.plugin.moveRefusal([doc], "", true, { quiet: true });
+  assert.deepEqual(asked.splice(0), [["Work/Plan/doc.md", "Archive/Work/Plan/doc.md"]]);
+  d.plugin.moveRefusal([doc], "Other", false, { quiet: true });
+  assert.deepEqual(asked.splice(0), [["Work/Plan/doc.md", "Other/doc.md"]]);
+  assert.match(d.plugin.dropOnFolderIcon([doc], "Archive", false), /Archive/);
+  await d.settle();
+  assert.equal(d.text("Archive/Work/Plan/doc.md"), "doc");
+  assert.equal(d.plugin.api.sectionOf("Archive/Work/Plan/doc.md"), "agent");
+});
