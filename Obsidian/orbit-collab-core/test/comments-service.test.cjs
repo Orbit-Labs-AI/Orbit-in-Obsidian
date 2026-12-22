@@ -103,6 +103,22 @@ test("a device never deletes another device's hint for a thread that its own jou
   assert.deepEqual(hintNames(vault, root.id), [hintPath(root.id, "alice", "aaaaaaaa")]);
 });
 
+test("a later selection from a former editor cannot retire a current editor's shared choice", async () => {
+  for (const members of [[{ id: "alice" }, { id: "bob" }], []]) {
+    const path = "Notes/a.md", raw = "开头。\n\n最初的段落。\n\n有效的选择。\n\n已离开团队的选择。\n\n结尾。\n";
+    const vault = sharedVault({ [path]: raw }), alice = device(vault, { members }), span = quote => ({ from: raw.indexOf(quote), to: raw.indexOf(quote) + quote.length });
+    const { id, values: { anchor } } = await documentThread(alice, vault, span("最初的段落。")), now = Date.now();
+    for (const [writer, quote, deviceId, at] of [["bob", "有效的选择。", "12345678", now], ["carol", "已离开团队的选择。", "abababab", now + 1]]) {
+      await alice.comments.hints.write(makeHint({ topicId: id, writer, device: deviceId, source: "selected", anchor, path, raw, ...span(quote), at: new Date(at).toISOString() }));
+    }
+    await alice.comments.cleanHints();
+    assert.ok(vault.files.has(hintPath(id, "bob", "12345678")));
+    if (!members.length) members.push({ id: "alice" }, { id: "bob" });
+    await alice.comments.refresh();
+    assert.equal(alice.comments.location(id).quote, "有效的选择。");
+  }
+});
+
 test("a device deletes another device's hint only when the hint predates the anchor revision this device holds", async () => {
   const vault = sharedVault(), alice = device(vault);
   const root = await documentThread(alice, vault);

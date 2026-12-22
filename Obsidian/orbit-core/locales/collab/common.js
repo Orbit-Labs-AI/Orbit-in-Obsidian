@@ -6,6 +6,7 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.": "保存完成前 Orbit 被关闭或更新了，因此没有做任何改动。请重试。",
   "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.": "共享日志里有一个文件暂时无法读取，因此没有做任何改动。请稍后重试。",
   "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.": "共享日志里有一个文件暂时无法读取，Orbit 会自动重新读取。",
+  "Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.": "Orbit Sync 暂时无法验证团队设置，未做任何更改，请稍后重试。",
   "Board": "看板",
   "Team activity": "团队动态",
   "Board and team activity": "看板与团队动态",

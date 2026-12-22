@@ -18,17 +18,17 @@ const slugOf = v => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 const normName = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
 const isForbidden = (f, list = []) => list.some(r => { const c = cleanPath(r).toLowerCase(); return c && (f.toLowerCase() === c || f.toLowerCase().startsWith(`${c}/`)); });
 
-function folderNotes(app, folder, limit = 2000) {
+function folderNotes(app, folder, limit = 2000, accept = () => true) {
   const clean = cleanPath(folder);
   if (!clean) return [];
   const { TFile, TFolder, Vault } = require("obsidian");
   const root = app?.vault?.getAbstractFileByPath?.(clean);
   if (root instanceof TFolder && typeof Vault?.recurseChildren === "function") {
     const out = [];
-    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit) out.push(f); });
+    Vault.recurseChildren(root, f => { if (f instanceof TFile && f.extension === "md" && out.length < limit && accept(f)) out.push(f); });
     return out;
   }
-  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`)).slice(0, limit);
+  return (app?.vault?.getMarkdownFiles?.() || []).filter(f => f.path.startsWith(`${clean}/`) && accept(f)).slice(0, limit);
 }
 
 async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFile = "", remoteRepos = [] } = {}) {
@@ -165,6 +165,14 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
 function createLinks({ plugin, now = () => Date.now(), identityError = () => "Sign in first." }) {
   const index = createLinkIndex({ app: plugin.app });
   const taskCache = new Map();
+  const creating = new Map();
+  const taskKey = ref => JSON.stringify([plugin.sessionKey?.() ?? plugin.actor?.(), ref.toLowerCase()]);
+  const taskOf = r => ({
+    id: String(r.id || ""),
+    title: String(r.values?.title ?? r.title ?? ""),
+    status: String(r.values?.status ?? r.status ?? ""),
+    path: String(r.source?.path || ""),
+  });
   const idReq = () => {
     const api = !plugin.identityPending?.() ? plugin.identity?.() : null;
     return typeof api?.request === "function" ? api.request.bind(api) : null;
@@ -181,23 +189,34 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const req = idReq();
     if (!req) return [];
     const ref = `${repo}#${number}`;
-    const key = ref.toLowerCase();
+    const key = taskKey(ref);
     const cached = taskCache.get(key);
     if (!fresh && cached && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
     const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
     const ans = await req({ operation: "workspace.query", text: ref });
-    const rows = Array.isArray(ans) ? ans : Array.isArray(ans?.records) ? ans.records : [];
+    const rows = Array.isArray(ans) ? ans : ans?.records;
+    if (key !== taskKey(ref) || !Array.isArray(rows)) throw new Error(t("Could not check for an existing task; no task was created."));
     const tasks = rows
-      .filter(r => pat.test(String(r?.values?.title ?? r?.title ?? "")))
+      .filter(r => r?.nativeKind !== "mention" && r?.nativeKind !== "request" && pat.test(String(r?.values?.title ?? r?.title ?? "")))
       .slice(0, 20)
-      .map(r => ({
-        id: String(r.id || ""),
-        title: String(r.values?.title ?? r.title ?? ""),
-        status: String(r.values?.status ?? r.status ?? ""),
-        path: String(r.source?.path || ""),
-      }));
+      .map(taskOf);
+    const recent = taskCache.get(key);
+    if (!tasks.length && recent?.pending && now() - recent.at < LINKED_TASKS_REUSE_MS) return recent.tasks;
     taskCache.set(key, { at: now(), tasks });
     return tasks;
+  }
+
+  async function findOrCreate(project, item, n, ref, key) {
+    const existing = await tasksFor(project.repo, n, { fresh: true });
+    const req = idReq();
+    if (key !== taskKey(ref) || !req || !plugin.canCreateTask?.()) throw new Error(t("Could not check for an existing task; no task was created."));
+    if (existing.length) return { created: false, task: existing[0] };
+    const url = urlOf(item);
+    const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
+    const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
+    const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
+    if (key === taskKey(ref)) taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending: true });
+    return { created: true, task };
   }
 
   return {
@@ -214,14 +233,12 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
       const n = Number(item?.number);
       if (!Number.isInteger(n) || n < 1) throw new Error(t("Unknown action."));
       const ref = `${project.repo}#${n}`;
-      const existing = await tasksFor(project.repo, n, { fresh: true });
-      if (existing.length) return { created: false, task: existing[0] };
-      const url = urlOf(item);
-      const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
-      const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
-      const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
-      taskCache.delete(ref.toLowerCase());
-      return { created: true, task };
+      const key = taskKey(ref);
+      const pending = creating.get(key);
+      if (pending) return { created: false, task: (await pending).task };
+      const job = findOrCreate(project, item, n, ref, key);
+      creating.set(key, job);
+      try { return await job; } finally { creating.delete(key); }
     },
     forget(fp) { if (typeof fp === "string") index.forget(fp); },
     clear() { taskCache.clear(); index.forget(); },
