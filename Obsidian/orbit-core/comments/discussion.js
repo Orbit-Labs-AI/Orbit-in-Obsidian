@@ -3,7 +3,7 @@
 const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("../collab/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
-const { safe, noteName, moveNode, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
+const { safe, noteName, moveNode, placeInOrder, reveal, node, writeText: setText, setLabel: relabel, iconAction, kitBtn } = require("./comment-panel");
 const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
 const { hiddenOf, landed, joined } = require("./drafts");
@@ -120,15 +120,6 @@ function relativeTime(at, now = Date.now()) {
   if (!relativeFormats.has(lang)) relativeFormats.set(lang, safe(() => new Intl.RelativeTimeFormat(lang, { numeric: "auto" })));
   const fmt = relativeFormats.get(lang);
   return safe(() => (fmt ? fmt.format(Math.round(sec / span), unit) : new Date(time).toLocaleString()), new Date(time).toLocaleString());
-}
-
-function placeInOrder(container, nodes) {
-  const kids = [...container.children];
-  if (kids.length === nodes.length && kids.every((c, i) => c === nodes[i])) return;
-  const wanted = new Set(nodes);
-  for (const c of kids) if (!wanted.has(c)) c.remove();
-  if (typeof container.insertBefore !== "function") { for (const n of nodes) container.appendChild(n); return; }
-  nodes.forEach((n, i) => { const at = container.children[i]; if (at !== n) container.insertBefore(n, at || null); });
 }
 
 const action = (parent, icon, label, onClick, cls = "") => iconAction(parent, icon, label, onClick, `orbit-discussion-action ${cls}`.trim());
@@ -1262,7 +1253,8 @@ function renderDiscussion(parent, options = {}) {
       }
       nodes.push(st.el);
     }
-    placeInOrder(S.ui.thread, nodes);
+    const composing = S.composer?.composing ? S.ui.editorBox : S.edit?.editor?.composing ? S.edit.form : undefined;
+    placeInOrder(S.ui.thread, nodes, composing);
     for (const m of [rows, articles, undoButtons, moreButtons]) m.clear();
     S.confirmBox = null;
     S.clamps = [];

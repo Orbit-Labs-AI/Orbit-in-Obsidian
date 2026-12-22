@@ -8,7 +8,7 @@ const kit = require("../collab/ui-kit");
 const { chip } = require("../ui/controls");
 const { leafVisible } = require("../runtime/visibility");
 const { BLOCK_LABELS } = require("./structure-mode");
-const { safe, node, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
+const { safe, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
 
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const PAGE = 30;
@@ -192,17 +192,17 @@ class CommentsSidebarView extends ItemView {
   drawMore() { this.drawn = Math.min(this.shown.length, this.drawn + PAGE); this.place(); }
 
   place() {
-    const api = this.plugin.provider();
-    let prev = null;
+    const api = this.plugin.provider(), nodes = [], active = this.list.ownerDocument.activeElement;
+    const pinned = [...this.cards.values()].find(c => c.discussion?.composing || c.el.contains(active));
+    if (pinned) this.drawn = Math.max(this.drawn, this.shown.findIndex(th => th.id === pinned.id) + 1);
     this.shown.forEach((th, i) => {
       let card = this.cards.get(th.id);
       if (i >= this.drawn) { if (card) { card.dispose(); this.cards.delete(th.id); } return; }
       if (!card) this.cards.set(th.id, (card = new SidebarCard(this, th.id)));
       card.update(th, api);
-      const anchor = prev ? prev.el.nextSibling : this.list.firstChild;
-      if (card.el !== anchor) this.list.insertBefore(card.el, anchor);
-      prev = card;
+      nodes.push(card.el);
     });
+    placeInOrder(this.list, nodes, pinned?.el);
     this.more?.update?.(this.shown.length - Math.min(this.drawn, this.shown.length));
     this.markFocus();
   }

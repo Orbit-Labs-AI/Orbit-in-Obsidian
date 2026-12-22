@@ -92,6 +92,50 @@ test("a replacement comment service owns its revision even if the counters match
   assert.equal(view.cards.size, 0);
 });
 
+test("moving an earlier passage does not move the reply editor or interrupt composition in the sidebar", async t => {
+  const { view, state, positions, doc, composer } = await sidebar(t, ["t2", "t1", "t3"]);
+  const card = view.cards.get("t1");
+  card.discussion.compose();
+  const editor = composer();
+  editor.focus();
+  editor.type("Composing");
+  const insert = view.list.insertBefore;
+  view.list.insertBefore = function (node, before) {
+    if (node.isConnected && node.contains(doc.activeElement)) doc.activeElement = doc.body;
+    return insert.call(this, node, before);
+  };
+  positions.set("t2", 4);
+  state.revision++;
+  await view.reload();
+  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t1", "t3", "t2"]);
+  assert.ok(editor.hasFocus());
+  editor.composing = true;
+  doc.activeElement = doc.body;
+  const remove = card.el.remove;
+  let interrupted = false;
+  card.el.remove = function () { interrupted = true; return remove.call(this); };
+  positions.set("t1", 5);
+  state.revision++;
+  await view.reload();
+  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t3", "t2", "t1"]);
+  assert.equal(interrupted, false);
+  assert.equal(editor.getValue(), "Composing");
+});
+
+test("a reply keeps focus even when new threads push its card past the first page", async t => {
+  const ids = ["t1"];
+  const { view, state, positions, composer } = await sidebar(t, ids);
+  view.cards.get("t1").discussion.compose();
+  const editor = composer();
+  editor.focus();
+  for (let i = 2; i <= 31; i++) { ids.push(`t${i}`); positions.set(`t${i}`, i); }
+  positions.set("t1", 32);
+  state.revision++;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus());
+  assert.equal(view.list.children.at(-1).dataset.topicId, "t1");
+});
+
 test("an old sidebar read cannot restore cards after close", async t => {
   const { view, state, api } = await sidebar(t);
   const { promise, resolve } = Promise.withResolvers();
