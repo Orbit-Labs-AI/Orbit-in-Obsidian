@@ -205,7 +205,7 @@ class OrbitBoardView extends ItemView {
 
   detailState() {
     const d = this.activeDetail;
-    return d ? { kind: d.kind, id: d.id, projectDraft: d.pane?.projectField?.draft, editDraft: d.editDraft?.() } : null;
+    return d ? { kind: d.kind, id: d.id, pickerDrafts: d.pane?.pickerDrafts(), editDraft: d.editDraft?.() } : null;
   }
 
   getEphemeralState() {
@@ -303,7 +303,7 @@ class OrbitBoardView extends ItemView {
       if (kind === "task") {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
         entry.cleanup = () => host.dispose();
-        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, projectDraft: options?.projectDraft });
+        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, pickerDrafts: options?.pickerDrafts });
         host.showError = err => { pane.error = err; pane.update(); };
         entry.cleanup = () => { pane.dispose(); host.dispose(); };
         pane.mount();

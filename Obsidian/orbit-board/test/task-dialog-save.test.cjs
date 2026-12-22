@@ -19,6 +19,62 @@ async function dialogFixture(t, options) {
 
 const message = editor => editor.live.textContent.trim();
 
+async function propertyFixture(t) {
+  const f = await dialogFixture(t);
+  await f.createTask({ title: "Launch", project: "Orbit" });
+  const { id } = await f.createTask({ title: "Write the brief", assignees: ["alice"] });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, id);
+  modal.open();
+  t.after(() => modal.close());
+  const side = modal.side, replace = side.replaceChildren;
+  side.replaceChildren = function (...nodes) {
+    const active = f.doc.activeElement;
+    if (this.contains(active)) { active.blur(); active.emit("blur"); }
+    return replace.apply(this, nodes);
+  };
+  return { f, id, modal };
+}
+
+test("Saving a label keeps the start of the next label in the focused field until Enter", async t => {
+  const { f, id, modal } = await propertyFixture(t);
+  const field = () => modal.side.querySelector(".orbit-picker-token-input");
+  const type = text => { const input = field(); input.value += text; input.emit("input"); };
+  field().focus();
+  type("design");
+  field().emit("keydown", { key: "Enter" });
+  type("do");
+  field().selectionStart = field().selectionEnd = 2;
+  await f.settle();
+  assert.deepEqual([...f.stored(id).values.labels], ["design"]);
+  assert.equal(field().value, "do");
+  assert.ok(f.doc.activeElement === field());
+  assert.equal(field().selectionStart, 2);
+  type("cs");
+  field().emit("keydown", { key: "Enter" });
+  await f.settle();
+  assert.deepEqual([...f.stored(id).values.labels], ["design", "docs"]);
+});
+
+test("A colleague's edit confirms neither a half label nor a project prefix that matches a known name", async t => {
+  const { f, id, modal } = await propertyFixture(t);
+  for (const [selector, text, priority] of [[".orbit-picker-token-input", "des", "high"], [".orbit-picker-combo-input", "Orbit", "low"]]) {
+    const input = modal.side.querySelector(selector);
+    input.focus();
+    input.value = text;
+    input.emit("input");
+    input.selectionStart = 1;
+    input.selectionEnd = 3;
+    await f.change("bob", id, { priority });
+    await f.settle();
+    const current = modal.side.querySelector(selector);
+    assert.ok(f.doc.activeElement === current);
+    assert.deepEqual([current.value, current.selectionStart, current.selectionEnd], [text, 1, 3]);
+    const { values } = f.stored(id);
+    assert.deepEqual([values.priority, values.project || "", [...values.labels || []]], [priority, "", []]);
+  }
+});
+
+
 test("Edit task saves what was typed when a colleague changed another field meanwhile, and keeps the colleague's change", async t => {
   const f = await dialogFixture(t);
   const { id } = await f.createTask({ title: "Write the brief", assignees: ["alice"] });

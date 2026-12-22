@@ -88,6 +88,10 @@ test("a moved Board keeps its tab, member, unfinished search and task details wi
   project.value = "Winter";
   project.emit("input");
   project.emit("blur");
+  const label = first.detailEl.querySelector(".orbit-picker-token-input");
+  label.focus();
+  label.value = "sec";
+  label.emit("input");
   move?.();
   assert.ok(saved && !move, "the migration takes a single transient snapshot");
   await first.onClose();
@@ -101,6 +105,7 @@ test("a moved Board keeps its tab, member, unfinished search and task details wi
     assert.equal(next.activeDetail?.id, "t0");
     assert.equal(next.detailEl.querySelector(".orbit-picker-combo-input")?.value, "Winter");
     assert.equal(next.detailEl.querySelector(".orbit-picker-combo")?.value, "");
+    assert.equal(next.detailEl.querySelector(".orbit-picker-token-input")?.value, "sec");
   } finally { await next.onClose(); }
 });
 

@@ -1040,7 +1040,8 @@ class TaskDetailPane {
     Object.assign(this, {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
-      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null, projectDraft: opts.projectDraft,
+      drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      pickers: {}, drafts: opts.pickerDrafts || {},
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1087,8 +1088,19 @@ class TaskDetailPane {
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
   }
 
+  pickerDrafts() {
+    return { ...this.drafts, ...Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()])) };
+  }
+
+  releasePickers() {
+    this.drafts = this.pickerDrafts();
+    for (const el of Object.values(this.pickers)) el.destroy();
+    this.pickers = {};
+  }
+
   dispose() {
     this.disposed = true;
+    this.releasePickers();
     clearTimeout(this.copyLinkTimer);
     clearTimeout(this.focusCommentTimer);
     this.copyLinkTimer = this.focusCommentTimer = null;
@@ -1168,6 +1180,7 @@ class TaskDetailPane {
     const rec = ctx.record, doc = this.contentEl.ownerDocument, active = doc?.activeElement;
     const focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     if (!rec) {
+      this.releasePickers();
       this.drawnSections.clear();
       const boxes = [
         this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites,
@@ -1239,6 +1252,7 @@ class TaskDetailPane {
         stateOf(v.parentId ? rel.byId.get(v.parentId) : null), decisions, cold?.loading || false, cold?.error || "",
         adminState(this.app).admin, [v.owner, ...assigneesOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
       ]), () => {
+        this.releasePickers();
         this.side.replaceChildren();
         this.renderProperties(...args);
       }],
@@ -1508,10 +1522,10 @@ class TaskDetailPane {
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
         const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
-        if (f === "project") {
-          el.draft = this.projectField?.draft ?? this.projectDraft;
-          this.projectDraft = null;
-          this.projectField = el;
+        if (el.restoreDraft) {
+          this.pickers[f] = el;
+          el.restoreDraft(this.drafts[f]);
+          delete this.drafts[f];
         }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
