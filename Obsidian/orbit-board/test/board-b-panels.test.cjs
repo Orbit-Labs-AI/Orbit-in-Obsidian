@@ -7,6 +7,84 @@ const { ticks } = require("./helpers/board-b-dom.cjs");
 
 const NOTE = "Projects/Launch.md";
 
+const MINUTE = 60000;
+
+async function voteFixture(t, minutes) {
+  const { createClock } = await import("../../orbit-testkit/clock.mjs");
+  const clock = createClock({ now: "2026-12-01T08:00:00Z" });
+  clock.install(t);
+  const f = await createBoardFixture();
+  const id = "11111111-1111-4111-8111-111111111111";
+  f.state.decisions = [f.makeRecord("decision", id, {
+    title: "Ship?", owner: "alice", status: "open", mode: "single", quorum: 1, eligible: ["alice", "bob"],
+    closesAt: new Date(Date.now() + minutes * MINUTE).toISOString(), options: [{ id: "a", label: "Yes" }, { id: "b", label: "No" }],
+  })];
+  f.state.ballots = [f.makeRecord("ballot", id + "--bob", { decisionId: id, owner: "bob", choices: ["a"], withdrawn: false, otherText: "" })];
+  f.state.tasks = [f.makeRecord("task", "t1", { title: "Prepare", status: "todo", owner: "alice", decisionId: id })];
+  f.bumpRevision();
+  f.view.selectTab("decisions", "");
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, "t1");
+  const summary = new f.decisionsModule.DecisionSummaryModal(f.plugin, id);
+  modal.open();
+  summary.open();
+  t.after(async () => { summary.close(); modal.close(); await f.cleanup(); });
+  const row = () => f.view.board.querySelector(".orbit-board-decision");
+  const count = () => f.view.tabs.get("decisions").querySelector(".orbit-ui-count")?.textContent || "";
+  const phases = () => [
+    row().dataset.counting ? "counting" : row().dataset.status,
+    Boolean(row().querySelector('[data-action="vote"]')),
+    modal.side.querySelectorAll("dd").find(n => n.dataset.field === "decisionId").querySelector(".orbit-ui-chip").textContent,
+    summary.chips.querySelector(".orbit-ui-chip").textContent,
+    count(),
+  ];
+  return { ...f, clock, modal, summary, phases, count };
+}
+
+test("Redrawing a vote keeps its original deadline and updates the linked task, summary, row and count through counting", async t => {
+  const { clock, view, phases } = await voteFixture(t, 10);
+  assert.deepEqual(phases(), ["open", true, "Voting", "Voting", "1"]);
+  await clock.advance(9 * MINUTE);
+  view.setOpt("density", "compact", "decisions");
+  view.renderData();
+  await clock.advance(MINUTE + 100);
+  assert.deepEqual(phases(), ["counting", false, "Counting", "Counting", "1"]);
+  await clock.advance(2 * MINUTE);
+  assert.deepEqual(phases(), ["closed", false, "Closed", "Closed", ""]);
+});
+
+test("A vote that ends in sleep updates every open surface within fifteen waking minutes even after an earlier clock check", async t => {
+  const { clock, phases } = await voteFixture(t, 90);
+  await clock.advance(16 * MINUTE);
+  clock.sleepComputer(8 * 60 * MINUTE);
+  await clock.advance(15 * MINUTE);
+  assert.deepEqual(phases(), ["closed", false, "Closed", "Closed", ""]);
+});
+
+test("A refresh after sleep checks the vote even with unchanged records", async t => {
+  const { clock, view, modal, summary, phases } = await voteFixture(t, 10);
+  clock.sleepComputer(60 * MINUTE);
+  view.renderData(false);
+  modal.update();
+  summary.update();
+  assert.deepEqual(phases(), ["closed", false, "Closed", "Closed", ""]);
+});
+
+test("The Decisions count follows the deadline from Tasks and closing every surface clears its vote timer", async t => {
+  const { clock, view, modal, summary, count, flushRaf } = await voteFixture(t, 30);
+  view.selectTab("tasks", "");
+  assert.equal(count(), "1");
+  clock.sleepComputer(60 * MINUTE);
+  await clock.advance(15 * MINUTE);
+  flushRaf();
+  await clock.advance(100);
+  assert.equal(count(), "");
+  const pane = modal.pane;
+  modal.close();
+  summary.close();
+  await view.onClose();
+  assert.ok(!view.decisionTimer && !pane.voteTimer && !summary.voteTimer);
+});
+
 async function postsFixture(t) {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());

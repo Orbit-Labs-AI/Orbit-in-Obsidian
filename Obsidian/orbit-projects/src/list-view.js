@@ -70,9 +70,8 @@ class ListPanel {
 
   stored() {
     if (this.kind === "published") {
-      const p = this.view.current();
-      const pub = this.view.published;
-      return { items: p && pub?.project === p.id ? pub.rows : null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
+      const pub = this.view.publishedFor(this.view.current());
+      return { items: pub?.rows ?? null, loading: false, complete: true, fetchedAt: pub?.at || 0 };
     }
     const q = this.query();
     return q ? this.view.data().list(q) : null;
@@ -217,7 +216,7 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const reason = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const reason = prob?.message && (error?.code === "not-connected" || error?.message === prob.message) ? prob.message : parts.errorText(error, view.plugin.app);
     const text = !kept ? reason
       : this.stored()?.partial ? t("Only part of this list was loaded. {reason}", { reason })
       : ["failed", "incomplete"].includes(error?.code) ? t("Could not refresh; what you see is from the last successful load.") : reason;

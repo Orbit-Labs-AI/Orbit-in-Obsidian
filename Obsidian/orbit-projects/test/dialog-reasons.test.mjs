@@ -16,6 +16,7 @@ async function view(t, language, options) {
 }
 
 const status = modal => modal.contentEl.querySelector(".orbit-ui-dialog-status").textContent;
+const failures = h => h.app.orbitDiagnostics.recent(10, { event: "projects.action-failed" });
 
 for (const language of ["en", "zh-CN"]) {
   const en = language === "en";
@@ -52,6 +53,53 @@ for (const language of ["en", "zh-CN"]) {
     });
   }
 
+  const failed = en ? "This did not work (EACCES). Orbit's diagnostics hold the details." : "没有完成（EACCES）。详细信息已记入 Orbit 诊断。";
+  const message = "EACCES: permission denied, open '/Users/test/团队/projects.json'";
+  const deny = async () => { throw Object.assign(new Error(message), { code: "EACCES", syscall: "open", errno: -13 }); };
+  for (const action of ["Remove binding", "Settings", "Command"]) {
+    test(`${action} puts a system failure in diagnostics, not in the member's message (${language})`, async t => {
+      const h = await view(t, language, { maintainer: true });
+      let modal;
+      if (action === "Remove binding") {
+        modal = h.plugin.openBindModal({ existing: h.plugin.project("demo") });
+        t.after(() => modal.close());
+        h.app.vault.process = deny;
+        modal.contentEl.querySelector('[data-action="delete"]').click();
+        await h.settle();
+        obsidianState.openModals.at(-1).contentEl.querySelector('[data-action="confirm"]').click();
+      } else if (action === "Settings") {
+        h.plugin.clearCache = deny;
+        h.plugin.settingsTab.display();
+        h.plugin.settingsTab.containerEl.querySelector('[data-action="clear-cache"]').click();
+      } else await h.plugin.run(deny);
+      await h.settle();
+      assert.equal(modal ? status(modal) : obsidianState.notices.at(-1), failed);
+      assert.deepEqual(failures(h).map(row => [row.level, row.data.error.message]), [["error", message]]);
+      assert.equal(h.plugin.project("demo")?.repo, "o/r");
+    });
+  }
+
+  test(`an unexpected list failure explains where to look without showing a private path (${language})`, async t => {
+    const h = await view(t, language, { open: false });
+    const data = { ...h.plugin.data, loadList: deny };
+    h.view.data = () => data;
+    h.view.onOpen();
+    await h.settle();
+    const error = h.view.bodyEl.querySelector(".orbit-ui-load-error");
+    assert.ok(error?.textContent.includes(failed), error?.textContent);
+    assert.deepEqual(failures(h).map(row => row.data.error.message), [message]);
+  });
+
+  test(`a connection refusal still names the chosen server rather than a generic error (${language})`, async t => {
+    const h = await view(t, language, { connected: false });
+    const server = "https://forge.example.org/api/v3";
+    await h.plugin.run(() => h.plugin.connection.connect({ actor: "alice", source: "gh", apiBase: server }));
+    assert.match(obsidianState.notices.at(-1), /forge\.example\.org/);
+    await h.plugin.connection.restore({ actor: "alice", source: "token", apiBase: server });
+    assert.match(h.plugin.connection.problem().message, /forge\.example\.org/);
+    assert.equal(failures(h).length, 0);
+  });
+
   for (const when of ["before opening", "during Save", "when reloading after Save"]) {
     test(`Bind folder names the invalid project found ${when} (${language})`, async t => {
       const invalid = { schema: 1, projects: { Website: BINDINGS.projects.demo } };
@@ -76,7 +124,7 @@ for (const language of ["en", "zh-CN"]) {
 
 test("Projects dialog actions never throw an interpolated translation as an unmarked Error", () => {
   const sites = [];
-  for (const module of ["actions", "bindings", "detail-view", "plugin", "publish", "settings"]) {
+  for (const module of ["actions", "auth", "bindings", "detail-view", "plugin", "publish", "settings"]) {
     const model = javaScriptOf(`orbit-projects/src/${module}.js`);
     model.tokens.forEach((token, i) => {
       if (token.value !== "throw" || model.tokens.slice(i + 1, i + 6).map(t => t.value).join(" ") !== "new Error ( t (") return;

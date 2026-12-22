@@ -296,9 +296,7 @@ describe("decision dialog writes", () => {
     await host.settle();
     assert.equal(host.api.get("decision", DECISION_ID).values.status, "open");
     child.editContext(true);
-    child.rationaleInput.value = "Background for voters";
-    child.ownerDraft.rationale = "Background for voters";
-    child.ownerDraft.dirty = true;
+    host.type(child.rationaleInput.editor.input, "Background for voters");
     host.click(child.contextSave);
     await host.settle();
     assert.equal(host.api.get("decision", DECISION_ID).values.rationale, "Background for voters");

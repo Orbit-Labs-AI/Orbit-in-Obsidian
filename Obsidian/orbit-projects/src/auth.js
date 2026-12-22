@@ -2,6 +2,7 @@
 
 const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, RETRY_MAX_MS: RETRY_MS, retryDelay, retryPending } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { memberError } = require("../../orbit-core/runtime/error-text");
 const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 
 const SECRET_ID = "orbit-projects-github";
@@ -12,7 +13,7 @@ const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
-const coded = (m, code) => Object.assign(new Error(m), { code });
+const coded = (m, code) => Object.assign(memberError(m), { code });
 const secretKeyFor = (a = "") => (LOGIN_RE.test(String(a || "").trim()) ? `${SECRET_ID}-${String(a).trim().toLowerCase()}` : SECRET_ID);
 const legacyKeyFor = (a = "") => (String(a || "").trim() ? `${SECRET_ID}:${String(a).trim().toLowerCase()}` : "");
 const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
@@ -21,6 +22,7 @@ class GitHubIdentityMismatchError extends Error {
   constructor(viewer, actor) {
     super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
     this.name = "GitHubIdentityMismatchError";
+    this.memberMessage = this.message;
     this.code = "actor-mismatch";
     this.viewer = String(viewer || "");
     this.actor = String(actor || "");
@@ -174,7 +176,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
     if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
     if (wanted !== "token" && !isGitHubCom(at)) {
-      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+      throw memberError(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
     }
     if (wanted === "auto") {
       if (requireActor && !actor) throw idReqErr();
@@ -306,7 +308,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
           const wait = tr ? retryDelay(streak) : RETRY_MS;
           failed = {
             source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
-            transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "",
+            transient: tr, streak, message: require("./action-error").projectError(app, err, "restore"), code: err?.code || "",
           };
           return null;
         }
@@ -399,7 +401,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
             ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login })
             : t("Connected as @{login}.", { login: r.login }));
         } catch (err) {
-          status.set(err?.message || t("GitHub could not be reached."), { tone: "error" });
+          status.set(require("./action-error").projectError(app, err, "connect"), { tone: "error" });
           if (err?.code === "actor-mismatch" && err.viewer) {
             mmBox.hidden = false;
             const offer = banner(mmBox, {

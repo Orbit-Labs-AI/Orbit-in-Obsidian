@@ -5,9 +5,8 @@ const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { createLoadState, isSettledPhase } = require("../../orbit-core/ui/load-state");
 const { loadSurface } = require("../../orbit-core/ui/loading");
-const { journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
 const { boundDecision } = require("../../orbit-core/collab/notification-links");
-const { HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
 const U = require("./ui");
 const V = require("./vote-view");
 const { provider } = require("./providers");
@@ -174,14 +173,14 @@ class DecisionCardChild extends MarkdownRenderChild {
     this.root.classList.toggle("is-muted", shown.status === "closed" || archived);
     this.metaEl.replaceChildren();
     if (archived) el(this.metaEl, "span", "", V.archivedText(api, d.archived));
-    const note = archived ? null : V.stateNote(vote, api, d);
+    const note = archived ? null : V.stateNote(vote, api, d), unread = V.heldNote(vote);
     if (note) chip(this.metaEl, note.text, note.tone);
     else if (vote?.deadline && ["draft", "voting", "ended"].includes(vote.phase)) {
       el(this.metaEl, "span", "", t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: V.dateLabel(vote.deadline) }));
     }
     if (tally && shown.status !== "draft") {
       el(this.metaEl, "span", "", V.voteCountText(v, tally));
-      if (archived && tally.held > 0) el(this.metaEl, "span", "", t(HELD_VOTE_TEXT));
+      if (unread) el(this.metaEl, "span", "", unread.text);
     }
     if (shown.status === "closed" && shown.outcome) chip(this.metaEl, t("Outcome: {label}", { label: V.outcomeLabel(v, shown.outcome) }), "green");
     else if (shown.status === "closed" && v.mode === "multiple" && tally && !tally.result.incomplete) chip(this.metaEl, t("Result: {counts}", { counts: V.countsLine(v, tally) }), "green");

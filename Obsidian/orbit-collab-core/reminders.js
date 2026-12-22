@@ -21,7 +21,7 @@ const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminde
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90, PENDING = Symbol("pending");
 const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const STORE_FIRST_LOAD_WAIT_MS = 300, HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 1000, RECEIPT_WRITE_WAIT_MS = 10000;
-const STORE_RETRY_MS = 30000, STORE_RETRY_MAX_MS = 600000, REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
+const REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
 const REMINDERS_CHANGED = "orbit-reminders:changed", ONBOARDING_KEY = "onboarding.v1";
 const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
 const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
@@ -214,7 +214,7 @@ class ReminderService {
     Object.assign(this, {
       plugin, app: plugin.app, disposed: false, started: false, state: { schema: 1, shown: {}, acknowledged: {} },
       queue: Promise.resolve(), modals: new Set(), store: null, storeActor: undefined, storeReady: false, legacyBlocked: false,
-      storeDevice: null, storeLoading: null, storeFailures: 0, storeRetryTimer: null, timer: null, boundaryTimer: null,
+      storeDevice: null, storeLoading: null, timer: null, boundaryTimer: null,
       listing: null, inputsEpoch: 0, reviewPaths: new Set(), reported: new Set(),
       histories: new Map(), historyWanted: new Set(), historyLoading: null, historyTimer: null, historyWatch: null,
     });
@@ -357,7 +357,9 @@ class ReminderService {
     try { ignored = this.app.vault.getConfig?.("userIgnoreFilters") ?? null; } catch {}
     const d = new Date(now);
     const membersSig = (api.getMembers() || []).map(m => `${m?.id || ""}:${m?.agent ? 1 : 0}`).join(",");
-    const pagesSig = pages.map(p => `${p.path}:${p.info ? `${p.info.state}:${p.info.round}:${p.info.decisionId || ""}` : JSON.stringify(p.frontmatter)}`).join("|");
+    const pagesSig = pages.map(({ path, info, frontmatter }) => info
+      ? [path, info.state, info.round, info.decisionId, info.reviewers, info.authors, info.since]
+      : [path, frontmatter]);
     return JSON.stringify([
       this.inputsEpoch, journal, ws.recordsRevision, dateKey(d), d.getTimezoneOffset(), api.getActor(),
       api.team?.() || {}, membersSig, ws.scope ?? null, this.plugin.settings?.excludedFolders ?? null,
@@ -446,34 +448,33 @@ class ReminderService {
   }
   openStore(actor) {
     const old = this.store;
-    clearTimeout(this.storeRetryTimer);
-    Object.assign(this, { store: null, storeReady: false, storeActor: actor, storeDevice: null, storeLoading: null, storeFailures: 0, storeRetryTimer: null });
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor, storeDevice: null, storeLoading: null });
     if (old) void old.dispose();
     let device = null;
     try { device = this.plugin.deviceId?.() || null; } catch {}
     if (!actor || !device || !this.app?.vault) return;
     let store;
-    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, forever: [ONBOARDING_KEY], onChange: ks => { if (receiptKeys(ks)) this.remoteChanged(); } }); }
+    try {
+      store = new AccountState(this.app, {
+        login: actor, namespace: "identity", device, forever: [ONBOARDING_KEY],
+        onChange: ks => { if (receiptKeys(ks)) this.remoteChanged(); },
+        onReadRecovery: () => { if (this.store === store && !this.storeReady && !this.disposed) void this.loadStore(store); },
+      });
+    }
     catch (e) { this.reportOnce("reminders.store-failed", e); return; }
     Object.assign(this, { store, storeDevice: device });
     void this.loadStore(store);
   }
   loadStore(store) {
     if (this.storeLoading) return this.storeLoading;
-    const loading = Promise.resolve().then(() => store.load()).then(() => {
+    const loading = Promise.resolve().then(() => store.retryLoad()).then(() => {
       if (this.store !== store || this.disposed || this.storeReady) return;
       this.migrate(store, this.storeDevice);
-      this.storeReady = true; this.storeFailures = 0;
+      this.storeReady = true;
       if (this.listing) this.remoteChanged();
     }, e => {
       if (this.store !== store || this.disposed) return;
-      this.storeFailures++;
       this.reportOnce("reminders.store-load-failed", e);
-      clearTimeout(this.storeRetryTimer);
-      this.storeRetryTimer = unrefTimer(setTimeout(() => {
-        this.storeRetryTimer = null;
-        if (this.store === store && !this.disposed && !this.storeReady) void this.loadStore(store);
-      }, Math.min(STORE_RETRY_MAX_MS, STORE_RETRY_MS * 2 ** (this.storeFailures - 1))));
     }).finally(() => { if (this.storeLoading === loading) this.storeLoading = null; });
     this.storeLoading = loading;
     return loading;
@@ -514,7 +515,6 @@ class ReminderService {
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
-      clearTimeout(this.storeRetryTimer); this.storeRetryTimer = null;
       await settledWithin(this.loadStore(pending), RECEIPT_WRITE_WAIT_MS);
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
       if (store === PENDING) throw notReadyError();
@@ -595,8 +595,8 @@ class ReminderService {
   }
   dispose() {
     this.disposed = true;
-    for (const tm of [this.timer, this.boundaryTimer, this.storeRetryTimer, this.historyTimer]) clearTimeout(tm);
-    this.timer = this.boundaryTimer = this.storeRetryTimer = this.historyTimer = null;
+    for (const tm of [this.timer, this.boundaryTimer, this.historyTimer]) clearTimeout(tm);
+    this.timer = this.boundaryTimer = this.historyTimer = null;
     this.historyWatch?.stop?.(); this.historyWatch = null;
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const m of [...this.modals]) m.close();
@@ -648,5 +648,5 @@ module.exports = {
   revealPage: (...a) => targets().revealPage(...a),
   revealSource: (...a) => targets().revealSource(...a),
   revealThread: (...a) => targets().revealThread(...a),
-  REMINDERS_CHANGED, STORE_FIRST_LOAD_WAIT_MS, RECEIPT_WRITE_WAIT_MS, STORE_RETRY_MS, STORE_RETRY_MAX_MS, REFRESH_DELAY_MS, BOUNDARY_RECHECK_MAX_MS, DIALOG_MAX_ROWS,
+  REMINDERS_CHANGED, STORE_FIRST_LOAD_WAIT_MS, RECEIPT_WRITE_WAIT_MS, REFRESH_DELAY_MS, BOUNDARY_RECHECK_MAX_MS, DIALOG_MAX_ROWS,
 };

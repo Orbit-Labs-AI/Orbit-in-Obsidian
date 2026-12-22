@@ -231,7 +231,7 @@ test("Opening Advanced and refreshing preserves ballot text and owner drafts", t
   assert.equal(child.otherInput, input);
   assert.equal(child.otherInput.value, "A written alternative");
   assert.equal(child.rationaleInput.value, "Draft rationale");
-  assert.equal(child.draft.dirty, true); assert.equal(child.ownerDraft.dirty, true);
+  assert.equal(child.draft.dirty, true); assert.equal(child.mine.context.dirty, true);
   child.advanced.open = false; child.refresh();
   assert.equal(child.advanced.open, false);
   assert.equal(child.otherInput.value, "A written alternative");

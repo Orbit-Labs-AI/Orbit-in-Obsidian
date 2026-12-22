@@ -1,10 +1,6 @@
 "use strict";
 const { decisionTodos } = require("./relevance");
-const { decisionState, heldBallotsFor, HELD_VOTE_TEXT } = require("../orbit-core/collab/decisions-tally");
-
-function voteInputs(api) {
-  return { team: api?.team?.() || {}, heldBallots: heldBallotsFor(api) };
-}
+const { decisionState, voteInputs, HELD_VOTE_TEXT } = require("../orbit-core/collab/decisions-tally");
 
 function notificationVotes(ballots, { team, heldBallots, now }) {
   const byDecision = new Map(), byId = new Map();

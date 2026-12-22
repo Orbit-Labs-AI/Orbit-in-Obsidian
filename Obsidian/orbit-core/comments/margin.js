@@ -383,6 +383,11 @@ class MarginRail {
 
   cls(k, on) { this.el.classList.toggle(k, Boolean(on)); }
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
+  get onScreen() {
+    const { scroller } = this.adapter;
+    return this.el.isConnected && !this.doc.hidden && this.doc.visibilityState !== "hidden"
+      && scroller.clientWidth > 0 && scroller.clientHeight > 0 && scroller.isShown?.() !== false;
+  }
   get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
   get isFolded() { return this.foldable && !this.unfolded; }
   get markersShown() { return buttonsShown({ mode: this.mode, folded: this.isFolded, handedOff: this.handedOff }); }
@@ -547,7 +552,7 @@ class MarginRail {
       mark: this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null,
       drift: !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0,
       width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)),
-      historyPath: this.historyReady && scroller.clientHeight > 0 && !this.doc.hidden && this.doc.visibilityState !== "hidden" ? this.adapter.path() : "",
+      historyPath: this.historyReady && this.onScreen ? this.adapter.path() : "",
       contentRight: content ? toX(content.right) : 0, extentRight: extent ? toX(extent.right) : 0,
       bottom: extent ? toY(extent.bottom) : 0, readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")),
       header: (this.header.offsetHeight || 0) + inset, headerHeight: this.header.offsetHeight || 0,
@@ -974,11 +979,11 @@ class MarginRail {
     const cap = d.capture;
     this.finishDraft(d);
     const opened = safe(() => {
-      if (this.plugin.popover.current?.capture) return false;
+      if (!this.onScreen || this.plugin.popover.current?.capture) return false;
       this.plugin.popover.compose(cap, this.adapter.scroller);
       return true;
     }, false);
-    if (!opened) this.plugin.commentUnsent(cap);
+    if (!opened && cap.draft.text.trim()) this.plugin.commentUnsent(cap);
   }
 
   popover(id) {

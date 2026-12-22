@@ -2,14 +2,18 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import loader from "../../orbit-testkit/loader.cjs";
 import { renderEnv } from "./helpers/render-dom.mjs";
 
-const require = createRequire(import.meta.url);
-const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING,
-  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = require("../ui/keyed-list.js");
-const { resetCatalogs } = require("../runtime/i18n.js");
-const keyedListCatalog = require("../locales/shared/keyed-list.js");
+const { fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES, KEYED_LIST_MOTION, KEYED_LIST_EXIT_EASING, KEYED_LIST_GLIDE_EASING,
+  KEYED_LIST_TALL_EASING, KEYED_LIST_GLIDE_LONGEST_MS, glideTiming } = loader.createSandbox({}).source("orbit-core/ui/keyed-list.js");
+
+function listFactory(env, language) {
+  const { source } = env.sandbox ??= loader.createSandbox({}, { globals: { globalThis: env.win } });
+  const { keyedList } = source("orbit-core/ui/keyed-list.js");
+  if (language) source("orbit-core/runtime/i18n.js").configureI18n({ language, catalogs: [source("orbit-core/locales/shared/keyed-list.js")] });
+  return keyedList;
+}
 
 const QUIET = { frames: 0, timers: 0, idles: 0, tasks: 0, ports: 0 };
 const items = (count, prefix = "item") => Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, label: `${prefix} ${index}` }));
@@ -45,7 +49,8 @@ function increasingRunLength(values) {
 }
 
 function fixture(env, options = {}) {
-  const { costMs = 1, failOn = null, parent = env.doc.body, ...listOptions } = options;
+  const { costMs = 1, failOn = null, parent = env.doc.body, language, ...listOptions } = options;
+  const keyedList = listFactory(env, language);
   const container = options.container || env.element("div", { className: "list", parent });
   const calls = { create: 0, update: 0, created: [], updated: [], discarded: [] };
   const list = keyedList(container, {
@@ -158,7 +163,7 @@ describe("keyedList budgets", () => {
   it("a row that cannot be placed is reported and the list's promise still settles", async () => {
     const env = renderEnv();
     const container = env.element("div", { parent: env.doc.body });
-    const list = keyedList(container, {
+    const list = listFactory(env)(container, {
       key: item => item.id,
       sig: item => item.label,
       firstPaint: 1,
@@ -286,7 +291,7 @@ describe("keyedList diff", () => {
     await finish(env, list.set(changed));
     assert.deepEqual(calls.updated, ["item-7"]);
     assert.equal(calls.create, 0);
-    assert.equal(list.nodeOf("item-7"), before);
+    assert.ok(list.nodeOf("item-7") === before);
     assert.equal(before.textContent, "renamed");
     assert.equal(env.counts.created, 0);
   });
@@ -295,7 +300,7 @@ describe("keyedList diff", () => {
     const env = renderEnv();
     const container = env.element("div", { parent: env.doc.body });
     const discarded = [];
-    const list = keyedList(container, {
+    const list = listFactory(env)(container, {
       key: item => item.id,
       sig: item => item.label,
       create: item => env.element("div", { className: "row", attributes: { title: item.label } }),
@@ -306,9 +311,9 @@ describe("keyedList diff", () => {
     const old = list.nodeOf("item-1");
     await finish(env, list.set([items(3)[0], { id: "item-1", label: "new" }, items(3)[2]]));
     const fresh = list.nodeOf("item-1");
-    assert.notEqual(fresh, old);
+    assert.ok(fresh !== old);
     assert.equal(fresh.getAttribute("title"), "new");
-    assert.equal(old.parentNode, null);
+    assert.ok(old.parentNode === null);
     assert.deepEqual(keysOf(container), ["item-0", "item-1", "item-2"]);
     assert.deepEqual(discarded, ["item-1"]);
   });
@@ -321,7 +326,7 @@ describe("keyedList diff", () => {
     assert.deepEqual(keysOf(container), ["item-0", "item-1", "item-2", "item-3"]);
     assert.equal(list.nodeOf("item-1").textContent, "item 1");
     assert.equal(list.size, 4);
-    assert.equal(list.nodeOf("missing"), null);
+    assert.ok(list.nodeOf("missing") === null);
     await finish(env, list.set([]));
     assert.equal(list.size, 0);
     assert.deepEqual(keysOf(container), []);
@@ -434,36 +439,31 @@ describe("keyedList streaming and cache", () => {
 
 describe("keyedList windows, anchors, focus and disposal", () => {
   it("with more, one page is drawn and the sentinel draws the next page", async () => {
-    resetCatalogs([keyedListCatalog]);
-    try {
-      const env = renderEnv();
-      const { list, container } = fixture(env, { more: { page: 10 } });
-      await finish(env, list.set(items(35)));
-      const end = container.querySelector(".orbit-ui-sentinel");
-      const button = end.querySelector(".orbit-ui-sentinel-more");
-      assert.equal(rowsOf(container).length, 10);
-      assert.equal(container.lastElementChild, end);
-      assert.equal(end.hidden, false);
-      assert.equal(button.textContent, "再显示 25 条");
-      assert.equal(list.size, 35);
-      assert.equal(list.nodeOf("item-20"), null);
-      env.intersect(end, true);
-      end.intersecting = false;
-      await env.drain();
-      assert.deepEqual(keysOf(container), ids(items(20)));
-      assert.equal(button.textContent, "再显示 15 条");
-      button.dispatchEvent(env.event("click", { bubbles: true }));
-      await env.drain();
-      button.dispatchEvent(env.event("click", { bubbles: true }));
-      await env.drain();
-      assert.deepEqual(keysOf(container), ids(items(35)));
-      assert.equal(end.hidden, true);
-      await finish(env, list.set(items(35)));
-      assert.equal(rowsOf(container).length, 35);
-      assert.equal(container.lastElementChild, end);
-    } finally {
-      resetCatalogs([]);
-    }
+    const env = renderEnv();
+    const { list, container } = fixture(env, { more: { page: 10 }, language: "zh-CN" });
+    await finish(env, list.set(items(35)));
+    const end = container.querySelector(".orbit-ui-sentinel");
+    const button = end.querySelector(".orbit-ui-sentinel-more");
+    assert.equal(rowsOf(container).length, 10);
+    assert.ok(container.lastElementChild === end, "the same sentinel stays last");
+    assert.equal(end.hidden, false);
+    assert.equal(button.textContent, "再显示 25 条");
+    assert.equal(list.size, 35);
+    assert.ok(list.nodeOf("item-20") === null);
+    env.intersect(end, true);
+    end.intersecting = false;
+    await env.drain();
+    assert.deepEqual(keysOf(container), ids(items(20)));
+    assert.equal(button.textContent, "再显示 15 条");
+    button.dispatchEvent(env.event("click", { bubbles: true }));
+    await env.drain();
+    button.dispatchEvent(env.event("click", { bubbles: true }));
+    await env.drain();
+    assert.deepEqual(keysOf(container), ids(items(35)));
+    assert.equal(end.hidden, true);
+    await finish(env, list.set(items(35)));
+    assert.equal(rowsOf(container).length, 35);
+    assert.ok(container.lastElementChild === end, "the same sentinel stays last");
   });
 
   it("a sentinel that stays in view loads page after page, re-armed only once each page is drawn", async () => {
@@ -542,15 +542,15 @@ describe("keyedList windows, anchors, focus and disposal", () => {
 
   it("reveal(key) widens the window to a row beyond it and resolves with the row", async () => {
     const env = renderEnv();
-    const { list, container } = fixture(env, { more: { page: 10 } });
+    const { list, container } = fixture(env, { more: { page: 10 }, language: "en" });
     await finish(env, list.set(items(50)));
     const revealed = list.reveal("item-27");
     await env.drain();
-    assert.equal(await revealed, list.nodeOf("item-27"));
+    assert.ok((await revealed) === list.nodeOf("item-27"), "reveal resolves to the row it drew");
     assert.deepEqual(keysOf(container), ids(items(28)));
     assert.equal(container.querySelector(".orbit-ui-sentinel-more").textContent, "Show 22 more");
-    assert.equal(await list.reveal("item-3"), list.nodeOf("item-3"));
-    assert.equal(await list.reveal("missing"), null);
+    assert.ok((await list.reveal("item-3")) === list.nodeOf("item-3"), "the existing row is returned");
+    assert.ok((await list.reveal("missing")) === null);
   });
 
   it("reveal(key) waits for a row that is still being built", async () => {
@@ -558,7 +558,7 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     const { list } = fixture(env);
     list.set(items(100));
     const revealed = list.reveal("item-90");
-    assert.equal(list.nodeOf("item-90"), null);
+    assert.ok(list.nodeOf("item-90") === null);
     await env.drain();
     assert.equal((await revealed)?.dataset.key, "item-90");
   });
@@ -571,8 +571,8 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     const { list } = fixture(env, { container, anchor: footer });
     await finish(env, list.set(items(5)));
     await finish(env, list.set([...items(5)].reverse()));
-    assert.equal(container.firstElementChild, header);
-    assert.equal(container.lastElementChild, footer);
+    assert.ok(container.firstElementChild === header);
+    assert.ok(container.lastElementChild === footer);
     assert.deepEqual(keysOf(container), ids([...items(5)].reverse()));
   });
 
@@ -586,7 +586,7 @@ describe("keyedList windows, anchors, focus and disposal", () => {
       row.focus();
       env.resetCounts();
       list.set([...data].reverse());
-      assert.equal(env.doc.activeElement, row);
+      assert.ok(env.doc.activeElement === row);
       assert.equal(env.counts.focusCalls, moveBefore ? 0 : 1);
     }
   });
@@ -600,17 +600,17 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     const row = list.nodeOf("item-2");
     list.set(data.filter(item => item.id !== "item-2"));
     assert.equal(exits.length, 1);
-    assert.equal(exits[0].node, row);
-    assert.equal(row.parentNode, container);
+    assert.ok(exits[0].node === row);
+    assert.ok(row.parentNode === container);
     assert.ok(row.classList.contains("is-leaving"));
     assert.equal(row.inert, true);
     assert.equal(row.getAttribute("aria-hidden"), "true");
-    assert.equal(list.nodeOf("item-2"), null);
+    assert.ok(list.nodeOf("item-2") === null);
     assert.equal(list.size, 4);
     assert.deepEqual(keysOf(container), ids(data));
     assert.deepEqual(calls.discarded, []);
     exits[0].done();
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     assert.deepEqual(keysOf(container), ids(data.filter(item => item.id !== "item-2")));
     exits[0].done();
     assert.deepEqual(calls.discarded, ["item-2"]);
@@ -625,9 +625,9 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     const row = list.nodeOf("item-1");
     list.set([data[0], data[2]]);
     env.advance(KEYED_LIST_EXIT_MS - 1);
-    assert.equal(row.parentNode, container);
+    assert.ok(row.parentNode === container);
     env.advance(1);
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     assert.deepEqual(calls.discarded, ["item-1"]);
     assert.equal(KEYED_LIST_EXIT_MS, 100);
     assert.deepEqual(env.pending(), QUIET);
@@ -642,13 +642,13 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     const old = list.nodeOf("item-1");
     list.set([data[0], data[2]]);
     list.set(data);
-    assert.equal(old.parentNode, null);
+    assert.ok(old.parentNode === null);
     const fresh = list.nodeOf("item-1");
-    assert.notEqual(fresh, old);
+    assert.ok(fresh !== old);
     assert.equal(fresh.classList.contains("is-leaving"), false);
     assert.deepEqual(keysOf(container), ids(data));
     exits[0]();
-    assert.equal(fresh.parentNode, container);
+    assert.ok(fresh.parentNode === container);
     list.set([data[0], data[2]]);
     list.append([data[1]]);
     assert.equal(exits.length, 2);
@@ -667,7 +667,7 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     focused.focus();
     list.set([data[0], data[2]]);
     assert.equal(exits.length, 0);
-    assert.equal(focused.parentNode, null);
+    assert.ok(focused.parentNode === null);
   });
 
   it("an exit hook that throws is reported and its row goes at once", async () => {
@@ -677,7 +677,7 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     await finish(env, list.set(data));
     const row = list.nodeOf("item-0");
     list.set([data[1]]);
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     assert.deepEqual(calls.discarded, ["item-0"]);
     assert.deepEqual(env.errors.map(error => error.message), ["exit broke"]);
     assert.deepEqual(env.pending(), QUIET);
@@ -716,19 +716,19 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.deepEqual([...new Set(animations[0].keyframes.flatMap(frame => Object.keys(frame)))].sort(), ["opacity", "transform"]);
     assert.deepEqual(KEYED_LIST_EXIT_KEYFRAMES.map(frame => Object.keys(frame).sort()), [["opacity", "transform"], ["opacity", "transform"]]);
     assert.equal(animations[0].options.duration, KEYED_LIST_EXIT_MS);
-    assert.equal(row.parentNode, container);
+    assert.ok(row.parentNode === container);
     animations[0].onfinish();
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     env.win.matchMedia = query => ({ matches: query === "(prefers-reduced-motion: reduce)" });
     const still = list.nodeOf("item-1");
     still.animate = animate;
     list.set(data.slice(2));
     assert.equal(animations.length, 1);
-    assert.equal(still.parentNode, null);
+    assert.ok(still.parentNode === null);
     const plain = list.nodeOf("item-2");
     delete env.win.matchMedia;
     list.set([]);
-    assert.equal(plain.parentNode, null);
+    assert.ok(plain.parentNode === null);
     assert.deepEqual(env.pending(), QUIET);
   });
 
@@ -757,7 +757,7 @@ describe("keyedList windows, anchors, focus and disposal", () => {
 function motionFixture(env, { followers = () => [] } = {}) {
   const container = env.element("div", { className: "list", parent: env.doc.body });
   const animations = [];
-  const list = keyedList(container, {
+  const list = listFactory(env)(container, {
     key: item => item.id,
     sig: item => `${item.id}|${item.label}`,
     create: item => {
@@ -802,13 +802,13 @@ describe("keyedList motion", () => {
     env.resetCounts();
     list.set(data.filter(item => item.id !== "item-1"));
     assert.equal(env.counts.layoutReads, 0, "starting the exit reads no layout");
-    assert.equal(row.parentNode, container, "the row keeps its place while it fades");
+    assert.ok(row.parentNode === container, "the row keeps its place while it fades");
     assert.deepEqual(of("item-1", "leave").map(animation => animation.keyframes), [[{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${KEYED_LIST_MOTION.slide}px)` }]]);
     assert.deepEqual(of("item-2"), [], "nothing below moves while it fades");
     of("item-1", "leave")[0].finish();
-    assert.equal(row.parentNode, container, "it goes in the next frame, with the rows below");
+    assert.ok(row.parentNode === container, "it goes in the next frame, with the rows below");
     env.frame();
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     for (const key of ["item-2", "item-3"]) assert.deepEqual(of(key, "glide").map(animation => animation.keyframes), [[{ transform: "translateY(40px)" }, { transform: "translateY(0)" }]], key);
     assert.deepEqual(of("item-0"), [], "a row above does not move");
     assert.equal(of("item-2", "glide")[0].options.duration, KEYED_LIST_MOTION.glideMs);
@@ -848,7 +848,7 @@ describe("keyedList motion", () => {
     const data = items(KEYED_LIST_FIRST_PAINT_ROWS + 6);
     list.set(data);
     await Promise.resolve();
-    assert.equal(list.nodeOf(data.at(-1).id), null, "the rows past the first paint wait for a later slice");
+    assert.ok(list.nodeOf(data.at(-1).id) === null, "the rows past the first paint wait for a later slice");
     const seen = animations.length;
     env.resetCounts();
     list.set([...data]);
@@ -951,7 +951,7 @@ describe("keyedList motion", () => {
     list.nodeOf("item-1").focus();
     const next = list.nodeOf("item-2");
     list.set([data[0], data[2]]);
-    assert.equal(env.doc.activeElement, next);
+    assert.ok(env.doc.activeElement === next);
   });
 
   it("elements after the list glide with its rows, so the next section follows a row that went", async () => {
@@ -1047,7 +1047,7 @@ describe("keyedList motion", () => {
     const row = list.nodeOf("item-1");
     list.set([data[0], data[2], { id: "new", label: "new" }]);
     await Promise.resolve();
-    assert.equal(row.parentNode, null);
+    assert.ok(row.parentNode === null);
     assert.ok(list.nodeOf("new").parentNode === container);
     assert.deepEqual(animations, []);
   });
