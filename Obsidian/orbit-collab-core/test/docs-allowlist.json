@@ -1,26 +1,10 @@
 {
   "names": {
-    "Obsidian/orbit-board/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-board/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-comments/README.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
-    "Obsidian/orbit-comments/README.zh-CN.md": {
-      "build outside Older builds: 0.1.0-dev.20": 1
-    },
     "Obsidian/orbit-core/README.md": {
       "unknown file: projects.css": 1
     },
     "Obsidian/orbit-core/README.zh-CN.md": {
       "unknown file: projects.css": 1
-    },
-    "Obsidian/orbit-core/comments/README.md": {
-      "build outside Older builds: 0.1.0": 1,
-      "unknown identifier: writeSettings": 1
     },
     "Obsidian/orbit-decisions/README.md": {
       "build outside Older builds: 0.1.0-dev.20": 1
@@ -185,11 +169,6 @@
       "code: [\"@names\"] / [\"@名字\"]": 1,
       "numbers: [3] / []": 1
     },
-    "Obsidian/orbit-board/README.md": {
-      "code: [\"OC-39\",\"任务与待办.md\"] / [\".md\",\"OC-39\",\"任务与待办.md\"]": 1,
-      "numbers: [1:1 1:1 37 38] / [1:1 37 38]": 1,
-      "numbers: [2] / []": 1
-    },
     "Obsidian/orbit-collab-core/CHANGELOG-0.0.md": {
       "code: [\"@login · time：text\",\"评论：\"] / [\"@login · 时间：内容\",\"评论：\"]": 1,
       "code: [\"EXTENSION_DAYS\",\"Journal.tiebreak\",\"TALLY_FIELDS\",\"closed\",\"decisionState(record, ballots, {team, now})\",\"draft\",\"ended\",\"mutate\",\"outcome\",\"phase\",\"tallyDecision(..., {deadline})\",\"voteDeadline\",\"voting\",\"{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}\"] / [\"EXTENSION_DAYS\",\"Journal.tiebreak\",\"TALLY_FIELDS\",\"closed\",\"decisionState(record, ballots, {team, now})\",\"draft\",\"ended\",\"mutate\",\"outcome\",\"outcome\",\"phase\",\"tallyDecision(..., {deadline})\",\"voteDeadline\",\"voting\",\"{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}\"]": 1,
@@ -229,16 +208,10 @@
       "code: [] / [\".docx\"]": 1,
       "numbers: [0.1.0 20 2026] / [0.1.0 10 20 2026]": 1
     },
-    "Obsidian/orbit-comments/README.md": {
-      "numbers: [15] / []": 1
-    },
     "Obsidian/orbit-core/README.md": {
       "code: [\"--check\",\"--fix\",\".css\",\"<suite version>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"] / [\"--check\",\"--fix\",\".css\",\"<套件版本>+<BUILD>\",\"BUILD\",\"BUILD\",\"ascii.mjs\",\"build/\",\"bundler.mjs\",\"comments.mjs\",\"install-lib.mjs\",\"outputs.mjs\",\"readBuildLabel\",\"styles.css\"]": 1,
       "code: [\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"] / [\"%%\",\"doc-ast.js\",\"fences.js\",\"frontmatter.js\",\"markdown.js\",\"markdown/\",\"safe-markdown.js\"]": 1,
       "numbers: [24] / []": 1
-    },
-    "Obsidian/orbit-core/comments/README.md": {
-      "missing Obsidian/orbit-core/comments/README.zh-CN.md": 1
     },
     "Obsidian/orbit-decisions/CHANGELOG-0.0.md": {
       "code: [] / [\".docx\"]": 1,
@@ -409,33 +382,6 @@
     }
   },
   "surface": {
-    "Obsidian/orbit-board/README.md": {
-      "bold: Assigning tasks": 1,
-      "bold: Cmd+Enter": 1,
-      "bold: Ctrl+Enter": 1,
-      "bold: Document tasks, relations & Message Board": 1,
-      "bold: Editing the same task together": 1,
-      "bold: Enter": 2,
-      "bold: Escape": 1,
-      "bold: Four task layouts": 1,
-      "bold: Kanban Board": 1,
-      "bold: One tab with Team activity": 1,
-      "bold: Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)": 1,
-      "bold: Tasks in members' notes & embedded detail views (`OC-39`)": 1
-    },
-    "Obsidian/orbit-board/README.zh-CN.md": {
-      "bold: Cmd+Enter": 1,
-      "bold: Ctrl+Enter": 1,
-      "bold: Enter": 2,
-      "bold: Esc": 1,
-      "bold: 一起修改同一个任务": 1,
-      "bold: 与团队动态共用一个标签页": 1,
-      "bold: 任务存在成员笔记里，详情在看板内展开（`OC-39`）": 1,
-      "bold: 六大页签与通知 1:1 对应（`OC-37 B`、`OC-38 B`）": 1,
-      "bold: 四种任务视图": 1,
-      "bold: 文档任务、依赖图与留言板": 1,
-      "bold: 派发任务": 1
-    },
     "Obsidian/orbit-collab-core/CONTRACT.md": {
       "bold: 0.0.1": 1,
       "bold: 0.0.2": 1,
@@ -1206,22 +1152,6 @@
       "bold: 自上次查看": 1,
       "bold: 自上次查看以来": 1
     },
-    "Obsidian/orbit-comments/README.md": {
-      "bold: Discussion on restricted pages": 1,
-      "bold: Following a passage": 1,
-      "bold: Margin rail, right sidebar & foldable quotes": 1,
-      "bold: Passage & multi-block structure comments (`Mod+Shift+K`)": 1,
-      "bold: Reviews, reactions & Agent badges": 1,
-      "bold: Selecting and copying comments": 1
-    },
-    "Obsidian/orbit-comments/README.zh-CN.md": {
-      "bold: 划词与多块结构选择（`Mod+Shift+K`）": 1,
-      "bold: 审阅联动、表情回应与 Agent 三标签": 1,
-      "bold: 跟踪原文": 1,
-      "bold: 选中与复制评论": 1,
-      "bold: 限制编辑的页面也能讨论": 1,
-      "bold: 页边便签轨道、右侧评论侧栏与长引用折叠": 1
-    },
     "Obsidian/orbit-core/README.md": {
       "bold: One-way dependency direction.": 1,
       "bold: Orbit in Obsidian Personal": 1,
@@ -1336,27 +1266,6 @@
       "bold: 暂停/恢复同步": 1,
       "bold: 静默自动同步循环": 1,
       "bold: 页面权限": 1
-    },
-    "Obsidian/split-explorer/README.md": {
-      "bold: Rules, quick filters & hidden files": 1,
-      "bold: Safe drag-and-drop & history undo": 1,
-      "bold: Section changes": 1,
-      "bold: Team & plugin integration": 1,
-      "bold: Three panes & unified view": 1,
-      "bold: To review": 1,
-      "bold: `Agent 文档/`": 1,
-      "bold: `日志/`": 1,
-      "bold: workspace": 1
-    },
-    "Obsidian/split-explorer/README.zh-CN.md": {
-      "bold: `Agent 文档/`": 1,
-      "bold: `日志/`": 1,
-      "bold: workspace": 1,
-      "bold: 上中下三栏与统一视图": 1,
-      "bold: 分类规则、快捷筛选与隐藏文件": 1,
-      "bold: 套件与生态联动": 1,
-      "bold: 安全拖拽、批量归档与历史撤销": 1,
-      "bold: 更改分区": 1
     },
     "README.md": {
       "bold: From the source.": 1,
