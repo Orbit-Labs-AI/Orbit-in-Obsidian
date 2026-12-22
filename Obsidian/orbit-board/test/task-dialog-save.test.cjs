@@ -131,9 +131,15 @@ test("Edit task leaves the people and relations a colleague changed alone when I
 });
 
 for (const timing of ["while editing", "while queued"]) {
-  test(`Convert keeps the draft and offers the existing task when another conversion wins ${timing}`, async t => {
+  test(`When another conversion wins ${timing}, Mod+Enter keeps the draft open and opening the task offers Undo`, async t => {
     const f = await dialogFixture(t, { notes: { "Notes/Plan.md": "@alice @bob prepare slides ^orbit-11111111-1111-4111-8111-111111111111\n" } });
     const mention = f.plugin.snapshot().tasks.find(r => r.nativeKind === "mention");
+    const proto = f.taskModalsModule.TaskEditorModal.prototype, open = proto.open;
+    let modEnter;
+    t.mock.method(proto, "open", function() {
+      this.scope.register = (mods, key, run) => { if (mods.join() === "Mod" && key === "Enter") modEnter = run; };
+      open.call(this);
+    }, { times: 1 });
     const result = f.taskModalsModule.openConvertTask(f.plugin, mention);
     const editor = [...f.plugin.modals].at(-1);
     editor.setField("title", "My title");
@@ -157,11 +163,24 @@ for (const timing of ["while editing", "while queued"]) {
     assert.match(message(editor), /already.*task/);
     let opened;
     f.plugin.openTask = id => { opened = id; };
-    editor.primary.click();
+    modEnter();
+    await f.settle();
+    assert.ok(!editor.disposed, "the shortcut never opens a different task");
+    assert.equal(opened, undefined);
+    assert.equal(editor.rawField("description"), "My instructions");
+    editor.openExisting.click();
     await f.settle();
     assert.ok(editor.disposed);
     assert.equal((await result).id, opened);
     assert.equal(f.stored(opened).values.title, "Slides");
+    const undo = f.doc.body.querySelector('[data-action="toast-action"]');
+    assert.ok(undo);
+    undo.click();
+    await f.settle();
+    const restored = [...f.plugin.modals].at(-1);
+    assert.equal(restored.rawField("title"), "My title");
+    assert.equal(restored.rawField("description"), "My instructions");
+    assert.match(message(restored), /already.*task/);
     assert.equal(f.service.list().filter(r => r.nativeKind === "task").length, 1);
   });
 }

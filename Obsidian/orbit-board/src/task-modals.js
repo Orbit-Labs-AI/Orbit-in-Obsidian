@@ -704,9 +704,9 @@ class TaskEditorModal extends BoardModal {
     this.save.type = "submit";
     if (convert) this.openExisting = kitButton(end, "Open the created task", () => {
       const id = this.existing.id;
-      this.discard();
+      this.close();
       void this.plugin.run("Open details", () => this.plugin.openTask(id));
-    }, { mods: ["primary"] });
+    });
     form.addEventListener("submit", e => {
       e.preventDefault();
       if (this.saving) return;
@@ -1049,7 +1049,6 @@ class TaskEditorModal extends BoardModal {
       this.save.hidden = Boolean(this.existing);
       this.openExisting.hidden = !this.existing;
       this.openExisting.disabled = this.saving;
-      this.primary = this.existing ? this.openExisting : this.save;
     }
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snap.available && !live, assignees = [...(this.selectedAssignees || [])];

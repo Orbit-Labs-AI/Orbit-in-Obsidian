@@ -226,7 +226,7 @@ Team Edition organizes the Board into six focused tabs (Personal Edition streaml
 - **Tasks**: Combines structured tasks, opted-in whole-note tasks (`orbit_kind: document-task`), and scanned Markdown checkbox candidates.
 - **Reviews**: Lists every agent page in Pending review, Changes requested, Revised, or Approved state with direct links to prose and review feedback.
 - **Decisions**: Aggregates open, closed, and archived team votes with direct voting and audit details.
-- **Mentions**: Collects `@you` mentions and optional broadcast mentions across notes and comments, with one-click promotion to a formal task that pins a stable block ID at the source.
+- **Mentions**: Collects `@you` mentions and optional broadcast mentions across notes and comments. Converting a mention into a task pins a block ID at the source when possible. If a teammate converts it first, **Ctrl+Enter** (**Cmd+Enter** on Mac) leaves your text in the dialog. If you choose **Open the created task**, select **Undo** within ten seconds to return to your draft.
 - **Message board (Posts)**: Hosts team announcements and broadcast posts filterable by kind and state.
 
 ### Four Task Layouts: List, Table, Kanban Board & Whiteboard

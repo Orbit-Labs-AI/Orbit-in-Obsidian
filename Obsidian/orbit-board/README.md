@@ -7,6 +7,7 @@ Multi-view team task workspace, embedded task/decision detail pane, review queue
 ## Key capabilities
 
 - **Six Board tabs with 1:1 Notify parity (`OC-37 B`, `OC-38 B`)**: **Related to me**, **Tasks**, **Decisions**, **Reviews**, **Mentions**, and **Message board**—with **Related to me** counts kept in strict 1:1 equality with Orbit Notify.
+- If someone else converts a mention first, **Ctrl+Enter** (**Cmd+Enter** on Mac) leaves your draft open. If you choose **Open the created task**, use **Undo** within ten seconds to recover your text.
 - **Project** accepts an existing name when you leave the field. For a new name, press **Enter** to confirm or **Escape** to cancel. The task editor keeps the text and waits for your choice before saving.
 - If **History** cannot load in a task’s details, select **Retry**. Technical errors go to diagnostics instead of appearing in the task.
 - **Four task layouts**: Switch between **List**, **Table** (configurable sortable columns), **Kanban Board** (drag-and-drop workflow lanes), and **Whiteboard** (2D spatial layout with dependency edges and native `.canvas` export). When saving a drag or **Tidy layout**, even on retry, Board keeps any cards a teammate has since moved in their new positions.
