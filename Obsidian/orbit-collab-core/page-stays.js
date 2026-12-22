@@ -108,8 +108,17 @@ class PageStays {
     go(page);
     return ends;
   }
-  whereabouts(path, exists, since = null) {
-    const pages = since === null ? this.last(path) : this.at(path).filter(stay => isHere(stay) || stay.left.some(exit => stepOf(exit).at >= since)).sort(byArrival).slice(0, 1);
+  pageSince(path, { since = 0, gone = null, slack = 0 } = {}) {
+    const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known);
+    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
+    return stays.find(stay => !(known && stay.left.some(exit => knows(known, exit.by))) && (isHere(stay) || stay.left.some(isLater))) || null;
+  }
+  pageFor(path, record) {
+    const page = this.pageSince(path, record), stays = [...this.at(path)].sort(byArrival);
+    return (page && stays.slice(stays.indexOf(page)).find(stay => isHere(stay) || stay.left.some(exit => exit.to))) || null;
+  }
+  whereabouts(path, exists, page = null) {
+    const pages = page ? [page] : this.last(path);
     const ways = pages.map(() => new Set()), ends = pages.map((page, index) => this.endsOf(page, ways[index])), places = new Map();
     const live = list => list.filter(({ stay, exit }) => !exit && exists(stay.path));
     for (const { stay } of ends.flatMap(live).sort((a, b) => byArrival(a.stay, b.stay))) places.set(nfc(stay.path), stay.path);
@@ -123,10 +132,8 @@ class PageStays {
     };
   }
 
-  placesSince(path, { since = 0, gone = null, slack = 0 } = {}) {
-    const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known);
-    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
-    const page = stays.find(stay => !(known && stay.left.some(exit => knows(known, exit.by))) && (isHere(stay) || stay.left.some(isLater))), places = new Map(), seen = new Set();
+  placesSince(path, record) {
+    const page = this.pageSince(path, record), places = new Map(), seen = new Set();
     const go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);

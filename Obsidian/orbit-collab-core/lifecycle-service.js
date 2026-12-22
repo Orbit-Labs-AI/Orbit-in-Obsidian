@@ -82,7 +82,12 @@ class LifecycleService {
   fileAt(p) { return at(this.app, p); }
   exists(p) { return Boolean(this.fileAt(p)); }
   docLive(p) { const f = this.fileAt(p); return Boolean(f && !archivedPath(f.path, this.app)); }
-  follow(p) { return safe(() => { const n = this.plugin.moves?.resolve?.(p); return typeof n === "string" && n ? n : p; }, p); }
+  follow(p, since = null) {
+    const now = safe(() => this.plugin.moves?.resolve?.(p, { since }), null);
+    if (typeof now === "string" && now) return now;
+    const end = since === null ? null : safe(() => this.plugin.lifecycle?.status?.(p, { since }), null);
+    return end?.state !== "deleted" ? p : this.exists(end.path) ? "" : end.path;
+  }
   refusal(a, p, o) {
     const host = this.plugin.access;
     if (typeof host?.can !== "function") return null;
@@ -503,7 +508,7 @@ class LifecycleService {
       journal: Object.fromEntries(S("task decision comment ballot reaction").map(k => [k, [...safe(() => jn?.list?.(k), []), ...extra.filter(r => r.kind === k)]])),
       purged: (k, id) => safe(() => jn?.purged?.has?.(`${k}/${id}`) === true, false),
       reviews: safe(() => pl.reviewService?.list?.(), []), boards, anchors, cold: safe(() => jn?.coldTopics?.({})?.topics, []),
-      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: p => this.follow(p),
+      exists: p => this.exists(p), archived: p => archivedPath(p, app), resolve: (p, since) => this.follow(p, since),
       status: p => pl.lifecycle?.status?.(p) || null, tombstone: p => fs0.tombstones.get(pathKey(p)) || null,
       canEdit: p => this.can("edit", p), personalTaskPath: isPersonalTaskPath,
       taskNotePath: p => sWithin(p, place("tasks")), decisionHomes: id => homes.get(id) || [],

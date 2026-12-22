@@ -1,8 +1,8 @@
 "use strict";
 
-function followPath(api, path) {
+function followPath(api, path, since = null) {
   try {
-    const next = api?.moves?.resolve?.(path);
+    const next = api?.moves?.resolve?.(path, { since });
     return typeof next === "string" && next ? next : path;
   } catch { return path; }
 }

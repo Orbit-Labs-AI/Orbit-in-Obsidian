@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createHistory, decisionAbout, pageWithId, startDevice, uuid } from "./helpers/lifecycle-devices.mjs";
 
-const PLAN = "Notes/plan.md", LATER = "Notes/later.md", DECISION = uuid(1), TEXT = pageWithId(8, "plan\n"), OTHER = "# Another plan\n";
+const PLAN = "Notes/plan.md", LATER = "Notes/later.md", DECISION = uuid(1), KEY = "decision:" + DECISION, TEXT = pageWithId(8, "plan\n"), OTHER = "# Another plan\n";
 const OWNER_ONLY = ["owner", "high", false], OPEN = ["team", "none", true], members = ["alice", "bob"].map(id => ({ id, label: id }));
 const storeOf = device => device.documents.taskStoreOf(device.app);
 const settingsOf = (device, path) => { const page = device.documents.readDocument(device.app, path), { canEdit } = device.load("orbit-core/collab/permissions.js"); return [page.permission, page.priority, canEdit(page, "bob")]; };
@@ -40,4 +40,67 @@ test("what its owner sets on a page that was put back applies to it, and not to 
   const device = await putBackAfterAnotherPage(t, { isRestricted: false });
   await storeOf(device).saveDocument(PLAN, { permission: "owner", priority: "high" });
   assert.deepEqual([settingsOf(device, PLAN), settingsOf(device, LATER)], [OWNER_ONLY, OPEN]);
+});
+
+const REVIEW = { title: "审阅：plan", options: [{ id: "approve", label: "Approve" }, { id: "revise", label: "Revise" }], rationale: "审阅 [[Notes/plan|plan]] · @alice", links: [] };
+const offeredWith = async (device, path, action = "archive") => (await device.service.impact({ action, paths: [path] })).items.map(({ key }) => key);
+
+async function renamedAndReplaced(t, values = {}) {
+  const { git, commit } = createHistory();
+  commit([["A", PLAN, TEXT]], { minute: -5 });
+  const device = await startDevice(t, { [PLAN]: TEXT }, { git });
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN, values));
+  await device.vault.rename(device.file(PLAN), LATER);
+  commit([["R", LATER, TEXT, PLAN]], { minute: 1 });
+  device.put(PLAN, OTHER);
+  commit([["A", PLAN, OTHER]], { minute: 2 });
+  await settle(device);
+  return { device, commit };
+}
+
+for (const [what, values] of [["decision", {}], ["review", REVIEW]]) test("the " + what + " of a page that was renamed goes with that page, and not with the next page of its name", async t => {
+  const { device } = await renamedAndReplaced(t, values);
+  for (const again of [false, true]) {
+    if (again) await device.restart();
+    for (const action of ["archive", "delete"]) assert.deepEqual([await offeredWith(device, PLAN, action), await offeredWith(device, LATER, action)], [[], [KEY]]);
+  }
+  await device.service.apply({ action: "archive", paths: [PLAN] });
+  await settle(device);
+  assert.equal(device.shows("decision", DECISION), true, "its page is still there");
+});
+
+test("a decision about the next page of a name goes with that page", async t => {
+  const { git, commit } = createHistory();
+  commit([["A", PLAN, TEXT]], { minute: -5 });
+  commit([["R", LATER, TEXT, PLAN]], { minute: -4 });
+  commit([["A", PLAN, OTHER]], { minute: -3 });
+  const device = await startDevice(t, { [PLAN]: OTHER, [LATER]: TEXT }, { git });
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER)], [[KEY], []]);
+});
+
+test("a decision stays with a page that was deleted and written anew under its name", async t => {
+  const { git, commit } = createHistory();
+  commit([["A", PLAN, TEXT]], { minute: -5 });
+  const device = await startDevice(t, { [PLAN]: TEXT }, { git });
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  device.drop(PLAN);
+  commit([["D", PLAN, TEXT]], { minute: 1 });
+  device.put(PLAN, OTHER);
+  commit([["A", PLAN, OTHER]], { minute: 2 });
+  await settle(device);
+  assert.deepEqual(await offeredWith(device, PLAN), [KEY]);
+});
+
+test("a decision whose page was renamed and then deleted goes with no page that has one of its names now, and waits to be settled while its last name is free", async t => {
+  const { device, commit } = await renamedAndReplaced(t);
+  device.drop(LATER);
+  commit([["D", LATER, TEXT]], { minute: 3 });
+  await settle(device);
+  assert.deepEqual([await offeredWith(device, PLAN), (await device.service.settleImpact()).items.map(({ key, documents }) => [key, documents])], [[], [[KEY, [LATER]]]]);
+  device.put(LATER, "# A third plan\n");
+  commit([["A", LATER, "# A third plan\n"]], { minute: 4 });
+  await settle(device);
+  assert.deepEqual([await offeredWith(device, PLAN), await offeredWith(device, LATER), (await device.service.settleImpact()).items], [[], [], []]);
+  assert.equal(device.shows("decision", DECISION), true);
 });
