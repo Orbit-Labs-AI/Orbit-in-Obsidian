@@ -96,6 +96,25 @@ test("a Reading view click after a pull cannot switch the remaining fenced copy"
   assert.equal(app.vault.notes.get(where.sourcePath), example + "\r\n[Report](" + url + ")");
 }));
 
+test("a click in a long note drawn before it was parsed changes the only matching card and never guesses between two", () => withNote(async (plugin, app) => {
+  const url = "https://example.com/report";
+  const card = '[Report](' + url + ' "card")';
+  const where = { sourcePath: "Note.md", section: { lineStart: 2, lineEnd: 0, digest: sectionDigest("") } };
+  const host = { isConnected: true, orbitCard: { ref: resolve(url, true), where } };
+  const twice = ["# Report", "", card, "", card].join("\n");
+  app.vault.notes.set(where.sourcePath, twice);
+  assert.equal(await plugin.switchCard(host, false), false);
+  assert.equal(app.vault.notes.get(where.sourcePath), twice);
+  app.vault.notes.set(where.sourcePath, "# Report\n\n" + card);
+  assert.equal(await plugin.switchCard(host, false), true);
+  assert.equal(app.vault.notes.get(where.sourcePath), "# Report\n\n[Report](" + url + ")");
+}));
+
+test("a code block left open in a quote ends with the quote, so the card below it can still be changed", () => withNote(async (plugin, app) => {
+  app.vault.notes.set("Note.md", ["> ```js", "> code", "", "https://x.com/reader/status/34"].join("\n"));
+  assert.deepEqual(await plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 4, card: false }), { changed: true });
+}));
+
 test("a Live Preview click rechecks the current editor block before dispatching", () => withNote(async (plugin) => {
   const url = "https://x.com/reader/status/34";
   const lines = ["%%", url, "%%"];
