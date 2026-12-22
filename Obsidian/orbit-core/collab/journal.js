@@ -1710,6 +1710,7 @@ class Journal {
   }
   archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
   hidden(kind, id) { const r = this.receipts.get(this._hiddenBy.get(`${kind}/${id}`)); return r ? { receipt: r.id, actor: r.actor, at: r.at } : null; }
+  hiddenRecord(kind, id) { return this._hidden.get(`${kind}/${id}`) || null; }
   receiptList() {
     return [...this.receipts.values()].sort((a, b) => cmpTime(b.at, a.at) || a.id.localeCompare(b.id)).map(r => {
       const entities = r.entities.map(([kind, id]) => {

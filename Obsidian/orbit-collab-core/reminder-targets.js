@@ -2,10 +2,9 @@
 
 const { archivedPath, protectedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
-const { CALLOUT: REVIEW_CALLOUT } = require("./review-state");
+const { calloutRow } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { place } = require("./store-layout");
-const { parseFenceOpen, isFenceClose } = require("../orbit-core/markdown/fences");
 const taskPlace = record => require("./relevance").taskPlace(record);
 let _router = null;
 const routerOf = app => (_router ||= require("../orbit-core/runtime/router")).getRouter(app);
@@ -38,22 +37,10 @@ async function openDetails(app, id, targetId, options) {
   return api[method](targetId, options);
 }
 
-function findReviewCalloutLine(text) {
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    if (fence) { if (isFenceClose(lines[i], fence)) fence = null; continue; }
-    const opened = parseFenceOpen(lines[i]);
-    if (opened) { fence = opened; continue; }
-    if (REVIEW_CALLOUT.test(lines[i])) return i;
-  }
-  return undefined;
-}
-
 async function revealPage(app, path, options) {
   const file = findVaultFile(app, path);
   let line;
-  try { if (file) line = findReviewCalloutLine(await app.vault.cachedRead(file)); } catch { line = undefined; }
+  try { if (file) line = calloutRow(await app.vault.cachedRead(file)); } catch { line = undefined; }
   return revealInNote(app, { path: file?.path || path, line }, options);
 }
 

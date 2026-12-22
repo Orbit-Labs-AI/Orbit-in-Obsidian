@@ -142,7 +142,7 @@ const mkHero = (p, live = false) => {
 function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
   const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
   impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
-  impact.attachments.collected.forEach(a => ch.set("attachment:" + a.key, a.choice));
+  impact.attachments.collected.forEach(a => { if (!a.locked) ch.set("attachment:" + a.key, a.choice); });
   if (setl && !impact.items.length && !impact.documents.length) return Promise.resolve(null);
   let cur = impact, tm = null, pend = null, seq = 0, draw = () => {};
   const subj = paths.length === 1 ? _.stem(paths[0]) : t("{count} documents", { count: cur.documents.length });
@@ -161,7 +161,7 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
   const setOne = (k, v) => { ch.set(k, v); replan(); };
   const setAll = (ls, v, att) => {
     for (const e of ls) {
-      if (att ? (v !== "delete" || del) : (!e.fixed && choicesFor(action, e).includes(v))) ch.set(att ? "attachment:" + e.key : e.key, v);
+      if (att ? !e.locked && (v !== "delete" || del) : (!e.fixed && choicesFor(action, e).includes(v))) ch.set(att ? "attachment:" + e.key : e.key, v);
     }
     draw();
     replan();
@@ -196,7 +196,7 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
         }
       };
       const grpHead = (key, ls, att) => (h, lbl) => {
-        const pk = att ? ls : ls.filter(i => !i.fixed && choicesFor(action, i).length > 1);
+        const pk = att ? ls.filter(a => !a.locked) : ls.filter(i => !i.fixed && choicesFor(action, i).length > 1);
         if (!pk.length) return;
         const off = att ? attC : ALL_C.filter(v => pk.some(i => choicesFor(action, i).includes(v)));
         const vs = new Set(pk.map(i => (att ? attV(i) : pick(i))));
@@ -265,8 +265,8 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
             drawGroup(m, body, cat, cur.attachments.collected, (el, a) => drawRow(el, {
               key: "attachment:" + a.key, title: _.base(a.path), people: [], svc,
               mark: c => tag(c, t("Attachment"), "gray", "paperclip"),
-              meta: [a.path, t("Used only by {names}", { names: a.users.map(_.stem).join(t(", ")) })],
-              end: c => seg(c, attC, attV(a), _.base(a.path), "attachment:" + a.key, v => setOne("attachment:" + a.key, v)),
+              meta: [a.locked ? reasonText(a) : "", a.path, t("Used only by {names}", { names: a.users.map(_.stem).join(t(", ")) })],
+              end: c => (a.locked ? tag(c, t("Kept"), "gray", undefined, { title: reasonText(a) }) : seg(c, attC, attV(a), _.base(a.path), "attachment:" + a.key, v => setOne("attachment:" + a.key, v))),
             }), { more: fit, header: grpHead(cat, cur.attachments.collected, true) });
             continue;
           }
@@ -312,7 +312,7 @@ function openRestoreDialog(svc, { path, plan }) {
   const ops = svc.operations().filter(o => (plan?.operations || []).includes(o.id)), moves = _.A(plan?.moves);
   const raw = Array.isArray(plan?.items) ? plan.items : ops.flatMap(o => o.items.filter(i => i.choice === "archive" || i.choice === "delete"));
   const atts = Array.isArray(plan?.attachments) ? plan.attachments : ops.flatMap(o => o.attachments.filter(a => a.done && a.choice === "archive" && a.to));
-  const byK = new Map(), seen = new Set();
+  const byK = new Map(), seen = new Set(), pages = moves.reduce((n, x) => n + (x.pages ?? 1), 0);
   for (const i of raw) {
     const k = i.kind + ":" + i.id;
     if (seen.has(k)) continue;
@@ -327,11 +327,11 @@ function openRestoreDialog(svc, { path, plan }) {
   const backMeta = (to, fr) => [t("Back to {path}", { path: to }), t("now in {path}", { path: fr })];
   return openShell(svc.app, t("Restore {name}", { name: _.stem(path) || _.base(path) || path }), false, {
     dialog: "restore",
-    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: moves.length }), icon: "archive-restore", variant: "primary" },
+    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: pages }), icon: "archive-restore", variant: "primary" },
     onConfirm: (m, fin) => { fin(true); m.close(); },
     render: (m, head, body) => {
       const [, ln] = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
-      tag(ln, t("{count} page(s) come back", { count: moves.length }), "green", "archive-restore");
+      tag(ln, t("{count} page(s) come back", { count: pages }), "green", "archive-restore");
       for (const [k, l] of byK) {
         const [tx, ic] = CAT[KCAT[k]] || [k, "circle"];
         tag(ln, `${l.length} ${t(tx)}`, "gray", ic);

@@ -43,3 +43,10 @@ test("a delete of one page from a note's editor asks about that page only, thoug
     assert.deepEqual(h.asked, [["delete", ["Notes/a.md"]]]);
   } finally { h.done(); }
 });
+
+test("a deletion from code that Orbit refuses or cannot finish rejects, and Obsidian does not delete the file instead", async () => {
+  const deleted = [], app = { workspace: {}, fileManager: { trashFile: async file => { deleted.push(file.path); } } };
+  const remove = installIntercept(app, { intercept: async () => ({ failed: new Error("You may not delete Notes/a.md") }) });
+  try { await assert.rejects(app.fileManager.trashFile({ path: "Notes/a.md" }), /You may not delete/); } finally { remove(); }
+  assert.deepEqual(deleted, []);
+});
