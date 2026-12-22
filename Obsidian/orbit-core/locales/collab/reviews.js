@@ -1,6 +1,10 @@
 "use strict";
 
 module.exports = Object.assign({}, require("./common"), require("../shared/loading"), require("../shared/reviews"), {
+  "The review could not be verified. Try again when Orbit Identity is ready.": "暂时无法核实审阅状态，请等 Orbit 身份就绪后再试。",
+  "Ask {owners} or one of this page's reviewers to request a review; the page was not changed.": "请联系 {owners} 或本页审阅人申请审阅，页面未改动。",
+  "Only reviewers and people who can edit this page can request a review; the page was not changed.": "只有审阅人和有编辑权限的成员可以申请审阅，页面未改动。",
+  "Your review was recorded. Orbit will retry updating the banner without replacing your edits.": "审阅意见已记录。Orbit 会重试更新提示，不会覆盖你的修改。",
   "Revised · awaiting re-review": "已修改·待复审",
   "Mark revised": "已修改",
   "Reopen review": "重新审阅",
