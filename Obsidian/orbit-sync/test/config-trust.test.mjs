@@ -934,6 +934,26 @@ function deviceThatKnows(t, state) {
   };
   return { s, app, open, restart };
 }
+test("a history whose first list names people this device cannot verify is unsettled, a vault that names nobody is not", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const seed = s.git(s.maint, "rev-parse", "HEAD").trim(), settled = async options => { const { unsettled, maintainers } = await authority(s, s.maint, options); return [Boolean(unsettled), maintainers]; };
+  const begin = (message, list, author) => { s.git(s.maint, "checkout", "-q", "-B", "collab", seed); return s.commit(s.maint, message, { [SYNC]: syncFile(list) }, author); };
+  begin("a list its author is not on, as at the end of a shallow clone", ["maint"], "bob");
+  assert.deepEqual(await settled(), [true, []]);
+  assert.deepEqual(await settled({ anchor: ["carol"] }), [true, ["carol"]]);
+  begin("a vault without maintainers", [], "bob");
+  assert.deepEqual(await settled(), [false, []]);
+  const first = begin("a team", ["maint"]);
+  assert.deepEqual(await settled(), [false, ["maint"]]);
+  begin("another beginning", ["dave"], "dave");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", first);
+  assert.deepEqual(await settled(), [true, []]);
+  assert.deepEqual(await settled({ anchor: ["maint"] }), [false, ["maint"]]);
+  s.git(s.maint, "checkout", "-q", "-B", "collab", seed);
+  assert.deepEqual(await settled(), [false, []], "no sync.json at all");
+});
+
 test("a shallow clone that is completed later finds the team's beginning, also when its author has retired", async t => {
   const s = scratch(), restore = installWindow(), app = ".obsidian/app.json", dir = `${s.root}/shallow`;
   s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]), [app]: "{}" });
