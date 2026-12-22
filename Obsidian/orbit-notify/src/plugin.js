@@ -1305,7 +1305,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (row.kind === "decision") {
       const id = row.decisionId || row.topicId, v = record(api, "decision", id)?.values;
-      if (v) return typeof v.rationale === "string" && v.rationale.trim() ? { text: v.rationale, sourcePath: "" } : null;
+      if (v) { const text = require("../../orbit-core/collab/review-replay").shownRationale(v); return text.trim() ? { text, sourcePath: "" } : null; }
       const patch = await this.eventPatch(row, "decision", id), o = patch?.outcome;
       if (!o || typeof o !== "string") return null;
       return {

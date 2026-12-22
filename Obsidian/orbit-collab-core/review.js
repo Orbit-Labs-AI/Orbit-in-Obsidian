@@ -358,10 +358,10 @@ class ReviewService {
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     const writeLegacy = legacyReview(parsed.frontmatter);
     this.refusedProperties(file, raw, writeLegacy ? legacyPatch(to, info.round, info.decisionId || newId()) : null);
-    const { id: decisionId } = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) });
+    const decision = await this.decisionFor(info, actor, { propose: request, vote: Boolean(CHOICES[to]) }), decisionId = decision.id;
     if (CHOICES[to] && this.callouts.get(p)?.decisionId !== decisionId) {
-      const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId);
-      raw = await this.rewrite(file, fm => { this.signedIn(actor); return reviewAttachment(fm, "pending", decisionId, restart); }, raw);
+      const restart = Boolean(!info.decisionId && this.callouts.get(p)?.decisionId), standing = replay(decision, this.ballotsOf(decision));
+      raw = await this.rewrite(file, fm => { this.signedIn(actor); return reviewAttachment(fm, standing, decisionId, restart); }, raw);
     }
     await this.verdict(decisionId, to, actor);
     const buildChange = fm => {
@@ -472,7 +472,7 @@ class ReviewService {
         const restart = Boolean(!info.decisionId && callout?.decisionId);
         const nextText = await this.rewrite(file, fm => {
           this.assertRequest(info, fm, actor);
-          return reviewAttachment(fm, info.state, decision.id, restart);
+          return reviewAttachment(fm, info, decision.id, restart);
         }, raw);
         if (!this.disposed) this.app.workspace.trigger("orbit-reviews:changed", file.path);
         return this.describe(file, props.parse(nextText).frontmatter) || { ...info, decisionId: decision.id };
@@ -490,9 +490,9 @@ class ReviewService {
     const replace = vote && existing && !existing.archived && missingReviewer(existing.values?.eligible, info.reviewers, actor);
     if (existing && !existing.archived && !replace) return existing;
     const requester = replace ? info.requester : propose ? actor : "";
-    const tag = replace ? require("../orbit-core/collab/review-replay").roundTag(info, existing, this.ballotsOf(existing)) : "";
+    const marks = replace ? require("../orbit-core/collab/review-replay").standingMarks(info, existing, this.ballotsOf(existing)) : "";
     const link = info.path.replace(/\.md$/i, ""), suffix = requester ? ` · @${requester}` : "";
-    const rationale = `审阅 [[${link}|${info.title}]]${tag}${suffix}`;
+    const rationale = `审阅 [[${link}|${info.title}]]${marks}${suffix}`;
     if (replace) {
       const next = this.decisionsByPage().get(info.path);
       if (next && next.id !== existing.id && next.values.owner === actor && next.values.status === "open" && next.values.rationale === rationale
