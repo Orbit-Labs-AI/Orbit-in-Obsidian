@@ -439,6 +439,49 @@ test("a history query right after a pull that moved the task's records into pack
   f.service.dispose();
 });
 
+test("a modify that completes a previously unreadable history file makes the task history readable again", async t => {
+  const { f, taskId, listed } = await listedTaskHistory();
+  t.after(() => f.service.dispose());
+  const { path } = recordFromAnotherDevice(f, taskId), record = f.files.get(path);
+  f.files.set(path, "{");
+  f.fire("create", { path });
+  assert.equal((await f.service.history(taskId)).length, listed.length);
+  f.files.set(path, record);
+  f.fire("modify", { path });
+  assert.equal((await f.service.history(taskId)).length, listed.length + 1);
+  assert.equal(f.service.historyStore.problems.size, 0);
+});
+
+test("a failed history lookup postpones the observation instead of duplicating one from another device", async t => {
+  const path = "Notes/a.md", f = workspaceFixture({ [path]: "- [ ] Alpha @alice\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  await f.service.quiet();
+  const baseline = f.service.localIndexPath("alice"), before = f.files.get(baseline);
+  f.put(path, "- [x] Alpha @alice\n");
+  await f.service.scan();
+  await f.service.flushHistory();
+  const files = new Map(f.files);
+  files.set(baseline, before);
+  const other = workspaceFixture({}, { files });
+  t.after(() => other.service.dispose());
+  const records = () => [...files.keys()].filter(p => p.startsWith(`${f.place("history")}/`) && p.endsWith(".json"));
+  assert.equal(records().length, 1);
+  await other.service.scan();
+  await other.service.quiet();
+  assert.ok(other.service.flushPlan);
+  other.failures.read.set(records()[0], Object.assign(new Error("busy"), { code: "EBUSY" }));
+  await other.service.flushHistory().catch(e => other.service.historyFailed(e));
+  assert.equal(records().length, 1);
+  assert.ok(other.service.persistRetryTimer);
+  assert.equal(other.service.persisted.items[0].values.status, "todo");
+  other.failures.read.clear();
+  await other.service.schedulePersist();
+  await other.service.flushHistory();
+  assert.equal(other.service.persisted.items[0].values.status, "done");
+  assert.equal(records().length, 1);
+});
+
 test("a Board edit and its scan never wait for history persistence", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });
