@@ -6,6 +6,8 @@ Local-first automatic Git sync, three-way word/YAML/JSON merging, non-disruptive
 
 Orbit Sync uses the vault’s Git repository, including reftable clones. It can push the first commit to an empty remote. If you clone another repository inside the vault, look for its folder under **Not synced** and sync it separately.
 
+Let one person make the first push before everyone else clones the repository. If two clones have no common history, Sync keeps your notes here and explains how to copy them into a fresh clone. It does not recreate a removed upstream branch when you edit or restart.
+
 ## Key capabilities
 
 - **Automated background Git cycles**: Replaces Obsidian Git polling with quiet commit, pull, merge, and push cycles plus a status-bar chip and popover (**Sync now**, **Pause/Resume**, recent activity).
