@@ -30,7 +30,7 @@ Everybody sees who chose what. Until voting ends you can choose again, or take y
 
 The card appears where you typed. For 10 seconds, **Undo** takes back the vote and its card.
 
-All members can vote, each of them chooses one option or writes another answer, and one vote is enough for a result. If you want something else, click **More settings…** first:
+All members can vote, each chooses one option or writes another answer, and one vote is enough for a result. To change this, click **More settings…** first:
 
 | Setting | What it does |
 | --- | --- |
@@ -46,9 +46,9 @@ All members can vote, each of them chooses one option or writes another answer, 
 
 **Save as draft** keeps the vote for later. The draft is among your to-dos until you open it and click **Start voting**.
 
-Read the question and the options once more before you start. After that they stay as they are, and so do the voting rules, unless your team uses [decision format 2](#decision-format-2).
+Read the question and the options once more before you start. After that nobody can change them or the voting rules, unless your team uses [decision format 2](#decision-format-2).
 
-You can also start from somewhere else:
+Other ways to start:
 
 | From | How |
 | --- | --- |
@@ -57,11 +57,11 @@ You can also start from somewhere else:
 | The Board | Click **New decision** in the tab **Decisions**. The card gets a note of its own among the team's records |
 | A task or a mention on the Board | Choose **Propose decision** in its menu. The question and the voters come from the task |
 
-You can put a vote into a page that you may not edit, but you cannot turn a list there into a vote. Pages that only maintainers change take no votes. To show a vote in a second page, open its details, click **Copy reference** under **More**, and paste it there.
+You can put a vote into a page that you may not edit, but you cannot turn a list there into a vote. Pages that only maintainers may change take votes only from them. To show a vote in a second page, open its details, click **Copy reference** under **More**, and paste it there.
 
 ## How a vote ends
 
-A vote ends by itself at its deadline. To end it earlier, or if it has no deadline, its owner clicks **End voting** in the details. The owner is the member who started the vote. Ending it needs at least one vote, and as many as the quorum asks for.
+A vote ends by itself at its deadline. To end it earlier, or if it has no deadline, its owner clicks **Open details** on the card, then **End voting**. The owner is the member who started the vote. This needs at least one vote, and as many as the quorum asks for.
 
 A vote that was cast in time counts, even if the voter was offline and it arrives later. The result can therefore still change after the deadline, until all computers have synced. What somebody changes after the end does not count.
 
@@ -69,8 +69,8 @@ A vote that was cast in time counts, even if the voter was offline and it arrive
 | --- | --- |
 | **Draft** | The owner has not started voting |
 | **Voting** | You can vote |
-| **Closed**, **Outcome: {label}** | This is the result |
-| **Closed**, **Result: {counts}** | These are the final counts of a multiple choice |
+| **Closed**, **Outcome: {label}** | The result |
+| **Closed**, **Result: {counts}** | The final counts of a multiple choice |
 | **Closed**, **Tied, waiting for {name}** | Several options have the most votes. This member chooses one of them |
 | **Closed**, **No votes by the deadline** or **Too few voters by the deadline** | There is no result. Start a new vote |
 | **Closed**, **Other leads, waiting for the owner** | **Other** has the most votes, but the written answers differ. The owner clicks **Choose the result** |
@@ -81,7 +81,7 @@ The team's tie-breaker decides a tie. You find the name in the settings of Orbit
 
 ## Manage your vote
 
-Open the details of the vote. Maintainers can do all this with the votes of other members too.
+These steps are in the details of the vote. Maintainers can take them in the votes of other members too.
 
 | Step | Good to know |
 | --- | --- |
@@ -97,9 +97,9 @@ If the page with a vote is deleted and no other page shows it, the vote is archi
 
 ## Decision format 2
 
-Every team starts with format 1, which is described above. The tie-breaker can turn on **Decision format 2 (editing and links)** in the settings of Orbit Identity, under **Team decisions**. First, everybody should update Orbit: a member whose build does not know the format cannot vote, comment or change tasks until they update. The list in the settings shows who is missing. The team cannot go back to format 1.
+Every team starts with format 1, which is described above. The tie-breaker can turn on **Decision format 2 (editing and links)** in the settings of Orbit Identity, under **Team decisions**. First, everybody should update Orbit: a member whose build does not know the format cannot vote, comment or change tasks. The list in the settings shows who is missing. The team cannot go back to format 1.
 
-- **Edit** changes the question, the options, the voting rules, the voters and the deadline of a draft or a running vote. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**.
+- **Edit** changes a draft or a running vote: the question, the options, the rules, the voters and the deadline. Before you save, you see whose vote becomes void. If the question or the options have changed, the card asks everybody who voted to **Check your vote**: they choose again, or click **Keep my choice**.
 - **Add link** connects the vote with tasks, pages and other decisions, for example with **Supersedes a decision…**.
 - After the deadline the votes are counted for 2 minutes, and the card says **Counting**. If nobody or too few have voted, voting goes on for 3 more days, at most 3 times.
 - The tie-breaker decides ties in all votes, also without being a maintainer. If you end a tied vote, voting stops, and the tie waits for the tie-breaker.
@@ -116,11 +116,11 @@ A review tells the team whether somebody has read a page and agrees with it. The
 | Blue | **Revised** | The reviewers, once more |
 | Green | **Approved** | Nobody |
 
-The line only shows the state. Only the answer of a reviewer approves a page: a green line that somebody copied or typed is no approval. If you are not sure, **Review trajectory** on the Board shows who approved the page. Leave the line in the page: without it there is no review.
+The line only shows the state. Only the answer of a reviewer approves a page: a green line that somebody copied or typed is no approval. If you are not sure, **Review trajectory** on the Board shows the history of the page and who approved it. Leave the line in the page: without it there is no review.
 
 ### Ask for a review
 
-Orbit has no button for this. Tell your agent which page it is and who should review it. The agent asks in your name, and Orbit adds the line. Without an agent, enter the reviewers in `Reviewer`, check that `Author` names you, and write this as the first line of the text, with the names of the reviewers. The line is Chinese in every language. It says that an agent wrote the page and that it waits for bob:
+Orbit has no button for this. Tell your agent which page it is and who should review it. The agent asks in your name, and Orbit adds the line. Without an agent, enter the reviewers in `Reviewer`, check that `Author` names you, and write this as the first line of the text, with the names of the reviewers. In every language it is this Chinese text, “written by an agent, waits for bob”:
 
 ```markdown
 > [!danger] Agent 撰写 · 待 bob 审阅
@@ -140,15 +140,14 @@ If a page is deleted before its approval and written again under the same name, 
 
 ### After the approval
 
-- Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and everybody who may edit it can do this.
+- Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and all who may edit it can do this.
 - The Board lists approved pages when **Related to me** is off, and only those that changed in the last 30 days.
 - A page keeps its approval when it is renamed or moved. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
 - A page that waits for its review cannot be [published to GitHub](projects.md#publish-a-page).
-- **Review trajectory** shows the history of the page: its commits, the answers of the reviewers and the comments.
 
 ## What agents can do
 
-An agent never votes and never approves a page. In your name it can start a vote, ask for a review and report a revision. It should end a vote, record a result or decide a tie only when you tell it to.
+An agent never votes, and it never approves a page or asks for changes. In your name it can start a vote, ask for a review and report a revision. It should end a vote, record a result or decide a tie only when you tell it to.
 
 ## Commands
 
@@ -158,7 +157,7 @@ An agent never votes and never approves a page. In your name it can start a vote
 | **Insert a new decision** | Opens the form with all settings. The card goes where the cursor is |
 | **Browse decisions or open the selected reference** | Lists all decisions: active, closed and archived |
 
-Orbit Decisions has no settings of its own.
+Orbit Decisions has no settings.
 
 ## When something does not work
 
@@ -169,6 +168,5 @@ Orbit Decisions has no settings of its own.
 | **Not saved yet: {choices}** | Your choice is still only on this computer. Click **Save again** |
 | **One vote cannot be read on this device; the result waits for it.** | Update Orbit. If the message stays, tell a maintainer |
 | A vote is archived, but nobody archived it | Its page was deleted. Restore the page |
-| An old decision is not in the list | Click **Show {count} older decisions** at the end of the list |
 | **Your review was recorded. Orbit will retry updating the banner without replacing your edits.** | Your answer counts, so do not give it again. Orbit changes the line as soon as it can |
 | You closed a vote before you saved your text | For 10 seconds, **Undo** brings the text back |
