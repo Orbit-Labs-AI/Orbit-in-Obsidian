@@ -85,3 +85,22 @@ test("Reading view ignores escaped widths, retains only section data and release
   assert.ok(!plugin.hosts.has(host));
   assert.ok(!plugin.waiting.has(host));
 });
+
+test("two successive Reading view resizes use the updated section digest", async (t) => {
+  const url = "https://github.com/Orbit-Labs-AI/orbit-tools";
+  const text = `# Demo\n\n[Orbit](${url} "card")\n`;
+  const { plugin, dom, source, disk } = await startCards(t, { files: { "Demo.md": text } });
+  const { sectionDigest } = source("links");
+  const { renderLinks } = source("live-preview");
+  plugin.settings.namedLinks = true;
+  const root = sectionWith(dom, "Orbit", url);
+  renderLinks(plugin, root, { sourcePath: "Demo.md", getSectionInfo: () => ({ text, lineStart: 2, lineEnd: 2 }) });
+  const host = root.querySelector(".tweet-card-host");
+  const savedSection = host.orbitCard.where.section;
+  assert.equal(savedSection.digest, sectionDigest(text));
+  assert.equal(await plugin.resizeCard(host, 480), true);
+  assert.match(disk.text("Demo.md"), /\[Orbit\|480\]/);
+  assert.equal(savedSection.digest, sectionDigest(disk.text("Demo.md")));
+  assert.equal(await plugin.resizeCard(host, null), true);
+  assert.equal(disk.text("Demo.md"), text);
+});

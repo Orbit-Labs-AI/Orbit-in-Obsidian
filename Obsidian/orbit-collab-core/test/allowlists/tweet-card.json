@@ -23,15 +23,5 @@
       ".tweet-card-host .tweet-card button",
       ".tweet-card-host .tweet-card-menu"
     ]
-  },
-  "stand-in-printing": {
-    "tweet-card/test/dev9-regressions.test.mjs": [
-      "app app",
-      "document globalThis.document",
-      "element head"
-    ],
-    "tweet-card/test/v2-comp-01-05-06.test.mjs": [
-      "app app"
-    ]
   }
 }
