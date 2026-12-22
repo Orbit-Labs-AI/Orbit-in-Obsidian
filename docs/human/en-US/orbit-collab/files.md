@@ -44,7 +44,7 @@ The upper pane holds the folders that everybody needs, the middle pane the other
 
 - The menu of a file or folder also makes a new note or folder in that place.
 - A link such as `[[Work/Meetings/retro]]` makes the note in `Work/Meetings`, and the folders that are missing.
-- Obsidian's own command for a new note uses the place that you set in Obsidian. If you may not write there, the note goes to the folder of the upper pane, or else to your own folder.
+- While you are in a note, Obsidian's own command for a new note uses the place that you set in Obsidian. If you may not write there, the note goes to the folder of the upper pane, or else to your own folder.
 - Just after the start of Obsidian, a new note can take up to 5 seconds, until Orbit knows your rights.
 
 ## Move files
