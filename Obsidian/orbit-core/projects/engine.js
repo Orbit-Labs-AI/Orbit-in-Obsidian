@@ -27,6 +27,7 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const REVIEW_EVENTS = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
 const RESERVES = { core: 300, graphql: 300, search: 5 };
 const HTML_TYPE = "application/vnd.github.html+json";
+const FULL_TYPE = "application/vnd.github.full+json";
 
 const listKey = (r, k, s) => `${repoKey(r)}|${k}|${s}`;
 const errCode = e => String(e?.code || "failed");
@@ -482,6 +483,39 @@ function createProjectsData(options) {
   });
 }
 
+const postStorageError = () => Object.assign(new Error(t("Could not save the post on this device; keep your text and try again.")), { code: "post-storage" });
+
+function postBox(app, account, item) {
+  const key = `orbit-projects-outbox:${account}:${item}`;
+  const active = new Map();
+  let last, entries;
+  function read() {
+    try {
+      if (!account) throw postStorageError();
+      const raw = app.loadLocalStorage(key) ?? null;
+      if (last === raw) return entries;
+      const list = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(list) || list.some(e => !e?.id || typeof e.body !== "string" || typeof e.unknown !== "boolean"
+        || !(e.kind === "comment" || (e.kind === "review" && Object.hasOwn(REVIEW_EVENTS, e.event))))) throw postStorageError();
+      last = raw;
+      entries = list;
+      return entries;
+    } catch { throw postStorageError(); }
+  }
+  function replace(id, entry = null) {
+    const next = read().filter(e => e.id !== id);
+    if (entry) next.push(entry);
+    const raw = next.length ? JSON.stringify(next) : null;
+    try {
+      app.saveLocalStorage(key, raw);
+      if ((app.loadLocalStorage(key) ?? null) !== raw) throw postStorageError();
+    } catch { throw postStorageError(); }
+    entries = next;
+    last = raw;
+  }
+  return { read, replace, active };
+}
+
 function sessionData({ app, connection, session, http, pluginDir, logger = null, now = () => Date.now(), githubHelpers, valid, signal, storageReady }) {
   const { GitHubError, isCardBaseCompatible, loopbackHttpAllowed, parseCardUrl, cardKey, cardSummary } = githubHelpers;
   const db = createProjectsStore({ app, pluginDir, now, storageReady });
@@ -496,7 +530,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   let cardsAccount = "";
   let graphqlState = "unknown";
   let flushQueued = false;
-  let seq = 0;
   let disposed = false;
 
   const curSession = () => valid() ? session : {};
@@ -871,6 +904,26 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     });
   }
 
+  function outbox(key) {
+    if (!failedPosts.has(key)) failedPosts.set(key, postBox(app, db.account, key));
+    return failedPosts.get(key);
+  }
+
+  function postMessage(e) {
+    if (e.code === "pull-changed") return pullChanged().message;
+    if (e.code === "post-matched") return t("A matching post is on GitHub; your copy was kept and not sent again.");
+    if (e.unknown) return t("GitHub may have received this post; Retry checks without sending it again.");
+    return t("The post was not sent; your text is saved on this device.");
+  }
+
+  function failedFor(key) {
+    if (!db.account) return [];
+    const box = outbox(key);
+    try {
+      return box.read().filter(e => !box.active.has(e.id)).map(e => ({ ...e, failed: true, message: postMessage(e) }));
+    } catch { return []; }
+  }
+
   function detail({ repo, number } = {}) {
     syncAccount();
     if (!REPO_RE.test(String(repo || "")) || !Number.isInteger(number)) return null;
@@ -910,7 +963,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       commits: extras?.commits || null,
       extras,
       sections,
-      failed: [...(failedPosts.get(key) || [])],
+      failed: failedFor(key),
     };
   }
 
@@ -1087,31 +1140,70 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
   }
 
-  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta }) {
+  async function checkDelivery(repo, number, box, entry) {
+    const gh = await readyClient(null);
+    const review = entry.kind === "review";
+    const path = review ? `/pulls/${number}/reviews` : `/issues/${number}/comments`;
+    const url = gh.url(gh.repoPath(repo) + path, { per_page: PAGE_SIZE, ...(!review ? { sort: "created", direction: "desc" } : {}) });
+    const res = await guarded(() => gh.conditional(url, { fresh: true, accept: FULL_TYPE }), "posts");
+    const login = connection.state().login?.toLowerCase();
+    const match = login && Array.isArray(res.body) && res.body.some(row => row?.id && row.user?.login?.toLowerCase() === login
+      && (row.body || "").trim() === entry.body.trim() && (!review || (row.state === entry.state && row.commit_id === entry.sha)));
+    const code = match ? "post-matched" : "post-unknown";
+    if (box.read().some(e => e.id === entry.id && e.unknown)) {
+      box.replace(entry.id, { ...entry, code });
+      emit("detail", itemKey(repo, number));
+    }
+    throw Object.assign(new Error(postMessage({ ...entry, code })), { code });
+  }
+
+  function postMutation({ repo, number, pending, patchEntity, writeFn, settledEntity, failMeta, retryId }) {
+    syncAccount();
     const key = itemKey(repo, number);
-    let posted = null;
-    return optimistic(layer, {
+    const box = outbox(key);
+    const old = box.read().find(e => (!retryId || e.id === retryId) && e.kind === failMeta.kind && e.event === failMeta.event && e.body === failMeta.body);
+    if (retryId && !old) throw new GitHubError("invalid");
+    if (old && box.active.has(old.id)) {
+      if (old.sha !== failMeta.sha) throw pullChanged();
+      return box.active.get(old.id);
+    }
+    if (old?.unknown) return dedupe(running, `verify:${old.id}`, () => checkDelivery(repo, number, box, old));
+    if (old && retryId && old.sha !== failMeta.sha) throw pullChanged();
+    pending.id = old?.id || `pending-${require("node:crypto").randomUUID()}`;
+    const entry = { id: pending.id, at: pending.at, ...failMeta, unknown: true };
+    box.replace(entry.id, entry);
+    let posted = null, attempted = false;
+    const send = async submit => {
+      attempted = true;
+      const result = await guarded(submit, "posts");
+      if (!result?.id) throw new GitHubError("failed");
+      return result;
+    };
+    const job = optimistic(layer, {
       key: [`detail:${key}`, `item:${key}`],
       patch: (rec, lk) => (lk.startsWith("detail:") ? { ...rec, timeline: [...(rec?.timeline || []), pending] } : patchEntity(rec)),
       write: async () => {
         const gh = await readyClient(null);
-        posted = await writeFn(gh);
+        posted = await writeFn(gh, send);
         const f = posted.kind === "review" ? "reviews" : "comments";
         const cur = detailOf(repo, number)?.[f] || [];
         if (!cur.some(x => x.id === posted.id)) db.putDetail(repo, number, { [f]: [...cur, posted] });
-        emit("detail", key);
+        box.replace(entry.id);
         return posted;
       },
       settled: (live, lk) => (lk.startsWith("detail:")
         ? Boolean(posted && (live?.timeline || []).some(e => e.id === posted.id))
         : Boolean(posted) && settledEntity(live)),
     }).catch(e => {
-      const cur = failedPosts.get(key) || [];
-      cur.push({ id: pending.id, ...failMeta, at: pending.at, failed: true, code: errCode(e), message: e?.message || "" });
-      failedPosts.set(key, cur);
-      emit("detail", key);
+      const refused = e?.status >= 400 && e.status < 500 && e.status !== 408;
+      if (valid() && (!attempted || refused)) box.replace(entry.id, { ...entry, unknown: false, code: errCode(e) });
       throw e;
+    }).finally(() => {
+      box.active.delete(entry.id);
+      emit("detail", key);
     });
+    box.active.set(entry.id, job);
+    return job;
   }
 
   const ensureCards = () => (cardsLoading && cardsAccount === db.account
@@ -1205,24 +1297,25 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     loadFiles,
     loadExtras,
     invalidateItem: (repo, n) => db.dropValidators(repo, u => u.includes(`/${n}`) || u.endsWith("/pulls") || u.endsWith("/issues")),
-    async comment({ repo, number, body }) {
-      checkRepo(repo);
-      const text = String(body || "").trim();
-      if (!text) throw new Error(t("Write a comment first."));
-      const pending = { id: `pending-${++seq}`, kind: "comment", author: connection.state().login || "", body: text, at: new Date(now()).toISOString(), pending: true };
+    async comment({ repo, number, body, retryId }) {
+      checkItem(repo, number);
+      const text = String(body || "");
+      if (!text.trim()) throw new Error(t("Write a comment first."));
+      const pending = { kind: "comment", author: connection.state().login || "", body: text, at: new Date(now()).toISOString(), pending: true };
       const bump = r => ({ ...r, comments: (+r?.comments || 0) + 1 });
       return postMutation({
         repo,
         number,
         pending,
+        retryId,
         failMeta: { kind: "comment", body: text },
         patchEntity: bump,
         settledEntity: () => true,
-        writeFn: async gh => {
-          const ans = await guarded(() => gh.addComment(repo, number, text), "posts");
+        writeFn: async (gh, send) => {
+          const ans = await send(() => gh.addComment(repo, number, text));
           db.dropValidators(repo, u => u.includes(`/issues/${number}/comments`));
           db.patchEntity(repo, number, bump);
-          return entities.slimComment(ans) || { ...pending, id: `c-${pending.id}`, pending: false };
+          return entities.slimComment(ans);
         },
       });
     },
@@ -1240,12 +1333,12 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         throw pullChanged();
       }
     },
-    async review({ repo, number, event, body = "", revision }) {
+    async review({ repo, number, event, body = "", revision, retryId }) {
       checkItem(repo, number);
       const state = REVIEW_EVENTS[event];
-      const text = String(body || "").trim();
+      const text = String(body || "");
       if (!state) throw new Error(t("Unknown action."));
-      if (!text && event !== "APPROVE") {
+      if (!text.trim() && event !== "APPROVE") {
         throw new Error(t(event === "REQUEST_CHANGES" ? "Say what should change." : "Write a comment first."));
       }
       if (!revisionKey(revision)) throw pullChanged();
@@ -1255,7 +1348,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       if (event !== "COMMENT" && known && (known.kind !== "pull" || known.state !== "open" || known.author.toLowerCase() === login)) {
         throw new Error(t("Only an open pull request by someone else can be reviewed here."));
       }
-      const pending = { id: `pending-${++seq}`, kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
+      const pending = { kind: "review", state, author: viewer, body: text, at: new Date(now()).toISOString(), pending: true };
       const opinion = state !== "COMMENTED";
       const applyRev = e => {
         if (revisionKey(e) !== revisionKey(revision)) return e;
@@ -1274,27 +1367,30 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         repo,
         number,
         pending,
-        failMeta: { kind: "review", event, state, body: text },
+        retryId,
+        failMeta: { kind: "review", event, state, body: text, sha: revision.head.sha },
         patchEntity: applyRev,
         settledEntity: live => !opinion || live?.review?.latest?.[login] === state,
-        writeFn: async gh => {
+        writeFn: async (gh, send) => {
           const p = await verifyPull(gh, repo, number, revision);
           if (event !== "COMMENT" && (p.state !== "open" || String(p.user?.login || "").toLowerCase() === login)) {
             throw new Error(t("Only an open pull request by someone else can be reviewed here."));
           }
-          const ans = await guarded(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }), "posts");
+          const ans = await send(() => gh.review(repo, number, { event, body: text, sha: p.head.sha }));
           db.dropValidators(repo, u => u.includes(`/pulls/${number}/reviews`));
           db.patchEntity(repo, number, applyRev);
-          return entities.slimReview(ans) || { ...pending, id: `r-${pending.id}`, pending: false };
+          return entities.slimReview(ans);
         },
       });
     },
     discardFailed({ repo, number, id } = {}) {
+      syncAccount();
       const k = itemKey(repo, number);
-      const kept = (failedPosts.get(k) || []).filter(e => e.id !== id);
-      if (kept.length) failedPosts.set(k, kept);
-      else failedPosts.delete(k);
+      const box = outbox(k);
+      if (box.active.has(id) || !box.read().some(e => e.id === id)) return false;
+      box.replace(id);
       emit("detail", k);
+      return true;
     },
     lookup,
     fetchCard,

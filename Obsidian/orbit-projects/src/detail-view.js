@@ -339,15 +339,17 @@ class ItemPanel {
   drawThread(detail) {
     const entries = detail?.timeline ?? null;
     const failed = detail?.failed || [];
+    const locked = Boolean(detail?.entity?.locked);
     const sec = detail?.sections?.comments;
     const specs = [
       ...(entries || []).map(e => this.entrySpec(e)),
       ...failed.map(e => ({
-        key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${language()}`,
+        key: `failed:${e.id}`, sig: `failed|${e.id}|${e.message || ""}|${locked}|${language()}`,
         lead: h => controls.kind(h, { icon: "circle-alert", tone: "red" }),
         head: h => parts.person(this.view.plugin, h, this.view.viewer() || "?"),
         meta: [ACTION_LABELS[actionOfFailed(e)]()], body: e.body || "", state: "failed",
-        message: e.message || t("Could not be sent."), retry: h => this.retryPost(e, h), edit: () => this.editFailed(e),
+        message: e.message || t("Could not be sent."),
+        retry: !locked && (h => this.retryPost(e, h)), edit: !locked && (() => this.editFailed(e)),
       })),
     ];
     const wanted = new Set(specs.map(s => s.key));
@@ -537,7 +539,7 @@ class ItemPanel {
           revision = this.reviewRevision || null;
           return this.view.data().status().offline || this.posting.has(act) ? false : this.confirmPost(act, anchor);
         },
-        onSubmit: (act, text) => { void this.post(act, text, revision); },
+        onSubmit: (act, text) => this.post(act, text, revision),
       });
       if (offline) {
         for (const sel of ['[data-action="comment"]', '[data-action="more"]']) {
@@ -551,26 +553,44 @@ class ItemPanel {
   confirmPost(act, anchor) {
     return this.view.plugin.confirmGitHub({ anchor: anchor?.isConnected ? anchor : this.replyEl, label: (ACTION_LABELS[act] || ACTION_LABELS.comment)() });
   }
-  post(act, text, revision = this.reviewRevision) {
+  post(act, text, revision = this.reviewRevision, retryId) {
     if (this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(act)) return Promise.resolve(false);
     this.posting.add(act);
-    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision }).then(() => true, err => {
+    return this.view.plugin.postToGitHub(this.project, this.number, { action: act, body: String(text || ""), revision, retryId }).then(() => true, err => {
       this.view.plugin.logger?.warn?.("projects.post-failed", { code: err?.code || err?.name || "error" });
+      if (!this.disposed && this.session === this.view.plugin.sessionKey?.() && (err?.code === "post-storage" || err?.code === "pull-changed" || !this.detail()?.failed?.length)) {
+        new (require("obsidian").Notice)(err?.message || t("Could not be sent."));
+      }
       return false;
     }).finally(() => { this.posting.delete(act); });
   }
+  canRecover(e) {
+    if (!e || this.disposed || this.session !== this.view.plugin.sessionKey?.() || this.posting.has(actionOfFailed(e))) return false;
+    const detail = this.detail();
+    return !detail?.entity?.locked && detail?.failed.some(entry => entry.id === e.id && entry.unknown === e.unknown);
+  }
   async retryPost(e, h) {
+    if (!this.canRecover(e)) return;
     const act = actionOfFailed(e), revision = this.reviewRevision || null;
-    if (!(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
-    await this.post(act, e.body || "", revision);
+    const composer = this.composer;
+    const draft = composer?.value;
+    if (!e.unknown && !(await this.confirmPost(act, h?.el?.querySelector?.('[data-action="retry"]') || this.replyEl))) return;
+    if (!this.canRecover(e)) return;
+    if (await this.post(act, e.body, revision, e.id) && draft === e.body) composer.acknowledge(draft);
   }
   editFailed(e) {
-    this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
-    if (!this.composer) return;
+    if (!this.composer || !this.canRecover(e)) return;
     const cur = this.composer.value;
-    this.composer.set(cur.trim() ? `${e.body || ""}\n\n${cur}` : e.body || "");
+    const restored = !e.body || cur === e.body || cur.startsWith(`${e.body}\n\n`)
+      ? cur : cur.trim() ? `${e.body}\n\n${cur}` : e.body;
+    this.composer.set(restored);
     this.composer.focus();
+    try {
+      if (this.composer.value !== restored || !this.composer.saveDraft()) throw new Error();
+      this.view.data().discardFailed({ repo: this.repo, number: this.number, id: e.id });
+    } catch {
+      new (require("obsidian").Notice)(t("Could not save the draft; the original post is still available."));
+    }
   }
 
   dispose() {
