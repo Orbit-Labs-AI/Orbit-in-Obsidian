@@ -47,6 +47,10 @@ test("the maintainers that the team file names are the admins, whoever breaks th
   const team = { "Collaboration/team/team.json": JSON.stringify({ schema: 1, tieBreaker: "bob", decisionFormat: 1 }) };
   const host = await started(t, { login: "bob", files: { ...MARKER, ...team, ...syncFile(["Carol", "alice", "not a login"]) } });
   assert.deepEqual(host.plugin.admins(), ["alice", "carol"]);
+  host.vault.files.set(SYNC_FILE, syncFile([])[SYNC_FILE]);
+  host.vault.emit("modify", new TFile(SYNC_FILE));
+  await host.clock.advance(1000);
+  assert.deepEqual(host.plugin.admins(), [], "removing the last maintainer does not put the tie-breaker in charge");
 });
 
 test("the maintainers that Orbit Sync has verified stay the admins when an older reading of the team file ends after them", async t => {
