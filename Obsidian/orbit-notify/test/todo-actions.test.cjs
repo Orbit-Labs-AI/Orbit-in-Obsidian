@@ -279,6 +279,41 @@ test("a second date chosen while the first is still being saved is never dropped
   assert.match(s.line().textContent, /任务在打开后有了变化/);
 }));
 
+test("a change that is still running when the member looks at the other tab is busy on return, and its refusal is said on both tabs", () => onBoard(async (s, env) => {
+  const gate = Promise.withResolvers(), look = async tab => { s.view.select(tab); await env.advance(1000); };
+  s.hold(gate.promise);
+  s.button("complete").click();
+  await env.advance(16000);
+  await look("activity");
+  await look("todo");
+  assert.deepEqual([s.button("complete").getAttribute("aria-disabled"), s.line().textContent, s.line().dataset.tone], ["true", "仍在处理…", "info"]);
+  await look("activity");
+  s.pull("pulled", { status: "canceled" });
+  gate.resolve();
+  await env.advance(1000);
+  assert.deepEqual(s.writes, []);
+  assert.match(s.view.contentEl.querySelector('[data-banner="view-error"]').textContent, /任务在打开后有了变化/);
+  await look("todo");
+  assert.deepEqual([s.button("complete").getAttribute("aria-disabled"), s.line().dataset.tone], [null, "error"]);
+  assert.match(s.line().textContent, /任务在打开后有了变化/);
+}));
+
+for (const [meanwhile, act] of [
+  ["the account changes and comes back", s => { s.signIn("carol"); s.signIn("bob"); }],
+  ["the inbox is closed", s => s.view.onClose()],
+]) test("a change that is saved after " + meanwhile + " puts the to-do away for the member who started it", () => onBoard(async (s, env) => {
+  const gate = Promise.withResolvers(), before = s.marks("carol");
+  s.hold(gate.promise);
+  s.button("complete").click();
+  await env.drain();
+  await act(s);
+  gate.resolve();
+  await env.drain();
+  assert.deepEqual(s.writes, [{ by: "bob", status: "done" }]);
+  assert.equal(s.people.bob.store.entries("a:").size, 1);
+  assert.equal(s.marks("carol"), before);
+}));
+
 test("a vote with a ballot that cannot be read here still shows its state, its count and its closing time", async () => {
   const closesAt = "2026-11-25T10:00:00.000Z", held = () => ({ records: [{ kind: "ballot", id: "d1--carol", hold: "newer" }] });
   const cardOf = async values => {
