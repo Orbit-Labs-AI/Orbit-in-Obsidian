@@ -43,6 +43,18 @@ test("the bridge distinguishes a refusal before a write from a write whose outco
   await assert.rejects(h.request("document.author", { path, member: "bob" }), { code: "FAILED" });
 });
 
+test("a page path that climbs out of the vault, starts at its root or is missing is refused as a wrong path, never as a missing account", async t => {
+  const h = await host(t), reached = [];
+  Object.assign(h.plugin.workspaceService, { createDocument: p => reached.push(p), updateDocument: p => reached.push(p) });
+  for (const operation of ["document.create", "document.update"]) {
+    for (const wrong of ["../outside.md", "/absolute.md", "Notes//Plan.md", undefined]) {
+      const error = await h.request(operation, { path: wrong }).then(() => ({ code: "accepted" }), refused => refused);
+      assert.equal(error.code, "INVALID_ARGUMENT", `${operation} ${wrong}: ${error.message}`);
+    }
+  }
+  assert.deepEqual(reached, []);
+});
+
 test("an unavailable account, an ongoing operation and a waiting team return actionable errors", async t => {
   const h = await host(t);
   h.state.actor = null;
