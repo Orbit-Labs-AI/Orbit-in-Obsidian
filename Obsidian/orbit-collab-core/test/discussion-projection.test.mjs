@@ -34,9 +34,18 @@ test("a task whose copy cannot be written keeps no other task back, and the next
   f.service.assertEditDoc = () => { if (!refused++) throw new Error("The rules of this page are still loading."); };
   await f.talk.syncDiscussionProjections();
   assert.deepEqual(["First remark", "Second remark"].map(text => f.page().includes(text)), [false, true]);
+  f.service.assertEditDoc = () => { throw new Error("The rules of this page are still loading."); };
+  await f.talk.syncDiscussionProjections();
   f.service.assertEditDoc = assertEditDoc;
   await f.talk.syncDiscussionProjections();
-  assert.ok(f.page().includes("First remark"));
+  assert.ok(f.page().includes("First remark"), "neither a comment nor a task has changed since the pass before");
+});
+
+test("two calls at the same time share one pass", async t => {
+  const [one, two] = [await discussions(t, [comment(11, 1, "First remark")]), await discussions(t, [comment(11, 1, "First remark")])];
+  await one.talk.syncDiscussionProjections();
+  await Promise.all([two.talk.syncDiscussionProjections(), two.talk.syncDiscussionProjections()]);
+  assert.deepEqual([two.journal.listed, two.page()], [one.journal.listed, one.page()]);
 });
 
 test("a page that changed since it was indexed is read again first, so that what somebody typed stays", async t => {

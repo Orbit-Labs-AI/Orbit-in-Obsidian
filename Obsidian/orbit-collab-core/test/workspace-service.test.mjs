@@ -601,6 +601,9 @@ test("a failed history write never blocks task edits; it is reported apart and r
   assert.match(f.service.persistenceIssue, /EBUSY/);
   assert.match(f.changes().at(-1).payload.persistence, /EBUSY/);
   assert.ok(f.service.observation.persistRetryTimer, "the history write is retried");
+  await f.service.scan();
+  await f.service.quiet();
+  assert.equal(f.service.persistenceIssue, "", "the next scan tries again too, although no note has changed");
   const edited = await f.service.updateTask(one.id, { priority: "high" }, { expectedHeads: f.service.get(one.id).heads });
   assert.equal(edited.values.priority, "high");
   f.service.dispose();
@@ -1095,6 +1098,61 @@ test("a history record renamed from its temporary name causes no repair, no reli
   assert.equal(f.service.vaultGeneration, generation);
   assert.equal(f.service.taskFiles.repairTimer, null);
   assert.equal(f.changes().length, events);
+});
+
+test("vault events, each scan and the end of the service reach the parts that own the whiteboard and the task pages", async () => {
+  const clock = createClock(), done = { version: 1, id: newId(), owner: "alice", title: "Finished", status: "done", assignees: ["alice"], editors: [], permission: "team", priority: "none" };
+  const f = workspaceFixture({ [memberPath("alice")]: frontmatterNote({ Owner: "alice", orbit_kind: "personal-tasks" }, personal.appendTask("", done, "")) }, { clock }), { boards, taskFiles } = f.service;
+  f.service.listen();
+  await f.service.scan();
+  assert.ok(taskFiles.repairTimer, "the first scan found a finished task in the member's page");
+  const peer = boards.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl", told = () => f.events.filter(event => event.name === "orbit-board-layout:changed").length;
+  for (const [index, kind] of ["create", "modify"].entries()) {
+    f.put(peer, JSON.stringify({ id: done.id, x: index, y: 1, at: "2026-11-21T10:00:00.000Z" }) + "\n");
+    f.fire(kind, f.objects.get(peer));
+    await clock.advance(300);
+    assert.equal(told(), index + 1, kind);
+  }
+  f.fire("modify", f.objects.get(peer));
+  f.service.dispose();
+  assert.deepEqual([boards.boardTimer, taskFiles.repairTimer], [null, null]);
+});
+
+test("the tasks of a page that is moved into an archive count as archived at once, and no longer when the page is back", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.service.listen();
+  await f.service.scan();
+  const [{ id }] = f.service.list(), raw = f.files.get("Notes/a.md"), known = () => [f.service.has(id), f.service.archivedIds.has(id)];
+  f.drop("Notes/a.md");
+  f.put("Archive/a.md", raw);
+  f.fire("rename", f.objects.get("Archive/a.md"), "Notes/a.md");
+  assert.deepEqual(known(), [false, true]);
+  f.drop("Archive/a.md");
+  f.put("Notes/a.md", raw);
+  await f.service.scan();
+  assert.deepEqual(known(), [true, false]);
+  f.service.dispose();
+});
+
+test("a task page that cannot be read since the start keeps its card's place and its relations: the last session knew it", async () => {
+  const id = newId(), path = "Notes/launch.md", at = "2026-11-21T10:00:00.000Z", before = workspaceFixture({ [path]: frontmatterNote({ Owner: "alice", orbit_kind: "document-task", orbit_document_id: id }, "# Launch\n") });
+  await before.service.scan();
+  const task = await before.service.createTask({ title: "Beside it", related: [id] });
+  await before.service.setBoardLayout({ nodes: [{ id, x: 40, y: 40, at }] });
+  await before.service.quiet();
+  await before.service.observation.flushHistory();
+  await before.service.observation.flushBaseline();
+  before.service.dispose();
+  const f = workspaceFixture({}, { files: before.files, stats: before.stats });
+  f.put(path, f.files.get(path) + "\n<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> theirs\n");
+  await f.service.scan();
+  await f.service.quiet();
+  await f.service.scan();
+  assert.deepEqual([f.service.quarantined().map(entry => entry.path), f.service.has(id)], [[path], false]);
+  assert.deepEqual(f.service.get(task.id).relatedIds, [id]);
+  await f.service.setBoardLayout({ nodes: [] });
+  assert.deepEqual((await f.service.boardLayout()).nodes.map(node => node.id), [id]);
+  f.service.dispose();
 });
 
 test("discussion projections list the comments again only after the journal or the records changed", async () => {

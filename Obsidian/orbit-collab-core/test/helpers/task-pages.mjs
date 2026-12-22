@@ -32,13 +32,13 @@ export async function taskPages(t, { now, pages, files = {} }) {
     for (const [path, text] of Object.entries(files)) disk.outside.write(path, text);
   } });
   const { digest, scanMarkdown, splitFrontmatter } = f.source("orbit-core/collab/markdown.js"), { documentOwner } = f.source("orbit-core/collab/document-metadata.js"), { parsePersonalTasks } = f.source("orbit-core/collab/personal-tasks.js");
-  const { vault, disk, service } = f, told = { audits: [], explained: [], warnings: [] };
+  const { vault, disk, service } = f, told = { audits: [], explained: [], warnings: [], admitted: [] };
   Object.assign(service, {
     plugin: { validateNotePath: path => path }, diagnostics: [], quarantine: new Map(), scope: { maxFileBytes: 1048576 }, records: new Map(), documents: new Map(), files: new Map(), recordsRevision: 0,
     historyStore: { touched: async () => new Map() }, members: () => [], get: id => service.records.get(id) || null,
     movesRead: async () => true, enqueue: async work => work(), queueEdit: async (path, work) => work(), queueEdits: async (paths, work) => work(),
     assertSourceEditor(record, file, actor) { service.assertActor(actor); if (file?.path !== record.source.path) throw new Error("Source moved."); },
-    assertEditorClean() {}, assertEditDoc() {}, assertAccess() {}, accessDoc: () => undefined, allowedSource: () => true, admitTaskPage: path => path,
+    assertEditorClean() {}, assertEditDoc() {}, assertAccess() {}, accessDoc: () => undefined, allowedSource: () => true, admitTaskPage: path => told.admitted.push(path),
     staleRelations: () => null, metaHints: () => [], taskContext: path => ({ path, parent: null }), parentLink: () => undefined,
     localFile: name => `.obsidian/plugins/orbit-identity/${name}`, localHiddenRoots: () => [".obsidian"], warn: event => told.warnings.push(event),
     audit: async data => { told.audits.push(data.action); }, explain: ids => told.explained.push(...ids),

@@ -46,6 +46,31 @@ test("what a pull brings is told once, when it has settled, and not again while 
   assert.deepEqual(f.events, [CHANGED]);
 });
 
+test("a drag that started from an older position is refused while the team's files change under it, and finds what arrived without an event", async t => {
+  const f = await whiteboard(t, { bobs: line(CARD, 100) }), base = { id: CARD, x: 100, y: 8, at: NOW }, drag = () => f.boards.setBoardLayout({ nodes: [{ id: CARD, x: 160, y: 8, at: NOW, base }] });
+  await f.seen();
+  const carol = f.files.bobs.replace("bob--2", "carol--3"), later = "2026-12-23T09:00:05.000Z";
+  f.service.indexReady = async () => { f.disk.outside.write(carol, line(CARD, 300, later)); };
+  assert.deepEqual((await drag()).conflicts.map(({ current }) => current.x), [300], "carol's file came without an event");
+  f.service.indexReady = async () => {};
+  const { list } = f.service.adapter;
+  f.service.adapter.list = async path => { f.boards.boardFileChanged(f.files.bobs); return list.call(f.service.adapter, path); };
+  await assert.rejects(drag(), /changed while Orbit was reading/);
+});
+
+test("this device's own file is read again when something else has replaced it, also while it is being read", async t => {
+  const f = await whiteboard(t), { read } = f.service.adapter;
+  await f.boards.setBoardLayout({ nodes: [{ id: CARD, x: 1, y: 8, at: NOW }] });
+  f.disk.outside.write(f.files.own, line(CARD, 2));
+  f.boards.boardFileChanged(f.files.own);
+  assert.deepEqual(await f.seen(), [[CARD, 2]]);
+  f.disk.outside.write(f.files.own, line(CARD, 3));
+  f.boards.boardFileChanged(f.files.own);
+  f.service.adapter.read = async path => { const text = await read.call(f.service.adapter, path); f.service.adapter.read = read; f.disk.outside.write(f.files.own, line(CARD, 4)); f.boards.boardFileChanged(f.files.own); return text; };
+  await f.seen();
+  assert.deepEqual(await f.seen(), [[CARD, 4]]);
+});
+
 test("two moves in a row are written one after the other, and one that still waits when the account changes is refused", async t => {
   const f = await whiteboard(t), move = (id, x) => f.boards.setBoardLayout({ nodes: [{ id, x, y: 8, at: NOW }] });
   await Promise.all([move(CARD, 1), move(OTHER, 2)]);
@@ -63,5 +88,6 @@ test("after the end neither a waiting timer nor a late event tells anybody anyth
   f.boards.dispose();
   f.boards.boardFileChanged(f.files.bobs);
   await f.clock.advance(1000);
+  await f.boards.boardLayoutChanged();
   assert.deepEqual(f.events, []);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TASK_PAGE, taskId, taskPages } from "./helpers/task-pages.mjs";
+import { TASK_PAGE, periodPage, taskId, taskPages } from "./helpers/task-pages.mjs";
 
 const AT = "2026-12-01T00:00:00Z", MINUTE = 60000;
 
@@ -23,6 +23,7 @@ async function observed(t, files = {}) {
 test("a change is recorded after a minute without another one, and at the latest ten minutes after the first", async t => {
   const f = await observed(t);
   await f.change(1, { title: "Once" });
+  assert.equal(f.observation.isBehind, true);
   await f.clock.advance(MINUTE - 1000);
   assert.deepEqual(await f.recorded(), []);
   await f.clock.advance(1000);
@@ -52,6 +53,7 @@ test("what still waits when Obsidian quits is written then, and the next start h
   f.service.disposed = true;
   f.observation.dispose();
   await f.clock.advance(1);
+  assert.equal(f.disk.paths("Collaboration/log/history").length, 1, "written at the end, not at the next start");
   const next = await observed(t, f.disk.tree(""));
   await next.clock.advance(2 * MINUTE);
   assert.deepEqual(await next.recorded(), [["Task 1", "Just before the end"]]);
@@ -70,17 +72,46 @@ test("a change that Orbit made is told by its own record only; so is one that ex
   assert.deepEqual(await f.recorded(), [["By Orbit", "By hand"]]);
 });
 
+test("a request to write what waits first lets a look that is under way finish", async t => {
+  const f = await observed(t);
+  f.disk.outside.write(TASK_PAGE, f.disk.text(TASK_PAGE).replaceAll("Task 1", "Renamed"));
+  await f.service.scan();
+  f.observation.forgetBaseline();
+  void f.observation.schedulePersist();
+  await f.observation.flushHistory();
+  assert.deepEqual(await f.recorded(), [["Task 1", "Renamed"]]);
+});
+
+test("a task that another device moved into a period page is no change of the task", async t => {
+  const f = await observed(t), { insertBlocks, removeBlocks } = f.source("orbit-core/collab/personal-tasks.js"), page = f.disk.text(TASK_PAGE), taken = removeBlocks(page, [taskId(1)]);
+  f.disk.outside.write(TASK_PAGE, taken.raw);
+  await f.vault.create(periodPage("2026 Q4"), insertBlocks(removeBlocks(page, [1, 2].map(taskId)).raw, taken.blocks));
+  await f.look();
+  assert.equal(f.service.records.get(taskId(1)).source.path, periodPage("2026 Q4"));
+  await f.clock.advance(MINUTE);
+  assert.deepEqual([await f.recorded(), f.observation.isBehind], [[], false]);
+});
+
 test("tasks that go with a deleted page are recorded as deleted once and count as gone until they are back", async t => {
   const f = await observed(t), page = f.disk.text(TASK_PAGE), both = [1, 2].map(taskId);
   f.service.plugin.lifecycle = { status: () => ({ state: "deleted" }) };
   await f.vault.adapter.remove(TASK_PAGE);
-  assert.deepEqual([...f.observation.knownIn(new Set([TASK_PAGE]))].sort(), both, "the last look still names them");
+  const known = () => [...f.observation.knownIn(new Set([TASK_PAGE]))].sort();
+  assert.deepEqual(known(), both, "the last look still names them");
+  f.observation.forgetBaseline();
+  assert.deepEqual(known(), []);
   await f.look();
+  f.observation.forgetBaseline();
   await f.look();
-  assert.deepEqual((await f.observation.history(undefined, 50)).map(({ action, ids }) => [action, ids.sort()]), [["source-deleted", both]]);
+  const records = async () => (await f.observation.history(undefined, 50)).map(({ action, ids }) => [action, ids?.sort()]);
+  assert.deepEqual(await records(), [["source-deleted", both]], "also when the state of before the deletion is read again from this device's file");
   assert.deepEqual([[...f.observation.archivedIds].sort(), f.published], [both, [{ archived: true }]]);
   await f.vault.create(TASK_PAGE, page);
   await f.look();
   f.observation.noteReturned(f.service.records);
   assert.deepEqual([...f.observation.archivedIds, ...f.observation.deletedIds], []);
+  await f.clock.advance(2 * MINUTE);
+  await f.vault.adapter.remove(TASK_PAGE);
+  await f.look();
+  assert.equal((await records()).filter(([action]) => action === "source-deleted").length, 2, "a second deletion is news again");
 });
