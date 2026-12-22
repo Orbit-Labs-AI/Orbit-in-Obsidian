@@ -29,7 +29,7 @@ Source: in `Obsidian/orbit-core/` the folders `ui/` and `styles/`, and the files
 | The language changes | Draws again on `orbit-language:changed`. A part keeps the words it was given |
 | The tab moves to another window | Calls `rebuildWhenMoved(this)` in `onOpen()`. A part's timers and observers belong to the window it was drawn in, so the tab opens once more in the new one. What is not saved yet goes along in `getEphemeralState()` |
 | The view is hidden | Leaves work to `whenVisible(view, work)` until the view shows, and a repeated check to `pollWhileVisible(work, { intervalMs, view })`. Both end with the view |
-| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest |
+| An action or a load fails | Throws `memberError(text, cause)` of `runtime/error-text.js`, a refusal (`requestRefusal`), or an error whose message is in a catalog. Of any other error `dialog`, `loadSurface`, `composer` and the pickers say only that it did not work; the diagnostics get the rest. A view or notice of its own shows `actionError(err, win, event, action)` of `ui/action-error.js`: the same words, with the cause recorded under `event` |
 
 ## Controls
 
@@ -128,7 +128,7 @@ From `pickers.js`, unless the row names another file. A field returns its elemen
 | `tokenField(parent, { value, suggestions, onChange, label })` | Several free values, such as labels | `destroy()` |
 | `chipList(parent, { items, onRemove })` | What has been chosen | |
 | `frequencyField(parent, { value, onChange, label })`, `formatFrequency(text)` | How often something repeats; the same in words | |
-| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear })` | A date in a form; the calendar elsewhere. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
+| `dateField(parent, { value, onChange, label })`, `openDatePicker(anchor, { value, onPick, onClear, reference })` | A date in a form; the calendar elsewhere. For a control that is drawn again, `anchor` is the card that stays and `reference` finds the control. From `date-picker.js`; values are `YYYY-MM-DD`, years 2000 to 2100 | |
 | `formatDate(value)`, `parseDate(text)` | A date in words; typed words such as `tomorrow` or `下周一` as a date. From `date-picker.js` | |
 
 ## Charts

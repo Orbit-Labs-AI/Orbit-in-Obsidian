@@ -21,6 +21,7 @@ const DEV = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, ALOGIN = /^[A-Za-z0-9][A-Za-z0-9
 const CTL = /[\x00-\x1f\x7f]/, CTLS = /[\x00-\x1f\x7f]+/g;
 
 const live = o => o?.state === "applied" || o?.state === "partial";
+const isLater = (a, b) => !b.restores.includes(a.id) && (a.restores.includes(b.id) || (Date.parse(a.at) - Date.parse(b.at) || (a.id > b.id ? 1 : -1)) > 0);
 const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
 const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
 const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
@@ -118,6 +119,6 @@ const actionLine = a => {
 const actionFile = (d, dev, tm) => { chk(DEV.test(T(dev)) && ISO.test(T(tm))); return `${d}/${tm.slice(0, 7)}/${dev}.actions.jsonl`; };
 
 module.exports = {
-  AC, KEYS, STATES, live, validOperation, operationText, parseOperation, operationAt, createOperation, withState, restoredRecords,
+  AC, KEYS, STATES, live, isLater, validOperation, operationText, parseOperation, operationAt, createOperation, withState, restoredRecords,
   DAY, UNDO_TAKEOVER_MS, undoDue, pendingOn, validAction, createAction, actionLine, actionFile, KIND, T, O, A, S, st, chk, pick,
 };

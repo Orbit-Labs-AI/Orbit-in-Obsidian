@@ -104,6 +104,7 @@ function openDevice(team, dir, login, options = {}) {
       plugin.engine = plugin.createEngine(dir, "git");
       plugin.engine.git = git;
       plugin.engine.stopped = false;
+      plugin.engine.armCommit = () => {};
       plugin.syncsDevice = () => true;
       config.running = false;
       config.idle = () => true;

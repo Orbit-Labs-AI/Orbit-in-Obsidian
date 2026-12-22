@@ -88,3 +88,40 @@ test("a page with the earlier review properties keeps its round while the new re
   await carol.step("changes-requested");
   assert.equal(carol.review(), "changes-requested, round 3");
 });
+
+for (const round of [1, 2]) test("an earlier request for changes stands on every device when the vote of a newly named reviewer cannot be saved, in round " + round, async t => {
+  const team = reviewTeam(t), alice = await team.device("alice"), bob = await team.device("bob");
+  await alice.run(reviews => reviews.request(PAGE));
+  await team.sync();
+  await bob.step("changes-requested");
+  await team.sync();
+  if (round > 1) { await alice.step("revised"); await team.sync(); await bob.step("changes-requested"); await team.sync(); }
+  const stands = "changes-requested, round " + round, [todo] = reminders(alice), asked = () => team.devices.map(device => [device.review(), device.row().by, device.line().replace("|hook", "")]);
+  alice.edit(raw => raw.replace("  - bob\n", "  - bob\n  - carol\n"));
+  await team.sync();
+  const carol = await team.device("carol"), { mutate } = carol.plugin.api, before = asked();
+  assert.deepEqual([before[0], todo.category], [[stands, "bob", "> [!warning] Agent 撰写 · bob 要求修改"], "page-revise"]);
+  carol.plugin.api.mutate = async (kind, ...rest) => { if (kind === "ballot") throw new Error("journal busy"); return mutate(kind, ...rest); };
+  await assert.rejects(carol.step("approved"), /journal busy/);
+  carol.plugin.api.mutate = mutate;
+  await team.sync();
+  assert.notEqual(carol.row().decisionId, "");
+  assert.deepEqual(asked(), before);
+  assert.deepEqual(reminders(alice).map(row => row.id), [todo.id], "the same to-do, not a new one");
+  await alice.step("revised");
+  await team.sync();
+  assert.equal(carol.review(), "revised, round " + (round + 1));
+  await carol.step("approved");
+  await team.sync();
+  assert.equal(alice.review(), "approved, round " + (round + 1));
+});
+
+test("whoever reads why a review was opened sees the page and who asked, never the marks that Orbit reads", async t => {
+  const { alice } = await handedOver(t), { shownRationale } = alice.load("orbit-core/collab/review-replay.js"), { values } = alice.decision();
+  assert.match(values.rationale, / · round:2:revised:\S+ · @alice$/);
+  assert.equal(shownRationale(values), "审阅 [[Docs/report|report]] · @alice");
+  const review = rationale => ({ ...values, rationale });
+  for (const mark of ["", " · round:3:pending:", " · changes:bob", " · round:2:revised:2026-12-20T08:20:00.000Z · changes:bob"]) for (const asked of ["", " · @alice"]) assert.equal(shownRationale(review("审阅 [[a|b]]" + mark + asked)), "审阅 [[a|b]]" + asked);
+  const other = { ...values, title: "Which one?", rationale: "See [[a]] · round:2:pending:" };
+  assert.equal(shownRationale(other), other.rationale);
+});

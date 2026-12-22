@@ -62,7 +62,7 @@ const mdFile = (app, p) => { const f = fileOf(app, p); return f && f.extension =
 const platform = () => { const p = safely(() => require("obsidian").Platform); return p?.isMacOS ? "mac" : p?.isWin ? "windows" : "other"; };
 const record = (api, kind, id) => (id ? safely(() => api?.get?.(kind, id) || null) : null);
 const reviewUi = () => require("../../orbit-core/collab/trajectory");
-const failText = (e, fallback = ERR.unavailable) => t(e?.code === require("../../orbit-core/ui/load-state").LOAD_TIMEOUT_CODE ? "Loading took too long." : e?.message || fallback);
+const failText = (e, fallback = ERR.unavailable) => t(e?.message || fallback);
 const quietDelta = p => isObj(p) && ["changed", "removed"].every(k => Array.isArray(p[k]) && !p[k].length);
 const workspaceQuiet = d => isObj(d) && quietDelta(d.records) && quietDelta(d.documents);
 const sameDeps = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);

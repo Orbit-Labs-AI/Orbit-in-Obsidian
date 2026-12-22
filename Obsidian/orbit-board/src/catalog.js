@@ -38,7 +38,6 @@ const LOCAL_CATALOG = Object.freeze({
   "Stored on an unavailable task and cannot be removed here.": "该关联保存在当前不可用的任务上，无法在此移除。",
   "Stored on “{title}” and cannot be removed: {reason}": "该关联保存在“{title}”中且无法移除：{reason}",
   "Switch back to @{login} to save these moves.": "请切回 @{login} 账号以保存这些卡片的位置。",
-  "Task has unresolved conflicts: {title}": "任务“{title}”存在未解决的冲突。",
   "Task unavailable.": "任务不可用。",
   "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
   "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",

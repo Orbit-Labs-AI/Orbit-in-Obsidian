@@ -112,6 +112,23 @@ async function noteScene({ text = NOTE, app: known = null, post = null, records 
   }, "note scene");
 }
 
+test("Comment saves what is typed first, and never writes it over a version that another program put into the note a moment ago", async () => {
+  const scene = await noteScene(), { note, view, app, plugin } = scene, typed = NOTE.replace("Last", "Final"), theirs = `${NOTE}\nA colleague's section.\n`;
+  Object.assign(view, { lastSavedData: NOTE, dirty: true, getViewData: () => typed, save: async () => { note.text = typed; } });
+  view.editor.getValue = view.getViewData;
+  app.workspace.getLeavesOfType = () => [{ view }];
+  app.vault.process = async (file, change) => (note.text = change(note.text));
+  const click = () => plugin.captureOffsets(view, typed, 0, PASSAGE.length, null);
+  note.text = theirs;
+  await assert.rejects(click(), /This note changed a moment ago/);
+  assert.equal(note.text, theirs);
+  assert.equal(plugin.popover.current?.content.textContent || "", "", "no composer opens on a passage that may have moved");
+  note.text = NOTE;
+  await click();
+  assert.equal(note.text, typed);
+  scene.stop();
+});
+
 test("a comment is saved on its passage although the note changed elsewhere while it was written", async () => {
   const scene = await noteScene();
   (await scene.select(PASSAGE)).type("Is this still right?");
@@ -308,7 +325,9 @@ test("a new note's draft is not offered in a note that used to have its name", a
   const ideas = "Ask Lin about the draft.", vault = sharedVault({ "Plan.md": NOTE, "Untitled.md": ideas });
   const alice = device(vault), { api } = alice.plugin, moves = new PathMoves({ app: alice.app });
   moves.noteRename("Untitled.md", "Plan.md");
-  api.moves = { history: name => moves.history(name) };
+  moves.noteCreation("Untitled.md");
+  moves.ready = true;
+  api.moves = { ready: () => true, trail: (name, record) => moves.trail(name, record), leftFrom: name => moves.leftFrom(name) };
   const plugin = Object.assign(Object.create(CommentsCorePlugin.prototype), { app: alice.app, provider: () => api, composeDrafts: new ComposeDrafts(), rails: new Set() });
   await alice.workspace.scan();
   const open = async (name, words) => {
@@ -337,7 +356,7 @@ test("an unsent comment comes back at its passage after a colleague's rename of 
   (await scene.select(PASSAGE)).type("Half an hour of thought");
   scene.close();
   scene.note.file.path = "b.md";
-  scene.plugin.provider().moves = { history: path => (path === "b.md" ? [{ from: "a.md", to: "b.md" }] : []) };
+  scene.plugin.provider().moves = { ready: () => true, trail: path => (path === "a.md" ? ["b.md"] : [path]), leftFrom: () => ({ gone: "", reused: false }) };
   assert.equal((await scene.select(PASSAGE)).getValue(), "Half an hour of thought");
   assert.equal(scene.shownText().includes(LOST_PASSAGE), false);
   scene.stop();

@@ -9,7 +9,7 @@ const isSettledPhase = p => p === "ready" || p === "empty" || p === "error";
 const positiveMs = (v, fallback) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : fallback; };
 
 function loadTimeoutError(deadlineMs) {
-  const err = new Error(`The load made no progress for ${deadlineMs} ms.`);
+  const err = new Error("Loading took too long.");
   err.name = "LoadTimeoutError";
   err.code = LOAD_TIMEOUT_CODE;
   err.deadlineMs = deadlineMs;

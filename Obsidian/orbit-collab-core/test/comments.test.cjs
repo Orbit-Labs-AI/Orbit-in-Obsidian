@@ -274,7 +274,7 @@ test("discussion is open on an owner-only page but changing an existing range st
   await assert.rejects(f.comments.changeRange(first.id, anchor), /may edit/);
   await assert.rejects(f.comments.reattach(first.id, anchor, opts()), /permission|may edit/);
   await assert.rejects(f.journal.mutate("comment", first.id, { anchor }, opts()), /permission|may edit/);
-  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.capturedRange(anchor) }, opts()), /permission|may edit/);
+  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.writes.capturedRange(anchor) }, opts()), /permission|may edit/);
   assert.equal(f.journal.get("comment", first.id).values.anchor.quote, "Owned source");
   f.as("carol");
   const reply = await f.comments.add({ topicKind: "document", topicId: first.id, text: "Please check", ...opts(), expectedParentHeads: first.heads });
@@ -334,6 +334,22 @@ test("native mention service writes require topic/source revisions and deliberat
   await assert.rejects(f.comments.edit(first.id, { text: "Stale" }, revisions), /changed/);
   assert.equal(f.journal.get("comment", first.id).values.text, "Review note"); f.comments.dispose();
 });
+
+for (const [where, quote] of [["a callout that holds only its title", "> [!question] @bob 周五前能定稿吗？"], ["a callout with a body", "> [!question] @bob 周五前能定稿吗？\n> 细节在附件。"], ["a quote", "> @bob 周五前能定稿吗？"], ["a callout that begins with a table", "> [!question] @bob 周五前能定稿吗？\n> | 事项 | 时间 |\n> | --- | --- |\n> | 定稿 | 周五 |"]]) {
+  test("a member can comment more than once on a mention in " + where + ", and the note gets one ID", async t => {
+    const f = fixture({ "Notes/周会.md": "# 周会\n\n" + quote + "\n\n下一段。\n" });
+    t.after(() => f.comments.dispose());
+    await f.workspace.scan();
+    const topic = f.workspace.list().find(record => record.nativeKind === "mention");
+    for (const text of ["周四给你。", "收到。"]) {
+      const comment = await f.comments.add({ topicKind: "task", topicId: topic.id, text, ...f.comments.revision("task", topic.id) });
+      assert.equal(comment.values.taskId, topic.id);
+    }
+    assert.equal(f.journal.list("comment").length, 2);
+    assert.equal(f.files.get("Notes/周会.md").split("orbit-container-id").length, 2);
+    assert.equal(f.workspace.get(topic.id).source.stable, true);
+  });
+}
 
 test("actor-owned reactions toggle like/dislike/neutral without changing another author's comment", async () => {
   const f = fixture(), first = await root(f), original = structuredClone(first);

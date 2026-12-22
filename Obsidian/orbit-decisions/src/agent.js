@@ -498,7 +498,7 @@ class DecisionRequests {
     let line = 0;
     try {
       await saveNote();
-      await this.app.vault.process(file, text => {
+      await require("../../orbit-core/storage/note-text").processNote(this.app.vault, file, text => {
         needActor(this, api, actor);
         placed = place(text);
         check();

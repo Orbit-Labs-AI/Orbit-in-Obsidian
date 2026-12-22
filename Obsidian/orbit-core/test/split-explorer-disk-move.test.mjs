@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { createRandom } from "../../orbit-testkit/random.mjs";
 import { loadOrbitModule } from "./helpers/kit-dom.mjs";
 
 class TAbstractFile {}
@@ -11,14 +12,6 @@ const OBSIDIAN = { TFile, TFolder, moment: { locale: () => "en" } };
 const diskMove = loadOrbitModule("split-explorer/disk-move.js", { obsidian: OBSIDIAN });
 const { renamedPath } = loadOrbitModule("split-explorer/history.js", { obsidian: OBSIDIAN });
 const { inside, outermost, outermostItems, planDrop, relinkMoved } = diskMove;
-
-function seededRandom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1103515245 + 12345) >>> 0;
-    return state / 2 ** 32;
-  };
-}
 
 function disk(entries) {
   const kinds = new Map(Object.entries(entries).map(([path, kind]) => [path.toLowerCase(), kind]));
@@ -104,7 +97,7 @@ describe("split-explorer relative links after a move", () => {
 
 describe("split-explorer outermost items of a drop", () => {
   it("outermost and outermostItems keep the same items as before for random selections", () => {
-    const random = seededRandom(42);
+    const random = createRandom(42).next;
     for (let round = 0; round < 60; round++) {
       const paths = randomPaths(random, 1 + Math.floor(random() * 40));
       const described = paths.map(path => ({ path, folder: random() < 0.5 }));

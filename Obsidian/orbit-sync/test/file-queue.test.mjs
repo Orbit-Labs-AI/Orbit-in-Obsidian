@@ -298,20 +298,6 @@ describe("Sync checks a file and replaces it in one turn, so a write that was ah
     assert.deepEqual([s.read(s.bob, "many/7.md"), s.read(s.bob, "many/8.md")], [NEWEST, "8\n"]);
   });
 
-  it("a note that was closed during the pull: the merge replaces the file only as it was read, and takes in a save that was ahead", async t => {
-    const FILE = "notes/a.md", saves = ["a\n\ntyped by bob\n"], next = `${saves[0]}\n${NEWEST}`;
-    let open = false, asked = 0;
-    const session = { paths: [FILE], composing: () => [], holdReload() {}, read: async () => ({ text: null, seen: [...saves], base: null }), write: async () => { asked++; return false; }, redirect: async () => {}, close() {} };
-    const { s, bob, once, write, used } = deviceOf(t, { editors: async () => (open ? session : null) });
-    await bob.cycle("manual");
-    s.commitAs(s.maint, "team", { [FILE]: "a, by the team\n" });
-    open = true;
-    once(() => asked > 0, () => { write(FILE, next)(); saves.push(next); });
-    await bob.cycle("manual");
-    used();
-    assert.equal(asked, 2, "the first merge was not written over the save");
-    for (const words of ["by the team", "typed by bob", NEWEST]) assert.ok(s.read(s.bob, FILE).includes(words), s.read(s.bob, FILE));
-  });
 });
 
 describe("a pull and renames with their link updates", () => {

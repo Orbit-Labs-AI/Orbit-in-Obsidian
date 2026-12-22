@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const { createGate } = require("../../orbit-testkit/gate.mjs");
 const { realServiceFixture } = require("./helpers/real-service.cjs");
 
-async function waiting(t) {
-  const f = await realServiceFixture();
+async function waiting(t, options) {
+  const f = await realServiceFixture(options);
   const gate = createGate(), { mutate, access } = f.identityApi;
   f.identityApi.mutate = (...args) => gate.perform({ op: "mutate", write: true }, { whole: () => mutate(...args) });
   t.after(async () => { gate.faults.release?.(); await f.cleanup(); });
@@ -32,8 +32,65 @@ test("a task change that another plugin asks for is refused when a value it show
   await f.change("bob", task.id, { due: "2026-11-25" });
   hold.release();
   assert.match(await write, /changed since it was displayed/);
-  assert.throws(change, /changed since it was displayed/);
+  await assert.rejects(change(), /changed since it was displayed/);
   assert.equal(f.stored(task.id).values.due, "2026-11-25");
+});
+
+const PAGE = "Notes/Week.md", WEEK = "# Week\n\n- [ ] Check the report @alice\n- [ ] Book the room @bob\n";
+
+async function onPage(t, options) {
+  const f = await realServiceFixture({ notes: { [PAGE]: WEEK }, ...options }), busy = Promise.withResolvers();
+  t.after(async () => { busy.resolve(); await f.cleanup(); });
+  const { id, values: { title } } = f.service.list().find(task => task.values.title.includes("report"));
+  const change = (patch, shown) => f.plugin.api.updateTask(id, patch, { actor: "alice", shown }).then(() => "saved", error => error.message);
+  return { f, title, change, keepStoreBusy: () => { void f.service.enqueue(() => busy.promise); return busy.resolve; } };
+}
+
+for (const seen of [true, false]) {
+  test(`a task change that another plugin asks for is saved beside a sentence that a pull adds to the note while it waits, ${seen ? "once the note was read again" : "and before the note was read again"}`, async t => {
+    const { f, change, keepStoreBusy } = await onPage(t), free = keepStoreBusy(), write = change({ status: "done" }, { status: "todo" });
+    f.memory.put(PAGE, `${WEEK}\nBob adds a sentence below.\n`);
+    if (seen) await f.service.scan();
+    free();
+    assert.equal(await write, "saved");
+    assert.match(f.memory.texts.get(PAGE), /- \[x\] Check the report[^]*- \[ \] Book the room[^]*Bob adds a sentence below\./);
+  });
+}
+
+test("a task change that another plugin asks for is refused, and no other task takes its place, when the task goes before or while the change waits", async t => {
+  const { f, title, change, keepStoreBusy } = await onPage(t), before = f.service.list().length;
+  const ask = () => change({ title: "Check the report again" }, { title });
+  const go = async () => { f.memory.put(PAGE, WEEK.replace("- [ ] Check the report @alice\n", "")); await f.service.scan(); };
+  const back = async () => { f.memory.put(PAGE, WEEK); await f.service.scan(); };
+  const rules = Promise.withResolvers();
+  let loading = true;
+  f.identityApi.access = { can: () => (loading ? { ok: false, enforced: true, reason: "loading" } : { ok: true, owners: [] }), ready: () => rules.promise };
+  const early = ask();
+  await go();
+  loading = false;
+  rules.resolve();
+  assert.match(await early, /no longer available/);
+  assert.match(await ask(), /no longer available/);
+  await back();
+  const free = keepStoreBusy(), late = ask();
+  await f.settle();
+  await go();
+  free();
+  assert.match(await late, /no longer available/);
+  assert.equal(f.service.list().length, before - 1);
+});
+
+test("why the store refuses a task change that another plugin asks for is said in the member's language", async t => {
+  const { f, change } = await onPage(t, { language: "zh-CN" });
+  assert.equal(await change({ due: "2026-12-01" }), "行内任务只支持标题、状态和人员。其他属性请使用任务笔记。");
+  const { process } = f.app.vault;
+  f.app.vault.process = async (file, edit) => { f.memory.put(PAGE, `${WEEK}\nBob adds a sentence below.\n`); return process(file, edit); };
+  assert.equal(await change({ status: "done" }), "任务所在的笔记刚刚有变化，这次没有保存。请再试一次。");
+  f.app.vault.process = process;
+  assert.equal(await change({ status: "done" }), "saved");
+  assert.equal(await change({ status: "in-review" }), "请先用复选框重新打开这个行内任务，再选择其他状态。");
+  f.app.vault.process = async () => { throw new Error("ENOSPC: no space left on device, write"); };
+  assert.match(await change({ status: "todo" }), /^无法完成此操作/);
 });
 
 test("an edit in the task list that waits behind another one is not saved in the name of the next account", async t => {
