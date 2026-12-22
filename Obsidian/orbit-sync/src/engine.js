@@ -22,16 +22,17 @@ const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
 const { sameFile, removeEmptyFolders } = require("./replace-file");
+const { FileLock, PauseFile, isTaken, takeTurn } = require("./holds");
 
 const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod.within(p, f);
-const PAUSE = "orbit-sync.pause", REMOTE_TIP = "orbit-sync/remote-tip";
+const PAUSE = "orbit-sync.pause", VAULT_LOCK = "orbit-sync.lock", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
-const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
 const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000, CLASH_MEMORY_MS = 600000;
+const HOLD_POLL_MS = 2000, HOLD_WAIT_MS = 30000, VAULT_SILENT_MS = 60000;
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]];
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const PRIVATE_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
@@ -300,7 +301,7 @@ class SyncEngine {
       state: {
         state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null,
         heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [],
-        crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false,
+        crossed: [], privateSort: null, paused: null, holds: [], next: 0, branch: "", upstream: "", staleLock: false,
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set(),
       heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(),
@@ -330,7 +331,7 @@ class SyncEngine {
       ...s, skipped: [...s.skipped], setAside: [...s.setAside],
       heldAccess: s.heldAccess.map(i => ({ ...i, owners: [...i.owners] })),
       accessNotes: clone(s.accessNotes), accessError: s.accessError ? { ...s.accessError } : null,
-      waitingMerge: clone(s.waitingMerge), crossed: clone(s.crossed), nameClashes: clone(s.nameClashes),
+      waitingMerge: clone(s.waitingMerge), crossed: clone(s.crossed), nameClashes: clone(s.nameClashes), holds: clone(s.holds),
       running: Boolean(this.running),
     };
   }
@@ -541,16 +542,29 @@ class SyncEngine {
     return this.running;
   }
 
-  async exclusive(action) {
-    const locks = (globalThis[LOCKS] ||= new Map()), prev = locks.get(this.root) || Promise.resolve();
-    let release;
-    const mine = new Promise(r => { release = r; }), tail = prev.then(() => mine);
-    locks.set(this.root, tail);
-    try { await prev; return await action(); }
-    finally { release(); if (locks.get(this.root) === tail) locks.delete(this.root); }
+  get vaultLock() { return (this._vaultLock ||= new FileLock({ fs: this.fs, clock: this.clock, file: this.gitFile(VAULT_LOCK), silentMs: VAULT_SILENT_MS })); }
+  async exclusive(action, { waitMs = Infinity, lockMs = Math.min(waitMs, HOLD_WAIT_MS) } = {}) {
+    const done = await takeTurn(this.root, this.clock, waitMs);
+    if (!done) throw new SyncWait("Orbit Sync has not finished its current step.");
+    let unlock = null;
+    try {
+      try { await this.locate(); } catch {}
+      if (this.gitDir) unlock = await this.takeVault(lockMs);
+      return await action();
+    } finally {
+      await unlock?.();
+      done();
+    }
   }
-  busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
-  idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
+  async takeVault(waitMs) {
+    let unlock = null;
+    try { unlock = await this.vaultLock.take(waitMs); }
+    catch (err) { throw new SyncStop("error", "Orbit Sync cannot write into the vault's Git folder.", `${this.gitFile(VAULT_LOCK)} (${err?.code || "Error"})`); }
+    if (!unlock) throw new SyncWait("Another Obsidian is syncing this vault; this one waits for it.");
+    return unlock;
+  }
+  busy() { return isTaken(this.root); }
+  idle() { return this.exclusive(() => {}, { lockMs: Infinity }).catch(() => {}); }
 
   rmCached(paths) { return this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], paths); }
   checkoutHead(paths, { head = "HEAD", ...opts } = {}) { return this.git.chunked(["checkout", head], paths, opts); }
@@ -577,31 +591,81 @@ class SyncEngine {
     } catch { return null; }
     finally { await h?.close?.().catch(() => {}); }
   }
-  async pausedUntil() {
+  get pauses() {
+    return (this._pauses ||= new PauseFile({ fs: this.fs, clock: this.clock, file: this.gitFile(PAUSE), log: (...record) => this._log(...record) }));
+  }
+  async halted() {
     if (!this.gitDir) return null;
-    let raw;
-    try { raw = await this.fs.readFile(this.gitFile(PAUSE), "utf8"); } catch { return null; }
-    let until = 0, by = "", at = 0;
-    try { const v = JSON.parse(raw || "{}"); until = Number(v.until) || 0; by = String(v.by || ""); at = Number(v.at) || 0; } catch {}
-    if (until && until <= this.clock.now()) { await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {}); return null; }
-    if (!at) at = await this.fs.stat(this.gitFile(PAUSE)).then(s => Math.floor(s.mtimeMs), () => 0);
-    return { until, by, at };
+    try { return await this.pauses.look(); }
+    catch (err) { throw new SyncWait("The pause file of Orbit Sync cannot be read, so sync waits until it can.", `${this.gitFile(PAUSE)} (${err?.code || "Error"})`); }
+  }
+  showHalt(halt) {
+    const kept = key => (JSON.stringify(halt[key]) === JSON.stringify(this.state[key]) ? this.state[key] : halt[key]);
+    this.set({ paused: kept("paused"), holds: kept("holds"), ...(this.state.state === "unsupported" ? {} : { state: "paused", message: "Paused" }) });
   }
   async pause(ms = 0, by = "") {
     await this.locate();
-    const at = this.clock.now(), until = ms > 0 ? at + ms : 0;
-    await this.fs.writeFile(this.gitFile(PAUSE), `${JSON.stringify({ until, by, at })}\n`);
+    const at = this.clock.now();
+    await this.pauses.pause({ until: ms > 0 ? at + ms : 0, by, at });
     if (this.busy()) this.set({ state: "busy", message: "Finishing the current step before pausing" });
-    await this.idle();
-    this.set({ state: "paused", paused: { until, by, at }, message: "Paused" });
+    await this.exclusive(() => {}, { lockMs: Infinity });
+    await this.lookAgain();
   }
   async resume({ sync = true } = {}) {
     await this.locate();
-    await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {});
-    this.set({ paused: null, state: "idle", message: "" });
-    return sync ? this.sync("resume") : this.status();
+    await this.pauses.resume();
+    return await this.lookAgain() && sync ? this.sync("resume") : this.status();
   }
-  async checkPause() { const p = await this.pausedUntil(); if (p) { this.set({ paused: p }); throw new SyncStop("paused", "Paused"); } }
+  async hold(reason, { operationId = "" } = {}) {
+    await this.locate();
+    const token = await this.pauses.hold({ reason, operationId });
+    let ending = null;
+    try { await this.exclusive(() => {}, { waitMs: HOLD_WAIT_MS }); }
+    catch (err) { await this.pauses.withdraw(token); await this.carryOn(); throw err; }
+    const show = () => this.lookAgain().catch(() => {});
+    await show();
+    return {
+      release: () => (ending ||= this.pauses.release(token).then(() => this.carryOn())),
+      leave: () => { this.pauses.leave(token); void show(); },
+    };
+  }
+  async releaseHold(operationId) {
+    await this.locate();
+    await this.pauses.releaseOperation(operationId);
+    await this.carryOn();
+  }
+  async lookAgain() {
+    const halt = await this.halted();
+    if (halt) { this.showHalt(halt); return false; }
+    this.set({ paused: null, holds: [], ...(["paused", "busy"].includes(this.state.state) ? { state: "idle", message: "" } : {}) });
+    return true;
+  }
+  async carryOn() {
+    try { if (await this.lookAgain() && !this.stopped) void this.sync("resume"); } catch {}
+  }
+  async checkPause() { const halt = await this.halted(); if (halt) { this.showHalt(halt); throw new SyncStop("paused", "Paused"); } }
+  async assertGoing(whilePaused = "") {
+    const halt = await this.halted();
+    if (halt?.holds.some(h => !h.dead)) throw new Error("Orbit is changing files right now. Try again in a moment.");
+    if (halt && whilePaused) throw new Error(whilePaused);
+  }
+  async unlessAsked(run) {
+    const stop = new AbortController();
+    let timer = null;
+    const look = () => {
+      timer = this.clock.setTimeout(async () => {
+        if (await this.halted().then(Boolean, () => false)) stop.abort();
+        else if (timer !== null) look();
+      }, HOLD_POLL_MS);
+    };
+    look();
+    try { return await run(stop.signal); }
+    catch (err) {
+      if (!stop.signal.aborted) throw err;
+      await this.checkPause();
+      throw new SyncWait("Waiting for another Git process");
+    } finally { this.clock.clearTimeout(timer); timer = null; }
+  }
   async locate() { if (!this.gitDir) this.gitDir = (await this.git.trimmed(["rev-parse", "--absolute-git-dir"])).replace(/\//g, nodePath.sep); return this.gitDir; }
   async checkGit() {
     if (this.gitVersion === undefined) this.gitVersion = (await this.git.trimmed(["version"])).replace(/^git version\s*/, "");
@@ -650,7 +714,10 @@ class SyncEngine {
     }).finally(() => { void this.sync("lock removed"); });
   }
 
-  cycle(reason) { return this.exclusive(() => this.cycleLocked(reason)); }
+  async cycle(reason) {
+    try { return await this.exclusive(() => this.cycleLocked(reason), { lockMs: 0 }); }
+    catch (err) { return this.fail(err); }
+  }
   async step(name, work, data = null) {
     const before = this.phase, started = this.clock.now(), awakeAt = this.clock.monotonic();
     this.phase = name;
@@ -735,7 +802,11 @@ class SyncEngine {
       this.summary(false);
     }
   }
-  pauseDelay() { const u = Number(this.state.paused?.until) || 0; return u ? Math.max(1000, Math.min(PAUSE_POLL_MS, u - this.clock.now())) : PAUSE_POLL_MS; }
+  pauseDelay() {
+    if (this.state.holds.some(h => !(h.operationId && h.dead))) return HOLD_POLL_MS;
+    const u = Number(this.state.paused?.until) || 0;
+    return u ? Math.max(1000, Math.min(PAUSE_POLL_MS, u - this.clock.now())) : PAUSE_POLL_MS;
+  }
   summary(final) {
     if (!this.log || (!final && this.clock.now() - this.stats.since < 30 * 60000) || !this.stats.cycles) return;
     const min = Math.max(1, (this.clock.now() - this.stats.since) / 60000), s = this.stats, phases = {};
@@ -794,9 +865,9 @@ class SyncEngine {
     try { await this.locate(); } catch (err) { if (err?.code === "ENOENT") throw err; return stop("This vault is not a Git repository", String(err.message || "")); }
     const git = await this.checkGit();
     if (!git.supported) { this.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` }); return null; }
-    const paused = await this.pausedUntil();
-    if (paused) { this.set({ state: "paused", paused, message: "Paused" }); return null; }
-    if (this.state.paused) this.set({ paused: null });
+    const halt = await this.halted();
+    if (halt) { this.showHalt(halt); return null; }
+    if (this.state.paused || this.state.holds.length) this.set({ paused: null, holds: [] });
     for (const [n, m] of STOPS) if (await this.exists(this.gitFile(n))) return stop(m);
     await this.cleanIndexes();
     if (await this.exists(this.gitFile("MERGE_HEAD"))) return stop("A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.");
@@ -1020,11 +1091,12 @@ class SyncEngine {
   async transfer(repo, args) {
     const cfg = ["http.lowSpeedLimit=1000", "http.lowSpeedTime=20"];
     if (repo?.https && await this.proactiveAuthAllowed()) cfg.push(PROACTIVE_AUTH);
-    try { return await this.git.run(args, { timeout: 120000, config: cfg }); }
+    const run = config => this.unlessAsked(signal => this.git.run(args, { timeout: 120000, config, signal }));
+    try { return await run(cfg); }
     catch (err) {
       if (!cfg.includes(PROACTIVE_AUTH) || classify(err?.stderr || err?.message) !== "auth") throw err;
       let res;
-      try { res = await this.git.run(args, { timeout: 120000, config: cfg.filter(x => x !== PROACTIVE_AUTH) }); }
+      try { res = await run(cfg.filter(x => x !== PROACTIVE_AUTH)); }
       catch (r) { if (classify(`${r?.stderr || r?.message}\n${r?.stdout || ""}`) === "rejected") await this.dropProactiveAuth(); throw r; }
       await this.dropProactiveAuth();
       return res;
@@ -1319,7 +1391,7 @@ class SyncEngine {
   async restoreDeletions() {
     const restored = await this.exclusive(async () => {
       await this.locate();
-      if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then restore the files.");
+      await this.assertGoing("Sync is paused; resume it, then restore the files.");
       const paths = [];
       await this.inFileQueue(async () => {
         for (const p of this.heldDeletions) if (!await this.lexists(p)) paths.push(p);
@@ -1840,7 +1912,7 @@ class SyncEngine {
     if (!force && this.clock.now() - this.maintainedAt < DAY) return false;
     const budget = Number.isFinite(this.settings?.maintenanceTimeoutMs) && this.settings.maintenanceTimeoutMs > 0 ? this.settings.maintenanceTimeoutMs : MAINTENANCE_TIMEOUT_MS;
     return this.exclusive(async () => {
-      if (this.stopped || await this.pausedUntil() || (await this.heldLocks()).length) return false;
+      if (this.stopped || await this.halted() || (await this.heldLocks()).length) return false;
       const started = this.clock.now();
       this.maintainedAt = started;
       try { await ensureWrite(this.fs, file, `${JSON.stringify({ at: started })}\n`); } catch {}

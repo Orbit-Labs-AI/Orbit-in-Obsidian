@@ -567,6 +567,7 @@ class AccessPart {
   async mergeDeferred(p) {
     const res = await this.exclusive(async () => {
       await this.locate();
+      await this.assertGoing();
       const pending = await this.loadPending(), item = pending.get(p);
       if (!item || item.kind !== "editor") throw new Error("This note does not wait for a merge.");
       const at = this.clock.now(), session = await this.openEditors("", "", async () => [p]);
@@ -838,7 +839,7 @@ class AccessPart {
     const wanted = Array.isArray(pathArg) ? pathArg : [pathArg];
     const result = await this.exclusive(async () => {
       await this.locate();
-      if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then discard the change.");
+      await this.assertGoing("Sync is paused; resume it, then discard the change.");
       const entries = [...new Map(wanted.map(p => this.heldEntry(p)).filter(Boolean).map(e => [e.path, e])).values()];
       if (!entries.length) throw new Error("This change is not held.");
       const back = [], remove = [], absent = new Set();

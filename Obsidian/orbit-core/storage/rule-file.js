@@ -1,17 +1,11 @@
 "use strict";
 
+const { fileText } = require("./absent");
+
 const LOOK_AGAIN_MS = 200;
 
 const pause = () => new Promise(resolve => setTimeout(resolve, LOOK_AGAIN_MS));
 const unusable = (text, error) => ({ state: "unusable", value: null, text: typeof text === "string" ? text : null, error });
-
-async function fileText(adapter, path) {
-  try { return await adapter.read(path); }
-  catch (error) {
-    if (error?.code === "ENOENT" || error?.code === "ENOTDIR" || (!error?.code && !await adapter.exists(path))) return null;
-    throw error;
-  }
-}
 
 async function readRules(read, parse) {
   let text = null;
