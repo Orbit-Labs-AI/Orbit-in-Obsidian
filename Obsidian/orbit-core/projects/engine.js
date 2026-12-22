@@ -195,6 +195,7 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       if (p.kind === "repo") {
         trimMap(p.entities, 2000, e => Date.parse(e?.updatedAt || "") || e?.number || 0);
         trimMap(p.details, 20, d => +d?.touchedAt || 0);
+        for (const [url, v] of p.validators) if (v.number && !p.details.has(v.number)) p.validators.delete(url);
         trimMap(p.validators, 300, v => +v?.at || 0);
         const details = Object.fromEntries([...p.details].map(([k, d]) => [k, trimDetail(d)]));
         jobs.push([p.file, {
@@ -290,20 +291,24 @@ function createProjectsStore({ app, pluginDir, now = () => Date.now(), saveDelay
       p.details.set(n, next);
       if (!sameValue({ ...prev, touchedAt: 0 }, { ...next, touchedAt: 0 })) mark(p);
     },
-    setValidator(repo, url, etag) {
+    setValidator(repo, url, etag, meta) {
       const p = rp(repo);
-      if (!p || !etag) return;
+      if (!p) return;
+      if (!etag) {
+        if (p.validators.delete(url)) mark(p);
+        return;
+      }
       const prev = p.validators.get(url);
-      if (prev?.etag === etag) { prev.at = now(); return; }
-      p.validators.set(url, { etag, at: now() });
-      mark(p);
+      const next = { ...meta, etag, at: now() };
+      p.validators.set(url, next);
+      if (!prev || !sameValue({ ...prev, at: next.at }, next)) mark(p);
     },
     dropValidators(repo, match) {
       const p = rp(repo, false);
       if (!p) return;
       let n = 0;
       for (const u of [...p.validators.keys()]) {
-        if (!match || match(u)) { p.validators.delete(u); n++; }
+        if (!match || match(u, p.validators.get(u))) { p.validators.delete(u); n++; }
       }
       if (n) mark(p);
     },
@@ -692,22 +697,26 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     return { notMod: false, runs: [...checkRuns, ...statuses] };
   }
 
-  async function fetchPages(gh, repo, startUrl, maxPages, { accept, background, fresh } = {}) {
-    const out = [];
-    const pendingValidators = [];
-    let url = startUrl;
-    for (let pg = 0; url && pg < maxPages; pg++) {
-      let ans = await getCond(gh, repo, url, { accept, fresh: fresh || pg > 0, commitValidator: false });
-      if (ans.status === 304) {
-        if (pg === 0) return { notModified: true, items: null };
-        ans = await getCond(gh, repo, url, { accept, fresh: true, commitValidator: false });
-      }
-      if (ans.etag) pendingValidators.push([url, ans.etag]);
-      if (Array.isArray(ans.body)) out.push(...ans.body);
-      url = ans.links?.next || "";
+  function cachedPages(repo, number, section, items) {
+    const validators = db.rp(repo)?.validators;
+    return url => {
+      const v = validators?.get(url);
+      if (v?.number !== number || v.section !== section || !Array.isArray(items) || v.length !== items.length) return null;
+      const rows = items.slice(v.offset, v.offset + v.size);
+      return rows.length === v.size && !rows.some(r => r.patchDropped) ? { ...v, url, rows } : null;
+    };
+  }
+
+  function savePages(repo, number, section, pages) {
+    const length = pages.reduce((n, p) => n + p.rows.length, 0);
+    const urls = new Set();
+    let offset = 0;
+    for (const { url, etag, links, size, total, rows } of pages) {
+      urls.add(url);
+      db.setValidator(repo, url, etag, { number, section, offset, length, links, size, total });
+      offset += rows.length;
     }
-    for (const [u, etag] of pendingValidators) db.setValidator(repo, u, etag);
-    return { notModified: false, items: out };
+    db.dropValidators(repo, (url, v) => v.number === number && v.section === section && !urls.has(url));
   }
 
   function list({ repo, kind = "pulls", state = "open" } = {}) {
@@ -936,7 +945,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       ["checks", "checks", mBusy],
       ["files", "files", fBusy],
     ]) {
-      sections[n] = map[n] || (s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle");
+      const state = map[n];
+      sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
     }
     if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
     if (!checks && sections.checks === "ready") sections.checks = mBusy ? "loading" : "idle";
@@ -953,20 +963,20 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     };
   }
 
-  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, background, fresh, onData, onDone, revision } = {}) {
+  async function loadSection(gh, repo, number, sec, path, slimFn, { maxPages = 5, accept, fresh, onData, onDone, revision } = {}) {
     const key = itemKey(repo, number);
     setSec(key, sec, "loading");
     if (sec === "files") emit("detail", key);
     try {
-      const res = await fetchPages(gh, repo, gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE }), maxPages, { accept, background, fresh });
+      const url = gh.url(`${gh.repoPath(repo)}${path}`, { per_page: PAGE_SIZE });
+      const { rows, pages } = await readPages(gh.conditional, url, {
+        maxPages, slim: slimFn, key: r => r.id ?? r.path, accept, fresh,
+        previous: cachedPages(repo, number, sec, detailOf(repo, number)?.[sec]),
+      });
       if (revision) await verifyPull(gh, repo, number, revision);
-      if (!res.notModified && res.items) {
-        const arr = res.items.map(slimFn).filter(Boolean);
-        db.putDetail(repo, number, { [sec]: arr, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
-        onData?.(arr);
-      } else if (!detailOf(repo, number)?.[sec]) {
-        db.putDetail(repo, number, { [sec]: [] });
-      }
+      db.putDetail(repo, number, { [sec]: rows, ...(revision ? { filesRevision: revisionKey(revision) } : {}) });
+      savePages(repo, number, sec, pages);
+      onData?.(rows);
       setSec(key, sec, "ready");
       emit("detail", key);
       onDone?.(sec);
@@ -996,22 +1006,30 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const loadItem = async () => {
         setSec(key, "item", "loading");
         const pk = resolved === "pull" ? "pulls" : "issues";
-        const ans = await getCond(gh, repo, gh.url(`${rp}/${pk}/${number}`), { accept: HTML_TYPE, fresh });
-        if (ans.status === 200 && ans.body) {
-          let raw = ans.body;
-          if (pk === "issues" && raw.pull_request) {
-            resolved = "pull";
-            const prAns = await getCond(gh, repo, gh.url(`${rp}/pulls/${number}`), { accept: HTML_TYPE, fresh });
-            if (prAns.status === 200 && prAns.body) raw = prAns.body;
-          }
+        let url = gh.url(`${rp}/${pk}/${number}`);
+        const old = known && detailOf(repo, number)?.body;
+        const tag = db.rp(repo).validators.get(url);
+        const cached = old && tag?.number === number && tag.section === "body" ? tag : null;
+        let ans = await conditional(gh.conditional, url, cached, { accept: HTML_TYPE, fresh });
+        if (pk === "issues" && ans.body?.pull_request) {
+          resolved = "pull";
+          url = gh.url(`${rp}/pulls/${number}`);
+          ans = await conditional(gh.conditional, url, null, { accept: HTML_TYPE, fresh });
+        }
+        if (ans.status === 304) {
+          if (!entityOf(repo, number)) db.putEntities(repo, [known]);
+          db.rp(repo).checkedAt.set(known, now());
+          db.putDetail(repo, number, { body: old });
+        } else {
+          const raw = ans.body;
           const slim = entities.slimItem(raw, repo);
-          if (slim) {
-            db.putEntities(repo, [slim]);
-            emit("items", key);
-          }
+          if (slim?.number !== number) throw incomplete();
+          db.putEntities(repo, [slim]);
           db.putDetail(repo, number, {
             body: { html: typeof raw.body_html === "string" ? raw.body_html : null, text: typeof raw.body === "string" ? raw.body : "" },
           });
+          db.setValidator(repo, url, ans.etag, { number, section: "body" });
+          emit("items", key);
         }
         done("item");
         return entityOf(repo, number);
@@ -1019,7 +1037,6 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
 
       const loadReviews = () => loadSection(gh, repo, number, "reviews", `/pulls/${number}/reviews`, entities.slimReview, {
         accept: HTML_TYPE,
-        background,
         fresh,
         onDone: onSection,
         onData: revs => db.patchEntity(repo, number, e => ({
@@ -1056,7 +1073,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       const itemP = loadItem();
       const tasks = [
         itemP,
-        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, background, fresh, onDone: onSection }),
+        loadSection(gh, repo, number, "comments", `/issues/${number}/comments`, entities.slimComment, { accept: HTML_TYPE, fresh, onDone: onSection }),
       ];
       const checked = startedAsPull && known?.head?.sha;
       if (startedAsPull) tasks.push(loadReviews());
@@ -1253,7 +1270,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
         const s = db.cp(false)?.cards.get(key) || null;
-        const ans = await gh.conditional(gh.url(path), { etag: s?.etag || "" });
+        const ans = await conditional(gh.conditional, gh.url(path), s?.card ? s : null);
         const card = ans.status === 304 && s ? s.card : cardSummary(ans.body, at);
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
@@ -1407,7 +1424,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         const k = `${repoKey(repo)}|${branch}`;
         const prev = heads.get(k);
         const refPath = String(branch).split("/").map(encodeURIComponent).join("/");
-        const ans = await gh.conditional(gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), { etag: prev?.etag || "" });
+        const ans = await conditional(gh.conditional, gh.url(`${gh.repoPath(repo)}/git/ref/heads/${refPath}`), prev?.sha ? prev : null);
         const notMod = ans.status === 304 && Boolean(prev);
         const sha = notMod ? prev.sha : String(ans.body?.object?.sha || "");
         if (!SHA_RE.test(sha)) return null;
@@ -1507,8 +1524,8 @@ function createRepoStates({ plugin, now = () => Date.now() }) {
 
   async function cond(gh, url, fn) {
     const st = model.validators[url];
-    const ans = await gh.conditional(url, { etag: st?.etag || "" });
-    if (ans.status === 304 && st) return st.value;
+    const ans = await conditional(gh.conditional, url, st?.value ? st : null);
+    if (ans.status === 304) return st.value;
     const val = fn(ans.body);
     if (ans.etag) model.validators[url] = { etag: ans.etag, value: val };
     else delete model.validators[url];

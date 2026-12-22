@@ -92,3 +92,84 @@ test("a shifting open pull list cannot mislead the publication dialog", async t 
   const gh = await h.data.client();
   await assert.rejects(gh.openPulls(repo), { code: "incomplete" });
 });
+
+test("an unchanged first page cannot hide later comments, reviews or files", async t => {
+  let version = "first";
+  const h = await projectSession(t, ({ path, url, etag }) => {
+    if (path.endsWith("/pulls/1")) return answer(pulls(1)[0]);
+    if (path.endsWith("/check-runs")) return answer({ check_runs: [] });
+    if (path.endsWith("/status")) return answer({ statuses: [] });
+    const n = pageNumber(url);
+    const value = n === 1 ? "same" : version;
+    if (etag === value) return answer(null, 304);
+    const row = path.endsWith("/files") ? { filename: "file" + n, patch: value } : { id: n, body_html: value };
+    return page(url, [row], value, n === 1 ? 2 : 0);
+  });
+  const pull = { ...item, kind: "pull" };
+  await h.data.loadDetail(pull);
+  await h.data.loadFiles(pull);
+  version = "second";
+  h.calls.length = 0;
+  const shown = await h.data.loadDetail(pull);
+  const files = await h.data.loadFiles(pull);
+  assert.deepEqual(shown.timeline.filter(row => row.id.endsWith("2")).map(row => row.bodyHtml), ["second", "second"]);
+  assert.equal(files[1]?.patch, "second");
+  for (const suffix of ["comments", "reviews", "files"]) {
+    const requests = h.calls.filter(call => call.path.endsWith(suffix));
+    assert.equal(requests[0].etag, "same");
+    assert.ok(requests.some(call => pageNumber(call.url) === 2 && call.etag === "first"));
+  }
+});
+
+test("a failed pull lookup never validates an inferred item that was not saved", async t => {
+  let failing = true;
+  const h = await projectSession(t, ({ path, etag }) => {
+    if (path.endsWith("/issues/1")) return etag ? answer(null, 304) : answer({ number: 1, pull_request: {} }, 200, { etag: "issue" });
+    if (path.endsWith("/pulls/1")) return failing ? answer({}, 503) : answer(pulls(1)[0]);
+    if (path.endsWith("/check-runs")) return answer({ check_runs: [] });
+    if (path.endsWith("/status")) return answer({ statuses: [] });
+    return answer([]);
+  });
+  await assert.rejects(h.data.loadDetail(item), { status: 503 });
+  failing = false;
+  const shown = await h.data.loadDetail(item);
+  assert.equal(shown.entity?.kind, "pull");
+  assert.equal(shown.sections.item, "ready");
+  assert.equal(h.calls.filter(call => call.path.endsWith("/pulls/1")).length, 2);
+});
+
+test("a 304 without cached content gets one unconditional retry, never an empty successful item", async t => {
+  let attempts = 0;
+  const h = await projectSession(t, ({ path }) => {
+    if (path.endsWith("/comments")) return answer([]);
+    return ++attempts === 2 ? answer({ number: 1, body_html: "Recovered" }) : answer(null, 304);
+  });
+  assert.equal((await h.data.loadDetail(item)).body?.html, "Recovered");
+  await assert.rejects(h.data.loadDetail(item), { code: "incomplete" });
+  assert.equal(attempts, 4);
+  assert.equal(h.data.detail(item).body?.html, "Recovered");
+  assert.equal(h.data.detail(item).sections.item, "error");
+});
+
+test("a later conversation page failure keeps the saved comments visible with Retry", async t => {
+  const fake = createFakeGitHub({ repos: { [repo]: { pulls: pulls(1) } } });
+  const send = fake.request;
+  let fail = false;
+  fake.request = req => {
+    const url = new URL(req.url);
+    if (!url.pathname.endsWith("/comments")) return send(req);
+    if (pageNumber(url) === 1) return page(url, [{ id: 1, body: "First" }], "first", 2);
+    return fail ? answer({}, 503) : page(url, [{ id: 2, body: "Second" }], "second");
+  };
+  const h = await createViewEnv({ fake, scope: "everyone" });
+  t.after(() => h.close());
+  h.view.openItem(1);
+  await h.settle();
+  assert.equal(h.view.item.detail().timeline.length, 2);
+  fail = true;
+  await h.view.item.load({ quiet: true });
+  await h.settle();
+  assert.equal(h.view.item.detail().sections.comments, "error");
+  assert.equal(h.view.item.el.querySelectorAll("li.orbit-ui-entry").length, 2);
+  assert.ok(h.view.item.threadNote.querySelector('[data-action="retry"]'));
+});

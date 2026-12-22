@@ -356,10 +356,11 @@ class ItemPanel {
     for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const note = entries === null ? (sec === "error" || (this.failed() && sec !== "loading") ? "error" : "loading") : specs.length ? "" : "empty";
+    const failedPage = sec === "error" || detail?.sections?.reviews === "error";
+    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : specs.length ? "" : "empty";
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
-      else if (note === "error") this.sectionError(this.threadNote);
+      else if (note === "error") this.sectionError(this.threadNote, undefined, Boolean(entries));
       else if (note === "empty") kit.el(this.threadNote, "p", "op-muted", t("No comments yet."));
     });
   }
@@ -507,9 +508,9 @@ class ItemPanel {
     );
   }
 
-  sectionError(host, retry = () => this.load({ force: true })) {
+  sectionError(host, retry = () => this.load({ force: true }), kept = false) {
     controls.banner(host, {
-      tone: "warning", text: t("Could not load."),
+      tone: "warning", text: kept ? t("GitHub did not return a consistent list; saved results are unchanged.") : t("Could not load."),
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }

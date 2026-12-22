@@ -624,3 +624,23 @@ test("aborting a GitHub request does not put other readers offline", async t => 
   await assert.rejects(data.loadList(PULLS), { name: "AbortError" });
   assert.equal(data.status().offline, false);
 });
+
+test("evicting an item removes the validators for its body and conversation", async t => {
+  const clock = createClock();
+  const issues = Array.from({ length: 21 }, (_, i) => issue("o/r", i + 1));
+  const comments = { 1: [{ id: 1, body_html: "First comment" }] };
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { issues, comments } } });
+  t.after(() => data.dispose());
+  for (const { number } of issues) {
+    clock.advanceSync(1);
+    await data.loadDetail({ repo: "o/r", number });
+  }
+  await data.flush();
+  const item = { repo: "o/r", number: 1 };
+  assert.equal(data.detail(item).body, null);
+  fake.reset();
+  const reopened = await data.loadDetail(item);
+  assert.equal(reopened.body?.html, "<p>Issue 1</p>");
+  assert.equal(reopened.timeline?.[0].bodyHtml, "First comment");
+  assert.ok(fake.log.every(entry => !entry.conditional));
+});

@@ -175,7 +175,7 @@ test("R2 P1-1 & P1-4: fetchPages defers ETag commit until pagination finishes an
   assert.equal(data.detail({ repo: "o/r", number: 7 }).sections.comments, "error");
   page2Fails = false;
   await data.loadDetail({ repo: "o/r", number: 7, kind: "issue" });
-  assert.deepEqual(seenPage1IfNoneMatch, ["", ""]);
+  assert.deepEqual(seenPage1IfNoneMatch, ["", "", 'W/"c1-v2"'], "only the completed run can recheck page one with its validator");
   assert.equal(data.detail({ repo: "o/r", number: 7 }).sections.comments, "ready");
   assert.equal(data.detail({ repo: "o/r", number: 7 }).timeline.length, 2);
   await data.dispose();
