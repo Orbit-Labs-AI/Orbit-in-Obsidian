@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
 import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
@@ -60,9 +61,8 @@ function makeApp({ layout = deviceLayout(), stored = null, storage = makeStorage
   const calls = { changeLayout: [], reads: [], lists: [] };
   let live = layout;
   class Ribbon { onChange(byPerson) { calls.ribbon = (calls.ribbon || 0) + (byPerson ? 1 : 0); } }
-  class Workspace {
-    on() { return {}; }
-    offref() {}
+  const { Events } = createComponentClasses(globalThis);
+  class Workspace extends Events {
     getLayout() { return JSON.parse(JSON.stringify(live)); }
     async changeLayout(next) { calls.changeLayout.push(next); live = next; }
     async readWorkspaceFile() { calls.reads.push("workspace.json"); return JSON.parse(JSON.stringify(stored ?? live)); }
@@ -609,3 +609,69 @@ for (const update of ["none", "before quit", "during startup"]) {
     assert.equal(sync.pendingTeam, update === "during startup");
   });
 }
+
+function quittingDevice(t) {
+  const clock = createClock();
+  clock.install(t);
+  const files = new Map(), storage = makeStorage({ "orbit-identity-device": DEVICE });
+  const parts = makeApp({ files, storage, layoutReady: true });
+  const { sync, plugin } = makeSync(parts);
+  const { workspace, vault } = parts.app;
+  vault.adapter.mkdir = async () => {};
+  vault.adapter.write = async (path, text) => files.set(path, text);
+  const file = `${accountFolder("alice")}/workspace--${DEVICE}.json`;
+  const quit = () => {
+    const waits = [];
+    workspace.trigger("quit", { add: run => waits.push(run()) });
+    return waits;
+  };
+  const show = name => {
+    const next = deviceLayout();
+    next.main.children[0].children[0].state.state.file = name;
+    parts.setLive(next);
+    workspace.trigger("layout-change");
+  };
+  sync.start();
+  t.after(() => sync.stop());
+  return { clock, sync, plugin, show, quit, storage, text: () => files.get(file) || "", files };
+}
+
+for (const delay of [0, 4000]) test(`quitting saves the last account tabs without waiting for the next capture or ten-minute save (after ${delay} ms)`, async t => {
+  const { clock, sync, show, quit, text, storage } = quittingDevice(t);
+  await clock.advance(9000);
+  assert.equal(quit().length, 0);
+  show("Notes/A.md");
+  await clock.advance(5500);
+  assert.match(text(), /Notes\/A\.md/);
+  await clock.advance(360000);
+  show("Notes/B.md");
+  await clock.advance(delay);
+  assert.doesNotMatch(text(), /Notes\/B\.md/);
+  const waits = quit();
+  assert.equal(waits.length, 1);
+  await Promise.all(waits);
+  assert.match(text(), /Notes\/B\.md/);
+  assert.equal(Number(storage.values.get(TABS_APPLIED_STORAGE_KEY)), JSON.parse(text()).entries.main[1]);
+  sync.stop();
+  assert.equal(quit().length, 0);
+});
+
+test("a first change just before quitting saves the tabs even when their store has not opened", async t => {
+  const { clock, show, quit, text } = quittingDevice(t);
+  await clock.advance(9000);
+  show("Notes/B.md");
+  await Promise.all(quit());
+  assert.match(text(), /Notes\/B\.md/);
+});
+
+test("a pending capture does not save tabs for an account that changed before quitting", async t => {
+  const { clock, show, quit, plugin, files } = quittingDevice(t);
+  await clock.advance(9000);
+  show("Notes/A.md");
+  await clock.advance(5500);
+  show("Notes/B.md");
+  await clock.advance(4000);
+  plugin.configSync.login = "other";
+  await Promise.all(quit());
+  assert.doesNotMatch([...files.values()].join(""), /Notes\/B\.md/);
+});

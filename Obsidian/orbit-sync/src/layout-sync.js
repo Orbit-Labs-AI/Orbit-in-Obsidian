@@ -304,6 +304,7 @@ class LayoutSync {
     if (!this.preloaded) this.savedSidebars(this.currentLayout());
     this.lastSidebarKey = this.currentKey();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
+    this.offQuit = require("../../orbit-core/runtime/quit").onQuit(this.app, () => this.flushTabs());
     this.onBlur = () => { if (this.tabsChanged) this.scheduleTabs(TABS_BLUR_SAVE_GAP_MS); };
     window.addEventListener("blur", this.onBlur);
     const ribbon = this.app.workspace?.leftRibbon, self = this;
@@ -318,6 +319,7 @@ class LayoutSync {
   stop() {
     try { if (this.tabsChanged) this.saveTabs(this.state); } catch { this.tabsChanged = false; }
     this.stopped = true;
+    this.offQuit?.();
     this.endPreload();
     this.unwrap("ribbonWatch");
     if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
@@ -348,7 +350,20 @@ class LayoutSync {
   syncPaused() { return this.plugin.engine?.state?.state === "paused"; }
   report(e, err) { try { this.plugin.log?.warn?.(e, { error: msgOf(err) }); } catch {} }
   note(e, data) { try { this.plugin.log?.info?.(e, data); } catch {} }
-  onLayoutChange() { if (!this.stopped && this.desktop) { this.captureDeferrals = 0; this.deferCapture(LAYOUT_CAPTURE_DELAY_MS); } }
+  onLayoutChange() {
+    if (this.stopped || !this.desktop) return;
+    this.captureAccount = this.config?.login;
+    this.captureDeferrals = 0;
+    this.deferCapture(LAYOUT_CAPTURE_DELAY_MS);
+  }
+  flushTabs() {
+    const account = this.captureAccount || (this.tabsChanged && this.state?.login);
+    const current = () => !this.stopped && account === this.config?.login && !this.syncPaused() && !this.captureWait();
+    if (!account || !current()) return null;
+    return this.accountState().then(state => {
+      if (current() && this.saveTabs(state)) return state.flush();
+    }).catch(e => this.report("sync.tabs-save-failed", e));
+  }
   deferCapture(wait) {
     if (!this.layoutRef || this.stopped) return;
     window.clearTimeout(this.captureTimer);
@@ -411,10 +426,11 @@ class LayoutSync {
     else if (!this.tabsTimer) this.tabsTimer = window.setTimeout(() => { this.tabsTimer = null; if (this.tabsChanged) this.saveTabs(this.state); }, wait);
   }
   saveTabs(state) {
-    if (!state || state.disposed) return false;
+    if (!state || state.disposed || (state.login && state.login !== this.config?.login?.toLowerCase())) return false;
     const layout = this.currentLayout();
     if (!layout) return false;
     this.tabsChanged = false;
+    this.captureAccount = null;
     const main = stripMain(layout.main);
     if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
     this.tabsSavedAt = Date.now();
