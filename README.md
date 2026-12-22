@@ -92,7 +92,7 @@ and the Personal edition with `npm run check` and `npm test` in `Obsidian/orbit-
 
 `main` holds released versions only. The Team edition is developed on `orbit-collab` and the Personal edition on `orbit-personal`; both share `Obsidian/orbit-core` through `scripts/sync-orbit-core.mjs`. A version reaches `main` through a version-release pull request with a merge commit, is tagged `orbit-collab-v<version>` or `orbit-personal-v<version>`, and is published with bilingual notes; development builds may be published as pre-releases. See [the release workflow](docs/releases.md).
 
-This repository continues the development that began in [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools): its history, commit hashes and tags are unchanged, so earlier records that cite them stay valid ([repository history](docs/repository-history.md)).
+This repository continues the development that began in [Orbit-Labs-AI/Orbit-Tools](https://github.com/Orbit-Labs-AI/Orbit-Tools): its history, commit hashes and tags are unchanged, so earlier records that cite them stay valid ([older builds](docs/releases.md#older-builds)).
 
 ## Contributing
 

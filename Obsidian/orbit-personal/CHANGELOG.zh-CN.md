@@ -2,9 +2,15 @@
 
 [English](./CHANGELOG.md) | 简体中文
 
-Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版本规则见仓库的[发布流程](../../docs/releases.md)（英文）。
+Orbit in Obsidian 个人效率版的所有重要变更都记录在这里。版本规则见仓库的[发布流程](../../docs/releases.zh-CN.md)。
 
 更早的版本：[0.0.1 至 0.0.8](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
+
+## Unreleased
+
+### 变更
+
+- **仓库**：拉取请求、更新日志、发布说明、议题表单和文档都先写英文，再给出完整的中文。`AGENTS.md`、`CONTRIBUTING.md` 和 `docs/releases.md` 旁边都有中文版。
 
 ## 0.0.11 — 2026-12-08
 
