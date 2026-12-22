@@ -135,6 +135,30 @@ describe("orbit-core safe Markdown escaping rules", () => {
     assert.equal(escapeHtmlOutsideCode(reference), reference.replace("![outside][real]", "outside"));
   });
 
+  it("keeps code starting on a list marker and filters images and HTML after the block", () => {
+    for (const [start, indent, after] of [
+      ["1. ```sh", "   ", ""],
+      ["- ~~~", "  ", ""],
+      ["> - ~~~", ">   ", "> "],
+      ["12) + ~~~", "      ", "    "],
+      ["* > ~~~", "  > ", "  "],
+    ]) {
+      const marker = start.includes("~") ? "~~~" : "```";
+      for (const extra of ["", "   "]) {
+        const code = [start, indent + "<i>sample</i> ![code](https://example.org/a)", indent + extra + marker].join("\r\n");
+        const ref = "\r\n\r\n[r]: https://example.org/r";
+        const text = code + "\r\n" + after + "![remote](https://example.org/b) ![plot][r] <b>text</b>" + ref;
+        assert.equal(escapeHtmlOutsideCode(text), code + "\r\n" + after + "remote plot &lt;b>text&lt;/b>" + ref);
+      }
+    }
+  });
+
+  it("leaving a list item ends its unclosed code block, but a blank line does not", () => {
+    const code = "> 1. ~~~\n>    <i>one</i>\n>\n>    <i>two</i>";
+    const text = code + "\n> 2. ![plot][r] <b>text</b>\n\n[r]: https://example.org/r";
+    assert.equal(escapeHtmlOutsideCode(text), code + "\n> 2. plot &lt;b>text&lt;/b>\n\n[r]: https://example.org/r");
+  });
+
   it("a fence drawn in a formula or in a deeper quote neither opens nor closes a code block", () => {
     const image = "![outside](https://example.org/outside.png)";
     for (const prefix of ["", "> "]) {
@@ -156,6 +180,8 @@ describe("orbit-core safe Markdown escaping rules", () => {
   it("keeps < inside an indented code block, and still escapes an indented paragraph of a list item", () => {
     assert.equal(escapeHtmlOutsideCode("Intro\n\n    <div>code</div>\n\nAfter <b>x</b>"), "Intro\n\n    <div>code</div>\n\nAfter &lt;b>x&lt;/b>");
     assert.equal(escapeHtmlOutsideCode("- item\n\n    <b>in the item</b>"), "- item\n\n    &lt;b>in the item&lt;/b>");
+    const step = "1. ~~~\n   example\n   ~~~\n\n    ";
+    assert.equal(escapeHtmlOutsideCode(step + "![plot](https://example.org/p) <b>step</b>"), step + "plot &lt;b>step&lt;/b>");
     assert.equal(escapeHtmlOutsideCode("[^1]: Note.\n\n    <img src=\"https://t.test/p.png\">"), "[^1]: Note.\n\n    &lt;img src=\"https://t.test/p.png\">");
   });
 
