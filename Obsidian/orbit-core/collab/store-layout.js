@@ -8,8 +8,12 @@ const ROOT = "Collaboration";
 const LAYOUTS = Object.freeze([1, 2]);
 const lowerRoot = CANONICAL_ROOT;
 
+const MARKER_NAME = "store.json", UNKNOWN = 0;
+const RECHECK_MS = Object.freeze([2000, 10000, 60000]);
+
 const STATE_KEY = Symbol.for("orbit.storeLayout.v1");
 const STATE = (globalThis[STATE_KEY] ||= { rootName: ROOT, active: 1 });
+const CONFIRMED = (STATE.confirmed ||= new WeakMap());
 
 function syncShared(app) {
   const shared = app?.orbit?.shared;
@@ -46,7 +50,7 @@ function followRoot(app) {
   return changed;
 }
 
-const markerPath = () => `${STATE.rootName}/store.json`;
+const markerPath = () => `${STATE.rootName}/${MARKER_NAME}`;
 
 const PLACES = Object.freeze({
   readme: ["README.md", "README.md"],
@@ -131,38 +135,62 @@ function recordPath(layout, key, id, at, extension = "json") {
   return `${base}/${month}/${id}.${extension}`;
 }
 
-function layoutOf(app) {
+function knownLayout(app) {
   try {
     followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch { return 1; }
+    if (app?.vault?.getAbstractFileByPath?.(markerPath())?.extension === "json") return 2;
+  } catch {}
+  return (app && typeof app === "object" && CONFIRMED.get(app)) || UNKNOWN;
 }
 
-async function layoutAt(adapter, names = null) {
+const layoutOf = app => knownLayout(app) || 1;
+
+const isStoreRoot = name => typeof name === "string" && name.toLowerCase() === lowerRoot;
+
+function diskBase(adapter) {
   try {
-    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
-    if (typeof adapter?.list === "function") {
-      try {
-        const listing = await adapter.list("");
-        for (const entry of listing?.folders || []) {
-          const seg = String(entry).split("/").filter(Boolean).at(-1);
-          if (seg) folders.add(seg);
-        }
-      } catch {}
-    }
-    const candidates = [...folders].filter(c => c.toLowerCase() === lowerRoot)
-      .sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const c of candidates) {
-      if (await adapter.exists(`${c}/store.json`)) { setStoreRoot(c); return 2; }
-    }
-    for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) { setStoreRoot(fallback); return 2; }
-    }
-    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch { return 1; }
+    const base = adapter.getBasePath?.();
+    return typeof base === "string" && base && require("node:fs").existsSync(base) ? base : "";
+  } catch { return ""; }
 }
+
+async function rootsOnDisk(base) {
+  const { readdir } = require("node:fs").promises, { join } = require("node:path");
+  const roots = new Map();
+  const entries = await readdir(base, { withFileTypes: true });
+  for (const { name } of entries.filter(entry => isStoreRoot(entry.name) && !entry.isFile())) {
+    try { roots.set(name, (await readdir(join(base, name))).includes(MARKER_NAME)); }
+    catch (error) { if (error?.code !== "ENOTDIR") roots.set(name, null); }
+  }
+  return roots;
+}
+
+async function rootsThrough(adapter, names) {
+  const lists = typeof adapter.list === "function", listing = lists ? await adapter.list("") : null;
+  const folders = (listing?.folders || []).map(entry => String(entry).split("/").filter(Boolean).at(-1));
+  const present = new Set([...(Array.isArray(names) ? names : []), ...folders].filter(isStoreRoot)), roots = new Map();
+  for (const name of new Set([...present, ROOT, CANONICAL_ROOT])) {
+    const marker = `${name}/${MARKER_NAME}`;
+    const marked = await adapter.exists(marker) || (lists && present.has(name) && (await adapter.list(name))?.files?.includes(marker));
+    if (marked || present.has(name)) roots.set(name, Boolean(marked));
+  }
+  return roots;
+}
+
+async function findLayout(adapter, names = null) {
+  if (typeof adapter?.exists !== "function") return { layout: 1, sure: true };
+  let roots;
+  try {
+    const base = diskBase(adapter);
+    roots = base ? await rootsOnDisk(base) : await rootsThrough(adapter, names);
+  } catch { return { layout: UNKNOWN, sure: false }; }
+  const ordered = [...roots.keys()].sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+  const marked = ordered.find(name => roots.get(name)), closed = ordered.find(name => roots.get(name) === null);
+  if (ordered.length) setStoreRoot(marked || closed || resolveStoreRoot(ordered));
+  return { layout: marked || closed ? 2 : 1, sure: Boolean(marked || !closed) };
+}
+
+const layoutAt = async (adapter, names = null) => (await findLayout(adapter, names)).layout;
 
 const inStore = path => within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT);
 const inLayout = (path, layout) => within(path, rootOf(layout));
@@ -232,21 +260,39 @@ function recordFile(app, key, id, extension = "json") {
 }
 
 function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve(), disposed = false;
-  const check = () => (checking = checking.then(async () => {
-    if (disposed) return STATE.active;
-    const before = STATE.rootName, names = childNames(app);
-    const next = await layoutAt(app?.vault?.adapter, names.length ? names : null);
-    if (disposed) return STATE.active;
-    const layoutChanged = setLayout(next);
-    syncShared(app);
-    if (!layoutChanged && before === STATE.rootName) return STATE.active;
-    try { await onSwitch?.(STATE.active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  const app = plugin.app, stamp = () => `${STATE.active}:${STATE.rootName}`;
+  let checking = Promise.resolve(), disposed = false, reported = stamp(), misses = 0, timer = null, wake = null;
+  const wakeUp = () => { const go = wake; wake = null; go?.(); };
+  const lookLater = () => {
+    if (timer !== null) return;
+    if (!misses) (plugin.logger || plugin.log)?.warn?.("store.layout-unseen", { layout: STATE.active });
+    timer = setTimeout(() => { timer = null; if (wake) wakeUp(); else void check(); }, RECHECK_MS[Math.min(misses++, RECHECK_MS.length - 1)]);
+    timer?.unref?.();
+  };
+  const stopLooking = () => { misses = 0; clearTimeout(timer); timer = null; };
+  const look = async () => {
+    while (!disposed) {
+      const names = childNames(app), found = await findLayout(app?.vault?.adapter, names.length ? names : null);
+      if (disposed) break;
+      if (!found.sure) lookLater();
+      else {
+        stopLooking();
+        if (app && typeof app === "object") CONFIRMED.set(app, found.layout);
+      }
+      const next = found.layout || knownLayout(app);
+      if (next === UNKNOWN) { await new Promise(resolve => { wake = resolve; }); continue; }
+      setLayout(next);
+      syncShared(app);
+      if (stamp() === reported) break;
+      reported = stamp();
+      try { await onSwitch?.(STATE.active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+      break;
+    }
     return STATE.active;
-  }));
+  };
+  const check = () => { wakeUp(); return (checking = checking.then(look)); };
   plugin.layoutCheck = check;
-  const relevant = p => typeof p === "string" && (p.toLowerCase() === `${lowerRoot}/store.json` || p.toLowerCase() === lowerRoot);
+  const relevant = p => typeof p === "string" && (p.toLowerCase() === `${lowerRoot}/${MARKER_NAME}` || p.toLowerCase() === lowerRoot);
   const refs = [];
   if (typeof app?.vault?.on === "function") {
     for (const name of ["create", "delete", "rename"]) {
@@ -257,6 +303,8 @@ function watchLayout(plugin, onSwitch = null) {
   }
   const cleanup = () => {
     disposed = true;
+    stopLooking();
+    wakeUp();
     if (plugin.layoutCheck === check) plugin.layoutCheck = null;
     for (const ref of refs) try { app.vault.offref?.(ref); } catch {}
     refs.length = 0;
@@ -269,16 +317,15 @@ function watchLayout(plugin, onSwitch = null) {
 async function initLayout(app) {
   setLayout(layoutOf(app));
   const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null) || STATE.active);
   syncShared(app);
   return STATE.active;
 }
 
 async function followLayout(plugin, onSwitch = null) {
-  const check = watchLayout(plugin, onSwitch);
   setLayout(layoutOf(plugin.app));
   syncShared(plugin.app);
-  const ready = check();
+  const ready = watchLayout(plugin, onSwitch)();
   plugin.layoutReady = () => ready;
   STATE.ready = ready;
   return STATE.active;
