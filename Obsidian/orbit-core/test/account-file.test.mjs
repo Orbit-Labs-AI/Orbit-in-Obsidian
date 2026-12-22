@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { createComponentClasses } from "../../orbit-testkit/obsidian/components.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 import { createProgram } from "../../orbit-testkit/program.mjs";
 
 const device = "11111111-1111-4111-8111-111111111111";
@@ -14,7 +15,7 @@ function deviceState(t) {
   const { ReplicatedState } = program.source("orbit-core/storage/account-state.js");
   const adapter = createAdapter(disk, { clock: program.time }), changes = [], recoveries = [];
   const { Events } = createComponentClasses(clock);
-  const app = { vault: Object.assign(new Events(), { adapter }), workspace: new Events() };
+  const app = printsAs({ vault: Object.assign(new Events(), { adapter }), workspace: new Events() }, describeApp);
   const emit = (name, value) => app.vault.trigger(name, value);
   const quit = () => {
     const waits = [];
