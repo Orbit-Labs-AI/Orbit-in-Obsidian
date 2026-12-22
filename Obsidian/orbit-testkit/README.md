@@ -25,7 +25,7 @@ A test imports what it needs by path. The examples below are complete files for 
 | `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
 | `adapter.mjs` | `app.vault.adapter` over any disk |
 | `vault.mjs` | Obsidian's vault over any disk: files, folders, events, cache and settings |
-| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes and controls |
+| `obsidian.mjs`, `obsidian/` | App, plugins, metadata, links, Markdown editors, views, panes, the file explorer and controls |
 | `network.mjs`, `github.mjs` | Offline HTTP routes and GitHub branch state |
 | `contracts/`, `fakes/` | The same cases against providers and consumer fakes |
 | `index.mjs`, `compose.mjs` | One import and a host with checked teardown |
@@ -221,7 +221,7 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## File manager
 
-`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it.
+`createFileManager(vault, cache, { confirmLinks })` in `obsidian/file-manager.mjs` runs `processFrontMatter` inside `vault.process`. To rename, use `await vault.clock.until(manager.renameFile(file, path))`: the move waits for clean metadata, then the manager offers to rewrite links unless `alwaysUpdateLinks` is on. Supply `confirmLinks: changes => true` or return false to decline. An unanswered prompt throws after the move, not before it. `createNewFile(folder, name, extension, text)` takes a free name and makes the folders that the name contains.
 
 ## Editor
 
@@ -233,11 +233,36 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 ## Workspace and leaves
 
-`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Call `await workspace.dispose()` to close views and windows.
+`createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. `createLeafBySplit(leaf, direction, before)` divides a pane and its share of the space. Call `await workspace.dispose()` to close views and windows.
 
 ## Obsidian host
 
-`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM; `host.messages` keeps the text of every notice after it is gone. End with `await host.dispose()`.
+
+To quit and start again, give the host the clock of a device: `createObsidian({ clock: time, disk })` with `const time = clock.device()`. `disk.end()` and `time.stop()` end the program in the middle of its work. After `disk.restart()`, a new device clock and a new host go on over the same files.
+
+## File explorer
+
+`fileExplorer: true` adds Obsidian's file list and drag and drop. It sorts, filters and draws rows, creates and renames items, handles the clipboard, opens the menu of a row and takes files from the system. A plugin can patch it as it patches Obsidian's. `sidebarWith(...types)` makes a saved layout with these views below each other in the left sidebar. All rows of an open folder are drawn, not only those in sight.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { FILE_EXPLORER, sidebarWith } from "../../orbit-testkit/obsidian/file-explorer.mjs";
+
+test("a note dragged onto a folder moves there", async t => {
+  const layout = JSON.stringify(sidebarWith(FILE_EXPLORER));
+  const host = createObsidian({ fileExplorer: true, files: { ".obsidian/workspace.json": layout, "plan.md": "text", "Work/old.md": "" } });
+  t.after(() => host.clock.until(host.dispose()));
+  await host.clock.until(host.start());
+  await host.clock.advance(100);
+  const { fileItems } = host.workspace.getLeavesOfType(FILE_EXPLORER)[0].view;
+  host.dom.drag(fileItems["plan.md"].selfEl, fileItems.Work.selfEl);
+  await host.clock.advance(100);
+  assert.equal(host.disk.text("Work/plan.md"), "text");
+});
+```
 
 ## Offline HTTP
 

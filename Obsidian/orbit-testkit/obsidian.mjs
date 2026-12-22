@@ -7,6 +7,7 @@ import { describeApp, describeHost, printsAs } from "./print.mjs";
 import { createMetadataCache } from "./obsidian/metadata.mjs";
 import { createFileManager } from "./obsidian/file-manager.mjs";
 import { createWorkspace } from "./obsidian/workspace.mjs";
+import { createFileExplorer } from "./obsidian/file-explorer.mjs";
 import { createPlugins } from "./obsidian/plugins.mjs";
 import { createDialogs, Scope } from "./obsidian/dialogs.mjs";
 import { extensionRegistrations } from "./obsidian/extensions.mjs";
@@ -40,9 +41,20 @@ export function createObsidian(options = {}) {
     },
     internalPlugins: { plugins: {}, config: {}, getPluginById: () => null, getEnabledPluginById: () => null, getEnabledPlugins: () => [] },
     isMobile: false,
+    async importAttachments(entries, folder) {
+      const made = [];
+      for (const { name, extension, data } of entries) {
+        const bytes = await data;
+        if (!bytes) continue;
+        const source = workspace.getActiveFile();
+        const path = folder ? vault.getAvailablePath(folder.getParentPrefix() + name, extension) : await vault.getAvailablePathForAttachments(name, extension, source);
+        made.push(await vault.createBinary(path, bytes));
+      }
+      return made;
+    },
   }, describeApp);
   const host = printsAs({
-    app, clock, disk, vault, dom, notices: [], menus: new Set(), modals: new Set(),
+    app, clock, disk, vault, dom, notices: [], messages: [], menus: new Set(), modals: new Set(),
     postProcessors: new Set(), codeBlockProcessors: new Map(), protocols: new Map(), extensions: new Set(),
   }, describeHost);
   const dialogs = createDialogs(dom, host);
@@ -68,6 +80,7 @@ export function createObsidian(options = {}) {
     getLanguage: () => dom.window.navigator.language,
     ...options.obsidian,
   };
+  const explorer = options.fileExplorer ? createFileExplorer({ ...host, obsidian, workspace }) : null;
   const processInfo = { platform: disk.platform, env: {}, pid: process.pid, versions: { node: process.versions.node }, cwd: () => disk.base, nextTick: clock.queueMicrotask };
   const builtins = {
     ...disk.builtins(),
@@ -82,7 +95,7 @@ export function createObsidian(options = {}) {
   Object.assign(dom.window, { app, fetch: globals.fetch });
   let disposed = false;
   return Object.assign(host, {
-    obsidian, workspace, metadataCache, fileManager,
+    obsidian, workspace, metadataCache, fileManager, explorer,
     sandbox: () => loader.createSandbox(obsidian, { builtins, globals, overrides }),
     load: plugins.load, unload: plugins.unload,
     async start(entries = []) {
@@ -101,6 +114,7 @@ export function createObsidian(options = {}) {
       for (const menu of host.menus) menu.hide();
       for (const notice of [...host.notices]) notice.hide();
       await workspace.dispose();
+      explorer?.dispose();
       await metadataCache.dispose();
       vault.adapter.unwatch();
       vault.requestSaveConfig.cancel();

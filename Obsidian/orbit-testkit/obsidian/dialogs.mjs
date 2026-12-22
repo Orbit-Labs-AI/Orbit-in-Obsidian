@@ -11,7 +11,7 @@ export class Scope {
   unregister(item) { this.keys = this.keys.filter(entry => entry !== item); }
 }
 
-export function createDialogs(dom, { notices, modals, menus }) {
+export function createDialogs(dom, { notices, messages, modals, menus }) {
   const { clock } = dom;
   class Modal {
     constructor(app) {
@@ -56,6 +56,7 @@ export function createDialogs(dom, { notices, modals, menus }) {
       this.noticeEl = this.messageEl = this.containerEl.createDiv("notice-message");
       this.setMessage(message);
       notices.push(this);
+      messages.push(this.messageEl.textContent);
       this.containerEl.addEventListener("click", () => this.hide());
       if (duration > 0) this.timer = clock.setTimeout(() => this.hide(), duration);
       printsAs(this, () => "notice " + this.messageEl.textContent);

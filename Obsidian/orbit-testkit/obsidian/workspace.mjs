@@ -76,8 +76,8 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
       const { main, left, right, active, ...extra } = structuredClone(layout);
       this.#layout = extra;
       this.rootSplit = await this.#restore(null, main ?? {}, this.containerEl);
-      this.leftSplit = await this.#restore(null, left ?? {}, this.containerEl);
-      this.rightSplit = await this.#restore(null, right ?? {}, this.containerEl);
+      this.leftSplit = await this.#restore(null, { direction: "horizontal", ...left }, this.containerEl);
+      this.rightSplit = await this.#restore(null, { direction: "horizontal", ...right }, this.containerEl);
       const first = this.getLeafById(active) ?? [...leaves].find(leaf => leaf.getRoot() === this.rootSplit && !leaf.isDeferred) ?? this.createLeafInParent(this.rootSplit);
       await this.revealLeaf(first);
       this.trigger("layout-change");
@@ -98,6 +98,28 @@ export function createWorkspace(vault, { app = printsAs({ vault }, describeApp),
     #tab(parent, split) {
       const tabs = !split && parent.children.find(item => item.type === "tabs");
       return this.createLeafInParent(tabs || new WorkspaceSplit(parent, parent.containerEl.createDiv("workspace-tabs"), { type: "tabs" }));
+    }
+    #nest(item, direction) {
+      const { parent, dimension } = item;
+      const nested = new WorkspaceSplit(null, parent.containerEl.createDiv("workspace-split"), { direction, dimension });
+      parent.children.splice(parent.children.indexOf(item), 1, nested);
+      parent.containerEl.insertBefore(nested.containerEl, item.containerEl);
+      nested.containerEl.appendChild(item.containerEl);
+      Object.assign(nested, { parent, children: [item] });
+      Object.assign(item, { parent: nested }).setDimension(null);
+    }
+    createLeafBySplit(source, direction = "vertical", before = false) {
+      const item = source.parent.type === "tabs" ? source.parent : source;
+      if (item.parent.direction !== direction) this.#nest(item, direction);
+      else if (item.dimension !== null) item.setDimension(item.dimension / 2);
+      const { parent, dimension } = item;
+      const tabs = new WorkspaceSplit(parent, parent.containerEl.createDiv("workspace-tabs"), { type: "tabs", dimension });
+      parent.children.pop();
+      parent.children.splice(parent.children.indexOf(item) + Number(!before), 0, tabs);
+      parent.containerEl.insertBefore(tabs.containerEl, before ? item.containerEl : item.containerEl.nextSibling);
+      const leaf = this.createLeafInParent(tabs);
+      this.setActiveLeaf(leaf);
+      return leaf;
     }
     getLeaf(kind = false) {
       if (!kind && this.#recent && !this.#recent.getViewState().pinned) return this.#recent;

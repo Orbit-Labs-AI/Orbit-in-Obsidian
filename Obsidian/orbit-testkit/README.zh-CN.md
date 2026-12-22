@@ -25,7 +25,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
 | `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
 | `vault.mjs` | 任意磁盘上的 Obsidian 仓库：文件、文件夹、事件、缓存和设置 |
-| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格与控件 |
+| `obsidian.mjs`、`obsidian/` | 应用、插件、元数据、链接、Markdown 编辑器、视图、窗格、文件列表与控件 |
 | `network.mjs`、`github.mjs` | 离线 HTTP 路由和 GitHub 分支状态 |
 | `contracts/`、`fakes/` | 针对真实实现和调用方替身的共同用例 |
 | `index.mjs`、`compose.mjs` | 统一入口，以及会检查清理结果的宿主 |
@@ -221,7 +221,7 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 文件管理器
 
-`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。
+`obsidian/file-manager.mjs` 的 `createFileManager(vault, cache, { confirmLinks })` 在 `vault.process` 内运行 `processFrontMatter`。改名用 `await vault.clock.until(manager.renameFile(file, path))`。管理器等元数据更新完再移动文件，然后询问是否更新链接；开启 `alwaysUpdateLinks` 则直接更新。用 `confirmLinks: changes => true` 同意，返回 false 拒绝。没提供回答时，抛错发生在移动之后。`createNewFile(folder, name, extension, text)` 会避开重名，并补建名称里写到的文件夹。
 
 ## 编辑器
 
@@ -233,11 +233,36 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 ## 工作区与窗格
 
-`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
+`obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。`createLeafBySplit(leaf, direction, before)` 把一个窗格连同它占的空间一分为二。最后 `await workspace.dispose()` 关闭视图和窗口。
 
 ## Obsidian 宿主
 
-`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM；通知消失后，`host.messages` 里仍留有它的文字。最后调用 `await host.dispose()`。
+
+要模拟退出后再启动，就让宿主使用一台设备的时钟：先 `const time = clock.device()`，再 `createObsidian({ clock: time, disk })`。`disk.end()` 和 `time.stop()` 让程序在工作途中结束。`disk.restart()` 之后，用新的设备时钟和新的宿主接着使用同一批文件。
+
+## 文件列表
+
+`fileExplorer: true` 会加上 Obsidian 的文件列表和拖放。它能排序、筛选和绘制各行，新建和重命名，处理剪贴板，打开某一行的菜单，也接收从系统拖入的文件。插件可以像修改 Obsidian 的列表那样修改它。`sidebarWith(...types)` 生成一份已保存的布局，把这些视图上下排在左侧边栏。展开的文件夹会画出全部行，而不只是看得见的部分。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+import { FILE_EXPLORER, sidebarWith } from "../../orbit-testkit/obsidian/file-explorer.mjs";
+
+test("a note dragged onto a folder moves there", async t => {
+  const layout = JSON.stringify(sidebarWith(FILE_EXPLORER));
+  const host = createObsidian({ fileExplorer: true, files: { ".obsidian/workspace.json": layout, "plan.md": "text", "Work/old.md": "" } });
+  t.after(() => host.clock.until(host.dispose()));
+  await host.clock.until(host.start());
+  await host.clock.advance(100);
+  const { fileItems } = host.workspace.getLeavesOfType(FILE_EXPLORER)[0].view;
+  host.dom.drag(fileItems["plan.md"].selfEl, fileItems.Work.selfEl);
+  await host.clock.advance(100);
+  assert.equal(host.disk.text("Work/plan.md"), "text");
+});
+```
 
 ## 离线 HTTP
 

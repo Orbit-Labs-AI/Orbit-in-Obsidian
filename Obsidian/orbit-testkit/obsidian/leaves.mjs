@@ -2,9 +2,14 @@ import { printsAs } from "../print.mjs";
 
 export function createLeafClasses(workspace, views, { nextId, track }) {
   class WorkspaceItem {
+    dimension = null;
     constructor(parent, containerEl, id = nextId()) {
       Object.assign(this, { parent, workspace, containerEl, id });
       parent?.children.push(this);
+    }
+    setDimension(value) {
+      this.dimension = value > 0 && value < 100 ? value : null;
+      this.containerEl.style.flexGrow = this.dimension === null ? "" : String(this.dimension);
     }
     getRoot() { return this.parent?.getRoot() ?? this; }
     getContainer() { return this.getRoot(); }
@@ -20,9 +25,11 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
     children = [];
     constructor(parent, el, state = {}) {
       super(parent, el, state.id);
-      const { children, ...props } = state;
+      const { children, dimension, ...props } = state;
       this.props = props;
       this.type = state.type ?? "split";
+      this.direction = state.direction ?? "vertical";
+      if (dimension) this.setDimension(dimension);
       this.currentTab = state.currentTab ?? 0;
       this.collapsed = Boolean(state.collapsed);
       this.win = el.ownerDocument.defaultView;
@@ -32,6 +39,7 @@ export function createLeafClasses(workspace, views, { nextId, track }) {
     layout() {
       const node = { ...this.props, id: this.id, type: this.type, children: this.children.map(child => child.layout()) };
       if (this.type === "tabs") node.currentTab = this.currentTab;
+      if (this.dimension) node.dimension = this.dimension;
       if (this.collapsed || "collapsed" in node) node.collapsed = this.collapsed;
       return node;
     }

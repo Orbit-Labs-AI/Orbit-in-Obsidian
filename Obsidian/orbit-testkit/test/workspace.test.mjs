@@ -115,3 +115,23 @@ test("the left and right splits retain their leaves across a layout round trip",
   assert.equal(restored.getViewState().state.id, "draft");
   assert.ok(ws.getLeftLeaf(false).getRoot() === ws.leftSplit);
 });
+
+test("splitting a pane halves its share on the chosen side; the other direction nests a split in its place", async t => {
+  const { ws } = await setup(t);
+  await ws.loadLayout();
+  const first = ws.getLeftLeaf(false);
+  const [group] = ws.leftSplit.children;
+  group.setDimension(60);
+  const below = ws.createLeafBySplit(first, "horizontal");
+  const above = ws.createLeafBySplit(first, "horizontal", true);
+  assert.deepEqual(ws.leftSplit.children.map(item => item.children[0]).map(leaf => [above, first, below].indexOf(leaf)), [0, 1, 2]);
+  assert.deepEqual(ws.leftSplit.children.map(item => item.dimension), [15, 15, 30]);
+  assert.ok(ws.activeLeaf === above);
+  const beside = ws.createLeafBySplit(below, "vertical");
+  const nested = ws.leftSplit.children[2];
+  assert.deepEqual([nested.direction, nested.dimension, nested.children.length], ["vertical", 30, 2]);
+  assert.ok(beside.parent.parent === nested && nested.containerEl.contains(below.containerEl));
+  assert.deepEqual(ws.getLayout().left.children.map(item => item.dimension), [15, 15, 30]);
+  group.setDimension(100);
+  assert.equal(group.dimension, null);
+});
