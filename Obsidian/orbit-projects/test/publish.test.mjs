@@ -8,7 +8,7 @@ installObsidianMock();
 const require = createRequire(import.meta.url);
 const publish = require("../src/publish.js");
 
-test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
+test("CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
   const hostile = "` `` ``` ```` ".repeat(4000) + " [secret](<Folder/Private Note.md>)";
   const t0 = performance.now();
   const res = publish.prepare(hostile);
@@ -28,7 +28,7 @@ test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-
   assert.ok(prepared.text.includes("strip"));
 });
 
-test("SLICE7-14: angle-bracket links, attachments, adjacent links, nested embeds, and single-quoted card titles rewrite cleanly", () => {
+test("angle-bracket links, attachments, adjacent links, nested embeds, and single-quoted card titles rewrite cleanly", () => {
   const input = [
     "---",
     "orbit_status: final",
@@ -91,7 +91,7 @@ function publishHarness(initialNote) {
   return { app, file, plugin, pushed, frontmatterWrites };
 }
 
-test("SLICE7-16: publishing records the hash of the page as it stands, and a page without orbit_published is not written", async () => {
+test("publishing records the hash of the page as it stands, and a page without orbit_published is not written", async () => {
   const initialNote = [
     "---",
     "title: 'My Page'",
@@ -114,7 +114,7 @@ test("SLICE7-16: publishing records the hash of the page as it stands, and a pag
   assert.equal(result.record.hash, parsed.hash);
 });
 
-test("SLICE7-16: publishing a page that carries orbit_published removes that property, and the hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
+test("publishing a page that carries orbit_published removes that property, and the hash is computed after processFrontMatter normalizes custom YAML properties", async () => {
   const initialNote = [
     "---",
     "title: 'My Page'",
@@ -214,7 +214,7 @@ test("publication failure never deletes a remote ref by name, even after an ambi
   assert.deepEqual(h4.deleted, []);
 });
 
-test("B-projects-08: hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
+test("hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
   const unclosed = publish.prepare("Intro\n\n%% private plan\nSecret line\n\nMore secret");
   assert.equal(unclosed.text, "Intro\n");
   assert.equal(unclosed.removed.comments, 1);
@@ -237,7 +237,7 @@ test("B-projects-08: hidden and vault-bound text never leaves the vault: comment
   assert.ok(code.text.includes("%% stays in code"));
 });
 
-test("B-projects-08: a comment that spans lines is removed as Obsidian hides it, so pages published before keep their hash", () => {
+test("a comment that spans lines is removed as Obsidian hides it, so pages published before keep their hash", () => {
   const { text } = publish.prepare("a %%x\ny%% b");
   assert.equal(text, "a  b\n");
 });
@@ -260,7 +260,7 @@ function dialogHarness({ clientDelay = null, pulls = [], failPulls = false, fron
   return { app, file, plugin, clientCalls: () => clientCalls, client };
 }
 
-test("B-projects-12: the publish dialog opens before GitHub answers, opens once per page, and shows a failed pull-request list with Retry", async () => {
+test("the publish dialog opens before GitHub answers, opens once per page, and shows a failed pull-request list with Retry", async () => {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const harness = dialogHarness({ clientDelay: pending });
@@ -297,7 +297,7 @@ test("republishing a page starts from its last publication: the same path and, w
   modal.close();
 });
 
-test("P-projects-17: publishing a new page reads the taken branch names in one request instead of probing them one by one, and sends independent requests together", async () => {
+test("publishing a new page reads the taken branch names in one request instead of probing them one by one, and sends independent requests together", async () => {
   const app = createMockApp({ files: { "Docs/page.md": "Hello\n" } });
   const file = app.vault.getAbstractFileByPath("Docs/page.md");
   const log = [];

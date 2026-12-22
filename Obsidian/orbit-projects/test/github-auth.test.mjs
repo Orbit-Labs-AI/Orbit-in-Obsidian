@@ -26,7 +26,7 @@ function listenServer(handler) {
   });
 }
 
-test("V3-21: normalizeBase blocks plaintext http and private IPs by default, permits loopback only with explicit opt-in", () => {
+test("normalizeBase blocks plaintext http and private IPs by default, permits loopback only with explicit opt-in", () => {
   const prevEnv = process.env.ORBIT_PROJECTS_ALLOW_HTTP;
   const prevE2e = process.env.ORBIT_E2E_ALLOW_HTTP;
   const prevGlobal = globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__;
@@ -60,7 +60,7 @@ test("V3-21: normalizeBase blocks plaintext http and private IPs by default, per
   }
 });
 
-test("V3-21: createTransport + createClient block 302 redirects and never leak Authorization headers", async () => {
+test("createTransport + createClient block 302 redirects and never leak Authorization headers", async () => {
   let targetHits = 0;
   let leakedAuth = "";
   const target = await listenServer((req, res) => {
@@ -101,7 +101,7 @@ test("V3-21: createTransport + createClient block 302 redirects and never leak A
   }
 });
 
-test("V3-21: apiBase is local-only, ignored on external settings sync, and changing it disconnects session", async () => {
+test("apiBase is local-only, ignored on external settings sync, and changing it disconnects session", async () => {
   const app = createMockApp({
     data: { apiBase: "https://evil-team.example/api/v3", source: "token", openIn: "tab" },
     localStorage: { [settings.API_BASE_STORAGE_KEY]: "https://api.github.com" },
@@ -130,7 +130,7 @@ test("V3-21: apiBase is local-only, ignored on external settings sync, and chang
   }
 });
 
-test("V3-19: force:true keeps a live session, 401 drops connected state, gh passes --user, slow binary bounded under timeout", async () => {
+test("force:true keeps a live session, 401 drops connected state, gh passes --user, slow binary bounded under timeout", async () => {
   const app = createMockApp();
   let viewerStatus = 200;
   let viewerHits = 0;
@@ -215,7 +215,7 @@ exit 1
   }
 });
 
-test("S9-01: createTransport and createClient always send User-Agent: Orbit-Projects/0.1.0, preventing GitHub 403 administrative rejection", async () => {
+test("createTransport and createClient always send User-Agent: Orbit-Projects/0.1.0, preventing GitHub 403 administrative rejection", async () => {
   const seenAgents = [];
   const strictGitHub = await listenServer((req, res) => {
     const ua = String(req.headers["user-agent"] || "");
@@ -253,7 +253,7 @@ test("S9-01: createTransport and createClient always send User-Agent: Orbit-Proj
   }
 });
 
-test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async () => {
+test("GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async () => {
   const secretToken = "ghp_super_secret_token_do_not_leak";
   let responseSpec = { status: 403, headers: {}, text: "{}" };
   const client = github.createClient({
@@ -315,7 +315,7 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
   await assert.rejects(() => client.repo("Orbit-Labs-AI/Private"), err => err.code === "access" && err.status === 403);
 });
 
-test("S9-03: source 'auto' probes per-actor secretStorage -> gh -> git, isolates per-member device state, and supports cross-account override", async () => {
+test("source 'auto' probes per-actor secretStorage -> gh -> git, isolates per-member device state, and supports cross-account override", async () => {
   assert.deepEqual(auth.SOURCES, ["auto", "token", "gh", "git"]);
   assert.deepEqual(settings.SOURCES, ["", "auto", "token", "gh", "git"]);
   assert.equal(settings.DEFAULT_SETTINGS.source, "");
@@ -452,7 +452,7 @@ esac
   }
 });
 
-test("B-projects-01: a pasted token is kept under an id that Obsidian's secret storage accepts and comes back after a restart", async () => {
+test("a pasted token is kept under an id that Obsidian's secret storage accepts and comes back after a restart", async () => {
   const { obsidianSecretStorage, OBSIDIAN_SECRET_ID } = await import("./helpers/mock-env.mjs");
   const request = async ({ url }) => (url.endsWith("/user") ? { status: 200, headers: {}, text: JSON.stringify({ login: "Alice-2" }) } : { status: 404, headers: {}, text: "{}" });
   for (const withDelete of [true, false]) {
@@ -473,7 +473,7 @@ test("B-projects-01: a pasted token is kept under an id that Obsidian's secret s
   }
 });
 
-test("B-projects-01: a token that an older build kept under the colon id or the unscoped id still restores", async () => {
+test("a token that an older build kept under the colon id or the unscoped id still restores", async () => {
   const request = async ({ url }) => (url.endsWith("/user") ? { status: 200, headers: {}, text: JSON.stringify({ login: "alice" }) } : { status: 404, headers: {}, text: "{}" });
   const legacyColon = createMockApp();
   legacyColon._secrets.set("orbit-projects-github:alice", JSON.stringify({ base: "https://api.github.com", token: "ghp_colon_token_1234" }));
@@ -519,7 +519,7 @@ function viewerServer(login = "alice") {
   return { request, counts, setMode: next => { mode = next; } };
 }
 
-test("B-projects-04: concurrent restores share one credential read, one viewer check and one answer", async () => {
+test("concurrent restores share one credential read, one viewer check and one answer", async () => {
   const app = createMockApp();
   app.secretStorage.setSecret(auth.secretKeyFor("alice"), JSON.stringify({ base: "https://api.github.com", token: "ghp_shared_token_123" }));
   const server = viewerServer();
@@ -537,7 +537,7 @@ test("B-projects-04: concurrent restores share one credential read, one viewer c
   assert.equal(server.counts.user, 1);
 });
 
-test("B-projects-05: a transient failure backs off briefly and keeps the member connected; a definitive one locks out", async () => {
+test("a transient failure backs off briefly and keeps the member connected; a definitive one locks out", async () => {
   let clock = 1_000_000;
   const app = createMockApp();
   app.secretStorage.setSecret(auth.secretKeyFor("alice"), JSON.stringify({ base: "https://api.github.com", token: "ghp_backoff_token_1" }));
@@ -573,7 +573,7 @@ test("B-projects-05: a transient failure backs off briefly and keeps the member 
   assert.equal(await connection.restore({ ...options, force: true }), "alice", "an explicit retry bypasses the lockout");
 });
 
-test("B-projects-14: a login with characters outside GitHub's login syntax never reaches gh or git credential fill", async () => {
+test("a login with characters outside GitHub's login syntax never reaches gh or git credential fill", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-login-check-"));
   const gitPath = path.join(tmpDir, "git"), log = path.join(tmpDir, "calls.log");
   fs.writeFileSync(gitPath, `#!/bin/sh\necho called >> "${log}"\necho "password=ghp_should_not_be_read"\n`, { mode: 0o755 });
@@ -603,7 +603,7 @@ test("a clock correction does not prolong a cached local availability check", as
   assert.ok(probe() !== first);
 });
 
-test("P-projects-10: the local credential probe runs its processes once per session and actor", async () => {
+test("the local credential probe runs its processes once per session and actor", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-probe-memo-"));
   const gitPath = path.join(tmpDir, "git"), ghPath = path.join(tmpDir, "gh"), log = path.join(tmpDir, "calls.log");
   fs.writeFileSync(gitPath, `#!/bin/sh\necho git >> "${log}"\nexit 1\n`, { mode: 0o755 });
@@ -641,7 +641,7 @@ test("writeSecret reports whether the token was kept in secret storage; a null v
   assert.deepEqual([...secrets.keys()], []);
 });
 
-test("P-projects-01: the transport asks for gzip, decompresses the answer and applies the size limit to the decompressed bytes", async () => {
+test("the transport asks for gzip, decompresses the answer and applies the size limit to the decompressed bytes", async () => {
   const zlib = await import("node:zlib");
   const items = Array.from({ length: 200 }, (_, index) => ({ number: index + 1, title: `Pull request ${index + 1}`, body: "x".repeat(2000), user: { login: "alice" } }));
   const plain = Buffer.from(JSON.stringify(items));
@@ -672,7 +672,7 @@ test("P-projects-01: the transport asks for gzip, decompresses the answer and ap
   }
 });
 
-test("B-projects-17: checks count every check run of a commit, past GitHub's default page of 30", async () => {
+test("checks count every check run of a commit, past GitHub's default page of 30", async () => {
   const { checksSummary, slimCheckRun } = require("../../orbit-core/projects/entities.js");
   const sha = "a".repeat(40);
   const runs = Array.from({ length: 31 }, (_, index) => ({ id: index + 1, name: `job ${index + 1}`, status: "completed", conclusion: index === 30 ? "failure" : "success" }));
