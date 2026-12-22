@@ -1,4 +1,5 @@
 import { loadPlugin, vault } from "./load-plugin.mjs";
+import { describeApp, printsAs } from "../../orbit-testkit/print.mjs";
 
 export function memoryAdapter(initial = {}) {
   const files = new Map(Object.entries(initial));
@@ -98,6 +99,7 @@ export function collabApp({ files = {}, tree = [], identity = null, sync = null,
     saveLocalStorage: (key, value) => { if (value === null || value === undefined) local.delete(key); else local.set(key, value); },
     local,
   };
+  printsAs(app, describeApp);
   return { app, adapter, workspace, items };
 }
 
@@ -119,6 +121,7 @@ export function renameHarness({ rules = [], hidden = [], identity = null } = {})
   const harness = collabPlugin({ tree: ["Specs/", "Specs/doc.md", "Other/", "Other/note.md"], identity }, { rules, hidden });
   const { plugin } = harness;
   const records = [];
+  plugin.suite.configReady = true;
   plugin.historyExists = true;
   plugin.historyCache = [];
   plugin.vaultText = null;

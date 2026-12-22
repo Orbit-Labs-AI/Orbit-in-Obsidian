@@ -1,5 +1,6 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { EDITIONS } from "../../installer/editions.mjs";
-import { installerText, packageRelease } from "../../installer/package-release.mjs";
+import { installerText, packageRelease, zipArchive } from "../../installer/package-release.mjs";
 
 const run = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -72,9 +73,10 @@ before(() => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: !supported && "bash installer" }, () => {
-  it("packages an Orbit in Obsidian Personal release under its own tag, with its five plugins and installers that install Orbit in Obsidian Personal by default", () => {
+  it("packages an Orbit in Obsidian Personal release under its own tag, with distinct plugin archives and installers that install Orbit in Obsidian Personal by default", () => {
     const listed = readdirSync(release).sort();
-    for (const id of PERSONAL.plugins) assert.ok(listed.includes(`${id}-${LABEL}.zip`), id);
+    assert.ok(!listed.includes(`orbit-personal-${LABEL}.zip`), "the manual archive keeps its name");
+    for (const id of PERSONAL.plugins) assert.ok(listed.includes(`${id}-${LABEL}${id === "orbit-personal" ? "-plugin" : ""}.zip`), id);
     for (const id of EDITIONS.team.plugins.filter(id => !PERSONAL.plugins.includes(id))) assert.equal(listed.some(name => name.startsWith(`${id}-`)), false, id);
     assert.match(readFileSync(path.join(release, "install.sh"), "utf8"), /^EDITION_DEFAULT="personal"$/m);
     assert.match(readFileSync(path.join(release, "install.ps1"), "utf8"), /^ {2}\[string\]\$Edition = 'personal',\r?$/m);
@@ -98,6 +100,49 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.equal(netResult.code, 0, netResult.out);
     assert.deepEqual(JSON.parse(readFileSync(path.join(netTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", ...PERSONAL.plugins]);
     for (const id of PERSONAL.plugins) assert.equal(readFileSync(path.join(netTarget, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
+  });
+
+  it("does not uninstall standalone Projects or Cards without an explicit --with-network", async () => {
+    const target = vault("Personal selective uninstall", { plugins: ["other", ...PERSONAL.plugins], files: {
+      "plugins/orbit-board/main.js": "remove",
+      "plugins/orbit-tweet-card/data.json": "keep",
+      "plugins/orbit-tweet-card/main.js": "cards",
+      "plugins/orbit-projects/styles.css": "projects",
+    } });
+    const args = ["--edition", "personal", "--vault", target, "--uninstall", "--yes"];
+    const result = await install(args);
+    assert.equal(result.code, 0, result.out);
+    const config = path.join(target, ".obsidian");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(config, "community-plugins.json"))), ["other", ...PERSONAL.optionalPlugins]);
+    assert.deepEqual(tree(path.join(config, "plugins")), {
+      "orbit-tweet-card": { "data.json": "keep", "main.js": "cards" },
+      "orbit-projects": { "styles.css": "projects" },
+    });
+    const all = await install([...args, "--with-network"]);
+    assert.equal(all.code, 0, all.out);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(config, "community-plugins.json"))), ["other"]);
+    assert.deepEqual(tree(path.join(config, "plugins")), { "orbit-tweet-card": { "data.json": "keep" } });
+  });
+
+  it("keeps single-archive releases separate, points to their manual instructions and never extracts their extra files", async () => {
+    const target = vault("Personal manual");
+    const before = tree(target);
+    const manual = path.join(root, "manual");
+    mkdirSync(manual);
+    const name = "orbit-personal-" + LABEL;
+    const zip = zipArchive([
+      { name: name + "/" }, { name: name + "/install.mjs", data: "unused" },
+      { name: name + "/dist/orbit-personal/main.js", data: "manual" },
+    ]);
+    writeFileSync(path.join(manual, name + ".zip"), zip);
+    for (const withSums of [false, true]) {
+      if (withSums) writeFileSync(path.join(manual, "SHA256SUMS"), createHash("sha256").update(zip).digest("hex") + "  " + name + ".zip\n");
+      const result = await install(["--edition", "personal", "--vault", target, "--offline", manual, "--yes"]);
+      assert.notEqual(result.code, 0);
+      assert.match(result.out, /README.*install\.mjs/);
+      assert.match(result.out, withSums ? /unexpected entry/ : /no SHA256SUMS/);
+      assert.deepEqual(tree(target), before);
+    }
   });
 
   it("the installer that comes with a Personal release installs Orbit in Obsidian Personal without being told the edition", async () => {
@@ -151,5 +196,7 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.match(ps, new RegExp(`Refuses = @\\(${PERSONAL.refuses.map(id => `'${id}'`).join(", ")}\\)`));
     assert.match(ps, /if \(\$teamReason -and \$Edition -ne 'team'\) \{ Stop-Install/);
     assert.match(ps, /foreach \(\$id in \$Refuses\) \{/);
+    assert.match(ps, /\$Plugins = if \(-not \$WithNetwork -and \$info\.Contains\('DefaultPlugins'\)\)/);
+    assert.ok(ps.includes("README") && ps.includes("install.mjs"));
   });
 });

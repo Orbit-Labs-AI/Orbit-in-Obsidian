@@ -1,17 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-import { DEFAULT_MEMORY_LIMIT_MB, GUARD_EXIT_SIGNAL, MEMORY_LIMIT_VARIABLE, memoryLimitMb } from "../process-guard.mjs";
+import { DEFAULT_MEMORY_LIMIT_MB, GUARD_EXIT_SIGNAL, MEMORY_LIMIT_VARIABLE, WATCH_EVERY_MS, memoryLimitMb } from "../process-guard.mjs";
 
 const GUARD = pathToFileURL(path.resolve(import.meta.dirname, "../process-guard.mjs")).href;
 const PLANTED_LIMIT_MB = 260;
 const PLANTED_CEILING_MB = 900;
+const STARTS_WITHIN_MS = 30_000;
 const ENDS_WITHIN_MS = 15_000;
 
 function planted(t, body) {
@@ -71,7 +72,7 @@ describe("the guard of a test process", () => {
   });
 
   it("ends a process whose parent is gone, as after an alarm that killed only the outer one", { skip: process.platform === "win32" }, async t => {
-    const file = planted(t, "it(\"waits for an hour\", async () => { await new Promise(resolve => setTimeout(resolve, 3_600_000)); });");
+    const file = planted(t, "it(\"waits for an hour\", async () => { (await import(\"node:fs\")).writeFileSync(import.meta.filename + \".runs\", \"\"); await new Promise(resolve => setTimeout(resolve, 3_600_000)); });");
     const outer = spawn(process.execPath, ["-e", `
       const child = require("node:child_process").spawn(process.execPath, [${JSON.stringify(file)}], { stdio: "ignore" });
       console.log(child.pid);
@@ -79,7 +80,8 @@ describe("the guard of a test process", () => {
     `], { env: environment(), stdio: ["ignore", "pipe", "inherit"] });
     const inner = Number(await new Promise(resolve => outer.stdout.once("data", chunk => resolve(String(chunk).trim()))));
     t.after(() => { for (const pid of [outer.pid, inner]) if (alive(pid)) process.kill(pid, "SIGKILL"); });
-    await delay(700);
+    for (let waited = 0; !existsSync(`${file}.runs`) && waited < STARTS_WITHIN_MS; waited += 50) await delay(50);
+    await delay(3 * WATCH_EVERY_MS);
     assert.ok(alive(inner), "it runs while its parent lives");
     outer.kill("SIGKILL");
     for (let waited = 0; alive(inner) && waited < ENDS_WITHIN_MS; waited += 100) await delay(100);

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { loadLocal, createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
+const { describeApp, describeDocument, describeElement, describeHost, printsAs } = require("../../../orbit-testkit/print.mjs");
 
 const SOURCE_DIR = path.resolve(__dirname, "../../src");
 const RUNTIME_HOST = pathToFileURL(path.resolve(__dirname, "../../../orbit-core/test/helpers/runtime-host.mjs")).href;
@@ -20,7 +21,7 @@ class Element {
     this.hidden = false;
     this.disabled = false;
     this.style = { setProperty() {} };
-    this.ownerDocument = doc || { createElement: () => new Element() };
+    this.ownerDocument = doc || printsAs({ createElement: () => new Element() }, describeDocument);
     const element = this;
     this.classList = {
       add(...names) { element.className = [...new Set(`${element.className} ${names.join(" ")}`.trim().split(/\s+/))].join(" "); },
@@ -47,6 +48,7 @@ class Element {
   createDiv(options) { return this.createEl("div", options); }
   createSpan(options) { return this.createEl("span", options); }
 }
+printsAs(Element, describeElement);
 
 class TFile {
   constructor(filePath, stat = { mtime: 1000, size: 10 }) {
@@ -300,6 +302,7 @@ async function createIdentityHost(options = {}) {
     loadLocalStorage: key => state.storage.has(key) ? JSON.parse(state.storage.get(key)) : null,
     saveLocalStorage: (key, value) => { if (value === null || value === undefined) state.storage.delete(key); else state.storage.set(key, JSON.stringify(value)); },
   };
+  printsAs(app, describeApp);
   const i18n = loadLocal(path.resolve(SOURCE_DIR, "../../orbit-core/runtime/i18n.js"), obsidian);
   const journalModule = {
     Journal: services.Journal,
@@ -354,6 +357,7 @@ async function createIdentityHost(options = {}) {
     count(name) { return triggers.filter(entry => entry.name === name).length; },
     resolveModule: resolve,
   };
+  printsAs(host, describeHost);
   return host;
 }
 

@@ -660,6 +660,24 @@ describe("orbit-core ui/timeline: composer", () => {
     assert.deepEqual(base.leftovers(), { documentListeners: 0, windowListeners: 0, observers: 0, frames: 0, timers: 0 });
   });
 
+  it("a sent reply clears its own editor without deleting a newer draft saved by another panel", async () => {
+    const base = setup();
+    const { app, draftOf } = draftStorage(base);
+    const first = replyBox(base, { app, draftKey: "item" });
+    typeInto(first.composer, "sent", base.Event);
+    press(first.composer);
+    await base.clock.advance(SLOW_MS);
+    const second = replyBox(base, { app, draftKey: "item" });
+    typeInto(second.composer, "second draft", base.Event);
+    second.composer.dispose();
+    assert.equal(draftOf("item"), "second draft");
+    first.writes[0].resolve({ id: 1 });
+    await base.clock.drain();
+    assert.equal(first.composer.value, "");
+    first.composer.dispose();
+    assert.equal(draftOf("item"), "second draft");
+  });
+
   it("a post that succeeds after the panel closed takes only the draft it sent, not a newer one", async () => {
     for (const newer of [false, true]) {
       const base = setup();
