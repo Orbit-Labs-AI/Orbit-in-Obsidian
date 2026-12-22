@@ -2,7 +2,7 @@
 
 const { parsePersonalTasks, stableJson } = require("../../orbit-core/collab/task-note-format");
 const { readableTaskNote, recordedTask } = require("../../orbit-core/collab/task-note-merge");
-const { assertCanEdit, canEdit } = require("../../orbit-core/collab/permissions");
+const { assertCanEdit, canEdit, configurePermissions } = require("../../orbit-core/collab/permissions");
 const { assertRelations } = require("../../orbit-collab-core/task-relations");
 
 const STAMPS = new Set(["updatedAt", "updatedBy"]);
@@ -23,7 +23,8 @@ function changesOf({ record, before, edit, after }) {
   return tasksIn(before).filter(concerns).map(task => ({ task: asRecord(task), patch: key ? { [key]: null } : {} }));
 }
 
-function refusalOf({ actor, ...choice }) {
+function refusalOf({ actor, isAdmin, ...choice }) {
+  configurePermissions({ isAdmin });
   for (const { task, patch } of changesOf(choice)) {
     try { assertCanEdit(task, actor, patch); }
     catch {
@@ -34,7 +35,8 @@ function refusalOf({ actor, ...choice }) {
   return null;
 }
 
-function assertRelationsKept(before, after, { actor, others }) {
+function assertRelationsKept(before, after, { actor, isAdmin, others }) {
+  configurePermissions({ isAdmin });
   const tasks = () => { const own = tasksIn(after).map(asRecord), known = new Set(own.map(task => task.id)); return [...own, ...others().filter(task => !known.has(task.id))]; };
   for (const { task, patch } of changedTasks(before, after)) assertRelations(task, { ...task.values, ...patch }, task.values, { actor, tasks });
 }

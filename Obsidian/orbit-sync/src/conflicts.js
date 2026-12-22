@@ -4,7 +4,6 @@ const { Modal, Notice } = require("obsidian");
 const { isDeepStrictEqual } = require("node:util");
 const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
-const { configurePermissions } = require("../../orbit-core/collab/permissions");
 const { OPEN_NOTE_CHANGED, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const kit = require("../../orbit-core/ui/ui-kit");
@@ -17,7 +16,6 @@ registerCatalogs([
   require("../../orbit-core/locales/shared/controls"),
   require("../../orbit-core/locales/shared/overlay"),
   require("../../orbit-core/locales/shared/loading"),
-  require("../../orbit-core/locales/shared/task-relations"),
 ]);
 
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
@@ -132,10 +130,10 @@ class ConflictStore {
       plugin, app: plugin.app, records: new Map(), files: new Map(), loaded: false,
       resolving: new Map(), positions: new WeakMap(), runningLoad: null, queuedLoad: null, removedDuringLoad: null,
     });
-    configurePermissions({ isAdmin: login => this.identity?.isAdmin?.(login) === true });
   }
   get identity() { return this.app.plugins?.plugins?.["orbit-identity"]?.api; }
   get actor() { return this.plugin.selfLogin?.() || ""; }
+  get who() { return { actor: this.actor, isAdmin: login => this.identity?.isAdmin?.(login) === true }; }
   get folder() { return this.plugin.conflictFolder(); }
   load() {
     if (this.queuedLoad) return this.queuedLoad;
@@ -191,13 +189,13 @@ class ConflictStore {
     const raw = await this.app.vault.adapter.read(rec.path), text = normalized(raw);
     if (!text.includes(TASKS)) return null;
     const edit = rec.theirs || !rec.copyPath ? this.editFor(rec, "theirs", text, raw) : null;
-    return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), actor: this.actor });
+    return taskConflicts().refusalOf({ record: rec, before: text, edit, after: edit && spliced(text, edit), ...this.who });
   }
   assertTaskEdits(rec, text, edit, next) {
-    const { readableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, actor: this.actor });
+    const { readableTaskNote, refusalOf, assertRelationsKept } = taskConflicts(), refused = refusalOf({ record: rec, before: text, edit, after: next, ...this.who });
     if (refused) throw new Error(refusalText(refused));
     if (readableTaskNote(text) && !readableTaskNote(next)) throw new Error(t("This version would break the task list of the note, so nothing was changed. Open the note and edit it by hand."));
-    try { assertRelationsKept(text, next, { actor: this.actor, others: () => this.identity?.list?.("task") || [] }); }
+    try { assertRelationsKept(text, next, { ...this.who, others: () => this.identity?.list?.("task") || [] }); }
     catch (err) { throw new Error(t("{reason} Nothing was changed, and the conflict stays open.", { reason: t(err.message, err.values) })); }
   }
   async whyNot(rec) {

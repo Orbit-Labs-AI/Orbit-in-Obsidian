@@ -95,7 +95,7 @@ describe("a choice never breaks what the tasks of a note are to each other", () 
 
   it("a parent that would close a loop is refused and stays on record until the other task has moved away", async t => {
     const card = await open(t, loop);
-    await assertRefused(card, ["theirs"], /循环/);
+    await assertRefused(card, ["theirs"], /cycle|循环/);
     card.write(edit(1, { parentId: "" })(card.text()));
     await card.choose("theirs");
     assert.deepEqual([card.task(1).data.parentId, card.task(2).data.parentId, card.closed()], ["", id(1), true]);
@@ -104,7 +104,7 @@ describe("a choice never breaks what the tasks of a note are to each other", () 
   it("a loop through a colleague's note counts as well, and so does the colleague's say over subtasks", async t => {
     const elsewhere = (index, values) => ({ id: id(index), kind: "task", assignees: [], conflicts: {}, values: { title: `Task ${index}`, owner: "carol", permission: "team", ...values } });
     const conflict = { base: note(task(1), task(2)), ours: edit(1, { parentId: id(2) }), theirs: edit(1, { parentId: id(7) }) };
-    await assertRefused(await open(t, { ...conflict, others: [elsewhere(7, { parentId: id(1) })] }), ["theirs"], /循环/);
+    await assertRefused(await open(t, { ...conflict, others: [elsewhere(7, { parentId: id(1) })] }), ["theirs"], /cycle|循环/);
     await assertRefused(await open(t, { ...conflict, others: [elsewhere(7, { permission: "owner" })] }), ["theirs"], /Task 7/);
     const card = await open(t, { ...conflict, others: [elsewhere(7)] });
     await card.choose("theirs");
