@@ -147,6 +147,28 @@ test("a card with a reply under way stays in its section when it is read elsewhe
   same(view.contentEl.querySelector('[data-pane="discussions"] ' + CARD), null, "the card has left Discussions");
 }));
 
+test("a reply that is started on a read card stays with it in Read", () => scene({}, async ({ card, field, reply, plugin, redraw, thread }, env) => {
+  plugin.setPaneOpen("activity", "read", true);
+  plugin.markActivity([hex(8)], true);
+  await env.advance(1500);
+  assert.equal(card().closest("[data-pane]").dataset.pane, "read");
+  const input = reply("One more thing");
+  thread.state = "resolved";
+  await redraw();
+  assert.equal(card().closest("[data-pane]").dataset.pane, "read");
+  same(field(), input, "the reply field is the same element");
+}));
+
+test("why another action of the card failed goes under the card, not into the reply under way", () => scene({}, async ({ card, reply, plugin, redraw, thread }, env) => {
+  reply("Half a sentence");
+  plugin.markActivity = () => new Promise((resolve, refuse) => setTimeout(() => refuse(new Error("This page is no longer available.")), 1500));
+  card().querySelector('[data-action="archive"]').click();
+  thread.state = "resolved";
+  await redraw();
+  assert.equal(card().querySelector(".orbit-notify-composer [role=alert]").textContent, "");
+  assert.notEqual(card().querySelector(":scope > .orbit-notify-main > [role=alert]").textContent, "");
+}));
+
 test("the send key posts a reply once, however often it is pressed or repeats while the post runs, and the Send button shares the guard", () => scene({
   add: (request, posted) => new Promise(resolve => setTimeout(() => { posted.push(request); resolve({ ok: true }); }, 300)),
 }, async ({ card, field, reply, key, posted }, env) => {

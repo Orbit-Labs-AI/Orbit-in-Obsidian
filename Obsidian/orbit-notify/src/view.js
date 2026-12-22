@@ -566,7 +566,7 @@ class ReminderView extends ItemView {
   sayOn(error, text) {
     const key = error.dataset.row || "";
     if (text && key) this.rowErrors.set(key, text); else this.rowErrors.delete(key);
-    const line = error.isConnected ? error : key && qs(rowsOf(this.shell?.list).find(row => row.dataset.key === key), ".orbit-notify-row-error");
+    const line = error.isConnected ? error : key && qs(rowsOf(this.shell?.list).find(row => row.dataset.key === key), ".orbit-notify-row-error[data-row]");
     if (line) line.textContent = text;
     else if (text) { this.viewError = text; void this.render(true); }
   }
@@ -687,7 +687,7 @@ class ReminderView extends ItemView {
     if (cached && sameDeps(cached.deps, deps)) return cached.groups;
     const { sections, last } = PANES[data.tab], groups = new Map([...sections, last].map(id => [id, []]));
     if (data.tab === "todo") { for (const r of data.todo) groups.get(todoSection(r) || "tasks").push(r); groups.get(last).push(...data.archived); }
-    else for (const e of data.activity) groups.get(e.read && !this.replies.opened(data.actor, commentRef(e)?.topicId) ? last : activitySection(e))?.push(e);
+    else for (const e of data.activity) groups.get(e.read && !this.replies.keepsPlace(data.actor, commentRef(e)?.topicId) ? last : activitySection(e))?.push(e);
     this.groupsMemo.set(data.tab, { deps, groups });
     return groups;
   }

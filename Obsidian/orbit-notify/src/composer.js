@@ -13,8 +13,10 @@ class ReplyDrafts {
   key(actor, topicId) { return `${actor}\0${topicId}`; }
   get(actor, topicId) { return this.byThread.get(this.key(actor, topicId)) || null; }
   opened(actor, topicId) { const draft = this.get(actor, topicId); return draft?.open ? draft : null; }
-  start(actor, topicId, target) {
-    const draft = Object.assign(this.get(actor, topicId) || { actor, topicId, text: "", at: this.now() }, target, { open: true });
+  start(actor, topicId, target, unread) {
+    const draft = this.get(actor, topicId) || { actor, topicId, text: "", at: this.now(), open: false };
+    if (!draft.open) draft.keepsPlace = unread;
+    Object.assign(draft, target, { open: true });
     this.byThread.set(this.key(actor, topicId), draft);
     this.revision++;
     return draft;
@@ -29,10 +31,10 @@ const draftsOf = plugin => (plugin.replies ||= new ReplyDrafts());
 class ReplyBoxes {
   constructor(view) { this.view = view; this.boxes = new Map(); }
   get drafts() { return draftsOf(this.view.plugin); }
-  opened(actor, topicId) { return Boolean(topicId) && Boolean(this.drafts.opened(actor, topicId)); }
+  keepsPlace(actor, topicId) { return Boolean(topicId) && this.drafts.opened(actor, topicId)?.keepsPlace === true; }
   reply({ actor, topicId, comment, row, before, roster }) {
     const target = { commentId: comment.id, name: displayName(comment.author, roster), about: plainText(comment.body, 80) };
-    const box = this.boxOf(this.drafts.start(actor, topicId, target), before.ownerDocument);
+    const box = this.boxOf(this.drafts.start(actor, topicId, target, !row.read), before.ownerDocument);
     box.show(row, comment.id);
     if (!box.el.isConnected) before.parentNode.insertBefore(box.el, before);
     box.field.focus();
