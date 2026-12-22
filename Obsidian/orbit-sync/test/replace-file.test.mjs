@@ -11,9 +11,9 @@ const NOTE = "notes/a.md", NEW = "scratch/new/a.md", OLD = "scratch/old/a.md";
 const FILES = { [NOTE]: "the old text\n", [NEW]: "the new text\n" };
 const NEVER_LINKS = ["ENOTSUP", "EPERM", "EXDEV"];
 
-const swap = (disk, { fresh = NEW, expected = FILES[NOTE] } = {}) => replaceFile(disk.fs.promises, {
+const swap = (disk, { fresh = NEW, expected = FILES[NOTE], missing = true } = {}) => replaceFile(disk.fs.promises, {
   file: disk.at(NOTE), fresh: fresh && disk.at(fresh), claim: disk.at(OLD),
-  holds: async claimed => (await disk.fs.promises.readFile(claimed, "utf8")) === expected,
+  holds: async taken => (taken === null ? missing : (await disk.fs.promises.readFile(taken, "utf8")) === expected),
 });
 const everywhere = disk => disk.paths().map(name => disk.text(name));
 
@@ -43,6 +43,12 @@ describe("a file that is replaced", () => {
     assert.equal(await swap(disk, { fresh: null }), true, "it is gone already");
     assert.equal(await swap(disk), true);
     assert.equal(disk.text(NOTE), FILES[NEW]);
+  });
+
+  it("stays away when it is missing and the caller does not expect that", async () => {
+    const disk = createMemoryDisk({ [NEW]: FILES[NEW] });
+    assert.equal(await swap(disk, { missing: false }), false);
+    assert.deepEqual(disk.tree(), { [NEW]: FILES[NEW] });
   });
 
   it("stays as it is, down to the same file, when it holds something else", async () => {

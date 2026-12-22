@@ -37,21 +37,27 @@ async function occupy(fs, from, to) {
 
 async function place(fs, from, to) { if (await occupy(fs, from, to)) await fs.unlink(from).catch(() => {}); }
 
-async function replaceFile(fs, { file, fresh = null, claim, holds }) {
+async function replaceFile(fs, { file, fresh = null, claim, holds, retire = taken => fs.unlink(taken) }) {
   await fs.mkdir(nodePath.dirname(claim), { recursive: true });
   let claimed = true, doubled = false;
   try { await move(fs, file, claim); } catch (err) { if (!isGone(err)) throw err; claimed = false; }
   try {
-    if (claimed && !await holds(claim)) throw Object.assign(new Error("The file holds something else."), { code: "EEXIST" });
+    if (!await holds(claimed ? claim : null)) throw Object.assign(new Error("The file holds something else."), { code: "EEXIST" });
     if (fresh) doubled = await occupy(fs, fresh, file);
   } catch (err) {
     if (claimed) await place(fs, claim, file).catch(again => { if (!isTaken(again)) throw again; });
     if (isTaken(err)) return false;
     throw err;
   }
-  if (claimed) await fs.unlink(claim);
+  if (claimed) await retire(claim);
   if (doubled) await fs.unlink(fresh).catch(() => {});
   return true;
 }
 
-module.exports = { replaceFile, place, sameFile, isGone, isTaken, isThere };
+async function removeEmptyFolders(fs, root, p) {
+  for (let parts = p.split("/").slice(0, -1); parts.length; parts.pop()) {
+    try { await fs.rmdir(nodePath.join(root, ...parts)); } catch { return; }
+  }
+}
+
+module.exports = { replaceFile, place, move, sameFile, isGone, isTaken, isThere, removeEmptyFolders };
