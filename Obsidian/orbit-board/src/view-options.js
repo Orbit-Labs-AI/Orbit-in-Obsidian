@@ -747,7 +747,7 @@ const viewOptions = {
     const one = l => (l || []).length === 1 ? l[0] : "";
     return {
       filters: {
-        assignee: this.state.filters.assignee,
+        assignee: this.tabMember("tasks"),
         status: one(f.status),
         priority: one(f.priority),
         label: one(f.labels),
@@ -767,7 +767,7 @@ const viewOptions = {
       const v = rec.values;
       const f = v.filters || {};
       const split = s => String(s || "").split("\n").map(i => i.trim()).filter(Boolean);
-      this.state.filters.assignee = typeof f.assignee === "string" ? f.assignee : "";
+      const assignee = typeof f.assignee === "string" ? f.assignee : "";
       this.state.filters.query = typeof f.query === "string" ? f.query : "";
       this.state.filters.cycle = typeof f.cycle === "string" ? f.cycle : "";
       const next = { status: split(f.status), priority: split(f.priority), labels: split(f.label), project: split(f.project) };
@@ -775,10 +775,8 @@ const viewOptions = {
       if (v.groupBy === "status" || v.groupBy === "assignee") this.setOpt("groupBy", v.groupBy, "tasks");
       if (SHARED_SORTS.includes(v.sortBy)) this.setOpt("sort", v.sortBy, "tasks");
       this.searchControl.set(this.state.filters.query);
-      if (this.mode !== "tasks") {
-        this.selectTab("tasks", this.state.filters.assignee);
-        return;
-      }
+      this.selectTab("tasks", assignee);
+      return;
     }
     this.renderData();
   },
