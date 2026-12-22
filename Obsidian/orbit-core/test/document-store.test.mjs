@@ -178,6 +178,7 @@ describe("a page's permission, editors and other facts in the shared records", (
     const bob = openDevice(vault, "bob", { admins: ["carol"], adminsKnown: () => known });
     await turns();
     assert.equal(readDocument(bob.app, PLAN).state, "loading");
+    assert.equal(readDocument(bob.app, "Notes/Other.md").state, "loading");
     known = true;
     bob.emit("orbit-identity:changed");
     assert.deepEqual([readDocument(bob.app, PLAN).state, permissionOn(bob), bob.told], ["ready", "owner", [null]]);
@@ -251,6 +252,18 @@ describe("a page's permission, editors and other facts in the shared records", (
     gate.resolve("---\nOwner: alice\ntags: a\ntags: a\n---\n");
     await turns();
     assert.deepEqual([page().owner, page().permission], ["bob", "team"]);
+  });
+
+  it("after the maintainer file fails, pages without a policy are available but policy writes still wait", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { adminsKnown: () => false, adminsUnavailable: () => true }));
+    t.after(() => alice.close());
+    assert.equal(readDocument(alice.app, PLAN).state, "ready");
+    await assert.rejects(save(alice, PLAN, { permission: "owner" }), refusedAs("NOT_READY"));
+    vault.put(fileOf("carol"), lineOf("carol", PLAN, { permission: "owner" }));
+    await taskStoreOf(alice.app).reload();
+    assert.equal(readDocument(alice.app, PLAN).waitingForAdmins, true);
+    assert.deepEqual(alice.told, [null, null]);
   });
 
   it("without Identity a page's own properties count, and while Identity is loading every page is restricted", () => {
@@ -540,6 +553,33 @@ describe("writing the records", () => {
     await assert.rejects(save(alice, PLAN, { permission: "team" }), refusedAs("CONFLICT"));
     assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
     await alice.close();
+  });
+
+  for (const operation of ["save", "handover"]) it("a " + operation + " is refused when the account switches during the rename check", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { admins: ["carol"] }));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    const head = alice.git.head;
+    alice.git.head = async () => { alice.actor = "carol"; return head(); };
+    const pending = operation === "save" ? save(alice, PLAN, { permission: "team" }) : taskStoreOf(alice.app).ownerChanged(PLAN, "alice", "bob");
+    await assert.rejects(pending, refusedAs("CONFLICT"));
+    assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
+  });
+
+  for (const when of ["before the event is handled", "before a busy disk recovers"]) it("a rename keeps its author when the account switches " + when, async t => {
+    const vault = createVault({ pages: byAlice() }), alice = await ready(openDevice(vault, "alice"));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    vault.hooks.before = op => { if (op === "append") failing("EBUSY"); };
+    renamePage(vault, alice, PLAN, MOVED);
+    if (when === "before a busy disk recovers") await turns();
+    alice.actor = "bob";
+    await turns();
+    assert.equal(vault.lines().length, 1);
+    vault.hooks.before = null;
+    await taskStoreOf(alice.app).reload();
+    assert.deepEqual(vault.lines().map(line => [line.op, line.actor]), [["update", "alice"], ["move", "alice"]]);
   });
 
   it("a change of a page that has moved away or gone before it is written is refused, so that no restriction stays behind", async () => {

@@ -15,24 +15,11 @@
     ]
   },
   "import-cycle": {
-    "orbit-collab-core/document-identity.js": [
-      "requires ./document-lifecycle"
-    ],
-    "orbit-collab-core/document-lifecycle.js": [
-      "requires ./lifecycle-service"
-    ],
-    "orbit-collab-core/document-survey.js": [
-      "requires ./document-identity"
-    ],
     "orbit-collab-core/history-compact.js": [
       "requires ./history-store"
     ],
     "orbit-collab-core/history-store.js": [
       "requires ./history-compact"
-    ],
-    "orbit-collab-core/lifecycle-service.js": [
-      "requires ./document-identity",
-      "requires ./document-survey"
     ]
   },
   "kit-control-class": {

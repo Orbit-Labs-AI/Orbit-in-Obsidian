@@ -33,6 +33,7 @@ const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc,
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
 const readable = (err, win, fallback, event, data) => readableError(err, cause => reportUncaught(win, cause, event, data)) || fallback;
 const loadErrText = (err, win, data) => readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data);
+const saveErrText = (err, win) => readable(err, win, t("Not saved."), SAVE_FAILED_EVENT);
 
 function timersOf(node) {
   const v = node?.ownerDocument?.defaultView;
@@ -304,7 +305,7 @@ function markFailed(node, { retry, message } = {}) {
   mk(mark, "span", "orbit-ui-mark-failed-text", message ? String(message) : t("Not saved."));
   if (typeof retry === "function") {
     retryButton(mark, retry, err => {
-      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: readable(err, node.ownerDocument.defaultView, t("Not saved."), SAVE_FAILED_EVENT) });
+      if (node.classList.contains("is-failed") || node.classList.contains("is-pending")) markFailed(node, { retry, message: saveErrText(err, node.ownerDocument.defaultView) });
     }, { onSlow: () => {} });
   }
 }
@@ -439,5 +440,5 @@ function loadSurface(surface, { skeleton: skeletonSpec, render, renderEmpty, ren
 module.exports = {
   LOAD_QUIET_FAILED_EVENT, BUSY_DELAY_MS, PROGRESS_DELAY_MS, SLOW_NOTICE_MS,
   REVEAL_STAGGER_MS, REVEAL_MAX_NODES, REVEAL_DURATION_MS, SKELETON_SHAPES, SKELETON_MAX_ITEMS, STATUS_TONES,
-  skeleton, progressLine, reveal, runBusy, statusLine, markPending, markFailed, clearMark, loadSurface,
+  skeleton, progressLine, reveal, runBusy, statusLine, markPending, markFailed, clearMark, loadSurface, saveErrText,
 };

@@ -227,7 +227,7 @@ class ListPicker extends Modal {
     this.counted();
     try { await this.options.onApply?.(value); this.close(); }
     catch (err) {
-      const msg = t(err?.message || String(err));
+      const msg = require("./loading").saveErrText(err, this.contentEl.ownerDocument.defaultView);
       if (this.dismissed) new Notice(msg);
       else { this.error.textContent = msg; this.error.hidden = false; }
     } finally { this.busy = false; this.list.removeAttribute("aria-busy"); if (this.count) this.counted(); }

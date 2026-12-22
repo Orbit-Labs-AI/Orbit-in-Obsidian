@@ -337,14 +337,21 @@ class MaintenanceModal extends ReportModal {
         button(actions, t("Review {count} item(s)", { count: report.counts.leak }), async () => {
           const impact = await service.settleImpact({});
           const choices = await require("../../orbit-collab-core/lifecycle-dialog").openImpactDialog(service, { action: "archive", paths: [], impact, mode: "settle" });
-          if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
+          if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false, shown: impact }); this.show(await status(this.plugin)); });
         }, { primary: true });
       }
       const partial = (report.findings || []).filter(f => f.type === "partial-operation");
       if (partial.length) {
         button(actions, t("Try again ({count})", { count: partial.length }), () => this.run(async () => {
-          for (const f of partial) { try { await service.retry(f.operation); } catch {} }
+          const failures = [];
+          for (const f of partial) {
+            try {
+              const result = await service.retry(f.operation);
+              if (result.state === "partial") failures.push(...result.errors.map(e => t(e.error)));
+            } catch (error) { failures.push(messageOf(error)); }
+          }
           this.show(await status(this.plugin));
+          if (!this.closed && failures.length) banner(this.section(), "warning", t("Done with problems: {errors}", { errors: [...new Set(failures)].slice(0, 3).join("; ") }));
         }), { primary: !report.counts.leak });
       }
       button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });

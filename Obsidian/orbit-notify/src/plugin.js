@@ -1245,6 +1245,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       chipOf(PRIORITY, tk.values?.priority, add);
     }
+    if (live && dec && (row.category === "vote" || row.category === "decision-edited")) {
+      facts.voteShown = dec.values;
+      facts.item = dec.values.title;
+    }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
     if (vote?.result?.incomplete) facts.voteRequested = this.ballotCache.todos(dec, vote, actor).some(todo => todo.category === row.category);
     if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
@@ -1423,11 +1427,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
   submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }
   setDue(a, api, id, due, { due: from }) { return this.updateTask(a, api, id, { due }, { due: from }); }
-  async castVote(actor, api, id, choices) {
+  async castVote(actor, api, id, choices, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
     const dec = this.decisionsApi();
     if (typeof dec?.vote !== "function") throw new Error("Update and enable Orbit Decisions to vote here.");
-    await dec.vote(id, choices);
+    try { await dec.vote(id, choices, { shown }); }
+    catch (error) { this.changed(); throw error; }
   }
   async openInbox() {
     if (!this.active) return;

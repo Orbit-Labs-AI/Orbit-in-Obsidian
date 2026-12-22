@@ -4,14 +4,123 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createMockObsidian, loadDecisionModule } = require("./helpers/mock-env.cjs");
 
-const { VoteDraft, answered } = loadDecisionModule("vote-draft.js", createMockObsidian());
+const { VoteDraft } = loadDecisionModule("vote-draft.js", createMockObsidian());
 const VOTE = {
   title: "Which approach?", options: [{ id: "a", label: "First" }, { id: "b", label: "Second" }], mode: "single", allowOther: true,
   eligible: ["alice", "bob"], quorum: 1, closesAt: "", rationale: "Saved",
 };
 const begin = (name, values = VOTE) => { const draft = new VoteDraft("vote", "alice"); return { draft, section: draft.begin(name, values) }; };
+const own = (revision, choices, otherText = "", more = {}) => ({ heads: [revision], conflicts: {}, values: { choices, otherText, withdrawn: false }, ...more });
+const over = (sent, outcome, record = null) => Object.assign(sent, { over: outcome, ...(record ? { revision: ballotOf(record).ballot.revision } : {}) });
+const ballotOf = record => { const { draft, section } = begin("ballot", record); return { draft, ballot: section }; };
 
-describe("what a member has not saved in a vote", () => {
+describe("what is written is what stood in the fields when Save was pressed", () => {
+  it("words typed after the press are not in it and stay for the next Save", () => {
+    const { draft, section } = begin("context");
+    section.typed.rationale = "First";
+    const sent = section.press();
+    section.typed.rationale = "First and more";
+    assert.deepEqual(sent.values, { rationale: "First" });
+    over(sent, "saved");
+    draft.meet({ ...VOTE, rationale: "First" });
+    assert.deepEqual([draft.context?.typed.rationale, section.base.rationale, section.dirty], ["First and more", "First", true]);
+    assert.deepEqual(section.press().values, { rationale: "First and more" });
+  });
+
+  it("it holds only the fields that the member changed, so a change of another field from elsewhere is not taken back", () => {
+    const { draft, section } = begin("definition");
+    section.typed.title = "Asked here";
+    const sent = section.press();
+    draft.meet({ ...VOTE, quorum: 2 });
+    assert.deepEqual([sent.values, section.blocks(sent), section.typed.quorum], [{ title: "Asked here" }, false, "2"]);
+  });
+
+  it("a newer version of one of its fields blocks it, and taking that version takes the field out of it", () => {
+    const { draft, section } = begin("definition"), newer = { ...VOTE, title: "Asked elsewhere" };
+    Object.assign(section.typed, { title: "Asked here", quorum: "3" });
+    const sent = section.press();
+    draft.meet(newer);
+    assert.equal(section.blocks(sent), true);
+    section.takeNewer("title", newer);
+    draft.meet(newer);
+    assert.deepEqual([section.blocks(sent), sent.values, section.typed.title], [false, { quorum: "3" }, "Asked elsewhere"]);
+  });
+
+  it("a newer version of a field that was typed only after the press does not block it", () => {
+    const { draft, section } = begin("definition");
+    section.typed.title = "Asked here";
+    const sent = section.press();
+    section.typed.quorum = "3";
+    draft.meet({ ...VOTE, quorum: 2 });
+    assert.deepEqual([section.newer, section.blocks(sent)], [["quorum"], false]);
+  });
+});
+
+describe("the base moves only when the write has succeeded, and to exactly what was sent", () => {
+  for (const name of ["context", "definition"]) it(`the old wording typed while the ${name} is being saved is a new change, whichever is seen first, the record or the end of the write`, () => {
+    const field = name === "context" ? "rationale" : "title", saved = { ...VOTE, [field]: "Changed" };
+    for (const recordFirst of [true, false]) {
+      const { draft, section } = begin(name), before = section.typed[field];
+      section.typed[field] = "Changed";
+      const sent = section.press();
+      section.typed[field] = before;
+      assert.equal(draft.unsaved, true, "the closing dialog still has something to keep");
+      draft.meet(VOTE);
+      assert.deepEqual([draft[name] === section, section.base[field], section.typed[field]], [true, before, before]);
+      if (recordFirst) draft.meet(saved);
+      over(sent, "saved");
+      draft.meet(saved);
+      assert.deepEqual([draft[name] === section, section.base[field], section.typed[field], section.newer], [true, "Changed", before, []]);
+      assert.deepEqual(section.press().values, { [field]: before });
+    }
+  });
+
+  it("a write that fails moves nothing: the typed words are still unsaved, and the old wording is no change", () => {
+    for (const [later, unsaved] of [["Changed", true], ["Saved", false]]) {
+      const { draft, section } = begin("context");
+      section.typed.rationale = "Changed";
+      const sent = section.press();
+      section.typed.rationale = later;
+      over(sent, "refused");
+      draft.meet(VOTE);
+      assert.deepEqual([draft.context === section, section.base.rationale, section.typed.rationale, draft.unsaved], [true, "Saved", later, unsaved]);
+    }
+  });
+
+  it("two saves in a row land one after the other", () => {
+    const { draft, section } = begin("context");
+    section.typed.rationale = "One";
+    const first = section.press();
+    section.typed.rationale = "Saved";
+    const second = section.press();
+    assert.deepEqual(second.values, { rationale: "Saved" });
+    over(first, "saved");
+    draft.meet({ ...VOTE, rationale: "One" });
+    assert.deepEqual([section.base.rationale, section.dirty], ["One", true]);
+    over(second, "saved");
+    draft.meet(VOTE);
+    assert.equal(draft.context, null);
+  });
+});
+
+describe("a draft leaves only when it equals its base or its author throws it away", () => {
+  it("a form ends with the save that leaves nothing different in it, and not by typing the saved words again", () => {
+    const { draft, section } = begin("context");
+    section.typed.rationale = "Sent";
+    const sent = section.press();
+    section.typed.rationale = "Sent and more";
+    over(sent, "saved");
+    draft.meet({ ...VOTE, rationale: "Sent" });
+    section.typed.rationale = "Sent";
+    draft.meet({ ...VOTE, rationale: "Sent" });
+    assert.equal(draft.context, section, "taking the later words back does not close the form");
+    assert.equal(draft.unsaved, false);
+    section.typed.rationale = "Sent again";
+    over(section.press(), "saved");
+    draft.meet({ ...VOTE, rationale: "Sent again" });
+    assert.equal(draft.context, null);
+  });
+
   it("a field that only others changed follows them, and one that both changed keeps the typed text and is named", () => {
     const { draft, section } = begin("definition");
     section.typed.title = "Asked here";
@@ -22,9 +131,9 @@ describe("what a member has not saved in a vote", () => {
     assert.equal(section.dirty, true);
   });
 
-  it("the same words from another device, another order of voters, spaces around a text and an empty option are no difference", () => {
+  it("the same words from another device, another order of voters, other spaces in an option and an empty option are no difference", () => {
     const { draft, section } = begin("definition");
-    Object.assign(section.typed, { title: " Which approach? ", eligible: ["bob", "alice"], options: [...VOTE.options, { id: "", label: " " }] });
+    Object.assign(section.typed, { title: " Which approach? ", eligible: ["bob", "alice"], options: [VOTE.options[0], { id: "b", label: " Second " }, { id: "", label: " " }] });
     assert.equal(section.dirty, false);
     section.typed.title = "Asked by both";
     draft.meet({ ...VOTE, title: "Asked by both" });
@@ -45,48 +154,94 @@ describe("what a member has not saved in a vote", () => {
     }
   });
 
-  it("what was sent is the author's own once it is recorded: words typed after it stay, and without any the section is done", () => {
-    for (const later of ["", " and more"]) {
-      const { draft, section } = begin("context");
-      section.typed.rationale = "Sent";
-      section.send();
-      section.typed.rationale = `Sent${later}`;
-      draft.meet(VOTE);
-      assert.equal(draft.context, section, "a write that has not landed ends nothing");
-      draft.meet({ ...VOTE, rationale: "Sent" });
-      assert.deepEqual([section.newer, section.typed.rationale], [[], `Sent${later}`]);
-      assert.equal(draft.context, later ? section : null);
-      section.typed.rationale = "Sent";
-      draft.meet({ ...VOTE, rationale: "Sent" });
-      assert.equal(draft.context, later ? section : null, "taking the later words back does not close the form");
-    }
-  });
-
   it("a copy carries everything that is unsaved, leaves the rest behind and shares nothing with the draft it came from", () => {
-    const { draft, section } = begin("context");
+    const { draft, section } = begin("context"), ballot = draft.begin("ballot", null);
     draft.begin("definition", VOTE);
-    draft.ballot = { choices: new Set(["other"]), otherText: "Mine", dirty: true, resolve: true, saving: 3, revision: "r1" };
-    assert.equal(new VoteDraft("vote", "alice").unsaved, false);
+    assert.equal(draft.unsaved, false);
+    ballot.answer({ choices: ["other"], otherText: "Mine" });
+    ballot.resolve = true;
     section.typed.rationale = "Here";
     const copy = draft.copy();
     assert.deepEqual([copy.id, copy.actor, copy.unsaved, copy.definition], ["vote", "alice", true, null]);
-    assert.deepEqual([copy.ballot.otherText, copy.ballot.revision, copy.ballot.resolve, copy.ballot.saving], ["Mine", "r1", false, null]);
+    assert.deepEqual([copy.ballot.otherText, copy.ballot.revision, copy.ballot.resolve], ["Mine", ballot.revision, false]);
     copy.context.typed.rationale = "There";
-    copy.ballot.choices.add("a");
+    copy.ballot.answer({ choices: ["other", "a"] });
     copy.context.meet({ ...VOTE, rationale: "Elsewhere" });
-    assert.deepEqual([section.typed.rationale, section.newer, [...draft.ballot.choices]], ["Here", [], ["other"]]);
+    assert.deepEqual([section.typed.rationale, section.newer, ballot.choices], ["Here", [], ["other"]]);
   });
 
-  it("a ballot is answered when the saved one says the same, whatever the order, and never while the saved one is in conflict", () => {
-    const ballot = (choices, otherText = "") => ({ choices: new Set(choices), otherText });
-    const saved = (choices, otherText = "", more = {}) => ({ values: { choices, otherText, withdrawn: false, ...more }, conflicts: {} });
-    assert.equal(answered(ballot(["b", "a"]), saved(["a", "b"])), true);
-    assert.equal(answered(ballot(["other"], "Tea"), saved(["other"], "Tea")), true);
-    assert.equal(answered(ballot(["other"], "Tea"), saved(["other"], "Coffee")), false);
-    assert.equal(answered(ballot(["a"], "left over"), saved(["a"])), true);
-    assert.equal(answered(ballot(["a"]), null), false);
-    assert.equal(answered(ballot([]), null), true);
-    assert.equal(answered(ballot([]), saved([], "", { withdrawn: true })), true);
-    assert.equal(answered(ballot(["a"]), { ...saved(["a"]), conflicts: { choices: [] } }), false);
+  it("a copy made during a save learns how the save ended", () => {
+    for (const [outcome, base] of [["saved", "Changed"], ["refused", "Saved"]]) {
+      const { draft, section } = begin("context");
+      section.typed.rationale = "Changed";
+      const sent = section.press();
+      section.typed.rationale = "Saved";
+      const copy = draft.copy();
+      over(sent, outcome);
+      copy.meet({ ...VOTE, rationale: base });
+      assert.deepEqual([copy.context.base.rationale, copy.unsaved, copy.context.newer], [base, outcome === "saved", []]);
+    }
+  });
+});
+
+describe("the ballot follows the same rules", () => {
+  it("it is settled when the saved ballot says the same, whatever the order, and never while the saved one is in conflict", () => {
+    const settled = (saved, choices, otherText = "") => { const { ballot } = ballotOf(saved); ballot.answer({ choices, otherText }); return ballot.settled; };
+    assert.equal(settled(own("r1", ["a", "b"]), ["b", "a"]), true);
+    assert.equal(settled(own("r1", ["other"], "Tea"), ["other"], "Tea"), true);
+    assert.equal(settled(own("r1", ["other"], "Coffee"), ["other"], "Tea"), false);
+    assert.equal(settled(own("r1", ["a"]), ["a"], "left over"), true);
+    assert.equal(settled(null, ["a"]), false);
+    assert.equal(settled(null, []), true);
+    assert.equal(settled(own("r1", [], "", { values: { choices: [], otherText: "", withdrawn: true } }), []), true);
+    assert.equal(settled(own("r1", ["a"], "", { conflicts: { choices: [] } }), ["a"]), false);
+  });
+
+  it("a choice made while another one is being saved is compared with that one once it is saved", () => {
+    const { ballot } = ballotOf(own("r1", ["a"]));
+    ballot.answer({ choices: ["b"] });
+    const sent = ballot.press();
+    assert.equal(ballot.settled, true, "what is typed is already on its way");
+    ballot.answer({ choices: ["a"] });
+    assert.deepEqual([ballot.settled, ballot.unsaved], [false, true]);
+    const saved = own("r2", ["b"]);
+    over(sent, "saved", saved);
+    assert.equal(ballot.meet(saved), "");
+    assert.deepEqual([ballot.base.answer.choices, ballot.choices, ballot.settled], [["b"], ["a"], false]);
+  });
+
+  it("a written answer waits until Save was pressed for exactly these words, also after that save has failed", () => {
+    const { ballot } = ballotOf(own("r1", ["a"]));
+    for (const [text, waits] of [["", true], ["Tea", true]]) { ballot.answer({ choices: ["a", "other"], otherText: text }); assert.equal(ballot.waits, waits); }
+    over(ballot.press(), "refused");
+    assert.equal(ballot.waits, false);
+    ballot.answer({ choices: ["b", "other"] });
+    assert.equal(ballot.waits, false, "another tick takes the words along that were already meant to be sent");
+    ballot.answer({ otherText: "Tea, please" });
+    assert.equal(ballot.waits, true);
+  });
+
+  it("a newer ballot from another device replaces ticks, keeps written words and says so once", () => {
+    const newer = own("r2", ["b"]);
+    for (const [change, told, choices] of [[{ choices: ["c"] }, "replaced", ["b"]], [{ choices: ["other"], otherText: "Tea" }, "kept", ["other"]], [{ choices: ["b"] }, "", ["b"]]]) {
+      const { ballot } = ballotOf(own("r1", ["a"]));
+      ballot.answer(change);
+      assert.deepEqual([ballot.meet(newer), ballot.meet(newer), ballot.choices], [told, "", choices]);
+      ballot.accept(newer);
+      assert.equal(ballot.dirty, told === "kept");
+    }
+  });
+
+  it("words written for Other stay unsaved after the vote stopped taking them, whatever else is chosen, until they are deleted", () => {
+    const { draft, ballot } = ballotOf(null);
+    ballot.answer({ choices: ["other"], otherText: "Three lines" });
+    ballot.noOther = true;
+    ballot.answer({ choices: ["a"] });
+    const saved = own("r1", ["a"]);
+    over(ballot.press(), "saved", saved);
+    ballot.meet(saved);
+    assert.deepEqual([ballot.dirty, ballot.stranded, draft.unsaved, draft.copy().ballot.otherText], [false, true, true, "Three lines"]);
+    ballot.answer({ otherText: "" });
+    assert.deepEqual([ballot.stranded, draft.unsaved], [false, false]);
   });
 });
