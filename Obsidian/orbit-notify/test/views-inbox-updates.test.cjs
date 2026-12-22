@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { viewsEnv, activityRow, inboxPlugin, openView } = require("./views-env.cjs");
+const { viewsEnv, activityRow, inboxPlugin, openView, hex } = require("./views-env.cjs");
 
 async function inbox(run) {
   const env = await viewsEnv();
@@ -50,6 +50,60 @@ test("changes arriving faster than snapshots do not starve the inbox or overlap 
   await env.advance(100);
   assert.equal(replies.length, 0, "only one trailing read");
 }));
+
+test("a read that never answers keeps the inbox usable and gives way to the next one at its deadline", () => inbox(async ({ env, view, plugin, replace, list }) => {
+  const snapshot = plugin.snapshot, shown = () => [...list.querySelectorAll(".orbit-notify-row")].filter(row => !row.classList.contains("is-leaving")).length;
+  plugin.snapshot = () => new Promise(() => {});
+  replace([activityRow(1), activityRow(2), activityRow(3)]);
+  await env.advance(100);
+  list.querySelector('[data-action="archive"]').click();
+  await env.advance(40);
+  assert.equal(shown(), 2, "a click draws what is known");
+  plugin.snapshot = snapshot;
+  replace([activityRow(2), activityRow(3), activityRow(4)]);
+  await env.advance(20000);
+  assert.equal(shown(), 3);
+}));
+
+test("after a language switch both tabs read like an inbox that is opened in that language", async () => {
+  const env = await viewsEnv();
+  let language = "zh-CN";
+  env.i18n.configureI18n(() => language);
+  const page = "Notes/Plan.md", todo = (n, kind, category, targetId) => ({ id: hex(n), kind, targetId, category, reason: "", title: "Plan", due: "2026-11-19", sender: "alice" });
+  const plugin = inboxPlugin(env, {
+    inbox: [activityRow(1), activityRow(2, { kind: "mention" }), activityRow(3, { read: true }), { ...activityRow(4, { kind: "notice" }), reason: "git-failed" }],
+    reminders: [todo(501, "task", "deadline", "t1"), todo(502, "page", "page-review", page), todo(503, "decision", "vote", "d1")],
+  });
+  const texts = root => {
+    const found = [];
+    const visit = element => {
+      for (const name of ["aria-label", "title", "placeholder"]) found.push(element.getAttribute(name) || element[name] || "");
+      for (const child of element.childNodes) { if (child.nodeType === 1) visit(child); else found.push(String(child.textContent).trim()); }
+    };
+    visit(root);
+    return found.filter(Boolean);
+  };
+  const views = [], open = async () => { const view = openView(env, env.ReminderView, plugin); views.push(view); await view.onOpen(); await env.advance(500); return view; };
+  const show = async (view, tab) => { plugin.setTab(tab); await view.render(true); await env.advance(500); };
+  try {
+    plugin.setPaneOpen("activity", "read", true);
+    const view = await open();
+    await show(view, "todo");
+    await show(view, "activity");
+    const chinese = texts(view.contentEl);
+    language = "en";
+    env.host.app.workspace.trigger("orbit-language:changed");
+    await env.advance(500);
+    for (const tab of ["activity", "todo"]) {
+      await show(view, tab);
+      const switched = texts(view.contentEl), fresh = await open();
+      assert.deepEqual(switched, texts(fresh.contentEl), tab);
+      assert.notDeepEqual(switched, chinese);
+      await fresh.onClose();
+      fresh.containerEl.remove();
+    }
+  } finally { for (const view of views) if (view.alive) await view.onClose(); env.done(); }
+});
 
 test("a mark made while comment threads are loading is not undone by the earlier snapshot", () => inbox(async ({ env, view, plugin, list }) => {
   let finish;
