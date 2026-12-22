@@ -20,7 +20,9 @@ function holdsPlugins(model, index) {
   if (isMemberName(model, index)) return isName(tokens[index], "plugins") && isName(tokens[index - 2], "plugins");
   const binding = isName(tokens[index]) ? bindingOf(model, index) : null;
   if (binding?.kind !== "value") return false;
-  return binding.path.length ? binding.path.join() === "plugins" && isName(tokens[binding.range.end], "plugins") : binding.range.end !== index && holdsPlugins(model, binding.range.end);
+  const { path, range } = binding;
+  if (path.length) return path.length === 1 && path[0] === "plugins" && isName(tokens[range.end], "plugins");
+  return range.end !== index && holdsPlugins(model, range.end);
 }
 
 function lookupsOf(model) {
@@ -192,6 +194,7 @@ describe("what one plugin knows of another", () => {
     assert.deepEqual(keysOf(privateReadSites(plantedTree({ "orbit-board/src/planted.js": [
       "const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };",
       "const there = app => Boolean(app.plugins.plugins[\"orbit-sync\"] || app.plugins.manifests?.[\"orbit-sync\"]);",
+      "const pick = (input, key) => { const { [key]: chosen, ...rest } = input, [first, ...more] = rest.list; return [chosen[key], rest[key], first[0], more[0]]; };",
       "const mode = app => { const on = app.plugins.plugins[\"orbit-sync\"] ? { kind: 1 } : null; return on.kind; };",
       "const version = (app, id) => app.plugins.plugins[id]?.manifest?.version;",
       "const git = app => app.plugins.plugins[\"obsidian-git\"]?.settings;",
