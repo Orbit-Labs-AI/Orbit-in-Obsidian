@@ -119,6 +119,7 @@ export function renameHarness({ rules = [], hidden = [], identity = null } = {})
   const harness = collabPlugin({ tree: ["Specs/", "Specs/doc.md", "Other/", "Other/note.md"], identity }, { rules, hidden });
   const { plugin } = harness;
   const records = [];
+  plugin.suite.configReady = true;
   plugin.historyExists = true;
   plugin.historyCache = [];
   plugin.vaultText = null;
