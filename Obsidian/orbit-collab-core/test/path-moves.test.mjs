@@ -262,6 +262,20 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("are only those where the page still is when the reader asks for these, and none once it was deleted, whoever has its names now", async () => {
+    const steps = [commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)]), commit(3, [remove(B, 1)]), commit(4, [add(A, 2), add(B, 3)]), commit(5, [rename(A, C, 2)])], record = { since: minute(1), gone: "" };
+    const at = async count => {
+      const moves = await indexed(steps.slice(0, count)), places = [moves.trail(A, record), moves.trail(A, { ...record, here: true })];
+      moves.dispose();
+      return places;
+    };
+    assert.deepEqual([await at(1), await at(2), await at(3), await at(5)], [[[A], [A]], [[B], [B]], [[B], []], [[B], []]]);
+    const back = await indexed([...steps.slice(0, 2), commit(3, [rename(B, A, 1)])]);
+    assert.deepEqual(back.trail(A, { ...record, here: true }), [A]);
+    assert.deepEqual(back.trail("Notes/Never seen.md", { ...record, here: true }), ["Notes/Never seen.md"], "a page that Git does not know yet");
+    back.dispose();
+  });
+
   it("leave out the renames that the writer of the record knew, whatever the clocks say", async () => {
     const slow = { at: minute(1) - 5 * 60000 }, fast = { at: minute(1) + 5 * 60000 };
     for (const clock of [slow, fast]) for (const second of [B, C]) {

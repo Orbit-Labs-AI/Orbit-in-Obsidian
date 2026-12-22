@@ -123,18 +123,19 @@ class PageStays {
     };
   }
 
-  placesSince(path, { since = 0, gone = null, slack = 0 } = {}) {
+  placesSince(path, { since = 0, gone = null, slack = 0, here = false } = {}) {
     const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known);
     const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
     const page = stays.find(stay => !(known && stay.left.some(exit => knows(known, exit.by))) && (isHere(stay) || stay.left.some(isLater))), places = new Map(), seen = new Set();
+    const mayBe = here ? isHere : stay => !stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to);
     const go = stay => {
       if (seen.has(stay)) return;
       seen.add(stay);
       for (const exit of [...stay.left].sort(byStep)) if (exit.to) go(exit.to);
-      if (!stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to)) places.set(nfc(stay.path), stay.path);
+      if (mayBe(stay)) places.set(nfc(stay.path), stay.path);
     };
     if (page) go(page);
-    return places.size ? [...places.values()] : [path];
+    return places.size || (here && page) ? [...places.values()] : [path];
   }
   departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
   way(path) {
