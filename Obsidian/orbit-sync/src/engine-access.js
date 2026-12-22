@@ -37,6 +37,8 @@ const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576
 const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50, EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
+const changedWhileKeeping = () => new Error("The file changed while it was being kept aside. Try again.");
+const sameKeptFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 const toRel = rel => rel.split("/").join(nodePath.sep);
 const errName = e => String(e?.name || "Error");
 const errCode = e => String(e?.code || e?.name || "Error");
@@ -833,18 +835,22 @@ class AccessPart {
     for (const p of paths) { await this._unlinkIds(dir, index.get(p) || []); index.delete(p); }
   }
 
-  async _backupKept(p, keptRoot, { useLstat = false, throwOnChange = false } = {}) {
-    const file = this.workFile(p), statFn = useLstat ? "lstat" : "stat";
+  async _backupKept(p, keptRoot) {
+    const file = this.workFile(p), copy = nodePath.join(keptRoot, ...p.split("/"));
     let before;
-    try { before = await this.fs[statFn](file); } catch { return "skip"; }
-    if (!before.isFile()) return "skip";
-    await copyFileSafe(this.fs, file, nodePath.join(keptRoot, ...p.split("/")));
-    const after = await this.fs[statFn](file);
-    if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
-      if (throwOnChange) throw new Error("The file changed while it was being kept aside. Try again.");
-      return "changed";
-    }
-    return "ok";
+    try { before = await this.fs.lstat(file); } catch (err) { if (err?.code === "ENOENT") return null; throw err; }
+    if (!before.isFile()) return;
+    await copyFileSafe(this.fs, file, copy);
+    if (sameKeptFile(before, await this.fs.lstat(file))) return { before, copy };
+  }
+
+  async replaceKept(p, kept, entry) {
+    if (entry && SPECIAL.has(entry.mode)) return false;
+    const next = entry ? (await this.git.run(["cat-file", "--filters", `--path=${p}`, entry.sha])).stdout : null;
+    const was = kept ? await this.fs.readFile(kept.copy) : null;
+    if (kept && !sameKeptFile(kept.before, await this.fs.lstat(this.workFile(p)))) return false;
+    if (!await this.replaceText(p, was, next, { kept: kept?.copy, mode: entry?.mode })) return false;
+    return Boolean(entry) || !await this.lexists(p);
   }
 
   async discardHeld(pathArg) {
@@ -854,20 +860,24 @@ class AccessPart {
       if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then discard the change.");
       const entries = [...new Map(wanted.map(p => this.heldEntry(p)).filter(Boolean).map(e => [e.path, e])).values()];
       if (!entries.length) throw new Error("This change is not held.");
-      const restore = [], remove = [];
+      const back = [], remove = [], absent = new Set();
       for (const e of entries) {
-        if (e.action === "move") { restore.push(e.from); remove.push(e.path); }
-        else (e.action === "create" ? remove : restore).push(e.path);
+        if (e.action === "delete" || e.action === "move") absent.add(e.from || e.path);
+        if (e.action === "move") { back.push(e.from); remove.push(e.path); }
+        else (e.action === "create" ? remove : back).push(e.path);
       }
-      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = [];
-      const inHead = await lsTreeNames(this.git, "HEAD", restore), back = restore.filter(i => inHead.has(i));
+      const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder), kept = new Map();
+      const all = [...back, ...remove], head = await this.treeEntries("HEAD", all);
+      if (back.some(p => !head.has(p)) || remove.some(p => head.has(p))) throw changedWhileKeeping();
       await this.inFileQueue(async () => {
-        for (const item of [...restore, ...remove]) if (await this._backupKept(item, keptRoot, { throwOnChange: true }) === "ok") kept.push(item);
-        if (back.length) await this.checkoutHead(back, { queued: true });
-        for (const item of remove) await this._removeWorkFile(item);
+        for (const p of all) {
+          const copy = await this._backupKept(p, keptRoot);
+          if (copy === undefined || (copy === null) !== absent.has(p)) throw changedWhileKeeping();
+          if (copy) kept.set(p, copy);
+        }
+        for (const p of all) if (!await this.replaceKept(p, kept.get(p), head.get(p))) throw changedWhileKeeping();
       });
-      if (remove.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], remove);
-      const all = [...restore, ...remove];
+      await this.git.chunked(["reset", "-q"], all);
       await this.dropPending(all);
       await this.dropHeldConflicts(all);
       for (const e of entries) {
@@ -878,10 +888,10 @@ class AccessPart {
       }
       if (this.heldOrphans) await this.writePending();
       this.showHeld();
-      const folderStr = kept.length ? `.git/${folder}` : "";
+      const folderStr = kept.size ? `.git/${folder}` : "";
       this._log("info", "sync.access-discarded", {
         count: entries.length, actions: [...new Set(entries.map(e => e.action))],
-        kept: kept.length, restored: back.length, removed: remove.length, folder: folderStr,
+        kept: kept.size, restored: back.length, removed: remove.length, folder: folderStr,
       }, { keep: true });
       return { path: entries[0].path, action: entries[0].action, count: entries.length, kept: folderStr, restored: back, removed: remove };
     });
@@ -891,14 +901,12 @@ class AccessPart {
 
   async keepHeldForPull(paths) {
     const folder = keptFolder(this.clock.now()), keptRoot = this._gitRel(folder);
-    const inHead = await lsTreeNames(this.git, "HEAD", paths), kept = [];
+    const head = await this.treeEntries("HEAD", paths), kept = [];
     await this.loadPending();
     for (const p of paths) {
       const gone = await this.inFileQueue(async () => {
-        if (await this._backupKept(p, keptRoot, { useLstat: true }) !== "ok") return false;
-        if (inHead.has(p)) await this.git.run(["checkout", "HEAD", "--", p], { queued: true });
-        else await this._removeWorkFile(p, { ignoreMissing: false });
-        return true;
+        const copy = await this._backupKept(p, keptRoot);
+        return copy && this.replaceKept(p, copy, head.get(p));
       });
       if (!gone) continue;
       for (const e of [...(this.accessHeld?.values() || [])]) if (e.path === p || e.from === p) { this.accessHeld.delete(e.path); this.heldMoves.delete(e.path); }

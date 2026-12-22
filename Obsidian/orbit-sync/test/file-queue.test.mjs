@@ -124,6 +124,121 @@ describe("Sync checks a file and replaces it in one turn, so a write that was ah
     assert.deepEqual(kept(FILE), [NEWEST]);
   });
 
+  it("discarding several changes stops if an earlier file is saved while the last is being copied", async t => {
+    const { s, bob, kept } = deviceOf(t, { access: () => guard }), a = "team/a.md", b = "team/b.md";
+    s.commitAs(s.maint, "two notes", { [a]: "team a\n", [b]: "team b\n" });
+    await bob.cycle("manual");
+    s.write(s.bob, a, "my first draft\n");
+    s.write(s.bob, b, "my second draft\n");
+    await bob.cycle("manual");
+    bob.fs = { ...fs.promises, async copyFile(from, ...args) {
+      if (from === bob.workFile(b)) s.write(s.bob, a, NEWEST);
+      return fs.promises.copyFile(from, ...args);
+    } };
+    await assert.rejects(bob.discardHeld([a, b]), /changed/);
+    assert.equal(s.read(s.bob, a), NEWEST);
+    assert.deepEqual(kept(a), ["my first draft\n"]);
+    assert.equal(bob.status().heldTotal, 2);
+  });
+
+  for (const what of ["a creation", "a deletion", "a move"]) {
+    it(`discard does not undo a later save to ${what}, even when a missing path comes back`, async t => {
+      const { s, bob } = deviceOf(t, { access: () => guard }), a = "team/a.md", b = "team/b.md", to = "team/moved.md";
+      s.commitAs(s.maint, "held files", { ...(what === "a creation" ? {} : { [a]: "team a\n" }), [b]: "team b\n" });
+      await bob.cycle("manual");
+      if (what === "a move") {
+        bob.noteRenames([[a, to]]);
+        fs.renameSync(bob.workFile(a), bob.workFile(to));
+      } else if (what === "a deletion") fs.unlinkSync(bob.workFile(a));
+      else s.write(s.bob, a, "my draft\n");
+      s.write(s.bob, b, "another draft\n");
+      await bob.cycle("manual");
+      assert.equal(bob.heldEntry(a)?.action, what === "a creation" ? "create" : what === "a deletion" ? "delete" : "move");
+      const beforeRemoval = fn => (file, ...args) => {
+        if (what === "a creation" && file === bob.workFile(a)) s.write(s.bob, a, NEWEST);
+        return fn(file, ...args);
+      };
+      bob.fs = { ...fs.promises, rename: beforeRemoval(fs.promises.rename), unlink: beforeRemoval(fs.promises.unlink),
+        async copyFile(from, ...args) {
+          if (what !== "a creation" && from === bob.workFile(b)) s.write(s.bob, a, NEWEST);
+          return fs.promises.copyFile(from, ...args);
+        },
+      };
+      await assert.rejects(bob.discardHeld([a, b]), /changed/);
+      assert.equal(s.read(s.bob, a), NEWEST);
+      assert.ok(bob.heldEntry(a));
+      if (what === "a move") assert.equal(s.read(s.bob, to), "team a\n");
+    });
+  }
+
+  it("a writer with the old file still open finishes its save into the kept copy, not a lost file", async t => {
+    const { s, bob, kept } = deviceOf(t, { access: () => guard }), file = "team/a.md";
+    s.commitAs(s.maint, "held file", { [file]: "team\n" });
+    await bob.cycle("manual");
+    s.write(s.bob, file, "draft\n");
+    await bob.cycle("manual");
+    const fd = fs.openSync(bob.workFile(file), "r+");
+    try {
+      await bob.discardHeld(file);
+      fs.writeFileSync(fd, NEWEST);
+    } finally { fs.closeSync(fd); }
+    assert.equal(s.read(s.bob, file), "team\n");
+    assert.deepEqual(kept(file), [NEWEST]);
+  });
+
+  it("an edit deleted at the last moment stays deleted until it is reviewed again", async t => {
+    const { s, bob } = deviceOf(t, { access: () => guard }), file = "team/a.md";
+    s.commitAs(s.maint, "held file", { [file]: "team\n" });
+    await bob.cycle("manual");
+    s.write(s.bob, file, "draft\n");
+    await bob.cycle("manual");
+    const checkout = bob.checkoutHead.bind(bob);
+    bob.checkoutHead = (...args) => { fs.unlinkSync(bob.workFile(file)); return checkout(...args); };
+    bob.fs = { ...fs.promises, async rename(from, to) {
+      if (from === bob.workFile(file)) fs.unlinkSync(from);
+      return fs.promises.rename(from, to);
+    } };
+    await assert.rejects(bob.discardHeld(file), /changed/);
+    assert.equal(s.read(s.bob, file), null);
+    assert.ok(bob.heldEntry(file));
+  });
+
+  it("an unreadable file is never mistaken for a held deletion", async t => {
+    const { s, bob } = deviceOf(t, { access: () => guard }), file = "team/a.md";
+    s.commitAs(s.maint, "held file", { [file]: "team\n" });
+    await bob.cycle("manual");
+    s.write(s.bob, file, NEWEST);
+    await bob.cycle("manual");
+    const fail = fn => async p => {
+      if (p === bob.workFile(file)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return fn(p);
+    };
+    bob.fs = { ...fs.promises, stat: fail(fs.promises.stat), lstat: fail(fs.promises.lstat) };
+    await assert.rejects(bob.discardHeld(file), { code: "EBUSY" });
+    assert.equal(s.read(s.bob, file), NEWEST);
+    assert.ok(bob.heldEntry(file));
+  });
+
+  it("a save after the last check of a copy still wins when a held file gives way to a pull", async t => {
+    const { s, bob } = deviceOf(t, { access: () => guard }), file = "team/a.md";
+    s.commitAs(s.maint, "held file", { [file]: "team\n" });
+    await bob.cycle("manual");
+    s.write(s.bob, file, "draft\n");
+    await bob.cycle("manual");
+    const run = bob.git.run;
+    bob.git.run = (args, ...rest) => {
+      if (args[0] === "checkout" && args.includes(file)) s.write(s.bob, file, NEWEST);
+      return run(args, ...rest);
+    };
+    bob.fs = { ...fs.promises, async rename(from, to) {
+      if (from === bob.workFile(file)) s.write(s.bob, file, NEWEST);
+      return fs.promises.rename(from, to);
+    } };
+    assert.deepEqual(await bob.keepHeldForPull([file]), []);
+    assert.equal(s.read(s.bob, file), NEWEST);
+    assert.ok(bob.heldEntry(file));
+  });
+
   it("a held note that takes in the team's change: what was written before the merge is merged too", async t => {
     const { s, bob, once, write, used } = deviceOf(t, { access: () => guard }), FILE = "team/rules.md", text = (one, two, three) => [one, two, three].join("\n\n") + "\n";
     s.commitAs(s.maint, "rules", { [FILE]: text("one", "two", "three") });
