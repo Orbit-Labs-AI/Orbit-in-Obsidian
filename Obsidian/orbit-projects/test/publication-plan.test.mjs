@@ -70,6 +70,20 @@ test("a changed page, review, account, permission or binding invalidates the con
   }
 });
 
+test("Publish names the page owner if permission is withdrawn while the dialog is open", async t => {
+  const h = publisher();
+  const modal = await h.publish.openPublishDialog(h.plugin, h.file);
+  t.after(() => modal.close());
+  await turn();
+  h.denied = true;
+  modal.contentEl.querySelector('[data-action="publish"]').click();
+  await turn();
+  assert.match(modal.contentEl.querySelector(".orbit-ui-dialog-status").textContent, /@bob/);
+  assert.equal(h.branches.size, 0);
+  const { readableError } = h.load("orbit-core/runtime/error-text");
+  await assert.rejects(h.run(), error => readableError(error).includes("@bob"));
+});
+
 test("a modal never retargets a publication while the list is loading or after a rebind", async () => {
   const h = publisher("---\norbit_published: org/one:docs/A.md@0123456789ab#4\n---\nv1\n");
   const gate = Promise.withResolvers();

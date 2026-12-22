@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createBoardFixture } = require("./helpers/board-test-env.cjs");
 
-test("Folder rules allow assigning, editing and asking to edit through another member's managed task page, not bypassing task permissions", async t => {
+async function memberFolderRules(t) {
   const { realServiceFixture } = require("./helpers/real-service.cjs");
   const f = await realServiceFixture({ notes: { "Notes/Plan.md": "Plan" } });
   t.after(() => f.cleanup());
@@ -21,6 +21,15 @@ test("Folder rules allow assigning, editing and asking to edit through another m
   host.loaded = true;
   Object.assign(host.state, { enforce: true, rules: { "Team/Bob B (@bob)/": { owners: ["bob"], editors: [] } } });
   f.identityApi.access = { can: (a, p, { actor, to } = {}) => host.can(a, p, { actor, to }) };
+  const Identity = f.moduleOf("orbit-identity/src/plugin.js");
+  f.identity.assertActive = Identity.prototype.assertActive;
+  f.identity.api = f.identityApi;
+  f.identityApi.mutate = Identity.prototype.mutate.bind(f.identity);
+  return { ...f, access: host, path };
+}
+
+test("Folder rules allow assigning, editing and asking to edit through another member's managed task page, not bypassing task permissions", async t => {
+  const f = await memberFolderRules(t), { access: host, path } = f;
   const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, { assignees: ["bob"] });
   editor.open();
   assert.equal(editor.save.disabled, false, editor.live.textContent);
@@ -40,6 +49,84 @@ test("Folder rules allow assigning, editing and asking to edit through another m
   await f.settle();
   assert.ok(f.view.taskLock(f.shown(denied.id), f.plugin.snapshot()));
   await assert.rejects(f.service.updateTask(denied.id, { status: "done" }, { expectedHeads: f.stored(denied.id).heads }));
+});
+
+test("A pull in another member's task note does not lock the Board or lose the new lines before the next scan", async t => {
+  const f = await memberFolderRules(t);
+  const { id } = await f.createTask({ title: "Review", assignees: ["bob"] });
+  const { path } = f;
+  f.memory.put(path, f.memory.texts.get(path) + "\n手写一行\n");
+  assert.equal(f.access.can("edit", path).reason, "folder", "an arbitrary note edit still needs a current marker");
+  assert.ok(!f.view.taskLock(f.shown(id), f.plugin.snapshot()), "a task edit will verify the actual note");
+  const recheck = t.mock.method(f.service, "recheck");
+  await f.view.editTask(f.shown(id), { status: "in-progress" }, null, "Change status");
+  await f.settle();
+  assert.equal(f.stored(id).values.status, "in-progress");
+  assert.match(f.memory.texts.get(path), /手写一行/);
+  assert.equal(recheck.mock.callCount(), 0, "the Board delegates to the live write check without a separate scan");
+});
+
+test("An agent can update a permitted task after a pull, but not after the managed notice disappears", async t => {
+  const f = await memberFolderRules(t);
+  const { dispatchRequest } = f.moduleOf("orbit-identity/src/request-router.js");
+  const { MANAGED_NOTICE } = f.moduleOf("orbit-core/collab/board-page.js");
+  const { id } = await f.createTask({ title: "Review", assignees: ["bob"] });
+  const update = status => dispatchRequest(f.identity, { operation: "task.update", id, patch: { status }, expectedHeads: f.stored(id).heads }, {});
+  f.memory.put(f.path, f.memory.texts.get(f.path) + "\n手写一行\n");
+  await update("in-progress");
+  assert.equal(f.stored(id).values.status, "in-progress");
+  assert.match(f.memory.texts.get(f.path), /手写一行/);
+  const changed = f.memory.texts.get(f.path).replace(MANAGED_NOTICE, "手写内容");
+  f.memory.put(f.path, changed);
+  assert.ok(f.access.can("edit", f.path).pendingBoardPage);
+  await assert.rejects(update("done"), /Access rules|@bob/);
+  await assert.rejects(f.plugin.api.updateTask(id, { status: "done" }), /Access rules|@bob/);
+  assert.ok(f.memory.texts.get(f.path) === changed, "neither caller may edit an ordinary note");
+});
+
+test("A drop between tied tasks can reorder a teammate's managed note immediately after a pull", async t => {
+  const f = await memberFolderRules(t);
+  for (const [title, rank, login] of [["B", 100, "bob"], ["C", 100, "bob"], ["D", 300, "alice"]]) {
+    await f.createTask({ title, rank, assignees: [login] });
+  }
+  f.view.setOpt("sort", "rank", "tasks");
+  f.view.setOpt("groupBy", "status", "tasks");
+  const visible = () => f.view.visibleTasks(f.plugin.snapshot());
+  const [first, second, moved] = visible();
+  f.memory.put(f.path, f.memory.texts.get(f.path) + "\n手写一行\n");
+  await f.view.dropTask(moved.id, "todo", second.id, moved.heads);
+  await f.settle();
+  assert.deepEqual(visible().map(r => r.id), [first.id, moved.id, second.id]);
+  assert.match(f.memory.texts.get(f.path), /手写一行/);
+});
+
+test("Removing two related tasks from one colleague's note clears both older reciprocal links", async t => {
+  const f = await memberFolderRules(t);
+  const { updatePersonalTask } = f.moduleOf("orbit-core/collab/personal-tasks.js");
+  const mine = await f.createTask({ title: "Mine", assignees: ["alice"] });
+  const theirs = [];
+  for (const title of ["One", "Two"]) theirs.push(await f.createTask({ title, assignees: ["bob"] }));
+  const link = (task, related) => {
+    const path = task.source.path;
+    f.memory.put(path, updatePersonalTask(f.memory.texts.get(path), task.id, { related }, { path }));
+  };
+  link(mine, theirs.map(r => r.id));
+  for (const task of theirs) link(task, [mine.id]);
+  await f.service.scan();
+  assert.deepEqual(theirs.map(({ id }) => [...f.stored(id).values.related]), [[mine.id], [mine.id]]);
+  await f.service.updateTask(mine.id, { related: [] }, { expectedHeads: f.stored(mine.id).heads });
+  await f.service.scan();
+  assert.deepEqual(theirs.map(({ id }) => [...(f.stored(id).values.related || [])]), [[], []]);
+  assert.deepEqual([...(f.stored(mine.id).relatedIds || [])], []);
+});
+
+test("A stale marker never authorizes adding a task after the managed notice was removed", async t => {
+  const f = await memberFolderRules(t);
+  const { MANAGED_NOTICE } = f.moduleOf("orbit-core/collab/personal-tasks.js");
+  const changed = f.memory.texts.get(f.path).replace(MANAGED_NOTICE, "手写内容");
+  f.memory.texts.set(f.path, changed);
+  await assert.rejects(f.service.createTask({ title: "Must not land here", assignees: ["bob"] }), /Access rules|@bob/);
+  assert.ok(f.memory.texts.get(f.path) === changed, "the ordinary note stays untouched even if the file stamp did not change");
 });
 
 function flushMicrotasks() {

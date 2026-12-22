@@ -123,6 +123,7 @@ test("A link acknowledges only the notification rows visible when the picker ope
   await f.press("link-to-task");
   const counts = f.app.plugins.plugins["orbit-notify"].api.sections();
   counts.rows.mentions[`task:${f.mention.id}`].push("row-2");
+  assert.deepEqual(f.read, [], "an open picker acknowledges nothing");
   await f.lists[0].run(f.task.id);
   await f.settle();
   assert.deepEqual(f.read, [["row-1", true]]);

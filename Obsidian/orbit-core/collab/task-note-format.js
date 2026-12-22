@@ -346,6 +346,13 @@ function writtenText({ data, text }) {
   return derived.reverse().reduce((rest, part) => rest.slice(0, part.start) + rest.slice(part.end), block).replace(/\n{2,}/g, "\n").trim();
 }
 const sameTaskBlock = (a, b) => stableJson(a.data) === stableJson(b.data) && writtenText(a) === writtenText(b);
+const APART = /[\s\p{P}\p{S}]/u;
+function retitled(shown, from, to) {
+  if (shown === from) return to;
+  if (shown.startsWith(from) && APART.test(shown[from.length])) return to + shown.slice(from.length);
+  if (shown.endsWith(from) && APART.test(shown[shown.length - from.length - 1])) return shown.slice(0, -from.length) + to;
+  return shown;
+}
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
@@ -361,7 +368,7 @@ function insertBlocks(raw, blocks) {
 
 module.exports = {
   STATUSES, BEGIN, END, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath,
-  staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock,
+  staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, insertBlocks, sameTaskBlock, retitled,
   ARRAY_FIELDS, LABEL, META, linkedNotePath, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
   LOGIN, ROLLED_NAME, eolOf, lineEndAfter, commentHash, commentRange, insertBlock,
 };
