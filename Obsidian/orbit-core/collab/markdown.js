@@ -196,10 +196,34 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     return headingTexts.get(n);
   };
 
+  const cleanText = node => node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
+  const normalized = text => text.replace(/\s+/g, " ").trim();
+  const duplicateCounter = name => {
+    let start = 0;
+    while (name[start] === ">") start += name[start + 1] === " " ? 2 : 1;
+    const base = name.slice(start);
+    let counter = duplicate.get(base);
+    if (!counter) duplicate.set(base, counter = { count: 0 });
+    while (start) {
+      const spaced = name[start - 1] === " ";
+      counter = counter[spaced ? "spaced" : "tight"] ||= { count: 0, inner: counter };
+      start -= spaced ? 2 : 1;
+    }
+    return counter;
+  };
   let primaryFound = false;
   const folded = new Set();
 
   for (const node of nodes) {
+    if (node.type === "blockquote" && node.parent?.type === "blockquote" && node.start === node.parent.start) {
+      node.assigned = node.parent.assigned;
+      if (node.parent.quoteCounter) {
+        const inner = node.parent.quoteCounter.inner;
+        node.quoteCounter = inner?.inner ? inner : duplicateCounter(normalized(cleanText(node)));
+        node.quoteCounter.count++;
+      }
+      continue;
+    }
     const inherited = node.parent?.assigned || assignedDocument, assignmentText = textOf(node.lines);
     let hasClaimed = false;
     for (let i = 0; i < node.lines.length; i++) if (claimed(node, node.lines[i])) { hasClaimed = true; break; }
@@ -232,9 +256,9 @@ function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
     if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
     if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
 
-    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
-    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0;
-    duplicate.set(key, nth + 1);
+    const clean = cleanText(node), name = anchor || normalized(clean), counter = duplicateCounter(name);
+    const key = `${path}\0${name}`, nth = counter.count++;
+    if (node.type === "blockquote") node.quoteCounter = counter;
 
     let container = null;
     if (!managed && checkbox === null && !explicit && !ownRequest) {

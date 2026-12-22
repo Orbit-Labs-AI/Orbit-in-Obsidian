@@ -21,6 +21,34 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(fm.bodyEquivalent(a, b), true);
   });
 
+  it("deep quotes keep their first-line assignment, exact task anchor and following tasks", () => {
+    const prefix = "> ".repeat(10000), id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const task = prefix + "- [ ] Send @alice ^orbit-" + id;
+    const raw = task + "\n- [ ] Outside\n";
+    const items = md.scanMarkdown("Notes/quotes.md", raw, null, members);
+    assert.deepEqual(items.map(item => item.source.structure), ["blockquote", "list", "list"]);
+    const [quote, inside, outside] = items;
+    assert.deepEqual(quote.assignees, ["alice"]);
+    assert.equal(inside.parentId, quote.id);
+    assert.equal(inside.id, id);
+    assert.equal(inside.source.text, task);
+    assert.equal(outside.parentId, "");
+    assert.deepEqual(outside.assignees, []);
+    assert.equal(md.patchBlock(raw, inside, { status: "done" }), raw.replace("[ ]", "[x]"));
+  });
+
+  it("same-line nested quotes keep the duplicate ordinals of later assignments and the callout's owner", () => {
+    const path = "Notes/quotes.md", title = "Review @alice", other = "> " + title;
+    const raw = ["> >>  " + other, "break", "> " + other, "break", "> " + title, "break", "> [!note] Assign @bob", "> > > - [ ] Send", "- [ ] Outside"].join("\n");
+    const rows = md.scanMarkdown(path, raw, null, members);
+    assert.deepEqual(rows.map(row => row.source.line), [0, 2, 4, 6, 7, 8]);
+    assert.equal(rows[1].id, md.stableId([path, other, "1"].join("\0")));
+    assert.equal(rows[2].id, md.stableId([path, title, "4"].join("\0")));
+    assert.deepEqual(rows[4].assignees, ["bob"]);
+    assert.equal(rows[4].parentId, rows[3].id);
+    assert.equal(rows[5].parentId, "");
+  });
+
   it("pinning preserves standalone block links across repeat pins and edits", () => {
     for (const body of ["Please check @alice", "- [ ] Review @alice", "| Item | Who |\n| --- | --- |\n| Ship | @alice |", "## Plan @alice"]) {
       for (const gap of ["\n", "\n\n"]) {
@@ -332,6 +360,18 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
     assert.deepEqual(md.lineContext("- ```js\n  code"), { fence: "```", yaml: false, comment: false });
     assert.deepEqual(md.lineContext("---\ntitle: x\nnow"), { fence: null, yaml: true, comment: false });
     assert.deepEqual(md.lineContext("---\ntitle: x\n---\n```\nnow"), { fence: "```", yaml: false, comment: false });
+  });
+
+  it("nested quotes do not rescan assignments or hash every suffix of the same line", () => {
+    const work = depth => {
+      const raw = "> > >>".repeat(depth) + " - [ ] Send @alice";
+      const scan = () => md.scanMarkdown("Notes/quote.md", raw, null, members);
+      const assignments = countWork(String.prototype, "includes", (text, args) => args[0] === "@" ? text.length : 0, scan);
+      const keys = countWork(Map.prototype, "set", (_, [key]) => typeof key === "string" ? key.length : 0, scan);
+      return { assignments, keys };
+    };
+    const small = work(100), large = work(200);
+    for (const key of ["assignments", "keys"]) assert.ok(large[key] <= small[key] * 2.5, `${key}: ${small[key]} to ${large[key]} characters`);
   });
 
   it("member task line numbers come from one line index, so their cost grows with the file, not with tasks times the file", () => {

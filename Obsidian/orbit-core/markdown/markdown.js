@@ -55,7 +55,7 @@ function splitTableCells(line) {
   cells.push(cur.trim());
   return cells;
 }
-const isGfmTableStart = (headerLine, sepLine) => Boolean(headerLine && sepLine && String(headerLine).includes("|") && GFM_TABLE_SEP.test(String(sepLine)));
+const isGfmTableStart = (headerLine, sepLine) => Boolean(headerLine && sepLine && !isQuoteLine(sepLine) && String(headerLine).includes("|") && GFM_TABLE_SEP.test(String(sepLine)));
 function calloutHeaderOf(line) {
   const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
   return m ? { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() } : null;
@@ -210,7 +210,7 @@ function structuralBlocks(lines) {
     return local >= 0 ? node.start + local : node.end;
   };
 
-  const parse = (rows, parent, insideList) => {
+  function* parse(rows, parent, insideList) {
     const headings = [];
     let i = 0;
     const add = (type, start, end, ownText, extra = {}) => {
@@ -264,7 +264,7 @@ function structuralBlocks(lines) {
         const callout = calloutHeaderOf(text);
         const children = rows.slice(i, end + 1).map((r, idx) => ({ ...r, text: idx === 0 && callout ? (callout.title || "") : r.text.replace(/^ {0,3}> ?/, "") }));
         const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, { callout: callout || null });
-        parse(callout ? children.slice(1) : children, node, insideList);
+        yield parse(callout ? children.slice(1) : children, node, insideList);
         i = end + 1;
         continue;
       }
@@ -278,7 +278,7 @@ function structuralBlocks(lines) {
         const children = rows.slice(i + 1, end + 1).map(r => ({ ...r, text: stripColumns(r.text, width) }));
         const childStart = nodes.length, firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
-        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
+        yield parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node, true);
         node.firstEnd = node.start;
         node.ownLines = [node.start];
         for (let idx = childStart; idx < nodes.length; idx++) {
@@ -307,8 +307,13 @@ function structuralBlocks(lines) {
       add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(r => r.text).join("\n"), { ownEnd: rows[ownEnd].line });
       i = end + 1;
     }
-  };
-  parse(source.map((text, line) => ({ text, line })), null, false);
+  }
+  const stack = [parse(source.map((text, line) => ({ text, line })), null, false)];
+  while (stack.length) {
+    const step = stack.at(-1).next();
+    if (step.done) stack.pop();
+    else stack.push(step.value);
+  }
   for (const node of nodes) while (node.end > node.start && (!source[node.end].trim() || hidden(node.end))) node.end--;
   return nodes;
 }

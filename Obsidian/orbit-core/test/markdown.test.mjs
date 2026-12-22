@@ -55,6 +55,14 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(paragraph.anchorLine, 7);
   });
 
+  it("a deeply quoted checkbox and the task after it both stay readable", () => {
+    const line = ">".repeat(10000) + " - [ ] Ship ^ship";
+    const items = scanMarkdown("Notes/deep.md", line + "\n- [ ] Outside");
+    assert.deepEqual(items.map(item => item.values.title), ["Ship", "Outside"]);
+    assert.equal(items[0].source.text, line);
+    assert.equal(items[0].source.blockId, "ship");
+  });
+
   it("checking a wrapped task preserves a standalone block ID or anchors the last line before subtasks", () => {
     for (const anchor of ["", "\n^numbers", "\n\n^numbers", "\n  ^numbers"]) {
       const body = "- [ ] Review\n  by Friday", tail = anchor ? "\n- [ ] Next" : "\n  - [ ] Child";
