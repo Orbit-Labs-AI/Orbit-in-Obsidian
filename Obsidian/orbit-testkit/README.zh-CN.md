@@ -1,0 +1,172 @@
+# Orbit 测试工具包
+
+[English](README.md) | 简体中文
+
+Orbit in Obsidian Team 的测试部件。每个部件可以单独用，也可以拼成一个程序、一台电脑或一整个团队的设备。这个包不对外发布，不会打进插件，没有依赖，需要 Node 22.19 或更新版本。
+
+```sh
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
+```
+
+测试按路径导入需要的部件。下面每个例子都是完整的文件，可以直接放进某个包的 `test/` 文件夹；本包有一个测试会把它们全部跑一遍。
+
+| 文件 | 提供什么 |
+| --- | --- |
+| `loader.cjs` | 加载产品模块；每个沙箱有自己的模块实例，需要时还有自己的全局变量和内置模块 |
+| `random.mjs` | 由种子决定的随机值、`forAll`、`runStateMachine`；用 `ORBIT_SEED` 重复同一次运行 |
+| `clock.mjs` | 定时器、动画帧、空闲回调、墙上时间与单调时间、电脑睡眠、窗口隐藏 |
+| `disk.mjs` | 内存或临时文件夹上的同一套 `fs`，可以注入故障，也可以从外部改文件 |
+| `adapter.mjs` | 任意磁盘上的 `app.vault.adapter` |
+| `program.mjs` | 把时钟、磁盘和加载器合成一个可以结束、再启动的程序 |
+| `schedule.mjs` | `explore()`：未完成的操作可能以哪些顺序结束 |
+| `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
+| `git.mjs`、`devices.mjs` | 真实的 Git，含远端和克隆；运行真实 Orbit Sync 引擎的多台设备 |
+| `comparisons.mjs`、`print.mjs`、`process-guard.mjs` | 简短的失败信息与内存上限 |
+
+## 加载器与时钟
+
+`source(path)` 加载 `Obsidian/` 下的模块。传入 `globals` 后，这些模块使用自己的 `Date`、定时器和 `globalThis`，测试进程本身不受影响。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+
+test("diagnostics carry the device's own time", async () => {
+  const clock = createClock({ now: "2026-12-01T08:00:00Z" });
+  const sandbox = loader.createSandbox({}, { globals: clock.globals({ offsetMs: 90_000 }) });
+  const { stampAfter } = sandbox.source("orbit-core/collab/core-constants.js");
+  assert.equal(stampAfter(), "2026-12-01T08:01:30.000Z");
+  await clock.advance(1000);
+  assert.equal(stampAfter(), "2026-12-01T08:01:31.000Z");
+});
+```
+
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。
+
+## 磁盘与故障
+
+`createMemoryDisk(files, { platform })` 的行为与 Mac（默认）、Windows 或 Linux 的磁盘一致：大小写、组合与分解形式的文件名、分隔符、错误码。其中 Mac 的行为由测试与真实磁盘比对过；Windows 和 Linux 的行为没有在真机上核对。`createFolderDisk(t, files)` 在真实的临时文件夹上提供同样的接口。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+
+const save = async (disk, text) => {
+  await disk.fs.promises.writeFile(disk.at("state.json.tmp"), text);
+  await disk.fs.promises.rename(disk.at("state.json.tmp"), disk.at("state.json"));
+};
+
+test("a full disk leaves the last saved state readable", async () => {
+  const disk = createMemoryDisk({ "state.json": "{\"n\":1}" });
+  disk.faults.tear("writeFile", { path: "state.json.tmp", keep: 0.5, code: "ENOSPC" });
+  await assert.rejects(save(disk, "{\"n\":2}"), { code: "ENOSPC" });
+  assert.equal(disk.text("state.json"), "{\"n\":1}");
+  disk.faults.assertUsed();
+});
+```
+
+`faults` 有 `fail`、`tear`、`delay`、`hold`、`before` 和 `after`。筛选条件可以写 `path`（文字或正则）、`nth` 和 `times`；操作可以写名字，例如 `"rename"`，也可以写 `"writes"`。`disk.outside` 像另一个程序那样改文件，也可以带 `{ eol: "\r\n", bom: true }`。
+
+## 操作的先后顺序
+
+`explore(scenario)` 反复运行同一个场景。每个文件操作、Git 命令、定时器和 `step()` 都是一个可以让别的活动先走的点。它会试遍不超过 `swaps` 次（默认 2 次）插队的所有顺序，最多运行 `runs` 次（默认 400 次）；`{ orders: "random", seed }` 改为随机挑选。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createAdapter } from "../../orbit-testkit/adapter.mjs";
+import { explore } from "../../orbit-testkit/schedule.mjs";
+
+const TASK = { title: "", description: "", status: "todo", assignee: "", priority: "none", labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1, archived: false };
+const ID = number => `0000000${number}-0000-4000-8000-000000000000`;
+
+test("a write and a refresh at the same time show both what was written and what was there", async () => {
+  await explore(async ({ program, run }) => {
+    const app = program({ files: { "Collaboration/store.json": "{\"layout\":2}\n" } });
+    const layout = app.source("orbit-core/collab/store-layout.js");
+    layout.setStoreRoot("Collaboration");
+    layout.setLayout(2);
+    const { Journal } = app.source("orbit-core/collab/journal.js");
+    const journal = new Journal({ adapter: createAdapter(app.disk, { clock: app.time }), actor: () => "alice", checkIgnore: async () => false });
+    await journal.mutate("task", ID(1), { ...TASK, title: "First" });
+    await Promise.all([
+      run("write", () => journal.mutate("task", ID(2), { ...TASK, title: "Second" })),
+      run("refresh", () => journal.refresh()),
+    ]);
+    assert.deepEqual(journal.list("task").map(record => record.values.title).sort(), ["First", "Second"]);
+  }, { runs: 60 });
+});
+```
+
+失败时会打印操作顺序和一个 `replay: [...]` 选项。把它粘到 `explore()` 的选项里，测试就只跑这一种顺序，成为回归测试。如果修好的代码再也走不到这个顺序，重放会通过，返回值里 `followed` 为 `false`，所以请把探索本身也留着。
+
+场景每次运行必须做同样的事：时间、随机值和文件都要取自传给它的对象。
+
+## 崩溃与重启
+
+`everyCrash({ files, run, check })` 让程序在第一次写入之前、每次写入的中途和之后结束，再在同一块磁盘上启动新程序，然后调用 `check`。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { everyCrash } from "../../orbit-testkit/crash.mjs";
+
+test("a crash at any write leaves the old state or the new one", async () => {
+  await everyCrash({
+    files: { "state.json": "old" },
+    run: async ({ fs, disk }) => {
+      await fs.promises.writeFile(disk.at("state.json.tmp"), "new");
+      await fs.promises.rename(disk.at("state.json.tmp"), disk.at("state.json"));
+    },
+    check: ({ disk }) => assert.ok(["old", "new"].includes(disk.text("state.json"))),
+  });
+});
+```
+
+失败时会打印 `replay: "inside writeFile state.json"`；作为选项传回去，就只重复这一个点。`run` 和 `check` 拿到的是一个程序：`fs`、`disk`、`clock`、`source()`、`restart()`。这里模拟的是程序结束，不是断电：已经完成的写入会留在磁盘上。
+
+## Git 与多台设备
+
+`createGitLab(t)` 使用自己的主目录，从不读取你的 Git 配置。
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createGitLab } from "../../orbit-testkit/git.mjs";
+
+test("a clone sees what another member pushed", t => {
+  const lab = createGitLab(t, { files: { "notes/a.md": "one\n" } });
+  const bob = lab.clone("bob");
+  lab.push("carol", { "notes/a.md": "two\n" });
+  lab.git(bob, "pull", "-q", "--ff-only");
+  assert.equal(lab.git(bob, "show", "HEAD:notes/a.md"), "two\n");
+  assert.deepEqual(lab.locks(), []);
+});
+```
+
+`createTeam(t)` 给每台设备一个克隆、一个登录名、一个时钟偏差和真实的同步引擎。
+
+```js
+import { test } from "node:test";
+import { createTeam } from "../../orbit-testkit/devices.mjs";
+
+test("two members who change different lines of a note keep both changes", async t => {
+  const team = await createTeam(t, { devices: ["maint", { name: "phone", login: "bob", offsetMs: 90_000 }], files: { "notes/a.md": "one\ntwo\nthree\n" } });
+  team.device("maint").edit("notes/a.md", text => text.replace("one", "one by maint"));
+  team.device("phone").edit("notes/a.md", text => text.replace("three", "three by bob"));
+  await team.converged();
+  team.nothingLost();
+  team.noLocks();
+});
+```
+
+`team.random({ seed, steps })` 让各设备随机编辑和同步，检查失败时打印全过程。`device.faults.fail("git push", { code: GIT_FAILURES.offline })` 让某条命令失败，`device.restart()` 退出后重新启动，`team.unchanged(path, text)` 检查成员无权修改的内容没有变。`nothingLost()` 在笔记、冲突记录和保留副本里查找通过 `write` 和 `edit` 写下的每一行。这些设备只运行同步引擎，不含 Orbit Sync 的界面部分、编辑器和编辑规则。
+
+## 简短的失败信息与内存
+
+`assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。
+
+测试套件的泄漏守卫会结束内存超过 1.5 GB（`ORBIT_TEST_MEMORY_MB`）或父进程已经不在的测试进程，并指出当时在跑哪个测试。它由 `run-suites.mjs` 加载，直接运行 `node --test` 时没有。

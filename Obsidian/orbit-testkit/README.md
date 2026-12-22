@@ -1,0 +1,172 @@
+# Orbit Test Kit
+
+English | [简体中文](README.zh-CN.md)
+
+Test parts for Orbit in Obsidian Team. Each part works alone; together they build a program, a computer or a whole team of devices. The package is private, is never bundled, has no dependencies and needs Node 22.19 or newer.
+
+```sh
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
+```
+
+A test imports what it needs by path. The examples below are complete files for a package's `test/` folder; a test of this package runs every one of them.
+
+| File | What it gives |
+| --- | --- |
+| `loader.cjs` | Loads product modules, each sandbox with its own instances and, if wanted, its own globals and built-in modules |
+| `random.mjs` | Random values from a seed, `forAll`, `runStateMachine`; `ORBIT_SEED` repeats a run |
+| `clock.mjs` | Timers, frames, idle callbacks, wall and monotonic time, a sleeping computer, a hidden window |
+| `disk.mjs` | One `fs` over memory or a temporary folder, with faults and changes from outside |
+| `adapter.mjs` | `app.vault.adapter` over any disk |
+| `program.mjs` | Clock, disk and loader as one program that can end and start again |
+| `schedule.mjs` | `explore()`: the orders in which pending operations can finish |
+| `crash.mjs` | `everyCrash()`: the end of a program at every write |
+| `git.mjs`, `devices.mjs` | Real Git with a remote and clones; devices with the real Orbit Sync engine |
+| `comparisons.mjs`, `print.mjs`, `process-guard.mjs` | Short failures and a limit on memory |
+
+## Loader and clock
+
+`source(path)` loads a module below `Obsidian/`. With `globals`, the modules get their own `Date`, timers and `globalThis`, and the test process stays as it is.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import loader from "../../orbit-testkit/loader.cjs";
+
+test("diagnostics carry the device's own time", async () => {
+  const clock = createClock({ now: "2026-12-01T08:00:00Z" });
+  const sandbox = loader.createSandbox({}, { globals: clock.globals({ offsetMs: 90_000 }) });
+  const { stampAfter } = sandbox.source("orbit-core/collab/core-constants.js");
+  assert.equal(stampAfter(), "2026-12-01T08:01:30.000Z");
+  await clock.advance(1000);
+  assert.equal(stampAfter(), "2026-12-01T08:01:31.000Z");
+});
+```
+
+`advance(ms)` runs what is due and waits for promises and files in between; `until(promise)` moves the time as far as the promise needs and fails when nothing can wake it any more. `sleepComputer(ms)`, `setWallClock(time)` and `hide()` do what a laptop, a corrected clock and a minimized window do. For code that cannot be loaded through a sandbox, `clock.install(t)` replaces the globals of the process until the test ends.
+
+## Disk and faults
+
+`createMemoryDisk(files, { platform })` behaves as the disk of a Mac (default), of Windows or of Linux: letter case, composed and decomposed names, separators, error codes. A test compares the Mac's answers with a real disk; those of Windows and Linux have not been checked on such a computer. `createFolderDisk(t, files)` offers the same over a real temporary folder.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+
+const save = async (disk, text) => {
+  await disk.fs.promises.writeFile(disk.at("state.json.tmp"), text);
+  await disk.fs.promises.rename(disk.at("state.json.tmp"), disk.at("state.json"));
+};
+
+test("a full disk leaves the last saved state readable", async () => {
+  const disk = createMemoryDisk({ "state.json": "{\"n\":1}" });
+  disk.faults.tear("writeFile", { path: "state.json.tmp", keep: 0.5, code: "ENOSPC" });
+  await assert.rejects(save(disk, "{\"n\":2}"), { code: "ENOSPC" });
+  assert.equal(disk.text("state.json"), "{\"n\":1}");
+  disk.faults.assertUsed();
+});
+```
+
+`faults` has `fail`, `tear`, `delay`, `hold`, `before` and `after`. A filter takes `path` (text or pattern), `nth` and `times`; the operation is a name such as `"rename"`, or `"writes"`. `disk.outside` changes files as another program does, also with `{ eol: "\r\n", bom: true }`.
+
+## Orders of operations
+
+`explore(scenario)` runs a scenario again and again. Each file operation, Git command, timer and `step()` is a point at which another activity may go first. It tries every order with up to `swaps` overtakings (2), at most `runs` of them (400); `{ orders: "random", seed }` picks at random.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createAdapter } from "../../orbit-testkit/adapter.mjs";
+import { explore } from "../../orbit-testkit/schedule.mjs";
+
+const TASK = { title: "", description: "", status: "todo", assignee: "", priority: "none", labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: 1, archived: false };
+const ID = number => `0000000${number}-0000-4000-8000-000000000000`;
+
+test("a write and a refresh at the same time show both what was written and what was there", async () => {
+  await explore(async ({ program, run }) => {
+    const app = program({ files: { "Collaboration/store.json": "{\"layout\":2}\n" } });
+    const layout = app.source("orbit-core/collab/store-layout.js");
+    layout.setStoreRoot("Collaboration");
+    layout.setLayout(2);
+    const { Journal } = app.source("orbit-core/collab/journal.js");
+    const journal = new Journal({ adapter: createAdapter(app.disk, { clock: app.time }), actor: () => "alice", checkIgnore: async () => false });
+    await journal.mutate("task", ID(1), { ...TASK, title: "First" });
+    await Promise.all([
+      run("write", () => journal.mutate("task", ID(2), { ...TASK, title: "Second" })),
+      run("refresh", () => journal.refresh()),
+    ]);
+    assert.deepEqual(journal.list("task").map(record => record.values.title).sort(), ["First", "Second"]);
+  }, { runs: 60 });
+});
+```
+
+A failure prints the order and a `replay: [...]` option. Paste it into the options of `explore()` and the test runs exactly this order: a regression test. If the repaired code can no longer reach the order, the replay passes and its result says `followed: false`, so keep the exploration beside it.
+
+A scenario must do the same in every run: take time, random values and files from what it is given.
+
+## Crash and restart
+
+`everyCrash({ files, run, check })` ends the program before the first write, inside and after each one, starts a new program over the same disk and calls `check`.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { everyCrash } from "../../orbit-testkit/crash.mjs";
+
+test("a crash at any write leaves the old state or the new one", async () => {
+  await everyCrash({
+    files: { "state.json": "old" },
+    run: async ({ fs, disk }) => {
+      await fs.promises.writeFile(disk.at("state.json.tmp"), "new");
+      await fs.promises.rename(disk.at("state.json.tmp"), disk.at("state.json"));
+    },
+    check: ({ disk }) => assert.ok(["old", "new"].includes(disk.text("state.json"))),
+  });
+});
+```
+
+A failure prints `replay: "inside writeFile state.json"`; as an option it repeats this one point. `run` and `check` get a program: `fs`, `disk`, `clock`, `source()`, `restart()`. The kit ends a program, it does not cut the power: a write that has finished stays on the disk.
+
+## Git and devices
+
+`createGitLab(t)` works in a home of its own and never reads your Git configuration.
+
+```js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createGitLab } from "../../orbit-testkit/git.mjs";
+
+test("a clone sees what another member pushed", t => {
+  const lab = createGitLab(t, { files: { "notes/a.md": "one\n" } });
+  const bob = lab.clone("bob");
+  lab.push("carol", { "notes/a.md": "two\n" });
+  lab.git(bob, "pull", "-q", "--ff-only");
+  assert.equal(lab.git(bob, "show", "HEAD:notes/a.md"), "two\n");
+  assert.deepEqual(lab.locks(), []);
+});
+```
+
+`createTeam(t)` gives each device a clone, a login, a clock offset and the real engine.
+
+```js
+import { test } from "node:test";
+import { createTeam } from "../../orbit-testkit/devices.mjs";
+
+test("two members who change different lines of a note keep both changes", async t => {
+  const team = await createTeam(t, { devices: ["maint", { name: "phone", login: "bob", offsetMs: 90_000 }], files: { "notes/a.md": "one\ntwo\nthree\n" } });
+  team.device("maint").edit("notes/a.md", text => text.replace("one", "one by maint"));
+  team.device("phone").edit("notes/a.md", text => text.replace("three", "three by bob"));
+  await team.converged();
+  team.nothingLost();
+  team.noLocks();
+});
+```
+
+`team.random({ seed, steps })` lets the devices edit and sync at random and prints the story when a check fails. `device.faults.fail("git push", { code: GIT_FAILURES.offline })` breaks a command, `device.restart()` quits and starts, `team.unchanged(path, text)` checks what a member may not change. `nothingLost()` looks for lines written through `write` and `edit` in notes, conflict records and kept copies. The devices run the engine only, without Orbit Sync's shell, an editor or the edit rules.
+
+## Short failures and memory
+
+Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.
+
+The leak guard of the suite ends a test process that uses more than 1.5 GB (`ORBIT_TEST_MEMORY_MB`) or whose parent is gone, and names the running test. It is loaded by `run-suites.mjs`, not by a plain `node --test`.
