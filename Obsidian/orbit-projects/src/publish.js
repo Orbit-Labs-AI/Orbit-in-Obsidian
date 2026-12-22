@@ -216,10 +216,11 @@ const attrOf = (attrs, name) => {
   return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
 };
 
-function transformProse(text, report) {
-  const masked = maskCodeSpans(text);
-  let src = masked.text.includes("]:")
-    ? masked.text.split("\n").filter((line, i, lines) => {
+const emptyReport = () => ({ keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] });
+
+function transformLinks(text, report) {
+  let src = text.includes("]:")
+    ? text.split("\n").filter((line, i, lines) => {
       const l = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
       const continued = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*$/.test(l) && lines[i + 1];
       const m = REF_DEF.exec(continued ? l + " " + lines[i + 1].replace(/^(?: {0,3}>[ \t]?)+/, "").trim() : l);
@@ -230,7 +231,7 @@ function transformProse(text, report) {
       report.links++;
       return false;
     }).join("\n")
-    : masked.text;
+    : text;
   if (src.includes("<")) {
     src = src
       .replace(HTML_LINK, (w, a, inner) => (vaultTarget(attrOf(a, "href")) ? (report.links++, inner) : w))
@@ -245,12 +246,17 @@ function transformProse(text, report) {
   }
   const chunks = src.split(/(\n[ \t]*\n)/);
   for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
-  return restoreCodeSpans(chunks.join("").replace(BARE_VAULT, () => (report.links++, "")).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
+  return chunks.join("").replace(BARE_VAULT, () => (report.links++, ""));
+}
+
+function transformProse(text, report) {
+  const masked = maskCodeSpans(text);
+  return restoreCodeSpans(transformLinks(masked.text, report).replace(/\n{3,}/g, "\n\n"), masked.spans, masked.marker);
 }
 
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
-  const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const report = emptyReport();
   const split = splitFrontmatter(source, null);
   let front = "";
   let body = source;
@@ -272,7 +278,7 @@ function prepare(raw) {
       if (e.k !== null && (SUITE_KEYS.has(e.k) || /^orbit_/i.test(e.k))) report.keys.push(e.k);
       else {
         const field = e.lines.join("\n");
-        if (transformProse(field, report) === field) kept.push(field);
+        if (transformLinks(field, emptyReport()) === field) kept.push(field);
         else if (e.k) report.keys.push(e.k);
       }
     }
@@ -308,7 +314,7 @@ const targetPath = v => {
 };
 
 function defaultTarget(docs, fileName, raw = "") {
-  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const dummy = emptyReport();
   const body = splitPage(splitFrontmatter(String(raw || "").replace(/\r\n/g, "\n"), null).body, dummy).filter(p => !p.code).map(p => p.text).join("\n");
   const cleaned = rewriteChunk(maskCodeSpans(body).text, dummy, true).replace(/\uE000[^\uE001]*\uE001/g, " ").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
   const lang = (cleaned.match(/\p{Script=Han}/gu) || []).length > (cleaned.match(/\p{Script=Latin}+/gu) || []).length ? "zh-CN" : "en-US";

@@ -133,6 +133,24 @@ test("the export removes review headers, internal fields and vault destinations 
   assert.ok(out.includes("`[[untouched]]`"));
 });
 
+test("backticks in YAML do not hide private links, but an inline code span in the body stays literal", () => {
+  const { prepare } = projectModules()("publish");
+  const page = ["---", "title: Public", 'note: "`[[Private/Team]]`"', "docs:", "  - '`[here](Private/Team.md)`'", "---", "`[[example]]`"].join("\n");
+  const { text, removed } = prepare(page);
+  assert.doesNotMatch(text, /Private/);
+  assert.match(text, /title: Public/);
+  assert.ok(text.includes("`[[example]]`"));
+  assert.deepEqual([...removed.keys], ["note", "docs"]);
+});
+
+test("the publication summary counts a dropped property once and only lists replacements in the body", () => {
+  const { prepare } = projectModules()("publish");
+  const { removed } = prepare("---\nref: '[[Private/Team]] ![[Private/Plan.png]]'\n---\n[[Notes/A]] ![[Notes/A.png]]");
+  assert.deepEqual([...removed.keys], ["ref"]);
+  assert.equal(removed.links, 1);
+  assert.deepEqual([...removed.attachments], ["A.png"]);
+});
+
 test("the body between thematic breaks is not a second set of properties that can hide a review line", () => {
   const { prepare } = projectModules()("publish");
   const example = "> ```md\n> [!danger] Agent 撰写 · example\n> ```";
