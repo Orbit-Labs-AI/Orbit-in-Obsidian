@@ -35,6 +35,8 @@ const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "c
 const LEGACY_OPT = Object.freeze({ allowHiddenRoots: [".orbit-collab"] });
 const ITEM_GONE = "This item no longer exists. Refresh to see the current list.";
 const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device to read it.";
+const LOCKED_NEWER = "This item cannot be changed on this device yet, because a newer Orbit build changed it. Update Orbit here, then try again.";
+const LOCKED_DAMAGED = "This item cannot be changed on this device yet, because one of its files is damaged or missing. Ask a maintainer to repair it; Rebuild caches and clean up names the file.";
 const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
 const UUID_COL = "UUID collision: no file was overwritten. Retry the action.";
 const CLOSED = "Orbit was turned off or updated before this was saved, so nothing was changed. Try again.";
@@ -232,7 +234,7 @@ class Journal {
   }
   _notHeld(key) {
     const e = this._heldK.get(key);
-    ensure(!e, e ? `This item cannot be changed on this device until Orbit is updated or its files are repaired: ${e.reason}` : "");
+    ensure(!e, e?.kind === "newer" ? LOCKED_NEWER : LOCKED_DAMAGED);
   }
 
   serialize(fn) { return this._chain("_q", fn); }
