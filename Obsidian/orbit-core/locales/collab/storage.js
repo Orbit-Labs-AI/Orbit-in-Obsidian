@@ -14,6 +14,8 @@ module.exports = Object.assign({}, require("../shared/common"), {
   "Moving Orbit's shared records: {done} of {total} files…": "正在迁移 Orbit 的共享记录：{done} / {total} 个文件…",
   "Moving Orbit's shared records to {path}…": "正在把 Orbit 的共享记录迁移到 {path}…",
   "Pausing Orbit Sync before the move…": "迁移前正在暂停 Orbit Sync…",
+  "Orbit Sync has to sync this device for this, so that the team receives the change as a whole. Turn it on, then try again.": "这项操作需要由 Orbit Sync 同步本设备，团队才能完整地收到改动。请先开启它，再试一次。",
+  "Orbit Sync is older than this action needs. Wait until the update of the plugins has finished, then try again.": "当前的 Orbit Sync 版本太旧，不支持这项操作。请等插件更新完成后再试。",
   "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
   "Orbit Identity was reloaded while it moved the store, so the move stopped. Orbit Sync stays paused; move the store again to finish it.": "迁移存储时 Orbit Identity 被重新加载，迁移已停下。Orbit Sync 保持暂停；请再次迁移存储来完成它。",
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
