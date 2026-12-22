@@ -13,18 +13,17 @@ const timeOf = v => Date.parse(v) || 0;
 const personOf = e => e.by || e.actor || "";
 const waits = step => step.state === "pending" || step.state === "revised";
 
-function roundTag({ round, since = "", state }, decision, ballots) {
-  if (round <= 1) return "";
-  const start = state === "changes-requested" ? replay(decision, ballots).start : state;
-  return ` · round:${round}:${start}:${since}`;
+const MARKS = /(\]\])(?: · round:(\d+):(pending|revised):(\S*))?(?: · changes:([a-z0-9-]+))?(?= · @[a-z0-9-]+$|$)/;
+function standingMarks({ round, since = "", state, by = "" }, decision, ballots) {
+  const isAsked = state === "changes-requested", start = isAsked ? replay(decision, ballots).start : state;
+  return (round > 1 ? ` · round:${round}:${start}:${since}` : "") + (isAsked && by ? ` · changes:${by}` : "");
 }
+const shownRationale = values => (core().isReviewDecision(values) ? String(values.rationale || "").replace(MARKS, "$1") : values?.rationale || "");
 
-function firstRound(event) {
-  const match = /\]\] · round:(\d+):(pending|revised):(\S*)(?: · @[a-z0-9-]+)?$/.exec(event.patch?.rationale || "");
-  if (!match) return FIRST;
-  const round = Number(match[1]), start = match[2], since = match[3];
-  if (!Number.isSafeInteger(round) || round < 2 || (since && !core().iso(since))) return FIRST;
-  return { ...FIRST, round, start, state: start, since };
+function firstStep(event) {
+  const [, , number, start, since, asker] = MARKS.exec(event.patch?.rationale || "") || [], round = Number(number);
+  const isMarked = Number.isSafeInteger(round) && round > 1 && (!since || core().iso(since)), step = isMarked ? { ...FIRST, round, start, state: start, since } : FIRST;
+  return asker ? { ...step, state: "changes-requested", by: asker } : { ...step, by: personOf(event) };
 }
 
 function votesOf(ballots, until) {
@@ -82,7 +81,7 @@ function reader(history, ballots, until) {
 
   const stepOf = (e, base) => {
     const { status, outcome } = e.patch || {}, by = personOf(e);
-    if (!e.parents?.length) return { ...firstRound(e), by };
+    if (!e.parents?.length) return firstStep(e);
     if (status === "closed" && outcome === "approve") {
       const vote = supporter(e, base, "approve");
       return vote && { ...base, state: "approved", by: vote.voter };
@@ -117,4 +116,4 @@ function roundAt(decision, ballots = [], at = Infinity) {
   return replay(decision, ballots, Number.isNaN(limit) ? Infinity : limit).round;
 }
 
-module.exports = { replay, roundAt, roundTag, CLOSED_STATES, compareStates };
+module.exports = { replay, roundAt, standingMarks, shownRationale, CLOSED_STATES, compareStates };

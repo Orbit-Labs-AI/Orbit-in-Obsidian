@@ -186,6 +186,30 @@ describe("suggestion list of the label and combo fields", () => {
     assert.deepEqual(changes, ["Website"]);
   });
 
+  it("a dialog that saves takes the label or interval still being typed, and a new project name waits for its Enter", () => {
+    const env = setup(), changes = [];
+    const field = (name, options = {}) => env.pickers[name](env.element("div"), { ...options, onChange: value => changes.push(value) });
+    const type = (el, text) => { const input = el.querySelector("input"); input.focus(); input.value = text; env.event(input, "input"); return input; };
+    const labels = field("tokenField", { value: ["design"], suggestions: () => ["design", "docs"] });
+    const label = type(labels, " docs ");
+    assert.equal(labels.acceptDraft(), true);
+    assert.deepEqual([labels.value, label.value, env.doc.querySelector(".orbit-picker-suggest")], [["design", "docs"], "", null]);
+    const cycle = field("frequencyField", { value: "every 2 weeks" });
+    type(cycle, "3");
+    assert.equal(cycle.acceptDraft(), true);
+    assert.equal(cycle.value, "every 3 weeks");
+    const project = field("comboField", { options: () => ["Web"] });
+    const name = type(project, "web");
+    assert.equal(project.acceptDraft(), true);
+    assert.equal(project.value, "Web");
+    type(project, "Winter campaign");
+    assert.equal(project.acceptDraft(), false);
+    assert.deepEqual([project.value, name.value, env.doc.querySelector(".orbit-picker-suggest")], ["Web", "Winter campaign", null]);
+    assert.deepEqual(changes, [["design", "docs"], "every 3 weeks", "Web"]);
+    for (const el of [labels, cycle]) assert.equal(el.acceptDraft(), true);
+    assert.equal(changes.length, 3, "nothing typed changes nothing");
+  });
+
   it("a new project survives blur as uncommitted text and Enter after refocus chooses it, not the first other project", () => {
     const env = setup(), changes = [];
     const field = env.pickers.comboField(env.element("div"), { value: "Web", options: () => ["Web"], onChange: value => changes.push(value) });

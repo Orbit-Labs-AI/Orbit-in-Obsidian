@@ -10,13 +10,15 @@ const { ChangeRuns } = require("../../orbit-collab-core/history-runs");
 const { documentEvents, documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { pickDecision, statusChip, formatFrequency, PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const {
-  TASK_FIELDS, element, input, select, titleCase, conflicted, same, dateTime, taskTitle, friendly, fileName,
-  richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, renderConflicts,
+  TASK_FIELDS, element, input, select, titleCase, conflicted, dateTime, taskTitle, friendly, fileName,
+  richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, renderConflicts,
   assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, commentsApi,
   commentsPlaceholder, localDay, followTasks, chip, kitControls, memberLabelMap, compareTasks, rank,
-  adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf, docPolicyOf,
-  noteAccessRefusal, isQuarantinedTask,
+  adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf,
 } = require("./ui");
+const { statusPatch, shownOf } = require("./task-change");
+const { taskRefusal } = require("./task-rights");
+const { writeTask } = require("./task-write");
 const {
   BoardModal, kitButton, sortableList, savingControl, relatedLinkState, addRelation, removeRelation,
   relatedTasks,
@@ -25,7 +27,7 @@ const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const { linkedDecisionStates, watchVotes } = require("./decision-state");
 const { TaskEditorModal, conversionPending } = require("./task-editor");
 const {
-  clampMarkdown, decisionOf, docState, documentControls, guardTaskWrite, isInlineTask, makeRichField,
+  clampMarkdown, decisionOf, docState, documentControls, isInlineTask, makeRichField,
   nextPanelSerial, openSourceById, permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn,
   renderDocList, statusChoices, taskListRow, taskRelations,
 } = require("./task-parts");
@@ -64,7 +66,9 @@ const DETAIL_ELS = [
   "historyBadge", "conflictsEl", "activityEl", "footerStart", "footerEnd",
 ];
 
-const statusPatch = (v, next) => next === "archived" ? { archived: true } : { status: next, ...(v.archived ? { archived: false } : {}) };
+const listChange = (field, before, after) => ({
+  add: { [field]: after.filter(item => !before.includes(item)) }, remove: { [field]: before.filter(item => !after.includes(item)) },
+});
 
 function pickAssignees(plugin, task, run) {
   const api = plugin.provider();
@@ -72,15 +76,9 @@ function pickAssignees(plugin, task, run) {
     void run(async () => { await plugin.readyProvider(true); });
     return;
   }
-  const save = sel => run(async () => {
-    const { api: cur, current: live } = await guardTaskWrite(plugin, plugin.app, task.id, {
-      missingMsg: "This task is no longer available.",
-      check: c => same(assigneesOf(c), assigneesOf(task)),
-    });
-    await cur.mutate("task", live.id, live.source ? { assignees: sel } : { assignee: sel[0] || "" }, { expectedHeads: live.heads });
-  });
-  if (task.source) api.pickMembers(assigneesOf(task), save);
-  else api.pickMember(sel => save(sel ? [sel] : []), true);
+  const save = change => run(() => writeTask(plugin, task.id, change));
+  if (task.source) api.pickMembers(assigneesOf(task), sel => save(listChange("assignees", assigneesOf(task), sel)));
+  else api.pickMember(login => save({ set: { assignee: login || "" }, shown: shownOf(task, ["assignee"]) }), true);
 }
 
 const differing = (a = {}, b = {}) => Object.keys(a).filter(k => k !== "values" && k !== "source" && a[k] !== undefined && b[k] !== undefined && stable(a[k]) !== stable(b[k]));
@@ -289,8 +287,6 @@ class TaskDetailPane {
   openTaskOf(id) { return () => this.openThenClose(() => this.openTask(id)); }
   list(box, opts) { return sortableList(this.plugin, box, { run: this.runAttempt, ...opts }); }
   async openThenClose(fn) { await fn(); if (!this.embedded) this.close(); }
-  enqueueSave(action) { const run = (this.saveQueue || Promise.resolve()).then(action); this.saveQueue = run.catch(() => {}); return run; }
-  guardedSave(id, check, fn) { return this.enqueueSave(async () => fn(await guardTaskWrite(this.plugin, this.app, id, { check }))); }
   setPrimary(btn) { this.primary = btn; this.host.onPrimary?.(btn); return btn; }
 
   focusComment(commentId) {
@@ -321,14 +317,13 @@ class TaskDetailPane {
 
   update() {
     if (this.disposed) return;
-    const snap = this.plugin.snapshot(), api = this.plugin.provider?.() || null, rel = taskRelations(snap), rec = rel.byId.get(this.id) || null;
+    const snap = this.plugin.snapshot(), rel = taskRelations(snap), rec = rel.byId.get(this.id) || null;
     this.mountDiscussion();
-    const quarantined = Boolean(rec && isQuarantinedTask(snap, rec));
-    const accRef = rec?.source?.path ? noteAccessRefusal(this.app, api, rec.source.path, { action: "edit", actor: snap.actor, doc: docPolicyOf(rec) }) : null;
+    const refusal = rec ? taskRefusal(this.plugin, rec, snap) : null;
     const msg = this.error
       || (!snap.available ? snap.reason : !rec ? "Task unavailable. Your unsent comment is kept."
         : conflicted(rec) ? "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally."
-        : !snap.canWrite ? snap.reason : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(rec) }) : accRef ? accRef.text : "");
+        : refusal && refusal.code !== "permission" ? refusal.text : "");
     this.host.setStatus(this.banner, msg, this.error ? "error" : "warning");
     const decId = rec?.values.decisionId, cold = decId && !decisionOf(snap, rel, decId) ? coldRecord(this.plugin, "decision", decId) : null;
     const inputs = [snap, rec, cold?.loading, cold?.error, conversionPending(this.plugin, this.id), language()];
@@ -340,7 +335,7 @@ class TaskDetailPane {
     this.voteUntil = wake.until;
     this.inputs = inputs;
     this.discussion?.refresh?.();
-    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold, linked });
+    this.drawSections({ snapshot: snap, relations: rel, record: rec, refusal, cold, linked });
   }
 
   sectionOwner(name) {
@@ -385,18 +380,16 @@ class TaskDetailPane {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(n => n.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold, linked }) {
-    const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind);
-    const writable = snap.canWrite && !conflicted(rec) && !quarantined && canWriteTask(rec, snap.actor, false, api, this.app);
+  sections({ snapshot: snap, relations: rel, record: rec, refusal, cold, linked }) {
+    const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind), writable = !refusal;
     const base = JSON.stringify([
       rec.heads, v, rec.assignees, rec.conflicts, rec.progress, rec.source, rec.relatedIds, rec.nativeKind,
-      writable, native, snap.canWrite, snap.actor, snap.reason, quarantined, accessRefusal?.text || "",
+      native, snap.canWrite, snap.actor, snap.reason, refusal?.text || "",
     ]);
     const sig = extra => `${base}\u0000${JSON.stringify(extra)}`;
     const stateOf = tk => tk ? [
       tk.id, tk.heads, tk.values?.title, tk.values?.status, tk.values?.archived, assigneesOf(tk), Object.keys(tk.conflicts || {}),
-      tk.source?.path || "", Boolean(tk.source?.managed), Boolean(tk.source?.documentTask), isQuarantinedTask(snap, tk),
-      tk.source?.path && api ? noteAccessRefusal(this.app, api, tk.source.path, { action: "edit", actor: snap.actor, doc: docPolicyOf(tk) })?.text || "" : "",
+      tk.source?.path || "", Boolean(tk.source?.managed), Boolean(tk.source?.documentTask), taskRefusal(this.plugin, tk, snap)?.text || "",
     ] : null;
     const gone = p => Boolean(p && deletedDocument(this.app, p)), states = docState().documentStates(this.app);
     const prog = subtaskProgress(rec, snap.tasks, rel.index), children = rel.children.get(rec.id) || [], blocking = rel.blocking.get(rec.id) || [];
@@ -536,17 +529,17 @@ class TaskDetailPane {
         },
       }), { icon: "list-tree", focus: "subtasks-adopt" });
     }
-    const api = this.plugin.provider?.() || null, owner = this.sectionOwners.get("subtasks") || this.sectionOwner("subtasks");
-    const editable = tk => snap.canWrite && !conflicted(tk) && !isQuarantinedTask(snap, tk) && canWriteTask(tk, snap.actor, false, api, this.app);
+    const owner = this.sectionOwners.get("subtasks") || this.sectionOwner("subtasks"), editable = tk => !taskRefusal(this.plugin, tk, snap);
+    const tick = (tk, checked, was) => writeTask(this.plugin, tk.id, {
+      set: { status: checked ? "done" : "todo" }, shown: { status: was ? "done" : tk.values.status === "done" ? "todo" : tk.values.status },
+    });
     this.list(this.subtasks, {
       rows: children.map(tk => ({
         id: tk.id, title: plainTitleOf(tk), status: tk.values.status,
         render: node => renderMarkdown(this.plugin, node, richText(tk), tk.source?.path || tk.values.note, owner),
         check: {
           checked: tk.values.status === "done", disabled: !editable(tk), label: t("Toggle {title}", { title: taskTitle(tk) }),
-          onChange: () => this.guardedSave(tk.id, c => c.values.status === tk.values.status, ({ api: a, current: c }) => (
-            c.source ? a.workspace.toggleTask(tk.id, c.heads) : a.mutate("task", tk.id, { status: c.values.status === "done" ? "todo" : "done" }, { expectedHeads: c.heads })
-          )),
+          onChange: (checked, was) => tick(tk, checked, was),
         },
         onOpen: this.openTaskOf(tk.id), hint: t("Open details"),
         chip: conflicted(tk) ? { text: t("Conflict"), tone: "red" } : statusChip(tk), people: assigneesOf(tk),
@@ -556,16 +549,15 @@ class TaskDetailPane {
       onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
       onRemove: id => {
         const tk = children.find(i => i.id === id);
-        if (tk) return this.guardedSave(tk.id, c => (c.values.parentId || "") === (tk.values.parentId || ""), ({ api: a, current: c }) => a.mutate("task", tk.id, { parentId: "" }, { expectedHeads: c.heads }));
+        if (tk) return writeTask(this.plugin, tk.id, { set: { parentId: "" }, shown: shownOf(tk, ["parentId"]) });
       },
     });
   }
 
   rankSubtask(children, order, id) {
-    const { rankPlan, saveRanks } = require("./task-order");
-    const byId = new Map(children.map(tk => [tk.id, tk])), actor = this.plugin.snapshot().actor;
-    const plan = rankPlan(order.map(key => byId.get(key)), order.indexOf(id));
-    return this.enqueueSave(async () => saveRanks(this.plugin, await this.plugin.readyProvider(true), actor, plan, id));
+    const { rankPlan, orderChanges, orderRefusal } = require("./task-order");
+    const byId = new Map(children.map(tk => [tk.id, tk])), plan = rankPlan(order.map(key => byId.get(key)), order.indexOf(id));
+    return writeTask(this.plugin, id, () => orderChanges(plan, { id, shown: shownOf(byId.get(id), ["parentId", "rank"]) })).catch(error => { throw orderRefusal(error, id); });
   }
 
   renderRelated(rec, snap, writable, native, rel) {
@@ -578,7 +570,7 @@ class TaskDetailPane {
         kind: "related", ends: tk => [rec.id, tk.id], exclude: [rec.id, ...ids], multiple: true, title: "Related tasks",
         onApply: chosen => {
           this.pendingFocus = "related-add";
-          void this.attempt("Add related tasks", () => this.enqueueSave(async () => { for (const id of chosen) await addRelation(this.plugin, "related", rec.id, id); }), add);
+          void this.attempt("Add related tasks", async () => { for (const id of chosen) await addRelation(this.plugin, "related", rec.id, id); }, add);
         },
       }), { focus: "related-add" });
     }
@@ -590,7 +582,7 @@ class TaskDetailPane {
       focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
       onRemove: !native && links.some(([, l]) => l.canRemove) ? id => {
         this.pendingFocus = editable ? "related-add" : "related";
-        return this.enqueueSave(() => removeRelation(this.plugin, "related", rec.id, id));
+        return removeRelation(this.plugin, "related", rec.id, id);
       } : null,
     });
   }
@@ -640,12 +632,7 @@ class TaskDetailPane {
     });
   }
 
-  unlinkMention(rec, id) {
-    return this.guardedSave(rec.id, c => c.values?.mentions?.includes(id), async ({ api, current }) => {
-      await api.workspace.linkMention(id, rec.id, current.heads, false);
-      this.plugin.notify();
-    });
-  }
+  unlinkMention(rec, id) { return writeTask(this.plugin, rec.id, { remove: { mentions: [id] } }); }
 
   renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
@@ -673,7 +660,7 @@ class TaskDetailPane {
     };
     const statusNow = v.archived && !inline ? "archived" : v.status;
     row("status", "Status", writable && !native && !rec.conflicts?.archived
-      ? picker("status", statusChoices({ inline, archivable: !inline, current: statusNow }), statusNow, next => statusPatch(v, next))
+      ? picker("status", statusChoices({ inline, archivable: !inline, current: statusNow }), statusNow, next => statusPatch(rec, next))
       : cell => { const st = statusChip(rec); chip(cell, st.text, st.tone, true); });
     row("assignee", "Assigned to", cell => {
       const choose = writable && !native ? () => pickAssignees(this.plugin, rec, a => this.attempt("Assign members", a)) : null;
@@ -760,32 +747,15 @@ class TaskDetailPane {
     void this.attempt(SAVE_LABELS[field], () => this.writeItems(field, before, after), ctrl);
   }
 
-  writeItems(field, before, after) {
-    const removed = before.filter(item => !after.includes(item));
-    const added = after.filter(item => !before.includes(item));
-    return this.guardedSave(this.id, null, ({ api, current }) => {
-      const list = current.values[field] || [];
-      const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
-      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
-    });
-  }
+  writeItems(field, before, after) { return writeTask(this.plugin, this.id, listChange(field, before, after)); }
 
   saveField(field, next, ctrl, rec, label = "", input = null) {
-    const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
-    const shown = (tk, k) => k === "archived"
-      ? Boolean(tk?.values?.[k])
-      : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
-        ? (tk?.values?.[k] || [])
-        : (tk?.values?.[k] ?? "");
+    const set = typeof field === "string" ? { [field]: next } : field, name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
     const save = (_value, previous) => {
-      const before = k => k === field && previous !== undefined ? previous : shown(rec, k);
-      if (field === "labels") return this.writeItems(field, before(field), next);
-      return this.guardedSave(
-        this.id, c => Object.keys(patch).every(k => same(shown(c, k), before(k))),
-        ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
-      );
+      const shown = name === field && previous !== undefined ? { ...displayed, [field]: previous } : displayed;
+      return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, shown });
     };
-    const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;
+    const action = input ? savingControl(input, input.dataset.value ?? displayed[name], save) : save;
     void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
   }
 
@@ -808,7 +778,7 @@ class TaskDetailPane {
       return;
     }
     const edit = this.setPrimary(kitButton(this.footerEnd, conflicted(rec) ? "Resolve conflicts" : "Edit", () => new TaskEditorModal(this.plugin, rec).open(), { icon: "pencil", mods: ["primary"] }));
-    edit.disabled = !snap.canWrite || !canWriteTask(rec, snap.actor, true);
+    edit.disabled = Boolean(taskRefusal(this.plugin, rec, snap, true));
   }
 
   async copyLink(rec, ctrl) {

@@ -1311,7 +1311,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (row.kind === "decision") {
       const id = row.decisionId || row.topicId, v = record(api, "decision", id)?.values;
-      if (v) return typeof v.rationale === "string" && v.rationale.trim() ? { text: v.rationale, sourcePath: "" } : null;
+      if (v) { const text = require("../../orbit-core/collab/review-replay").shownRationale(v); return text.trim() ? { text, sourcePath: "" } : null; }
       const patch = await this.eventPatch(row, "decision", id), o = patch?.outcome;
       if (!o || typeof o !== "string") return null;
       return {
@@ -1416,10 +1416,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
   async updateTask(actor, api, id, patch, shown) {
     if (!this.current(actor, api)) throw new Error(ERR.changed);
-    const board = this.boardApi(), tk = record(api, "task", id);
+    const board = this.boardApi();
     if (typeof board?.updateTask !== "function") throw new Error("Enable Orbit Board to change this task.");
-    if (!tk) throw new Error("This task is no longer available.");
-    await board.updateTask(id, patch, { actor, shown, expectedHeads: tk.heads });
+    await board.updateTask(id, patch, { actor, shown });
   }
   completeTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "done" }, { status }); }
   submitTask(a, api, id, { status }) { return this.updateTask(a, api, id, { status: "in-review" }, { status }); }

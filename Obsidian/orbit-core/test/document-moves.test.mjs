@@ -295,6 +295,31 @@ describe("what one device does and another has not seen", () => {
     assert.deepEqual([carol.permission(PLAN), committed(carol, PLAN, "alice")], ["owner", "owner"]);
   });
 
+  for (const [restriction, renamer] of [["participants", "an editor of the page"], ["owner", "a member who may not edit it"]]) {
+    it("a deletion under a name that the page had left without the author's knowledge leaves the page restricted where it now is, whatever the clocks say, when it was renamed by " + renamer, async t => {
+      for (const isRenamedFirst of [true, false]) {
+        const files = restricted(ago(9), { permission: restriction, editors: ["carol"] }), history = createHistory();
+        const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files, history }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files, history });
+        const remove = () => alice.remove(PLAN), rename = async () => { await carol.rename(PLAN, RENAMED); history.rename(PLAN, RENAMED, { by: "carol" }); };
+        for (const step of isRenamedFirst ? [rename, remove] : [remove, rename]) await step();
+        await send(alice, carol);
+        await send(carol, alice);
+        await alice.create(RENAMED);
+        for (const { device } of [alice, carol]) { await device.pull(); await turns(); }
+        const answers = () => [alice.permission(RENAMED), carol.permission(RENAMED), committed(alice, RENAMED, "alice", alice.device.index)], order = isRenamedFirst ? "renamed first" : "deleted first";
+        assert.deepEqual(answers(), [restriction, restriction, restriction], order);
+        const [{ doc }] = alice.vault.lines();
+        await alice.store.documentRemoved(PLAN, doc);
+        assert.deepEqual(answers(), [restriction, restriction, restriction], order + ", and the deletion is recorded again once the rename is known");
+        await alice.create(PLAN);
+        assert.equal(alice.permission(PLAN), "team", order + ": a new page at the old name");
+        await alice.remove(RENAMED);
+        await alice.create(RENAMED);
+        assert.equal(alice.permission(RENAMED), "team", order + ": the page itself was deleted");
+      }
+    });
+  }
+
   it("a rename that Orbit Sync holds back leaves the page restricted when somebody else uses the new name", async t => {
     const files = restricted(ago(9)), bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files, indexed: false }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
     await bob.rename(PLAN, OTHER);

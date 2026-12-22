@@ -36,12 +36,15 @@ test("work starts only once Orbit Sync has stopped, and Orbit Sync goes on when 
   assert.deepEqual(steps(log), ["hold", "work", "release"]);
 });
 
-test("work that fails lets Orbit Sync go on and keeps its own error", async () => {
-  const { app, log, stopped } = vault();
-  stopped();
-  const error = await withSyncHold(app, { reason: "clean-up" }, async () => { throw new Error("The disk is full"); }).catch(failure => failure);
-  assert.deepEqual([error.message, error.beforeWork, error.syncWaits], ["The disk is full", undefined, undefined]);
-  assert.deepEqual(steps(log), ["hold", "release"]);
+test("work that fails before changing anything keeps its error and lets sync go on after checking the record", async () => {
+  for (const recorded of [false, true]) {
+    const { app, log, stopped } = vault();
+    const operation = recorded ? { id: "op-1", isOver: () => { log.push(["check"]); return true; } } : null;
+    stopped();
+    const error = await withSyncHold(app, { reason: "clean-up", operation }, async () => { throw new Error("The disk is full"); }).catch(failure => failure);
+    assert.deepEqual([error.message, error.beforeWork, error.syncWaits], ["The disk is full", undefined, undefined]);
+    assert.deepEqual(steps(log), recorded ? ["hold", "check", "release"] : ["hold", "release"]);
+  }
 });
 
 test("the hold of an operation ends only when its own record says that it is over, whether the work ended or failed; a record that cannot be read leaves it", async () => {
@@ -100,6 +103,7 @@ test("without Orbit Sync the work runs, unless it has to reach the team as a who
   assert.equal(await withSyncHold(off.app, { reason: "clean-up" }, async () => "done"), "done");
   const halfDone = { id: "op-1", isOver: async () => false }, stops = async () => { throw new Error("The disk is full"); };
   for (const app of [none, off.app]) await assert.rejects(withSyncHold(app, { reason: "archiving", operation: halfDone }, stops), { message: "The disk is full" }, "nothing is said about a sync that does not run");
+  assert.deepEqual(steps(off.log), ["hold", "release", "hold", "leave"], "turning sync on later must not share an interrupted operation");
   let started = false;
   const work = async () => { started = true; };
   for (const app of [none, vault({ state: "off" }).app, vault({ state: "unsupported" }).app]) {

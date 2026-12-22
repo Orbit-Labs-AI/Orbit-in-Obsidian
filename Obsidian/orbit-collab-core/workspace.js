@@ -1694,7 +1694,7 @@ class WorkspaceService {
     const installed = this.app.plugins?.plugins?.["orbit-sync"], id = "history-compaction";
     let isWhole = !installed?.api?.status?.()?.holds?.some(h => h.operationId === id);
     const run = () => compactMod().compactHistory(this.historyStore, {
-      dryRun, check: async () => this.assertActor(actor), prepare: () => { isWhole = false; return this.ensureFolder(place("historyPacks")); },
+      dryRun, check: async () => this.assertActor(actor), prepare: () => this.ensureFolder(place("historyPacks")), beforeRemoval: () => { isWhole = false; },
     });
     if (dryRun) return run();
     return holdMod().withSyncHold(this.app, { reason: "compacting the task history", operation: { id, isOver: () => isWhole } }, async () => {
@@ -1805,8 +1805,7 @@ class WorkspaceService {
     this.assertSourceEditor(rec, file, actor);
     if (digest(raw) !== rec.source.documentHash) fail("Source document changed. Refresh before accepting it.");
   }
-  async refreshPersonal(rec, missingMsg) {
-    if (!rec.source?.personal) return rec;
+  async refreshSource(rec, missingMsg) {
     const file = this.fileAt(rec.source.path);
     if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.vault.read(file)) !== rec.source.documentHash) {
       await this.scan();
@@ -2036,7 +2035,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Native task not found; refresh the watched folders.");
-    rec = await this.refreshPersonal(rec, "Native task not found; refresh the watched folders.");
+    rec = await this.refreshSource(rec, "Native task not found; refresh the watched folders.");
     if (patch.links !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link several documents.");
     if (patch.mentions !== undefined && !rec.source.personal) fail("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before source edits.");
@@ -2114,7 +2113,7 @@ class WorkspaceService {
     const actor = this.actor;
     options.beforeWrite?.();
     let rec = this.get(id) || fail("Refresh the source task first.");
-    rec = await this.refreshPersonal(rec, "Refresh the source task first.");
+    rec = await this.refreshSource(rec, "Refresh the source task first.");
     if (!Array.isArray(expectedHeads) || !sameJson(rec.heads, expectedHeads)) fail("Query the task, then provide current expectedHeads before toggling.");
     if (rec.source.checkbox === null && !rec.source.documentTask) fail("Accept this candidate as a task first.");
     const status = rec.values.status === "done" ? "todo" : "done";
@@ -2148,7 +2147,7 @@ class WorkspaceService {
   }
   pinTask(id, options = {}) {
     return this.enqueue(async () => {
-      const { expectedHeads } = options, actor = this.actor;
+      const { expectedHeads, beforeWrite } = options, actor = this.actor;
       this.assertWrite();
       await this.readyAccess();
       await this.indexReady();
@@ -2165,7 +2164,7 @@ class WorkspaceService {
       let pinnedHash, frontmatter = null;
       const intent = await this.auditedProcess(file, {
         action: "pin-source", actor, taskId: id, rec, expectedHash: rec.source.documentHash,
-        changedMsg: "Source document changed. Refresh before linking.",
+        changedMsg: "Source document changed. Refresh before linking.", beforeWrite,
       }, raw => {
         assertCanEdit(this.parsedRecords(file.path, raw).find(i => i.id === id), actor);
         if (rec.source.structure === "document") frontmatter = splitFrontmatter(raw, parseYaml).properties;
@@ -2181,7 +2180,7 @@ class WorkspaceService {
       return pinned;
     });
   }
-  async linkMention(id, taskId, expectedHeads, link = true) {
+  async linkMention(id, taskId, expectedHeads, link = true, { beforeWrite } = {}) {
     this.assertWrite();
     if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) fail("Provide the mention id and the taskId.");
     if (!Array.isArray(expectedHeads)) fail("Query the task, then provide expectedHeads for a guarded update.");
@@ -2189,16 +2188,16 @@ class WorkspaceService {
     if (!task || isCand(task)) fail("Native task not found; refresh the watched folders.");
     if (!task.source.personal) fail("Only tasks in member task notes can link mentions.");
     const cur = Array.isArray(task.values.mentions) ? task.values.mentions : [];
-    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads }) : task;
+    if (!link) return cur.includes(id) ? this.updateTask(taskId, { mentions: cur.filter(x => x !== id) }, { expectedHeads, beforeWrite }) : task;
     const mention = this.get(id);
     if (!mention || !isCand(mention)) fail("Select a mention or decision-request candidate.");
     if (cur.includes(id)) return task;
     const holder = this.findRecord(i => i.source.managed && i.id !== taskId && (i.values.sourceId === id || (i.values.mentions || []).includes(id)));
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
-    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
+    return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads, beforeWrite });
   }
   promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
-  async promote(id, values, { notes, onReuse } = {}) {
+  async promote(id, values, { notes, onReuse, beforeWrite } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
@@ -2213,14 +2212,14 @@ class WorkspaceService {
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
-      try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
+      try { rec = await this.pinTask(id, { expectedHeads: rec.heads, beforeWrite }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
       existing = tracked();
       if (existing) return existing;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },
-      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse },
+      stableId(`accepted\0${rec.source.path}\0${rec.id}`), { sourceRecord: rec, onReuse, beforeWrite },
     );
   }
 

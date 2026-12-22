@@ -3,6 +3,9 @@
 const { t } = require("../runtime/i18n");
 
 const UNDO_MS = 10000;
+const offered = new WeakMap();
+
+const waitsForUndo = owner => Boolean(offered.get(owner)?.some(offer => offer.open));
 
 function offerDraft(target, offer) {
   const { owner, authors, actor, run, reopen, expired, text = t("Closed without saving your draft."), label = t("Undo"), timeoutMs = UNDO_MS } = offer;
@@ -24,7 +27,9 @@ function offerDraft(target, offer) {
     });
   };
   show(timeoutMs);
-  return { get open() { return open; }, close: () => { shown?.close("withdrawn"); } };
+  const kept = { get open() { return open; }, close: () => { shown?.close("withdrawn"); } };
+  if (owner) offered.set(owner, [...(offered.get(owner) || []).filter(earlier => earlier.open), kept]);
+  return kept;
 }
 
-module.exports = { offerDraft };
+module.exports = { offerDraft, waitsForUndo };

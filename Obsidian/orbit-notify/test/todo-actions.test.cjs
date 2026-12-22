@@ -108,18 +108,18 @@ async function onBoard(run) {
   const writes = [];
   await scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
     for (const [login, { api }] of Object.entries(s.people)) {
-      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) } });
+      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), list: kind => (kind === "task" ? [task] : []), refresh: async () => {}, access: { can: () => ({ ok: true, owners: [] }) } });
       api.workspace.version = 1;
       api.mutate = async (kind, id, patch, { expectedHeads, beforeWrite }) => {
         await wait;
         beforeWrite?.();
-        if (JSON.stringify(expectedHeads) !== JSON.stringify(task.heads)) throw new Error("Task changed after display; review before saving.");
+        if (expectedHeads && JSON.stringify(expectedHeads) !== JSON.stringify(task.heads)) throw new Error("Task changed after display; review before saving.");
         writes.push({ by: login, ...patch });
         task = { ...task, heads: ["saved"], values: { ...task.values, ...patch } };
       };
     }
     const Board = env.sandbox.source("orbit-board/src/plugin.js"), board = new Board(env.host.app, { id: "orbit-board" });
-    board.active = true;
+    Object.assign(board, { active: true, serials: {} });
     s.plugin.boardApi = () => board.publicApi();
     s.plugin.changed();
     await env.advance(1000);
@@ -161,6 +161,18 @@ test("a change of the task that the action does not touch never stands in its wa
   await env.drain();
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
   assert.equal(s.stored().description, "Ask Carol first");
+}));
+
+test("another change of the task's note never stands in the way of an action that waits for the store", () => onBoard(async (s, env) => {
+  const gate = Promise.withResolvers();
+  s.hold(gate.promise);
+  s.button("complete").click();
+  await env.drain();
+  s.pull("pulled", { description: "Ask Carol first" });
+  gate.resolve();
+  await env.drain();
+  assert.deepEqual(s.writes, [{ by: "bob", status: "done" }]);
+  assert.equal(s.people.bob.store.entries("a:").size, 1);
 }));
 
 test("a change that waits for the store is refused when the account or the shown value changes meanwhile", async () => {

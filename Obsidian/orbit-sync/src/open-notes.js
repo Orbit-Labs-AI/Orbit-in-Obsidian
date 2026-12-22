@@ -2,9 +2,9 @@
 
 const { meet, plain, inStyle, showing, panesOf, takenIn } = require("../../orbit-core/storage/open-editor");
 const { isComposing } = require("../../orbit-core/storage/pane-text");
-const { joinTyping } = require("./note-merge");
 const { PaneTalk, isCard, isUnsaved, textOf } = require("./pane-talk");
 
+const joinTyping = (...args) => require("./note-merge").joinTyping(...args);
 const NO_STYLE = { bom: false, crlf: false };
 const isTyped = ({ base, text }) => base !== text;
 const quietly = work => work.then(() => {}, () => {});

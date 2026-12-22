@@ -285,7 +285,7 @@ class DocumentStore {
       return this.owed.length > before;
     };
     const noted = note();
-    return this.runInformed(async () => (noted || note() ? this.payOwed() : false));
+    return this.runInformed(async () => (noted || note() || this.owed.length ? this.payOwed() : false));
   }
   showOwed() {
     this.records.setLocal(this.owed.map(entry => entry.line));

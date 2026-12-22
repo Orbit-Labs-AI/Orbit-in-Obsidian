@@ -296,11 +296,13 @@ class LifecycleMonitor {
       try {
         const ids = new Set(extra.map(o => o.id)), list = [...this.ops().filter(o => !ids.has(o.id)), ...extra];
         const fromOps = forwarder(movesOfOperations(list)), rems = removalsOfOperations(list);
+        let spelled = null;
+        const inIndex = p => (spelled ||= new Map((this.app.vault.getFiles?.() || []).map(({ path }) => [norm(path), path]))).get(norm(p)) || "";
         const fwd = p => {
           const a = fromOps(p);
           if (a && sv.exists(a)) return sv.fileAt(a)?.path || a;
           const b = sv.follow(p);
-          return b && b !== p && sv.exists(b) ? sv.fileAt(b)?.path || b : a || "";
+          return b && b !== p && sv.exists(b) ? sv.fileAt(b)?.path || b : inIndex(p) || a || "";
         };
         for (let pass = 0; pass < 2; pass++) {
           const bef = await ad.read(f.path);
@@ -310,7 +312,7 @@ class LifecycleMonitor {
           const mvS = new Set(), cands = [...parse], missing = new Set();
           const absent = p => {
             if (sv.exists(p)) return false;
-            if (relOk(p)) missing.add(p);
+            if (relOk(p) && !inIndex(p)) missing.add(p);
             return true;
           };
           for (const o of this.ops()) if (o.action === "restore" && live(o) && Date.now() - Date.parse(o.at) <= 6048e5) cands.push(...o.documents.map(d => d.path));
