@@ -73,10 +73,21 @@ function scratchRepos(prefix = "orbit-sync-engine-") {
   return { root, env, git, remote, maint, bob, clone, write, read, remoteText, head, commitAs, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
+const withoutOptions = args => args.slice(args.findIndex(arg => !arg.startsWith("-") && !/^[\w.]+=/.test(arg) && arg !== "-c"));
+
+function gitWith(env, dir, before) {
+  const spawn = (binary, args, options, callback) => {
+    const failure = before(withoutOptions(args));
+    if (!failure) return execFile(binary, args, options, callback);
+    setImmediate(() => callback(failure, Buffer.alloc(0), Buffer.from(failure.stderr || "")));
+    return { stdin: { on() {}, end() {} }, kill() {} };
+  };
+  return createGit({ execFile: spawn, cwd: dir, binary: "git", env });
+}
+
 function gitCalls(env, dir, calls) {
   const spawn = (binary, args, ...rest) => {
-    const index = args.findIndex(arg => !arg.startsWith("-") && !/^[\w.]+=/.test(arg) && arg !== "-c");
-    const entry = args.slice(index);
+    const entry = withoutOptions(args);
     entry.full = args;
     calls.push(entry);
     return execFile(binary, args, ...rest);
@@ -89,4 +100,4 @@ function engineFor(s, dir, { hooks = {}, settings = {}, clock, calls = null, git
   return new SyncEngine({ git: runner, fs: fs.promises, root: dir, hooks, settings: { fetchMs: 10000, auditDelayMs: 0, ...settings }, ...(clock ? { clock } : {}) });
 }
 
-module.exports = { fakeClock, scratchRepos, engineFor, gitCalls, settle };
+module.exports = { fakeClock, scratchRepos, engineFor, gitCalls, gitWith, settle };

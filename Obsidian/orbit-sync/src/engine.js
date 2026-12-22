@@ -683,7 +683,10 @@ class SyncEngine {
       if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
       this.state.reason = reason;
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
-      const commitStep = async flush => { await this.hooks.saveEditors?.(); await this.onBranch(repo); await this.step("commit", () => this.commitLocal(repo, { flush })); };
+      const commitStep = async flush => {
+        await this.hooks.saveEditors?.(); await this.onBranch(repo);
+        try { await this.step("commit", () => this.commitLocal(repo, { flush })); } catch (err) { this.dirty = true; throw err; }
+      };
       if (full) await commitStep(MANUAL.has(reason));
       else if (reason !== "hot") this.stats.statusSkipped++;
       let pushes = 0, dirty = 0, pushed = false, counts = await this.counts(repo);
