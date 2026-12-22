@@ -1558,7 +1558,7 @@ class OrbitIdentityPlugin extends Plugin {
         const timer = setTimeout(finish, 20);
         timer?.unref?.();
         if (typeof this.app.workspace?.on === "function") {
-          for (const ev of ["orbit-split-explorer:changed", "orbit-split-explorer:loaded", "layout-ready"]) {
+          for (const ev of ["orbit-split-view:changed", "layout-ready"]) {
             const ref = this.app.workspace.on(ev, () => { if (read() !== null) finish(); });
             if (ref) refs.push(ref);
           }

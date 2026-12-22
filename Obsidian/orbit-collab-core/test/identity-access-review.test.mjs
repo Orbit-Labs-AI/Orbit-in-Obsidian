@@ -1626,9 +1626,19 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   await plugin.access.load();
   await plugin.access.ready();
 
+  const changed = "orbit-split-view:changed";
+  const released = [];
+  app.workspace.offref = ref => released.push(ref.name);
+  const waiting = plugin.waitForSplitExplorerSection("AgentsCustom/agent-report.md");
+  splitPlugin._loaded = true;
+  app.workspace.trigger(changed);
+  assert.ok(released.includes(changed), "the change wakes Identity before its next poll");
+  assert.equal(await waiting, "agent");
+
+  splitPlugin._loaded = false;
   const timerA = setTimeout(() => {
     splitPlugin._loaded = true;
-    app.workspace.trigger("orbit-split-explorer:changed");
+    app.workspace.trigger(changed);
   }, 20);
   t.after(() => clearTimeout(timerA));
   await plugin.createAttributedNote("AgentsCustom/agent-report.md", "alice");
@@ -1640,7 +1650,7 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   splitPlugin._loaded = false;
   const timerB = setTimeout(() => {
     splitPlugin._loaded = true;
-    app.workspace.trigger("orbit-split-explorer:loaded");
+    app.workspace.trigger("layout-ready");
   }, 20);
   t.after(() => clearTimeout(timerB));
   await plugin.createAttributedNote("Notes/human-report.md", "alice");
