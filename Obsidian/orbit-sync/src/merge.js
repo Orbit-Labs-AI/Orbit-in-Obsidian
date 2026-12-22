@@ -12,7 +12,7 @@ const CODE = new Set((
   "js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql "
   + "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base"
 ).split(" "));
-const JSON_EXT = new Set(["json", "canvas"]), LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+const JSON_EXT = new Set(["json", "canvas"]), TASK_REGION = "<!-- orbit-tasks:", LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
 const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(k => k.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 const LATEST = new Set(properties.LATEST_KEYS.map(k => k.toLowerCase()));
@@ -280,15 +280,28 @@ function isCopyOf(copy, path) {
   return copy.startsWith(before) && copy.endsWith(after) && /^[^/]+ \d{4}-\d\d-\d\d \d{4}$/.test(copy.slice(before.length, copy.length - after.length));
 }
 
-function locate(text, from, to) {
-  from = Math.min(from, text.length);
-  to = Math.min(Math.max(from, to), text.length);
+function passageAt(text, from, to) {
   return {
-    line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
+    from, to, quote: text.slice(from, to),
     prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT),
   };
 }
+
+function locate(text, from, to) {
+  from = Math.min(from, text.length);
+  to = Math.min(Math.max(from, to), text.length);
+  return { line: text.slice(0, from).split("\n").length - 1, ...passageAt(text, from, to) };
+}
 const mkConflict = (kind, extra = {}) => ({ kind, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", ...extra });
+
+function mergeNote(base, ours, theirs, { words = true } = {}) {
+  const baseText = base ?? syntheticBase(ours, theirs), fo = words && splitFrontMatter(ours), ft = words && splitFrontMatter(theirs);
+  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
+  const parts = fb && [fb, fo, ft].every(p => plainYaml(p.yaml)) ? [fb, fo, ft] : null, [b, o, th] = parts ? parts.map(p => p.body) : [baseText, ours, theirs];
+  const head = parts ? mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml) : { yaml: "", conflicts: [] }, body = mergeText(b, o, th, { words }), pre = parts ? `---\n${head.yaml}---\n` : "";
+  const placed = (kind, list, at) => list.map(x => ({ kind, from: at + x.from, to: at + x.to, base: x.base, ours: x.ours, theirs: x.theirs }));
+  return { text: pre + body.text, conflicts: [...placed("frontmatter", head.conflicts, 4), ...placed("text", body.conflicts, pre.length)] };
+}
 
 function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
   if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
@@ -312,19 +325,10 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     try { JSON.parse(text); return finish(text, lined.conflicts.map(x => mkConflict("json", { pointer: null, ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs }))); }
     catch { return finish(trim(co), [mkConflict("json", { pointer: null, base: cb ?? "", ours: trim(co), theirs: trim(ct) })]); }
   }
-  const words = !CODE.has(ext), baseText = cb ?? syntheticBase(co, ct);
-  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
-  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
-  if (fb && [fb, fo, ft].every(p => plainYaml(p.yaml))) {
-    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const pre = `---\n${head.yaml}---\n`, text = trim(pre + body.text);
-    return finish(text, [
-      ...head.conflicts.map(x => mkConflict("frontmatter", { ...locate(text, 4 + x.from, 4 + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
-      ...body.conflicts.map(x => mkConflict("text", { ...locate(text, pre.length + x.from, pre.length + x.to), base: x.base, ours: x.ours, theirs: x.theirs })),
-    ]);
-  }
-  const m = mergeText(baseText, co, ct, { words }), text = trim(m.text);
-  return finish(text, m.conflicts.map(x => mkConflict("text", { ...locate(text, x.from, x.to), base: x.base, ours: x.ours, theirs: x.theirs })));
+  const words = !CODE.has(ext), tasks = words && [co, ct].every(s => s.includes(TASK_REGION));
+  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches })) || mergeNote(cb, co, ct, { words });
+  const text = trim(m.text);
+  return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
 
-module.exports = { mergeFile, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };
+module.exports = { mergeFile, mergeNote, mergeText, passageAt, formatJson, mergeFrontMatter, copyPath, isCopyOf, matches, tokens, extension };

@@ -3,7 +3,7 @@ const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKe
 const { parseTrailers } = require("../../orbit-core/collab/editing");
 const { mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest } = require("../../orbit-core/collab/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-core/collab/personal-tasks");
+const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-core/collab/task-note-format");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { reviewRequester, roundAt } = require("../../orbit-core/collab/review-state");
 const { agentAuthored } = require("../../orbit-core/collab/document-metadata");
