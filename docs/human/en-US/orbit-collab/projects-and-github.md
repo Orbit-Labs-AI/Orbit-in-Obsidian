@@ -113,3 +113,5 @@ When a specification or public guide inside a bound vault folder is ready to lan
 1. **Permission check**: **Orbit Projects** verifies through **Orbit Identity** that you have write permission on the source note (`editRefusal` fail-closed check).
 2. **Markdown sanitization**: Vault-only YAML properties (such as internal review rounds), private folder references, and unresolved internal wikilinks are stripped or converted into clean portable Markdown automatically, and target repository paths are validated against path traversal.
 3. **Branch & PR creation**: **Orbit Projects** creates or updates a dedicated branch on the bound GitHub repository, commits the sanitized file, opens the pull request, and records a content SHA-256 provenance link so you can see immediately whether the vault note has changed since its last publication.
+
+If publishing stops midway, the dialog names the step and the branch, if known. Check that branch on GitHub before retrying: a change may already have reached it. Orbit diagnostics hold technical details such as file errors.

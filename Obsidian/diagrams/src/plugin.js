@@ -653,11 +653,11 @@ class DiagramsPlugin extends Plugin {
       mc.syncWatchers(this);
       this.purge({ unknownOnly: true });
     }
-    this.registerMarkdownPostProcessor((el) => {
+    this.registerMarkdownPostProcessor(require('../../orbit-core/runtime/post-processor').guardedPostProcessor(this.app, this.manifest?.id || 'orbit-diagrams', (el) => {
       if (this.unloaded) return;
       if (el.classList?.contains('mermaid')) this.queue(el);
       this.scan(el);
-    });
+    }));
     return true;
   }
 

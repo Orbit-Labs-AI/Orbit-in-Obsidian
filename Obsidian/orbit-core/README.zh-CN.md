@@ -22,7 +22,7 @@
 | `markdown/` | 单遍 OID 缓存文档 AST（`doc-ast.js`）、防原型污染 YAML 属性解析（`frontmatter.js`）、代码块/公式/`%%` 保护规则（`fences.js`）、任务扫描（`markdown.js`）以及加固的安全 DOM/Markdown 渲染器（`safe-markdown.js`）。 |
 | `projects/` | 双端通用的 GitHub 项目工作区引擎（`entities`、`store`、`engine`、`safe-gfm`、`smart-bind`、`widgets`、`projects.css`），供团队版与个人版复用。 |
 | `comments/` | 版本无关的页边评论轨道、多块结构选择、讨论串、草稿箱与评论侧栏核心。 |
-| `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：卡片、对话框、属性、分区面板、分栏视图）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和虚拟滚动的列表（`keyed-list.js`、`row-nav.js`、`virtual-rows.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
+| `ui/` | 共享 UI 组件库（`ui-kit.js`）及其样式表注入器（`kit-styles.js`）；加载状态与加载外观（`load-state.js`、`loading.js`：占位骨架、进度线、`runBusy`、`loadSurface`）；浮层（`floating.js`、`overlay.js`：浮动面板、确认框、浮动通知、`closeOverlays`）；控件（`controls.js`）、结构（`structures.js`：对话框、属性、折叠区和元信息）、时间线与输入框（`timeline.js`）、差异视图（`diff-view.js`）；按键更新、可键盘导航和分批加载的列表（`keyed-list.js`、`row-nav.js`、`windowed-list.js`）；乐观更新（`optimistic.js`）；统计磁贴与支持增量 `.update()` 更新的 SVG 图表（`ui-widgets.js`、`ui-charts.js`）；选择器、日期选择器，以及审阅步骤与轨迹（`trajectory.js`、`stepButtons`）。 |
 | `stats/` | 纯函数活跃度评分曲线（`sqrt` 边际递减）、每日上限计算、热力分级、高频词排序，以及跨模式复用的统计仪表盘视图与磁贴（`stats-view.js`、`stats-widgets.js`）。 |
 | `tasks/` | 参数化有向无环任务依赖图引擎（`task-graph.js`），带精确签名缓存和 `prepare()`。 |
 | `split-explorer/` | 跨模式共享的分栏文件浏览器核心（`explorer-core.js`、前缀字典树路径分类器 `classifier.js`、右键面板菜单、横向滚动文件夹栏、磁盘移动、隐藏规则与 JSONL 历史记录），由 Collab 与 Personal 轻量适配层继承扩展。 |

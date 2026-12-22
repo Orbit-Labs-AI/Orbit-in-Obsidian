@@ -52,9 +52,27 @@ class BulletinView extends ItemView {
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
   getIcon() { return "megaphone"; }
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitBulletin: { range: this.range, query: this.search?.input.value ?? this.query } };
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitBulletin;
+    if (typeof saved?.query !== "string" || !RANGES.some(([id]) => id === saved.range)) return;
+    this.search?.set(saved.query);
+    this.query = saved.query.trim();
+    this.range = saved.range;
+    if (this.mode === "feed" && this.loads) {
+      if (this.range !== this.readRange) void this.read();
+      else this.render();
+    }
+  }
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
+    this.openedIn = this.contentEl.ownerDocument;
     this.contentEl.classList.add("orbit-notify-bulletin");
-    if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
+    const main = this.app.workspace.containerEl?.ownerDocument;
+    if ((!main || main === this.openedIn) && this.leaf.getRoot?.() !== this.app.workspace.rootSplit) {
       this.reopenTimer = window.setTimeout(() => {
         this.reopenTimer = null;
         const shared = sharedTab().sharedTabLeaf(this.app, BULLETIN), keepsBoard = Boolean(shared) && shared.view?.getViewType?.() !== BULLETIN;
@@ -107,7 +125,8 @@ class BulletinView extends ItemView {
     for (const m of [this.feedMemo, this.countsMemo, this.rowNodes]) m.clear();
     this.disposeFeedLoading();
     this.stopStats();
-    if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
+    if (this.plugin.unloading || !this.plugin.active || this.openedIn !== this.contentEl?.ownerDocument
+      || this.range !== "visit" || !this.shownHead || this.activeMs < 5000) return;
     try { await this.plugin.markVisit(this.shownHead, this.shownAt); }
     catch (e) { this.plugin.logger?.warn?.("notify.visit-failed", { error: e?.name || "Error" }); }
   }
