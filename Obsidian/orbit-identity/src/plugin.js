@@ -1021,7 +1021,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
   teamChanged() { this.emit("orbit-team:changed"); this.emit("orbit-collab:changed"); }
-  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now); }
+  storeReadiness(now = Date.now()) { const ta = teamAdminMod(); return ta.buildReadiness(this, ta.readsLayout2, now, { lasting: true }); }
   buildReadiness(reads, now = Date.now(), opts = {}) { return teamAdminMod().buildReadiness(this, reads, now, opts); }
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }

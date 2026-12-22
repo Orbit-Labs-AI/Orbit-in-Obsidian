@@ -82,8 +82,10 @@ async function deviceItems(plugin) {
 async function sharedItems(plugin) {
   const adapter = plugin.app.vault.adapter, now = Date.now(), items = [];
   const layout = currentLayout(), root = rootOf(layout);
-  const records = [...plugin.devices.values()].map(e => e.record).filter(Boolean);
-  const olderThan = min => records.filter(r => now - Date.parse(r.at) <= 30 * DAY && compareBuild(r.build, min) < 0);
+  const { readDeviceActivity, recentDevices } = require("./device-activity");
+  await readDeviceActivity(plugin, now);
+  const recent = recentDevices(plugin.devices, now);
+  const olderThan = min => recent.filter(r => compareBuild(r.build, min) < 0);
   const oldDev = list => list.map(r => `${r.login} (${r.device.slice(0, 8)}, ${r.build})`);
   const index = await listOf(adapter, place("index"));
   const snapshots = index.files.filter(p => /\.json$/.test(p));
@@ -105,8 +107,9 @@ async function sharedItems(plugin) {
     const dev = DEVICE_FILE.exec(p)?.[1];
     if (dev && dev !== own) files.set(dev, [...(files.get(dev) || []), p]);
   }
+  const active = new Set(recentDevices(plugin.devices, now, SILENT_DAYS * DAY).map(r => r.device));
   for (const [dev, paths] of files) {
-    if (records.some(r => r.device === dev && now - Date.parse(r.at) <= SILENT_DAYS * DAY)) continue;
+    if (active.has(dev)) continue;
     let silent = true;
     for (const p of paths) {
       const mt = statMtime(await statOf(adapter, p));
