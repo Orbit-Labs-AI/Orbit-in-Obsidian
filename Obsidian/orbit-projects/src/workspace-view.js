@@ -2,6 +2,7 @@
 
 const { ItemView, TFile, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
 const { statusLine, runBusy } = require("../../orbit-core/ui/loading");
@@ -122,7 +123,7 @@ class ProjectsView extends ItemView {
     return p.project(this.view.project) || p.project(this.lastProject()) || p.project(p.settings.lastProject) || p.projects()[0] || null;
   }
   checkDetail() {
-    if (!this.detail) return;
+    if (!this.detail || this.plugin.bindingsProblem) return;
     const project = this.current();
     if (project && project.id === this.detail.project && project.repo === this.detail.repo) return;
     this.detail = null;
@@ -469,7 +470,7 @@ class ProjectsView extends ItemView {
         : s.blockedUntil > Date.now() ? { state: "limited", text: t("Request limit reached until {time}", { time: new Date(s.blockedUntil).toLocaleTimeString() }) }
         : shown?.busy ? { state: "loading" }
         : shown?.error ? { state: "error" }
-        : shown?.fetchedAt ? { state: Date.now() - shown.fetchedAt > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
+        : shown?.fetchedAt ? { state: cacheAge(shown.fetchedAt) > parts.STALE_AFTER_MS ? "stale" : "fresh", at: shown.fetchedAt }
         : next;
     }
     const key = `${next.state}|${next.at || ""}|${next.text || ""}`;
@@ -536,7 +537,7 @@ class ProjectsView extends ItemView {
     const shown = mode === "item" ? this.item?.status() : mode === "list" ? this.panels.get(this.view.tab)?.status() : null;
     const project = this.current();
     if (project && shown) void this.plugin.repoStates?.revalidate(project.repo);
-    if (shown && (!threshold || !shown.fetchedAt || Date.now() - shown.fetchedAt >= threshold)) void this.revalidate({ quiet: true });
+    if (shown && cacheAge(shown.fetchedAt) >= threshold) void this.revalidate({ quiet: true });
   }
 
   onNoteChange(file, oldPath) {
@@ -618,7 +619,7 @@ class ProjectsView extends ItemView {
     this.focusAfterDraw = Number.isInteger(n) ? String(n) : null;
     this.invalidate();
     const p = this.panels.get(this.view.tab);
-    if (p && (!p.status().fetchedAt || Date.now() - p.status().fetchedAt >= REVALIDATE_AFTER_MS)) void p.loadNow({ quiet: true });
+    if (p && cacheAge(p.status().fetchedAt) >= REVALIDATE_AFTER_MS) void p.loadNow({ quiet: true });
   }
   pick(patch = {}) {
     const next = {

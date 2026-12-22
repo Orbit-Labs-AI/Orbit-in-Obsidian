@@ -161,8 +161,7 @@ class ItemPanel {
     const data = this.view.data();
     const kind = this.entity()?.kind || null;
     return this.loader.request(async () => {
-      if (force) await data.client({ force: true });
-      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, fresh: force });
+      const res = await data.loadDetail({ repo: this.repo, number: this.number, kind }, { background: quiet, force, fresh: force });
       if (!quiet) this.inspectNext = revisionKey(res?.entity);
       if (!this.disposed) this.requestExtras(res?.entity, { force, background: quiet });
       return res;
@@ -175,7 +174,7 @@ class ItemPanel {
     if (!key || (!force && key === this.extrasRequested) || !data.connected()) return;
     this.extrasRequested = key;
     void data.loadExtras?.({ repo: this.repo, number: this.number }, { background })
-      .then(found => { if (!found && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
+      .then(state => { if (state === "retry" && this.extrasRequested === key) this.extrasRequested = false; }, () => null);
   }
 
   failed() { const s = this.loader.snapshot; return s.phase === "error" && !s.quiet; }
@@ -360,12 +359,17 @@ class ItemPanel {
     for (const k of this.threadKeys) if (!wanted.has(k)) this.thread.remove(k);
     this.threadKeys = wanted;
     void this.thread.set(specs);
-    const failedPage = sec === "error" || detail?.sections?.reviews === "error";
+    const warning = ["comments", "reviews"].filter(name => detail?.sections?.[name] === "error").map(name => {
+      const section = name === "reviews" ? t("Reviews") : t("Comments");
+      return detail.stale.includes(name)
+        ? t("{section} could not be refreshed; showing the saved copy.", { section })
+        : t("{section} could not be loaded.", { section });
+    }).join(" ") || (entries === null && this.failed() && sec !== "loading" ? t("Could not load.") : "");
     const cut = detail?.truncated?.some(name => name !== "files");
-    const note = failedPage ? "error" : entries === null ? (this.failed() && sec !== "loading" ? "error" : "loading") : cut ? "cut" : specs.length ? "" : "empty";
+    const note = warning || (entries === null ? "loading" : cut ? "cut" : specs.length ? "" : "empty");
     parts.onceKey(this.drawn, "threadNote", note, this.threadNote, () => {
       if (note === "loading") skeleton(this.threadNote, { shape: "rows", count: 3, avatar: true });
-      else if (note === "error") this.sectionError(this.threadNote, undefined, Boolean(entries));
+      else if (warning) this.sectionError(this.threadNote, { text: warning });
       else if (note === "cut") {
         controls.banner(this.threadNote, {
           tone: "info", text: t("This conversation is too long to show in full; its newest replies are on GitHub."),
@@ -447,7 +451,7 @@ class ItemPanel {
     const shown = checks || (failed ? "error" : sec === "loading" || this.loader.busy ? "loading" : "none");
     parts.onceKey(this.drawn, "checksFailed", failed, null, () => { this.drawn.checks = null; });
     parts.onceKey(this.drawn, "checks", shown, body, () => {
-      if (failed) this.sectionError(body, undefined, Boolean(checks));
+      if (failed) this.sectionError(body, { text: detail.stale.includes("checks") ? t("Could not refresh; what you see is from the last successful load.") : undefined });
       if (shown === "error") return;
       if (shown === "loading") { skeleton(body, { shape: "rows", count: 2 }); return; }
       if (!checks?.runs?.length) { kit.el(body, "p", "op-muted", t("Nothing to show.")); return; }
@@ -520,15 +524,15 @@ class ItemPanel {
         if (!this.disposed && this.drawn.filesRevision === revision) {
           this.drawn.filesState = "error";
           body.replaceChildren();
-          this.sectionError(body, () => { this.drawn.filesState = ""; this.drawFiles(body); });
+          this.sectionError(body, { retry: () => { this.drawn.filesState = ""; this.drawFiles(body); } });
         }
       },
     );
   }
 
-  sectionError(host, retry = () => this.load({ force: true }), kept = false) {
+  sectionError(host, { retry = () => this.load({ force: true }), text = t("Could not load.") } = {}) {
     controls.banner(host, {
-      tone: "warning", text: kept ? t("Could not refresh; what you see is from the last successful load.") : t("Could not load."),
+      tone: "warning", text,
       actions: [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e?.currentTarget || null, async () => { await retry(); }); } }],
     });
   }

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -589,6 +590,17 @@ test("B-projects-14: a login with characters outside GitHub's login syntax never
     process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("a clock correction does not prolong a cached local availability check", async () => {
+  const clock = createClock(), app = createMockApp();
+  const connection = auth.createConnection(app, { now: clock.now });
+  const probe = () => connection.probeLocalSources({ actor: "alice", allowProcess: false });
+  const first = probe();
+  assert.equal((await first).available, false);
+  assert.ok(probe() === first);
+  clock.shiftWallClock(-3600_000);
+  assert.ok(probe() !== first);
 });
 
 test("P-projects-10: the local credential probe runs its processes once per session and actor", async () => {
