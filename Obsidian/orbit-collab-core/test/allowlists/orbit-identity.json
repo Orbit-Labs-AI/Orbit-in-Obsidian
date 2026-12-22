@@ -4,11 +4,6 @@
       "role=\"button\""
     ]
   },
-  "installer-safety": {
-    "orbit-identity/install.sh": [
-      "refuses a symlinked vault"
-    ]
-  },
   "onload-await-before-registration": {
     "orbit-identity/src/plugin.js": [
       "OrbitIdentityPlugin.onload: await this.loadData"
