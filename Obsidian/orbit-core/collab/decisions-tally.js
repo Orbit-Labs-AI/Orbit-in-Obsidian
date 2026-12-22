@@ -1,6 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
+const { wakeDelay } = require("../runtime/schedule");
 const { fencedBlocks } = require("../markdown/fences");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -439,6 +440,17 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
   return store(state);
 }
 
+function voteWakeAt(state) {
+  if (state?.phase !== "voting" && state?.phase !== "ended") return Infinity;
+  const deadline = Date.parse(state.deadline);
+  return Number.isFinite(deadline) ? deadline + (state.counting || state.phase === "ended" ? VOTE_GRACE_MS : 0) : Infinity;
+}
+
+function voteWakeDelay(state, now = Date.now()) {
+  const at = voteWakeAt(state);
+  return at > now ? wakeDelay(at, now) : null;
+}
+
 function tiedAt(record, ballots, team, time) {
   const format = teamOf(team).decisionFormat, { deadline } = voteDeadline(record, ballots, format, time);
   if (!deadline || time < Date.parse(deadline)) return [];
@@ -477,6 +489,6 @@ function decisionBlocks(text) {
 
 module.exports = {
   HELD_VOTE_TEXT, heldVoteError, heldBallotsOf, heldBallotsFor, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, timesBeforeEnd, afterWrite, decisionState, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, decisionState, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };

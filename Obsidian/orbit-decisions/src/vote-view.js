@@ -6,7 +6,7 @@ const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, afterWrite } = require("../../orbit-core/collab/decisions-tally");
+const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, afterWrite, voteWakeDelay } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
@@ -20,7 +20,6 @@ const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
-const MAX_TIMER_MS = 2147483647;
 const linksCache = new WeakMap();
 
 const VOID_REASONS = {
@@ -276,14 +275,6 @@ function tiebreakReady(state, now = Date.now(), { graceMs = GRACE_MS } = {}) {
   return Number.isFinite(at) && now >= at + graceMs;
 }
 
-function nextDeadlineDelay(vote, now = Date.now()) {
-  if (!vote || (vote.phase !== "voting" && vote.phase !== "ended") || !vote.deadline) return NaN;
-  const at = Date.parse(vote.deadline);
-  if (!Number.isFinite(at)) return NaN;
-  const target = at > now ? at : at + GRACE_MS > now ? at + GRACE_MS : NaN;
-  return Number.isFinite(target) ? Math.min(target - now + 25, MAX_TIMER_MS) : NaN;
-}
-
 function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const v = d?.values || {}, no = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!d || !state || state.conflicted || hasConflicts(d)) return no("conflict");
@@ -517,7 +508,7 @@ module.exports = {
   stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
-  tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,
+  tiebreakReady, voteWakeDelay, endPlan, repairable, savedVersions, outcomeRationale,
   withNewOptionIds, assignOptionIds, optionText, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

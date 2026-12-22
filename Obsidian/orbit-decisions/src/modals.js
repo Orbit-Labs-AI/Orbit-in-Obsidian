@@ -131,7 +131,8 @@ class OpenDecisionModal extends Modal {
     const older = V.olderDecisions(api), docs = V.decisionDocuments(this.plugin);
     Object.assign(this, { api, reviews: reviewsByDecision(this.app), members: U.membersKey(api) });
     this.documents = new Map(records.map(r => [r.id, docs.of(r, this.reviews?.get(r.id))]));
-    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r)]));
+    const now = Date.now();
+    this.votes = new Map(records.filter(r => !r.archived).map(r => [r.id, V.voteState(api, r, now)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
     const empty = !api ? t(P.NO_IDENTITY) : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
     Object.assign(this.emptyEl, { textContent: empty, hidden: !empty });
@@ -147,7 +148,7 @@ class OpenDecisionModal extends Modal {
     if (older) setLabel(this.olderButton, t("Show {count} older decisions", { count: older }));
     clearTimeout(this.deadlineTimer);
     if (!empty) {
-      const soon = Math.min(...[...this.votes.values()].map(v => V.nextDeadlineDelay(v)).filter(Number.isFinite));
+      const soon = Math.min(...[...this.votes.values()].map(v => V.voteWakeDelay(v, now)).filter(Number.isFinite));
       if (Number.isFinite(soon)) this.deadlineTimer = setTimeout(() => this.renderList(), soon);
     }
   }

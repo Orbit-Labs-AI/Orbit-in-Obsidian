@@ -392,7 +392,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const liveArchived = !!live?.archived;
     if (this.threadArchived !== undefined && this.threadArchived !== liveArchived) this.discussionCleanup?.refresh?.();
     this.threadArchived = liveArchived;
-    const team = V.teamOf(api), vote = !stale ? this.shownVote(api, d) : null;
+    const team = V.teamOf(api), now = Date.now(), vote = !stale ? this.shownVote(api, d, now) : null;
     Object.assign(this, { format2: team.decisionFormat >= 2, teamKnown: team.known, vote });
     this.setBanner(api, live, d, diagnostics, missing, warmErr, vote);
     if (!d) {
@@ -463,8 +463,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderEditMode();
     this.renderAdminHint(v, api, writable);
     clearTimeout(this.deadlineTimer);
-    const delay = V.nextDeadlineDelay(vote);
-    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
+    const delay = V.voteWakeDelay(vote, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 
   setBanner(api, live, d, diagnostics, missing, warmErr, vote) {
@@ -617,11 +617,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
   }
 
-  shownVote(api, d) {
+  shownVote(api, d, now) {
     const p = this.pendingBallot;
-    if (!p || p.decisionId !== d?.id) return voteState(api, d);
-    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], V.voteInputs(api)); }
-    catch { return voteState(api, d); }
+    if (!p || p.decisionId !== d?.id) return voteState(api, d, now);
+    try { return decisionState(d, [...decisionRecords(api, "ballot", d.id).filter(b => b.id !== p.record.id), p.record], V.voteInputs(api, now)); }
+    catch { return voteState(api, d, now); }
   }
 
   renderTally(v, tally, unavailable, api) {

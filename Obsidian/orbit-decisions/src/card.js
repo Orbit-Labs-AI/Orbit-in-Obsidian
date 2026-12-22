@@ -164,7 +164,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (!d) { this.showMissing(api); return; }
     this.endColdLoad();
     this.missingEl.hidden = true;
-    const v = d.values, archived = !!d.archived, vote = V.voteState(api, d);
+    const v = d.values, archived = !!d.archived, now = Date.now(), vote = V.voteState(api, d, now);
     const shown = V.shownValues(v, vote), tally = !V.hasConflicts(d) ? vote?.tally || null : null;
     const st = archived ? { state: "archived", label: "Archived", tone: "gray" } : V.stateLabel(vote);
     renderMarkdown(this, this.titleEl, v.title || t("Decision"), this.app, this.sourcePath);
@@ -199,8 +199,8 @@ class DecisionCardChild extends MarkdownRenderChild {
     if (this.threadArchived !== undefined && this.threadArchived !== archived) this.discussionCleanup?.refresh?.();
     this.threadArchived = archived;
     clearTimeout(this.deadlineTimer);
-    const delay = V.nextDeadlineDelay(vote);
-    if (Number.isFinite(delay)) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
+    const delay = V.voteWakeDelay(vote, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => this.refresh(), delay);
   }
 }
 

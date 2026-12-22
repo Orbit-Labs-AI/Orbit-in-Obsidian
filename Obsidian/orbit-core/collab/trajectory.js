@@ -14,7 +14,7 @@ function ensureKitStyles(target, layer) {
   }
   return rt.ensureKitStyles(target, layer);
 }
-const { decisionState, voteDeadline, heldBallotsFor, HELD_VOTE_TEXT } = require("./decisions-tally");
+const { decisionState, voteDeadline, voteWakeDelay, heldBallotsFor, HELD_VOTE_TEXT } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -737,7 +737,7 @@ function decisionStatus(decision, state = null, team = null, name = l => `@${l}`
   return { label: t("Closed"), tone: "green" };
 }
 
-async function decisionTimeline(api, id) {
+async function decisionTimeline(api, id, now = Date.now()) {
   if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
   const notes = [];
   try { if (typeof api.isCold === "function" && api.isCold("decision", id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
@@ -831,7 +831,7 @@ async function decisionTimeline(api, id) {
   }
   let team = null, state = null;
   try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
-  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, heldBallots }) : null; } catch {}
+  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, now, heldBallots }) : null; } catch {}
   if (state && !state.conflicted) {
     const cur = decision.values, first = Date.parse(cur.closesAt || ""), step = EXTENSION_DAYS * 86400000;
     for (let i = 0; i < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); i++) {
@@ -920,11 +920,11 @@ class DecisionHistoryModal extends HistoryModalBase {
   async read(signal) {
     const api = identity(this.app);
     if (!api) throw new Error("Update and enable Orbit Identity first.");
-    const timeline = withPageEvents(this.app, await decisionTimeline(api, this.id));
+    const now = Date.now(), timeline = withPageEvents(this.app, await decisionTimeline(api, this.id, now));
     if (signal?.aborted || this.closed) return this.value || timeline;
     clearTimeout(this.deadlineTimer);
-    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
-    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load({ quiet: true }); }, Math.min(due + 50, 2147483647));
+    const delay = voteWakeDelay(timeline.state, now);
+    if (delay !== null) this.deadlineTimer = setTimeout(() => { void this.load({ quiet: true }); }, delay);
     const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
     if (key === this.key && this.value) return this.value;
     this.key = key;
