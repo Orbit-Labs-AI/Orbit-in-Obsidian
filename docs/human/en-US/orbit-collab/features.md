@@ -117,6 +117,7 @@ To deliver full suite maturity for solo users without sacrificing offline privac
 - **Automated sync loop**: Smoothly takes over background syncing from Obsidian Git, running periodic stage, commit, pull, and push cycles. A compact status-bar chip reflects live health (Synced, Syncing, Conflicts, Paused, Needs attention) and opens a popover with **Sync now**, **Pause/Resume**, and recent sync activity.
 - **Quiet background operation**: Routine syncs never trigger intrusive popups. Transient network errors retry with backoff; only actionable situations (merge conflicts, mass-deletion holds, filename collisions, or permission holds) surface in the status bar, sync popover, and Notify inbox.
 - **Explicit pause API**: Maintainers and agents pause Orbit Sync before bulk file moves, property migrations, or manual commits and resume afterward so large changes land as one clean commit.
+- **Orbit's own bulk work arrives whole**: Archives, deletions, restores, clean-ups and store moves wait until sync has stopped and let it go on when they are done, so teammates never receive half of a change. A pause you set stays yours, an interrupted archive or deletion is finished at the next start, and two Obsidians on one vault folder take turns.
 
 ### Three-Way Word-Level & Structured Merging
 

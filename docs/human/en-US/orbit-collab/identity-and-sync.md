@@ -137,6 +137,9 @@ Most days you never need to touch **Orbit Sync**. The status bar item shows the 
 
 - **Sync Now**: Click the status bar item and choose **Sync now**, or run **Orbit Sync: Sync now** from the command palette, to commit, pull and push immediately.
 - **Pause Before Manual Git Work**: Whenever you or a local coding agent plan to run manual `git commit`, `git merge`, or branch operations in a terminal, pause automatic background sync first (via the status bar menu or `sync.pause` on the CLI bridge, defaulting to 60 minutes, up to 7 days) and resume (`sync.resume`) once your terminal work finishes.
+- **While Orbit Changes Many Files**: Archiving, deleting and restoring documents, moving the shared records, cleaning up shared files and similar work waits until **Orbit Sync** has stopped, so your teammates receive the whole change at once. Meanwhile the status bar shows **Sync paused**, its tooltip says what sync is waiting for, and sync goes on by itself afterwards. If sync cannot stop within half a minute, Orbit changes nothing and asks you to try again. Such work never ends a pause you set yourself, and **Resume** never interrupts it.
+- **If Obsidian Quits in the Middle**: Orbit finishes an interrupted archive or deletion at the next start, and sync goes on after two minutes at the latest. Only a move of the shared records or a compaction of the task history that stopped half way keeps sync paused, until it is done again; the sync status says which one it was, and **Resume** shares the files as they are now.
+- **Two Obsidians on One Vault Folder**: They sync one after the other, and the one that waits says so in its sync status.
 
 ### How Quickly Changes Reach Teammates
 
