@@ -55,6 +55,40 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(paragraph.anchorLine, 7);
   });
 
+  it("a deeply quoted checkbox and the task after it both stay readable", () => {
+    const line = ">".repeat(10000) + " - [ ] Ship ^ship";
+    const items = scanMarkdown("Notes/deep.md", line + "\n- [ ] Outside");
+    assert.deepEqual(items.map(item => item.values.title), ["Ship", "Outside"]);
+    assert.equal(items[0].source.text, line);
+    assert.equal(items[0].source.blockId, "ship");
+  });
+
+  it("editing a wrapped checkbox keeps the original line endings, byte order mark and missing final newline", () => {
+    for (const prefix of ["Start\r\n\n", "\uFEFF"]) {
+      const raw = prefix + "- [ ] Send\n  by Friday\r\n  - [ ] Child\nTail";
+      const [task] = scanMarkdown("Notes/mixed.md", raw);
+      const changed = patchBlock(raw, task, { status: "done" });
+      assert.equal(changed, raw.replace("[ ]", "[x]").replace("Friday", "Friday ^orbit-" + task.id));
+      assert.equal(patchBlock(changed, scanMarkdown("Notes/mixed.md", changed)[0]), changed);
+    }
+  });
+
+  it("checking a wrapped task preserves a standalone block ID or anchors the last line before subtasks", () => {
+    for (const anchor of ["", "\n^numbers", "\n\n^numbers", "\n  ^numbers"]) {
+      const body = "- [ ] Review\n  by Friday", tail = anchor ? "\n- [ ] Next" : "\n  - [ ] Child";
+      const raw = body + anchor + tail;
+      const [task] = scanMarkdown("Notes/a.md", raw);
+      const done = patchBlock(raw, task, { status: "done" });
+      const suffix = anchor ? anchor + "\n\n" + (anchor.endsWith("  ^numbers") ? "  " : "") + "<!-- orbit-id:" + task.id + " -->" : " ^orbit-" + task.id;
+      assert.equal(done, body.replace("[ ]", "[x]") + suffix + tail);
+      const [after] = scanMarkdown("Notes/a.md", done);
+      assert.equal(after.id, task.id);
+      assert.equal(after.source.stable, true);
+      assert.equal(after.source.blockId, anchor ? "numbers" : "orbit-" + task.id);
+      assert.equal(patchBlock(done, after, {}), done);
+    }
+  });
+
   it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const raw = [
@@ -205,6 +239,27 @@ describe("orbit-core frontmatter fallback parser", () => {
 describe("orbit-core shared protected-text rules", () => {
   const fences = require("../markdown/fences.js");
   const { scanContainerProtection } = require("../markdown/markdown.js");
+
+  it("a code fence follows its quote and list item, not later siblings or over-indented examples", () => {
+    const cases = [
+      ["1. ```sh", "   body", "      ```", "after"],
+      ["12) ~~~", "    body", "       ~~~", "after"],
+      ["> 1. ~~~", ">", ">    ~~~", "> after"],
+      ["* > ~~~", "  > body", "  > ~~~", "  after"],
+      ["- ```", "  x", "  y", "- next"],
+      ["- parent", "  ~~~", "  x", "outside"],
+    ];
+    for (const lines of cases) {
+      const track = fences.fenceTracker();
+      const expected = [lines[0] !== "- parent", true, true, false];
+      assert.deepEqual(lines.map(line => Boolean(track(line))), expected, lines[0]);
+      assert.deepEqual(fences.scanLineProtection(lines).map(f => f.inFence), expected, lines[0]);
+    }
+    const track = fences.fenceTracker();
+    const lines = ["%%", "~~~", "    ~~~", "example", "~~~", "after"];
+    assert.deepEqual(lines.map(line => Boolean(track(line))), [false, true, true, true, true, false]);
+    assert.deepEqual(fences.scanLineProtection(lines).map(f => f.inFence), lines.map(() => false));
+  });
 
   it("scanLineProtection ends a math block at the first later line holding an unescaped $$", () => {
     const flags = fences.scanLineProtection(["$$", "a = b", "c = d$$", "after", "$$x$$ tail", "plain", "$$", "e \\$$ f", "g$$", "last"]);

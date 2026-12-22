@@ -21,6 +21,105 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(fm.bodyEquivalent(a, b), true);
   });
 
+  it("deep quotes keep their first-line assignment, exact task anchor and following tasks", () => {
+    const prefix = "> ".repeat(10000), id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const task = prefix + "- [ ] Send @alice ^orbit-" + id;
+    const raw = task + "\n- [ ] Outside\n";
+    const items = md.scanMarkdown("Notes/quotes.md", raw, null, members);
+    assert.deepEqual(items.map(item => item.source.structure), ["blockquote", "list", "list"]);
+    const [quote, inside, outside] = items;
+    assert.deepEqual(quote.assignees, ["alice"]);
+    assert.equal(inside.parentId, quote.id);
+    assert.equal(inside.id, id);
+    assert.equal(inside.source.text, task);
+    assert.equal(outside.parentId, "");
+    assert.deepEqual(outside.assignees, []);
+    assert.equal(md.patchBlock(raw, inside, { status: "done" }), raw.replace("[ ]", "[x]"));
+  });
+
+  it("same-line nested quotes keep the duplicate ordinals of later assignments and the callout's owner", () => {
+    const path = "Notes/quotes.md", title = "Review @alice", other = "> " + title;
+    const raw = ["> >>  " + other, "break", "> " + other, "break", "> " + title, "break", "> [!note] Assign @bob", "> > > - [ ] Send", "- [ ] Outside"].join("\n");
+    const rows = md.scanMarkdown(path, raw, null, members);
+    assert.deepEqual(rows.map(row => row.source.line), [0, 2, 4, 6, 7, 8]);
+    assert.equal(rows[1].id, md.stableId([path, other, "1"].join("\0")));
+    assert.equal(rows[2].id, md.stableId([path, title, "4"].join("\0")));
+    assert.deepEqual(rows[4].assignees, ["bob"]);
+    assert.equal(rows[4].parentId, rows[3].id);
+    assert.equal(rows[5].parentId, "");
+  });
+
+  it("editing an item preserves every existing line ending, including when the editor changed just the endings", () => {
+    const raw = "\uFEFFIntro\r\n\n- [ ] Send\n  by Friday\r\n  - [ ] Child\nTail\r\n";
+    const scan = text => md.scanMarkdown("Notes/mixed.md", text, null, members);
+    for (const version of [raw, raw.replace(/\r\n/g, "\n").slice(1)]) {
+      const [task] = scan(version);
+      const changed = md.patchBlock(raw, task, { status: "done", title: "Check" });
+      assert.equal(changed, raw.replace("[ ] Send", "[x] Check").replace("Friday", "Friday ^orbit-" + task.id));
+      assert.equal(md.patchBlock(changed, scan(changed)[0], {}), changed);
+    }
+  });
+
+  it("new anchor lines follow the local line ending without changing a heading body, table or callout", () => {
+    const prefix = "\uFEFFStart\r\nOther\n\n";
+    for (const [body, tail, inserted] of [
+      ["## Plan @alice", "\nContent\r\nMore\n", "\n^orbit-ID\n"],
+      ["| Owner |\n| --- |\r\n| @alice |", "\nTail\r\n", "\n\n^orbit-ID\n"],
+      ["> [!tip] Plan @alice", "", "\n> <!-- orbit-container-id:ID -->"],
+      ["Review @alice\n^existing", "\r\n\nTail\n", "\r\n\r\n<!-- orbit-id:ID -->"],
+    ]) {
+      const raw = prefix + body + tail;
+      const [task] = md.scanMarkdown("Notes/mixed.md", raw, null, members);
+      assert.equal(md.patchBlock(raw, task, {}), prefix + body + inserted.replace("ID", task.id) + tail);
+    }
+  });
+
+  it("pinning preserves standalone block links across repeat pins and edits", () => {
+    for (const body of ["Please check @alice", "- [ ] Review @alice", "| Item | Who |\n| --- | --- |\n| Ship | @alice |", "## Plan @alice"]) {
+      for (const gap of ["\n", "\n\n"]) {
+        const raw = body + gap + "^numbers\n\n- [ ] Other ^other\n";
+        const scan = text => md.scanMarkdown("Notes/a.md", text, null, members);
+        const [record] = scan(raw);
+        const pinned = md.patchBlock(raw, record, {});
+        assert.equal(pinned, body + gap + "^numbers\n\n<!-- orbit-id:" + record.id + " -->\n\n- [ ] Other ^other\n");
+        const [again, other] = scan(pinned);
+        assert.equal(again.id, record.id);
+        assert.equal(again.source.blockId, "numbers");
+        assert.equal(again.source.stable, true);
+        assert.equal(other.source.blockId, "other");
+        assert.equal(other.source.stable, false);
+        assert.equal(md.patchBlock(pinned, again, {}), pinned);
+        if (again.nativeKind === "todo") assert.equal(scan(md.patchBlock(pinned, again, { status: "done" }))[0].id, record.id);
+      }
+    }
+  });
+
+  it("a heading keeps its title and gains a separate anchor before the section body", () => {
+    for (const heading of ["## Ship @alice", "Ship @alice\n==="]) {
+      const raw = heading + "\nNext paragraph\n\n- [ ] Next ^own\n";
+      const scan = text => md.scanMarkdown("Notes/h.md", text, null, members);
+      const [record] = scan(raw);
+      const pinned = md.patchBlock(raw, record, {});
+      assert.equal(pinned, heading + "\n^orbit-" + record.id + "\n\nNext paragraph\n\n- [ ] Next ^own\n");
+      const [again] = scan(pinned);
+      assert.equal(again.source.headingLink, "Ship @alice");
+      assert.equal(again.source.blockId, "orbit-" + record.id);
+      assert.equal(again.source.stable, true);
+      assert.equal(md.patchBlock(pinned, again, {}), pinned);
+    }
+  });
+
+  it("an item anchor ends its first own paragraph, not a nested block, second paragraph or code", () => {
+    for (const tail of ["\n  - child", "\n\n  Second", "\n  > quote", "\n  ```\n  code\n  ```"]) {
+      const lead = "- @alice please review\n  before Friday";
+      const raw = lead + tail;
+      const [record] = md.scanMarkdown("Notes/l.md", raw, null, members);
+      const pinned = md.patchBlock(raw, record, {});
+      assert.equal(pinned, lead + " ^orbit-" + record.id + tail);
+      assert.equal(md.scanMarkdown("Notes/l.md", pinned, null, members)[0].id, record.id);
+    }
+  });
+
   it("sets paragraph anchorLine unconditionally to ownEnd (V3-16)", () => {
     const raw = "# Unlisted\n\nLine one\nLine two @bob\nLine three\n";
     const records = md.scanMarkdown("Notes/p.md", raw, null, members);
@@ -138,6 +237,14 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(secondRescan[0].source.stable, true);
   });
 
+  it("placing a vote keeps mixed line endings on both sides and at the start or end of a note", () => {
+    const raw = "\uFEFFIntro\r\nPlan\nTail", vote = { block: "~~~orbit-decision\nid\n~~~" };
+    assert.deepEqual(placement.placeBlock(raw, { line: 2 }, vote), { text: "\uFEFFIntro\r\nPlan\n\n" + vote.block + "\n\nTail", line: 4 });
+    assert.equal(placement.placeBlock(raw, { line: 0 }, vote).text, "\uFEFF" + vote.block.replace(/\n/g, "\r\n") + "\r\n\r\n" + raw.slice(1));
+    assert.equal(placement.placeBlock(raw, {}, vote).text, raw + "\n\n" + vote.block);
+    assert.equal(placement.placeBlock("", {}, vote).text, vote.block + "\n");
+  });
+
   it("exposes shared placement layout, blocked line detection, headings, and callout/quote prefix placement (V2-ARCH-02)", () => {
     const sample = [
       "---",
@@ -211,6 +318,71 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
     assert.throws(() => md.scanMarkdown("Notes/c.md", "<<<<<<< ours\n- [ ] a @bob\n=======\n- [ ] b\n>>>>>>> theirs\n", null, members), /conflict markers/);
   });
 
+  it("task, link, mention and vote readers agree when code, math and comments leave a quote or list", () => {
+    const { parseDocument } = require("../markdown/doc-ast");
+    const { scanLineProtection } = require("../markdown/fences");
+    const { scanContainerProtection } = require("../markdown/markdown");
+    const cases = [
+      ["> ```", "> "], ["> $$", "> "], ["> %%", "> "], ["> <!--", "> "],
+      ["- ~~~", "  "], ["- step\n  ```js", "  "], ["1. $$", "   "], ["- %%", "  "], ["- <!--", "  "],
+    ];
+    for (const [start, prefix] of cases) {
+      const text = start + "\n" + prefix + "- [ ] hidden @alice [[Hidden]]\n# Live\n- [ ] shown @bob [[Shown]]";
+      const lines = text.split("\n"), at = lines.length - 3;
+      const ast = parseDocument(text);
+      assert.deepEqual(ast.links.map(link => link.target), ["Shown"], start);
+      assert.deepEqual(ast.headings.map(h => h.text), ["Live"], start);
+      assert.deepEqual(md.mentions(text, members), ["bob"], start);
+      assert.deepEqual(md.scanMarkdown("Notes/literal.md", text, null, members).map(r => r.assignees), [["bob"]], start);
+      for (const flags of [scanLineProtection(lines), scanContainerProtection(lines)]) {
+        assert.deepEqual(flags.slice(at).map(f => f.protected), [true, false, false], start);
+      }
+      assert.deepEqual(placement.layout(lines).blocked.slice(at), [true, false, false], start);
+    }
+  });
+
+  it("an inline comment ends at a paragraph break, while one on a line of its own stays open", () => {
+    for (const marker of ["%%", "<!--"]) for (const before of ["Text ", ""]) {
+      const raw = before + marker + " hidden\n\n- [ ] Live @bob [[Visible]]";
+      assert.deepEqual(md.mentions(raw, members), before ? ["bob"] : []);
+      assert.deepEqual(md.scanMarkdown("Notes/a.md", raw, null, members).map(r => r.nativeKind), before ? ["todo"] : []);
+      assert.deepEqual(require("../markdown/doc-ast").extractLinks(raw).map(l => l.target), before ? ["Visible"] : []);
+      assert.equal(placement.blockedAt(raw), !before);
+    }
+  });
+
+  it("a new code or math block ends an unfinished inline aside, not the other way round", () => {
+    for (const marker of ["~~~md", "```js", "$$", "<!--", "%% private"]) {
+      const raw = "Intro %% unfinished\n" + marker + "\n\n- [ ] hidden @alice [[Hidden]]";
+      assert.equal(placement.blockedAt(raw), true, marker);
+      assert.deepEqual(md.mentions(raw, members), [], marker);
+      assert.deepEqual(require("../markdown/doc-ast").extractLinks(raw), [], marker);
+      assert.deepEqual(md.scanMarkdown("Notes/a.md", raw, null, members).map(r => r.nativeKind), [], marker);
+    }
+  });
+
+  it("text after a display formula still respects literal comments", () => {
+    for (const raw of ["$$x$$ %% @alice %% @bob", "$$\nx$$ <!-- @alice --> @bob"]) {
+      assert.deepEqual(md.mentions(raw, members), ["bob"]);
+    }
+  });
+
+  it("a standalone math opener after prose starts its own block even if the prose also contains dollars", () => {
+    const raw = "Plan $$ text\n$$\n\n- [ ] hidden @alice";
+    assert.deepEqual(md.mentions(raw, members), []);
+    assert.equal(placement.blockedAt(raw), true);
+  });
+
+  it("inline code cannot start a hidden section, and only a live link on a mixed line is indexed", () => {
+    const text = "Use `%%` and `<!--`\n<!--\n[[Hidden]]\n-->\n[[One]] <!-- [[Two]] --> %% [[Three]] %% [[Four]]";
+    const ast = require("../markdown/doc-ast").parseDocument(text);
+    assert.deepEqual(ast.links.map(link => link.target), ["One", "Four"]);
+    assert.deepEqual(require("../markdown/doc-ast").extractLinks("%% [[Hidden]] %% [[Shown]]").map(l => l.target), ["Shown"]);
+    assert.deepEqual(placement.layout(text.split("\n")).blocked, [false, true, true, false, false]);
+    assert.equal(placement.blockedAt("$$\nx = 1"), true);
+    assert.equal(placement.blockedAt("$$\nx = 1$$"), false);
+  });
+
   it("the @ completion context ignores comment openers inside fences and follows Obsidian comments and display math", () => {
     assert.deepEqual(md.lineContext("```html\n<!-- x\n```\nnow"), { fence: null, yaml: false, comment: false });
     assert.deepEqual(md.lineContext("<!-- a\nb --> c <!-- d\nnow"), { fence: null, yaml: false, comment: true });
@@ -221,6 +393,18 @@ describe("collab markdown scanner: conflicts, completion context and work", () =
     assert.deepEqual(md.lineContext("- ```js\n  code"), { fence: "```", yaml: false, comment: false });
     assert.deepEqual(md.lineContext("---\ntitle: x\nnow"), { fence: null, yaml: true, comment: false });
     assert.deepEqual(md.lineContext("---\ntitle: x\n---\n```\nnow"), { fence: "```", yaml: false, comment: false });
+  });
+
+  it("nested quotes do not rescan assignments or hash every suffix of the same line", () => {
+    const work = depth => {
+      const raw = "> > >>".repeat(depth) + " - [ ] Send @alice";
+      const scan = () => md.scanMarkdown("Notes/quote.md", raw, null, members);
+      const assignments = countWork(String.prototype, "includes", (text, args) => args[0] === "@" ? text.length : 0, scan);
+      const keys = countWork(Map.prototype, "set", (_, [key]) => typeof key === "string" ? key.length : 0, scan);
+      return { assignments, keys };
+    };
+    const small = work(100), large = work(200);
+    for (const key of ["assignments", "keys"]) assert.ok(large[key] <= small[key] * 2.5, `${key}: ${small[key]} to ${large[key]} characters`);
   });
 
   it("member task line numbers come from one line index, so their cost grows with the file, not with tasks times the file", () => {
