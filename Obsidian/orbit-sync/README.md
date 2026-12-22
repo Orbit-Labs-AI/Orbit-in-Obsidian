@@ -16,7 +16,7 @@ Let one person make the first push before everyone else clones the repository. I
 - **Page permissions**: With edit rules enforced, Sync checks the committed page and its shared records. If the page may be restricted and Sync cannot read its properties, your edit stays on this device.
 - **Shared records**: Sync holds suspicious deletions even if someone dragged the store to another folder. Restoring a page brings its discussions and votes back for the team without a deletion prompt.
 - **Team configuration & protected paths**: Distributes maintainer-managed plugin settings (`Tools/obsidian/sync.json`), sidebar defaults (`layout.json`), protected paths (`protection.json`), edit rules (`access.json`), and repository root/nested `.gitattributes` (`OC-34 B`, maintainer-only; non-maintainer edits are safely backed up to `.git/orbit-sync/kept/`).
-- **Plugin updates**: If an update cannot start, the device goes back to the last working build. If Orbit Sync cannot read or save the local version record, settings and plugins wait while notes continue to sync.
+- **Plugin updates**: If an update cannot start, the device goes back to the last working build. If Orbit Sync cannot read or save the local version record, settings and plugins wait while notes continue to sync. The restart warning clears when a slow plugin finishes loading or accepts a settings change.
 - **Safety guardrails**: Automatically keeps `私有/` and plugin caches local-only via managed `.gitignore`, pauses on mass deletions, halts pulls on case/Unicode filename collisions (`OC-33 A`) until a maintainer resolves them, and holds unauthorized edits locally without discarding work. Sync never commits the collaboration store’s temporary files, even without a `*.tmp` ignore rule.
 
 Orbit Projects can ask which Git program you set on this device. The getting started guide can check whether a plugin update is waiting.
@@ -30,6 +30,6 @@ bash Obsidian/orbit-sync/install.sh "/path/to/your vault"
 
 **Applying updates**: Team settings preserve local fields, including changes saved during an update. Reloads wait for input and drafts in all windows. **Apply team settings now** retries failed starts. A refused new plugin file stays in `.git/orbit-sync/kept/`, outside the plugin folder.
 
-**Shared settings**: Different fields in the same group merge, including entries with dots in their names. Removing a shared entry leaves private settings alone. If a plugin repeatedly changes one value back, Orbit Sync names that key and keeps it local. Startup and full sync also check themes and snippets after a manual or interrupted pull.
+**Shared settings**: Different fields in the same group merge, including entries with dots in their names. Removing a shared entry leaves private settings alone. If a plugin repeatedly changes one value back, Orbit Sync names that key and keeps it local. Startup and full sync also check themes and snippets after a manual or interrupted pull. If a pull changes the shared settings file or `.gitignore` during a save, Orbit Sync leaves the newer file intact and asks you to try again.
 
 Full documentation: [Identity & Sync Guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) and [CONTRACT.md](../orbit-collab-core/CONTRACT.md).

@@ -447,6 +447,46 @@ test("refusing another member's comment reaction speaks the member's language", 
   await assert.rejects(host.plugin.api.mutate("reaction", "c1--someone", { commentId: "c1", value: "+1" }), /只能修改自己的评论回应/);
 });
 
+test("a change to access rules checks the file again in its write turn, including on first creation", async t => {
+  const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
+  const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
+  const { AccessHost } = (await createIdentityHost()).resolveModule("./access");
+  const rule = who => ({ owners: [who], editors: [who], duty: "" });
+  const text = rules => JSON.stringify({ schema: 1, enforce: true, rules });
+  for (const present of [true, false]) {
+    const disk = createMemoryDisk(), adapter = createAdapter(disk);
+    const app = {
+      vault: { adapter, getAbstractFileByPath: () => null, getRoot: () => ({ children: [] }) },
+      workspace: { trigger() {}, getLeavesOfType: () => [] },
+    };
+    const notices = [];
+    const host = new AccessHost({ app, getActor: () => "maint", isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.code) });
+    t.after(() => { host.dispose(); disk.end(); });
+    const file = host.file, rules = { "Plans/": rule("maint") };
+    if (present) disk.outside.write(file, text(rules));
+    await host.ready();
+    const pulled = text({ ...rules, "Salaries/": rule("carol") });
+    let waiting = true;
+    for (const op of ["process", "write"]) {
+      const run = adapter[op];
+      adapter[op] = (p, ...args) => {
+        if (p === file && waiting) { waiting = false; disk.outside.write(p, pulled); }
+        return run(p, ...args);
+      };
+    }
+    await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
+    assert.equal(disk.text(file), pulled);
+    await host.set("Notes/", rule("maint"));
+    assert.deepEqual(Object.keys(host.rules()).sort(), ["Notes/", "Plans/", "Salaries/"]);
+    disk.outside.mkdir("Budget");
+    waiting = true;
+    host.followRename(new TFolder("Budget"), "Plans");
+    await host.queue;
+    assert.equal(disk.text(file), pulled);
+    assert.deepEqual(notices, ["NOT_READY"]);
+  }
+});
+
 test("a rename of a ruled folder is followed after a sync cycle that pulled nothing, and held back only for the paths a pull names", async () => {
   const host = await createIdentityHost();
   const { AccessHost } = host.resolveModule("./access");

@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../orbit-core/runtime/i18n");
+const { ensureParentDirs } = require("../orbit-core/storage/vault-paths");
 
 function teamFileUnavailable() {
   return Object.assign(new Error(t("Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.")), { code: "NOT_READY" });
@@ -13,4 +14,25 @@ function teamFileReader(app) {
   return sync;
 }
 
-module.exports = { teamFileReader, teamFileUnavailable };
+async function replaceTeamFile(adapter, path, expected, next, { matches = (raw, before) => raw === before, check } = {}) {
+  const changed = () => Object.assign(new Error(t("{path} changed during the save; Orbit kept the new version, so check it before trying again.", { path })), { code: "NOT_READY" });
+  if (typeof adapter.process !== "function") throw teamFileUnavailable();
+  if (expected === null) {
+    if (await adapter.exists(path)) throw changed();
+    await ensureParentDirs(adapter, path);
+    check?.();
+    await adapter.append(path, "");
+  }
+  try {
+    await adapter.process(path, raw => {
+      if (expected === null ? raw !== "" : !matches(raw, expected)) throw changed();
+      check?.();
+      return next;
+    });
+  } catch (error) {
+    if (error?.code === "ENOENT") throw changed();
+    throw error;
+  }
+}
+
+module.exports = { teamFileReader, teamFileUnavailable, replaceTeamFile };

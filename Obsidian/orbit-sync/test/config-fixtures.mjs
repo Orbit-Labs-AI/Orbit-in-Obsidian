@@ -92,6 +92,12 @@ export function diskAdapter(dir) {
     getBasePath: () => dir,
     exists: async rel => fs.existsSync(full(rel)),
     read: async rel => fs.promises.readFile(full(rel), "utf8"),
+    append: async (rel, text) => fs.promises.appendFile(full(rel), text),
+    async process(rel, change) {
+      const before = await this.read(rel), next = change(before);
+      if (before !== next) await this.write(rel, next);
+      return next;
+    },
     readBinary: async rel => { const bytes = await fs.promises.readFile(full(rel)); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },
     write: async (rel, text) => { await fs.promises.mkdir(path.dirname(full(rel)), { recursive: true }); await fs.promises.writeFile(full(rel), text); },
     writeBinary: async (rel, buffer) => { await fs.promises.mkdir(path.dirname(full(rel)), { recursive: true }); await fs.promises.writeFile(full(rel), Buffer.from(buffer)); },

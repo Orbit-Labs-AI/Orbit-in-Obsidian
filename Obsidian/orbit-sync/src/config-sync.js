@@ -5,6 +5,8 @@ const { createHash } = require("node:crypto");
 const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require("../../orbit-core/locales/shared/loading")]);
 const policy = require("./config-policy");
+const { teamFileUnavailable, replaceTeamFile } = require("../../orbit-collab-core/team-file");
+const { ensureParentDirs } = require("../../orbit-core/storage/vault-paths");
 const { SettingAttempts } = require("./setting-attempts");
 const { UndoAttempts } = require("./config-undo");
 const { pluginActive } = require("./plugin-active");
@@ -136,12 +138,8 @@ class ConfigSync {
     if (key) this.fileCache.set(p, { key, value: val }); else this.fileCache.delete(p);
     return val;
   }
-  async _ensureDir(p) {
-    const slash = p.lastIndexOf("/"), folder = slash > 0 ? p.slice(0, slash) : "";
-    if (folder && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
-  }
   async _writeBytes(p, buf) {
-    await this._ensureDir(p);
+    await ensureParentDirs(this.adapter, p);
     if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     else await this.adapter.write(p, buf.toString("utf8"));
   }
@@ -594,7 +592,6 @@ class ConfigSync {
   }
   async readTeamFile(name) {
     if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
-    const { teamFileUnavailable } = require("../../orbit-collab-core/team-file");
     if (!this.git || this.stopped) throw teamFileUnavailable();
     await this._readyRole();
     const head = this.currentHead(), p = this.teamPath(name);
@@ -1471,7 +1468,7 @@ class ConfigSync {
     if (local !== null && !isObj(local)) return { error: t("{path} must contain a settings object; Orbit Sync left both files unchanged.", { path: localPath }) };
     if (local === null) delete this.state.base[id];
     const plan = value => this.mergeSettings(id, entry, value, shared);
-    return { sharedPath, localPath, plan, ...plan(local) };
+    return { sharedPath, localPath, shared, plan, ...plan(local) };
   }
   mergeSettings(id, entry, local, shared) {
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
@@ -1485,7 +1482,7 @@ class ConfigSync {
       sharedNext = policy.merge(shared, agreed, { ...entry, defaults: {} }, remoteView);
     }
     const merged = this.guardObsidianGit(id, next);
-    return { local, localView, agreed, sharedNext, merged, removed, attempts, changed: !!merged && !policy.same(merged, local || {}) };
+    return { local, localView, remoteView, agreed, sharedNext, merged, removed, attempts, changed: !!merged && !policy.same(merged, local || {}) };
   }
   guardObsidianGit(id, merged) {
     if (id !== GIT_PLUGIN || !isObj(merged) || !this.plugin.syncsDevice?.()) return merged;
@@ -1659,7 +1656,7 @@ class ConfigSync {
         if (!policy.same(local, res.local)) Object.assign(res, res.plan(local));
         return res.changed ? policy.formatJson(res.merged, false) : text;
       };
-      if (res.local === null) await this._ensureDir(localPath);
+      if (res.local === null) await ensureParentDirs(adapter, localPath);
       if (adapter.process) {
         if (res.local === null) await adapter.append(localPath, "");
         await adapter.process(localPath, update);
@@ -1672,7 +1669,17 @@ class ConfigSync {
     }
     this._setProblem(`unsafe-${id}`, res.removed.length && t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: res.removed.join(", ") }));
     this._setProblem(`converge-${id}`, res.attempts.held.length && t("{plugin} keeps changing {keys} back, so these values stay on this device; a maintainer can list device settings under local in sync.json.", { plugin: id, keys: res.attempts.held.join(", ") }));
-    if (res.sharedNext) { await this.writeJson(sharedPath, res.sharedNext); res.attempts.published(); }
+    if (res.sharedNext) {
+      const check = () => { if (!this.running || this.role !== "maintainer" || this.teamPath(`plugins/${id}.json`) !== sharedPath) throw teamFileUnavailable(); };
+      const matches = (text, before) => { try { return policy.same(JSON.parse(text), before); } catch { return false; } };
+      try { await replaceTeamFile(this.adapter, sharedPath, res.shared, policy.formatJson(res.sharedNext), { matches, check }); }
+      catch (e) {
+        if (res.changed && res.remoteView) this.state.base[id] = res.remoteView;
+        this.problems.set(`settings-${id}`, e?.code === "NOT_READY" ? e.message : t("Could not update {path}: {error}", { path: sharedPath, error: this._scrubErr(e) }));
+        return;
+      }
+      res.attempts.published();
+    }
     if (res.agreed) this.state.base[id] = res.agreed;
   }
   reloadSelf() {
@@ -1740,13 +1747,14 @@ class ConfigSync {
     if (!this.running || this.role !== "maintainer" || !this.sync || (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS)) return false;
     this.gitignoreAt = Date.now();
     try {
-      const dir = this.configDir, text = (await this.adapter.exists(".gitignore")) ? await this.adapter.read(".gitignore") : "";
+      const dir = this.configDir;
       const [plugins, app] = await Promise.all([this.readCached(`${dir}/community-plugins.json`), this.readCached(`${dir}/appearance.json`)]);
       const block = policy.gitignoreBlock({
         configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
         theme: typeof app?.cssTheme === "string" ? app.cssTheme : "", snippets: Array.isArray(app?.enabledCssSnippets) ? app.enabledCssSnippets : [],
       });
-      const cur = text.replace(/\r\n/g, "\n"), next = policy.withGitignoreBlock(cur, block, dir);
+      const text = await this.adapter.exists(".gitignore") ? await this.adapter.read(".gitignore") : null;
+      const cur = (text ?? "").replace(/\r\n/g, "\n"), next = policy.withGitignoreBlock(cur, block, dir);
       if (next === cur) { this.problems.delete("gitignore"); return false; }
       const old = policy.splitGitignore(cur, dir).block, times = old ? (this.gitignoreSeen.get(old) || 0) + 1 : 0;
       if (old) this.gitignoreSeen.set(old, times);
@@ -1756,10 +1764,15 @@ class ConfigSync {
         return false;
       }
       this.problems.delete("gitignore");
-      await this.adapter.write(".gitignore", next);
+      await replaceTeamFile(this.adapter, ".gitignore", text, next, {
+        check: () => { if (!this.running || this.role !== "maintainer" || !this.sync) throw teamFileUnavailable(); },
+      });
       this.plugin.engine?.touch();
       return true;
-    } catch (e) { this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: msgOf(e) })); return false; }
+    } catch (e) {
+      this.problems.set("gitignore", e?.code === "NOT_READY" ? e.message : t("Could not update {path}: {error}", { path: ".gitignore", error: msgOf(e) }));
+      return false;
+    }
   }
   async cleanup({ dryRun = true } = {}) {
     const items = [], now = Date.now();
@@ -1817,7 +1830,7 @@ class ConfigSync {
   async writeJson(p, val) {
     const text = policy.formatJson(val, !p.startsWith(`${this.configDir}/`));
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
-    await this._ensureDir(p);
+    await ensureParentDirs(this.adapter, p);
     await this.adapter.write(p, text);
     if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
   }
