@@ -14,7 +14,7 @@ function ensureKitStyles(target, layer) {
   }
   return rt.ensureKitStyles(target, layer);
 }
-const { decisionState, voteDeadline } = require("./decisions-tally");
+const { decisionState, voteDeadline, heldBallotsFor, HELD_VOTE_TEXT } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPage } = require("./notification-links");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -373,7 +373,8 @@ function describe(row, ev, { app, api, timeline, close }) {
   if (ev.type === "deadline") {
     verb(t("Voting ended at the deadline"));
     if (!showResult()) {
-      if (ev.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: ev.name }), "orange");
+      if (ev.waiting === "held") toneChip(what, t(HELD_VOTE_TEXT), "orange");
+      else if (ev.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: ev.name }), "orange");
       else if (ev.tied) toneChip(what, t("Tied"), "gray");
       else if (ev.other) toneChip(what, t("Other leads, waiting for the owner"), "orange");
       else if (ev.waiting === "owner") toneChip(what, t(ev.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
@@ -729,6 +730,7 @@ function decisionStatus(decision, state = null, team = null, name = l => `@${l}`
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (v.status === "open" ? "voting" : v.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  if (state?.result?.incomplete) return { label: t(HELD_VOTE_TEXT), tone: "orange" };
   if (phase === "voting") return state?.counting ? { label: t("Counting"), tone: "orange" } : { label: t("Voting"), tone: "accent" };
   if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
   if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || v.owner) }), tone: "orange" };
@@ -742,6 +744,7 @@ async function decisionTimeline(api, id) {
   catch (err) { notes.push(err instanceof Error ? err.message : String(err || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
+  const heldBallots = heldBallotsFor(api), held = heldBallots(id);
   const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(r => [r, inOrder(r.history)]));
   const decisionEvents = inOrder(decision.history);
   const ballotAt = (r, at) => {
@@ -753,7 +756,7 @@ async function decisionTimeline(api, id) {
   const sortCounts = (def, get) => choiceIds(def).map(c => ({ label: optionLabel(def, c), count: get(c) })).sort((a, b) => b.count - a.count);
   const resultOf = (def, at) => {
     if (def.outcome) return { result: "outcome", label: optionLabel(def, def.outcome) };
-    if (def.mode !== "multiple") return {};
+    if (held || def.mode !== "multiple") return {};
     const counts = new Map(choiceIds(def).map(c => [c, 0]));
     for (const r of ballots) {
       const st = ballotAt(r, at);
@@ -822,18 +825,18 @@ async function decisionTimeline(api, id) {
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
   const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(l => l?.kind === "page").map(l => followPath(api, l.target));
   events.push(...moveEvents(api, pages, { since: atOf(decisionEvents[0]?.at), linked: true }));
-  if (decision.tiebreak?.choice) {
+  if (!held && decision.tiebreak?.choice) {
     const tat = atOf(decision.tiebreak.at);
     events.push({ type: "tiebreak", at: tat, actor: decision.tiebreak.actor || "", choice: decision.tiebreak.choice, label: optionLabel(definitionAt(tat), decision.tiebreak.choice) });
   }
   let team = null, state = null;
   try { team = typeof api.team === "function" ? api.team() || null : null; } catch {}
-  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch {}
+  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team, heldBallots }) : null; } catch {}
   if (state && !state.conflicted) {
     const cur = decision.values, first = Date.parse(cur.closesAt || ""), step = EXTENSION_DAYS * 86400000;
     for (let i = 0; i < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); i++) {
       const at = first + i * step, until = new Date(at + step).toISOString();
-      const reason = voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS).unanswered || state.unanswered;
+      const reason = voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS, { held }).unanswered || state.unanswered;
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }], reason });
     }
     if (state.phase === "ended") {
@@ -896,7 +899,7 @@ class DecisionHistoryModal extends HistoryModalBase {
     try {
       const d = api?.get("decision", this.id), team = typeof api?.team === "function" ? api.team() : null;
       return JSON.stringify([
-        d?.heads || null, d?.archived || null, d?.tiebreak || null,
+        d?.heads || null, d?.archived || null, d?.tiebreak || null, d?.extension || null, heldBallotsFor(api)(this.id),
         headsOf(decisionRecords(api, "ballot", this.id)), headsOf(decisionRecords(api, "comment", this.id)),
         team?.decisionFormat ?? null, team?.tieBreaker ?? null,
       ]);

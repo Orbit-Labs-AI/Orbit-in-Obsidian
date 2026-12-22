@@ -412,7 +412,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const shown = V.shownValues(v, vote), st = V.stateLabel(vote, { stale });
     setChip(this.statusEl, t(st.label), st.tone);
     this.statusEl.dataset.state = this.root.dataset.state = st.state;
-    const note = V.stateNote(vote, api, d);
+    const note = vote?.result?.incomplete ? null : V.stateNote(vote, api, d);
     setChip(this.noteChip, note?.text || "", note?.tone || "orange", !note);
     const prio = V.priorityOf(v);
     this.root.dataset.priority = prio;
@@ -491,7 +491,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       text = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, d.values.owner) })
         : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
         : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
-    } else if (vote?.counting) {
+    } else if (vote?.counting && !vote.result?.incomplete) {
       tone = "info";
       text = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: V.localTime(new Date(Date.parse(vote.deadline) + V.GRACE_MS).toISOString()) });
     }
@@ -598,7 +598,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   renderOutcome(v, d, tally, unavailable = false, vote = null) {
-    const explained = V.outcomeRationale(d), multiple = v.status === "closed" && !v.outcome && v.mode === "multiple" && !unavailable && !!tally;
+    const explained = V.outcomeRationale(d), multiple = v.status === "closed" && !v.outcome && v.mode === "multiple" && !unavailable && !!tally && !vote?.result?.incomplete;
     const counts = multiple ? V.resultCounts(v, tally).map(x => [x.label, x.count]) : [];
     const selected = V.outcomeLabel(v, v.outcome), breaker = vote?.decidedBy === "tiebreak" ? d.tiebreak?.actor || "" : "";
     memo(this, "outcome", this.outcomeEl, !!(selected || multiple), [selected, explained ? v.rationale : "", counts, breaker], box => {

@@ -158,7 +158,7 @@ class OpenDecisionModal extends Modal {
     const v = this.votes.get(r.id), rev = this.reviews?.get(r.id);
     return JSON.stringify([
       r.heads, V.hasConflicts(r), r.archived ? [r.archived.at || "", r.archived.derived || ""] : null,
-      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.other, !!v.result?.empty] : null,
+      v ? [v.phase, v.deadline, !!v.counting, v.waiting || "", v.outcome || "", v.extensions || 0, v.unanswered || "", !!v.result?.incomplete, !!v.result?.other, !!v.result?.empty] : null,
       rev ? [rev.state, rev.round] : null, documentStateKey(this.documents?.get(r.id)), this.members, language(),
     ]);
   }

@@ -6,7 +6,7 @@ const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsOf, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
+const { decisionState, heldBallotsFor, HELD_VOTE_TEXT, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
@@ -120,7 +120,6 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
 const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
 const voteAfter = (api, d, patch) => voteState(api, afterWrite(d, patch, decisionRecords(api, "ballot", d.id)));
 
@@ -134,6 +133,7 @@ function stateLabel(s, { stale = false } = {}) {
 
 function stateNote(s, api, d) {
   if (!s || s.conflicted) return null;
+  if (s.result?.incomplete) return { text: t(HELD_VOTE_TEXT), tone: "orange" };
   let text = "";
   if (s.phase === "voting" && s.counting) text = t("Result at {time}", { time: localTime(new Date(Date.parse(s.deadline) + GRACE_MS).toISOString()) });
   else if (s.phase === "ended" && s.waiting === "owner" && s.result?.other) text = t("Other leads, waiting for the owner");
@@ -289,6 +289,7 @@ function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = 
   if (d.archived) return no("archived", { pageDeleted: d.archived.derived === "document-deleted" });
   if (review || reviewShape(v)) return no("review");
   if (!actor || (v.owner !== actor && admin !== true)) return no("not-owner");
+  if (state.result?.incomplete) return no("held");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || v.owner;
   const otherAnswers = distinctOtherAnswers(state.tally), otherConflict = tied.includes("other") && otherAnswers.length > 1;
   const tieExtra = { result, tied, decider, ...(otherConflict ? { otherConflict: true, otherAnswers } : {}) };
