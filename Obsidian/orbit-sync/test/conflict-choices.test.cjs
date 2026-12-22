@@ -125,6 +125,53 @@ test("keeping one version puts the other version's copy into the trash, but a co
   assert.deepEqual(notices, [say("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: copy })]);
 });
 
+for (const [path, choice] of [[PASSAGE, "both"], [PICTURE, "theirs"], [SETTING, "theirs"]]) {
+  test(`retrying ${choice} for ${path} after cleanup failed never repeats a successful write`, async t => {
+    const c = await createConflicts(t), vault = c.app.vault, remove = vault.delete, trash = c.app.fileManager.trashFile;
+    const locked = async () => { throw new Error("EBUSY"); };
+    const local = new Map();
+    c.app.saveLocalStorage = (k, v) => local.set(k, v);
+    c.app.loadLocalStorage = k => local.get(k);
+    if (path === PICTURE) c.app.fileManager.trashFile = locked; else vault.delete = locked;
+    await assert.rejects(c.choose(path, choice), refused("Your choice was saved, but the conflict could not be closed. Choose the same option again to finish."));
+    const first = c.text(path);
+    assert.notEqual(first, VERSIONS[path].ours);
+    assert.ok(!c.closed(path));
+    vault.delete = remove;
+    c.app.fileManager.trashFile = trash;
+    const reopened = new c.store.constructor(c.plugin);
+    await reopened.load();
+    let writes = 0;
+    for (const op of ["process", "modifyBinary"]) {
+      const run = vault[op];
+      vault[op] = (...args) => { writes++; return run(...args); };
+    }
+    await reopened.resolve(c.record(path).id, choice);
+    assert.equal(c.text(path), first);
+    assert.equal(writes, 0);
+    assert.ok(c.closed(path));
+    if (path === PICTURE) assert.equal(c.text(c.record(path).copyPath), null);
+  });
+}
+
+test("a newer edit to the chosen text or to a locked copy stops a cleanup retry", async t => {
+  const c = await createConflicts(t), copy = c.record(PICTURE).copyPath;
+  const remove = c.app.vault.delete, trash = c.app.fileManager.trashFile;
+  c.app.vault.delete = c.app.fileManager.trashFile = async () => { throw new Error("EBUSY"); };
+  await assert.rejects(c.choose(PASSAGE, "both"));
+  await assert.rejects(c.choose(PICTURE, "theirs"));
+  c.app.vault.delete = remove;
+  c.app.fileManager.trashFile = trash;
+  const next = c.text(PASSAGE) + "Later edit\n";
+  c.put(PASSAGE, next);
+  c.put(copy, "\0later");
+  await assert.rejects(c.choose(PASSAGE, "both"), CHANGED);
+  await assert.rejects(c.choose(PICTURE, "theirs"), CHANGED);
+  assert.equal(c.text(PASSAGE), next);
+  assert.equal(c.text(copy), "\0later");
+  assert.ok(!c.closed(PASSAGE) && !c.closed(PICTURE));
+});
+
 test("a missing history check leaves even a conflict copy and its card untouched", async t => {
   const c = await createConflicts(t), binary = c.record(PICTURE).copyPath, json = "data/plan (conflict anna 2026-11-20 1000).json";
   c.put(binary, "\0newer");

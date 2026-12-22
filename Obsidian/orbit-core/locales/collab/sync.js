@@ -63,6 +63,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Keep current": "保留当前内容",
   "Keep both": "两者都保留",
   "This conflict was already resolved.": "这处冲突已经处理过了。",
+  "Your choice was saved, but the conflict could not be closed. Choose the same option again to finish.": "你的选择已保存，但冲突卡片还没能关闭，请再选一次相同的选项。",
   "Choose keep, theirs or both.": "请选择保留当前、使用对方版本或两者都保留。",
   "The other version's copy is gone.": "对方版本的副本已不存在。",
   "Only one version of a setting can stay.": "一项设置只能保留一个版本。",
