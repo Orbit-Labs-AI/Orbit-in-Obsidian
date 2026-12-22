@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeWindow, installGlobals } from "./fake-dom.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { describeView, printsAs } from "../../orbit-testkit/print.mjs";
 import { explore } from "../../orbit-testkit/schedule.mjs";
 import { CACHE_PATH, makeApp, settle, startPlugin } from "./plugin-host.mjs";
 
@@ -102,6 +103,25 @@ test("a connection change lets GitHub cards that waited for a connection load ag
     setup.restoreRender();
     restore();
   }
+});
+
+test("a detection setting redraws connected GitHub cards outside Markdown leaves and releases detached ones", async (t) => {
+  const restore = installGlobals();
+  const { plugin, app, state, cards, hosts, restoreRender } = await twoGithubCards();
+  t.after(() => { plugin.onunload(); restoreRender(); restore(); });
+  const [visible, removed] = hosts;
+  removed.remove();
+  cards[ISSUE_3] = card(3, "Updated title");
+  app.pluginData = { settings: { namedLinks: !plugin.settings.namedLinks } };
+  await plugin.onExternalSettingsChange();
+  assert.equal(visible.querySelectorAll("a").length, 1);
+  assert.equal(visible.querySelectorAll(".tweet-card-menu").length, 1);
+  assert.equal(visible.orbitCard.shown.data.title, "Updated title");
+  assert.equal(plugin.hosts.has(removed), false);
+  assert.doesNotMatch(removed.textContent, /Four/);
+  state.connected = false;
+  app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
+  assert.doesNotMatch(visible.textContent, /Updated title/);
 });
 
 test("a change of the folder owners' rules redraws the cards' controls, not their content", async () => {
@@ -246,6 +266,28 @@ test("only public GitHub responses survive in Cards, even on upgrading an older 
   app.workspace.trigger("orbit-projects:changed", { reason: "connection" });
   assert.doesNotMatch(host.textContent, /Private/);
   assert.equal(host.orbitCard.shown?.data?.title, undefined);
+});
+
+test("Identity updates for the same account preserve the GitHub connection retry interval", async (t) => {
+  const restore = installGlobals();
+  const { app } = projectsApp({}, { connected: false });
+  let actor = "alice";
+  app.plugins.plugins["orbit-identity"] = { api: { getActor: () => actor } };
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  const handler = network.handler;
+  t.after(() => { plugin.onunload(); network.handler = handler; restore(); });
+  let requests = 0;
+  network.handler = async () => { requests += 1; return response(404, {}); };
+  const host = document.body.createDiv({ cls: "tweet-card-host" });
+  plugin.mount(host, resolve(ISSUE_3, true), null, { view: printsAs({}, describeView) });
+  await settle();
+  assert.equal(host.orbitCard.shown.state, "connect");
+  for (const [login, count] of [["alice", 1], ["alice", 1], ["bob", 2], ["bob", 2], [null, 3], [null, 3]]) {
+    actor = login;
+    app.workspace.trigger("orbit-identity:changed");
+    await settle();
+    assert.equal(requests, count);
+  }
 });
 
 test("an account change separates pending requests and removes the last account's displayed title", async () => {

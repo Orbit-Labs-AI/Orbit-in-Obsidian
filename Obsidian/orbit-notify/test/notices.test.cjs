@@ -158,8 +158,8 @@ test("qa-26: a release, Orbit's own notice and a report recorded before the mess
   const legacy = { id: rowId("bob", "agent", JSON.stringify([paths, [], [], summary])), group: `agent:page:${paths[0]}`, kind: "agent", reason: "agent-finished", sender: "bob", senders: ["bob"],
     path: paths[0], paths, decisions: [], tasks: [], summary, agent: true, request: true, at, count: 1 };
   const releasePath = "Agent/collaboration/releases/orbit-collab-v0.1.0.json";
-  bob.plugin.releaseCache = new Map([[releasePath, { stamp: "1:1", text: "", record: { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
-    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "" } }]]);
+  bob.plugin.verifiedReleases = { by: "", records: new Map([[releasePath, { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.12.04", plugins: {}, at: new Date(at).toISOString(), by: "alice",
+    title: "Orbit 0.1.0", summary: "The message board and Notices agree.", notes: "", guide: "", path: releasePath }]]) };
   const release = { id: rowId("bob", "release", "orbit-collab", "0.1.0"), group: "release:orbit-collab:0.1.0", kind: "release", reason: "release-published", sender: "alice", senders: ["alice"], path: releasePath, line: 0, at, count: 1 };
   const orbit = { id: rowId("bob", "feed-unavailable", at), kind: "notice", reason: "feed-unavailable", at };
   await bob.plugin.delivery.ingest("bob", { rows: [legacy, release] }, bob.api);

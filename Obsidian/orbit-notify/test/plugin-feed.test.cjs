@@ -61,7 +61,7 @@ test("an identity that really changed during a run counts as a failure: the curs
   await f.feed.run("bob", f.api);
   f.move(NEXT);
   healthy = false;
-  assert.deepEqual(await f.feed.run("bob", f.api), {});
+  assert.deepEqual(await f.feed.run("bob", f.api), { retryIn: 5000 }, "the caller learns when the next try is due");
   assert.equal(f.feed.status.state, "unavailable");
   assert.equal(f.feed.status.failures, 1);
   assert.notEqual(f.feed.identityError("bob", f.api).code, IDENTITY_BUSY);

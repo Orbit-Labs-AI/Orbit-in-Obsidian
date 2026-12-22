@@ -33,10 +33,10 @@ test("release records are listed once and read again only after the folder or HE
     stat: async () => { calls.stat++; return { mtime: 1, size: text.length }; },
     read: async () => { calls.read++; return text; },
   } } };
-  checker.maintainerLogins = async () => ["yhyfhgs"];
+  checker.verifiedMaintainers = () => ["yhyfhgs"];
   checker.trusted = new Set();
   checker.saveTrustedReleases = () => {};
-  checker.gitReader = async () => ({ folderHistory: async () => new Map() });
+  checker.gitReader = async () => ({ head: async () => "a".repeat(40), blobs: async () => new Map(), folderHistory: async () => new Map() });
   await checker.releases();
   await checker.releases();
   assert.equal(calls.list, 1);
