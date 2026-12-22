@@ -4,6 +4,7 @@ const { Modal, Notice } = require("obsidian");
 const { createHash } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { splitFrontmatter } = require("../../orbit-core/markdown/frontmatter");
 const { editRefusal } = require("../../orbit-core/collab/edit-refusal");
 const { OPEN_NOTE_CHANGED, rewriteNote, saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
@@ -21,7 +22,7 @@ registerCatalogs([
 
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16, PROPERTIES = /^---\n[\s\S]*?\n---(?=\n|$)/;
+const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16;
 const CHANGED_SINCE = "This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.";
 const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
 const choiceKey = rec => `orbit-sync-choice:${rec.id}`;
@@ -48,7 +49,7 @@ const isProperty = ({ kind, pointer, quote, theirs }) => kind === "frontmatter" 
 
 function atItsPlace(text, at, rec) {
   const { quote, prefix, suffix } = rec;
-  if (isProperty(rec)) return at < (PROPERTIES.exec(text)?.[0].length ?? 0);
+  if (isProperty(rec)) return at < splitFrontmatter(text, null).prefix.length;
   const before = prefix.slice(-NEIGHBOUR), after = suffix.slice(0, NEIGHBOUR);
   const end = at + quote.length;
   if (!(before || after) || (before && text.slice(0, at).endsWith(before)) || (after && text.startsWith(after, end))) return true;

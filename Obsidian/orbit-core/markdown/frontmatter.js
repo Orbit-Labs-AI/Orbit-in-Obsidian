@@ -79,6 +79,9 @@ function parseSimpleFrontmatterYaml(yamlText) {
   }
   return result;
 }
+const closesFrontmatter = line => /^(?:---|\.\.\.)[ \t]*\r?$/.test(line);
+const opensFrontmatter = line => /^\uFEFF?---\r?$/.test(line ?? "");
+const frontmatterLastLine = lines => (opensFrontmatter(lines[0]) ? lines.findIndex((line, at) => at > 0 && closesFrontmatter(line)) : -1);
 const withoutBlock = (source, bomLen) => ({ properties: {}, frontmatter: "", hasFrontmatter: false, body: source.slice(bomLen), prefix: "", offset: 0 });
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? ""), bomLen = source.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -126,4 +129,4 @@ function bodyEquivalent(a, b, parseYaml = null) {
   return norm(a) === norm(b);
 }
 
-module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, splitFrontmatter, bodyEquivalent };
+module.exports = { MAX_FRONTMATTER_LINE, parseYamlKeyLine, parseSimpleFrontmatterYaml, opensFrontmatter, closesFrontmatter, frontmatterLastLine, splitFrontmatter, bodyEquivalent };
