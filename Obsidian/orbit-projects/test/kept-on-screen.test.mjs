@@ -84,6 +84,23 @@ test("the rows of an unfinished first load say that they are only part, outlast 
   assert.equal(banner(), "");
 });
 
+test("closing a pull request updates the item and the open rows even when the remaining requests are reserved for the member", async t => {
+  const pull = pullRequest("o/r", 9, { author: "alice" });
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pull, pullRequest("o/r", 8, { author: "alice" })] } } });
+  t.after(() => h.close());
+  h.fake.state.rate.core.remaining = 250;
+  await h.view.refresh(true);
+  await h.settle();
+  assert.equal(shownRows(h.view).length, 2);
+  h.fake.reset();
+  pull.state = "closed";
+  h.plugin.afterOwnAction(h.plugin.projects()[0], 9, "pull");
+  await h.settle();
+  assert.equal(h.plugin.data.item({ repo: "o/r", number: 9 }).state, "closed");
+  assert.deepEqual([...shownRows(h.view)].map(row => row.dataset.number), ["8"]);
+  assert.equal(h.fake.count(q => q.path.endsWith("/pulls")), 0, "the background list still respects the reserve");
+});
+
 test("a list that had loaded only in part is read again after the member's own action on one of its items", async t => {
   const pulls = Array.from({ length: 140 }, (_, i) => pullRequest("o/r", 200 - i, { author: "alice" }));
   const fake = createFakeGitHub({ repos: { "o/r": { pulls } } }), send = fake.request;
