@@ -119,6 +119,57 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), enabled, "running twice changes nothing more");
   });
 
+  it("a matching open vault wins over closed aliases both for --vault and for the automatic choice", async () => {
+    const target = vault("Open Alias", { plugins: ["orbit-sync"] });
+    const alias = path.join(root, "Alias");
+    symlinkSync(target, alias);
+    const homeDir = home("home-alias", { open: { path: alias, open: true }, closed: { path: target, open: false } });
+    const bin = path.join(root, "running-bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "pgrep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const env = { PATH: bin + path.delimiter + process.env.PATH };
+    for (const args of [["--vault", target], []]) {
+      const result = await install(["--uninstall", "--yes", ...args], { homeDir, env });
+      assert.equal(result.code, 3, result.out);
+      assert.match(result.out, /Obsidian is running/);
+      assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"))), ["orbit-sync"]);
+    }
+  });
+
+  it("an open vault in a second Linux registry blocks a change even when the first registry lists it as closed", async t => {
+    const python = await run(BASH, ["-c", "command -v python3"]).then(r => r.stdout.trim(), () => "");
+    if (!python || (process.platform === "darwin" && python === "/usr/bin/python3")) return t.skip("Linux simulation needs Python");
+    const target = vault("Linux open");
+    const homeDir = home("home-linux", { closed: { path: target, open: false } });
+    const dir = path.join(homeDir, ".var/app/md.obsidian.Obsidian/config/obsidian");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "obsidian.json"), JSON.stringify({ vaults: { second: { path: target, open: true } } }));
+    const bin = path.join(root, "linux-bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "uname"), "#!/bin/sh\necho Linux\n", { mode: 0o755 });
+    writeFileSync(path.join(bin, "pgrep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const env = { PATH: bin + path.delimiter + process.env.PATH };
+    const result = await install(["--vault", target, "--uninstall", "--yes"], { homeDir, env });
+    assert.equal(result.code, 3, result.out);
+  });
+
+  it("a broken macOS Python launcher falls back to osascript without importing local code", { skip: process.platform !== "darwin" }, async () => {
+    const bin = path.join(root, "broken-python");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "python3"), "#!/bin/sh\necho 'No developer tools were found' >&2\nexit 1\n", { mode: 0o755 });
+    const target = vault("Clean Mac", { plugins: null });
+    const result = await install(["--vault", target, "--offline", release, "--yes"], { env: { PATH: bin + path.delimiter + process.env.PATH } });
+    assert.equal(result.code, 0, result.out);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"))), TEAM.plugins);
+  });
+
+  it("the system Bash wrapper gives usage rather than an unbound array when the suite is its only argument", async () => {
+    const wrapper = path.resolve(installerDir, "../install.sh");
+    for (const suite of ["collab", "personal"]) {
+      await assert.rejects(run("/bin/bash", [wrapper, "--suite", suite]), error => /Usage: node install\.mjs/.test(error.stderr) && !error.stderr.includes("unbound"));
+    }
+  });
+
   it("finds the vaults that Obsidian knows, takes the only one with --yes, and refuses to guess among several", async () => {
     const one = vault("Only Vault");
     const single = await install(["--offline", release, "--yes"], { homeDir: home("home-one", { a: { path: one } }) });
@@ -451,7 +502,32 @@ describe("one-step installer for Windows", () => {
     assert.ok(!text.includes("Rm-Quiet $enabledFile"));
   });
 
-  it("a locked build stops a Windows uninstall without disabling or removing earlier plugins", { skip: supported && "Windows only" }, async () => {
+  it("keeps Windows roots absolute, resolves junctions and cleans up staged files even on failed replacement", () => {
+    assert.ok(text.includes("GetFinalPathNameByHandle"));
+    assert.ok(text.includes("Path.GetPathRoot("));
+    assert.ok(!text.includes("$m[0].Open"));
+    assert.ok(text.includes(".Open = $true"));
+    assert.ok(text.includes("MoveFileEx"));
+    assert.ok(!text.includes("[System.IO.File]::Replace("));
+    assert.match(text, /finally \{\s*if \(Has \$staged\) \{ Remove-Item -LiteralPath \$staged/);
+  });
+
+  it("an open Windows junction cannot be hidden by an earlier closed entry", { skip: supported && "Windows only" }, async () => {
+    const target = vault("Open on Windows", { plugins: ["orbit-identity"] });
+    const alias = path.join(root, "Windows junction");
+    symlinkSync(target, alias, "junction");
+    const registry = path.join(root, "win-home", "obsidian");
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults: { first: { path: target }, second: { path: alias, open: true } } }));
+    const before = tree(target);
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const command = 'function Get-Process { return $true }; & $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE';
+    const env = { ...process.env, APPDATA: path.dirname(registry), TEMP: root, TMP: root, INSTALLER: PS1, TARGET: target };
+    await assert.rejects(run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { env }), e => e.code === 3 && /Obsidian is running/.test(e.stdout));
+    assert.deepEqual(tree(target), before);
+  });
+
+  it("a locked build or enabled list rolls back a Windows uninstall and leaves no temporary files", { skip: supported && "Windows only" }, async () => {
     const target = vault("Locked on Windows", { plugins: ["orbit-identity", "orbit-board", "other"], files: {
       "plugins/orbit-identity/main.js": "old",
       "plugins/orbit-identity/data.json": "{}",
@@ -459,14 +535,16 @@ describe("one-step installer for Windows", () => {
     } });
     const before = tree(target);
     const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const locked = path.join(target, ".obsidian", "plugins", "orbit-board", "styles.css");
     const command = [
       '$lock = [IO.File]::Open($env:LOCKED, "Open", "Read", "Read")',
       'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
     ].join("\n");
-    const env = { ...process.env, APPDATA: root, TEMP: root, TMP: root, LOCKED: locked, SHELL_EXE: shell, INSTALLER: PS1, TARGET: target };
-    await assert.rejects(run(shell, ["-NoProfile", "-Command", command], { env }), e => /restored/i.test(e.stdout + e.stderr));
-    assert.deepEqual(tree(target), before);
+    for (const name of ["plugins/orbit-board/styles.css", "community-plugins.json"]) {
+      const locked = path.join(target, ".obsidian", name);
+      const env = { ...process.env, APPDATA: root, TEMP: root, TMP: root, LOCKED: locked, SHELL_EXE: shell, INSTALLER: PS1, TARGET: target };
+      await assert.rejects(run(shell, ["-NoProfile", "-Command", command], { env }), e => /restored/i.test(e.stdout + e.stderr));
+      assert.deepEqual(tree(target), before);
+    }
   });
 
   it("lists the same edition as the shared table", () => {

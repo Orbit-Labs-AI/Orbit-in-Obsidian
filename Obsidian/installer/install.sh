@@ -137,7 +137,14 @@ case "$os" in
   *) die "this installer runs on macOS and Linux; on Windows use install.ps1." ;;
 esac
 
-if command -v python3 >/dev/null 2>&1; then json_engine="python3"
+usable_python() {
+  local python
+  python="$(command -v python3)" || return 1
+  if [[ "$os" == "Darwin" && "$python" == "/usr/bin/python3" ]]; then xcode-select -p >/dev/null 2>&1 || return 1; fi
+  (cd -- "$work" && python3 -I -c 'import json, zipfile') >/dev/null 2>&1
+}
+
+if usable_python; then json_engine="python3"
 elif [[ "$os" == "Darwin" ]] && command -v osascript >/dev/null 2>&1; then json_engine="osascript"
 else die "python3 is required on Linux (it reads Obsidian's JSON files)."
 fi
@@ -329,23 +336,32 @@ fetch() {
 real_dir() { (cd -- "$1" && pwd -P); }
 
 choose_vault() {
-  local config="" open path count=0 c
+  local config open path count=0 found=0 i
   local -a paths=() opens=()
-  for c in "${config_candidates[@]}"; do if [[ -f "$c" ]]; then config="$c"; break; fi; done
   if [[ -n "$vault" ]]; then
     [[ -d "$vault" ]] || die "the vault folder $vault does not exist."
     vault="$(real_dir "$vault")"
-    if [[ -n "$config" ]]; then
-      while IFS=$'\t' read -r open path; do
-        if [[ -n "$path" && -d "$path" && "$(real_dir "$path")" == "$vault" ]]; then vault_open="$open"; fi
-      done < <(json vaults "$config")
-    fi
-    return 0
   fi
-  [[ -n "$config" ]] || die "Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass --vault <folder>."
-  while IFS=$'\t' read -r open path; do
-    if [[ -n "$path" && -d "$path" ]]; then paths+=("$path"); opens+=("$open"); count=$((count + 1)); fi
-  done < <(json vaults "$config")
+  for config in "${config_candidates[@]}"; do
+    [[ -f "$config" ]] || continue
+    found=1
+    json vaults "$config" > "$work/vaults" || die_u "cannot read the vault list in $config."
+    while IFS=$'\t' read -r open path; do
+      [[ -n "$path" && -d "$path" ]] || continue
+      if [[ -n "$vault" ]]; then
+        if [[ "$open" == 1 && "$path" -ef "$vault" ]]; then vault_open=1; fi
+        continue
+      fi
+      for ((i = 0; i < count; i++)); do
+        if [[ "$path" -ef "${paths[$i]}" ]]; then break; fi
+      done
+      if [[ $i -eq $count ]]; then paths+=("$path"); opens+=("$open"); count=$((count + 1))
+      elif [[ "$open" == 1 ]]; then opens[$i]=1
+      fi
+    done < "$work/vaults"
+  done
+  if [[ -n "$vault" ]]; then return 0; fi
+  [[ $found -eq 1 ]] || die "Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass --vault <folder>."
   [[ $count -gt 0 ]] || die "none of the vaults that Obsidian lists exists on this computer. Pass --vault <folder>."
   say "Vaults that Obsidian knows on this computer:"
   for ((i = 0; i < count; i++)); do say "  $((i + 1))) ${paths[$i]}"; done
@@ -451,7 +467,7 @@ change_file() {
   if [[ ! -f "$old" ]]; then old=""; fi
   matches "$target" "$old" || die "$target changed during installation."
   if [[ -z "$old" && -z "$next" ]]; then return 0; fi
-  targets+=("$target"); originals+=("$old"); replacements+=("$next")
+  originals+=("$old"); replacements+=("$next"); targets+=("$target")
   if [[ -n "$next" ]]; then put_file "$next" "$target" || die "cannot replace $target."
   else rm -f -- "$target" || die "cannot remove $target."
   fi

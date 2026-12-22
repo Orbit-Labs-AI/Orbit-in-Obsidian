@@ -48,11 +48,36 @@ if (-not ('OrbitInstallFiles' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 public static class OrbitInstallFiles {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern bool MoveFileEx(string source, string target, uint flags);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+  public static string DirectoryPath(string name) {
+    if (name.Length > Path.GetPathRoot(name).Length) name = name.TrimEnd('\\');
+    using (SafeFileHandle dir = CreateFile(name, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+      if (dir.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+      StringBuilder buffer = new StringBuilder(32768);
+      uint length = GetFinalPathNameByHandle(dir, buffer, (uint)buffer.Capacity, 0);
+      if (length == 0 || length >= buffer.Capacity) throw new Win32Exception(Marshal.GetLastWin32Error());
+      string path = buffer.ToString();
+      if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path.Substring(8);
+      else if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+      string root = Path.GetPathRoot(path);
+      if (String.IsNullOrEmpty(root)) throw new IOException("Cannot identify the volume of " + name);
+      return path.Length > root.Length ? path.TrimEnd('\\') : root;
+    }
+  }
 
   public static void Replace(string source, string target) {
     if (!MoveFileEx(source, target, 1)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -77,7 +102,7 @@ function Rm-Empty([string]$p) {
   try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
   catch { Write-Warning "Could not remove the empty folder $p." }
 }
-function Real-Dir([string]$p) { (Get-Item -LiteralPath $p -Force).FullName.TrimEnd('\') }
+function Real-Dir([string]$p) { [OrbitInstallFiles]::DirectoryPath((Get-Item -LiteralPath $p -Force).FullName) }
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
@@ -268,7 +293,7 @@ function Invoke-Changes {
 }
 
 function Select-Vault {
-  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @()
+  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @(); $byPath = @{}
   if (Has $cfg) {
     $reg = Read-Json $cfg
     if ($null -ne $reg -and $reg.PSObject.Properties['vaults']) {
@@ -276,14 +301,22 @@ function Select-Vault {
         $e = $pr.Value
         if ($null -eq $e -or -not $e.PSObject.Properties['path']) { continue }
         $p = [string]$e.path
-        if ($p -and (Has $p Container)) { $known += [pscustomobject]@{ Path = (Real-Dir $p); Open = [bool]($e.PSObject.Properties['open'] -and $e.open) } }
+        if ($p -and (Has $p Container)) {
+          $real = Real-Dir $p
+          if (-not $byPath.ContainsKey($real)) {
+            $byPath[$real] = [pscustomobject]@{ Path = $real; Open = $false }
+            $known += $byPath[$real]
+          }
+          if ($e.PSObject.Properties['open'] -and $e.open) { $byPath[$real].Open = $true }
+        }
       }
     }
   }
   if ($Vault) {
     if (-not (Has $Vault Container)) { Stop-Install "The vault folder $Vault does not exist." }
-    $r = Real-Dir $Vault; $m = @($known | Where-Object { $_.Path -eq $r })
-    return [pscustomobject]@{ Path = $r; Open = ($m.Count -gt 0 -and $m[0].Open) }
+    $r = Real-Dir $Vault
+    if ($byPath.ContainsKey($r)) { return $byPath[$r] }
+    return [pscustomobject]@{ Path = $r; Open = $false }
   }
   if (-not (Has $cfg)) { Stop-Install 'Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass -Vault <folder>.' }
   if ($known.Count -eq 0) { Stop-Install 'None of the vaults that Obsidian lists exists on this computer. Pass -Vault <folder>.' }
