@@ -77,6 +77,26 @@ for (const [name, { start, ...shown }] of Object.entries(delayed)) {
   }));
 }
 
+for (const [where, category, values] of [["its button", "vote", {}], ["its menu, beside the options,", "vote", { mode: "single" }], ["the card of a vote that was edited", "decision-edited", {}]]) {
+  test("Cast your vote from " + where + " leaves the to-do open until the vote is cast; it then ends as completed", t => {
+    const row = { ...voteRow, category }, records = { decision: [{ ...VOTE, values: { ...VOTE.values, ...values } }] };
+    return scene(t, { row, records }, async (s, env) => {
+      const open = () => s.plugin.snapshot().then(({ rows, api, actor }) => s.plugin.todoList(rows, api, actor));
+      s.choose("vote");
+      await env.clock.advance(1000);
+      assert.ok(s.card(), "the member may have closed the vote without choosing");
+      assert.deepEqual([s.people.bob.store.get("t:" + row.id), s.people.bob.store.entries("a:").size], [1, 0]);
+      records.ballot = [{ id: "d1--bob", kind: "ballot", values: { decisionId: "d1", choices: ["yes"] } }];
+      s.plugin.snapshot = async () => ({ actor: "bob", api: s.people.bob.api, rows: [], signature: "voted" });
+      s.plugin.epoch++;
+      s.plugin.changed();
+      await env.clock.advance(1000);
+      const { archived } = await open();
+      assert.deepEqual(archived.map(item => [item.id, item.ended]), [[row.id, "completed"]]);
+    });
+  });
+}
+
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],

@@ -1472,16 +1472,15 @@ class ReminderView extends ItemView {
           const ctrl = add(`vote:${o.id}`, "", () => p.castVote(actor, api, row.targetId, [o.id], v), { button: true, archive: true, text: plainTitle(o.label, 40) || o.id });
           if (mine.includes(o.id)) { ctrl.classList.add("is-current"); sa(ctrl, "aria-pressed", "true"); }
         }
-        openDec("vote", "Cast your vote", { ballot: true, icon: "vote", archive: true });
-      } else if (decs) openDec("vote", "Cast your vote", { ballot: true, primary: true, archive: true });
+        openDec("vote", "Cast your vote", { ballot: true, icon: "vote" });
+      } else if (decs) openDec("vote", "Cast your vote", { ballot: true, primary: true });
       else openDoc(docPath);
     } else if (cat === "draft" || ((cat === "expired" || cat === "decision-close") && !facts.archived)) {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
       if (p.decisionsApi()) {
         add(
           cat === "draft" ? "start" : "close", cat === "draft" ? "Start voting" : "End voting",
-          visit((_c, e) => p.openDecision(row.targetId, { sourcePath: docPath, event: e })),
-          { primary: true, archive: cat === "expired" },
+          visit((_c, e) => p.openDecision(row.targetId, { sourcePath: docPath, event: e })), { primary: true },
         );
       } else openDoc(docPath);
     } else if (cat === "sync-conflict" && typeof p.syncApi()?.openConflict === "function") add("resolve", "Resolve", visit(() => p.openConflict(row.targetId)), { primary: true });

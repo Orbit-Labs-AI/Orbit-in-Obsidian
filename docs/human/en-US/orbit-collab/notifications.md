@@ -33,7 +33,7 @@ Click the bell in the ribbon, or run **Open notification inbox**. **To-do {count
 | A task that is assigned to you | **Complete**, or **Submit for acceptance** if somebody should look at it first. Without a date it also has **Set due date** in the menu; for a checkbox in a page, write the date in the page |
 | A task of yours that somebody submitted for acceptance | **Complete**. If something is missing, click the card and change the status of the task |
 | A page with the status `review` that is assigned to you | **Open document** |
-| A vote in which you have not voted, or which was changed after you did | **Cast your vote**; the to-do then moves to **Archived**, even if you do not vote. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
+| A vote in which you have not voted, or which was changed after you did | **Cast your vote**. The to-do stays until you have voted. If you choose one of 2 to 6 options and cannot write an answer of your own, the options are in the card |
 | A vote that you have drafted but not started | **Start voting** |
 | A vote of yours that has no deadline, when everybody has voted | **End voting** |
 | A tie, or a vote without a result, when the decision is yours | Click the card |
