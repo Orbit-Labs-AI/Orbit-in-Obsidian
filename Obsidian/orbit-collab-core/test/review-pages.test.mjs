@@ -47,6 +47,7 @@ describe("the page that a review belongs to", () => {
     const kept = vault(["a.md"], [born("a.md", -9, "c1"), died("a.md", 3, "c3")]);
     assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], kept) }, { page: "a.md", isSure: false });
     assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["a.md"], { ...kept, lastStepAt: () => after(4) }) }, { page: "a.md", isSure: true });
+    assert.deepEqual({ ...pageOfReview(reviewOf("a.md"), ["b.md"], { ...kept, locate: path => path, lastStepAt: () => after(4) }) }, { page: "b.md", isSure: false }, "not a page at the name without the line");
   });
 
   it("goes on in the page that began in the very commit that removed the named one, since Git misses a rename with many edits", () => {
