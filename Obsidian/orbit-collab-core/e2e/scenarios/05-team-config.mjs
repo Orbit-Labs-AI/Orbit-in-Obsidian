@@ -8,7 +8,7 @@ const rightTypes = host => host.eval(() => { const types = []; const walk = node
 const unfoldAgent = host => host.eval(async () => { const plugin = window.app.plugins.plugins['orbit-split-explorer']; if (plugin?.agentFolded && typeof plugin.setAgentFolded === 'function') { plugin.setAgentFolded(false); await new Promise(resolve => setTimeout(resolve, 600)); } return plugin?.agentFolded === false || plugin?.agentFolded === undefined; });
 
 export default {
-  name: 'team-config', title: 'Maintainer changes Split Explorer showHidden and the sidebar layout → member applies both', devices: ['maint', 'bob1'], timeout: 240000,
+  name: 'team-config', title: 'Split View applies the team setting for hidden files and lets a member adopt the sidebar layout', devices: ['maint', 'bob1'], timeout: 240000,
   async run(ctx) {
     await Promise.all([ctx.hosts.maint, ctx.hosts.bob1].map(host => waitForPanes(host, ['split-explorer-agent'])));
     await unfoldAgent(ctx.hosts.maint);

@@ -5,6 +5,10 @@ import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
 const MOVED_MS = 1000;
 const START = "2026-12-20T08:00:00.000Z";
 const STORE = "Collaboration/";
+const NOTHING_COMMITTED = Object.freeze({
+  available: async () => true, head: async () => "0".repeat(40), isAncestor: async () => true, upstream: async () => null,
+  changes: async () => [], blobs: async () => new Map(), dispose() {},
+});
 export const PAGE = "Docs/report.md";
 export const MINUTE = 60_000;
 
@@ -102,7 +106,7 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
   const clock = createClock({ now: START }), devices = [], shared = new Map(Object.entries({ ...files, [`${STORE}store.json`]: "{\"layout\":2}\n", ...(access ? { "Tools/obsidian/access.json": JSON.stringify(access) } : {}) }));
   const settle = promise => clock.until(promise);
 
-  async function device(login, { name = `${login}-${devices.length + 1}`, offsetMs = 0, start = true } = {}) {
+  async function device(login, { name = `${login}-${devices.length + 1}`, offsetMs = 0, start = true, indexed = true } = {}) {
     const time = clock.device({ offsetMs }), place = memoryVault(Object.fromEntries(shared), time.now), events = eventHub(), leaves = [], heard = [], notices = [];
     const { vault, disk } = place;
     let load = null;
@@ -133,10 +137,14 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
       adapter: vault.adapter, actor: () => login, isAdmin, checkIgnore: async () => false, logger: { warn() {}, span: () => ({ end() {} }) },
       onChange: () => app.workspace.trigger("orbit-collab:changed"),
     });
-    const moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => login, index: null });
+    const moves = new (load("orbit-collab-core/path-moves.js").PathMoves)({ app, actor: () => login, index: null, git: NOTHING_COMMITTED });
+    const lifecycle = new (load("orbit-collab-core/document-lifecycle.js").DocumentLifecycle)({ app, moves });
     vault.on("rename", (file, from) => moves.noteRename(from, file.path));
+    vault.on("create", file => moves.noteCreation(file.path));
+    const served = (owner, names) => Object.fromEntries(names.map(name => [name, (...values) => owner[name](...values)]));
     plugin.api = {
-      version: 1, moves, isAdmin, getMembers: plugin.getMembers, getActor: plugin.getActor,
+      version: 1, moves: { version: 1, ...served(moves, ["resolve", "history", "list", "trail", "current"]), ready: () => moves.ready },
+      documentLifecycle: { version: 1, ...served(lifecycle, ["status", "history", "deletionsAt", "deletedPaths"]) }, isAdmin, getMembers: plugin.getMembers, getActor: plugin.getActor,
       get: (kind, id) => journal.get(kind, id), list: kind => journal.list(kind), held: () => journal.held(), hidden: (kind, id) => journal.hidden(kind, id),
       isCold: (kind, id) => journal.isCold(kind, id), thaw: spec => journal.thaw(spec), coldTopics: spec => journal.coldTopics(spec), journalRevision: () => journal.revision(),
       mutate: (kind, id, patch, options = {}) => journal.mutate(kind, id, patch, { ...options, expectedHeads: options.expectedHeads ?? journal.get(kind, id)?.heads ?? [] }),
@@ -155,9 +163,10 @@ export function reviewTeam(t, { files = { [PAGE]: pageText(["bob"]) }, members =
       step: (to, { file = PAGE, expected } = {}) => self.run(() => reviews.transition(file, to, { expected })),
       refused: async work => { try { await self.run(work); } catch (error) { return error.message; } return "accepted"; },
       async refresh() { await settle(plugin.currentRefresh()); reviews.list(); await settle(reviews.warming); },
-      dispose() { reviews.dispose(); moves.dispose(); time.stop(); },
+      dispose() { reviews.dispose(); lifecycle.dispose(); moves.dispose(); time.stop(); },
     };
     if (plugin.access) await settle(plugin.access.load());
+    if (indexed) await settle(moves.refresh());
     if (start) await self.refresh();
     devices.push(self);
     return self;

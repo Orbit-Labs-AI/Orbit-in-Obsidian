@@ -247,6 +247,7 @@ class OrbitIdentityPlugin extends Plugin {
         return (typeof s?.journalSource === "function" ? s.journalSource(vals, docId) : s?.sourceFor(vals, docId)) || null;
       },
       actor: () => this.getActor(), isAdmin: l => this.isAdmin(l), onChange: d => this.journalChanged(d), storeEvents: true,
+      onRemoved: (path, source) => this.emit("orbit-store:removed", { path, source }),
     });
     enhanceJournal(this.journal);
     this._reminderService = null;
@@ -357,6 +358,7 @@ class OrbitIdentityPlugin extends Plugin {
         version: 1,
         status: p => this.lifecycleCall(() => this.lifecycle.status(p), { state: "unknown", path: p, from: p, at: null, by: null, commit: null }),
         history: p => this.lifecycleCall(() => this.lifecycle.history(p), []),
+        deletionsAt: (p, since) => this.lifecycleCall(() => this.lifecycle.deletionsAt(p, since), []),
         deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []),
       }),
       properties: Object.freeze({
@@ -382,7 +384,7 @@ class OrbitIdentityPlugin extends Plugin {
         declarations: () => this.referencesService()?.registry.declarations() || [],
       }),
     };
-    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf"]) });
+    const reviews = Object.freeze({ version: 1, ...bindLazy(() => this.reviewService, ["list", "get", "check", "transition", "timeline", "ensureDecision", "request", "pageOf", "owns"]) });
     const accessApi = Object.freeze({
       version: 1,
       ...bindMethods(this.access, ["effective", "rules", "enforce", "set", "remove", "setEnforce", "openDialog", "history", "askToEdit"]),
