@@ -97,12 +97,16 @@ function missingReviewer(eligible, reviewers, actor) {
 
 const waitsFor = (info, actor, requester = "") => require("./review-waits").waitsFor(info, actor, requester);
 
+function unboundReview(info) { return { ...info, state: "pending", decisionId: "", round: 1 }; }
+
+function canRequestReview(info, actor, { requester = "", canEditPage = false } = {}) {
+  return Boolean(actor) && (info.reviewers.includes(actor) || info.authors.includes(actor)
+    || (!info.authors.length && requester === actor) || Boolean(canEditPage));
+}
+
 function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
   if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor) || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor) || Boolean(canEditPage);
-  }
+  if (to === "pending") return canRequestReview(info, actor, { requester, canEditPage });
   if (to === "revised" && info.state === "changes-requested") {
     return info.authors.includes(actor)
       || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
@@ -151,6 +155,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, missingReviewer, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, legacyPatch, recolor,
+  reviewRequester, missingReviewer, unboundReview, canRequestReview, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, legacyPatch, recolor,
   STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };

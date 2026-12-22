@@ -860,7 +860,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (api.isCold?.("decision", id)) return null;
         const r = api.get("decision", id);
         if (r) {
-          const home = String(r.values?.title || "").startsWith("审阅：") ? api.reviews?.pageOf?.(id) || "" : "";
+          const home = api.reviews?.pageOf?.(id) || "";
           const row = home ? api.reviews.get?.(home) : null;
           return {
             exists: true, deleted: false, archived: Boolean(r.archived),

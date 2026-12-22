@@ -13,7 +13,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
-  PENDING_CALLOUT, reviewAttachment, staleBanner, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
@@ -222,7 +222,8 @@ class ReviewService {
     const canReview = !hardBlocked && info.reviewers.includes(actor);
     const canRevise = !hardBlocked && canStepReview({ ...info, state: "changes-requested" }, "revised", actor, { requester, canEditPage });
     const owners = edit.owners?.length ? edit.owners : [doc.owner].filter(Boolean);
-    return { hardBlocked, loading, owners, canEditPage, canReview, canRevise, canRequest: canReview || canRevise || canEditPage };
+    const canRequest = !hardBlocked && canRequestReview(info, actor, { requester, canEditPage });
+    return { hardBlocked, loading, owners, canEditPage, canReview, canRevise, canRequest };
   }
   assertRequest(info, fm, actor) {
     if (this.disposed || actor !== this.plugin.getActor()) throw notReady();
@@ -240,9 +241,9 @@ class ReviewService {
     const { decision, copied } = this.decisionOf(file.path, fm, byPage, callout);
     let held = 0;
     try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch {}
-    const info = reviewState(fm, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
-    if (!info) return null;
-    if (copied) Object.assign(info, { state: "pending", decisionId: "", round: 1 });
+    const state = reviewState(fm, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
+    if (!state) return null;
+    const info = copied ? unboundReview(state) : state;
     const actor = this.plugin.getActor();
     let requester = "";
     try {
@@ -300,9 +301,10 @@ class ReviewService {
   }
   pageOf(id) {
     if (typeof id !== "string" || !id || this.disposed) return "";
-    if (!this.callouts.size && !this.warming) this.pageFiles();
     const decision = this.plugin.api?.get?.("decision", id);
-    const p = decision && this.hooks.has(id) ? this.home(decision) : "";
+    if (!decision || !isReviewDecision(decision.values)) return "";
+    if (!this.callouts.size && !this.warming) this.pageFiles();
+    const p = this.hooks.has(id) ? this.home(decision) : "";
     return p && this.app.vault.getAbstractFileByPath(p) instanceof TFile && this.allowed(p) ? p : "";
   }
   transition(p, to, { expected, request = false } = {}) { return this.enqueue(p, () => this.step(p, to, expected, request)); }

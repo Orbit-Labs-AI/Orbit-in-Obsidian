@@ -98,3 +98,16 @@ test("Sync recognizes a stale approval corrected to the recorded changes request
   assert.equal(testChange("alice", bob.text()), false);
   assert.equal(testChange("bob", bob.text().replace("bob 要求修改", "bob 改过了")), false);
 });
+
+test("a stranger's own decision is not permission to add a review to an agent page without a banner", async t => {
+  const team = teamOf(t, { authors: ["agent"], line: "" }), bob = await team.device("bob");
+  const before = bob.text();
+  await bob.run(reviews => reviews.request(PAGE));
+  const testChange = await judge(bob, before);
+  const get = bob.plugin.api.get;
+  bob.plugin.api.get = (kind, id) => {
+    const rec = get(kind, id);
+    return kind === "decision" && rec ? { ...rec, values: { ...rec.values, owner: "alice" } } : rec;
+  };
+  assert.equal(testChange("alice", bob.text()), false);
+});

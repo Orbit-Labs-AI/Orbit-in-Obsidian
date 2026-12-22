@@ -94,7 +94,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!old.span || old.refused || !next.span || next.refused) return "";
   const legacy = legacyReview(old.frontmatter), callout = readCallout(before);
   if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
-  const info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
+  let info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
   const target = frontOf(after);
@@ -105,7 +105,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     && ask(nextDec)?.owner === actor && ask(nextDec)?.eligible?.join(",") === info.reviewers.join(",");
   if (copied || replacement) {
     if (nextDec === info.decisionId) return "";
-    Object.assign(info, { state: "pending", round: 1, decisionId: "" });
+    info = reviewMod.unboundReview(info);
   }
   const replaceable = !info.decisionId || (oldDec && (!oldDec.exists || oldDec.deleted || oldDec.archived));
   const newDec = id => replaceable && pageDecision(ask(id), path);
@@ -125,7 +125,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
     if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
   }
-  const canAttach = info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDec)?.owner === actor);
+  const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
+  const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
     const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement);
     const planned = props.plan(before, { patch });
