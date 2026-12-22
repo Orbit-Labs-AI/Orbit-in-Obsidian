@@ -26,7 +26,7 @@ function team(t, files = {}) {
 
 function device(s, login, { folder = s[login], members = MEMBERS } = {}) {
   const calls = [], faults = { failing: null }, plain = gitCalls(s.env, folder, calls), notices = [];
-  const run = async (args, options) => { await faults.before?.(args); if (faults.failing?.(args)) throw Object.assign(new Error(`Git timed out: git ${args[0]}`), { name: "GitError", code: "TIMEOUT" }); return plain.run(args, options); };
+  const run = async (args, options) => { await faults.before?.(args); if (faults.failing?.(args, options)) throw Object.assign(new Error(`Git timed out: git ${args[0]}`), { name: "GitError", code: "TIMEOUT" }); return plain.run(args, options); };
   const git = { ...plain, run, text: async (...a) => (await run(...a)).stdout.toString("utf8"), trimmed: async (...a) => (await git.text(...a)).trim(), fields: async (...a) => (await git.text(...a)).split("\0").filter(Boolean) };
   let config = null;
   const hook = (name, fallback) => (...args) => config?.[name]?.(...args) || fallback;
@@ -335,6 +335,37 @@ describe("A rules file that cannot be used is not an empty file", () => {
     await bob.sync();
     await bob.sync();
     assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), bob.held(), bob.problem("signers")], ["guide\n", "bob changed the numbers\n", [], ""]);
+  });
+
+  it("one failed look at the list of keys is no answer that counts as no rules once the list can be read", async t => {
+    const s = team(t), bob = await joined(s);
+    s.commitAs(s.maint, "signers", { [SIGNERS]: signs(s, s.maint, "maint") });
+    bob.pull();
+    bob.restart();
+    let refused = 0;
+    bob.faults.failing = (args, options) => args[0] === "cat-file" && String(options?.input).includes(SIGNERS) && Boolean(++refused);
+    for (const [file, text] of [[GUIDE, "bob rewrote the guide\n"], [MONEY, "bob changed the numbers\n"], [NOTE, "shared\n"]]) bob.write(file, text);
+    await bob.sync();
+    bob.faults.failing = null;
+    await bob.sync();
+    assert.ok(refused);
+    assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(NOTE), bob.held(), bob.problem("access")], ["guide\n", "numbers\n", "shared\n", [MONEY], ""]);
+  });
+
+  it("commits that crossed the rules while a maintainer's device did not know which key to trust are listed once it does", async t => {
+    const s = team(t), maint = device(s, "maint");
+    s.commitAs(s.maint, "signers", { [SIGNERS]: signs(s, s.maint, "maint") });
+    await maint.sync();
+    fs.writeFileSync(path.join(s.maint, ".git", PIN), '{ "schema": 1, "roo');
+    maint.restart();
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    s.commitAs(s.bob, "an older build", { [MONEY]: "bob changed the numbers\n" });
+    await maint.sync();
+    await maint.sync();
+    assert.deepEqual([(await maint.config.signersStatus()).state, maint.engine.status().crossed], ["missing", []]);
+    await maint.config.pinSigners({ commit: s.git(s.maint, "log", "-1", "--format=%H", "--", SIGNERS).trim() });
+    await maint.sync();
+    assert.deepEqual(maint.engine.status().crossed.map(item => [item.author, item.path]), [["bob", MONEY]]);
   });
 
   it("the record of the trusted key is read again when the first look fails", async t => {

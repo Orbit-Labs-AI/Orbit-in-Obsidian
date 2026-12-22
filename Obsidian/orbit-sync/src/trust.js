@@ -79,7 +79,7 @@ function restoreMemo(v, scope) {
   return {
     head: v.head.toLowerCase(), roster: typeof v.roster === "string" ? v.roster : "",
     maintainers: strs(v.maintainers), headTops: strs(v.headTops),
-    who: mapOf(v.who, x => isObj(x) && typeof x.trusted === "boolean"),
+    who: mapOf(v.who, x => isObj(x) && typeof x.trusted === "boolean" && (x.trusted || typeof x.sha === "string")),
     facts: mapOf(v.facts, x => isObj(x) && isObj(x.head) && typeof x.head.missing === "boolean" && typeof x.head.hash === "string"),
     tracked: mapOf(v.tracked, x => Array.isArray(x) && x.every(isPath)),
     manifests: manifestsFromJson(v.manifests),
@@ -659,17 +659,15 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
   const authority = authorityOf(maintainers), settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true } : r);
   const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry);
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
-  let own = cand;
-  if (signers?.active && cand.length) {
-    if (!signersSettled(signers)) own = [];
-    else {
-      const before = c => Boolean(exempt?.has(c.sha.toLowerCase())), due = cand.filter(c => !before(c)), by = new Map(due.map(c => [c.sha, c]));
-      const ok = due.length ? await verifySignaturesBatch(git, due.map(c => c.sha), signers, ctx, s => by.get(s) || null) : new Map();
-      own = cand.filter(c => before(c) || ok.get(c.sha) === true);
-    }
+  const unsettled = cand.length > 0 && !signersSettled(signers);
+  let own = unsettled ? [] : cand;
+  if (signers?.active && own.length) {
+    const before = c => Boolean(exempt?.has(c.sha.toLowerCase())), due = cand.filter(c => !before(c)), by = new Map(due.map(c => [c.sha, c]));
+    const ok = due.length ? await verifySignaturesBatch(git, due.map(c => c.sha), signers, ctx, s => by.get(s) || null) : new Map();
+    own = cand.filter(c => before(c) || ok.get(c.sha) === true);
   }
   const ownSet = new Set(own.map(c => c.sha));
-  if (!own.length) return settle({ trusted: false, login: (commits.find(c => !ownSet.has(c.sha)) || commits[0])?.login || "", sha: null });
+  if (!own.length) return settle({ trusted: false, login: (commits.find(c => !ownSet.has(c.sha)) || commits[0])?.login || "", sha: null, ...(unsettled ? { unsettled } : {}) });
   let looseRaw = [];
   if (commits.some(c => !ownSet.has(c.sha))) {
     const ownShas = own.map(c => c.sha);
@@ -731,7 +729,8 @@ async function newestUsable(git, p, maintainers, members, opts, use) {
   const ctx = opts.context || { signatures: new Map() };
   let left = await historyForPath(git, p, members, await resolveHeadState(git, ctx), opts);
   while (left.length) {
-    const { sha } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === sha);
+    const { sha, unsettled } = await authorship(git, p, maintainers, members, left, { ...opts, context: ctx }), at = left.findIndex(c => c.sha === sha);
+    if (unsettled) throw new Error("No maintainer key is in force on this device.");
     if (at < 0) return undefined;
     const read = await readRules(() => textAtCommit(git, sha, p), use);
     if (read.state !== "unusable") return read.value;
@@ -878,7 +877,7 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
 }
 
 module.exports = {
-  authorship, authorityOf, loadSigners, signersSettled, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
+  authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit, newestUsable,
   manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,

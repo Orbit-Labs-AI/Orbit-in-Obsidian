@@ -182,6 +182,23 @@ test("the device's verified state survives a corrupt file: it is read as nothing
   } finally { restore(); s.cleanup(); }
 });
 
+test("a remembered verdict without a maintainer's version is judged again at the next start, because earlier builds also kept one that was reached while no key was in force", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const file = "Tools/obsidian/protection.json", rules = JSON.stringify({ schema: 1, paths: ["Guides/"] });
+    s.commit(s.maint, "team", { ...teamFiles({}), [file]: rules });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob"), store = path.join(bob, ".git", trust.TRUST_MEMO_FILE);
+    await session(s, bob);
+    const memo = JSON.parse(fs.readFileSync(store, "utf8"));
+    memo.who = [...memo.who.filter(([name]) => name !== file), [file, { trusted: false, login: "maint", sha: null }]];
+    fs.writeFileSync(store, JSON.stringify(memo));
+    const { config } = await session(s, bob);
+    assert.equal(await config.trustedText(file), rules);
+  } finally { restore(); s.cleanup(); }
+});
+
 test("a verification that a HEAD move overtakes is answered but not remembered for the new HEAD", async () => {
   const s = scratch();
   const restore = installWindow();

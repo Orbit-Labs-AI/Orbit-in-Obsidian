@@ -484,7 +484,7 @@ class ConfigSync {
       if (again) throw new Error(`The history of ${p} changed twice while it was read.`);
       return this.authorship(p, null, true);
     }
-    this._memoSet(this.trustCache, p, res, head);
+    if (!res.unsettled) this._memoSet(this.trustCache, p, res, head);
     return res;
   }
   async verifyObsidian(p, opts = {}) {
@@ -568,7 +568,7 @@ class ConfigSync {
   async trustedText(p) {
     if (!this.git) return null;
     const who = await this.authorship(p);
-    if (!who.sha && !who.untracked && !trust.signersSettled(await this.deviceSigners())) throw new Error(t("this device does not know yet which maintainer key to trust"));
+    if (who.unsettled) throw new Error(t("this device does not know yet which maintainer key to trust"));
     if (this.deviceTrusted()) {
       if (!who.trusted) { this.reportUntrusted(p, who.login, false); return who.sha ? this.textAt(who.sha, p) : null; }
       return fileText(this.adapter, p);
@@ -801,7 +801,7 @@ class ConfigSync {
     if (before?.stamp === stamp) return before;
     if (patient && this._waits(name)) return this.unread[name];
     const who = await this.authorship(path).catch(error => ({ error }));
-    const version = who.error || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
+    const version = who.error || who.unsettled || (who.trusted && own) ? "" : `${who.sha || ""}:${who.trusted}`;
     if (version && before?.version === version) return (this[slot] = { ...before, stamp });
     const read = await this.ruleFiles[name].load(who.error ? use => readRules(() => { throw who.error; }, use) : undefined);
     const answer = { ...read, path, stamp, version, unread: read.state === "unusable" && read.text === null };
@@ -871,6 +871,7 @@ class ConfigSync {
     const p = this.teamPath("access.json");
     let who;
     try { who = await this.authorship(p); } catch { return { pending: true }; }
+    if (who.unsettled) return { pending: true };
     if (who.untracked || !who.sha) return { enforce: false, admins: this.trustedMaintainers() };
     const st = await this.auditFile(who);
     if (st === READ_FAILED) return { pending: true };
