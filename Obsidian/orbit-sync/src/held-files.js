@@ -211,7 +211,7 @@ class HeldFiles {
     return done;
   }
   async letGo(paths) {
-    for (const p of paths) { this.clearTold(p); this.problems.delete(`restore-${p}`); }
+    for (const p of paths) { this.undoAttempts.forget(p); this.clearTold(p); this.problems.delete(`restore-${p}`); }
     await this.held.drop(paths);
   }
 
@@ -303,10 +303,9 @@ class HeldFiles {
           if (id === this.selfId && !entry.found && entry.disk !== head) waiting.push([p, { head, disk: entry.disk, reason: "waiting" }]);
           else wanted.push(p);
         } else if (step === "restore") {
-          const tries = (this.restores.get(p) || 0) + (back?.has(p) ? 0 : 1);
-          this.restores.set(p, tries);
-          if (tries > TRIES_PER_SESSION && entry.reason !== "untrusted") this.problems.set(`loop-${p}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path: p }));
-          else if (await this.putHeld(p, entry)) {
+          const done = !back?.has(p) && entry.reason !== "untrusted" ? this.undoAttempts.plan(p, state.disk, entry.disk) : undefined;
+          if (done !== null && await this.putHeld(p, entry, state.disk)) {
+            done?.();
             if (!this.problems.has(this.toldKey(p, entry))) this.tellHeld(p, entry, { login: verdict?.login, quiet: true });
             if (first && id && this.app.plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
           }

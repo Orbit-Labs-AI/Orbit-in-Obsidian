@@ -23,7 +23,7 @@ module.exports = {
   "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
   "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
   "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
-  "{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.": "{path} 在本设备上反复被修改；Orbit Sync 已停止撤销。请重启 Obsidian。",
+  "{path} keeps changing back; this change stays on this device while Orbit Sync pauses undoing it for up to ten minutes.": "{path} 反复被改回，Orbit 同步暂停撤销这次更改，最多十分钟，期间更改只保留在本机。",
   "{plugin} keeps changing {keys} back, so these values stay on this device; a maintainer can list device settings under local in sync.json.": "{plugin} 反复改回 {keys}，这些设置暂时只保留在本机；如果各设备的设置本来就不同，维护者可在 sync.json 中把这些键加入 local。",
   "Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.": "Orbit Sync 更新后未能重新启动；本设备已改由 Obsidian Git 同步。请重启 Obsidian。",
   "Could not read {path}: {error}": "无法读取 {path}：{error}",

@@ -186,7 +186,7 @@ function scrub(proj) {
   return { value: removed.length ? value : proj, removed };
 }
 
-function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null, hold = null } = {}) {
+function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", hold = null } = {}) {
   const stage = [], revert = [], held = [];
   for (const e of entries || []) {
     const p = typeof e === "string" ? e : e?.path;
@@ -200,7 +200,7 @@ function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = n
       const del = obj && (e.x === "D" || e.y === "D" || /D/.test(st));
       (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(del && !isUntracked) ? held : stage).push(p);
     } else if (kind.kind === "config" && kind.name === "types.json") stage.push(p);
-    else if (holdRevert?.has?.(p) || (isUntracked && kind.file !== "gitattributes")) held.push(p);
+    else if (isUntracked && kind.file !== "gitattributes") held.push(p);
     else revert.push(p);
   }
   return { stage, revert, held };

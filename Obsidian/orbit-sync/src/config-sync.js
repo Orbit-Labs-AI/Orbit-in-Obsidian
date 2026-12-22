@@ -6,6 +6,7 @@ const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require("../../orbit-core/locales/shared/loading")]);
 const policy = require("./config-policy");
 const { SettingAttempts } = require("./setting-attempts");
+const { UndoAttempts } = require("./config-undo");
 const { pluginActive } = require("./plugin-active");
 const {
   TAKEOVER, PLUGIN_TIMEOUT, pluginCall, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, pluginsSettled,
@@ -51,15 +52,16 @@ class ConfigSync {
   constructor(plugin) {
     Object.assign(this, {
       plugin, app: plugin.app, sync: null, syncError: null, role: "unknown", roleAssumed: false,
-      publishes: new Map(), restores: new Map(), heldSettled: false, headBlobMemo: null,
+      publishes: new Map(), heldSettled: false, headBlobMemo: null,
       gitignoreSeen: new Map(), failedPlugins: new Map(), login: null, sharedList: null, appearanceRestored: false, appearanceWrites: null,
       state: emptyState(), problems: new Map(), pending: new Map(), reloads: new Map(), captureTimers: new Map(), timers: new Set(),
-      attempts: new SettingAttempts(MAX_ATTEMPTS), reverts: new Map(), holdRevert: new Set(), told: new Set(), selfWritten: new Map(), fileCache: new Map(), warned: new Set(),
+      attempts: new SettingAttempts(MAX_ATTEMPTS), told: new Set(), selfWritten: new Map(), fileCache: new Map(), warned: new Set(),
       reloadingNow: false, reloadSettledAt: 0, reloadTimer: null, reloadsSince: 0, buffered: [],
       memo: trust.emptyMemo(), authorityList: null, authorityMemo: null, memoTimer: null, memoDirty: false,
       createdAt: Date.now(), beforeRevert: null, running: false, queue: Promise.resolve(), headTops: null,
       protectionCache: undefined, accessCache: undefined, accessFailed: null, signersPin: null, signersView: null, trustEpoch: 0,
     });
+    this.undoAttempts = new UndoAttempts(MAX_ATTEMPTS, this.problems);
   }
 
   get held() {
@@ -973,7 +975,7 @@ class ConfigSync {
     await this.noteTops(pathsOf(list));
     const read = await this.readCached(`${this.configDir}/community-plugins.json`);
     if (Array.isArray(read)) this.sharedList = read;
-    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: opts?.untracked || null, self: this.selfId, holdRevert: this.holdRevert, hold: this.held.shared };
+    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: opts?.untracked || null, self: this.selfId, hold: this.held.shared };
     if (this.role === "unknown" || this.roleAssumed) {
       const res = policy.filterPaths(list, { ...base, maintainer: true }), shared = p => !!policy.classify(p, this.configDir);
       return { stage: res.stage.filter(p => !shared(p)), revert: [], held: [...res.held, ...res.stage.filter(shared)] };
@@ -1022,26 +1024,26 @@ class ConfigSync {
       res.revert = res.revert.filter(p => p !== this.appearancePath);
       res.held.push(this.appearancePath);
     }
-    for (const p of res.revert) {
-      const c = (this.reverts.get(p) || 0) + 1;
-      this.reverts.set(p, c);
-      if (c >= MAX_ATTEMPTS) {
-        this.holdRevert.add(p);
-        this.problems.set(`loop-${p}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path: p }));
-      }
-    }
+    const heads = res.revert.length && this.git ? await this.headBlobs(res.revert) : new Map();
     this.beforeRevert = new Map();
-    for (const p of res.revert) this.beforeRevert.set(p, p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null);
+    for (const p of res.revert) {
+      const disk = await this.worktreeDigest(p), done = this.undoAttempts.plan(p, disk?.blob || "", heads.get(p) || "");
+      if (!done) { res.held.push(p); continue; }
+      const text = !disk?.link && p.endsWith(".json") ? await this.adapter.read(p).catch(() => null) : null;
+      this.beforeRevert.set(p, { text, done });
+    }
+    res.revert = [...this.beforeRevert.keys()];
     return res;
   }
 
   async afterRevert(paths) {
     if (!Array.isArray(paths) || !paths.length) return;
     await this.ensureState();
-    const before = this.beforeRevert || new Map();
-    this.beforeRevert = null;
     for (const p of paths) {
-      if (!this.told.has(p) && await this.userChange(p, before.get(p))) {
+      const before = this.beforeRevert?.get(p);
+      this.beforeRevert?.delete(p);
+      before?.done();
+      if (!this.told.has(p) && await this.userChange(p, before?.text)) {
         this._notice(p, t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this._maint(), file: p.split("/").pop() }), 8000);
       }
     }
