@@ -273,6 +273,16 @@ test("A moved or special record offers keep only", async () => {
   assert.equal(store.get(ID1), null);
 });
 
+test("Got it on a note that two members renamed differently closes the card and leaves both notes as they are", async () => {
+  const notes = [["notes/Summer.md", "Bob's text\n"], ["notes/Winter.md", "Anna's text\n"]];
+  const files = new Map([...notes, [recordFile(ID1), json(record(ID1, { kind: "special", path: "notes/Summer.md", base: "notes/Plan.md", ours: "notes/Summer.md", theirs: "notes/Winter.md" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  for (const choice of ["theirs", "both"]) await assert.rejects(store.resolve(ID1, choice), { message: t("Only one version of this file can stay.") });
+  await store.resolve(ID1, "keep");
+  assert.deepEqual([...files], notes);
+});
+
 test("Keep removes a passage's long copy, and a second resolve of the same record is told it was resolved", async () => {
   const files = new Map([["notes/plan.md", "Mine.\n"], ["notes/plan (conflict maint 2026-11-20 1000).md", "long\n"], [recordFile(ID1), json(record(ID1, { quote: "Mine.\n", copyPath: "notes/plan (conflict maint 2026-11-20 1000).md" }))]]);
   const { store } = vaultOf(files);
