@@ -126,7 +126,7 @@ Shared team state lives under `Collaboration/` (`store-layout.js` Layout 2) and 
 | `Collaboration/reports/` | Markdown / JSON | Agents / maintainers | Sync and collaboration reports. |
 | `Tools/obsidian/` | JSON | Maintainers / folder owners | Team sync policy (`sync.json`), sidebar layout (`layout.json`), protected paths (`protection.json`), folder owners & edit rules (`access.json`), and GitHub repository bindings (`projects.json`). |
 
-Orbit Sync MUST treat a store record moved outside its place as missing, even if its bytes reappear elsewhere. The exceptions are the same path under another root spelling and the corresponding layout migration target. The deletion guard MUST exclude the receipts and archive flags named by completed restore steps, not whole directories. Identity and Sync use the same operation parser in `orbit-collab-core/lifecycle-records.js`.
+Orbit Sync MUST treat a store record moved outside its place as missing, even if its bytes reappear elsewhere. The exceptions are the same path under another root spelling and the corresponding layout migration target. The deletion guard MUST exclude the receipts and archive flags named by completed restore steps, not whole directories. Identity and Sync use the same operation parser in `orbit-collab-core/lifecycle-records.js`. After a successful journal restore or unarchive, `onRemoved(path, source)` lets Identity emit `orbit-store:removed` with `{ path, source }` in this app. Orbit Sync MUST match the removed record's ID, path and bytes against HEAD before excluding it, just as it does for a resolved conflict. A missing layout marker, team settings or a complete device folder requires confirmation even below the count threshold.
 
 ### 4.2 Shared Plugin Config vs Device-Local State
 
