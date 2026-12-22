@@ -1,0 +1,134 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
+
+const PLAN = "Notes/Plan.md", MEMBERS = ["alice", "bob", "carol"], ADMINS = ["alice", "bob"];
+const FILES = {
+  [PLAN]: "---\nOwner: alice\n---\n\nText\n",
+  "Collaboration/store.json": "{\"schema\":1}\n",
+  "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ADMINS }),
+  "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: false, rules: { "Notes/": { owners: ["carol"], duty: "Meeting notes" } } }),
+};
+
+async function device(t) {
+  const host = createObsidian({ files: FILES }), { app, clock, dom } = host;
+  await host.start();
+  const { source } = host.sandbox(), listeners = new Set(), saved = [], told = [];
+  source("orbit-core/runtime/i18n.js").configureI18n(() => "en");
+  let actor = "alice";
+  const plugin = {
+    app, dialogs: new Set(), settings: { language: "en" }, journal: { get: () => null, errors: () => [] }, logger: { warn() {} },
+    getActor: () => actor, getMembers: () => MEMBERS.map(id => ({ id, label: id, aliases: [], joined: true })), admins: () => ADMINS, isAdmin: login => ADMINS.includes(login),
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    registerEvent: ref => t.after(() => app.workspace.offref(ref)), setIssue() {}, localValue: () => null, saveLocalValue() {}, notifyError: error => told.push(error.message),
+    assertActive() {}, validateNotePath() {}, refresh: async () => {},
+    mutate: async (_kind, id, patch) => { saved.push([id, patch.label]); },
+    createAttributedNote: async (path, login) => { saved.push([login, path]); return null; },
+  };
+  const access = plugin.access = new (source("orbit-identity/src/access.js").AccessHost)(plugin), store = source("orbit-core/collab/document-store.js");
+  const closeStore = store.openTaskStore(app, { actor: () => actor, device: () => "device", isAdmin: plugin.isAdmin });
+  t.after(async () => {
+    for (const modal of [...host.modals]) modal.close();
+    access.dispose();
+    await closeStore();
+    await host.dispose();
+  });
+  access.start();
+  await clock.until(access.ready());
+  await clock.until(store.taskStoreOf(app).whenReady());
+  await clock.advance(1000);
+  const dialogs = source("orbit-identity/src/dialogs.js");
+  return {
+    app, clock, dom, saved, told, access, store: store.taskStoreOf(app),
+    async signIn(login) {
+      actor = login;
+      app.workspace.trigger("orbit-identity:changed");
+      for (const listener of [...listeners]) listener();
+      await clock.advance(100);
+    },
+    async open(show) {
+      show({ dialogs, plugin, access, file: app.vault.getAbstractFileByPath(PLAN) });
+      await clock.advance(1000);
+      return [...host.modals].at(-1);
+    },
+    async type(input, text) { input.value = ""; await dom.user.click(input); await dom.user.type(text); },
+  };
+}
+
+const fieldOf = (modal, name) => modal.contentEl.querySelector(`[data-field="${name}"]`);
+const wordsIn = modal => [modal.contentEl.textContent, ...[...modal.contentEl.querySelectorAll("input")].map(input => input.value)].join("\n");
+const DIALOGS = {
+  "My member card": {
+    open: ({ dialogs, plugin }) => new dialogs.MemberCardModal(plugin).open(), field: "alias",
+    save: modal => modal.saveButton.click(), saved: ["alice", "Private words"],
+  },
+  "New attributed note": {
+    open: ({ dialogs, plugin }) => new dialogs.NewNoteModal(plugin, "Notes").open(), field: "title",
+    save: modal => modal.createButton.click(), saved: ["alice", "Notes/Private words.md"],
+  },
+};
+
+describe("a dialog of Orbit Identity while the Git account changes", () => {
+  for (const [name, { open, field, save, saved }] of Object.entries(DIALOGS)) it(`${name} shows and saves what one account typed for that account only`, async t => {
+    const d = await device(t), modal = await d.open(open);
+    await d.type(fieldOf(modal, field), "Private words");
+    await d.signIn(null);
+    assert.match(wordsIn(modal), /Private words/, "an account that cannot be read for a moment changes nothing");
+    await d.signIn("bob");
+    assert.doesNotMatch(wordsIn(modal), /Private words/);
+    assert.match(modal.contentEl.textContent, /@alice started this dialog/);
+    modal.contentEl.querySelector("button").focus();
+    for (const keys of [{ meta: true }, { ctrl: true }]) await d.dom.user.press("Enter", keys);
+    await d.clock.advance(1000);
+    assert.deepEqual(d.saved, [], "the keyboard saves nothing in the next account's name");
+    await d.signIn("alice");
+    assert.equal(fieldOf(modal, field).value, "Private words");
+    save(modal);
+    await d.clock.advance(1000);
+    assert.deepEqual(d.saved, [saved]);
+  });
+
+  it("Document priority and permission keeps a choice for the account that made it, and a save that is under way does not change hands", async t => {
+    const d = await device(t), modal = await d.open(({ dialogs, plugin, file }) => new dialogs.DocumentPolicyModal(plugin, file).open());
+    const priority = () => d.store.read?.(PLAN)?.priority ?? "none", high = () => modal.contentEl.querySelector('[data-priority="high"]');
+    high().click();
+    await d.signIn("bob");
+    assert.ok(!high(), "the next account does not see the choice");
+    await d.signIn("alice");
+    assert.equal(high().getAttribute("aria-pressed") || high().getAttribute("aria-checked"), "true");
+    let release;
+    const held = new Promise(resolve => { release = resolve; }), { ready } = d.access;
+    d.access.ready = () => held;
+    modal.saveButton.click();
+    await d.signIn("bob");
+    release();
+    d.access.ready = ready;
+    await d.clock.advance(1000);
+    assert.equal(priority(), "none");
+    await d.signIn("alice");
+    assert.match(modal.errorEl.textContent, /identity changed/);
+    modal.saveButton.click();
+    await d.clock.advance(1000);
+    assert.equal(modal.closed, true);
+  });
+
+  it("Owners and permissions keeps an unsaved duty for the account that typed it, also when the rules change meanwhile", async t => {
+    const d = await device(t), modal = await d.open(({ access }) => access.openDialog("Notes")), duty = () => fieldOf(modal, "rule-duty").querySelector("input");
+    await d.type(duty(), "Private words");
+    await d.signIn("bob");
+    assert.equal(duty().value, "Meeting notes", "the next maintainer sees the rule as it is saved");
+    await d.type(duty(), "Bob's words");
+    await d.signIn("alice");
+    assert.equal(duty().value, "Private words");
+    await d.clock.until(d.access.set("Notes/", { owners: ["bob"], duty: "Minutes" }));
+    await d.clock.advance(1000);
+    assert.equal(duty().value, "Private words");
+    assert.match(fieldOf(modal, "rule-owners").textContent, /bob/, "a field that nobody touched follows the saved rule");
+    modal.contentEl.querySelector('[data-action="save-rule"]').click();
+    await d.clock.advance(1000);
+    assert.deepEqual({ ...d.access.rules()["Notes/"] }, { owners: ["bob"], duty: "Private words" });
+    await d.signIn("bob");
+    assert.equal(duty().value, "Bob's words");
+  });
+});
