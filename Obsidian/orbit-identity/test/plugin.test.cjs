@@ -589,6 +589,31 @@ test("Identity unload drains reports that arrive during a write even while anoth
   assert.equal(sink.configured(), false);
 });
 
+test("an update keeps sharing errors when the previous Identity finishes its last write late", async t => {
+  const { createIdentityHost, deferred } = require("./helpers/identity-host.cjs");
+  const host = await createIdentityHost({ files: { "Collaboration/store.json": "{\"schema\":1}\n" } });
+  const sink = host.resolveModule("../../orbit-collab-core/diagnostics").sinkOf(host.app);
+  const previous = {}, started = deferred(), release = deferred();
+  sink.orbitOwner = previous;
+  sink.configure({ write: () => { started.resolve(); return release.promise; } });
+  sink.push({ level: "warn", event: "before.update" });
+  const leaving = sink.flush().finally(() => {
+    if (sink.orbitOwner === previous) { sink.orbitOwner = null; sink.configure({}); }
+  });
+  t.after(() => { release.resolve(); host.plugin.unload(); });
+  await started.promise;
+  await host.plugin.onload();
+  await host.layout();
+  for (let step = 0; step < 10 && !host.plugin.diagnosticsKey; step++) await host.clock.advance(1000);
+  assert.ok(host.plugin.diagnosticsKey);
+  release.resolve();
+  await leaving;
+  assert.equal(sink.configured(), true);
+  host.plugin.logger.warn("after.update");
+  await sink.flush();
+  assert.ok([...host.vault.files].some(([path, text]) => path.endsWith(".jsonl") && text.includes("after.update")));
+});
+
 test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagnostics while warn/error go to place(diagnostics)", async (t) => {
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-perf-"));
   t.after(() => fs.rmSync(tmpVault, { recursive: true, force: true }));
