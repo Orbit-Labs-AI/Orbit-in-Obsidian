@@ -650,6 +650,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
   updateDraft(own, v = null, counted = undefined) {
     if (!this.actor) { this.draft = null; return; }
     let draft = this.drafts.get(this.actor);
+    if (draft?.dirty && draft.revision !== this.ownRevision && this.canVote && !this.pendingBallot) {
+      this.clearBallot(true);
+      if (!draft.choices.has("other") || !draft.otherText.trim()) draft.dirty = false;
+      if (draft.seenRevision !== this.ownRevision) this.say(BALLOT_STALE, null, this.ballotStatus, "error");
+    }
     if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
       draft = {
         choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []), otherText: own?.values.otherText || "",
@@ -745,6 +750,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       choices.clear();
       choices.add(id);
     } else if (!choices.delete(id)) choices.add(id);
+    if (!this.busy) this.draft.revision = this.ownRevision;
     Object.assign(this.draft, { choices, dirty: true, version: (this.draft.version || 0) + 1 });
     if (choices.has("other") && !this.draft.otherText.trim()) {
       this.clearBallot(true);
@@ -773,7 +779,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
     if (hasConflicts(own) && !draft.resolve) { this.refresh(); this.say(P.CONFIRM_CONFLICTS, null, this.ballotStatus, "error"); return; }
     const version = draft.saving = draft.version || 0, retry = this.returnsToSaved(draft) ? "Your vote was not saved: {message} Choose the option again to retry." : "Your vote was not saved: {message}";
-    return this.act(null, () => this.saveBallot(!choices.length).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
+    const expected = draft.revision;
+    return this.act(null, () => this.saveBallot(!choices.length, { expected }).catch(e => { throw P.coded(e.code, retry, { message: P.errorMessage(e) }, { cause: e }); }), this.ballotStatus)
       .finally(() => { if (draft.saving === version) { draft.saving = null; if (this.alive) this.refresh(); } });
   }
 
@@ -893,11 +900,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  async saveBallot(withdrawn, recast = false) {
+  async saveBallot(withdrawn, { recast = false, expected = this.ownRevision } = {}) {
     if (!(this.canEdit || this.canVote) || !this.actor || (!recast && !this.draft) || this.busy) return;
     clearTimeout(this.ballotTimer);
     this.ballotTimer = null;
-    const draft = this.draft, version = draft?.version || 0, expected = this.ownRevision, resolve = !recast && draft.resolve;
+    const draft = this.draft, version = draft?.version || 0, resolve = !recast && draft.resolve;
     const choices = recast || withdrawn ? [] : [...draft.choices];
     const patch = recast ? null : { decisionId: this.id, choices, otherText: !withdrawn && choices.includes("other") ? draft.otherText : "", withdrawn };
     if (!recast) {
@@ -933,11 +940,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.refresh();
       }
       const beforeWrite = () => needLive(this.app, api.get("decision", this.id), P.ARCHIVED_VOTE);
-      await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite }));
+      let written;
+      const onPending = record => { written = record; };
+      const result = await queued(this.plugin, () => api.mutate("ballot", key, body, { ...(recast ? {} : { resolve: conflicted && resolve }), expectedHeads: own?.heads || [], beforeWrite, onPending }));
       if (!recast) {
-        const latest = api.get("ballot", key), rev = V.revision(latest);
+        const latest = api.get("ballot", key);
+        P.must(V.sameHeads(latest?.heads, (written || result)?.heads), BALLOT_STALE);
         this.ownBallot = latest;
-        this.ownRevision = rev;
+        this.ownRevision = V.revision(latest);
       }
       if (recast || (draft.version || 0) === version) this.drafts.delete(actor);
       else Object.assign(draft, { revision: this.ownRevision, seenRevision: this.ownRevision, resolve: false });
@@ -946,7 +956,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     });
   }
 
-  recastBallot() { return this.saveBallot(false, true); }
+  recastBallot() { return this.saveBallot(false, { recast: true }); }
 
   renderVotes(v, d, tally, api) {
     const pre = (tally.ballots || []).filter(b => b.preEdit), voided = tally.void || [];

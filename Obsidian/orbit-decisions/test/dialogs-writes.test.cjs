@@ -124,6 +124,50 @@ describe("decision dialog writes", () => {
     modal.close();
   });
 
+  for (const timing of ["before the timer", "during a write", "after a successful write with a queued choice"]) {
+    it(`a newer written answer arriving ${timing} survives blur and closing the multiple-choice dialog`, async () => {
+      const host = await dialogHost(), key = `${DECISION_ID}--alice`;
+      await host.decision({ mode: "multiple" });
+      const modal = host.openDialog(), child = modal.child;
+      const writeElsewhere = async () => {
+        const laptop = host.another();
+        await laptop.journal.refresh();
+        await laptop.journal.mutate("ballot", key, { decisionId: DECISION_ID, choices: ["other"], otherText: "保留原文", withdrawn: false });
+      };
+      host.click(child.optionElements.get("b").control);
+      if (timing === "before the timer") {
+        await writeElsewhere();
+        await host.api.refresh();
+        child.refresh();
+      } else {
+        const gate = host.device.holdNextWrite(), mutate = host.api.mutate;
+        if (timing === "after a successful write with a queued choice") host.api.mutate = async (...args) => {
+          const saved = await mutate(...args);
+          await writeElsewhere();
+          await host.api.refresh();
+          return saved;
+        };
+        await leaveBallot(host, child);
+        if (timing === "during a write") await writeElsewhere();
+        else {
+          host.click(child.optionElements.get("a").control);
+          await leaveBallot(host, child);
+        }
+        gate.resolve();
+        await host.settle(20);
+      }
+      await leaveBallot(host, child);
+      assert.deepEqual(chosenIn(child), ["other"]);
+      assert.equal(child.otherInput.value, "保留原文");
+      assert.equal(child.saveAgainButton.hidden, true);
+      assert.match(child.ballotStatus.textContent, /changed/);
+      modal.close();
+      await host.settle(20);
+      assert.equal(host.api.get("ballot", key).values.otherText, "保留原文");
+      assert.equal(host.device.counts.mutate, timing === "before the timer" ? 0 : 1);
+    });
+  }
+
   it("several choices that could not be saved stay ticked and are marked as not saved, until Save again or closing the dialog saves them", async () => {
     for (const save of [(host, modal) => host.click(modal.child.saveAgainButton), (host, modal) => modal.close()]) {
       const host = await dialogHost();
