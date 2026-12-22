@@ -230,7 +230,7 @@ class DecisionRequests {
   async ownerAction(api, op, req, actor) {
     const d = await this.ownerRecord(api, req.id, req.expectedHeads, actor);
     if (op === "decision.open") return this.reopenVote(api, d, req);
-    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", d.id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads }));
+    if (op === "decision.conclude") return this.enqueue(() => api.mutate("decision", d.id, { status: "closed", outcome: req.outcome, rationale: req.rationale || "" }, { expectedHeads: d.heads, notBefore: V.newestBallot(voteState(api, d)) }));
     const settled = v => (v?.phase === "ended" || v?.phase === "closed") && !!v.outcome, state = voteState(api, d);
     ok(req.confirmed === true && settled(state) && d.values.taskId, "Explicit confirmation, a result of an ended vote and a linked task are required.");
     ok(

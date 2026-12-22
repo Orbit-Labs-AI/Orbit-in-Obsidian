@@ -28,7 +28,7 @@ const VOID_REASONS = {
   "other-disabled": "Other is no longer allowed",
   mode: "the vote is now single choice",
   eligibility: "not an eligible voter anymore",
-  deadline: "cast after the deadline",
+  deadline: "cast after voting ended",
 };
 
 const VOID_EFFECTS = {
@@ -119,6 +119,8 @@ function dateLabel(value, withTime = true) {
 
 const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
 const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
+
+const newestBallot = s => (s?.tally?.ballots || []).reduce((m, b) => (b.at > m ? b.at : m), "") || undefined;
 
 function stateLabel(s, { stale = false } = {}) {
   if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -487,7 +489,7 @@ module.exports = {
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, FROM_VOTES, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, stateLabel,
+  checkTask, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, newestBallot, stateLabel,
   stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
