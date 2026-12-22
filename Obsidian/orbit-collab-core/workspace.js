@@ -1108,11 +1108,8 @@ class WorkspaceService {
     if (rescan) this.schedule();
   }
 
-  toldOfPulls() {
-    try { return !["off", "unsupported"].includes(this.app.plugins.plugins["orbit-sync"].api.status().state); } catch { return false; }
-  }
   async settleTasks() {
-    const { unsettled } = this, open = unsettled.open(this.records), written = new Set(), told = open.length > 0 && this.toldOfPulls();
+    const { unsettled } = this, open = unsettled.open(this.records), written = new Set(), told = open.length > 0 && require("./sync-hold").syncRuns(this.app);
     let next = Infinity;
     for (const { record, status, task } of open) {
       const p = record.source.path, doc = this.documents.get(p), actor = this.actor;

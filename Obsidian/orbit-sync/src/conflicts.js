@@ -22,6 +22,7 @@ const LINES_COMPACT = 3, LONG_TEXT = 160, NEIGHBOUR = 16, PROPERTIES = /^---\n[\
 const CHANGED_SINCE = "This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.";
 const NOT_KNOWN_YET = "Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment.";
 const TASK_FIELDS = Object.freeze({ title: "Title", status: "Status", priority: "Priority", due: "Due date", project: "", cycle: "" });
+const taskNotes = () => require("../../orbit-core/collab/task-note-merge");
 const leadBom = s => (s.charCodeAt(0) === 0xfeff ? 1 : 0);
 const str = v => (typeof v === "string" ? v : "");
 const fileName = p => String(p || "").split("/").pop();
@@ -37,13 +38,6 @@ function validRecord(v) {
     oursLogin: str(v.oursLogin), theirsLogin: str(v.theirsLogin), copyPath: isCopyOf(copy, v.path) ? copy : "", pointer: Array.isArray(v.pointer) ? v.pointer : null,
     deletedBy: v.deletedBy === "ours" ? "ours" : "theirs",
   };
-}
-
-function taskFieldOf({ kind, pointer, ours, quote, theirs }) {
-  const [task, key] = kind === "frontmatter" && pointer ? pointer : [];
-  if (typeof task?.id !== "string" || typeof key !== "string") return null;
-  const valueIn = member => (member ? JSON.parse(`{${member}}`)[key] : undefined);
-  try { return { id: task.id, title: str(task.title), key, ours: valueIn(ours || quote), theirs: valueIn(theirs) }; } catch { return null; }
 }
 
 function atItsPlace(text, at, { kind, quote, prefix, suffix }) {
@@ -282,7 +276,7 @@ class ConflictStore {
     } else {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
-      const field = taskFieldOf(rec);
+      const field = taskNotes().taskFieldOf(rec);
       if (field && choice === "both") fail("Only one version of a setting can stay.");
       await this.saveTyping(file);
       await this.rewrite(file, (text, raw) => (field ? this.withField(text, rec.path, field) : withPassage(text, locatePassage(raw, rec), rec.theirs, choice)));
@@ -291,7 +285,7 @@ class ConflictStore {
   }
   withField(text, path, { id, key, ours, theirs }) {
     const by = this.plugin.selfLogin?.(), stamp = by ? { updatedAt: new Date().toISOString(), updatedBy: by } : {};
-    try { return require("../../orbit-core/collab/task-note-merge").chooseTaskField(text, id, key, { from: ours, to: theirs }, { path, stamp }); } catch { return null; }
+    try { return taskNotes().chooseTaskField(text, id, key, { from: ours, to: theirs }, { path, stamp }); } catch { return null; }
   }
   rewrite(file, change) {
     return this.app.vault.process(file, raw => {
@@ -469,7 +463,7 @@ function renderConflictCard(container, rec, { compact = false, viewer = "", refu
   } else {
     metaText.textContent = words.meta;
     let kept = rec.quote, other = rec.theirs, note = "";
-    const field = taskFieldOf(rec);
+    const field = taskNotes().taskFieldOf(rec);
     if (field) {
       const label = TASK_FIELDS[field.key];
       el(card, "div", "orbit-ui-meta orbit-sync-card-field", [t("Task"), field.title, label && t(label)].filter(Boolean).join(" · "));

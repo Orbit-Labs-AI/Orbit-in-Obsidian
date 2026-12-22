@@ -295,6 +295,13 @@ function mergeTaskNotes(base, ours, theirs, options) {
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
+function taskFieldOf({ kind, pointer, ours, quote, theirs }) {
+  const [task, key] = kind === "frontmatter" && pointer ? pointer : [];
+  if (typeof task?.id !== "string" || typeof key !== "string") return null;
+  const valueIn = member => (member ? JSON.parse(`{${member}}`)[key] : undefined);
+  try { return { id: task.id, title: String(task.title ?? ""), key, ours: valueIn(ours || quote), theirs: valueIn(theirs) }; } catch { return null; }
+}
+
 function chooseTaskField(raw, id, key, { from, to }, { path = "", stamp = {} } = {}) {
   const note = readNote(raw), task = note?.tasks.find(item => item.data.id === id), parts = task && partsOf(task);
   if (!parts || ![from, to].some(value => same(task.data[key], value))) return null;
@@ -306,4 +313,4 @@ function chooseTaskField(raw, id, key, { from, to }, { path = "", stamp = {} } =
   return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [{ data, text }]);
 }
 
-module.exports = { mergeTaskNotes, chooseTaskField, readableTaskNote };
+module.exports = { mergeTaskNotes, taskFieldOf, chooseTaskField, readableTaskNote };

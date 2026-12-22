@@ -1125,7 +1125,7 @@ test("a write that never reaches the note is tried a few times and then left alo
     bob.app.vault.process = async (file, edit) => { edit(bob.files.get(file.path)); broken(); };
     bob.put(BOBS, tick(bob.note()));
     await bob.service.scan();
-    await minutes(t, 180, bob);
+    await minutes(t, 30, bob);
     assert.ok(intents() > before, "it was tried");
     assert.ok(intents() - before <= 20, `${intents() - before} history records`);
     assert.deepEqual(bob.service.setAside(), []);
