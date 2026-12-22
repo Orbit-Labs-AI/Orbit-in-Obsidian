@@ -34,6 +34,22 @@ test("a copy of an approved report waits for a separate review; a request on it 
   assert.equal(alice.review(COPY), "changes-requested, round 1");
 });
 
+for (const [name, change] of [
+  ["a member deletes the green line from the finished page", text => text.replace(/^> \[!success.*\n\n/m, "")],
+  ["an agent writes the finished page anew without its line", () => pageText(["bob"], { line: "" })],
+]) test(`a copy that nobody has read stays unapproved when ${name}`, async t => {
+  const { team, alice, bob, decisionId } = await approved(t);
+  alice.write(COPY, alice.text().replace("Body", "Text that nobody has read"));
+  await team.sync();
+  assert.equal(bob.review(COPY), "pending, round 1");
+  alice.edit(change);
+  await team.sync();
+  assert.equal(bob.review(COPY), "pending, round 1");
+  assert.equal((await bob.run(reviews => reviews.check(COPY))).state, "pending");
+  assert.equal(bob.reviews.pageOf(decisionId), "");
+  assert.notEqual((await ask(alice, COPY)).decisionId, decisionId);
+});
+
 test("a first check on a cold device cannot publish a copy with the original's approval", async t => {
   const { team, alice, decisionId } = await approved(t);
   alice.write(COPY, alice.text());
@@ -49,7 +65,7 @@ test("a first check on a cold device cannot publish a copy with the original's a
 
 test("a rename keeps the review even when a copy takes the old path", async t => {
   const { team, alice, decisionId } = await approved(t);
-  team.pass(60000);
+  await team.pass(60000);
   alice.rename(PAGE, COPY);
   alice.write(PAGE, alice.text(COPY));
   await alice.refresh();
@@ -59,6 +75,18 @@ test("a rename keeps the review even when a copy takes the old path", async t =>
   alice.write(PAGE, pageText(["bob"]));
   assert.equal(alice.row().decisionId, "");
   assert.equal(alice.row(COPY).decisionId, decisionId);
+});
+
+test("when a copy takes the old path, a recorded move still identifies the original after it loses its banner", async t => {
+  const { team, alice } = await approved(t);
+  await team.pass(60000);
+  alice.moves.ready = true;
+  alice.rename(PAGE, COPY);
+  alice.write(PAGE, alice.text(COPY));
+  await alice.refresh();
+  assert.equal(alice.review(), "pending, round 1");
+  alice.write(COPY, pageText(["bob"], { line: "" }));
+  assert.equal((await alice.run(reviews => reviews.check(PAGE))).state, "pending");
 });
 
 test("a copy with the earlier review properties starts in its own first round", async t => {

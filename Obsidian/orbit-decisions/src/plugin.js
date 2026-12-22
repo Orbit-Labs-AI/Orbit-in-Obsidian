@@ -492,9 +492,7 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   offerDraft(target, authors, reopen, expired = null) {
-    const offer = require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors, reopen, expired, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
-    this.offers = [...(this.offers || []).filter(earlier => earlier.open), offer];
-    return offer;
+    return require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, authors, reopen, expired, run: fn => this.guard(fn), actor: () => provider(this.app)?.getActor() });
   }
 
   async proposeFromTask(id) {
@@ -523,7 +521,7 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   hasUnsavedWork() {
-    return Boolean(this.active && (this.keptReplies?.busy() || this.offers?.some(offer => offer.open) || this.unsavedVotes().length || [...this.modals].some(modal => modal.unsaved)));
+    return Boolean(this.active && (this.keptReplies?.busy() || require("../../orbit-core/collab/closed-draft").waitsForUndo(this) || this.unsavedVotes().length || [...this.modals].some(modal => modal.unsaved)));
   }
 
   openDiscussion(id, { anchor = null } = {}) {

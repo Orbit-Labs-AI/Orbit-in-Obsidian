@@ -1,9 +1,9 @@
 "use strict";
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
-const { partsOf, readHeads, markHeads } = require("../../orbit-core/collab/activity-parts");
+const { partsOf, headMark, hasHeadMarks, markHeads } = require("../../orbit-core/collab/activity-parts");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
-const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
+const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, ERR, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
 const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
 const markNow = (store, keys, at) => {
@@ -57,8 +57,9 @@ class Lists {
     return (legacy ? [row.id] : partsOf(row)).every(id => {
       const mark = store.get(`r:${id}`), head = row.editHeads?.[id];
       if (head && !legacy) {
-        const heads = readHeads(store, id);
-        if (heads.length) return heads.includes(head) || (mark !== 0 && baseline);
+        const seen = headMark(store, id, head);
+        if (seen !== undefined) return seen === 1;
+        if (mark === 1 && hasHeadMarks(store, id)) return baseline;
         if (mark === 1 && !partsOf(row).includes(row.id)) return store.get(`r:${row.id}`) === 1 || baseline;
       }
       return mark === 1 || (mark !== 0 && baseline);
@@ -263,16 +264,29 @@ class Lists {
     if (row.kind === "agent" && isArr(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
-  markActivity(ids, read, actor) {
-    const who = this.actorOf(actor), store = this.store(who), vals = {}, target = read ? 1 : 0;
-    const selected = new Set(ids), all = new Set(selected);
-    for (const row of this.delivery?.state?.actors?.[who]?.inbox || []) if (selected.has(row.id)) {
+  accountOf(actor) { return this.account && this.account.login !== actor ? null : this.store(actor); }
+  marksOf(actor) {
+    const store = this.accountOf(actor);
+    if (!store) throw new Error(ERR.changed);
+    return store;
+  }
+  markActivity(items, read, actor) {
+    const store = this.marksOf(actor), vals = {}, target = read ? 1 : 0;
+    const all = new Set();
+    let inbox;
+    for (const item of items) {
+      let row = item;
+      if (typeof item === "string") {
+        inbox ||= new Map((this.delivery?.state?.actors?.[actor]?.inbox || []).map(r => [r.id, r]));
+        row = inbox.get(item) || { id: item };
+      }
+      all.add(row.id);
       markHeads(store, vals, row, read);
       for (const id of partsOf(row)) all.add(id);
     }
     for (const id of all) if (HASH.test(id) && store.get(`r:${id}`) !== target) vals[`r:${id}`] = target;
     if (Object.keys(vals).length) store.setMany(vals);
-    if (ids.length) this.changed();
+    if (items.length) this.changed();
   }
   noteSince(rows) { this.todoSince = new Map((rows || []).map(r => [r.id, sinceOf(r)]).filter(([id, t]) => Number.isFinite(t) && HASH.test(id))); }
   todoRead(id, actor = this.account?.login, after = 0) {
@@ -281,8 +295,8 @@ class Lists {
     const at = store.stamp?.(k), since = this.todoSince?.get(id);
     return !(at <= after || (Number.isFinite(since) && at < since));
   }
-  markTodos(ids, read, opts = {}) {
-    const actor = this.actorOf(opts.actor), store = this.store(actor), keys = [];
+  markTodos(ids, read, { actor, quiet = false } = {}) {
+    const store = this.marksOf(actor), keys = [];
     let earliest = 0;
     for (const id of ids) {
       if (!HASH.test(id)) continue;
@@ -293,7 +307,12 @@ class Lists {
     }
     if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
     else if (keys.length) markNow(store, keys, earliest > Date.now() ? earliest : undefined);
-    if (!opts.quiet && ids.length) this.changed();
+    if (!quiet && ids.length) this.changed();
+  }
+  settleTodo(actor, id, archiveFrom = null) {
+    if (!this.accountOf(actor)) return;
+    if (archiveFrom) this.archiveTodos([id], archiveFrom, actor);
+    else this.markTodos([id], true, { quiet: true, actor });
   }
   markDelivered(ids) { markNow(this.store(), ids.map(id => `b:${id}`)); }
   async markAllTodosRead() {
@@ -302,7 +321,7 @@ class Lists {
     if (ids.length) this.markTodos(ids, true, { actor });
   }
   archiveTodos(ids, rows = [], actor) {
-    const who = this.actorOf(actor), store = this.store(who), now = Date.now(), vals = {}, byId = new Map(rows.map(r => [r.id, r]));
+    const store = this.marksOf(actor), now = Date.now(), vals = {}, byId = new Map(rows.map(r => [r.id, r]));
     for (const id of ids) {
       if (!HASH.test(id)) continue;
       const row = byId.get(id) || this.snapshotRow(id, store), found = sinceOf(row);
@@ -311,16 +330,16 @@ class Lists {
       if (!holds(store.get(`a:${id}`), since)) vals[`a:${id}`] = at;
       if (sk && !holds(store.get(`as:${sk}`), since)) vals[`as:${sk}`] = at;
     }
-    this.markTodos(ids, true, { quiet: true, actor: who });
+    this.markTodos(ids, true, { quiet: true, actor });
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }
   restoreTodo(id, fallback = null, actor) {
-    const who = this.actorOf(actor), store = this.store(who), row = fallback || this.snapshotRow(id, store), sk = subjectKey(row), vals = {};
+    const store = this.marksOf(actor), row = fallback || this.snapshotRow(id, store), sk = subjectKey(row), vals = {};
     const drop = k => { if (store.get(k) !== undefined) vals[k] = null; };
     drop(`a:${id}`);
     if (sk) drop(`as:${sk}`);
-    if (row?.kind === "page") for (const oldId of this.priorPageIds(row, who || "", this.provider?.())) drop(`a:${oldId}`);
+    if (row?.kind === "page") for (const oldId of this.priorPageIds(row, actor, this.provider?.())) drop(`a:${oldId}`);
     if (Object.keys(vals).length) store.setMany(vals);
     this.changed();
   }

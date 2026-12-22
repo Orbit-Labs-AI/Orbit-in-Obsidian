@@ -89,4 +89,4 @@ async function saveOpenNote(app, file) {
   return (await meet(app, file)).answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, hasUnsavedText, unsavedTexts, meet, plain, inStyle, showing, panesOf, takenIn };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, showing, panesOf, takenIn };

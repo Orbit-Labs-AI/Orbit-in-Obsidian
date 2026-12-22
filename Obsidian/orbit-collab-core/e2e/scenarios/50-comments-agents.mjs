@@ -30,7 +30,7 @@ async function openNote(host, path, mode = 'source') {
 
 export default {
   name: 'comments-agents', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 420000,
-  title: 'Agents read and write comments through the bridge: selectors, refusals with candidates, plural authors and agent tags on another device, origins of replies written versions later, structure anchors through heavy edits, and journal events that older builds still read',
+  title: 'Post and resolve comments through the agent bridge; check ambiguous quotes and authors on another device',
   async run(ctx) {
     const maint = ctx.hosts.maint, bob1 = ctx.hosts.bob1, started = new Date(Date.now() - 1000).toISOString();
     await waitSynced(maint);

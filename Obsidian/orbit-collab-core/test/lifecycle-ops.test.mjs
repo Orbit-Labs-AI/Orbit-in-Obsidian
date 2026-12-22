@@ -142,7 +142,10 @@ describe("restoring, and records without evidence", () => {
     device.drop("Guides/Sub/note.md");
     device.gate.faults.fail("write", { path: /log\/lifecycle\/.*json$/, code: "ENOSPC" });
     await assert.rejects(device.service.restore({ operation: operation.id }), { code: "ENOSPC" });
-    assert.equal(device.textOf("Guides/Sub/note.md"), "hi\n", "what is back stays back");
+    assert.deepEqual([device.has("Guides/Sub/note.md"), device.has(operation.documents[0].to), device.operations()], [false, true, ["archive:applied"]], "no page moves before its record is written");
+    device.gate.faults.fail("write", { path: /log\/lifecycle\/.*json$/, code: "ENOSPC", nth: 2 });
+    await assert.rejects(device.service.restore({ operation: operation.id }), { code: "ENOSPC" });
+    assert.deepEqual([device.textOf("Guides/Sub/note.md"), device.operations()], ["hi\n", ["archive:applied", "restore:planned"]], "what is back stays back");
     await device.settle();
     assert.deepEqual([device.shows("decision", uuid(1)), device.operations()], [true, ["archive:applied", "restore:applied"]]);
     assert.equal(device.service.operations()[1].documents[0].to, "Guides/Sub/note.md");

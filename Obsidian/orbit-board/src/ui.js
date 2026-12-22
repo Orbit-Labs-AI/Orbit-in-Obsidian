@@ -14,6 +14,7 @@ const { parentsOf } = require("../../orbit-core/tasks/task-tree");
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
 const OTHER_ASSIGNEES = "@unregistered";
+const INVOLVED = "@involved";
 const MEMBER_ROOT = "团队/成员与分工";
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const TASK_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission"];
@@ -234,6 +235,11 @@ async function assertNoteAccess(app, api, path, opts = {}) {
   return null;
 }
 
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(p => p && p !== "." && p !== ".." && !p.startsWith(".")) ? path : "项目";
+}
+
 function memberTaskNotePath(app, snapshot, login) {
   const norm = String(login || "").trim().toLowerCase();
   if (!norm) return "";
@@ -251,10 +257,9 @@ function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = nul
   return parent?.source?.personal && parent.source.path ? parent.source.path : memberTaskNotePath(app, snapshot, assignees[0] || actor);
 }
 
-function canWriteTask(record, actor, resolve = false, api = null, app = null) {
+function canWriteTask(record, actor, resolve = false) {
   if (!record || record.lifecycle) return false;
-  const allowed = resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
-  return allowed && !(api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) }));
+  return resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
 }
 
 function hierarchy(records, parents = parentsOf(records)) {
@@ -441,9 +446,11 @@ function firstRank(tasks, id = "") {
   return between(null, { values: { rank: lowest } }) - offset;
 }
 
+const changedElsewhere = fields => new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(fields.map(fieldLabel))].join(", ") }));
+
 function assertUnchanged(base, current, fields) {
   const changed = fields.filter(f => !same(base[f], current[f]));
-  if (changed.length) throw new Error(t("Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.", { fields: [...new Set(changed.map(fieldLabel))].join(", ") }));
+  if (changed.length) throw changedElsewhere(changed);
 }
 
 function renderConflicts(parent, record, snapshot) {
@@ -552,14 +559,14 @@ function followTasks(api, tasks) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, INVOLVED, TASK_FIELDS, MENTION_KINDS, PERMISSION_LABELS, DEFAULT_TASK,
   MEMBER_ROOT, COMMENTS_MISSING, pluginApi, element, input, options, select, property, titleCase, conflicted, same, copy,
   display, short, dateTime, taskTitle, friendly, stripMd, plainTitleOf, plainLine, fileName, inlineMark, richText, sourceMarkdown, renderMarkdown, escapeHtmlOutsideCode,
   sanitizeBoardMarkdown, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters, relations, memberIndex, memberEntries,
   memberLabelMap, assigneesOf, hasOnlyUnregisteredAssignees, matches, compileTaskFilter, taskIndexOf, descendantsOf,
-  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
+  documentLinks, taskFields, noteName, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, changedElsewhere, assertUnchanged,
   renderConflicts, canShowStatus, errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   commentsApi, retireComments, commentsPlaceholder, chip, openMenu, selectionWithin, followPath, followTasks, adminState,
-  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, memberTaskNotePath,
+  kitLoading, kitControls, docPolicyOf, noteAccessRefusal, assertNoteAccess, projectRootOf, memberTaskNotePath,
   taskCreateTargetPath, isQuarantinedTask, holdsRelated,
 };

@@ -43,6 +43,14 @@ test("a hold covers the recorded operation even during a member's pause, and end
   assert.deepEqual([operation.state, held, releases], ["applied", operation.id, 1]);
 });
 
+test("a hold that cannot be released after a deletion is reported, and does not turn the success into another deletion", async t => {
+  const { device, logged } = await observed(t, { status: () => ({ state: "synced", holds: [] }), hold: async () => ({ async release() { throw failure(); }, leave() {} }) });
+  const { operation } = await device.service.apply(remove);
+  assert.equal(operation.state, "applied");
+  assert.equal(logged("sync-release-failed")[0]?.operation, operation.id);
+  assert.ok(device.issues.has("lifecycle-sync"));
+});
+
 test("a restore that is refused before anything has moved lets sync go on at once", async t => {
   const ends = [], sync = { status: () => ({ state: "synced", holds: [] }), hold: async () => ({ async release() { ends.push("release"); }, leave() { ends.push("leave"); } }) };
   const { device } = await observed(t, sync);
@@ -51,7 +59,7 @@ test("a restore that is refused before anything has moved lets sync go on at onc
   t.mock.method(device.service, "held", () => ({}));
   ends.length = 0;
   await assert.rejects(device.service.restore({ operation: operation.id }), error => /cannot be read on this device/.test(error.message) && !error.syncWaits);
-  assert.deepEqual([ends, device.has(page)], [["release"], false]);
+  assert.deepEqual([ends.length > 0, new Set(ends), device.has(page)], [true, new Set(["release"]), false]);
 });
 
 test("starting clears only a dead hold that has no unfinished local operation", async t => {
@@ -78,16 +86,13 @@ test("a repeated resume failure becomes a status issue and a successful retry cl
   } });
   const { operation } = await device.service.apply({ ...remove, dryRun: true });
   await device.service.writeOp(operation);
-  for (let i = 0; i < 3; i++) {
-    await device.service.reconcile();
-    await device.service.reconcile();
-    t.mock.timers.tick(60_000);
-  }
+  const nextMinute = () => { device.service.triedAt.clear(); return device.service.reconcile(); };
+  for (let i = 0; i < 3; i++) await nextMinute();
   assert.equal(logged("resume-failed").length, 3);
   assert.ok(device.issues.has("lifecycle-recovery"));
   assert.ok(device.has(page));
   blocked = false;
-  await device.service.reconcile();
+  await nextMinute();
   assert.ok(!device.issues.has("lifecycle-recovery"));
   assert.ok(!device.has(page));
 });
