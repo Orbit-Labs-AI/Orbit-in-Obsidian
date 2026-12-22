@@ -942,7 +942,11 @@ class SyncEngine {
   }
   async signingMode() {
     let cfg;
-    try { cfg = await this.readGitConfig(); } catch { return { required: false, ssh: false, wanted: false, usable: false, sign: false, failure: "" }; }
+    try { cfg = await this.readGitConfig(); }
+    catch (err) {
+      this.record("sync.signing-config-unavailable", {}, err);
+      return { required: null, ssh: false, wanted: false, usable: false, sign: false, failure: "" };
+    }
     let required = false;
     try { const a = await this.hooks.signingRequired?.(); required = a === true ? true : a === null ? null : false; } catch { required = null; }
     const ssh = String(cfg["gpg.format"] || "").toLowerCase() === "ssh" && Boolean(cfg["user.signingkey"] || cfg["gpg.ssh.defaultkeycommand"]);
@@ -1118,7 +1122,11 @@ class SyncEngine {
     const keptHere = kept.filter(i => candidates.delete(i.path));
     skipped.push(...keptHere.filter(i => i.reason));
     let guard = null;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch {}
+    try { guard = await this.hooks.protection?.(); }
+    catch (err) {
+      this.record("sync.protection-unavailable", {}, err);
+      throw new SyncWait("Orbit Sync could not check the protection rules, so your changes stay here until it can.");
+    }
     if (guard?.rules && candidates.size) skipped.push(...await this.step("protect", () => this.protect(candidates, tracked, guard)));
     this.setSkipped(skipped);
     const list = [...candidates.values()], signing = await this.signingMode();

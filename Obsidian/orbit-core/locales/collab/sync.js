@@ -153,6 +153,7 @@ module.exports = Object.assign({}, require("./common"), {
   "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
   "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
   "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
+  "Orbit Sync could not check the protection rules, so your changes stay here until it can.": "Orbit 同步暂时无法检查保护规则，你的更改先保留在本机，稍后会重试。",
   "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
   "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
   "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
