@@ -2,29 +2,32 @@
 
 const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
 const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+const likeFile = (text, raw) => (raw.startsWith("\uFEFF") ? "\uFEFF" : "") + (/\r\n/.test(raw) ? plain(text).replace(/\n/g, "\r\n") : plain(text));
+const agree = (view, raw) => Object.assign(view, { lastSavedData: raw.replace(/^\uFEFF/, ""), dirty: false });
 
-async function saveOpenEditor(view, read) {
-  const file = view?.file;
-  if (!file || view.lastSavedData === null || typeof view.getViewData !== "function") return "clean";
-  if (view.saving) await Promise.resolve(view.savePromise).catch(() => {});
-  const disk = plain(await read(file.path));
-  if (view.file !== file) return "changed";
-  if (plain(view.getViewData()) === disk) return "clean";
-  if (!view.dirty || plain(view.lastSavedData) !== disk) return "changed";
-  await view.save();
-  return "saved";
-}
+const panesOf = (app, file) => app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view)
+  .filter(view => view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function");
 
 async function saveOpenNote(app, file) {
-  const read = path => app.vault.adapter.read(path);
-  let result = "clean";
-  for (const { view } of app.workspace.getLeavesOfType("markdown")) {
-    if (view?.file !== file) continue;
-    const answer = await saveOpenEditor(view, read);
-    if (answer === "changed") return answer;
-    if (answer === "saved") result = answer;
+  for (const view of panesOf(app, file)) if (view.saving) await Promise.resolve(view.savePromise).catch(() => {});
+  let answer = "clean", before = [];
+  try {
+    await app.vault.process(file, raw => {
+      const disk = plain(raw), panes = panesOf(app, file).filter(view => plain(view.getViewData()) !== disk);
+      if (!panes.length) return raw;
+      const typed = panes.find(view => view.dirty && plain(view.lastSavedData) === disk), text = typed && plain(typed.getViewData());
+      if (!typed || panes.some(view => plain(view.getViewData()) !== text)) { answer = "changed"; return raw; }
+      const next = likeFile(text, raw);
+      before = panes.map(view => [view, { lastSavedData: view.lastSavedData, dirty: true }]);
+      for (const view of panes) agree(view, next);
+      answer = "saved";
+      return next;
+    });
+  } catch (error) {
+    for (const [view, state] of before) Object.assign(view, state);
+    throw error;
   }
-  return result;
+  return answer;
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenEditor, saveOpenNote };
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, plain, likeFile, agree };
