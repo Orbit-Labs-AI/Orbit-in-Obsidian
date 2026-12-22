@@ -866,6 +866,41 @@ for (const [fate, history] of [
   }
 });
 
+test("a page that only the rewritten link of a task names stays linked when the member changes the other links", async t => {
+  for (const change of [links => [...links, BUDGET], links => [...links].reverse()]) {
+    const f = await linkedTask(t, { [PLAN]: "Plan\n", [BUDGET]: "Budget\n", [LAST_YEAR]: "Last year\n" }, PLAN), [{ id }] = f.service.list();
+    await f.service.updateTask(id, { links: [PLAN, LAST_YEAR] });
+    f.drop(PLAN);
+    f.put(WORK, "Plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+    await f.service.scan();
+    const { values: { links }, movedLinks, heads } = f.service.get(id);
+    assert.deepEqual([links, movedLinks], [[WORK, LAST_YEAR], { [WORK]: [PLAN] }]);
+    await f.service.updateTask(id, { links: change(links) }, { expectedHeads: heads, movedLinks });
+    assert.deepEqual([f.shown(), f.stored()], [change(links), change(links)]);
+  }
+});
+
+test("a link that was rewritten in the text of a task leads nowhere while a pull brings another page to the place that it names", async t => {
+  const f = await linkedTask(t, { [PLAN]: "Plan\n" }, PLAN), history = [commitOf(1, written(WORK, 1))], { moves } = movesOf(t, f, history), head = history[0].sha;
+  f.drop(PLAN);
+  f.put(WORK, "Plan\n");
+  f.write(raw => raw.replace("(../../../Notes/Plan.md)", "(../../../Work/Plan.md)"));
+  await moves.start();
+  await f.service.scan();
+  assert.deepEqual(f.shown(), [WORK], "Git has never seen the page at its old place, and one page alone at the new one");
+  history.push(commitOf(2, removed(WORK, 1)), commitOf(3, written(WORK, 2)));
+  moves.git.head = async () => head;
+  f.fireWorkspace("orbit-sync:pulling", { before: head, target: history[2].sha });
+  await moves.refresh();
+  assert.deepEqual(f.shown(), [PLAN]);
+  moves.git.head = async () => history[2].sha;
+  f.fireWorkspace("orbit-sync:pulled", { before: head, after: history[2].sha });
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[PLAN], [PLAN]]);
+});
+
 test("while a pull lands, a task shows and stores the link that it was given when the pull touches the page, and every other page at its new place", async t => {
   const f = workspaceFixture({ [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n", [PLAN]: "Plan\n" }), history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR)), commitOf(3, renamed(PLAN, WORK))];
   t.after(() => f.service.dispose());

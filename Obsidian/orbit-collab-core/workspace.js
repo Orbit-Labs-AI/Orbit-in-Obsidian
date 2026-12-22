@@ -571,7 +571,7 @@ class WorkspaceService {
     let found = { state: "unread" };
     try { found = moves?.whereabouts?.(path) || { state: "unseen" }; } catch {}
     const base = v => v.split("/").at(-1), isRewritten = hint?.path && hint.target !== path && base(hint.path) === base(path) && !this.fileAt(path) && this.fileAt(hint.path);
-    const next = found.state === "unseen" ? isRewritten && !moves?.leftFrom?.(hint.path)?.reused && hint.path : found.state !== "split" && found.at;
+    const next = found.state === "unseen" ? isRewritten && !moves?.isReused?.(hint.path) && hint.path : found.state !== "split" && found.at;
     return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
   }
   metaHints(text, sourcePath) {
@@ -1999,8 +1999,9 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
         const { updatePersonalTask } = personalMod();
-        const base = { ...(repairs ? this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) : null), ...patch };
-        if (repairs && patch.links) base.links = this.followLinks(patch.links);
+        const known = live.values.links || [], hints = repairs ? this.metaHints(live.source.text, file.path) : [];
+        const base = { ...(repairs ? this.staleRelations(live.values, hints) : null), ...patch };
+        if (repairs && patch.links) base.links = this.followLinks(patch.links, patch.links.map(p => (hints.length === known.length && hints[known.indexOf(p)]) || null));
         let next = updatePersonalTask(raw, rec.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };

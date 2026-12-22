@@ -118,7 +118,8 @@ class PageStays {
     const told = pages.length === 1 || ends.every(list => list.every(({ exit }) => exit)) ? ends.flat() : [];
     const state = one && places.size === 1 ? "moved" : places.size ? "split" : this.at(path).length ? "gone" : "unseen";
     return {
-      state, at: (one && [...places.values()].at(-1)) || null, names: [path, ...ways.flatMap(way => [...way].map(stay => stay.path))].map(nfc),
+      state, at: (one && [...places.values()].at(-1)) || null,
+      touches: names => names.has(nfc(path)) || ways.some(way => [...way].some(stay => names.has(nfc(stay.path)))),
       ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })),
     };
   }
