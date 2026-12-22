@@ -413,6 +413,37 @@ test("daily cleanup reaches past the display months and removes only the sender'
   assert.deepEqual([count(long), count(other)], [0, 2]);
 });
 
+test("the daily cleanup keeps who a notice is for while a pull still writes the notice, and removes it once it has been alone on this device for two days", async t => {
+  const day = 86400000;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-20T09:00:00Z") });
+  const vault = memoryVault(), desktop = device("bob", vault);
+  const { path: record } = await desktop.plugin.postNotice({ to: ["alice@Codex@GPT-6"], body: "For Alice's Codex." });
+  const addresses = [...vault.files.keys()].find(file => file.includes("/notice-addresses/")), sent = new Map(vault.files);
+  const pulled = file => vault.files.set(file, { ...sent.get(file), mtime: Date.now() });
+  const cleanUp = member => member.plugin.ingestNotices(member.login, member.api, { force: true });
+  vault.files.clear();
+  t.mock.timers.tick(3 * day);
+  const laptop = device("bob", vault), alice = device("alice", vault);
+  pulled(addresses);
+  await cleanUp(laptop);
+  assert.ok(vault.files.has(addresses));
+  pulled(record);
+  await cleanUp(alice);
+  assert.deepEqual(alice.plugin.activity("alice"), []);
+  vault.files.delete(record);
+  t.mock.timers.tick(2 * day + 1);
+  const { stat } = vault.adapter;
+  vault.adapter.stat = async file => ({ size: (await stat(file)).size });
+  await cleanUp(laptop);
+  assert.ok(vault.files.has(addresses), "a file whose age is unknown stays");
+  vault.adapter.stat = stat;
+  t.mock.timers.tick(day);
+  await cleanUp(alice);
+  assert.ok(vault.files.has(addresses), "only its sender's devices remove it");
+  await cleanUp(laptop);
+  assert.ok(!vault.files.has(addresses));
+});
+
 test("a failed withdrawal or expiry leaves the original agent recipients in place", async () => {
   for (const expire of [false, true]) {
     const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
