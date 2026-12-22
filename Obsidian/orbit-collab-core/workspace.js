@@ -1529,11 +1529,14 @@ class WorkspaceService {
   }
   persistenceFailed(e) {
     if (this.disposed) return;
-    const issue = errMsg(e);
+    const issue = errMsg(e), changed = issue !== this.persistenceIssue;
+    if (!changed && this.persistRetryTimer !== null) return;
     this.warn("workspace.persist-failed", { error: issue });
-    this.persistFailures++;
-    this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
-    if (issue !== this.persistenceIssue) { this.persistenceIssue = issue; this.publish(); }
+    if (this.persistRetryTimer === null) {
+      this.persistFailures++;
+      this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
+    }
+    if (changed) { this.persistenceIssue = issue; this.publish(); }
   }
   persistenceRecovered() {
     this.persistFailures = 0;

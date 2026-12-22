@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -117,7 +118,7 @@ function workspaceFixture(entries = {}, options = {}) {
     },
     linkChildren: records => { counts.links++; return markdown.linkChildren(records); },
   };
-  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown } });
+  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown }, globals: options.clock?.globals() });
   const loaded = sandbox.require(path.join(__dirname, "../workspace.js"));
   const { place } = sandbox.require(path.join(__dirname, "../store-layout.js"));
   const vault = {
@@ -504,6 +505,50 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   assert.equal(latestAsked, 1, "the flush was waiting for the history lock");
   held.resolve();
   await flush;
+});
+
+test("a persistent journal error warns on its retry schedule, not on every note scan", async t => {
+  const clock = createClock(), path = "Notes/retry.md";
+  const f = workspaceFixture({ [path]: "Before\n" }, { clock });
+  t.after(() => { f.service.dispose(); clock.dispose(); });
+  const scan = async () => { await f.service.scan(); await f.service.quiet(); };
+  const warnings = () => f.warnings.filter(w => w.event === "workspace.persist-failed").map(w => w.data.error);
+  await scan();
+  const blocked = () => [{ message: "Unrecognized journal field" }];
+  f.plugin.journal.errors = blocked;
+  for (let i = 0; i < 20; i++) {
+    f.put(path, "- [ ] Note " + i + "\n");
+    await scan();
+    await clock.advance(1000);
+  }
+  assert.equal(f.service.list()[0].values.title, "Note 19");
+  assert.equal(warnings().length, 1);
+  assert.match(warnings()[0], /journal diagnostics/);
+  await clock.advance(9999);
+  assert.equal(warnings().length, 1);
+  await clock.advance(1);
+  assert.equal(warnings().length, 2);
+  await clock.advance(10000);
+  f.plugin.settingsTrusted = false;
+  await f.service.schedulePersist();
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 3);
+  assert.match(warnings()[2], /Local exclusions/);
+  assert.equal(f.changes().at(-1).payload.persistence, warnings()[2]);
+  await clock.advance(49999);
+  assert.equal(warnings().length, 3);
+  await clock.advance(1);
+  assert.equal(warnings().length, 4);
+  f.plugin.settingsTrusted = true;
+  f.plugin.journal.errors = () => [];
+  await f.service.schedulePersist();
+  assert.equal(f.changes().at(-1).payload.persistence, "");
+  assert.equal(f.service.persistRetryTimer, null);
+  f.plugin.journal.errors = blocked;
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 5);
+  await clock.advance(30000);
+  assert.equal(warnings().length, 6);
 });
 
 test("a failed history write never blocks task edits; it is reported apart and retried", async () => {
