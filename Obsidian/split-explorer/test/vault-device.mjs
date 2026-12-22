@@ -536,7 +536,8 @@ function createObsidian({ clock, disk, storage, options }) {
 }
 
 export function identityWith({ actor = null, admins = ["maint"], language = "en", rules = {}, enforce = false, protection, managed = true, loading = false, ...api } = {}) {
-  const state = { actor, admins, rules, enforce, protection, managed, loading, arrivals: [] };
+  const state = { actor, admins, rules, enforce, protection, managed, loading };
+  let moves = null;
   const plugin = {
     settings: { language },
     getActor: () => state.actor,
@@ -546,7 +547,7 @@ export function identityWith({ actor = null, admins = ["maint"], language = "en"
       preferences: () => ({ language }),
       admins: () => [...state.admins],
       journalRevision: () => "1",
-      moves: { current: async () => true, history: path => state.arrivals.filter(move => move.to === path) },
+      moves: { current: () => moves?.current() ?? Promise.resolve(true), history: path => moves?.history(path) ?? [] },
       access: {
         version: 1,
         can: (action, path, { to = null } = {}) => access.can(state, state.actor, action, path, { to }),
@@ -556,7 +557,10 @@ export function identityWith({ actor = null, admins = ["maint"], language = "en"
       ...api,
     },
   };
-  return { state, plugin: printsAs(plugin, () => "Identity of " + (state.actor ?? "nobody")) };
+  return {
+    state, plugin: printsAs(plugin, () => "Identity of " + (state.actor ?? "nobody")),
+    setMoves(index) { moves?.dispose(); moves = index; },
+  };
 }
 
 export function syncWith({ maintainers = ["maint"], managed = true, editable = true, local = ["author", "history"], policy = "shared", keys } = {}) {
@@ -644,12 +648,16 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
         deleted: paths.filter(path => changes[path] === null),
       };
       workspace.trigger("orbit-sync:pulling", announced);
-      if (identity && announced.added.length && announced.deleted.length) {
-        const { movesOf } = program.source("orbit-core/node/git-history.js");
-        identity.state.arrivals = movesOf([{ changes: [
+      if (identity?.setMoves && announced.added.length && announced.deleted.length) {
+        const { PathMoves } = program.source("orbit-collab-core/path-moves.js");
+        const commit = { sha: "a".repeat(40), at: clock.now(), changes: [
           ...announced.deleted.map(oldPath => ({ status: "D", oldPath, oldBlob: device.text(oldPath) })),
           ...announced.added.map(path => ({ status: "A", path, newBlob: changes[path] })),
-        ] }]);
+        ] };
+        const git = { available: async () => true, head: async () => commit.sha, changes: async () => [commit] };
+        const moves = new PathMoves({ app: host.app, index: null, git });
+        identity.setMoves(moves);
+        await moves.refresh();
       }
       for (const [path, text] of Object.entries(changes)) {
         if (text === null) ownDisk.outside.remove(path);
@@ -675,6 +683,7 @@ export async function createDevice({ files = {}, settings = null, deviceId = "aa
       return device.open();
     },
     dispose() {
+      identity?.setMoves?.(null);
       program.end();
       host.app.vault.adapter.unwatch();
     },
