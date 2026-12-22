@@ -481,7 +481,7 @@ const sessionChanged = () => Object.assign(new Error(t("The GitHub connection ch
 const emptyList = () => ({ items: null, fetchedAt: 0, complete: false, loading: false, error: null });
 const emptyDetail = () => ({
   entity: null, body: null, timeline: null, checks: null, files: null, at: 0,
-  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [],
+  reactions: null, threads: null, commits: null, extras: null, failed: [], truncated: [], stale: [],
   sections: { item: "idle", comments: "idle", reviews: "idle", checks: "idle", files: "idle" },
 });
 
@@ -1045,19 +1045,18 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const map = sectionStates.get(key) || {};
     const mBusy = running.has(`D:${key}|main`);
     const fBusy = running.has(`D:${key}|files:${revision}`);
-    const sections = {};
-    for (const [n, field, busy] of [
-      ["item", "body", mBusy],
-      ["comments", "comments", mBusy],
-      ["reviews", "reviews", mBusy],
-      ["checks", "checks", mBusy],
-      ["files", "files", fBusy],
+    const sections = {}, stale = [];
+    for (const [n, value, busy] of [
+      ["item", s?.body, mBusy],
+      ["comments", s?.comments, mBusy],
+      ["reviews", s?.reviews, mBusy],
+      ["checks", checks, mBusy],
+      ["files", files, fBusy],
     ]) {
       const state = map[n] === "loading" && !busy ? "" : map[n];
-      sections[n] = state && state !== "ready" ? state : s?.[field] !== undefined ? "ready" : busy ? "loading" : "idle";
+      sections[n] = state && state !== "ready" ? state : value != null ? "ready" : busy ? "loading" : "idle";
+      if (state === "error" && value != null) stale.push(n);
     }
-    if (!files && sections.files === "ready") sections.files = fBusy ? "loading" : "idle";
-    if (!checks && sections.checks === "ready") sections.checks = mBusy ? "loading" : "idle";
     return {
       entity,
       ...comb,
@@ -1067,6 +1066,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       commits: extras?.commits || null,
       extras,
       sections,
+      stale,
       truncated: s?.truncated || [],
       failed: failedFor(key),
     };

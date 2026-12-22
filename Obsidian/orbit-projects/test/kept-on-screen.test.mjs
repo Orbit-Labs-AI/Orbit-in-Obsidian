@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createGate } from "../../orbit-testkit/gate.mjs";
 import { createFakeGitHub, pullRequest } from "./helpers/fake-github.mjs";
 import { createViewEnv, shownRows } from "./helpers/view-env.mjs";
 
@@ -136,6 +137,39 @@ test("reactions whose request was lost arrive with the next quiet check and are 
   for (let i = 0; i < 3; i++) { await h.view.revalidate({ quiet: true }); await h.settle(); }
   assert.equal(h.view.item.detail().reactions?.[0].count, 3);
   assert.equal(asked, 2);
+});
+
+for (const section of ["comments", "reviews"]) test("a first failure to load " + section + " is not a failed refresh of the other replies", async t => {
+  const pull = pullRequest("o/r", 9, { author: "alice" });
+  const comments = { 9: [{ id: 1, body_html: "<p>Question</p>", user: { login: "bob" } }] };
+  const reviews = { 9: [{ id: 2, body_html: "<p>Please change</p>", user: { login: "dan" }, state: "CHANGES_REQUESTED" }] };
+  const fake = createFakeGitHub({ repos: { "o/r": { pulls: [pull], comments, reviews } } }), send = fake.request;
+  const gate = createGate(), held = gate.faults.hold(section);
+  t.after(held.release);
+  let broken = true;
+  fake.request = q => broken && new URL(q.url).pathname.endsWith("/" + section)
+    ? gate.perform({ op: section }, { whole: () => ({ status: 502, headers: {}, text: "" }) }) : send(q);
+  const h = await createViewEnv({ fake });
+  t.after(() => h.close());
+  h.view.openItem(9);
+  await h.settle();
+  const { conversation, threadNote } = h.view.item;
+  assert.match(conversation.textContent, section === "reviews" ? /Question/ : /Please change/);
+  held.release();
+  await h.settle();
+  assert.doesNotMatch(threadNote.textContent, /last successful load/);
+  assert.match(threadNote.textContent, new RegExp(section + " could not be loaded", "i"));
+  assert.ok(threadNote.querySelector('[data-action="retry"]'));
+  broken = false;
+  await h.view.revalidate({ quiet: true });
+  await h.settle();
+  assert.equal(threadNote.textContent, "");
+  broken = true;
+  await h.view.revalidate({ quiet: true });
+  await h.settle();
+  assert.match(threadNote.textContent, new RegExp(section + " could not be refreshed", "i"));
+  assert.match(conversation.textContent, /Question/);
+  assert.match(conversation.textContent, /Please change/);
 });
 
 test("a server error during a quiet check leaves the known checks readable and offers Retry", async t => {
