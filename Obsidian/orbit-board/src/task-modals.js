@@ -465,7 +465,12 @@ class TaskEditorModal extends BoardModal {
     (focusable.find(n => wrap.compareDocumentPosition(n) & following) || this.primary || this.modalEl).focus();
   }
 
-  onOpen() { this.showError = () => this.updateLive(); this.render(); this.watch(() => this.updateLive()); }
+  onOpen() {
+    this.draftActor = this.plugin.provider()?.getActor();
+    this.showError = () => this.updateLive();
+    this.render();
+    this.watch(() => this.updateLive());
+  }
 
   supports(field) {
     if (this.candidate) return CONVERT_FIELDS.has(field);
@@ -654,13 +659,14 @@ class TaskEditorModal extends BoardModal {
       if (this.supports("decisionId")) { this.wraps.decisionId = kitBlock(moreGrid, "Linked decision", w => { this.decisionBox = w; }, { field: "decisionId" }); this.renderDecision(); }
       if (permWrap) moreGrid.appendChild(permWrap);
     };
+    this.showMoreFields = () => { more.open = true; buildMore(); };
     more.addEventListener("toggle", () => { if (more.open) buildMore(); });
     const noteHelp = record?.source?.documentTask
       ? "Document tasks edit frontmatter only. Review status and original prose are preserved."
       : this.inline ? "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest." : "";
     if (noteHelp) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", noteHelp);
     if (!editable) this.lock();
-    this.initialControls = Object.fromEntries(TASK_FIELDS.map(f => [f, copy(this.rawField(f) ?? null)]));
+    this.initialControls = Object.fromEntries(Object.keys(this.fields).map(f => [f, copy(this.rawField(f) ?? null)]));
     const conflictKeys = Object.keys(this.conflictBase);
     this.unsupported = conflictKeys.filter(k => !TASK_FIELDS.includes(k));
     more.open = conflictKeys.some(k => !["title", "description", "status", "assignee", "priority", "due", "archived", "note"].includes(k));
@@ -689,12 +695,12 @@ class TaskEditorModal extends BoardModal {
     }
     this.updateDestination();
     const { end } = this.footer(form);
-    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    kitButton(end, "Cancel", () => this.discard(), { mods: ["quiet"] });
     this.save = this.primary = kitButton(end, conflictKeys.length ? "Resolve and save" : record ? "Save" : "Create task", null, { mods: ["primary"] });
     this.save.type = "submit";
     if (convert) this.openExisting = kitButton(end, "Open the created task", () => {
       const id = this.existing.id;
-      this.close();
+      this.discard();
       void this.plugin.run("Open details", () => this.plugin.openTask(id));
     }, { mods: ["primary"] });
     form.addEventListener("submit", e => {
@@ -781,6 +787,7 @@ class TaskEditorModal extends BoardModal {
     title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
+    this.setChildTitle = text => { title.value = text; ready(); };
     title.addEventListener("input", ready);
     ready();
     qBtn(this.childrenBox, "Choose subtasks", () => {
@@ -913,10 +920,11 @@ class TaskEditorModal extends BoardModal {
       const task = await api.workspace.promote(this.candidate.id, values, { notes, onReuse: prior => { reused = prior; } });
       if (reused) { this.reused = reused; return; }
       this.created = task;
+      this.saved = true;
       this.plugin.notify();
       if (notes.length && !this.disposed) this.showCreated(notes[0]);
       else this.close();
-    } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
+    } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
   }
 
   showCreated(reason) {
@@ -935,6 +943,39 @@ class TaskEditorModal extends BoardModal {
     kitButton(end, "Open details", () => { this.close(); void this.plugin.run("Open details", () => this.plugin.openTask(id)); }, { mods: ["quiet"] });
     this.primary = kitButton(end, "Close", () => this.close(), { mods: ["primary"] });
     this.primary.focus();
+  }
+
+  reopenDraft() {
+    if (!this.initialControls) return null;
+    const { plugin, record, defaults, candidate } = this;
+    const values = changedFields(this.initialControls, Object.fromEntries(Object.keys(this.fields).map(f => [f, this.rawField(f) ?? null])));
+    const children = copy(this.children), pending = this.childrenBox?.querySelector(".orbit-board-new-child input")?.value;
+    const unfinished = {};
+    for (const field of ["project", "labels"]) {
+      const input = this.fields[field]?.el?.querySelector("input");
+      if (input && input.value !== (field === "project" ? this.rawField(field) : "")) unfinished[field] = input.value;
+    }
+    if (!Object.keys(values).length && !children.length && !pending && !Object.keys(unfinished).length) return null;
+    const restore = editor => {
+      for (const [field, value] of Object.entries(values)) if (editor.fields[field]?.set) editor.setField(field, value);
+      if (children.length) { editor.children = children; editor.renderChildren(); }
+      if (pending) editor.setChildTitle?.(pending);
+      if (Object.keys(unfinished).length) {
+        editor.showMoreFields();
+        for (const [field, text] of Object.entries(unfinished)) {
+          const input = editor.fields[field]?.el?.querySelector("input");
+          if (input) input.value = text;
+        }
+      }
+      editor.updateDestination();
+      editor.updateLive();
+    };
+    return () => {
+      if (candidate) { void openConvertTask(plugin, candidate, restore); return; }
+      const editor = new TaskEditorModal(plugin, record, defaults);
+      editor.open();
+      restore(editor);
+    };
   }
 
   onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
@@ -1071,8 +1112,9 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
+      this.saved = true;
       this.close();
-    } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
+    } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
   }
 }
 
@@ -1703,9 +1745,9 @@ function announce(plugin, text, tone = "success", action = null) {
   if (view) view.showStatus(text, tone, action); else new Notice(text);
 }
 
-function openConvertTask(plugin, record) {
+function openConvertTask(plugin, record, restore = null) {
   const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
-  if (tracked) return Promise.resolve(tracked);
+  if (tracked && !restore) return Promise.resolve(tracked);
   const open = conversionsOf(plugin), pending = open.get(record.id);
   if (pending) return pending;
   const conv = {};
@@ -1727,7 +1769,11 @@ function openConvertTask(plugin, record) {
     conv.resolve(task || null);
     plugin.notify?.();
   };
-  try { new TaskEditorModal(plugin, null, defaults, { convert: record, done }).open(); }
+  try {
+    const editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done });
+    editor.open();
+    restore?.(editor);
+  }
   catch (err) { finish(); conv.reject(err); }
   return conv.promise;
 }

@@ -146,7 +146,33 @@ class BoardModal extends Modal {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
-  onClose() { this.disposed = true; this.unsubscribe?.(); this.plugin.modals.delete(this); this.renderOwner.unload(); this.contentEl.replaceChildren(); }
+  discard() { this.discarded = true; this.close(); }
+  finishSave() {
+    this.saving = false;
+    if (this.disposed) this.offerUndo();
+  }
+  offerUndo() {
+    const { plugin, draftActor, reopen } = this;
+    this.reopen = null;
+    if (!reopen || this.saved || !plugin.active) return;
+    require("../../orbit-core/ui/overlay").toast(this.contentEl, {
+      owner: plugin, timeoutMs: 10000, text: t("Closed without saving your draft."),
+      action: { label: t("Undo"), onClick: () => plugin.run("Undo", () => {
+        if (!plugin.active || plugin.provider()?.getActor() !== draftActor) throw new Error("Reopen drafts with the account that wrote them.");
+        reopen();
+      }) },
+    });
+  }
+  onClose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
+    this.unsubscribe?.();
+    this.plugin.modals.delete(this);
+    this.renderOwner.unload();
+    this.contentEl.replaceChildren();
+    if (!this.saving) this.offerUndo();
+  }
 }
 
 class SaveViewModal extends BoardModal {

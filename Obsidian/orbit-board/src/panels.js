@@ -1918,6 +1918,7 @@ class NoticeModal extends BoardModal {
     form.addEventListener("submit", e => { e.preventDefault(); this.primary?.click(); });
     let known = [];
     try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch {}
+    this.draftActor = snap.actor;
     this.addressing = renderNoticeAddressing(form, { actor: snap.actor, members: snap.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", w => input(w, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
@@ -1928,7 +1929,7 @@ class NoticeModal extends BoardModal {
     this.body.addEventListener("input", () => this.check());
     this.status = this.statusLine();
     const { start, end } = this.footer();
-    kitButton(start, "Cancel", () => this.close(), { mods: ["quiet"] });
+    kitButton(start, "Cancel", () => this.discard(), { mods: ["quiet"] });
     this.primary = kitButton(end, "Send", () => { void this.send(); }, { icon: "send", mods: ["primary"] });
     this.primary.dataset.action = "send";
     this.check();
@@ -1943,12 +1944,33 @@ class NoticeModal extends BoardModal {
     this.setStatus(this.status, this.addressing.problem(), "info");
     return ready;
   }
+  reopenDraft() {
+    const { plugin } = this, title = this.title.value, body = this.body.value;
+    if (!title && !body) return null;
+    const recipients = this.recipients(), senders = this.addressing.senders();
+    return () => {
+      const api = notifyApi(plugin.app);
+      if (!api) throw new Error(NOTIFY_MISSING);
+      const modal = new NoticeModal(plugin, api);
+      modal.open();
+      modal.title.value = title;
+      modal.body.value = body;
+      for (const [key, selected] of Object.entries({ recipients, senders })) {
+        for (const [id, box] of modal.addressing.boxes[key]) box.checked = selected.includes(id);
+      }
+      modal.check();
+    };
+  }
   async send() {
     if (!this.check()) return;
     await this.attempt("Send", async () => {
       const senders = this.addressing.senders();
-      await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
-      this.close();
+      this.saving = true;
+      try {
+        await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
+        this.saved = true;
+        this.close();
+      } finally { this.finishSave(); }
     }, this.primary);
   }
   showError(msg) { this.setStatus(this.status, msg, "error"); }
