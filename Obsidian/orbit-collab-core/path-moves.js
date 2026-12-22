@@ -72,7 +72,7 @@ class PathMoves {
     let ch = false, first = Infinity;
     for (const { reused = false, ...m } of steps) {
       const sk = `${m.from}\0${m.to}\0`, k = sk + m.sha;
-      if (this.ks.has(k) || (!(moved(m) || reused || this.knows(m.to)))) continue;
+      if (this.ks.has(k) || !(moved(m) || reused || this.knows(m.to))) continue;
       const h = this.ks.has(sk) ? this.twin(m) : null;
       this.ks.add(k);
       ch = true;
