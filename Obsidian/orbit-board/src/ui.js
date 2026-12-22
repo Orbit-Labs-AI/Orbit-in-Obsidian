@@ -162,13 +162,18 @@ function sanitizeBoardMarkdown(root) {
 
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner)).then(() => {
+  const draw = async () => {
+    await MarkdownRenderer.render(app, escapeHtmlOutsideCode(text || ""), target, sourcePath || "", owner);
     sanitizeBoardMarkdown(target);
     for (const m of target.querySelectorAll?.(".orbit-mention") || []) {
       if (m.nextSibling?.nodeType === 3) m.nextSibling.textContent = m.nextSibling.textContent.replace(/^\s+(?=[：，。；、！？）】」』])/u, "");
       if (m.previousSibling?.nodeType === 3) m.previousSibling.textContent = m.previousSibling.textContent.replace(/(?<=[（【「『])\s+$/u, "");
     }
-  }, () => { target.textContent = t("Preview unavailable. Open the source to read this content."); });
+  };
+  draw().catch(error => {
+    target.textContent = t("Preview unavailable. Open the source to read this content.");
+    app?.plugins?.plugins?.["orbit-board"]?.reportOnce?.("board.markdown-failed", error);
+  });
   return target;
 }
 

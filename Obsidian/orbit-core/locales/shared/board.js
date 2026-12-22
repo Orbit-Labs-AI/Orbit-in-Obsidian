@@ -42,6 +42,7 @@ module.exports = Object.assign({}, require("./common"), {
   "The action could not be completed.": "无法完成此操作。",
   "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
   "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
+  "Part of this task could not be shown; diagnostics hold the reason.": "这个任务有一部分内容无法显示，原因见诊断记录。",
   "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
   "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
   "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",

@@ -1166,12 +1166,17 @@ class TaskDetailPane {
       for (const sec of [this.documents, this.subtasks, this.prerequisites, this.relatedSection, this.mentions, this.history]) sec.hidden = true;
       return;
     }
-    let drew = false;
+    let drew = false, failed = false;
     for (const [name, sig, draw] of this.sections(ctx)) {
       if (this.drawnSections.get(name) === sig) continue;
-      this.drawnSections.set(name, sig);
-      draw();
+      this.drawnSections.delete(name);
       drew = true;
+      try { draw(); this.drawnSections.set(name, sig); }
+      catch (error) { failed = true; this.plugin.reportOnce?.("board.details-failed", error, { section: name }); }
+    }
+    if (failed) {
+      this.inputs = null;
+      this.host.setStatus(this.banner, this.error || "Part of this task could not be shown; diagnostics hold the reason.", "error");
     }
     if (!drew) return;
     this.pendingFocus = null;
