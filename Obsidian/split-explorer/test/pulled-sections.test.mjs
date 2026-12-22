@@ -141,7 +141,7 @@ test("a page recreated under its old name before the write starts keeps the orig
   const initial = "/Work/spec.md\n";
   const d = await open(t, "maint", { [rules]: initial });
   const queue = Promise.withResolvers();
-  d.plugin.vaultWrite = queue.promise;
+  d.plugin.rules.vaultWrite = queue.promise;
   await d.pull({ "Work/spec.md": null, "Work/New.md": "the spec" }, { settle: false });
   await d.clock.advance(250);
   await d.on(d.app.vault.create("Work/spec.md", "a different page"));

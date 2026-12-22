@@ -312,9 +312,7 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
     plugins: { getPlugin: () => null },
     workspace: {},
   };
-  plugin.vaultText = base;
-  plugin.persistedVaultText = base;
-  plugin.vaultWrite = Promise.resolve(true);
+  plugin.rules.initialize(base);
   plugin.classifier = { setRules: () => {}, invalidate: () => {} };
   plugin.notifyGit = () => {};
   return (async () => {

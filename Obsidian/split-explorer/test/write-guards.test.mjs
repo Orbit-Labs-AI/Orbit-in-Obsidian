@@ -143,9 +143,9 @@ test("a queued drop never moves a replacement or writes a section to it", async 
 test("a rules write in the queue must still be allowed when it reaches disk", async t => {
   for (const scope of ["vault", "device"]) {
     const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }) });
-    const key = scope === "vault" ? "vaultWrite" : "settingsWrite";
     const wait = Promise.withResolvers();
-    d.plugin[key] = wait.promise;
+    if (scope === "vault") d.plugin.rules.vaultWrite = wait.promise;
+    else d.plugin.settingsWrite = wait.promise;
     const save = d.plugin.saveRulesEdit(scope, "/Other", d.plugin.rulesOf(scope));
     identity.state.actor = "bob";
     wait.resolve(true);

@@ -2,14 +2,14 @@
 
 const { Notice, TFile, TFolder } = require('obsidian');
 const { BULK_CONCURRENCY, HISTORY_VERSION, UNDOABLE, YIELD_MS, cancelTimeout, runBounded, scheduleTimeout } = require('./constants');
-const { cleanLines, localDate, nowMs, sameLines, sameValue } = require('./settings-core');
+const { localDate, nowMs, sameValue } = require('./settings-core');
 const { getT } = require('./strings-core');
 const { t: translate } = require('../runtime/i18n');
-const { isLiteralLineFor, joinText, linesForMove, parseRules, renameInRuleText, renameInRules, ruleLinesOf, ruleSection, splitText, vaultRulesForMove } = require('./rules');
+const { ruleSection } = require('./rules');
 const { parentOf } = require('./hidden');
 const { checkOp, inside, movesOf, outermostItems, planDrop, relinkMoved, linkSources, traceOps } = require('./disk-move');
 const { actionableEntry, describeEntry, entriesNewerThan, formatList, formatTime, laterNames, planRevert, planSnapshot, renamedPath, undoneIds } = require('./history');
-const { describe, isNote, isRoot, kindOf, toSection } = require('./classifier');
+const { describe, isNote, isRoot, kindOf } = require('./classifier');
 const { moveVaultItem, removeEmptyFolderOnDisk } = require('./obsidian-hooks');
 
 const isItem = (i) => (i instanceof TFile || i instanceof TFolder) && !isRoot(i);
@@ -42,8 +42,8 @@ function requireChange(reason) {
 }
 
 class MoveEngine {
-  constructor({ app, history, guard, source }) {
-    Object.assign(this, { app, history, guard, source });
+  constructor({ app, history, rules, guard, source }) {
+    Object.assign(this, { app, history, rules, guard, source });
     this.ownMoves = new Set();
     this.moveQueue = Promise.resolve();
   }
@@ -105,49 +105,17 @@ class MoveEngine {
     return enqueue(paste);
   }
 
-  _usesSectionRule(item) {
-    return !isNote(item) || Boolean(this.guard.usesNoteRules());
-  }
-
-  _sectionItem(item) {
-    const desc = describe(item);
-    if (isNote(item) && this._usesSectionRule(item)) desc.legacySection = toSection(this.source.currentProperty(item)?.value);
-    return desc;
-  }
-
   _ruleDropRefusal(items, section, folder) {
     return !this.guard.mayWriteRules() && items.some((i) => this._needsSectionRule(i, section, folder)) ? 'protected' : null;
   }
 
   _needsSectionRule(item, section, folder, to) {
-    if (!this._usesSectionRule(item) || this.source.classifier.sectionOf(item) === section) return false;
+    if (!this.rules._usesSectionRule(item) || this.source.classifier.sectionOf(item) === section) return false;
     if (!folder || folder === item.parent) return true;
-    const dest = this._sectionItem(item);
+    const dest = this.rules._sectionItem(item);
     dest.path = to ?? (isRoot(folder) ? item.name : folder.path + '/' + item.name);
     dest.name = dest.path.split('/').pop();
     return (ruleSection(this.source.classifier.rules, dest) ?? this.source.classifier.sectionOf(folder)) !== section;
-  }
-
-  _moveByRule(item, section, rules = { vault: false, device: false }) {
-    const par = this.source.classifier.fallbackSection(item);
-    const desc = this._sectionItem(item);
-    if (isNote(item)) (rules.notes ??= []).push({ file: item, path: item.path });
-    let dev;
-    if (this.source.settings.moves === 'vault') {
-      const nx = vaultRulesForMove(this.source.vaultText, this.source.settings.rules, desc, section, par);
-      if (nx.text !== this.source.vaultText) {
-        this.source.vaultText = nx.text;
-        rules.vault = true;
-      }
-      dev = nx.device;
-    } else {
-      dev = linesForMove(this.source.settings.rules, desc, section, par, ruleLinesOf(this.source.vaultText));
-    }
-    if (!sameLines(dev, this.source.settings.rules)) {
-      this.source.settings.rules = dev;
-      rules.device = true;
-    }
-    return rules;
   }
 
   _moveNote(file, section, change = null) {
@@ -159,7 +127,7 @@ class MoveEngine {
 
   async _commitMoves(ch, rules, noteMoves, writeNote, relistItems = null, ruleOpts = {}) {
     const had = rules.vault || rules.device;
-    if (had) this.source.saveRuleChanges(ch, { ...rules, ...ruleOpts }, relistItems);
+    if (had) this.rules.saveRuleChanges(ch, { ...rules, ...ruleOpts }, relistItems);
     else if (relistItems?.length) this.source.relist(relistItems, { subtree: true });
     await runBounded(noteMoves, BULK_CONCURRENCY, writeNote);
     if (!had && noteMoves.length) this.source.relist(noteMoves.map((m) => m.file ?? m));
@@ -279,55 +247,6 @@ class MoveEngine {
     } finally {
       this.ownMoves.delete(own);
     }
-  }
-
-  _followMoves(paths = [], expected = null) {
-    const rules = { vault: false, device: false };
-    const device = !expected || sameLines(expected.get('device'), this.source.settings.rules);
-    const vault = !expected || expected.get('vault') === this.source.vaultText;
-    for (const op of paths) {
-      const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
-      const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
-      if (!from || !to) continue;
-      const ls = device ? renameInRules(this.source.settings.rules, from, to) : null;
-      if (ls) {
-        this.source.settings.rules = ls;
-        rules.device = true;
-      }
-      const tx = !vault || this.source.vaultText === null ? null : renameInRuleText(this.source.vaultText, from, to);
-      if (tx !== null) {
-        this.source.vaultText = tx;
-        rules.vault = true;
-      }
-    }
-    if (rules.vault || rules.device) this.source.classifier.setRules(this.source.allRules());
-    return rules;
-  }
-
-  _pruneLines(paths = [], rules = { vault: false, device: false }) {
-    for (const op of paths) {
-      const path = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
-      const item = path && this.source.vaultItem(path);
-      if (!item) continue;
-      const own = this._sectionItem(item);
-      const fb = this.source.classifier.fallbackSection(item);
-      const sec = (ls) => ruleSection(parseRules(ls), own) ?? fb;
-      const v = splitText(this.source.vaultText);
-      const d = [...this.source.settings.rules];
-      const all = [...v, ...d];
-      const named = (l) => isLiteralLineFor(l, path);
-      if (!all.some(named) || sec(all.filter((l) => !named(l))) !== sec(all)) continue;
-      if (v.some(named)) {
-        this.source.vaultText = joinText(v.filter((l) => !named(l)), this.source.vaultText);
-        rules.vault = true;
-      }
-      if (d.some(named)) {
-        this.source.settings.rules = d.filter((l) => !named(l));
-        rules.device = true;
-      }
-      this.source.classifier.setRules(this.source.allRules());
-    }
-    return rules;
   }
 
   _moveTarget(items, target, archive) {
@@ -453,20 +372,20 @@ class MoveEngine {
       for (const c of revert?.changes ?? prepared?.rules ?? []) {
         if (c.kind === 'property') {
           if (sameValue(c.after, this.history.currentState().property(moved(c.path)))) ch.properties.push(c);
-        } else if (sameValue(c.after, this.source.rulesOf(c.kind))) {
+        } else if (sameValue(c.after, this.rules.rulesOf(c.kind))) {
           ch.rules.push({ change: c, saved: Promise.resolve(true) });
           applied.set(c.kind, c.after);
-        } else if (sameValue(c.before, this.source.rulesOf(c.kind))) prior.set(c.kind, c.before);
+        } else if (sameValue(c.before, this.rules.rulesOf(c.kind))) prior.set(c.kind, c.before);
       }
       if (!denied) {
-        const rules = this._followMoves(paths, revert ? prior : null);
+        const rules = this.rules._followMoves(paths, revert ? prior : null);
         if (revert) {
-          const waiting = this._followMoves(revert.remaining, applied);
+          const waiting = this.rules._followMoves(revert.remaining, applied);
           rules.vault ||= waiting.vault;
           rules.device ||= waiting.device;
           rules.allowMerge = false;
         }
-        this.source.saveRuleChanges(ch, rules);
+        this.rules.saveRuleChanges(ch, rules);
       }
       const changes = await this.history._completedChanges(ch);
       if (this.source.unloading || ch.failed) {
@@ -550,21 +469,21 @@ class MoveEngine {
     }
     if (this.source._followHidden(change.paths)) await this.source.persistSettings();
     change.links = await this.relinkMoves(change);
-    change.vault = this.source.vaultText;
-    change.device = [...this.source.settings.rules];
+    change.vault = this.rules.rulesOf('vault');
+    change.device = this.rules.rulesOf('device');
     const locked = !this.guard.mayWriteRules();
-    const rules = locked ? { vault: false, device: false } : this._followMoves(change.paths);
+    const rules = locked ? { vault: false, device: false } : this.rules._followMoves(change.paths);
     const placed = candidates.filter((i) => i.file && i.file === this.source.vaultItem(i.to)
       && (i.to === i.path || change.paths.some((o) => o.kind === 'path' && o.to === i.to)));
     if (!rules.vault && !rules.device) this.source.classifier.forgetMany(placed.map((x) => x.file));
-    if (!locked) this._pruneLines(change.paths, rules);
+    if (!locked) this.rules._pruneLines(change.paths, rules);
     const noteMoves = [];
     const notes = new Set();
     if (section) {
       for (const { file } of placed) {
         if (this.source.classifier.sectionOf(file) === section) continue;
-        if (!this._usesSectionRule(file)) noteMoves.push({ file, section });
-        else if (!locked) this._moveByRule(file, section, rules);
+        if (!this.rules._usesSectionRule(file)) noteMoves.push({ file, section });
+        else if (!locked) this.rules._moveByRule(file, section, rules);
       }
     }
     if (!this.guard.usesNoteRules()) for (const { file } of placed) {
@@ -578,7 +497,7 @@ class MoveEngine {
         && !this.guard.mayChange('edit', f, null, { quiet: true })) noteMoves.push({ file: f, section: own });
     }
     const preparing = change.journal?.append({
-      rules: ['vault', 'device'].filter((kind) => rules[kind]).map((kind) => ({ kind, before: change[kind], after: this.source.rulesOf(kind) })),
+      rules: ['vault', 'device'].filter((kind) => rules[kind]).map((kind) => ({ kind, before: change[kind], after: this.rules.rulesOf(kind) })),
       links: change.links,
     }).catch((err) => this._journalError(err));
     await this._commitMoves(change, rules, noteMoves, ({ file, section: s }) => this._moveNote(file, s, change), placed.map((x) => x.file));
@@ -597,7 +516,7 @@ class MoveEngine {
   }
 
   _sectionRefusal(items, opts = {}) {
-    return this._markRefusal(items, opts) || (items.some((i) => this._usesSectionRule(i)) && !this.guard.mayWriteRules() ? 'protected' : null);
+    return this._markRefusal(items, opts) || (items.some((i) => this.rules._usesSectionRule(i)) && !this.guard.mayWriteRules() ? 'protected' : null);
   }
 
   _markRefusal(items, opts = {}) {
@@ -612,8 +531,8 @@ class MoveEngine {
     const notes = [];
     const rules = { vault: false, device: false };
     for (const i of items) {
-      if (!this._usesSectionRule(i)) notes.push(i);
-      else this._moveByRule(i, section, rules);
+      if (!this.rules._usesSectionRule(i)) notes.push(i);
+      else this.rules._moveByRule(i, section, rules);
     }
     await this._commitMoves(ch, rules, notes, (f) => this._moveNote(f, section, ch), rules.vault || rules.device ? items : null);
     return this.history.endChange(ch, { type, section, items: moved });
@@ -907,8 +826,8 @@ class MoveEngine {
     }
     if (!moved.length) return [];
     const ch = this.history.beginChange();
-    const rules = this._followMoves(moved.reverse(), expected);
-    this.source.saveRuleChanges(ch, { ...rules, allowMerge: false });
+    const rules = this.rules._followMoves(moved.reverse(), expected);
+    this.rules.saveRuleChanges(ch, { ...rules, allowMerge: false });
     return this.history._completedChanges(ch);
   }
 
@@ -927,8 +846,8 @@ class MoveEngine {
 
   async _runPlan(plan, sources, entry = null) {
     const t = getT();
-    await Promise.all([this.source.vaultWrite, ...this.source.writes.values()]);
-    await this.source.loadVaultRules();
+    await Promise.all([this.rules.whenWritten(), ...this.source.writes.values()]);
+    await this.rules.loadVaultRules();
     if (!this._planCurrent(plan, sources)) return null;
     const ch = this.history.beginChange();
     if (entry && plan.ops?.length && !await this._beginJournal(ch, plan, entry, sources)) return null;
@@ -936,10 +855,10 @@ class MoveEngine {
     const rules = { vault: false, device: false };
     for (const i of plan.changes) {
       if (i.kind === 'vault') {
-        this.source.vaultText = i.after ?? '';
+        this.rules.stageVault(i.after ?? '');
         rules.vault = true;
       } else if (i.kind === 'device') {
-        this.source.settings.rules = cleanLines(i.after);
+        this.rules.stageDevice(i.after);
         rules.device = true;
       } else if (i.kind === 'property') {
         const f = this.source.vaultItem(i.path);

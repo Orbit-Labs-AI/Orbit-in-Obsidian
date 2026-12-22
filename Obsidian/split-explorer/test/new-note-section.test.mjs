@@ -64,9 +64,9 @@ test("members cannot bypass locked section rules with a note, but can move into 
 test("a section rule waits for the page edit check at save time, not only when the command starts", async t => {
   for (const moves of ["vault", "device"]) {
     const { d, identity } = await team(t, { identity: identityWith({ actor: "maint" }), settings: { moves } });
-    const key = moves === "vault" ? "vaultWrite" : "settingsWrite";
     const wait = Promise.withResolvers();
-    d.plugin[key] = wait.promise;
+    if (moves === "vault") d.plugin.rules.vaultWrite = wait.promise;
+    else d.plugin.settingsWrite = wait.promise;
     const save = d.plugin.moveItems(d.items("Work/a.md"), "agent");
     const api = identity.plugin.api.access;
     const can = api.can;
