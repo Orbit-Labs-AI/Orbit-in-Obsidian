@@ -182,9 +182,7 @@ function installPeleWrapper(plugin, pele) {
   }
   const mount = (el, text, opts) => {
     if (plugin.unloaded) return pele.mount(el, text, opts);
-    const handle = new DiagramHandle(plugin, el, text, opts);
-    plugin.handles.set(el, handle);
-    return handle;
+    return new DiagramHandle(plugin, el, text, opts);
   };
   const render = (text, opts) => {
     if (plugin.unloaded || !canCache(text, opts)) return pele.render(text, opts);
@@ -231,13 +229,20 @@ class DiagramHandle {
   constructor(plugin, element, text, opts) {
     Object.assign(this, { plugin, element, given: opts || {}, inner: null });
     this.options = this.wrapOpts(opts);
-    plugin.mountedHandles?.add(this);
+    plugin.handles.get(element)?.destroy();
     if (plugin.deferrable(element)) {
       this.pending = text;
       plugin.defer(this);
     } else {
       this.begin(text);
+      if (element.isConnected) plugin.mountedHandles.add(this);
     }
+    plugin.handles.set(element, this);
+  }
+
+  live() {
+    return !this.destroyed && !this.plugin.unloaded && this.element.isConnected
+      && this.plugin.handles.get(this.element) === this;
   }
 
   wrapOpts(opts = {}) {
@@ -295,7 +300,7 @@ class DiagramHandle {
   }
 
   start() {
-    if (this.destroyed) return;
+    if (!this.live()) return;
     if (this.pending !== undefined) {
       this.plugin.undefer(this);
       try {
@@ -320,11 +325,13 @@ class DiagramHandle {
 
   update(text, opts) {
     const plugin = this.plugin;
+    if (this.destroyed && !plugin.unloaded) return;
     if (opts) {
       this.given = opts;
       this.options = this.wrapOpts(opts);
     }
     if (!this.inner) {
+      if (plugin.unloaded) return this.begin(text);
       this.pending = text;
       if (this.failure !== undefined) {
         this.failure = undefined;
@@ -344,16 +351,18 @@ class DiagramHandle {
   }
 
   restyle() {
+    if (!this.live() || !this.inner) return;
     this.stale = false;
-    if (!this.inner) return;
     if (this.heatmap) this.inner.update(this.source, this.options);
     else this.update(this.source);
   }
 
   refresh() {
+    if (this.destroyed && !this.inner) return;
+    if (this.live()) this.plugin.mountedHandles.add(this);
     if (!this.inner) {
       if (this.failure === undefined) {
-        if (this.plugin.unloaded) this.start();
+        if (this.plugin.unloaded) this.begin(this.pending);
         else this.plugin.defer(this);
       }
       return;
@@ -366,7 +375,10 @@ class DiagramHandle {
     this.destroyed = true;
     this.plugin.undefer(this);
     this.plugin.mountedHandles?.delete(this);
-    this.inner?.destroy();
+    if (this.plugin.handles.get(this.element) === this) this.plugin.handles.delete(this.element);
+    const inner = this.inner;
+    this.inner = null;
+    inner?.destroy();
   }
 }
 
@@ -515,6 +527,7 @@ class DiagramsPlugin extends Plugin {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     this.lifetime?.abort();
+    this.restyles?.abort();
     this.cancelQueuedFrame?.();
     this.cancelThemeFrame?.();
     if (this.peleMode) {
@@ -747,13 +760,15 @@ class DiagramsPlugin extends Plugin {
       if (entry.isIntersecting) near.set(handle, distFromView(entry.boundingClientRect, height));
       else near.delete(handle);
     }
-    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => h.start());
+    if (near.size) this.inSlices(win, [...near].sort((a, b) => a[1] - b[1]).map(([h]) => h), (h) => {
+      if (this.deferred.get(h.element) === h && winOf(h.element) === win) h.start();
+    });
   }
 
-  inSlices(win, handles, step) {
+  inSlices(win, handles, step, signal = this.lifetime.signal) {
     if (this.unloaded || !handles.length) return Promise.resolve();
     const fail = (err) => warn(this, 'mount-error', { engine: 'pele', name: err?.name });
-    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal: this.lifetime.signal }).catch(fail);
+    return frame().sliceWork(handles, (h) => { try { step(h); } catch (err) { fail(err); } }, { win, signal }).catch(fail);
   }
 
   pruneSoon() {
@@ -766,7 +781,11 @@ class DiagramsPlugin extends Plugin {
 
   pruneDeferred() {
     for (const [el, handle] of [...this.deferred]) if (!el.isConnected) this.undefer(handle);
-    for (const h of [...this.mountedHandles]) if (!this.deferred.has(h.element) && !h.element?.isConnected) this.mountedHandles.delete(h);
+    for (const h of [...this.mountedHandles]) {
+      if (this.deferred.has(h.element) || h.element?.isConnected) continue;
+      if (h.heatmap) h.inner?.park();
+      this.mountedHandles.delete(h);
+    }
   }
 
   undefer(handle) {
@@ -942,6 +961,7 @@ class DiagramsPlugin extends Plugin {
   restyleAll(all) {
     this.styleVersion += 1;
     if (this.unloaded) return;
+    const run = (this.restyles ||= frame().createRenderRun()).begin();
     const now = new Map();
     let unknown = false;
     for (const doc of this.documents()) {
@@ -952,6 +972,7 @@ class DiagramsPlugin extends Plugin {
           continue;
         }
         if (!handle.inner) continue;
+        this.mountedHandles.add(handle);
         if (this.deferrable(div) && !onScreen(div)) {
           handle.stale = true;
           this.defer(handle);
@@ -962,7 +983,9 @@ class DiagramsPlugin extends Plugin {
         now.get(win).push(handle);
       }
     }
-    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => handle.restyle());
+    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => {
+      if (this.mountedHandles.has(handle) && winOf(handle.element) === win) handle.restyle();
+    }, run.signal);
     if (unknown && this.peleWrapped) this.claim();
   }
 
