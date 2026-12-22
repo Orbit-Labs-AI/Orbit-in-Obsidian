@@ -506,7 +506,8 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   f.api.comments = { version: 1, documents: () => allowed ? [{ path: markdownView.file.path }] : [], query: () => [{ kind: "document", resolved: false }] };
   f.app.workspace.getLeavesOfType = type => type === "markdown" ? [{ view: markdownView }] : [];
   f.app.workspace.getActiveViewOfType = () => markdownView; f.app.workspace.onLayoutReady = callback => callback();
-  const plugin = new Comments(); plugin.app = f.app; plugin.load(); const commands = [];
+  const plugin = new Comments(); plugin.app = f.app; plugin.manifest = require("../../orbit-comments/manifest.json");
+  plugin.load(); const commands = [];
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   require("../../orbit-core/runtime/startup").startupScheduler(f.app).signal("identity:journal");
