@@ -5,7 +5,7 @@ const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { digest } = require("../orbit-core/markdown/markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, chosenHint, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, chosenHint, hintsCacheKey, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const { place } = require("./store-layout");
@@ -32,7 +32,7 @@ const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}
 const LOC_FIELDS = ["status", "path", "documentHash", "from", "to", "line", "lastLine", "exact", "strong", "deleted", "quote", "at", "by", "via", "mode"];
 const TOPIC_LINK_FIELDS = ["documentId", "taskId", "decisionId", "parentId"];
 const SERVICE_MAPS = [
-  "bindings", "locations", "removedHints", "hintKeys", "hintQueue", "hintWritten",
+  "bindings", "locations", "removedHints", "hintQueue", "hintWritten",
   "confirmations", "lastLines", "chosen", "lifecycleWrites", "pathTopics", "shownTexts", "capturedRanges", "fileTextCache", "misplaced",
 ];
 
@@ -149,7 +149,7 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    const events = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle", "orbit-history-source:changed"];
+    const events = [require("../orbit-core/collab/document-store").DOCUMENTS_CHANGED, "orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle", "orbit-history-source:changed"];
     this.refs = events.map(ev => this.app.workspace.on(ev, () => this.schedule()));
     const v = this.app.vault;
     if (typeof v?.on === "function") {
@@ -214,12 +214,9 @@ class CommentsService {
     return paths;
   }
 
-  hintsKey(id) {
-    const rev = this.hints.revision(id), known = this.hintKeys.get(id);
-    if (known?.revision === rev) return known.key;
-    const key = this.hints.get(id).map(h => `${h.writer}/${h.device}/${h.at}/${h.anchorHash}/${h.documentHash}/${h.from}/${h.to}/${h.source}`).sort().join("|");
-    this.hintKeys.set(id, { revision: rev, key });
-    return key;
+  placementBasis(root, doc, memberSet = null) {
+    const hints = this.hintsFor(root, doc, memberSet), base = hintsCacheKey(hints), ext = this.extensionOf(root);
+    return { hints, base, ext, key: ext ? `${base}:${ext.key}` : base };
   }
 
   hintRemovedElsewhere(h) {
@@ -367,7 +364,8 @@ class CommentsService {
       return del ? { status: "deleted", path: del.path, at: del.at, by: del.by } : { status: found.status };
     }
     const c = this.locations.get(id);
-    if (!c || c.documentHash !== found.doc.source.documentHash || c.path !== found.doc.source.path || c.anchor !== anchorIdentity(root.values.anchor)) {
+    if (!c || c.documentHash !== found.doc.source.documentHash || c.path !== found.doc.source.path || c.anchor !== anchorIdentity(root.values.anchor)
+      || c.key !== this.placementBasis(root, found.doc).key) {
       return { status: "pending", path: found.doc.source.path };
     }
     return published(c);
@@ -381,6 +379,7 @@ class CommentsService {
   hintsFor(root, doc, memberSet = null) {
     const raw = this.hints.get(root.id);
     if (!raw.length) return raw;
+    if (!this.workspace.documentPolicyCurrent(doc.source.path)) return [];
     const key = root.values.anchor?.documentKey || "";
     const allowed = memberSet || this.memberIds();
     return raw.filter(h => (!key || !h.documentKey || h.documentKey === key) && (!allowed || allowed.has(h.writer)) && canEdit(doc, h.writer));
@@ -412,14 +411,14 @@ class CommentsService {
         this.pending = false;
         if (!this.healthy() || !this.sourcesReady()) return;
         if (this.hints.failed) void this.hints.load();
-        const { roots } = this.index(), memberSet = this.memberIds(), members = memberSet ? [...memberSet].join(",") : "";
+        const { roots } = this.index(), memberSet = this.memberIds();
         const docLookup = this.buildDocLookup(), shown = this.visiblePaths(), started = Date.now(), onScreen = [], elsewhere = [];
         for (const root of roots) {
           if (this.disposed) return;
           const f = this.locate(root.id, root.values.anchor, docLookup);
           if (f.doc) (shown.has(f.doc.source.path) ? onScreen : elsewhere).push({ root, doc: f.doc });
         }
-        const pass = { next: new Map(), texts: new Map(), paths: new Map(), unreadable: new Set(), read: 0, rebuilt: false, members, memberSet };
+        const pass = { next: new Map(), texts: new Map(), paths: new Map(), unreadable: new Set(), read: 0, rebuilt: false, memberSet };
         if (!await this.resolveThreads(onScreen, pass)) return;
         if (onScreen.length && elsewhere.length) this.publishLocations(pass, true);
         if (!await this.resolveThreads(elsewhere, pass)) return;
@@ -491,26 +490,24 @@ class CommentsService {
 
   async placeThread(root, doc, pass) {
     const path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
-    const mark = this.followerOf()?.mark(root.id) || "", ext = this.extensionOf(root);
-    const base = `${this.hintsKey(root.id)}:${pass.members}`;
-    const key = ext ? `${base}:${ext.key}` : base, anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
+    const mark = this.followerOf()?.mark(root.id) || "", anchorId = anchorIdentity(anchor), cached = this.locations.get(root.id);
+    const { hints, base, ext, key } = this.placementBasis(root, doc, pass.memberSet);
     const waiting = ext && !ext.range && ext.key.startsWith("?");
     const keyHit = cached?.key === key || (waiting && (cached?.key === base || cached?.key === `${base}:${ext.key.slice(1)}`));
     const same = cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorId && keyHit;
     if (same && (cached.mark === mark || (!mark && cached.mark && cached.follow))) {
       pass.next.set(root.id, cached);
-      if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, pass.memberSet);
+      if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, hints);
       return;
     }
     const text = await this.noteText(doc, pass);
     if (!text || !this.healthy() || !this.validDocument(doc) || text.hash !== doc.source.documentHash) return this.keepPlace(root, path, pass);
-    const hints = this.hintsFor(root, doc, pass.memberSet);
     const result = this.placeIn(root, text.raw, text.hash, hints, ext), final = await this.followed(root, doc, text, result, hints);
     if (!this.healthy() || (!final && same && cached.follow)) return this.keepPlace(root, path, pass);
     const res = final || result;
     if (res.status === "attached") this.lastLines.set(root.id, res.line);
     else res.lastLine = res.fallback ? res.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
-    if (final) this.confirm(root, res, doc, text.hash, pass.memberSet, hints);
+    if (final) this.confirm(root, res, doc, text.hash, hints);
     else this.clearConfirmation(root.id);
     pass.next.set(root.id, Object.freeze({ ...res, path, documentHash: text.hash, anchor: anchorId, key, mark: final ? mark : null }));
     pass.rebuilt = true;
@@ -556,9 +553,9 @@ class CommentsService {
     }
     const root = this.comment(values.documentId);
     if (!root || root.values.anchor?.kind !== "range") return captureOrigin(raw, { state: "document" });
-    const hash = digest(raw), c = this.locations.get(root.id);
-    const place = c?.documentHash === hash && c.anchor === anchorIdentity(root.values.anchor)
-      ? c : this.placeIn(root, raw, hash, this.hintsFor(root, doc));
+    const hash = digest(raw), c = this.locations.get(root.id), { hints, key, ext } = this.placementBasis(root, doc);
+    const place = c?.documentHash === hash && c.anchor === anchorIdentity(root.values.anchor) && c.key === key
+      ? c : this.placeIn(root, raw, hash, hints, ext);
     return place.status === "attached" && place.to > place.from
       ? captureOrigin(raw, { state: "range", from: place.from, to: place.to })
       : captureOrigin(raw, { state: "detached", line: place.fallback?.line ?? this.lastLines.get(root.id) ?? 0 });
@@ -610,7 +607,7 @@ class CommentsService {
     const actor = this.actor(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
     const listing = this.index(), now = Date.now(), members = this.memberIds();
-    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${actor}:${device}:${this.formerDevice || ""}:${members ? [...members].join(",") : ""}`;
+    const cleanKey = `${this.hints.version}:${listing.commentsRevision}:${this.workspace.documentsRevision}:${actor}:${device}:${this.formerDevice || ""}:${members ? [...members].join(",") : ""}`;
     if (cleanKey === this.cleanKey && now < this.cleanRecheckAt) return;
     this.cleaning = true;
     let removed = false, recheckAt = now + DAY;
@@ -623,6 +620,7 @@ class CommentsService {
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
         const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
+        if (doc && !this.workspace.documentPolicyCurrent(doc.source.path)) { recheckAt = 0; continue; }
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
         if (undoable && Number.isFinite(hiddenAt)) recheckAt = Math.min(recheckAt, hiddenAt + UNDO_MS + 1);
@@ -634,9 +632,18 @@ class CommentsService {
           const before = m => own || (Number.isFinite(m) && Number.isFinite(at) && at < m);
           const aged = Number.isFinite(at) && now - at > 30 * DAY;
           const obsolete = root ? !rev || (rev !== h.anchorHash && (before(revAt) || aged)) : hidden ? !undoable && (before(hiddenAt) || aged) : !cold && aged;
-          const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || (chosen !== undefined && h.anchorHash === rev && h.at < chosen);
+          const superseded = chosen !== undefined && h.anchorHash === rev && h.at < chosen;
+          const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || superseded;
           const retired = Boolean(known) && !known.has(`${h.writer}\0${h.device}`) && aged;
-          if ((obsolete || settled || retired) && !this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false, expected: h })) removed = true;
+          if (!obsolete && !settled && !retired) continue;
+          const current = () => {
+            if (!superseded) return true;
+            const live = this.comment(id), roster = this.memberIds();
+            return this.healthy() && roster && live && !conflict(live) && anchorIdentity(live.values.anchor) === rev
+              && this.locate(id, live.values.anchor).doc === doc && chosenHint(this.hintsFor(live, doc, roster), rev)?.at > h.at;
+          };
+          if (!this.disposed && await this.hints.remove(id, h.writer, h.device, { notify: false, expected: h, current })) removed = true;
+          else recheckAt = 0;
         }
       }
       if (removed && !this.disposed) this.schedule();
@@ -683,12 +690,12 @@ class CommentsService {
     return new Date(Math.min(Math.max(now, newest + 1), now + DAY)).toISOString();
   }
 
-  confirm(root, res, doc, hash, memberSet = null, preHints = null) {
+  confirm(root, res, doc, hash, hints) {
     const dev = this.deviceId();
     const recent = this.hints.get(root.id).some(h => h.device !== dev && Date.now() - Date.parse(h.at) < 600000);
     if (res.status !== "attached" || res.exact || !res.strong || recent || root.values.resolved
       || root.values.anchor?.kind !== "range" || root.values.owner !== this.actor()
-      || this.reproducible(root, doc, res, preHints || this.hintsFor(root, doc, memberSet))) {
+      || this.reproducible(root, doc, res, hints)) {
       this.clearConfirmation(root.id);
       return;
     }
@@ -727,7 +734,7 @@ class CommentsService {
     const root = this.comment(id);
     if (!root || conflict(root) || anchorIdentity(root.values.anchor) !== intent.anchor) return false;
     const live = this.locate(id, root.values.anchor).doc;
-    return live?.file === doc.file && live.source.path === doc.source.path && canEdit(live, intent.actor);
+    return live?.file === doc.file && live.source.path === doc.source.path && this.workspace.documentPolicyCurrent(live.source.path) && canEdit(live, intent.actor);
   }
 
   queueHint(id, target, delay) {

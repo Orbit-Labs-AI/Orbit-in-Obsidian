@@ -187,6 +187,74 @@ test("a device never deletes another device's hint for a thread that its own jou
   assert.deepEqual(hintNames(vault, root.id), [hintPath(root.id, "alice", "aaaaaaaa")]);
 });
 
+async function pageWithChoices(t) {
+  const path = "Notes/a.md", raw = "---\nOwner: alice\n---\nOriginal\nFirst choice\nSecond choice\n";
+  const vault = sharedVault({ [path]: raw }), alice = device(vault, { members: ["alice", "bob", "carol"].map(id => ({ id })) });
+  const policy = { state: "ready", revision: "", permission: "team", editors: [] };
+  t.after(require("../../orbit-core/runtime/shared").registerShared(alice.app, "taskStore", {
+    get state() { return policy.state; },
+    read: (name, facts) => ({ ...facts, ...policy }),
+  }));
+  const span = quote => ({ from: raw.indexOf(quote), to: raw.indexOf(quote) + quote.length });
+  const { id, values: { anchor } } = await documentThread(alice, vault, span("Original"));
+  const { comments, workspace } = alice, at = Date.now();
+  const choose = (writer, device, quote, offset) => comments.hints.write(makeHint({
+    topicId: id, writer, device, source: "selected", anchor, path, raw, ...span(quote), at: new Date(at + offset).toISOString(),
+  }));
+  await choose("bob", "aaaaaaaa", "First choice", 0);
+  const later = () => choose("carol", "bbbbbbbb", "Second choice", 1);
+  const scan = async () => { workspace.documentsChanged([path]); await workspace.scan(); await comments.refresh(); };
+  return { vault, comments, id, policy, later, scan, first: hintPath(id, "bob", "aaaaaaaa") };
+}
+
+test("a queued comment position cannot be saved after the page policy changes ahead of the index", async t => {
+  const { vault, bob, id, map } = await rangeChange();
+  const policy = { state: "ready", revision: "", permission: "team" };
+  t.after(require("../../orbit-core/runtime/shared").registerShared(bob.app, "taskStore", { read: () => policy }));
+  const read = bob.app.vault.read;
+  bob.app.vault.read = file => {
+    Object.assign(policy, { revision: "restricted", permission: "owner" });
+    return read(file);
+  };
+  assert.equal(await map(), false);
+  assert.equal(hintNames(vault, id).length, 0);
+});
+
+test("cached comment positions follow page rights even when neither the note nor the roster changes", async t => {
+  const { comments, id, policy, scan } = await pageWithChoices(t);
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "First choice");
+  Object.assign(policy, { permission: "owner", revision: "owner" });
+  await scan();
+  assert.equal(comments.location(id).quote, "Original");
+  Object.assign(policy, { permission: "participants", editors: ["bob"], revision: "bob" });
+  await scan();
+  assert.equal(comments.location(id).quote, "First choice");
+});
+
+for (const phase of ["loading", "outdated", "removing"]) test("a newer choice cannot erase the only eligible range while page rights are " + phase, async t => {
+  const { comments, id, policy, scan, vault, first, later } = await pageWithChoices(t);
+  await later();
+  const restrict = () => Object.assign(policy, { state: "ready", permission: "participants", editors: ["bob"], revision: "bob" });
+  if (phase === "loading") policy.state = "loading";
+  if (phase === "outdated") restrict();
+  if (phase === "removing") {
+    const exists = vault.adapter.exists;
+    t.mock.method(vault.adapter, "exists", async path => { if (path === first && !policy.revision) restrict(); return exists(path); });
+  }
+  await comments.cleanHints();
+  assert.ok(vault.files.has(first));
+  restrict();
+  await scan();
+  assert.equal(comments.location(id).quote, "First choice");
+  Object.assign(policy, { permission: "team", revision: "all" });
+  await scan();
+  await comments.cleanHints();
+  await comments.refresh();
+  assert.equal(comments.location(id).quote, "Second choice");
+  assert.ok(!vault.files.has(first), "the newer choice now counts");
+});
+
 test("a later selection from a former editor cannot retire a current editor's shared choice", async () => {
   for (const members of [[{ id: "alice" }, { id: "bob" }], []]) {
     const path = "Notes/a.md", raw = "开头。\n\n最初的段落。\n\n有效的选择。\n\n已离开团队的选择。\n\n结尾。\n";
