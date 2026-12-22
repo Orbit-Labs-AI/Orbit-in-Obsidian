@@ -549,6 +549,6 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 
 module.exports = {
   ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, REVIEW_KEYS, AGENT_ID, PAGE_TYPES,
-  ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
+  rank, ordered, reorder, kindOf, migrate, missing, login, person, boardKindOf, agentLabel, pageType, pageProperties,
   normalizeValues, span, parse, readValue, serialize, plan, REFUSALS,
 };

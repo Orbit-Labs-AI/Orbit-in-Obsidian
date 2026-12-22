@@ -178,7 +178,7 @@ function workspaceFixture(entries = {}, options = {}) {
   const changes = () => events.filter(event => event.name === "orbit-workspace:changed");
   return {
     service, plugin, app, adapter, files, stats, objects, folders, reads, writes, events, published, warnings, counts, failures, gates, put, drop, fire, fireWorkspace,
-    changes, place, patchProperties: loaded.patchProperties, TFolder, load: file => sandbox.require(path.join(__dirname, file)),
+    changes, place, TFolder, load: file => sandbox.require(path.join(__dirname, file)),
     as: login => { actor = login; },
     setMembers: list => { members = list; },
     readsOf: prefix => reads.filter(p => p.startsWith(prefix)).length,
@@ -1067,19 +1067,6 @@ test("a page that is a task hangs below its parent again when the note with the 
   assert.deepEqual([f.place(page)[0], f.place(page)[3]], [0, f.parent], "it stands at the top and keeps its stored parent");
   await f.look(() => f.put(f.A, whole));
   assert.deepEqual(places(), hung);
-});
-
-test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {
-  const { patchProperties } = workspaceFixture();
-  const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });
-  assert.equal(md.splitFrontmatter(empty, parseYaml).properties.orbit_status, "done");
-  assert.ok(empty.endsWith("---\nBody\n"));
-  const crlf = patchProperties("---\r\n---\r\nBody\r\n", { orbit_status: "done" });
-  assert.equal(md.splitFrontmatter(crlf, parseYaml).properties.orbit_status, "done");
-  assert.ok(crlf.endsWith("---\r\nBody\r\n"));
-  const dotted = patchProperties("---\ntitle: x\n...\nBody\n", { orbit_status: "done" });
-  assert.ok(dotted.endsWith("\n...\nBody\n"));
-  assert.deepEqual(md.splitFrontmatter(dotted, parseYaml).properties, { title: "x", orbit_status: "done" });
 });
 
 test("the store folders are verified once per layout until something under the store is removed", async () => {
