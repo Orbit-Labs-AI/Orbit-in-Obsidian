@@ -10,8 +10,9 @@ const { reviewsByDecision, journalListing, decisionRecords } = require("../../or
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
-const { decisionBlock, editRefusal } = require("./blocks");
-const { needLive, ownerGate, writeTiebreak, writeOwner, EXPIRED_DRAFT } = require("./owner-gate");
+const { decisionBlock, checkPlacement } = require("./blocks");
+const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../../orbit-core/storage/open-editor");
+const { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -473,16 +474,22 @@ class DecisionRequests {
     const start = req.start !== false;
     ok(!start || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "closesAt must be in the future.");
     try { checkTask(api, values.taskId); } catch (e) { throw coded("invalid", e.message); }
-    let file = null, mention = "";
+    const id = newId(), actor = api.getActor();
+    let file = null, mention = "", placed;
+    const saveNote = async () => need(await saveOpenNote(this.app, file) !== "changed", "stale", OPEN_NOTE_CHANGED);
+    const check = () => {
+      need(file.path === req.insert.path && this.insertTarget(req.insert) === file, "stale", OPEN_NOTE_CHANGED);
+      checkPlacement(this.app, file.path, { exempt: this.mentionGoesOut(mention, placed) });
+    };
+    const place = text => placeBlock(text, req.insert, { block: decisionBlock(id), mention });
     if (req.insert !== undefined) {
       file = this.insertTarget(req.insert);
       mention = this.mentionLine(req.mention);
-      const placed = placeBlock(await this.app.vault.read(file), req.insert, { block: decisionBlock(newId()), mention });
-      const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
-      if (refusal) throw refusal;
+      checkPlacement(this.app, file.path, { exempt: true });
+      await saveNote();
+      placed = place(await this.app.vault.read(file));
     } else ok(req.mention === undefined, "mention needs insert: the @ line goes into the page, right above the block.");
-    const id = newId();
-    await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
+    await writeNewDecision(this, api, actor, id, { ...values, status: start ? "open" : "draft" }, file ? check : null);
     if (!file) {
       let path = "", line = 0;
       try { path = await this.saveReference(id); }
@@ -491,8 +498,16 @@ class DecisionRequests {
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
-    try { await this.app.vault.process(file, s => { const placed = placeBlock(s, req.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; }); }
-    catch (err) {
+    try {
+      await saveNote();
+      await this.app.vault.process(file, text => {
+        needActor(this, api, actor);
+        placed = place(text);
+        check();
+        line = placed.line;
+        return placed.text;
+      });
+    } catch (err) {
       let reference = "";
       try { reference = await this.saveReference(id); } catch {}
       throw coded(

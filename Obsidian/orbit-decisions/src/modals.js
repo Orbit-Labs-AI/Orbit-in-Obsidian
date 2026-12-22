@@ -375,15 +375,13 @@ class CreateDecisionModal extends Modal {
   async create() {
     if (this.busy || this.createdId) return;
     const def = this.definition();
-    this.source?.assertCurrent();
     this.busy = true;
     try {
       const api = P.requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
-      this.source?.assertCurrent();
       V.checkTask(api, def.taskId);
       const id = newId();
-      const record = await P.queued(this.plugin, () => api.mutate("decision", id, def));
+      const record = await require("./owner-gate").writeNewDecision(this.plugin, api, this.actor, id, def, this.source?.assertCurrent);
       this.createdId = id;
       this.finish(record);
       if (!this.opened || !this.plugin.active) {

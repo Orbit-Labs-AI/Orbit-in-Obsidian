@@ -43,7 +43,6 @@ const SLASH = [
   { id: "decision", names: ["decision", "决策"], title: "New decision…", note: "Every setting in one dialog", icon: "scale" },
 ];
 const slashMatches = q => SLASH.filter(c => c.names.some(n => n.startsWith(String(q || "").toLowerCase())));
-const NOTE_CHANGED = "The original note or editor changed. Nothing was inserted into another note.";
 const LIST_REASONS = { few: "it needs at least two items", nesting: "the list levels are unclear", outside: "other text is selected" };
 
 class DecisionSlashSuggest extends EditorSuggest {
@@ -79,9 +78,10 @@ class DecisionSlashSuggest extends EditorSuggest {
     void this.plugin.guard(() => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       must(view && view.editor === ctx.editor, "Return to the original Markdown editor.");
-      const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource } = notes();
+      const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource, checkPlacement, NOTE_CHANGED } = notes();
       const current = this.onTrigger(ctx.editor.getCursor(), ctx.editor, view.file);
       must(view.file === ctx.file && current && current.start.line === ctx.start.line && current.start.ch === ctx.start.ch && current.query === ctx.query, NOTE_CHANGED);
+      checkPlacement(this.app, view.file.path, { exempt: true });
       ctx.editor.replaceRange("", current.start, current.end);
       ctx.editor.setCursor(ctx.start);
       const lineText = ctx.editor.getLine(ctx.start.line) || "", empty = !splitLinePrefix(lineText).body.trim();
@@ -283,7 +283,7 @@ class OrbitDecisionsPlugin extends Plugin {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
       const { effective, voteState, teamOf, endPlan, tieBreakerOf, stable } = views();
       const planned = () => {
-        must(this.active && requireIdentity(this.app, me) === api, "Orbit Identity reloaded during this action. Review and try again.");
+        gates().needActor(this, api, me);
         const now = Date.now(), cur = api.get("decision", id), state = voteState(api, cur, now);
         const plan = endPlan(effective(this.app, cur), state, {
           actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
@@ -330,12 +330,10 @@ class OrbitDecisionsPlugin extends Plugin {
 
   async createInPlace(source, actor, values) {
     must(!values.closesAt || Date.parse(values.closesAt) > Date.now(), "Choose a deadline in the future.");
-    source.assertCurrent();
     const api = requireIdentity(this.app, actor);
     must(this.active, P.DISABLED_MSG);
-    source.assertCurrent();
     const id = newId(), rec = views().newDecisionValues({ title: values.title, options: values.labels.map((label, i) => ({ id: `option-${i + 1}`, label })), closesAt: values.closesAt || "" });
-    await this.enqueue(() => api.mutate("decision", id, rec));
+    await gates().writeNewDecision(this, api, actor, id, rec, source.assertCurrent);
     let placed = null;
     try { placed = notes().insertBlock(source, id); } catch (e) { new (forms().CreatedModal)(this, id, e).open(); }
     if (placed) this.offerStartUndo(id, placed);
@@ -368,7 +366,7 @@ class OrbitDecisionsPlugin extends Plugin {
       item.onClick(() => { void this.guard(() => {
         const current = this.listOffer(editor, info);
         must(current?.parsed.ok && current.file === offer.file && current.path === offer.path && current.lines === offer.lines
-          && current.parsed.question === offer.parsed.question, NOTE_CHANGED);
+          && current.parsed.question === offer.parsed.question, notes().NOTE_CHANGED);
         this.listToVote(editor, info, current);
       }); });
     });

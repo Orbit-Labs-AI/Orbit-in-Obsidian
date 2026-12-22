@@ -10,8 +10,12 @@ function needLive(app, d, archived = "This decision is archived. Unarchive it be
   need(!d.archived, "archived", archived);
 }
 
-function currentDecision(plugin, api, id, actor) {
+function needActor(plugin, api, actor) {
   need(plugin.active && P.requireIdentity(plugin.app, actor) === api, "stale", "Orbit Identity reloaded during this action. Review and try again.");
+}
+
+function currentDecision(plugin, api, id, actor) {
+  needActor(plugin, api, actor);
   const d = api.get("decision", id);
   need(d, "not-found", "Decision unavailable.");
   return d;
@@ -43,6 +47,18 @@ function ownerGate(plugin, api, id, actor, { heads = null, conflicted = false, r
 
 const EXPIRED_DRAFT = "Your draft is saved, but its deadline has passed; create a new vote with a future deadline.";
 
+function writeNewDecision(plugin, api, actor, id, values, checkPlacement) {
+  const beforeWrite = () => {
+    needActor(plugin, api, actor);
+    need(values.status !== "open" || !values.closesAt || Date.parse(values.closesAt) > Date.now(), "deadline", "Choose a deadline in the future.");
+    checkPlacement?.();
+  };
+  return P.queued(plugin, () => {
+    beforeWrite();
+    return api.mutate("decision", id, values, { expectedHeads: [], beforeWrite });
+  });
+}
+
 function writeOwner(api, d, patch, gate) {
   const beforeWrite = () => {
     const live = gate();
@@ -56,4 +72,4 @@ function writeOwner(api, d, patch, gate) {
   return api.mutate("decision", d.id, patch, { expectedHeads: d.heads, beforeWrite });
 }
 
-module.exports = { needLive, ownerGate, writeTiebreak, writeOwner, EXPIRED_DRAFT };
+module.exports = { needActor, needLive, ownerGate, writeTiebreak, writeOwner, writeNewDecision, EXPIRED_DRAFT };

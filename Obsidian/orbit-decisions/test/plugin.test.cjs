@@ -300,7 +300,9 @@ describe("where a vote's block may go (blocks.js)", () => {
     const loading = { can: () => ({ ok: false, enforced: true, reason: "loading", owners: ["carol"] }) };
     const editor = createEditor("Intro\n");
     editor.setCursor({ line: 1, ch: 0 });
-    assert.equal(blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }).path, "Team/Rules.md", "rules that still load never hold a block back");
+    assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), /still loading/);
+    const protectedPage = { can: () => ({ ok: false, reason: "protected", enforced: true }) };
+    assert.throws(() => blocks.commandSource(appFor(file, editor, protectedPage), editor, { file, editor }), e => e.code === "access");
   });
 
   it("turning a list into a vote takes the list out of the note, so a note whose folder rules refuse the member refuses it and names the people in charge", () => {
@@ -335,6 +337,7 @@ describe("where a vote's block may go (blocks.js)", () => {
         mutate: async (kind, id, values) => { records.set(id, { id, kind, values: { ...values, owner: "alice" }, heads: ["h1"] }); return records.get(id); }, access,
       };
       const host = new DecisionRequests();
+      host.active = true;
       host.app = {
         vault: { configDir: ".obsidian", getAbstractFileByPath: filePath => (filePath === file.path ? file : null), read: async () => text, process: async (target, edit) => { text = edit(text); return text; } },
         metadataCache: { isUserIgnored: () => false }, workspace: { getLeavesOfType: () => [] }, plugins: { plugins: { "orbit-identity": { api } } },
@@ -356,6 +359,10 @@ describe("where a vote's block may go (blocks.js)", () => {
       assert.match(result.error.message, /in charge · you cannot edit this note$/);
       assert.deepEqual([result.writes, result.text], [0, NOTE], "nothing was written");
       assert.equal(judgedBySync(NOTE, result.wanted).exempt, false, result.wanted);
+    }
+    for (const reason of ["protected", "loading"]) {
+      const result = await create({ path: "Team/Rules.md" }, undefined, { can: () => ({ ok: false, enforced: true, reason }) });
+      assert.deepEqual([result.error?.code, result.writes, result.text], ["access", 0, NOTE], reason);
     }
     const open = await create({ path: "Team/Rules.md" }, ["carol"], { can: () => ({ ok: true }) });
     assert.equal(open.error, undefined, "where the member may edit, any @ line goes in");
