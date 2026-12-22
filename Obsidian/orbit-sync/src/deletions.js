@@ -1,21 +1,40 @@
 "use strict";
 
-const { placeOf, inStore, canonicalPath, migratedPath } = require("../../orbit-collab-core/store-layout");
+const { placeOf, inStore, canonicalPath, markerPath, migratedPath } = require("../../orbit-collab-core/store-layout");
 const { packedIds } = require("../../orbit-core/collab/packed-ids");
 
 const MASS_DELETE = 100, STORE_DELETE = 20, STORE_BLOB_BYTES = 16 * 1048576;
-const NEVER_LOOSE = new Set(["events", "packs", "historyPacks"]);
+const NEVER_LOOSE = new Set(["events", "packs", "historyPacks", "scope", "team", "members", "memberFolders"]);
+const REMOVABLE = new Set(["flags", "purged", "conflicts", "history"]);
 const EXPIRING = new Set(["anchors", "index", "diagnostics", "explorer", "staging", "notices", "noticeAddresses"]);
 const PACKED_IN = new Map([["events", "packs"], ["history", "historyPacks"]]), PACKS = new Set(PACKED_IN.values());
 const place = p => placeOf(p)?.key;
 const nameOf = p => p.slice(p.lastIndexOf("/") + 1);
 const indexOf = body => body.replace(/\.json$/, ".index.json");
 
-function doubtful(deleted) {
+function protectedRecord(p) {
+  const entry = placeOf(p);
+  return NEVER_LOOSE.has(entry?.key) || canonicalPath(p) === canonicalPath(markerPath())
+    || (entry?.layout === 2 && entry.rest.startsWith("team/"));
+}
+
+function recordFolder(p) {
+  const entry = placeOf(p);
+  return entry?.key && entry.rest && !EXPIRING.has(entry.key) && !REMOVABLE.has(entry.key) ? `${entry.layout}/${entry.key}` : "";
+}
+
+function doubtful(deleted, tracked) {
   const pages = [], records = [];
   for (const p of deleted) (inStore(p) ? records : pages).push(p);
   const many = records.filter(p => !EXPIRING.has(place(p))).length > STORE_DELETE;
-  return [...(pages.length > MASS_DELETE ? pages : []), ...(many ? records : records.filter(p => NEVER_LOOSE.has(place(p))))];
+  const held = pages.length > MASS_DELETE ? pages : [];
+  if (many) return [...held, ...records];
+  const gone = new Set(records), whole = new Set(records.filter(p => !protectedRecord(p)).map(recordFolder).filter(Boolean));
+  if (whole.size) for (const p of tracked) {
+    if (!gone.has(p) && inStore(p)) whole.delete(recordFolder(p));
+    if (!whole.size) break;
+  }
+  return [...held, ...records.filter(p => protectedRecord(p) || whole.has(recordFolder(p)))];
 }
 
 function packBodies(paths) {
@@ -81,7 +100,7 @@ function missingRecords(was, ...replacements) {
 }
 
 async function lostFiles(engine, { deleted, written, tracked }) {
-  const doubted = doubtful(deleted), gone = new Set(deleted), fresh = new Set(written);
+  const doubted = doubtful(deleted, tracked), gone = new Set(deleted), fresh = new Set(written);
   const [was, now] = await Promise.all([engine.headBlobs(doubted), engine.hashFiles(written.filter(p => !tracked.has(p)))]);
   const added = new Set(now.values()), records = doubted.filter(inStore);
   let lost = doubted.filter(p => !inStore(p) && !added.has(was.get(p)));

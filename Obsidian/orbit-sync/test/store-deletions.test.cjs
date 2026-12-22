@@ -90,6 +90,21 @@ for (const [name, folder] of [["the whole log", "log"], ["forty events", "log/ev
   });
 }
 
+test("the team settings, layout marker and a whole small device folder wait for confirmation", async t => {
+  const store = await openStore(t), { s } = store;
+  const settings = ["team/team.json", "team/members.json", "team/scope.json", "team/README.md"].map(p => `${STORE}/${p}`);
+  s.commitAs(s.maint, "settings", Object.fromEntries(settings.map(p => [p, "{}\n"])));
+  await store.sync();
+  for (const folder of ["team", "state/devices", "store.json"]) {
+    const names = store.shared().filter(p => p === `${STORE}/${folder}` || p.startsWith(`${STORE}/${folder}/`));
+    if (folder === "team") fs.renameSync(path.join(s.bob, STORE, folder), path.join(s.bob, "notes", folder));
+    else store.lose(folder);
+    assert.equal((await store.sync())?.records, names.length, folder);
+    assert.equal(store.left(names), names.length);
+    assert.equal(await store.act(() => store.engine.restoreDeletions()), names.length);
+  }
+});
+
 test("events that were packed leave the store at once, whether the pack is in the same commit or an earlier one", async t => {
   const store = await openStore(t);
   assert.equal((await store.compact()).removed, 40);

@@ -1330,12 +1330,12 @@ class SyncEngine {
   }
   async holdDeletions(stage, candidates, tracked, raw) {
     const gone = stage.filter(p => tracked.has(p) && deletedOf(candidates.get(p))), key = `${this.lastTips.head}\0${raw}`;
-    if (!doubtful(gone).length) this.deleteCheck = null;
+    if (!doubtful(gone, tracked).length) this.deleteCheck = null;
     else if (this.deleteCheck?.key !== key) {
       const written = stage.filter(p => !deletedOf(candidates.get(p)));
       this.deleteCheck = { key, lost: await lostFiles(this, { deleted: gone, written, tracked }) };
     }
-    const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)));
+    const lost = this.deleteCheck?.lost || [], waiting = doubtful(lost.filter(p => !this.deleteGrant.has(p)), tracked);
     if (!waiting.length) {
       if (this.state.heldDeletes) this.set({ heldDeletes: null });
       this.heldDeletions = new Set();
