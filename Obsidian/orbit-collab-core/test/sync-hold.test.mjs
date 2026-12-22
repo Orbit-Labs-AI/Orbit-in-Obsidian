@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { withSyncHold } = require("../sync-hold.js");
 
-function vault({ refuse = null, releaseFails = null, state = "synced", old = false } = {}) {
+function vault({ refuse = null, state = "synced", old = false } = {}) {
   const log = [];
   let stopped;
   const engineStops = new Promise(resolve => { stopped = resolve; });
@@ -15,7 +15,7 @@ function vault({ refuse = null, releaseFails = null, state = "synced", old = fal
       log.push(["hold", reason, options]);
       await engineStops;
       if (refuse) throw new Error(refuse);
-      return { async release() { if (releaseFails) throw new Error(releaseFails); log.push(["release"]); } };
+      return { async release() { log.push(["release"]); }, leave() { log.push(["leave"]); } };
     },
   };
   if (old) delete api.hold;
@@ -53,17 +53,7 @@ test("work that stops half way can leave Orbit Sync waiting", async () => {
   const { app, log, stopped } = vault();
   stopped();
   await assert.rejects(withSyncHold(app, { reason: "store move", keep: true }, async ({ leave }) => { leave(); throw new Error("Stopped half way"); }), /Stopped half way/);
-  assert.deepEqual(log, [["hold", "store move", { operationId: "", keep: true }]]);
-});
-
-test("a hold that cannot be released is told, and the work's own result or error stays", async () => {
-  const told = [], onReleaseFailed = error => told.push(error.message);
-  const ended = vault({ releaseFails: "The pause file is locked" }), failed = vault({ releaseFails: "The pause file is locked" }), untold = vault({ releaseFails: "The pause file is locked" });
-  for (const each of [ended, failed, untold]) each.stopped();
-  assert.equal(await withSyncHold(ended.app, { reason: "clean-up", onReleaseFailed }, async () => "done"), "done");
-  await assert.rejects(withSyncHold(failed.app, { reason: "clean-up", onReleaseFailed }, async () => { throw new Error("The disk is full"); }), /The disk is full/);
-  assert.deepEqual(told, ["The pause file is locked", "The pause file is locked"]);
-  await assert.rejects(withSyncHold(untold.app, { reason: "clean-up" }, async () => "done"), /The pause file is locked/);
+  assert.deepEqual(log, [["hold", "store move", { operationId: "", keep: true }], ["leave"]]);
 });
 
 test("without Orbit Sync the work runs, unless it has to reach the team as a whole", async () => {

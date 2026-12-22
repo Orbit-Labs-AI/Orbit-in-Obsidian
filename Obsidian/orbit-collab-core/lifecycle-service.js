@@ -10,12 +10,14 @@ const { newId, isUuid } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { t } = require("../orbit-core/runtime/i18n");
 const { documentIdOf } = require("./document-lifecycle");
+const { withSyncHold } = require("./sync-hold");
 const { _p: { at } } = require("./path-moves");
 const { pathKey, plan, scan, pointersOf, createRegistry, builtInProviders, graphOf, _ } = require("./reference-providers");
 
 const { T, O, A, nfc, low, norm, base, dir, stem, sub, err, isMd, isDir, cmp, iso, byIso, safe, push, add, cut, day: localDay, KIND } = _;
 const F = Object.freeze, S = s => s.split(" ");
-const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, MAX_E = 200;
+const DAY = 864e5, UNDO_TAKEOVER_MS = DAY, AWAY_MS = 1728e5, TRACE_MS = 216e5, MAX_E = 200, RESUME_RETRY_MS = 6e4;
+const HOLD_REASON = "archiving, deleting or restoring documents";
 const ACTIONS = S("archive delete restore"), STATES = S("planned partial applied rolled-back");
 const IC = S("keep archive delete left restore"), STEPS = S("fact flag field purge promote none"), AC = S("keep archive delete");
 const KEYS = F(S("schema id action actor device at state documents items attachments supersedes restores errors"));
@@ -108,7 +110,7 @@ async function load(app, { root, dirs, files, records, problems, stamps, parse, 
       }
     }));
   }
-  if (onTmp) for (const f of tmp) await onTmp(f);
+  if (onTmp) for (const f of tmp) seen.add(await onTmp(f));
   for (const [m, delRec] of [[files, true], [problems, false]]) {
     for (const p of [...m.keys()]) if (!seen.has(p)) { if (delRec) records.delete(m.get(p)); m.delete(p); stamps.delete(p); ch = true; }
   }
@@ -851,12 +853,6 @@ class LifecycleMonitor {
   }
 }
 
-async function timeout(p, ms, w) {
-  let t0;
-  try { return await Promise.race([p, new Promise((_, j) => { t0 = setTimeout(() => j(new Error(w + " timed out.")), ms); })]); }
-  finally { clearTimeout(t0); }
-}
-
 const setArch = async (api, id, v) => { const r = api.get("task", id); if (r && (r.values?.archived === true) !== v) await api.mutate("task", id, { archived: v }, { expectedHeads: r.heads }); };
 const STEP_DO = {
   flag: async (api, i) => { const r = api.get("decision", i.id); if (r && !r.archived) await api.archive("decision", i.id, { expectedHeads: r.heads }); return T(api.get("decision", i.id)?.archived?.flag); },
@@ -921,6 +917,7 @@ class LifecycleService {
     }
     await this.ensureLoaded();
     await this.reconcile();
+    await this.settleHolds();
     this.monitor()?.start();
   }
   sched(d = 2000) {
@@ -951,6 +948,7 @@ class LifecycleService {
           if (!await ad.exists(tgt) || (cur && STATES.indexOf(op.state) > STATES.indexOf(cur.state))) {
             await this.putOpFile(f.path, tgt, s);
             this.keepOp(op, tgt);
+            return tgt;
           } else if (Date.now() - (f.mtime || 0) > DAY) await ad.remove(f.path);
         } catch {}
       },
@@ -1032,20 +1030,16 @@ class LifecycleService {
     this.applying = p;
     try { return await p; } finally { if (this.applying === p) this.applying = null; }
   }
-  async withSync(fn) {
-    const s = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    let resume;
-    if (typeof s?.pause === "function" && typeof s?.resume === "function" && !s.status?.()?.paused) {
-      try {
-        await timeout(s.pause(0), 3e4, "Orbit Sync pause");
-        for (const end = Date.now() + 3e4; !s.status?.()?.paused && Date.now() < end;) await new Promise(r => setTimeout(r, 250));
-        resume = async () => {
-          try { await timeout(s.resume(), 3e4, "Orbit Sync resume"); }
-          catch (e) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: err(e) }))); }
-        };
-      } catch {}
+  async withSync(work, { operationId = "" } = {}) {
+    let began = false;
+    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, () => { began = true; return work(); }); }
+    catch (e) { if (!began && !this.tm) this.sched(RESUME_RETRY_MS); throw e; }
+  }
+  async settleHolds() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api, pending = new Set(pendingOn(this.operations(), this.device()).map(o => o.id));
+    for (const h of A(safe(() => sync?.status?.()?.holds, []))) {
+      if (h.dead && h.operationId && h.reason === HOLD_REASON && !pending.has(h.operationId)) try { await sync.releaseHold(h.operationId); } catch {}
     }
-    try { return await fn(); } finally { await resume?.(); }
   }
 
   async retry(id) {
@@ -1302,7 +1296,7 @@ class LifecycleService {
       await this.monitor()?.finalize(cur);
       await this.writeOp(cur);
       return cur;
-    });
+    }, { operationId: op.id });
   }
 
   async reconcile() {
@@ -1467,7 +1461,7 @@ class LifecycleService {
         await this.reviveMore(back, new Set(want.map(o => o.id)), await this.graph());
       } catch {}
       return out;
-    }));
+    }, { operationId: newId() }));
     return { dryRun: false, operations };
   }
 
