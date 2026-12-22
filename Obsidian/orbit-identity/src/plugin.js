@@ -159,6 +159,8 @@ function extractDecisionIds(text, wanted) {
   return found;
 }
 
+const workOf = plugin => (plugin._openWork ||= new (require("../../orbit-core/runtime/open-work").OpenWork)());
+
 class OrbitIdentityPlugin extends Plugin {
   emit(...args) {
     if (!this.disposed) this.app.workspace.trigger(...args);
@@ -170,7 +172,6 @@ class OrbitIdentityPlugin extends Plugin {
   set reviewService(v) { this._reviewService = v; }
   get guide() { return (this._guide ||= new (require("./guide").GuideService)(this)); }
   set guide(v) { this._guide = v; }
-  get openWork() { return (this._openWork ||= new (require("../../orbit-core/runtime/open-work").OpenWork)()); }
   get moves() {
     return (this._moves ||= new (require("../../orbit-collab-core/path-moves").PathMoves)({
       app: this.app, actor: () => this.getActor(), onChange: () => this.emit("orbit-moves:changed"),
@@ -1664,7 +1665,7 @@ for (const [name, mod, fn] of [
 
 for (const name of ["mutate", "request", "withWritableJournal", "withJournal", "compact", "savePreferences", "createAttributedNote"]) {
   const run = OrbitIdentityPlugin.prototype[name];
-  OrbitIdentityPlugin.prototype[name] = function (...args) { return this.openWork.track((async () => run.apply(this, args))()); };
+  OrbitIdentityPlugin.prototype[name] = function (...args) { return workOf(this).track((async () => run.apply(this, args))()); };
 }
 
 for (const [name, modal, requireArg] of [

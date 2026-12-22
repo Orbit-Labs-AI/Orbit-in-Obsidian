@@ -15,7 +15,7 @@ describe("a packed topic that is written back", () => {
   const statusOf = async journal => { await awake(journal, ids.packed); return journal.get("decision", ids.packed).values.status; };
   const listed = (journal, id) => journal.list("decision").some(record => record.id === id);
   const packedEvents = (store, id) => Object.entries(store.files()).filter(([path]) => /\/packs\/events\/[0-9a-f-]{36}\.json$/.test(path))
-    .flatMap(([, text]) => JSON.parse(text).events).filter(event => event.entityId === id)
+    .flatMap(([, text]) => JSON.parse(text).events).filter(event => event.entityId === id).sort((one, two) => one.parents.length - two.parents.length)
     .map(event => ({ path: `Collaboration/log/events/${event.at.slice(0, 7)}/${event.id}.json`, text: `${JSON.stringify(event, null, 2)}\n` }));
 
   it("stays readable wherever a reopening is cut off, and the next one succeeds", () => everyCrash({
