@@ -360,7 +360,7 @@ function scalarOf(text, flow = false) {
   }
   if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
   const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  const comment = body.search(/(?:^|[ \t])#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
   if (/:(?:[ \t]|$)/.test(plain)) return null;
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
@@ -380,7 +380,7 @@ function readValue(inline, more) {
     }
     return { ...noted, value: items };
   }
-  if (more.length) return {};
+  if (more.length) return commentOnly(text) ? { comment: true } : {};
   if (text.startsWith("[")) {
     const items = [];
     let rest = text.slice(1).trimStart();

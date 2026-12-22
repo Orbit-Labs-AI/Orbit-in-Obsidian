@@ -19,9 +19,9 @@ async function open(t, options = {}) {
   return { ...host, picks };
 }
 
-async function pane(host, { typed } = {}) {
+async function pane(host, { typed, mode = "source" } = {}) {
   const leaf = host.workspace.getLeaf("tab");
-  await leaf.openFile(host.fileAt(PLAN), { state: { source: true } });
+  await leaf.openFile(host.fileAt(PLAN), { state: { mode, source: true } });
   const { view } = leaf;
   const save = view.save.bind(view);
   view.saves = 0;
@@ -100,6 +100,17 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   const successor = await open(t, { access: rules, actor: "dave", protection, files: { [PLAN]: maintainer.disk.text(PLAN) } });
   await assert.rejects(successor.request("document.owner", { path: PLAN, to: "bob" }), { code: "FORBIDDEN" });
   assert.equal(successor.properties(PLAN).Owner, "dave");
+});
+
+test("an author can be added in Reading view after a pull updates only the visible text", async t => {
+  const host = await open(t), view = await pane(host, { mode: "preview" }), old = view.getViewData();
+  host.disk.outside.write(PLAN, old + "New paragraph.\n");
+  await view.loadFileInternal(view.file, false);
+  assert.equal(view.editor.getValue(), old);
+  await host.request("document.author", { path: PLAN, member: "bob" });
+  assert.deepEqual(host.properties(PLAN).Author, ["alice", "bob"]);
+  assert.match(host.disk.text(PLAN), /New paragraph/);
+  assert.equal(view.saves, 0);
 });
 
 test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async t => {

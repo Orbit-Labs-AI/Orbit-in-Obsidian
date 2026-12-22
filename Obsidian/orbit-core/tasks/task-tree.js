@@ -1,5 +1,8 @@
 "use strict";
 
+const TASK_KINDS = new Set(["task", "document-task", "todo"]);
+const isTask = record => TASK_KINDS.has(record?.nativeKind);
+
 function parentsOf(tasks, find = () => null) {
   const own = new Map(tasks.map(task => [task.id, task])), parents = new Map(), taskOf = id => own.get(id) || find(id);
   const stored = id => { const up = taskOf(id)?.values?.parentId || ""; return up && up !== id && taskOf(up) ? up : ""; };
@@ -19,4 +22,4 @@ function depthIn(parents, id) {
   return depth;
 }
 
-module.exports = { parentsOf, depthIn };
+module.exports = { isTask, parentsOf, depthIn };

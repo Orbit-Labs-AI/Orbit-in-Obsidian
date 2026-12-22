@@ -1,6 +1,6 @@
 "use strict";
 
-const { catalogText } = require("../runtime/i18n");
+const { catalogText, t } = require("../runtime/i18n");
 
 const PROGRAM_ERRORS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "URIError", "EvalError"]);
 const SYSTEM_MESSAGE = /^E[A-Z0-9]+: /;
@@ -17,4 +17,12 @@ function readableError(error, report) {
   return text;
 }
 
-module.exports = { memberError, readableError };
+function actionError(err, report) {
+  const text = readableError(err, report);
+  if (text) return text;
+  return typeof err?.code === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,59}$/.test(err.code)
+    ? t("This did not work ({code}). Orbit's diagnostics hold the details.", { code: err.code })
+    : t("This did not work. Orbit's diagnostics hold the details.");
+}
+
+module.exports = { memberError, readableError, actionError };

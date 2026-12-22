@@ -107,7 +107,6 @@ const P = {
   writeFailed: [(p) => `Could not update YAML of ${p}.`, (p) => `无法更新 ${p} 的属性。`],
   unsupported: ['Explorer hooks missing in this Obsidian version.', '当前版本缺少所需文件列表方法。'],
   coreDisabled: ['Enable core Files plugin.', '请启用核心插件“文件列表”。'],
-  vaultWriteFailed: cant('save .split-explorer', '保存 .split-explorer'),
   historyWriteFailed: cant('save history', '保存历史'),
   settingsWriteFailed: cant('save settings', '保存设置'),
   historyBlocked: ['History unreadable or incompatible; nothing restored.', '历史不可读或不兼容，未恢复。'],
