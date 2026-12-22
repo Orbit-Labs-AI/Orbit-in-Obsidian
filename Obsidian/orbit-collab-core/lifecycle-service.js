@@ -1331,7 +1331,7 @@ class LifecycleService {
     }
     const held = safe(() => this.plugin.journal?.held?.()?.records?.length, 0);
     if (held) fs0.push({ type: "held-records", count: held, written: "derived" });
-    const out = asUnused(fs0, await this.fileDirs()), counts = {};
+    const out = asUnused(fs0, resolveTop(rootNames(this.app), "attachments"), await this.registries()), counts = {};
     out.forEach(x => { counts[x.type] = (counts[x.type] || 0) + 1; });
     info(this.plugin, "scan", { counts, paths: out.filter(f => f.path).slice(0, 5).map(f => f.path) });
     return {
@@ -1343,11 +1343,7 @@ class LifecycleService {
     };
   }
 
-  async fileDirs() {
-    let regs = [];
-    try { regs = A((await this.monitorValue?.declarations())?.registries); } catch {}
-    return [resolveTop(rootNames(this.app), "attachments"), ...regs.map(s => s?.files)].filter(Boolean);
-  }
+  async registries() { try { return A((await this.monitorValue?.declarations())?.registries); } catch { return []; } }
 
   async collect({ dryRun = true, report = null } = {}) {
     chk(typeof dryRun === "boolean", t("lifecycle.collect takes dryRun (true or false)."));
