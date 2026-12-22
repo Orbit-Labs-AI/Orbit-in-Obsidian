@@ -1,3 +1,4 @@
+import { describeDocument, describeElement, printsAs } from "../../../orbit-testkit/print.mjs";
 export const STUB_VIEWPORT_WIDTH_PX = 1280;
 export const STUB_VIEWPORT_HEIGHT_PX = 800;
 
@@ -417,6 +418,7 @@ export class StubNode extends StubEventTarget {
     return this.childNodes.indexOf(child);
   }
 }
+printsAs(StubNode, describeElement);
 
 export class StubText extends StubNode {
   constructor(registry, doc, text, nodeType = TEXT_NODE) {
@@ -1033,6 +1035,7 @@ export class StubDocument extends StubNode {
     return node.cloneNode(deep);
   }
 }
+printsAs(StubDocument, describeDocument);
 
 export function createStubDocument(registry) {
   return new StubDocument(registry);

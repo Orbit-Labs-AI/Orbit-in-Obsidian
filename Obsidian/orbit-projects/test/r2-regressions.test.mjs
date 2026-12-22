@@ -292,7 +292,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
     token: "ghp_1234567890",
     request: async () => jsonRes(409, { message: "Head branch was modified. Review and try the merge again." }),
   });
-  await assert.rejects(() => err409.mergePull("o/r", 1, { method: "squash" }), e => {
+  await assert.rejects(() => err409.mergePull("o/r", 1, { method: "squash", sha: "a".repeat(40) }), e => {
     assert.equal(e.status, 409);
     assert.match(e.message, /Head branch was modified/);
     return true;
@@ -300,6 +300,8 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
 
   const gqlCalls = [];
   const makePlugin = gh => ({
+    githubLogin: () => "alice",
+    sessionKey: () => "session",
     confirmGitHub: async () => true,
     afterOwnAction: () => {},
     data: {
@@ -317,7 +319,7 @@ test("R2 P1-8: actions strip @ in request-review, distinguish missing label vs u
       if (query.includes("issueOrPullRequest")) {
         return {
           data: {
-            viewer: { id: "U_alice" },
+            viewer: { id: "U_alice", login: "Alice" },
             u0: variables.u0 === "bob" ? { id: "U_bob" } : null,
             u1: variables.u1 === "carol" ? { id: "U_carol" } : null,
             repository: {

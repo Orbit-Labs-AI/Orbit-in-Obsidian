@@ -48,13 +48,19 @@ die_u() { die "$1 Nothing was changed." "${2:-1}"; }
 usage() { say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition team|personal] [--with-network] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"; }
 
 on_exit() {
-  local s=$?
-  if [[ $s -ne 0 && $installing -eq 1 ]]; then restore; fi
-  if [[ -n "$work" && -d "$work" ]]; then rm -rf -- "$work"; fi
+  local s=$? keep=0
+  trap '' INT TERM HUP
+  if [[ $installing -eq 1 ]]; then
+    if restore; then warn "the operation failed; the previous installation was restored."
+    else keep=1; warn "could not restore every file; recover the originals from $backup"
+    fi
+    if [[ $s -eq 0 ]]; then s=1; fi
+  fi
+  if [[ $keep -eq 0 && -n "$work" && -d "$work" ]]; then rm -rf -- "$work" || warn "cannot remove $work."; fi
   exit "$s"
 }
 trap on_exit EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -91,7 +97,9 @@ OTHER_EDITION="$(v_get edition_other "$edition")"
 OTHER_PRODUCT="$(v_get edition_name "$OTHER_EDITION")"
 REFUSES="$(v_get edition_refuses "$edition")"
 default_list="$(v_get edition_default_plugins "$edition")"
-if [[ $uninstall -eq 0 && $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
+personal_hint=""
+if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."; fi
+if [[ $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
 else read -r -a plugin_ids <<< "$(v_get edition_plugins "$edition")"
 fi
 
@@ -129,7 +137,14 @@ case "$os" in
   *) die "this installer runs on macOS and Linux; on Windows use install.ps1." ;;
 esac
 
-if command -v python3 >/dev/null 2>&1; then json_engine="python3"
+usable_python() {
+  local python
+  python="$(command -v python3)" || return 1
+  if [[ "$os" == "Darwin" && "$python" == "/usr/bin/python3" ]]; then xcode-select -p >/dev/null 2>&1 || return 1; fi
+  (cd -- "$work" && python3 -I -c 'import json, zipfile') >/dev/null 2>&1
+}
+
+if usable_python; then json_engine="python3"
 elif [[ "$os" == "Darwin" ]] && command -v osascript >/dev/null 2>&1; then json_engine="osascript"
 else die "python3 is required on Linux (it reads Obsidian's JSON files)."
 fi
@@ -321,23 +336,32 @@ fetch() {
 real_dir() { (cd -- "$1" && pwd -P); }
 
 choose_vault() {
-  local config="" open path count=0 c
+  local config open path count=0 found=0 i
   local -a paths=() opens=()
-  for c in "${config_candidates[@]}"; do if [[ -f "$c" ]]; then config="$c"; break; fi; done
   if [[ -n "$vault" ]]; then
     [[ -d "$vault" ]] || die "the vault folder $vault does not exist."
     vault="$(real_dir "$vault")"
-    if [[ -n "$config" ]]; then
-      while IFS=$'\t' read -r open path; do
-        if [[ -n "$path" && -d "$path" && "$(real_dir "$path")" == "$vault" ]]; then vault_open="$open"; fi
-      done < <(json vaults "$config")
-    fi
-    return 0
   fi
-  [[ -n "$config" ]] || die "Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass --vault <folder>."
-  while IFS=$'\t' read -r open path; do
-    if [[ -n "$path" && -d "$path" ]]; then paths+=("$path"); opens+=("$open"); count=$((count + 1)); fi
-  done < <(json vaults "$config")
+  for config in "${config_candidates[@]}"; do
+    [[ -f "$config" ]] || continue
+    found=1
+    json vaults "$config" > "$work/vaults" || die_u "cannot read the vault list in $config."
+    while IFS=$'\t' read -r open path; do
+      [[ -n "$path" && -d "$path" ]] || continue
+      if [[ -n "$vault" ]]; then
+        if [[ "$open" == 1 && "$path" -ef "$vault" ]]; then vault_open=1; fi
+        continue
+      fi
+      for ((i = 0; i < count; i++)); do
+        if [[ "$path" -ef "${paths[$i]}" ]]; then break; fi
+      done
+      if [[ $i -eq $count ]]; then paths+=("$path"); opens+=("$open"); count=$((count + 1))
+      elif [[ "$open" == 1 ]]; then opens[$i]=1
+      fi
+    done < "$work/vaults"
+  done
+  if [[ -n "$vault" ]]; then return 0; fi
+  [[ $found -eq 1 ]] || die "Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass --vault <folder>."
   [[ $count -gt 0 ]] || die "none of the vaults that Obsidian lists exists on this computer. Pass --vault <folder>."
   say "Vaults that Obsidian knows on this computer:"
   for ((i = 0; i < count; i++)); do say "  $((i + 1))) ${paths[$i]}"; done
@@ -391,20 +415,31 @@ check_paths() {
   done
 }
 
+safe_target() {
+  [[ ! -L "$config_dir" && ! -L "$plugins_dir" && -d "${1%/*}" && ! -L "${1%/*}" && ! -L "$1" && ( ! -e "$1" || -f "$1" ) ]]
+}
+
+matches() {
+  safe_target "$1" || return 1
+  if [[ -n "$2" ]]; then command -p cmp -s "$1" "$2"
+  else [[ ! -e "$1" ]]
+  fi
+}
+
 put_file() {
-  local dir="${2%/*}" tmp
-  checked d "$dir"; checked f "$2"
-  tmp="$(mktemp "$dir/.orbit-new.XXXXXX")" || die "cannot create a temporary file in $dir."
+  local tmp
+  safe_target "$2" || return 1
+  tmp="$(mktemp "${2%/*}/.orbit-new.XXXXXX")" || return 1
   staged_files+=("$tmp")
-  cat -- "$1" > "$tmp"
-  chmod 644 "$tmp"
-  mv -f -- "$tmp" "$2"
-  [[ -f "$2" && ! -L "$2" ]] || die "$2 is not a regular file after the copy; refusing it."
+  cp -p -- "$1" "$tmp" || return 1
+  command -p cmp -s "$1" "$tmp" || return 1
+  if [[ "$1" != "$backup/"* ]]; then chmod 644 "$tmp" || return 1; fi
+  mv -f -- "$tmp" "$2" || return 1
 }
 
 unpack_archive() {
   local arc="$1" id="$2" msg entries entry
-  if [[ "$json_engine" == "python3" ]]; then msg="$(json unpack "$arc" "$id" "$stage" 2>&1)" || die "$msg" 5; return; fi
+  if [[ "$json_engine" == "python3" ]]; then msg="$(json unpack "$arc" "$id" "$stage" 2>&1)" || die "$msg$personal_hint" 5; return; fi
   if entries="$(unzip -Z1 -- "$arc" 2>/dev/null)"; then
     unzip -Z -- "$arc" 2>/dev/null | awk '$1 ~ /^l/ {bad = 1} END {exit !bad}' && die_u "${arc##*/} holds a symbolic link; refusing it." 5
   else
@@ -412,25 +447,81 @@ unpack_archive() {
     [[ -n "$entries" ]] || die_u "${arc##*/} is not a readable zip archive." 5
   fi
   while IFS= read -r entry; do
-    case "$entry" in "$id/"|"$id/main.js"|"$id/manifest.json"|"$id/styles.css") ;; *) die_u "${arc##*/} holds an unexpected entry ($entry); refusing it." 5 ;; esac
+    case "$entry" in "$id/"|"$id/main.js"|"$id/manifest.json"|"$id/styles.css") ;; *) die_u "${arc##*/} holds an unexpected entry ($entry); refusing it.$personal_hint" 5 ;; esac
   done <<< "$entries"
   unzip -q -o -- "$arc" -d "$stage" >/dev/null 2>&1 || die_u "${arc##*/} could not be unpacked." 5
 }
 
-created=(); staged_files=(); config_created=0; plugins_created=0
+created=(); staged_files=(); targets=(); originals=(); replacements=()
+save_original() {
+  [[ -f "$1" ]] || return 0
+  cp -p -- "$1" "$2" && command -p cmp -s "$1" "$2" || die_u "cannot back up $1."
+}
+
+create_dir() {
+  if [[ ! -d "$1" ]]; then mkdir -- "$1"; created+=("$1"); fi
+}
+
+change_file() {
+  local target="$1" old="$2" next="$3"
+  if [[ ! -f "$old" ]]; then old=""; fi
+  matches "$target" "$old" || die "$target changed during installation."
+  if [[ -z "$old" && -z "$next" ]]; then return 0; fi
+  originals+=("$old"); replacements+=("$next"); targets+=("$target")
+  if [[ -n "$next" ]]; then put_file "$next" "$target" || die "cannot replace $target."
+  else rm -f -- "$target" || die "cannot remove $target."
+  fi
+}
+
 restore() {
-  warn "the installation failed; putting the vault back as it was."
-  local id name file
-  for file in "${staged_files[@]:-}"; do if [[ -n "$file" ]]; then rm -f -- "$file"; fi; done
-  for id in "${plugin_ids[@]}"; do for name in "${build_files[@]}"; do
-    if [[ -f "$backup/$id/$name" ]]; then rm -f -- "$plugins_dir/$id/$name"; cp -p -- "$backup/$id/$name" "$plugins_dir/$id/$name" 2>/dev/null || true
-    elif [[ -d "$backup/$id" || " ${created[*]:-} " == *" $id "* ]]; then rm -f -- "$plugins_dir/$id/$name"; fi
-  done; done
-  for id in "${created[@]:-}"; do if [[ -n "$id" ]]; then rmdir -- "$plugins_dir/$id" 2>/dev/null || true; fi; done
-  if [[ -f "$backup/community-plugins.json" ]]; then rm -f -- "$enabled_file"; cp -p -- "$backup/community-plugins.json" "$enabled_file"
-  elif [[ -f "$backup/.no-community-plugins" ]]; then rm -f -- "$enabled_file"; fi
-  if [[ $plugins_created -eq 1 ]]; then rmdir -- "$plugins_dir" 2>/dev/null || true; fi
-  if [[ $config_created -eq 1 ]]; then rmdir -- "$config_dir" 2>/dev/null || true; fi
+  local i file old failed=0
+  for ((i = ${#targets[@]} - 1; i >= 0; i--)); do
+    file="${targets[$i]}"; old="${originals[$i]}"
+    if matches "$file" "$old"; then continue; fi
+    if safe_target "$file"; then
+      if [[ -n "$old" ]]; then put_file "$old" "$file" || failed=1
+      else rm -f -- "$file" || failed=1
+      fi
+    fi
+    matches "$file" "$old" || { warn "cannot restore $file."; failed=1; }
+  done
+  for file in "${staged_files[@]:-}"; do
+    if [[ -n "$file" && -f "$file" ]]; then rm -f -- "$file" || failed=1; fi
+  done
+  for ((i = ${#created[@]} - 1; i >= 0; i--)); do rmdir -- "${created[$i]}" || failed=1; done
+  return "$failed"
+}
+
+apply_changes() {
+  local id name dir i next_list="$work/next-list" action="enable" next
+  wait_for_obsidian; check_paths
+  mkdir -- "$backup"
+  save_original "$enabled_file" "$backup/community-plugins.json"
+  save_original "$backup/community-plugins.json" "$next_list"
+  if [[ $uninstall -eq 1 ]]; then action="disable"; fi
+  enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
+  for id in "${plugin_ids[@]}"; do
+    dir="$plugins_dir/$id"
+    if [[ -d "$dir" ]]; then
+      mkdir -- "$backup/$id"
+      for name in "${build_files[@]}"; do save_original "$dir/$name" "$backup/$id/$name"; done
+    fi
+  done
+  installing=1
+  if [[ $uninstall -eq 0 ]]; then create_dir "$config_dir"; create_dir "$plugins_dir"; fi
+  for id in "${plugin_ids[@]}"; do
+    dir="$plugins_dir/$id"
+    if [[ $uninstall -eq 0 ]]; then create_dir "$dir"; elif [[ ! -d "$dir" ]]; then continue; fi
+    for name in "${build_files[@]}"; do
+      if [[ $uninstall -eq 1 ]]; then next=""; else next="$stage/$id/$name"; fi
+      change_file "$dir/$name" "$backup/$id/$name" "$next"
+    done
+  done
+  if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$backup/community-plugins.json" "$next_list"; fi
+  for ((i = 0; i < ${#targets[@]}; i++)); do
+    matches "${targets[$i]}" "${replacements[$i]}" || die "verification failed for ${targets[$i]}."
+  done
+  installing=0
 }
 
 need curl
@@ -475,12 +566,8 @@ if [[ $uninstall -eq 1 ]]; then
     if [[ -f "$plugins_dir/$id/$name" ]]; then say "  remove $id/$name"; removed=$((removed + 1)); fi
   done; done
   if [[ $dry_run -eq 1 ]]; then say "Dry run: nothing was changed."; exit 0; fi
-  wait_for_obsidian; check_paths
-  if [[ -f "$enabled_file" ]]; then json disable "$enabled_file" "${plugin_ids[@]}" >/dev/null; fi
-  for id in "${plugin_ids[@]}"; do
-    for name in "${build_files[@]}"; do rm -f -- "$plugins_dir/$id/$name"; done
-    rmdir -- "$plugins_dir/$id" 2>/dev/null || true
-  done
+  apply_changes
+  for id in "${plugin_ids[@]}"; do rmdir -- "$plugins_dir/$id" 2>/dev/null || true; done
   say "Removed $removed files and disabled the plugins. Their settings (data.json) were kept."
   exit 0
 fi
@@ -500,7 +587,7 @@ asset_url() {
 if [[ -n "$offline" ]]; then
   [[ -d "$offline" ]] || die "the offline folder $offline does not exist."
   source_dir="$(real_dir "$offline")"
-  [[ -f "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file."
+  [[ -f "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file.$personal_hint"
   tag="offline"
 else
   find_token
@@ -526,7 +613,7 @@ else
     fetch "$API_BASE/repos/$REPO/releases/tags/$tag" "$release" "application/vnd.github+json" || die_u "cannot read release $tag." 4
   fi
   json assets "$release" > "$assets"
-  url="$(asset_url "$CHECKSUMS")" || die_u "release $tag has no $CHECKSUMS file, so it cannot be verified." 4
+  url="$(asset_url "$CHECKSUMS")" || die_u "release $tag has no $CHECKSUMS file, so it cannot be verified.$personal_hint" 4
   fetch "$url" "$source_dir/$CHECKSUMS" "application/octet-stream" || die_u "cannot download $CHECKSUMS." 4
 fi
 
@@ -567,22 +654,7 @@ say "Every archive matches $CHECKSUMS. The checksums come from the same release 
 [[ -z "$older" || $downgrade -eq 1 ]] || die_u "the release is older than what the vault has ($older). Pass --downgrade to install it anyway."
 if [[ $dry_run -eq 1 ]]; then say "Dry run: every archive was verified; nothing was changed."; exit 0; fi
 
-wait_for_obsidian; check_paths
-mkdir -p "$backup"; installing=1
-if [[ ! -d "$config_dir" ]]; then mkdir -- "$config_dir"; config_created=1; fi
-if [[ ! -d "$plugins_dir" ]]; then mkdir -- "$plugins_dir"; plugins_created=1; fi
-if [[ -f "$enabled_file" ]]; then cp -p -- "$enabled_file" "$backup/community-plugins.json"; else : > "$backup/.no-community-plugins"; fi
-for entry in "${plan[@]}"; do
-  id="${entry%%$'\t'*}"
-  if [[ -d "$plugins_dir/$id" ]]; then
-    mkdir -p "$backup/$id"
-    for name in "${build_files[@]}"; do if [[ -f "$plugins_dir/$id/$name" ]]; then cp -p -- "$plugins_dir/$id/$name" "$backup/$id/$name"; fi; done
-  else mkdir -- "$plugins_dir/$id"; created+=("$id")
-  fi
-  for name in "${build_files[@]}"; do put_file "$stage/$id/$name" "$plugins_dir/$id/$name"; done
-done
-enabled="$(json enable "$enabled_file" "${plugin_ids[@]}")"
-installing=0
+apply_changes
 
 say "Installed ${#plan[@]} plugins of $PRODUCT; $enabled newly enabled. Settings already in the vault were kept."
 say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $PRODUCT guide then opens and takes you through the first steps."

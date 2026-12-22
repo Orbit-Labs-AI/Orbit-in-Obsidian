@@ -585,31 +585,35 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     }
   });
 
-  it("default timers invoke activeWindow.setTimeout and clearTimeout as bound methods", () => {
-    const had = Object.prototype.hasOwnProperty.call(globalThis, "activeWindow");
-    const prev = globalThis.activeWindow;
-    let setCalls = 0, clearCalls = 0;
-    const fakeWin = {
-      setTimeout(fn, ms) {
-        if (this !== fakeWin) throw new TypeError("Illegal invocation");
-        setCalls++;
-        return { fn, ms };
-      },
-      clearTimeout(id) {
-        if (this !== fakeWin) throw new TypeError("Illegal invocation");
-        if (id) clearCalls++;
-      },
+  it("a load keeps to its own timer, whichever window is active when it starts, reports progress or ends", async () => {
+    const windowOf = firstId => {
+      const timers = new Map();
+      let next = firstId;
+      return { timers, setTimeout(run, ms) { timers.set(next, { run, ms }); return next++; }, clearTimeout(id) { timers.delete(id); } };
     };
-    globalThis.activeWindow = fakeWin;
+    const names = ["activeWindow", "setTimeout", "clearTimeout"], before = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+    const main = windowOf(1), popout = windowOf(1), foreign = [main.setTimeout(() => {}, 20000), popout.setTimeout(() => {}, 20000)];
+    const active = window => { globalThis.activeWindow = window; };
     try {
+      globalThis.setTimeout = main.setTimeout;
+      globalThis.clearTimeout = main.clearTimeout;
+      active(popout);
       const state = createLoadState({ deadlineMs: 50 });
-      void state.request(() => new Promise(() => {}));
-      assert.equal(setCalls, 1);
-      state.destroy();
-      assert.equal(clearCalls, 1);
+      let advance = null, finish = null;
+      void state.request(({ progress }) => { advance = progress; return new Promise(resolve => { finish = resolve; }); });
+      const [first] = [...main.timers.keys()].filter(id => id !== foreign[0]);
+      assert.equal(popout.timers.size, 1, "a deadline must outlive a pop-out that closes");
+      active(main);
+      advance({ done: 1, total: 2 });
+      assert.equal(main.timers.has(first), false, "progress puts the old deadline away");
+      assert.equal(state.snapshot.phase, "loading");
+      active(popout);
+      finish("value");
+      for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
+      assert.equal(state.snapshot.phase, "ready");
+      assert.deepEqual([[...main.timers.keys()], [...popout.timers.keys()]], [[foreign[0]], [foreign[1]]], "no timer of anybody else is touched, and none is left");
     } finally {
-      if (had) globalThis.activeWindow = prev;
-      else delete globalThis.activeWindow;
+      names.forEach((name, index) => { if (before[index]) Object.defineProperty(globalThis, name, before[index]); else delete globalThis[name]; });
     }
   });
 

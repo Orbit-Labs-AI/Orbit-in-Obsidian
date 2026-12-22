@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMockApp } from "./helpers/mock-env.mjs";
+import { createMockApp, obsidianState } from "./helpers/mock-env.mjs";
 import { projectModules, answer, turn } from "./helpers/project-session.mjs";
 
 function publisher(raw = "v1\n") {
@@ -133,9 +133,118 @@ test("the export removes review headers, internal fields and vault destinations 
   assert.ok(out.includes("`[[untouched]]`"));
 });
 
+test("backticks in YAML do not hide private links, but an inline code span in the body stays literal", () => {
+  const { prepare } = projectModules()("publish");
+  const page = ["---", "title: Public", 'note: "`[[Private/Team]]`"', "docs:", "  - '`[here](Private/Team.md)`'", "---", "`[[example]]`"].join("\n");
+  const { text, removed } = prepare(page);
+  assert.doesNotMatch(text, /Private/);
+  assert.match(text, /title: Public/);
+  assert.ok(text.includes("`[[example]]`"));
+  assert.deepEqual([...removed.keys], ["note", "docs"]);
+});
+
+test("the publication summary counts a dropped property once and only lists replacements in the body", () => {
+  const { prepare } = projectModules()("publish");
+  const { removed } = prepare("---\nref: '[[Private/Team]] ![[Private/Plan.png]]'\n---\n[[Notes/A]] ![[Notes/A.png]]");
+  assert.deepEqual([...removed.keys], ["ref"]);
+  assert.equal(removed.links, 1);
+  assert.deepEqual([...removed.attachments], ["A.png"]);
+});
+
+test("the body between thematic breaks is not a second set of properties that can hide a review line", () => {
+  const { prepare } = projectModules()("publish");
+  const example = "> ```md\n> [!danger] Agent 撰写 · example\n> ```";
+  const raw = "---\ntitle: Report\n---\n---\nIntro\n> [!danger] Agent 撰写 · 待 bob 审阅\n---\n" + example;
+  const out = prepare(raw.replace(/\n/g, "\r\n")).text;
+  assert.doesNotMatch(out, /bob/);
+  assert.ok(out.includes("---\nIntro\n\n---\n" + example));
+});
+
+test("the export leaves out every review line of the page, also below a title, under other words and a second one", () => {
+  const { prepare } = projectModules()("publish");
+  const hook = "> [!success|orbit-review-10000000-0000-4000-8000-000000000000]";
+  for (const body of [`# Report\n\n${hook} Agent 撰写 · bob 已审阅通过\n\nText`, `${hook}- 请先看这里\n\nText`, `${hook} Agent 撰写 · bob 已审阅通过\n\n# Report\n\n> [!danger] Agent 撰写 · 待 bob 审阅\n\nText`]) {
+    const out = prepare(`---\ntitle: Page\nReviewer: bob\n---\n\n${body}\n`).text;
+    assert.doesNotMatch(out, /bob|orbit-review|撰写|请先看这里/, body);
+    assert.match(out, /Text/);
+  }
+  const example = "```md\n> [!danger] Agent 撰写 · 待 bob 审阅\n```";
+  assert.ok(prepare(`---\ntitle: Guide\n---\n\n${example}\n\n${hook} Agent 撰写 · 已审阅\n`).text.includes(example), "an example in a code block stays");
+});
+
 test("a contributor's own open PR can be on a later page", async () => {
   const load = projectModules(), gh = load("github").createClient({ request: async ({ url }) => new URL(url).searchParams.get("page") ? answer([{ number: 2 }]) : answer([{ number: 1 }], 200, { link: "<" + url + "&page=2>; rel=\"next\"" }) });
   assert.deepEqual((await gh.openPulls("org/r")).map(x => x.number), [1, 2]);
+});
+
+test("after editing an interrupted page the Publish dialog can start afresh without touching the old branch", async t => {
+  const h = publisher(), put = h.client.putContent;
+  const target = h.publish.defaultTarget("", h.file.basename, "v1");
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run({ target }));
+  const [old] = h.branches.keys();
+  h.client.putContent = put;
+  h.app._files.set(h.file.path, "v2\n");
+  const modal = await h.publish.openPublishDialog(h.plugin, h.file);
+  t.after(() => modal.close());
+  await turn();
+  const choose = async action => {
+    modal.contentEl.querySelector('[data-action="publish"]').click();
+    await turn();
+    const prompt = obsidianState.openModals.at(-1);
+    assert.ok(prompt !== modal, "the member chooses whether to abandon the old progress");
+    prompt.contentEl.querySelector(`[data-action="${action}"]`).click();
+    await turn();
+  };
+  await choose("cancel");
+  assert.equal(h.uploads.length, 0);
+  await choose("confirm");
+  assert.equal(h.branches.get(old), "base");
+  assert.equal(h.uploads.length, 1);
+  assert.notEqual(h.uploads[0].branch, old);
+  assert.equal(h.uploads[0].text, "v2\n");
+});
+
+test("a branch deleted after upload does not permanently block publication", async () => {
+  const h = publisher(), create = h.client.createPull;
+  h.client.createPull = async () => { throw Error("offline"); };
+  await assert.rejects(h.run());
+  const [old] = h.branches.keys();
+  h.branches.delete(old);
+  h.client.createPull = create;
+  const result = await h.run({ confirmRestart: async ({ branch }) => branch === old });
+  assert.equal(result.pr, 1);
+  assert.equal(h.prs.length, 1);
+});
+
+test("closing the selected pull request allows an explicit restart on a fresh branch", async () => {
+  const h = publisher(), put = h.client.putContent;
+  const pull = { number: 7, user: { login: "alice" }, head: { ref: "docs/old", sha: "old", repo: { full_name: h.repo } } };
+  h.client.pull = async () => pull;
+  h.branches.set("docs/old", "old");
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run({ pull }));
+  h.client.putContent = put;
+  pull.state = "closed";
+  await assert.rejects(h.run({ confirmRestart: async () => false }));
+  assert.equal(h.uploads.length, 0);
+  const result = await h.run({ confirmRestart: async () => true });
+  assert.notEqual(result.branch, "docs/old");
+  assert.equal(h.branches.get("docs/old"), "old");
+});
+
+test("an account switch during restart keeps the interrupted receipt and sends nothing", async () => {
+  const h = publisher(), put = h.client.putContent;
+  h.client.putContent = async () => { throw Error("offline"); };
+  await assert.rejects(h.run());
+  h.client.putContent = put;
+  h.app._files.set(h.file.path, "v2\n");
+  await assert.rejects(h.run({ confirmRestart: async () => { h.login = "bob"; return true; } }));
+  assert.equal(h.login, "bob");
+  assert.equal(h.uploads.length, 0);
+  h.login = "alice";
+  await assert.rejects(h.run());
+  assert.equal(h.uploads.length, 0);
 });
 
 test("a failed upload on a verified unchanged branch resumes without consuming another name", async () => {

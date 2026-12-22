@@ -52,6 +52,16 @@ function failureOf(errors) {
   return new GitHubError("invalid", 422);
 }
 
+function actionGuard(plugin) {
+  const session = plugin.sessionKey(), login = plugin.githubLogin().toLowerCase();
+  return (viewer = login) => {
+    if (!login || session !== plugin.sessionKey() || login !== plugin.githubLogin().toLowerCase() || typeof viewer !== "string" || login !== viewer.toLowerCase()) {
+      throw Object.assign(new Error(t("The GitHub connection changed. Check the account and try again.")), { code: "session-changed" });
+    }
+    return true;
+  };
+}
+
 async function runAction(plugin, { project, number, action, logins = [], label = "", anchor = null, confirmed = false }) {
   if (!ONE_STEP_ACTIONS.includes(action)) throw new Error(t("Unknown action."));
   const repo = REPO_RE.exec(String(project?.repo || ""));
@@ -62,11 +72,12 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   if (action === "request-review" && !wanted.length) throw new Error(t("Choose who should review."));
   const labelName = action === "add-label" || action === "remove-label" ? String(label || "").trim().slice(0, MAX_LABEL_LENGTH) : "";
   if ((action === "add-label" || action === "remove-label") && !labelName) throw new Error(t("Choose a label."));
-  const session = plugin.sessionKey?.();
+  const check = actionGuard(plugin);
   const known = plugin.data.item({ repo: project.repo, number });
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: actionLabel(action, known?.kind || null) }))) return false;
-  if (session !== plugin.sessionKey?.()) return false;
+  check();
   const gh = await plugin.data.client();
+  check();
   if (!gh) throw new Error(t("Connect GitHub first."));
   const lookup = await gh.graphql(lookupQuery({ logins: wanted, label: labelName }), {
     owner: repo[1],
@@ -75,9 +86,9 @@ async function runAction(plugin, { project, number, action, logins = [], label =
     ...(labelName ? { label: labelName } : {}),
     ...Object.fromEntries(wanted.map((l, i) => [`u${i}`, l])),
   });
-  if (session !== plugin.sessionKey?.()) return false;
   const target = lookup.data?.repository?.issueOrPullRequest;
   if (!target?.id) throw failureOf(lookup.errors);
+  check(lookup.data?.viewer?.login || "");
   const isPull = target.__typename === "PullRequest";
   if ((action === "request-review" || action === "ready") && !isPull) throw new Error(t("Only a pull request can do this."));
   if (action === "ready" && !target.isDraft) return true;
@@ -101,12 +112,12 @@ async function runAction(plugin, { project, number, action, logins = [], label =
   return true;
 }
 
-async function mergePull(plugin, { project, number, method = "squash", anchor = null, confirmed = false }) {
+async function mergePull(plugin, { project, number, method = "squash", revision, anchor = null, confirmed = false }) {
+  const check = actionGuard(plugin), repo = project.repo;
   if (!confirmed && !(await plugin.confirmGitHub({ anchor, label: t("Merge pull request") }))) return false;
-  const gh = await plugin.data.client();
-  if (!gh || typeof gh.mergePull !== "function") throw new Error(t("Connect GitHub first."));
-  await gh.mergePull(project.repo, number, { method });
-  plugin.data.invalidateItem?.(project.repo, number);
+  check();
+  await plugin.data.mergePull({ repo, number, method, revision });
+  plugin.data.invalidateItem?.(repo, number);
   plugin.afterOwnAction(project, number, "pull");
   return true;
 }
@@ -139,5 +150,5 @@ async function resolveThread(plugin, { project, number, threadId, resolved }) {
 
 module.exports = {
   ONE_STEP_ACTIONS, MAX_REQUESTED_REVIEWERS, MAX_LABEL_LENGTH,
-  actionLabel, lookupQuery, runAction, mergePull, toggleReaction, resolveThread,
+  actionLabel, actionGuard, lookupQuery, runAction, mergePull, toggleReaction, resolveThread,
 };

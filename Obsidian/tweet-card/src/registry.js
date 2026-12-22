@@ -133,7 +133,7 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
   if (res.status === 403 && suggest) return { state: 'connect' };
   const json = res.status === 200 ? jsonOf(res) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${res.status}`);
-  return { state: 'ok', data: ghItem(t, json, true), etag: head.etag || undefined };
+  return { state: 'ok', data: ghItem(t, json, true), public: true, etag: head.etag || undefined };
 }
 
 const ghTtl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
@@ -160,7 +160,8 @@ const githubProvider = linkProvider({
   },
   local(ref, app) {
     const { enabled, api } = ghProjects(app);
-    const hit = enabled && api && tryGet(() => api.lookup(ref.url));
+    const hit = enabled && api && (!api.connected || tryGet(() => api.connected()) === true)
+      && tryGet(() => api.lookup(ref.url));
     if (!hit || typeof hit !== 'object') return null;
     const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
     const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
@@ -225,7 +226,10 @@ function hostText(href) {
 }
 
 function decodeHtml(bytes, type) {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
+  const { bomEncoding, headMetadata } = require('./fetch');
+  const bom = bomEncoding(bytes);
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  const head = headMetadata(new TextDecoder('latin1').decode(bytes.subarray(0, 4096)));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1]
     || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]
     || 'utf-8';
@@ -254,7 +258,7 @@ const webProvider = linkProvider({
   },
   async fetch(ref) {
     if (!fetchable(ref.key)) return { state: 'gone' };
-    const { request, headersOf, isRefusal } = require('./fetch');
+    const { request, headersOf, isRefusal, headMetadata } = require('./fetch');
     let res;
     try {
       res = await request(ref.key, {
@@ -278,11 +282,8 @@ const webProvider = linkProvider({
     if (!/text\/html|application\/xhtml\+xml/i.test(type)) {
       return { state: 'ok', data: { v: 1, site: host, title: '', text: '' } };
     }
-    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type)
-      .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, '');
-    const bodyIdx = html.search(/<body[\s>]/i);
-    const cut = bodyIdx >= 0 ? bodyIdx : html.search(/<\/head\s*>/i);
-    const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
+    const html = decodeHtml(new Uint8Array(res.arrayBuffer).subarray(0, MAX_WEB_BYTES), type);
+    const doc = new DOMParser().parseFromString(headMetadata(html), 'text/html');
     const values = new Map();
     for (const el of doc.querySelectorAll('meta')) {
       const content = el.getAttribute('content');

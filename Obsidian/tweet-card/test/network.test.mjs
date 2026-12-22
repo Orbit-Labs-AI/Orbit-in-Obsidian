@@ -4,7 +4,7 @@ import test from "node:test";
 import zlib from "node:zlib";
 import * as fixtures from "./fixtures.mjs";
 import { installGlobals } from "./fake-dom.mjs";
-import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { fakeWebServer, loadPlugin, network, response } from "./load-plugin.mjs";
 import { makeApp, recordingProvider, refOf, settle, startPlugin } from "./plugin-host.mjs";
 
 const FAKE_IP = "198.18.0.37";
@@ -215,4 +215,66 @@ test("singleHop decompresses gzip, deflate, and br responses from a real HTTP se
     srv.closeAllConnections?.();
     await new Promise((resolve) => srv.close(resolve));
   }
+});
+
+function webPage(body, headers = {}) {
+  const { overrides } = fakeWebServer(() => ({ headers: { "content-type": "text/html", ...headers }, body }));
+  const { CardStore, resolve } = loadPlugin(["CardStore", "resolve"], { overrides });
+  const ref = resolve("https://example.com/report", true);
+  return { ref, store: new CardStore(null, () => {}) };
+}
+
+test("only real head boundaries stop a web card, even when markup arrives one byte at a time", async (t) => {
+  const previous = globalThis.DOMParser;
+  t.after(() => { globalThis.DOMParser = previous; });
+  let source;
+  globalThis.DOMParser = class {
+    parseFromString(html) { source = html; return { title: "", querySelectorAll: () => [] }; }
+  };
+  for (const tag of ["<!-- <body> -->", "<title>Why <body> matters</title>", '<base data-tip="> </head>">',
+    "<style>p::after {content: '<body>'}</style>", "<script>let s = '</head>'</script>"]) {
+    const html = "<head>" + tag + '<meta property="og:title" content="Wanted"></head><body><meta content="Not wanted">';
+    for (const body of [html, [...html]]) {
+      const { ref, store } = webPage(body, { "content-encoding": "identity" });
+      assert.equal((await store.load(ref)).state, "ok", tag);
+      assert.match(source, /Wanted/, tag);
+      assert.doesNotMatch(source, /Not wanted/, tag);
+      store.dispose();
+    }
+  }
+});
+
+test("UTF-8 and UTF-16 byte order marks override even a conflicting HTTP charset", async (t) => {
+  const previous = globalThis.DOMParser;
+  t.after(() => { globalThis.DOMParser = previous; });
+  globalThis.DOMParser = class {
+    parseFromString(html) { return { title: /<title>(.*?)<\/title>/.exec(html)?.[1], querySelectorAll: () => [] }; }
+  };
+  const html = "\uFEFF<head><title>测试</title></head>";
+  for (const body of [Buffer.from(html), Buffer.from(html, "utf16le"), Buffer.from(html, "utf16le").swap16()]) {
+    const { ref, store } = webPage(body, { "content-type": "text/html; charset=windows-1252" });
+    assert.equal((await store.load(ref)).data?.title, "测试");
+    store.dispose();
+  }
+});
+
+test("an unsupported encoding is a retryable failure and never a week-long empty web card", async (t) => {
+  const previous = globalThis.DOMParser;
+  t.after(() => { globalThis.DOMParser = previous; });
+  globalThis.DOMParser = class {
+    parseFromString() { return { title: "", querySelectorAll: () => [] }; }
+  };
+  const { ref, store } = webPage(zlib.zstdCompressSync("<title>Compressed</title>"), { "content-encoding": "zstd" });
+  assert.equal((await store.load(ref)).state, "error");
+  assert.equal(store.entries.has(ref.id), false);
+  store.dispose();
+});
+
+test("streaming stops at the real head end, including a split UTF-16 byte order mark", async () => {
+  const end = "\uFEFF<head><!-- </head> --><title>More</title></head>";
+  const chunks = [...Buffer.from(end + "<body>body</body>", "utf16le")].map(b => Buffer.of(b));
+  const { overrides } = fakeWebServer(() => ({ body: chunks }));
+  const { request } = loadPlugin(["request"], { overrides });
+  const result = await request("https://example.com/page", { stopAtHead: true });
+  assert.equal(Buffer.from(result.arrayBuffer).toString("utf16le"), end);
 });
