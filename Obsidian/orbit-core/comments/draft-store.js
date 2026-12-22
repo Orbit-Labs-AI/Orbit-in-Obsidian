@@ -79,8 +79,9 @@ function unsentByTopic({ posts, edits }) {
 const hasEntries = value => Object.values(value).some(v => Object.keys(plain(v)).length > 0);
 const wordsIn = value => JSON.stringify(["compose", "replies", "posts", "edits"].map(part => Object.entries(plain(plain(value)[part])).map(([k, v]) => [k, v?.text ?? v]).sort()));
 
-function draftKeeper(app, { compose, replies, namespace = "orbit-comments", report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
-  const TEXTS_PREFIX = `${namespace}-drafts:`, UNSENT_PREFIX = `${namespace}-unsent:`;
+function draftKeeper(app, { compose, replies, prefix, report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
+  if (!filled(prefix)) throw new TypeError("A draft storage prefix is required.");
+  const TEXTS_PREFIX = `${prefix}drafts:`, UNSENT_PREFIX = `${prefix}unsent:`;
   const since = Date.now(), written = new Map();
   let login = "", timer = null, disposed = false, kept = true, unsent = { posts: {}, edits: {}, places: {} };
   const load = prefix => {
@@ -150,7 +151,7 @@ function discussionDrafts(app, account, report) {
     const actor = safe(account) || "", key = `${namespace}:${actor}`;
     if (!stores.has(key)) {
       const replies = new KeptDrafts(now => keeper.changed(now));
-      const keeper = draftKeeper(app, { namespace, replies, report });
+      const keeper = draftKeeper(app, { prefix: `${namespace}-`, replies, report });
       replies.current = () => open(namespace);
       keeper.useAccount(actor);
       stores.set(key, { replies, keeper });

@@ -15,6 +15,12 @@ function send(scene, thread, text) {
   scene.reply(thread).options.onSubmit();
 }
 
+test("a draft store cannot silently use another surface's storage keys when its prefix is missing", () => {
+  const scene = threadScene();
+  const { draftKeeper, KeptDrafts } = scene.box.core("drafts.js");
+  assert.throws(() => draftKeeper(scene.app, { replies: new KeptDrafts() }), /prefix/);
+});
+
 test("a reply that is still being sent when Obsidian closes is there afterwards, unsaved and with Retry", async () => {
   let blocked = true;
   const scene = threadScene({ refresh: () => (blocked ? new Promise(() => {}) : Promise.resolve()) }), before = scene.device();

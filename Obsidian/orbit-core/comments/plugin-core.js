@@ -28,7 +28,8 @@ const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const API_PASS = ["query", "capture", "add", "edit", "remove", "displayQuote", "resolve", "reattach", "react", "reactions", "threads", "thread", "threadsRevision"];
 const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
-const SHOW_RESOLVED = "orbit-comments-show-resolved";
+const DEVICE_PREFIX = "orbit-comments-";
+const SHOW_RESOLVED = `${DEVICE_PREFIX}show-resolved`;
 const showResolvedKey = (login, key = SHOW_RESOLVED) => (login ? `${key}:${login}` : key);
 
 function settingsFrom(data) {
@@ -97,7 +98,7 @@ class CommentsCorePlugin extends Plugin {
       sectionMemo: new WeakMap(), revivedViews: new WeakMap(), thaws: new Map(), railWaiters: new Set(), pendingDirty: new Set(),
     });
     this.draftKeeper = draftKeeper(this.app, {
-      compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(draftsMod().NOT_KEPT), 10000); },
+      prefix: DEVICE_PREFIX, compose: this.composeDrafts, replies: this.drafts, report: kept => { if (!kept && this.active) new Notice(t(draftsMod().NOT_KEPT), 10000); },
     });
     this.settingsAccount = this.account();
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null, this.settingsAccount, this.deviceKey()) };
