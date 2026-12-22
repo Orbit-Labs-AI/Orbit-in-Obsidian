@@ -460,6 +460,33 @@ describe("writing the records", () => {
     await alice.close();
   });
 
+  for (const operation of ["save", "handover"]) it("a " + operation + " is refused when the account switches during the rename check", async t => {
+    const vault = createVault({ pages: byAlice() });
+    const alice = await ready(openDevice(vault, "alice", { admins: ["carol"] }));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    const head = alice.git.head;
+    alice.git.head = async () => { alice.actor = "carol"; return head(); };
+    const pending = operation === "save" ? save(alice, PLAN, { permission: "team" }) : taskStoreOf(alice.app).ownerChanged(PLAN, "alice", "bob");
+    await assert.rejects(pending, refusedAs("CONFLICT"));
+    assert.deepEqual(vault.lines().map(line => line.actor), ["alice"]);
+  });
+
+  for (const when of ["before the event is handled", "before a busy disk recovers"]) it("a rename keeps its author when the account switches " + when, async t => {
+    const vault = createVault({ pages: byAlice() }), alice = await ready(openDevice(vault, "alice"));
+    t.after(() => alice.close());
+    await save(alice, PLAN, { permission: "owner" });
+    vault.hooks.before = op => { if (op === "append") failing("EBUSY"); };
+    renamePage(vault, alice, PLAN, MOVED);
+    if (when === "before a busy disk recovers") await turns();
+    alice.actor = "bob";
+    await turns();
+    assert.equal(vault.lines().length, 1);
+    vault.hooks.before = null;
+    await taskStoreOf(alice.app).reload();
+    assert.deepEqual(vault.lines().map(line => [line.op, line.actor]), [["update", "alice"], ["move", "alice"]]);
+  });
+
   it("a change of a page that has moved away or gone before it is written is refused, so that no restriction stays behind", async () => {
     const vault = createVault({ pages: byAlice() });
     const alice = await ready(openDevice(vault, "alice")), release = holdOn(vault, "list"), saved = save(alice, PLAN, { permission: "owner" }, { frontmatter: { Owner: "alice" } });

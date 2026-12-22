@@ -76,7 +76,7 @@ class DocumentStore {
   get state() { return this.complete && this.host.adminsKnown?.() !== false ? "ready" : "loading"; }
   isAdmin(login) { try { return this.host.isAdmin?.(login) === true; } catch { return false; } }
   warn(event, data) { try { this.host.logger?.warn?.(event, data); } catch {} }
-  stamp() { return { actor: this.actor, device: textOf(this.host.device?.()), eventId: newId(), seq: ++this.seq, now: Date.now() }; }
+  stamp(actor) { return { actor, device: textOf(this.host.device?.()), eventId: newId(), seq: ++this.seq, now: Date.now() }; }
   run(task) {
     const result = this.tail.then(() => (typeof this.host.exclusive === "function" ? this.host.exclusive(task) : task()));
     this.tail = result.catch(() => {});
@@ -125,7 +125,7 @@ class DocumentStore {
     this.laterThisTurn();
   }
   renamed(path, old) {
-    this.renames.push({ op: "move", path, details: { from: old } });
+    this.renames.push({ op: "move", path, actor: this.actor, details: { from: old } });
     this.laterThisTurn();
   }
   laterThisTurn() {
@@ -251,8 +251,11 @@ class DocumentStore {
     return this.run(task);
   }
   saveDocument(path, patch, { revision, frontmatter } = {}) {
+    const actor = this.actor;
     return this.runInformed(async () => {
-      const fields = checkedPatch(path, patch), actor = await this.readyFor(), facts = factsAt(this.app, path, frontmatter), before = this.read(path, facts);
+      const fields = checkedPatch(path, patch);
+      await this.readyFor(actor);
+      const facts = factsAt(this.app, path, frontmatter), before = this.read(path, facts);
       const rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field)), inCharge = facts.owner === actor || this.isAdmin(actor);
       if (before.state !== "ready" || (rights && !facts.known)) throw refusal(NOT_LOADED, "NOT_READY");
       if (!this.app.vault.getAbstractFileByPath?.(path)) throw refusal(NOTE_GONE, "CONFLICT");
@@ -260,29 +263,28 @@ class DocumentStore {
       if (rights && !inCharge) throw refusal(OWNER_ONLY, "FORBIDDEN");
       if (!inCharge && !canEdit(before, actor, { admin: false })) throw refusal(NOT_EDITOR, "FORBIDDEN");
       if (rights && (fields.permission || before.permission) === "participants") fields.assignees ||= [...before.assignees];
-      await this.append(this.records.linesFor("update", path, { patch: fields, page: facts }, { ...this.stamp(), actor }));
+      await this.append(this.records.linesFor("update", path, { patch: fields, page: facts }, this.stamp(actor)));
       this.announce();
       return this.read(path, facts);
     });
   }
-  async readyFor() {
-    const actor = this.actor;
+  async readyFor(actor) {
     if (this.disposed || !this.folder) throw refusal(NOT_LOADED, "NOT_READY");
     if (!actor) throw refusal(NO_ACTOR, "NOT_READY");
     try { await this.readAll(); } catch (error) { this.unreadable(error); throw refusal(NOT_LOADED, "NOT_READY"); }
     this.readable();
     if (this.actor !== actor) throw refusal(OTHER_ACTOR, "CONFLICT");
-    return actor;
   }
 
   async owe(changes) {
+    const author = this.actor;
     if (!this.complete) await this.ready;
     const note = () => {
       const before = this.owed.length, places = new Set();
-      for (const { op, path, details } of this.closing ? [] : changes) {
+      for (const { op, path, details, actor = author } of this.closing ? [] : changes) {
         if (places.has(details.from)) this.showOwed();
         places.add(path);
-        this.owed.push(...this.records.linesFor(op, path, details, this.stamp()).map(line => ({ op, path, details, line, told: false })));
+        this.owed.push(...this.records.linesFor(op, path, details, this.stamp(actor)).map(line => ({ op, path, details, line, told: false })));
       }
       if (this.owed.length > before) this.showOwed();
       return this.owed.length > before;
@@ -295,13 +297,13 @@ class DocumentStore {
     this.announce();
   }
   payableTogether() {
-    const author = entry => this.actor || entry.line.actor, records = new Set(), [first] = this.owed;
+    const author = entry => entry.line.actor || this.actor, records = new Set(), [first] = this.owed;
     const end = this.owed.findIndex(entry => author(entry) !== author(first) || records.size === records.add(entry.line.doc).size);
     return { actor: author(first), entries: end < 0 ? [...this.owed] : this.owed.slice(0, end) };
   }
   dueLines(entries, actor) {
     this.records.setLocal([]);
-    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(), actor, eventId: line.eventId })); }
+    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(actor), eventId: line.eventId })); }
     finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
@@ -327,12 +329,13 @@ class DocumentStore {
   documentRemoved(path) { return this.owe([{ op: "delete", path, details: {} }]); }
   documentReturned(path, old = path) { return this.owe([{ op: "restore", path, details: { from: old } }]); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
+    const actor = this.actor;
     return this.runInformed(async () => {
-      const actor = await this.readyFor();
+      await this.readyFor(actor);
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
       const facts = factsAt(this.app, path, frontmatter);
       if (facts.owner !== from) throw refusal(OWNER_CHANGED, "CONFLICT");
-      const lines = this.records.linesFor("owner", path, { from, to, page: facts }, { ...this.stamp(), actor });
+      const lines = this.records.linesFor("owner", path, { from, to, page: facts }, this.stamp(actor));
       if (lines.length) await this.append(lines);
       this.announce();
       return lines.length > 0;
