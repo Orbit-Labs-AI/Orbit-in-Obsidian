@@ -109,6 +109,8 @@ Instead of rewriting one giant JSON database file whenever someone checks off a 
 
 ### Monotonic Account State Across Devices
 
+If read marks disappear after you start a laptop, check its date and time. Orbit keeps marks dated more than a day ahead but sets them aside until the clock catches up. After correcting the clock, reopen the inbox to see them. A later change you made to a snooze or tab still takes precedence.
+
 When you read notifications on a desktop workstation and open your laptop later, your inbox stays in sync through `Collaboration/state/accounts/<login>/`. Each device writes its own small content-free receipt file (`notify--<device>.json`, `reminders--<device>.json`, `workspace--<device>.json`), and **Orbit Identity** plus **Orbit Notify** merge read marks, archived to-dos, and snoozes newest-first across your devices so state never regresses or conflicts.
 
 ### Strict Separation of Shared vs. Device-Local Storage
