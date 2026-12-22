@@ -144,3 +144,21 @@ for (const [member, changes, incoming] of [
   assert.deepEqual({ priority, permission, editors }, expected);
   assert.equal(verdict(mine, "dave"), "document");
 });
+
+test("when a page changes again before the second try, the third try still saves only what the member edited", async t => {
+  const carol = await device(t, "carol", VAULT), owner = await device(t, "alice", VAULT);
+  carol.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = carol.state.modals.at(-1), { taskStoreOf, readDocument } = carol.resolveModule("../../orbit-core/collab/document-store");
+  await carol.settle();
+  form.draft.priority = "high";
+  for (const change of [{ permission: "owner" }, { permission: "participants", editors: ["bob"] }]) {
+    assert.equal((await save(owner, change)).closed, true);
+    for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await carol.vault.adapter.write(file, text);
+    await taskStoreOf(carol.app).reload();
+    await form.submit();
+    assert.deepEqual([form.closed, form.patch()], [false, { priority: "high" }]);
+  }
+  await form.submit();
+  const { priority, permission, editors } = readDocument(carol.app, PLAN, { Owner: "alice" });
+  assert.deepEqual([form.closed, priority, permission, editors], [true, "high", "participants", ["bob"]]);
+});

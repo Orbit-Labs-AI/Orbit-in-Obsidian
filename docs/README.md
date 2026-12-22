@@ -35,12 +35,11 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 ## Release & Design Records / 发布规范与设计记录
 
-- [Release Policy and Workflow](releases.md): branches, versions, the structure of the changelogs, release notes and the local release checks (GitHub Actions is disabled).
-- [Repository History](repository-history.md): where the history comes from and why its hashes and tags are unchanged.
+- [Release Policy and Workflow](releases.md) ([中文](releases.zh-CN.md)): branches, versions, the structure of the changelogs, release notes, the local release checks (GitHub Actions is disabled) and where the releases of [older builds](releases.md#older-builds) are.
 
 ## Package Entry Points / 组件目录入口
 
-- Repository overview: [English README](../README.md) · [中文 README](../README.zh-CN.md) · [AGENTS.md](../AGENTS.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
+- Repository overview: [English README](../README.md) · [中文 README](../README.zh-CN.md) · [AGENTS.md](../AGENTS.md) ([中文](../AGENTS.zh-CN.md)) · [CONTRIBUTING.md](../CONTRIBUTING.md) ([中文](../CONTRIBUTING.zh-CN.md))
 - Shared foundation and Team core: [Orbit Core](../Obsidian/orbit-core/README.md) ([中文](../Obsidian/orbit-core/README.zh-CN.md)) · [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md) ([中文](../Obsidian/orbit-collab-core/README.zh-CN.md))
 - Team plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md) · [Orbit Sync](../Obsidian/orbit-sync/README.md) · [Orbit Split View](../Obsidian/split-explorer/README.md) · [Orbit Board](../Obsidian/orbit-board/README.md) · [Orbit Comments](../Obsidian/orbit-comments/README.md) · [Orbit Decisions](../Obsidian/orbit-decisions/README.md) · [Orbit Notify](../Obsidian/orbit-notify/README.md) · [Orbit Projects](../Obsidian/orbit-projects/README.md) · [Diagrams](../Obsidian/diagrams/README.md) · [Orbit Cards](../Obsidian/tweet-card/README.md)
 - Personal edition, on the `orbit-personal` branch: [Orbit in Obsidian Personal](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) ([中文](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.zh-CN.md))

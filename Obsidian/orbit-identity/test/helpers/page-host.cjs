@@ -52,7 +52,7 @@ function createPageHost({
     getAbstractFileByPath: item => fileAt(item) || folderAt(item),
     getMarkdownFiles: () => [...disk.keys()].filter(item => item.endsWith(".md")).map(fileAt),
     getRoot: () => new TFolder("", [...new Set([...disk.keys()].map(item => item.split("/")[0]))].map(name => new TFolder(name))),
-    async read(file) { if (!disk.has(file.path)) throw new Error(`ENOENT ${file.path}`); return disk.get(file.path); },
+    async read(file) { if (!disk.has(file.path)) throw new Error(`ENOENT ${file.path}`); return disk.get(file.path).replace(/^\uFEFF/, ""); },
     async process(file, change) {
       const before = disk.get(file.path), next = change(before);
       if (next !== before) { disk.set(file.path, next); writes.push(file.path); emit("modify", file); }
