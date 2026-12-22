@@ -231,7 +231,7 @@ Moving a document back out of the archive, restoring it from the trash or revert
 To restore on purpose:
 
 1. Open the file menu of an archived page or folder and choose **Restore with what went with it…**, or run the command **Restore this archived document with what went with it** on the active archived page.
-2. Read the dialog: like the archive dialog, it groups what comes back by kind, with counts, and shows for each page where it is now and where it goes back to (into its folder's new name when the folder was renamed). It also names pages that were changed in the archive and pages from an archive made before 0.1.0-dev.23, because Orbit cannot check those: restore them only if they are the right pages.
+2. Read the dialog: like the archive dialog, it groups what comes back by kind, with counts, and shows for each page where it is now and where it goes back to (into its folder's new name when the folder was renamed). It also names pages that were changed in the archive and pages that an older version of Orbit archived, because Orbit cannot check those: restore them only if they are the right pages.
 3. Confirm with the button, which says what it does. A restored task returns to its place on the whiteboard. If another file has taken a page's place, the page comes back beside it, for example as `plan 2.md`, and a message says where.
 
 A vote or a comment of another member that you may not bring back yourself returns the next time their Orbit runs, as long as its page is still there.
