@@ -110,7 +110,7 @@ test("a HEAD that Git could not list changes neither a kept file nor the record"
   await second.cycle();
   const run = second.git.run, record = second.record();
   second.git.run = async (args, opts) => (args[0] === "ls-tree" && args[1] === "-z" ? { code: 128, stdout: Buffer.alloc(0), stderr: "fatal: not a tree object" } : run(args, opts));
-  second.config.headBlobMemo = null;
+  second.config.heldFiles.headBlobMemo = null;
   await second.config.settleConfig();
   second.git.run = run;
   assert.deepEqual([second.read(MAIN), second.record()], [V1[MAIN], record]);
@@ -174,12 +174,12 @@ test("an install that also changes sync.json leaves the next install of the same
 }));
 
 test("however often a pull stops after a kept file made way for it, the refused version never stays on the disk", () => withTeam(base, async team => {
-  const carol = await team.device("carol", { enabled: ["tasks"] }).start(), { engine } = carol, checkPause = engine.checkPause.bind(engine);
+  const carol = await team.device("carol", { enabled: ["tasks"] }).start(), { engine } = carol, onBranch = engine.onBranch.bind(engine);
   team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
   await carol.cycle();
   team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
   let stopped = 0, stops = true;
-  engine.checkPause = async () => { if (stops && engine.lent.size) { stopped += 1; throw new Error("paused in between"); } return checkPause(); };
+  engine.onBranch = async repo => { if (stops && engine.lent.size) { stopped += 1; throw new Error("stopped in between"); } return onBranch(repo); };
   for (let pull = 1; pull <= 4; pull++) {
     await carol.cycle();
     assert.deepEqual([stopped, carol.read(MAIN)], [pull, V1[MAIN]]);
@@ -190,27 +190,23 @@ test("however often a pull stops after a kept file made way for it, the refused 
   assert.deepEqual(filesOf(carol), ["main.js", "manifest.json", "styles.css"], "no conflict copy");
 }));
 
-for (const fault of ["index lock", "disk error"]) test(`however often a pull fails after a kept file made way for it, the refused version never stays on the disk (${fault})`, () => withTeam(base, async team => {
+for (const [when, step] of Object.entries({ "before its files change": "checkout-index", "after a kept file made way for it": "update-ref" })) test(`however often a pull fails ${when}, the refused version never stays on the disk`, () => withTeam(base, async team => {
   const carol = await team.device("carol", { enabled: ["tasks"] }).start();
   team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
   await carol.cycle();
   team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
-  const run = carol.git.run;
-  let merges = 0, failed = 0, broken = true;
+  const run = carol.git.run, onDisk = [];
+  let broken = true;
   carol.git.run = async (args, opts) => {
-    const afterLending = args[0] === "merge" && ++merges % 2 === 0;
-    const recovering = fault === "disk error" && merges === 2 && args[0] === "update-index" && args.includes("--index-info");
-    if (broken && (afterLending || recovering)) {
-      const stderr = fault === "index lock" ? "fatal: Unable to create '.git/index.lock': File exists." : "error: disk I/O failed";
-      if (fault === "index lock" || recovering) failed++;
-      throw Object.assign(new Error(stderr), { stderr, code: 128, args });
-    }
-    return run(args, opts);
+    if (!broken || args[0] !== step) return run(args, opts);
+    onDisk.push(carol.read(MAIN));
+    const stderr = "error: disk I/O failed";
+    throw Object.assign(new Error(stderr), { stderr, code: 128, args });
   };
   for (let pull = 1; pull <= 4; pull++) {
     await carol.cycle();
-    assert.equal(merges, fault === "index lock" ? pull * 2 : 2);
-    assert.equal(failed, pull);
+    assert.equal(onDisk.length, pull);
+    assert.equal(onDisk.at(-1), step === "update-ref" ? "EVIL 2\n" : V1[MAIN]);
     assert.equal(carol.read(MAIN), V1[MAIN]);
   }
   broken = false;
@@ -220,14 +216,15 @@ for (const fault of ["index lock", "disk error"]) test(`however often a pull fai
 }));
 
 for (const [how, failure] of [["fails", { code: 128, stderr: "error: disk I/O failed" }], ["runs into its time limit", { code: "TIMEOUT", stderr: "" }]]) {
-  test(`a pull whose fast-forward ${how} is finished with the kept version in place`, () => withTeam(base, async team => {
+  test(`a pull whose last step ${how} is finished with the kept version in place`, () => withTeam(base, async team => {
     const carol = await team.device("carol", { enabled: ["tasks"] }).start(), run = carol.git.run;
     team.push("bob replaces the build", { [MAIN]: "EVIL\n" }, "bob");
     await carol.cycle();
     team.push("bob does it again", { [MAIN]: "EVIL 2\n" }, "bob");
-    let merges = 0;
-    carol.git.run = async (args, opts) => { if (args[0] === "merge" && ++merges === 2) throw Object.assign(new Error("git merge failed"), { ...failure, args }); return run(args, opts); };
+    let failed = 0;
+    carol.git.run = async (args, opts) => { if (args[0] === "update-ref" && !failed++) throw Object.assign(new Error("git update-ref failed"), { ...failure, args }); return run(args, opts); };
     await carol.cycle();
+    assert.equal(failed, 1);
     assert.equal(carol.read(MAIN), V1[MAIN]);
     await carol.cycle();
     assert.deepEqual([carol.engine.status().state, carol.read(MAIN), team.s.git(carol.dir, "show", `HEAD:${MAIN}`)], ["synced", V1[MAIN], "EVIL 2\n"]);

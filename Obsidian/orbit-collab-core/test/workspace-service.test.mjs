@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -117,7 +118,7 @@ function workspaceFixture(entries = {}, options = {}) {
     },
     linkChildren: records => { counts.links++; return markdown.linkChildren(records); },
   };
-  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown } });
+  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown }, globals: options.clock?.globals() });
   const loaded = sandbox.require(path.join(__dirname, "../workspace.js"));
   const { place } = sandbox.require(path.join(__dirname, "../store-layout.js"));
   const vault = {
@@ -222,6 +223,21 @@ test("a save that changes no record raises neither recordsRevision nor the event
   assert.deepEqual(event.payload.records, { changed: [], removed: [], headsOnly: [] });
   assert.deepEqual(event.payload.documents, { changed: ["Notes/prose.md"], removed: [] });
   assert.deepEqual(f.published.map(entry => [entry.kind, entry.detail.paths]), [["vault.metadata", ["Notes/prose.md"]]]);
+});
+
+test("a replacement file with the same timestamps and size is read and published even when its text is unchanged", async t => {
+  const p = "Notes/plan.md", f = workspaceFixture({ [p]: "- [ ] Alpha @alice\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  for (const title of ["Alpha", "Bravo"]) {
+    const { documentsRevision } = f.service;
+    f.objects.set(p, new TFile(p, f.stats.get(p)));
+    f.put(p, `- [ ] ${title} @alice\n`, { keepStat: true });
+    await f.service.scan();
+    assert.ok(f.service.documents.get(p)?.file === f.objects.get(p), "the index publishes the current file");
+    assert.equal(f.service.documentsRevision, documentsRevision + 1);
+    assert.equal(f.service.list()[0].values.title.split(" ")[0], title);
+  }
 });
 
 test("a save of a note without records does not rebuild the index", async () => {
@@ -529,6 +545,50 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   await flush;
 });
 
+test("a persistent journal error warns on its retry schedule, not on every note scan", async t => {
+  const clock = createClock(), path = "Notes/retry.md";
+  const f = workspaceFixture({ [path]: "Before\n" }, { clock });
+  t.after(() => { f.service.dispose(); clock.dispose(); });
+  const scan = async () => { await f.service.scan(); await f.service.quiet(); };
+  const warnings = () => f.warnings.filter(w => w.event === "workspace.persist-failed").map(w => w.data.error);
+  await scan();
+  const blocked = () => [{ message: "Unrecognized journal field" }];
+  f.plugin.journal.errors = blocked;
+  for (let i = 0; i < 20; i++) {
+    f.put(path, "- [ ] Note " + i + "\n");
+    await scan();
+    await clock.advance(1000);
+  }
+  assert.equal(f.service.list()[0].values.title, "Note 19");
+  assert.equal(warnings().length, 1);
+  assert.match(warnings()[0], /journal diagnostics/);
+  await clock.advance(9999);
+  assert.equal(warnings().length, 1);
+  await clock.advance(1);
+  assert.equal(warnings().length, 2);
+  await clock.advance(10000);
+  f.plugin.settingsTrusted = false;
+  await f.service.schedulePersist();
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 3);
+  assert.match(warnings()[2], /Local exclusions/);
+  assert.equal(f.changes().at(-1).payload.persistence, warnings()[2]);
+  await clock.advance(49999);
+  assert.equal(warnings().length, 3);
+  await clock.advance(1);
+  assert.equal(warnings().length, 4);
+  f.plugin.settingsTrusted = true;
+  f.plugin.journal.errors = () => [];
+  await f.service.schedulePersist();
+  assert.equal(f.changes().at(-1).payload.persistence, "");
+  assert.equal(f.service.persistRetryTimer, null);
+  f.plugin.journal.errors = blocked;
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 5);
+  await clock.advance(30000);
+  assert.equal(warnings().length, 6);
+});
+
 test("a failed history write never blocks task edits; it is reported apart and retried", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });
@@ -728,18 +788,77 @@ async function linkedTask(t, pages, link) {
   });
 }
 
-test("a task keeps naming its page after the page is deleted, although an earlier page had the name and lives on under another", async t => {
-  const { PathMoves } = require("../path-moves"), sha = n => String(n).repeat(40), by = { login: "bob", email: "", at: Date.parse("2026-01-10T08:00:00Z") };
-  const f = await linkedTask(t, { "Notes/Budget 2025.md": "Last year\n", "Notes/Budget.md": "This year\n" }, "Notes/Budget.md");
-  const january = { ...by, sha: sha(1), changes: [{ status: "R", oldPath: "Notes/Budget.md", path: "Notes/Budget 2025.md" }] };
-  const november = { ...by, sha: sha(2), changes: [{ status: "A", path: "Notes/Budget.md", newBlob: sha(3) }] };
-  const git = { available: async () => true, head: async () => sha(2), isAncestor: async () => true, changes: async () => [january, november], dispose() {} };
-  const moves = f.plugin.moves = new PathMoves({ app: f.app, git, index: null });
+const BUDGET = "Notes/Budget.md", LAST_YEAR = "Notes/Budget 2025.md", NEXT_YEAR = "Notes/Budget 2026.md";
+const commitOf = (n, change, parents = n > 1 ? [n - 1] : []) => ({ sha: String(n).repeat(40), login: "bob", email: "", at: Date.parse("2026-01-10T08:00:00Z") + n * 6e4, changes: change ? [change] : [], parents: parents.map(p => String(p).repeat(40)) });
+const written = (path, text) => ({ status: "A", path, newBlob: String(text).repeat(40) });
+const removed = (oldPath, text) => ({ status: "D", oldPath, path: oldPath, oldBlob: String(text).repeat(40) });
+const renamed = (oldPath, path) => ({ status: "R", oldPath, path });
+function movesOf(t, f, history, index = null) {
+  const { PathMoves } = require("../path-moves"), from = base => history.slice(history.findIndex(c => c.sha === base) + 1);
+  const git = {
+    ready: Promise.resolve(), available: async () => true, head: async () => history.at(-1).sha, isAncestor: async () => true, dispose() {},
+    changes: async base => { await git.ready; return from(base).filter(c => c.changes.length); }, graph: async base => new Map(from(base).reverse().map(c => [c.sha, c.parents])),
+  };
+  const moves = f.plugin.moves = new PathMoves({ app: f.app, git, index });
   t.after(() => moves.dispose());
-  await moves.start();
-  f.drop("Notes/Budget.md");
+  return { git, moves };
+}
+
+test("a task keeps naming its page after the page is deleted, although an earlier page had the name and lives on under another", async t => {
+  const f = await linkedTask(t, { [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n" }, BUDGET);
+  await movesOf(t, f, [commitOf(1, renamed(BUDGET, LAST_YEAR)), commitOf(2, written(BUDGET, 3))]).moves.start();
+  f.drop(BUDGET);
   await f.settle();
-  assert.deepEqual([f.shown(), f.stored()], [["Notes/Budget.md"], ["Notes/Budget.md"]]);
+  assert.deepEqual([f.shown(), f.stored()], [[BUDGET], [BUDGET]]);
+});
+
+test("a task whose page was renamed and then deleted never goes on to the next page of that name", async t => {
+  const f = await linkedTask(t, { "Notes/Idea.md": "An idea\n", [BUDGET]: "Another page\n" }, "Notes/Idea.md");
+  const history = [commitOf(1, written("Notes/Idea.md", 1)), commitOf(2, renamed("Notes/Idea.md", BUDGET)), commitOf(3, removed(BUDGET, 1)), commitOf(4, written(BUDGET, 2))], { moves } = movesOf(t, f, history);
+  f.drop("Notes/Idea.md");
+  await moves.start();
+  await f.settle();
+  f.drop(BUDGET);
+  f.put(NEXT_YEAR, "Another page\n");
+  history.push(commitOf(5, renamed(BUDGET, NEXT_YEAR)));
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [["Notes/Idea.md"], ["Notes/Idea.md"]]);
+});
+
+for (const when of ["while the newest commits are being read", "while Git does not answer"]) test(`the links of a task stay as they are ${when}, in the background and when the task is edited`, async t => {
+  const f = await linkedTask(t, { [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n", "Notes/Plan.md": "Plan\n" }, BUDGET), index = { async read() { return this.model && { model: JSON.parse(this.model) }; }, write(model) { this.model = JSON.stringify(model); } };
+  const history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR))], first = movesOf(t, f, history, index);
+  await first.moves.start();
+  history.push(commitOf(3, written(BUDGET, 2)), commitOf(4, removed(BUDGET, 2)));
+  f.drop(BUDGET);
+  const pending = deferred(), restarted = when.startsWith("while the newest"), { git, moves } = restarted ? movesOf(t, f, history, index) : first, { changes } = git;
+  if (restarted) git.ready = pending.promise; else git.changes = async () => { throw new Error("git log timed out"); };
+  const reading = restarted ? moves.start() : moves.refresh();
+  const [{ id }] = f.service.list();
+  await f.settle();
+  await f.service.updateTask(id, { title: "Read it again" });
+  assert.deepEqual(f.stored(), [BUDGET]);
+  Object.assign(git, { changes, ready: Promise.resolve() });
+  pending.resolve();
+  await reading;
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([moves.resolve(BUDGET), f.shown(), f.stored()], [null, [BUDGET], [BUDGET]]);
+});
+
+test("a task keeps its link while a page stands at two names after two members renamed it at once, and follows it when one is left", async t => {
+  const f = await linkedTask(t, { [BUDGET]: "Budget\n" }, BUDGET), history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR), [1]), commitOf(3, renamed(BUDGET, NEXT_YEAR), [1]), commitOf(4, null, [2, 3])], { moves } = movesOf(t, f, history);
+  f.drop(BUDGET);
+  for (const path of [LAST_YEAR, NEXT_YEAR]) f.put(path, "Budget\n");
+  await moves.start();
+  await f.settle();
+  assert.deepEqual([[LAST_YEAR, NEXT_YEAR].includes(moves.resolve(BUDGET)), f.shown(), f.stored()], [true, [BUDGET], [BUDGET]]);
+  f.drop(LAST_YEAR);
+  history.push(commitOf(5, removed(LAST_YEAR, 1)));
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[NEXT_YEAR], [NEXT_YEAR]]);
 });
 
 test("a task keeps naming a page that is gone, never another page that only has the same file name", async t => {
@@ -750,8 +869,9 @@ test("a task keeps naming a page that is gone, never another page that only has 
 });
 
 test("a task follows the link in its note that Obsidian rewrote when the page moved, also when no move is known", async t => {
-  for (const link of ["../../../Work/Plan.md", "Work/Plan.md"]) {
+  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written("Notes/Plan.md", 1)), commitOf(2, removed("Notes/Plan.md", 1)), commitOf(3, written("Work/Plan.md", 2))]]]) {
     const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
+    if (history) await movesOf(t, f, history).moves.start();
     f.drop("Notes/Plan.md");
     f.put("Work/Plan.md", "Plan\n");
     f.write(raw => raw.replace("(../../../Notes/Plan.md)", `(${link})`));
@@ -822,6 +942,19 @@ test("a loop of subtasks within one note does not lock the note", async t => {
   assert.deepEqual([f.place(top).slice(0, 2), f.place(below).slice(0, 2)], [[0, [below]], [1, []]]);
   await f.service.updateTask(f.own, { parentId: "" });
   assert.deepEqual([f.place(f.own).slice(0, 2), f.place(f.child).slice(0, 2)], [[0, [f.child]], [1, []]]);
+});
+
+test("a page that is a task hangs below its parent again when the note with the parent returns, and its own to-dos below it", async t => {
+  const f = await parentAndChild(t), whole = f.files.get(f.A), page = core.newId(), path = "Notes/Launch text.md";
+  const front = { orbit_kind: "document-task", orbit_document_id: page, orbit_author: "alice", orbit_assignees: ["alice"], orbit_parent_id: f.parent };
+  await f.look(() => f.put(path, frontmatterNote(front, "# The text\n\n- [ ] Read it aloud\n")));
+  const todo = f.service.list().find(r => r.source.path === path && r.nativeKind === "todo").id, places = () => [f.parent, page, todo].map(id => f.place(id).slice(0, 3));
+  const hung = [[0, [f.child, page], 2], [1, [todo], 1], [2, [], 0]];
+  assert.deepEqual(places(), hung);
+  await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
+  assert.deepEqual([f.place(page)[0], f.place(page)[3]], [0, f.parent], "it stands at the top and keeps its stored parent");
+  await f.look(() => f.put(f.A, whole));
+  assert.deepEqual(places(), hung);
 });
 
 test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {

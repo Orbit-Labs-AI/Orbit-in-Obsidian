@@ -32,6 +32,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Banners unavailable": "横幅不可用",
   "System notifications off": "系统通知未开启",
   "System notifications blocked": "系统通知已被阻止",
+  "Orbit will try to read your marks again": "已读标记暂时读不到，稍后会自动重试",
   "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
   "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
   "System notifications are unavailable on this device.": "本机不支持系统通知。",

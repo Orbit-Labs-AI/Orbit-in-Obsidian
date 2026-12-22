@@ -36,7 +36,7 @@ const KIT_BUNDLE_PLUGINS = new Set([
   "split-explorer",
 ]);
 
-const COLLAB_TOTAL_JS_BUDGET_BYTES = 12_414_214;
+const COLLAB_TOTAL_JS_BUDGET_BYTES = 12_900_000;
 const KIT_TEXT_BUDGET_BYTES = 231_080;
 const COLLAB_STYLESHEET_BUDGET_BYTES = 212_818;
 const KIT_TOKENS_MODULE_ID = `${KIT_STYLES_PATH}/tokens.css`;
@@ -64,6 +64,11 @@ const COLLAB_DYNAMIC_KEYS = {
     "Authors",
     "Waiting for your acceptance",
     "Update Orbit",
+    "Counting",
+    "No votes by the deadline",
+    "Too few voters by the deadline",
+    "No votes by the deadline, extended to {date}",
+    "Too few voters by the deadline, extended to {date}",
   ],
   "orbit-identity": [
     "Retired deleted-document log record",

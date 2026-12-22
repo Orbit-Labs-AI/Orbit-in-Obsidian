@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team } from "./vault-device.mjs";
+import { team, identityWith, watchConfirm } from "./vault-device.mjs";
+
+for (const action of ["Undo", "Restore"]) test(action + " of an archive keeps other notes linked to their original neighbour, not a namesake", async t => {
+  const { d } = await team(t, {
+    identity: identityWith({ actor: "maint" }),
+    config: { alwaysUpdateLinks: true, newLinkFormat: "relative" },
+    files: { "Work/Overview.md": "mine", "Work/keep.md": "[[Overview]]", "Other/Overview.md": "other", "Archive/old.md": "old" },
+  });
+  const entry = await d.on(d.plugin.archiveItems(d.items("Work/Overview.md")));
+  await d.settle();
+  assert.equal(d.text("Archive/Work/Overview.md"), "mine");
+  assert.equal(d.text("Work/keep.md"), "[[Overview]]");
+  if (action === "Restore") {
+    const confirmed = watchConfirm(d);
+    await d.on(d.plugin.restore(entry));
+    await d.on(confirmed()());
+  } else await d.on(d.plugin.undoLast());
+  await d.settle();
+  assert.equal(d.text("Work/Overview.md"), "mine");
+  assert.equal(d.text("Work/keep.md"), "[[Overview]]");
+});
 
 const old = "Work/Plan/note.md";
 const moved = "Brand/Assets/note.md";

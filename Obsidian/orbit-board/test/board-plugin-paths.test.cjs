@@ -401,6 +401,49 @@ test("View choices never go to data.json, and only a maintainer saves the team's
   assert.equal(saves, 0);
 });
 
+async function teamFixture(t) {
+  const f = await createBoardFixture({ initialData: { layout: "table", projectRoot: "产品与研发", future: "keep" } });
+  t.after(() => f.cleanup());
+  f.plugin.teamEditable = () => true;
+  f.app.vault.adapter.read = async () => JSON.stringify(f.plugin._saved);
+  return f;
+}
+
+test("Unreadable team defaults keep the project folder and cannot be overwritten with built-in defaults", async t => {
+  const { plugin, view } = await teamFixture(t);
+  const read = plugin.loadData;
+  const saves = countCalls(plugin, "saveData");
+  plugin.loadData = async () => undefined;
+  await plugin.onExternalSettingsChange();
+  assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["table", "产品与研发"]);
+  await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /cannot be read/);
+  assert.equal(saves.calls, 0);
+  plugin.loadData = read;
+  await plugin.onExternalSettingsChange();
+  await plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
+  assert.deepEqual([plugin._saved.layout, plugin._saved.projectRoot, plugin._saved.future], ["board", "产品与研发", "keep"]);
+});
+
+test("A team default save reports a dropped write and reloads a competing write instead of claiming success", async t => {
+  const { plugin, view } = await teamFixture(t);
+  plugin.saveData = async () => {};
+  const save = () => plugin.saveTeamPrefs({ ...view.teamData(), layout: "board" });
+  assert.equal(await plugin.run("Save as team default", save, null, view), false);
+  assert.match(view.statusText.textContent, /not saved/);
+  assert.equal(plugin.teamPrefs.tabs.tasks.layout, "table");
+  plugin.saveData = async () => { plugin._saved = { layout: "list", projectRoot: "New project folder" }; };
+  await assert.rejects(save(), /changed/);
+  assert.deepEqual([plugin.teamPrefs.tabs.tasks.layout, plugin.prefs.projectRoot], ["list", "New project folder"]);
+});
+
+test("A team default save checks the maintainer again after reading the file", async t => {
+  const { plugin, app, view } = await teamFixture(t);
+  const saves = countCalls(plugin, "saveData");
+  app.vault.adapter.read = async () => { plugin.teamEditable = () => false; return JSON.stringify(plugin._saved); };
+  await assert.rejects(plugin.saveTeamPrefs(view.teamData()), /maintainer/);
+  assert.equal(saves.calls, 0);
+});
+
 test("An open Board stays open across a plugin reload: unloading detaches no Board tab", async () => {
   const f = await createBoardFixture();
   let detached = 0;

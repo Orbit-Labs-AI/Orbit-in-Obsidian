@@ -73,6 +73,21 @@ test("Save as team default shows its row busy until the team's default is saved"
   assert.match(f.view.statusText.textContent, /team's default view/);
 });
 
+test("Applying and saving a shared view uses only the Tasks tab's member filter", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const { plugin, view } = f;
+  const snapshot = plugin.snapshot();
+  plugin.snapshot = () => ({ ...snapshot, views: [f.makeRecord("view", "v1", { name: "Bob's tasks", filters: { assignee: "bob" } })] });
+  view.selectTab("mentions", "@me");
+  view.applySavedView("v1");
+  assert.deepEqual([view.mode, view.tabMember("tasks"), view.tabMember("mentions")], ["tasks", "bob", "@me"]);
+  view.selectTab("reviews", "@involved");
+  assert.equal(view.viewState().filters.assignee, "bob");
+  view.selectTab("mentions");
+  assert.equal(view.state.filters.assignee, "@me");
+});
+
 test("This device's view choices are kept per account: another account reads its own", async t => {
   const f = await createBoardFixture();
   t.after(() => f.cleanup());

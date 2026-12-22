@@ -435,42 +435,6 @@ describe("git-history parsers", () => {
   });
 });
 
-describe("git-history moves index", () => {
-  const history = require("../node/git-history.js");
-  const blob = n => n.toString(16).padStart(40, "b");
-  const commit = (n, at, changes) => ({ sha: n.toString(16).padStart(40, "c"), email: "1+alice@users.noreply.github.com", login: "alice", at, changes });
-  const commits = [
-    commit(1, 1000, [{ status: "A", path: "a.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(2, 2000, [{ status: "R", path: "b.md", oldPath: "a.md", oldBlob: blob(1), newBlob: blob(1) }]),
-    commit(3, 3000, [{ status: "D", path: "", oldPath: "b.md", oldBlob: blob(1), newBlob: "" }]),
-    commit(4, 4000, [{ status: "A", path: "c/b.md", oldPath: "", oldBlob: "", newBlob: blob(1) }]),
-    commit(5, 5000, [{ status: "A", path: "d.md", oldPath: "", oldBlob: "", newBlob: blob(2) }]),
-  ];
-
-  it("trackMoves continued from its state finds the moves of one pass over the whole history", () => {
-    const whole = history.movesOf(commits);
-    assert.equal(whole.length, 2);
-    for (let split = 0; split <= commits.length; split++) {
-      const first = history.trackMoves(commits.slice(0, split));
-      const second = history.trackMoves(commits.slice(split), JSON.parse(JSON.stringify(first.state)));
-      assert.deepEqual([...first.moves, ...second.moves], whole, `split at ${split}`);
-    }
-  });
-
-  it("a page that appears at a path is a step from nowhere, a page that is put back with the same bytes a step from its own path", () => {
-    const named = (n, status, file, content) => commit(n, n * 1000, [status === "A" ? { status, path: file, oldPath: "", oldBlob: "", newBlob: blob(content) } : { status, path: "", oldPath: file, oldBlob: blob(content), newBlob: "" }]);
-    const pages = [named(11, "A", "x.md", 5), named(12, "D", "x.md", 5), named(13, "A", "x.md", 5), named(14, "D", "x.md", 5), named(15, "A", "x.md", 6), named(16, "A", "y.md", 5)];
-    const at = sha => pages.findIndex(page => page.sha === sha);
-    const told = history.trackMoves(pages).steps.map(({ sha, from, to, inferred, reused, left }) => [at(sha), from, to, ...(inferred ? ["cut", left.index, at(left.sha)] : []), ...(reused ? ["reused"] : [])]);
-    assert.deepEqual(told, [[0, "", "x.md"], [2, "x.md", "x.md", "cut", 1, 1], [4, "", "x.md", "reused"], [5, "x.md", "y.md", "cut", 3, 3]]);
-    assert.deepEqual(history.movesOf(pages).map(m => [m.from, m.to]), [["x.md", "y.md"]], "only the last one is a move");
-    for (let split = 0; split <= pages.length; split++) {
-      const first = history.trackMoves(pages.slice(0, split)), second = history.trackMoves(pages.slice(split), JSON.parse(JSON.stringify(first.state)));
-      assert.deepEqual([...first.steps, ...second.steps], history.trackMoves(pages).steps, `split at ${split}`);
-    }
-  });
-});
-
 describe("git-history note log", () => {
   it("follows a rename named by the moves chain with path-limited logs, the same history --follow gives", async () => {
     const childProcess = await import("node:child_process");

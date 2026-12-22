@@ -88,6 +88,30 @@ test("restoring a legacy team snapshot cannot add an eighth property", async t =
   assert.match(d.notices().join(" "), /rule|规则/);
 });
 
+for (const actor of ["maint", "bob"]) test("a drop that an older build recorded with a section property can be undone by " + actor, async t => {
+  const old = {
+    v: 1, id: "m1-cccccccc-1", time: "2026-11-20T08:59:00.000Z", sequence: 1, clock: 1, device: "cccccccc", author: "maint", type: "drop", target: "Other", section: "agent",
+    items: [{ path: "Work/spec.md", to: "Other/spec.md", kind: "note" }],
+    changes: [
+      { kind: "path", from: "Work/spec.md", to: "Other/spec.md", folder: false },
+      { kind: "property", path: "Other/spec.md", before: null, after: { key: "workspace", value: "agent" } },
+    ],
+  };
+  const { d } = await team(t, {
+    identity: identityWith({ actor, enforce: true }),
+    files: {
+      "Other/spec.md": human.replace("Types: []", "Types: []\nworkspace: agent"),
+      "Collaboration/log/explorer/2026-11/cccccccc.jsonl": JSON.stringify(old) + "\n",
+    },
+  });
+  const [entry] = await d.history();
+  assert.equal(d.plugin.api.sectionOf("Other/spec.md"), "agent");
+  await d.on(d.plugin.undo(entry));
+  assert.equal(d.text("Work/spec.md"), human);
+  assert.equal(d.text("Other/spec.md"), null);
+  assert.equal(d.plugin.api.sectionOf("Work/spec.md"), "human");
+});
+
 test("standalone notes still use a section property and do not need a rules file", async t => {
   const d = await createDevice({ files: { "Work/a.md": "a" } });
   t.after(() => d.dispose());

@@ -43,7 +43,7 @@ const ACCOUNT_CHANGED = "Your account changed before this was saved, so nothing 
 const ADMIN_LOST = "You are no longer an admin of this team, so your change to someone else's item was not saved.";
 const NOT_READABLE = "A file of the shared log cannot be read at the moment, so nothing was changed. Try again shortly.";
 const READ_AGAIN = "A file of the shared log cannot be read at the moment. Orbit reads it again by itself.";
-const READ_AGAIN_MS = Object.freeze([2000, 10000, 60000]), UNREAD_STOPS_MS = 120000;
+const UNREAD_STOPS_MS = 120000;
 const DECIDING = new Set(["legacy", "events", "purged", "flags"]);
 const DISAGREE = "Event copies disagree; preserve both and review.";
 const BAD_FLAG = "Unexpected flag filename; keep it for review.";
@@ -172,6 +172,7 @@ async function readIdentity(basePath) {
 
 class Journal {
   constructor(options) {
+    const { storeRetry } = require("../storage/store-retry");
     const unknown = Object.keys(plain(options) ? options : {}).filter(k => !OPTS.has(k));
     ensure(plain(options) && !unknown.length, `Unknown journal option: ${unknown.join(", ") || "options"}.`);
     const o = options, fn = (v, d) => (typeof v === "function" ? v : d);
@@ -189,7 +190,7 @@ class Journal {
       _q: Promise.resolve(), _lq: Promise.resolve(), _cq: Promise.resolve(),
       _sEpoch: 0, _uEpoch: 0, _lEpoch: -1, _loads: 0, _cGen: 0, _unver: 0,
       _sig: "", _packList: "", _cLayout: "", _cFail: "",
-      _cListed: false, _disposed: false, _verifying: false, _againTries: 0,
+      _cListed: false, _disposed: false, _verifying: false, _readRetry: storeRetry(() => this._readAgain()),
       _held: { files: [], records: [], ignored: [] },
       _stats: { active: 0, hidden: 0, loose: 0, packs: 0 },
     });
@@ -440,16 +441,8 @@ class Journal {
     }
   }
   _planReading() {
-    if (this._unread.size || this._askAgain.size) {
-      if (this._againTimer || this._disposed) return;
-      const wait = READ_AGAIN_MS[Math.min(this._againTries++, READ_AGAIN_MS.length - 1)];
-      this._againTimer = setTimeout(() => { this._againTimer = null; void this._readAgain(); }, wait);
-      this._againTimer.unref?.();
-      return;
-    }
-    clearTimeout(this._againTimer);
-    this._againTimer = null;
-    this._againTries = 0;
+    if (!this._disposed && (this._unread.size || this._askAgain.size)) this._readRetry.schedule();
+    else this._readRetry.reset();
   }
   async _readAgain() {
     const asked = [...this._askAgain], paths = [...this._unread.keys()];
@@ -886,8 +879,8 @@ class Journal {
     this._disposed = true;
     clearTimeout(this._vTimer);
     clearTimeout(this._cTimer);
-    clearTimeout(this._againTimer);
-    this._vTimer = this._cTimer = this._againTimer = null;
+    this._readRetry.reset();
+    this._vTimer = this._cTimer = null;
     if (this._nextW) {
       this._nextW.cancel?.();
       this._endWarm(this._nextW);
