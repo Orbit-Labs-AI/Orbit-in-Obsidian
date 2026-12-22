@@ -59,6 +59,31 @@ function sitsAt(rows, at, seat) {
   return seat === null;
 }
 
+function crossedSections(lists, pieces, code) {
+  const parents = [], spans = [];
+  for (let n = 0; n < pieces.length; n++) {
+    const { at, end, firm } = pieces[n];
+    const inserted = !firm && at[0] === end[0] && (at[1] === end[1] || at[2] === end[2]);
+    const side = inserted ? (at[1] === end[1] ? 2 : 1) : 0;
+    for (let i = at[side]; i < end[side]; i++) {
+      const line = lists[side][i];
+      if (code[side][i] || blank(line)) continue;
+      const rank = rankOf(line), item = kindOf(line) === "-";
+      while (parents.length && parents.at(-1).rank >= rank) parents.pop();
+      if (item && inserted) {
+        const other = parents.find(parent => parent.side && parent.side !== side);
+        if (other) {
+          let from = other.piece;
+          while (spans.length && spans.at(-1)[1] >= from) from = Math.min(from, spans.pop()[0]);
+          spans.push([from, n]);
+        }
+      }
+      if (inserted && (item || rank <= 6)) parents.push({ rank, side, piece: n });
+    }
+  }
+  return new Map(spans);
+}
+
 function inPlace(sides, rows) {
   const present = new Set(rows.map(row => row.id)), places = sides.map(side => new Map(side.map((row, n) => [row.id, n])));
   return rows.every((row, at) => !row.wordy || sides.some((side, s) => {
@@ -67,4 +92,4 @@ function inPlace(sides, rows) {
   }));
 }
 
-module.exports = { COUNTED, ITEM_MARK, indentOf, kindOf, fenceAfter, hasFence, insideCode, rowOf, rowsOf, seatOf, sitsAt, inPlace };
+module.exports = { COUNTED, ITEM_MARK, indentOf, kindOf, fenceAfter, hasFence, insideCode, rowOf, rowsOf, seatOf, sitsAt, inPlace, crossedSections };

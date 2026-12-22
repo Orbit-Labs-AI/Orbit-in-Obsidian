@@ -1,7 +1,7 @@
 "use strict";
 
 const { tokens, lines, join, same, blank, wordy } = require("./text-units");
-const { ITEM_MARK, indentOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace } = require("./text-outline");
+const { ITEM_MARK, indentOf, fenceAfter, hasFence, rowOf, rowsOf, inPlace, crossedSections } = require("./text-outline");
 const { alignTokens, keyOf, blockId, LineAlignment } = require("./text-align");
 const { ListNumbers } = require("./text-numbers");
 
@@ -155,10 +155,20 @@ function mergeHunk(hunk, following) {
   return inPlace(sides.map(side => [...side, ...below]), [...rows, ...below]) ? parts.map(({ piece, rows: own, clean }) => ({ texts: cut(written, piece), text: join(own.map(row => row.line)), origins: own.map(originOf), clean })) : null;
 }
 
-function mergeText(base, ours, theirs, { words = true } = {}) {
-  const written = [base, ours, theirs].map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`));
+function linePlan(texts, words = true) {
+  const written = texts.map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`));
   const numbers = words ? new ListNumbers(written) : null, lists = numbers?.lists ?? written, alignment = new LineAlignment(lists, written);
-  const pieces = split(lists, alignment.maps, i => alignment.unchanged(i)), conflicts = [], origins = [];
+  return { written, numbers, lists, alignment, pieces: split(lists, alignment.maps, i => alignment.unchanged(i)) };
+}
+
+function crossesSection(texts) {
+  const { lists, alignment, pieces } = linePlan(texts);
+  return crossedSections(lists, pieces, alignment.code).size > 0;
+}
+
+function mergeText(base, ours, theirs, { words = true } = {}) {
+  const { written, numbers, lists, alignment, pieces } = linePlan([base, ours, theirs], words), conflicts = [], origins = [];
+  const spans = words ? crossedSections(lists, pieces, alignment.code) : new Map();
   let text = "";
   const clash = (texts, own) => {
     const last = conflicts.at(-1), from = text.length, to = from + own.length, [b, , t] = texts.map(join);
@@ -173,7 +183,14 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
   };
   for (let n = 0; n < pieces.length; n++) {
     let piece = pieces[n];
-    while (!piece.firm && pieces[n + 2] && cut(lists, pieces[n + 1])[0].every(blank) && prose(piece) && prose(pieces[n + 2])) { piece = { firm: false, at: piece.at, end: pieces[n + 2].end }; n += 2; }
+    if (spans.has(n)) {
+      n = spans.get(n);
+      const span = { at: piece.at, end: pieces[n].end };
+      clash(cut(written, span), join(cut(lists, span)[1]));
+      origins.push(...alignment.origins(1, span));
+      continue;
+    }
+    while (!piece.firm && pieces[n + 2] && !spans.has(n + 2) && cut(lists, pieces[n + 1])[0].every(blank) && prose(piece) && prose(pieces[n + 2])) { piece = { firm: false, at: piece.at, end: pieces[n + 2].end }; n += 2; }
     const texts = cut(lists, piece), settled = piece.firm ? texts[0] : settle(texts);
     if (settled) { text += join(settled); origins.push(...alignment.origins(texts.indexOf(settled), piece)); continue; }
     const whole = [{ texts: cut(written, piece), text: join(texts[1]), origins: alignment.origins(1, piece), clean: false }], tail = pieces[n + 1] ? cut(lists, pieces[n + 1])[0] : [];
@@ -184,4 +201,4 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
   return { text: done.text.slice(0, size), conflicts: done.conflicts.map(entry => ({ ...entry, to: Math.min(entry.to, size) })) };
 }
 
-module.exports = { mergeText };
+module.exports = { mergeText, crossesSection };

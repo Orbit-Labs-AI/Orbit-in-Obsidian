@@ -90,6 +90,38 @@ for (const [name, folder] of [["the whole log", "log"], ["forty events", "log/ev
   });
 }
 
+test("the team settings, layout marker and a whole small device folder wait for confirmation", async t => {
+  const store = await openStore(t), { s } = store;
+  const settings = ["team/team.json", "team/members.json", "team/scope.json", "team/README.md"].map(p => `${STORE}/${p}`);
+  s.commitAs(s.maint, "settings", Object.fromEntries(settings.map(p => [p, "{}\n"])));
+  await store.sync();
+  for (const folder of ["team", "state/devices", "store.json"]) {
+    const names = store.shared().filter(p => p === `${STORE}/${folder}` || p.startsWith(`${STORE}/${folder}/`));
+    if (folder === "team") fs.renameSync(path.join(s.bob, STORE, folder), path.join(s.bob, "notes", folder));
+    else store.lose(folder);
+    assert.equal((await store.sync())?.records, names.length, folder);
+    assert.equal(store.left(names), names.length);
+    assert.equal(await store.act(() => store.engine.restoreDeletions()), names.length);
+  }
+});
+
+test("Restore brings back the remaining files even when the team already removed a held path", async t => {
+  const store = await openStore(t), { s } = store, [obsolete, edited, ...live] = Object.keys(EVENTS);
+  store.remove(EVENTS);
+  assert.equal((await store.sync()).records, 40);
+  s.commitAs(s.maint, "remove one", { [obsolete]: null });
+  s.git(s.bob, "pull", "-q", "--ff-only");
+  const replace = store.engine.replaceText.bind(store.engine);
+  store.engine.replaceText = (p, ...args) => {
+    if (p === edited) s.write(s.bob, p, "newer\n");
+    return replace(p, ...args);
+  };
+  assert.equal(await store.act(() => store.engine.restoreDeletions()), live.length);
+  assert.equal(store.here(live), live.length);
+  assert.equal(store.here([obsolete]), 0);
+  assert.equal(s.read(s.bob, edited), "newer\n");
+});
+
 test("events that were packed leave the store at once, whether the pack is in the same commit or an earlier one", async t => {
   const store = await openStore(t);
   assert.equal((await store.compact()).removed, 40);
@@ -215,6 +247,31 @@ test("a partial restore explains only completed steps of the right kind; every o
   store.remove(records);
   assert.equal((await store.sync())?.records, 24);
   assert.deepEqual([store.left([one]), store.left(records)], [0, 24]);
+});
+
+test("restoring many individual deletions publishes just the receipts the journal removed", async t => {
+  const store = await openStore(t), { s } = store;
+  const receipts = files(25, "log/purged", n => ({ schema: 1, id: uuid("9", n), actor: "bob", at: at(n + 100), entities: [["decision", uuid("d", n % 20)]] }));
+  s.commitAs(s.maint, "deletions", receipts);
+  await store.sync();
+  const journal = new Journal({ adapter: diskAdapter(s.bob), actor: () => "bob", checkIgnore: async () => false,
+    onRemoved: (p, raw) => store.engine.recordRemoved(p, raw) });
+  await journal.load();
+  for (const p of Object.keys(receipts)) await journal.restore(path.basename(p, ".json"));
+  assert.equal(await store.sync(), null);
+  assert.equal(store.left(receipts), 0);
+  s.commitAs(s.maint, "new deletions", receipts);
+  await store.sync();
+  store.remove(receipts);
+  assert.equal((await store.sync())?.records, 25);
+});
+
+test("losing a whole small conflict or flag folder is not normal cleanup", async t => {
+  const store = await openStore(t);
+  store.lose("state/conflicts");
+  store.lose("log/flags");
+  assert.equal((await store.sync())?.records, 5);
+  assert.equal(store.left(REMOVABLE), Object.keys(REMOVABLE).length);
 });
 
 test("what Orbit itself takes out of the store goes out as before", async t => {

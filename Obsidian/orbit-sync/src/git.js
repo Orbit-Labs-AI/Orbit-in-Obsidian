@@ -85,7 +85,7 @@ function classify(text) {
   return "";
 }
 
-function awakeDeadline(limitMs, onExpire, clock) {
+function awakeDeadline(limitMs, onExpire, clock, progress) {
   let awake = 0, last = clock.now(), sched = Math.min(TIMEOUT_TICK_MS, limitMs), h = null, stopped = false;
   const arm = () => { h = clock.setTimeout(tick, sched); h?.unref?.(); };
   const tick = () => {
@@ -97,8 +97,16 @@ function awakeDeadline(limitMs, onExpire, clock) {
     sched = Math.min(TIMEOUT_TICK_MS, limitMs - awake);
     arm();
   };
+  const restart = () => {
+    if (stopped) return;
+    awake = 0;
+    last = clock.now();
+    clock.clearTimeout(h);
+    arm();
+  };
+  progress?.on?.("data", restart);
   arm();
-  return () => { stopped = true; clock.clearTimeout(h); };
+  return () => { stopped = true; clock.clearTimeout(h); progress?.off?.("data", restart); };
 }
 
 function chunksOf(paths, limit = CHUNK) {
@@ -257,8 +265,10 @@ function parseMergeTree(raw) {
       const paths = fields.slice(i, i + count);
       if (paths.every((p, j) => {
         const e = stages.get(p);
-        return e && Object.keys(e).length === 1 && e[j + 1]?.mode.startsWith("100");
+        return e && (j !== 0 || Object.keys(e).length === 1) && e[j + 1]?.mode.startsWith("100");
       })) renames.push({ base: paths[0], ours: paths[1], theirs: paths[2] });
+    } else if (count === 2 && type === "CONFLICT (rename involved in collision)") {
+      renames.push({ target: fields[i], base: fields[i + 1] });
     }
     if (count === 1 && type === "Auto-merging" && !stages.has(fields[i])) joined.push(fields[i]);
     i += count + 2;
@@ -376,9 +386,11 @@ function createGit({
         : ["maintenance", "commit-graph"].includes(cmdOf(args)) ? tMaint : tWrite
   );
   function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [], signal = null } = {}) {
+    const transfer = args[0] === "fetch" || args[0] === "push";
     const full = [
       "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false",
-      ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []), ...args,
+      ...config.flatMap(x => ["-c", x]), ...(literal ? ["--literal-pathspecs"] : []),
+      ...(transfer ? [args[0], "--progress", ...args.slice(1)] : args),
     ];
     const opts = { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true };
     return new Promise((resolve, reject) => {
@@ -425,7 +437,7 @@ function createGit({
         return;
       }
       if (!settled) {
-        stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock);
+        stop = awakeDeadline(limitFor(args, limit), () => { expired = true; void end(); }, clock, transfer ? child?.stderr : null);
         signal?.addEventListener("abort", end, { once: true });
       }
       child?.stdin?.on?.("error", () => {});
