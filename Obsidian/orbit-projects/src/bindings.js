@@ -54,12 +54,12 @@ function serialize(value, check = true) {
 }
 
 function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
+  if (text === null || text === undefined) return { projects: {}, error: null };
   try {
     if (typeof text !== "string" || byteLen(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
+    return { projects: validate(JSON.parse(text)).projects, error: null };
   } catch (e) {
-    return { projects: {}, problem: e instanceof SyntaxError ? t("The projects file is not valid JSON.") : e.message };
+    return { projects: {}, error: e instanceof SyntaxError ? new Error(t("The projects file is not valid JSON.")) : e };
   }
 }
 

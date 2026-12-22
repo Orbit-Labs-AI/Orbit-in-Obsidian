@@ -52,6 +52,9 @@ test("Identity and Sync exempt only a roster member's managed pages from folder 
   f.disk.set(live, page({ Owner: "bob" }));
   f.fileAt(live).stat.mtime++;
   assert.equal(host.can("edit", live).reason, "folder", "the indexed marker no longer proves the page is managed");
+  assert.ok(host.can("edit", live).pendingBoardPage, "only a guarded Board operation may check the pending page");
+  assert.throws(() => ws.assertEditDoc(live, ws.documentSnapshot(live, f.disk.get(live))), /Access rules|@bob/);
   await ws.scan();
   assert.equal(host.can("edit", live).reason, "folder");
+  assert.ok(!host.can("edit", live).pendingBoardPage);
 });
