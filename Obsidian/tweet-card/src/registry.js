@@ -8,6 +8,7 @@ const {
 } = require('./render');
 const x = require('./providers/x').provider;
 const { GITHUB_WEB, webUrl } = require('../../orbit-core/projects/web-origin');
+const { cacheAge } = require('../../orbit-core/runtime/cache-age');
 
 const HOUR = 3600e3;
 const MAX_WEB_BYTES = 512 * 1024;
@@ -144,6 +145,19 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
 
 const ghTtl = (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR);
 
+function ghLookup(api, t, key) {
+  const hit = tryGet(() => api.lookup(ghProjectsUrl(t)));
+  if (!hit || typeof hit !== 'object') return null;
+  const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
+  const stale = Boolean(hit.stale) || (fetchedAt !== null && cacheAge(fetchedAt) > ghTtl(key));
+  return {
+    state: 'ok',
+    data: ghItem(t, hit, false),
+    stale,
+    ...(fetchedAt !== null ? { fetchedAt } : {}),
+  };
+}
+
 const ghFrame = (ref) => {
   const short = ghShort(ref.key, ref.url);
   return {
@@ -167,18 +181,9 @@ const githubProvider = linkProvider({
   local(ref, app) {
     const t = ghTarget(ref.url);
     if (!t) return null;
-    const { enabled, api } = ghProjects(app);
-    const hit = enabled && api && (!api.connected || tryGet(() => api.connected()) === true)
-      && tryGet(() => api.lookup(ghProjectsUrl(t)));
-    if (!hit || typeof hit !== 'object') return null;
-    const fetchedAt = Number.isFinite(hit.fetchedAt) ? hit.fetchedAt : Number.isFinite(hit.checkedAt) ? hit.checkedAt : null;
-    const stale = Boolean(hit.stale) || (fetchedAt !== null && Date.now() - fetchedAt > ghTtl(ref.key));
-    return {
-      state: 'ok',
-      data: ghItem(t, hit, false),
-      stale,
-      ...(fetchedAt !== null ? { fetchedAt } : {}),
-    };
+    const { api } = ghProjects(app);
+    if (!api || (api.connected && tryGet(() => api.connected()) !== true)) return null;
+    return ghLookup(api, t, ref.key);
   },
   async fetch(ref, ctx = {}) {
     const t = ghTarget(ref.url);
@@ -186,12 +191,11 @@ const githubProvider = linkProvider({
     const { enabled, api } = ghProjects(ctx.app);
     const connected = Boolean(api && tryGet(() => api.connected?.()) === true);
     if (!enabled || !connected) return ghPublicFetch(t, ctx.previous, ctx, enabled && !connected);
-    const url = ghProjectsUrl(t);
-    const hit = !ctx.force ? tryGet(() => api.lookup(url)) : null;
-    if (hit && typeof hit === 'object' && !hit.stale) return { state: 'ok', data: ghItem(t, hit, false) };
+    const hit = ctx.force ? null : ghLookup(api, t, ref.key);
+    if (hit && !hit.stale) return { state: 'ok', data: hit.data };
     let ans;
     try {
-      ans = await api.fetchCard(url, ctx.force ? { force: true, status: true } : { status: true });
+      ans = await api.fetchCard(ghProjectsUrl(t), ctx.force ? { force: true, status: true } : { status: true });
     } catch (err) {
       if (err?.status === 404 || err?.status === 410) return { state: 'gone' };
       throw err instanceof Error ? err : new Error('projects-miss');

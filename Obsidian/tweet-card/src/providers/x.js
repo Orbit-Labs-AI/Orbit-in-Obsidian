@@ -311,6 +311,20 @@ function prunePost(raw, quoted) {
   };
 }
 
+function withoutPictures(post) {
+  if (!post || post.unavailable) return post;
+  const { user, card, article, media } = post;
+  return {
+    ...post,
+    user: { ...user, avatar: '' },
+    media: [],
+    mediaOnX: media.length > 0,
+    card: card && { ...card, image: '', ...(card.choices ? { choices: card.choices.map((c) => ({ ...c, image: '' })) } : {}) },
+    article: article && { ...article, image: '' },
+    quote: withoutPictures(post.quote),
+  };
+}
+
 const ratioOf = (m) => (m.w > 0 && m.h > 0 ? m.w / m.h : 16 / 9);
 const growOf = (share) => String(Math.round(share * 10000));
 const compositions = (n) => (
@@ -436,6 +450,13 @@ function renderMedia(parent, post, interactive, opts) {
   });
 }
 
+function renderMediaLink(parent, post, linked) {
+  const line = div(parent, 'text');
+  if (linked) link(line, post.url, tc('entity'), lang.T.showMedia);
+  else line.appendText(lang.T.showMedia);
+  line.appendText(` · ${lang.T.offlineCard}`);
+}
+
 function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
   if (kind === 'preview' && item.kind === 'poll') {
     const box = div(parent, 'poll');
@@ -473,6 +494,7 @@ function renderEmbed(parent, kind, item, fallbackUrl, linked = true) {
 }
 
 function renderAttachments(box, item, opts, interactive) {
+  if (item.mediaOnX && opts.showMedia) renderMediaLink(box, item, interactive);
   if (interactive && item.media.length && opts.showMedia) renderMedia(box, item, true, opts);
   if (interactive && item.card && opts.showPreviews) renderEmbed(box, 'preview', item.card, item.url);
   if (item.article && opts.showPreviews) renderEmbed(box, 'article', item.article, item.url, interactive);
@@ -596,7 +618,7 @@ const provider = {
     const r = await fetchPost(ref.key, undefined, signal);
     return r.state === 'ok' ? { state: 'ok', data: r.post, partial: r.partial } : r;
   },
-  render: renderPost,
+  render: (host, post, opts) => renderPost(host, opts.offline ? withoutPictures(post) : post, opts),
   renderLoading,
   renderStatus: (host, st, ref, retry) => renderStatus(host, st, ref.url, retry),
   shortText,

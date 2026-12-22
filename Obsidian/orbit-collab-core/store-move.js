@@ -112,7 +112,7 @@ async function rmEmpty(app, dirs) {
 }
 
 async function relink(app, moves, planned) {
-  const { maskBackticks, resolveFrom } = require("./lifecycle-service");
+  const { maskBackticks, resolveFrom } = require("./lifecycle-registries");
   const ad = app.vault.adapter, res = { relinked: 0, unresolved: [] };
   const has = async p => { try { return Boolean(p) && await ad.exists(p); } catch { return false; } };
   const rel = (d, p) => {

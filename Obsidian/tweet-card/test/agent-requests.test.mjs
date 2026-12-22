@@ -83,7 +83,7 @@ test("a Reading view click after a pull cannot switch the remaining fenced copy"
   const url = "https://example.com/report";
   const card = '[Report](' + url + ' "card")';
   const example = ["```", card, "```"].join("\r\n");
-  const where = { sourcePath: "Note.md", section: { lineStart: 0, lineEnd: 0, digest: sectionDigest(card) } };
+  const where = { sourcePath: "Note.md", inPage: () => true, section: { lineStart: 0, lineEnd: 0, digest: sectionDigest(card) } };
   const host = dom.document.body.createDiv("tweet-card-host");
   host.orbitCard = { ref: resolve(url, true), where };
   await vault.modify(vault.getFileByPath(where.sourcePath), example);
@@ -100,7 +100,7 @@ test("a click in a long note drawn before it was parsed changes the only matchin
   const { sectionDigest } = source("links");
   const url = "https://example.com/report";
   const card = '[Report](' + url + ' "card")';
-  const where = { sourcePath: "Note.md", section: { lineStart: 2, lineEnd: 0, digest: sectionDigest("") } };
+  const where = { sourcePath: "Note.md", inPage: () => true, section: { lineStart: 2, lineEnd: 0, digest: sectionDigest("") } };
   const host = dom.document.body.createDiv("tweet-card-host");
   host.orbitCard = { ref: resolve(url, true), where };
   const twice = ["# Report", "", card, "", card].join("\n");
