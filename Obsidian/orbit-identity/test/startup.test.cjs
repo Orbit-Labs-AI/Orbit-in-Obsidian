@@ -493,7 +493,7 @@ test("the access rules load reads the two rule files and only checks that the sy
   t.after(() => host.plugin.unload());
   await host.plugin.access.ready();
   const reads = host.state.io.filter(([kind]) => kind === "read").map(([, filePath]) => filePath);
-  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")), ["Tools/obsidian/access.json"]);
+  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")).sort(), ["Tools/obsidian/access.json", "Tools/obsidian/protection.json"]);
   assert.equal(host.plugin.access.managed, true);
 });
 
