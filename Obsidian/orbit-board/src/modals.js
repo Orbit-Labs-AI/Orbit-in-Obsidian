@@ -10,6 +10,7 @@ const {
   element, input, conflicted, same, copy, changedFields, assertUnchanged, errorText, chip, openMenu, kitControls,
   plainTitleOf, taskIndexOf, isQuarantinedTask, holdsRelated,
 } = require("./ui");
+const { memberError } = require("../../orbit-core/runtime/error-text");
 const { taskRefusal } = require("./task-rights");
 const { writeTask } = require("./task-write");
 
@@ -382,7 +383,7 @@ function draftTasks(tasks, draft, adopted = []) {
   return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
 }
 
-const about = (task, reason) => t("{field}: {value}", { field: plainTitleOf(task), value: reason });
+const about = (title, reason) => t("{field}: {value}", { field: title, value: reason });
 
 function keptRelation(snapshot, task, refusal) {
   const title = plainTitleOf(task);
@@ -415,7 +416,7 @@ function relationRefuser(snapshot, plugin, tasks = snapshot.tasks) {
       return ok ? "" : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
     }
     const refusal = refusalOf(tgt);
-    if (refusal) return about(tgt, refusal.text);
+    if (refusal) return about(plainTitleOf(tgt), refusal.text);
     if (kind === "parent" && (src.values.permission === "owner" || src.values.permission === "participants") && !editable(src)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(src) });
     return "";
   };
@@ -423,7 +424,7 @@ function relationRefuser(snapshot, plugin, tasks = snapshot.tasks) {
 
 async function editRelation(plugin, id, change, actor) {
   try { return Boolean((await writeTask(plugin, id, change, { actor })).before); }
-  catch (error) { throw error.task ? new Error(about(error.task, errorText(error))) : error; }
+  catch (error) { throw error.refused ? memberError(about(error.refused.title, errorText(error)), error) : error; }
 }
 
 async function addRelation(plugin, kind, from, to) {
@@ -445,7 +446,7 @@ async function removeRelation(plugin, kind, from, to) {
   const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));
   if (!storing.length) {
     const held = [find(to), find(from)].filter(Boolean).map(task => [task, taskRefusal(plugin, task, snap)]).find(([, refusal]) => refusal);
-    if (held) throw new Error(about(held[0], held[1].text));
+    if (held) throw memberError(about(plainTitleOf(held[0]), held[1].text));
     return false;
   }
   let changed = false, kept = "";

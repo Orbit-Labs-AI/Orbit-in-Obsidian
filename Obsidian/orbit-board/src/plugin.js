@@ -23,6 +23,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/board-links"),
   () => require("../../orbit-core/locales/collab/board-view"),
   () => require("../../orbit-core/locales/collab/board-whiteboard"),
+  () => require("../../orbit-core/locales/collab/task-refusals"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/ui-dialogs"),
   () => require("../../orbit-core/locales/collab/ui-widgets"),

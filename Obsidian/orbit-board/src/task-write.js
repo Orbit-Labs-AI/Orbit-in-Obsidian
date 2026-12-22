@@ -1,7 +1,8 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
-const { same, followTasks, assertNoteAccess, taskCreateTargetPath, taskIndexOf } = require("./ui");
+const { memberError } = require("../../orbit-core/runtime/error-text");
+const { same, followTasks, assertNoteAccess, taskCreateTargetPath, taskIndexOf, plainTitleOf } = require("./ui");
 const { changedSince, patchOf } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 
@@ -9,7 +10,7 @@ const ATTEMPTS = 3;
 const turns = new WeakMap();
 
 const actorOf = plugin => plugin.provider()?.getActor();
-const refused = (task, code, text, fields = []) => Object.assign(new Error(text), { code, task, fields });
+const refused = (task, code, text, fields = []) => Object.assign(memberError(text), { code, fields, refused: task && { id: task.id, title: plainTitleOf(task) } });
 
 function inTurn(plugin, action) {
   const run = (turns.get(plugin) || Promise.resolve()).then(action);

@@ -1,10 +1,11 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { memberError } = require("../../orbit-core/runtime/error-text");
 const { between, rank, plainTitleOf, errorText } = require("./ui");
 
 const MOVED = "The target position changed or is filtered out. Retry the move.";
-const notYours = task => new Error(t("To change this order you need permission to reorder “{title}”.", { title: plainTitleOf(task) }));
+const notYours = title => memberError(t("To change this order you need permission to reorder “{title}”.", { title }));
 const entry = (task, value) => ({ task, id: task.id, parentId: task.values.parentId || "", previous: rank(task), value });
 
 function rankPlan(order, index) {
@@ -31,15 +32,15 @@ function rankPlan(order, index) {
 function orderChanges(plan, own) {
   if (!plan.length) return [own];
   return plan.map(({ task, id, parentId, previous, value }) => {
-    if (task.source && !task.source.managed) throw notYours(task);
+    if (task.source && !task.source.managed) throw notYours(plainTitleOf(task));
     return id === own.id ? { ...own, set: { ...own.set, rank: value } } : { id, set: { rank: value }, shown: { parentId, rank: previous } };
   });
 }
 
 function orderRefusal(error, movedId) {
-  if (error.written) return new Error(t("Only part of the order was saved. Review the list before retrying: {reason}", { reason: errorText(error) }));
-  if (!error.task || error.task.id === movedId) return error;
-  return ["changed", "missing"].includes(error.code) ? new Error(MOVED) : notYours(error.task);
+  if (error.written) return memberError(t("Only part of the order was saved. Review the list before retrying: {reason}", { reason: errorText(error) }), error);
+  if (!error.refused || error.refused.id === movedId) return error;
+  return ["changed", "missing"].includes(error.code) ? new Error(MOVED) : notYours(error.refused.title);
 }
 
 module.exports = { rankPlan, orderChanges, orderRefusal };

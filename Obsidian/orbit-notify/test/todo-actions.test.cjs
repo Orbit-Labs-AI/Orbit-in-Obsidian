@@ -108,7 +108,7 @@ async function onBoard(run) {
   const writes = [];
   await scene({ row: taskRow, records: { task: [TASK] } }, async (s, env) => {
     for (const [login, { api }] of Object.entries(s.people)) {
-      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), access: { can: () => ({ ok: true, owners: [] }) } });
+      Object.assign(api, { get: (kind, id) => (kind === "task" && id === task.id ? task : null), list: kind => (kind === "task" ? [task] : []), refresh: async () => {}, access: { can: () => ({ ok: true, owners: [] }) } });
       api.workspace.version = 1;
       api.mutate = async (kind, id, patch, { expectedHeads, beforeWrite }) => {
         await wait;
@@ -119,7 +119,7 @@ async function onBoard(run) {
       };
     }
     const Board = env.sandbox.source("orbit-board/src/plugin.js"), board = new Board(env.host.app, { id: "orbit-board" });
-    board.active = true;
+    Object.assign(board, { active: true, serials: {} });
     s.plugin.boardApi = () => board.publicApi();
     s.plugin.changed();
     await env.advance(1000);
