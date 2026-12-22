@@ -9,6 +9,7 @@ import {
   documentOf,
   leafVisible,
   pollWhileVisible,
+  rebuildWhenMoved,
   whenVisible,
   windowHidden,
   windowOf,
@@ -18,6 +19,36 @@ const nothingPending = { timers: 0, frames: 0, idles: 0 };
 
 function listenersLeft(host) {
   return host.workspace.listenerCount() + host.doc.listenerCount() + host.win.observers.size;
+}
+
+function movableLeaf(host, start, open, { rebuild = true } = {}) {
+  const watchers = new Set(), log = [];
+  const element = () => {
+    const el = createElement(leaf.win.document);
+    el.onWindowMigrated = fn => {
+      let last = windowOf(el);
+      const look = () => { const now = windowOf(el); if (now !== last) { last = now; fn(now); } };
+      watchers.add(look);
+      return () => { watchers.delete(look); };
+    };
+    return el;
+  };
+  const close = () => { const cleanups = leaf.view?.cleanups.splice(0) || []; for (const fn of cleanups.reverse()) fn(); leaf.view = null; };
+  const show = state => {
+    const view = { app: host.app, leaf, state, cleanups: [], containerEl: element(), register: fn => view.cleanups.push(fn) };
+    leaf.view = view;
+    log.push([state, windowOf(view) === host.win ? "main" : "popout"]);
+    open(view);
+  };
+  const leaf = {
+    win: start, view: null, log, watchers, close,
+    getViewState: () => ({ type: "orbit-board", state: leaf.view.state }),
+    getEphemeralState: () => ({ scroll: 3 }),
+    async setViewState(next, ephemeral) { log.push(["set", next.type, ephemeral]); if (next.type === "empty") close(); else show(next.state); },
+    move(to) { leaf.win = to; if (leaf.view) leaf.view.containerEl.ownerDocument = to.document; for (const look of [...watchers]) look(); },
+  };
+  if (rebuild) leaf.rebuildView = async () => { const state = leaf.view.state; close(); await null; show(state); };
+  return Object.assign(leaf, { show });
 }
 
 describe("orbit-core runtime/visibility", () => {
@@ -296,8 +327,67 @@ describe("orbit-core runtime/visibility", () => {
     assert.throws(() => pollWhileVisible(() => {}, {}), RangeError);
   });
 
+  it("a view dragged from a pop-out to the main window is rebuilt there once with its state, so it keeps working after the pop-out closes", async () => {
+    const host = createHost(), popout = createWindow(host.clock);
+    let runs = 0;
+    const leaf = movableLeaf(host, popout, view => {
+      rebuildWhenMoved(view);
+      pollWhileVisible(() => { runs += 1; }, { intervalMs: 1000, view });
+    });
+    popout.setTimeout = (fn, ms) => host.clock.setTimeout(() => { if (!popout.closed) fn(); }, ms);
+    leaf.show({ tab: "tasks" });
+    await host.clock.advance(1000);
+    assert.equal(runs, 1);
+    leaf.move(host.win);
+    popout.closed = true;
+    await host.clock.advance(5000);
+    assert.deepEqual(leaf.log, [[{ tab: "tasks" }, "popout"], [{ tab: "tasks" }, "main"]]);
+    assert.equal(runs, 6);
+    leaf.move(host.win);
+    await host.clock.advance(0);
+    assert.equal(leaf.log.length, 2);
+    leaf.close();
+    assert.equal(leaf.watchers.size, 0);
+  });
+
+  it("a view that was closed, or whose tab already shows another view, is not rebuilt", async () => {
+    const host = createHost(), popout = createWindow(host.clock);
+    const leaf = movableLeaf(host, popout, view => { rebuildWhenMoved(view); });
+    leaf.show("first");
+    const first = leaf.view;
+    leaf.view = { cleanups: [], containerEl: createElement(popout.document) };
+    first.containerEl.ownerDocument = host.doc;
+    for (const look of [...leaf.watchers]) look();
+    await host.clock.advance(0);
+    assert.equal(leaf.log.length, 1);
+    for (const fn of first.cleanups) fn();
+    assert.equal(leaf.watchers.size, 0);
+  });
+
+  it("where Obsidian has no rebuildView, the tab is reopened through its view state", async () => {
+    const host = createHost(), popout = createWindow(host.clock);
+    const leaf = movableLeaf(host, popout, view => { rebuildWhenMoved(view); }, { rebuild: false });
+    leaf.show("state");
+    leaf.move(host.win);
+    await host.clock.advance(0);
+    assert.deepEqual(leaf.log, [["state", "popout"], ["set", "empty", undefined], ["set", "orbit-board", { scroll: 3 }], ["state", "main"]]);
+    leaf.close();
+  });
+
+  it("a rebuild that fails is reported to diagnostics, and a host that never moves elements needs no watch", async () => {
+    const host = createHost(), popout = createWindow(host.clock);
+    const leaf = movableLeaf(host, popout, view => { rebuildWhenMoved(view); });
+    leaf.rebuildView = async () => { throw new Error("the view did not open"); };
+    leaf.show("state");
+    leaf.move(host.win);
+    await host.clock.advance(0);
+    assert.deepEqual(diagnosticsOf(host.app, "visibility.rebuild-failed").map(record => record.data.error.message), ["the view did not open"]);
+    assert.doesNotThrow(() => rebuildWhenMoved({ containerEl: createElement(host.doc) })());
+    assert.doesNotThrow(() => rebuildWhenMoved(null)());
+  });
+
   it("visibility.js keeps visibility only: frame, idle and turn timing come from frame.js", () => {
     const exported = Object.keys(createRequire(import.meta.url)("../runtime/visibility.js")).sort();
-    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "whenVisible", "windowHidden", "windowOf"]);
+    assert.deepEqual(exported, ["POLL_MIN_INTERVAL_MS", "VISIBILITY_WORKSPACE_EVENTS", "documentOf", "leafVisible", "pollWhileVisible", "rebuildWhenMoved", "whenVisible", "windowHidden", "windowOf"]);
   });
 });
