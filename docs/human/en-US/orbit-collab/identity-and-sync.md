@@ -55,6 +55,8 @@ Large team vaults stay orderly when critical folders have clear stewards. Throug
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
 
+If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
@@ -64,6 +66,8 @@ Instead, **Orbit Sync** places a **commit-time access hold** on the affected pat
 1. Permitted edits in your vault continue syncing to teammates normally without being blocked by the held file.
 2. The status bar says how many changes are not synced for lack of permission, and the sync status lists each held note with the people in charge of it.
 3. For each held change you can **Ask to edit**, or **Discard my change**, which saves your version in `.git/orbit-sync/kept/` first and brings the team's version back (**Discard all** does this for every held change after one confirmation). Once someone in charge gives you the right, or the team turns the rules off, the held change syncs by itself.
+
+The original hold time survives a restart. If a save arrives after the copy, **Discard my change** stops rather than overwriting the save. Check the note before trying again. If **Ask to edit** fails, check the error before retrying: the owner is asked only when a task is created.
 
 ## How Orbit Sync Merges Work Without Friction
 
@@ -142,6 +146,8 @@ Every member can keep personal scratch notes, rough drafts, and private referenc
 - **Orbit Identity**, **Orbit Notify**, and the agent bridge refuse automated reads, searches, and link indexing inside `私有/`, ensuring personal notes never leak into shared summaries or team statistics.
 
 ## Everyday Controls and Pause Workflows
+
+If Orbit Sync cannot read `device.json` at startup, it stays off and leaves your notes and settings in place. Check the file in the Orbit Sync plugin folder, then reload Orbit Sync. Do not delete the file to fix a read error: a new installation starts with sync on.
 
 Most days you never need to touch **Orbit Sync**. The status bar item shows the time of the last sync and turns only while changes are committed, pulled or pushed, not at every background check; while Orbit Sync starts it says **Sync starting**, and it also shows when you are offline with unpushed commits, paused, or holding a file for review. When you need manual control:
 
