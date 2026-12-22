@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const nodePath = require("node:path");
 const { archivedPath, hiddenPath, stableId } = require("./markdown");
-const { PLACES, place, recordAt, monthFolder, inStore, within: sWithin } = require("./store-layout");
+const { PLACES, place, recordAt, monthFolder, inStore, temporaryPath, within: sWithin } = require("./store-layout");
 const { isPersonalTaskPath } = require("./personal-tasks");
 const { resolveTop, rootNames, teamConfigPath } = require("./vault-paths");
 const { teamFileReader } = require("./team-file");
@@ -1901,7 +1901,7 @@ class LifecycleService {
     try {
       const r = place("lifecycle"), ad = this.app.vault.adapter;
       if (await ad.exists(r)) for (const folder of (await ad.list(r)).folders) for (const p of (await ad.list(folder)).files) {
-        if (/\.tmp$/.test(p) && Date.now() - ((await ad.stat(p))?.mtime || 0) > DAY) tmp.push(p);
+        if (temporaryPath(p) && Date.now() - ((await ad.stat(p))?.mtime || 0) > DAY) tmp.push(p);
       }
     } catch {}
     const pl = { positions: disp.map(f => f.id), temporary: tmp, kept: rep.findings.length - disp.length, ...(hold && disp.length ? { positionsKept: "Held records block position cleanup." } : {}) };

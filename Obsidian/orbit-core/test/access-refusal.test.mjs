@@ -98,6 +98,13 @@ describe("protectedFor: the one reading of protection.json's paths and allow ent
     it(title, () => { assert.equal(protectedFor(protection, actor, path), expected); });
   }
 
+  it("an entry matches a path written in the other Unicode normal form, also with {login}", () => {
+    const composed = { paths: ["Caf\u00e9/"], allow: ["Caf\u00e9/{login}/"] };
+    assert.equal(protectedFor(composed, "", "Cafe\u0301/menu.md"), true);
+    assert.equal(protectedFor(composed, "bob", "Cafe\u0301/bob/menu.md"), false);
+    assert.equal(protectedFor(composed, "bob", "Cafe\u0301/eve/menu.md"), true);
+  });
+
   it("no protection, or one without paths, protects nothing", () => {
     assert.equal(protectedFor(null, "bob", "Guides/a.md"), false);
     assert.equal(protectedFor({ allow: ["Guides/"] }, "bob", "Guides/a.md"), false);

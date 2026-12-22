@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
-import { createFakeGitHub, pullRequest } from "./helpers/fake-github.mjs";
+import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
 import { createViewEnv } from "./helpers/view-env.mjs";
 
 function page(url, rows, etag, next = 0) {
@@ -13,22 +13,68 @@ function page(url, rows, etag, next = 0) {
 const pulls = (...numbers) => numbers.map(number => pullRequest(repo, number));
 const pageNumber = url => Number(url.searchParams.get("page") || 1);
 
-test("a PR inserted or removed between pages cannot duplicate or skip a row in the saved list", async t => {
-  let change = "", firstReads = 0;
-  const h = await projectSession(t, ({ url }) => {
-    if (pageNumber(url) === 1) {
-      if (change === "remove" && firstReads++) return page(url, pulls(3, 2), "removed", 2);
-      return page(url, pulls(4, 3), "first", 2);
-    }
-    return page(url, change === "insert" ? pulls(3, 2, 1) : change === "remove" ? pulls(1) : pulls(2, 1), "last");
-  });
+for (const [name, change] of [
+  ["opened", rows => rows.unshift(pullRequest(repo, 999))],
+  ["closed", rows => rows.splice(0, 1)],
+]) test("a pull request " + name + " while a list is read leaves the list complete, without a gap or a repeated row", async t => {
+  const rows = Array.from({ length: 240 }, (_, i) => pullRequest(repo, 300 - i));
+  const fake = createFakeGitHub({ repos: { [repo]: { pulls: rows } } });
+  const send = fake.request;
+  let left = 1;
+  fake.request = req => {
+    if (pageNumber(new URL(req.url)) === 2 && left-- > 0) change(rows);
+    return send(req);
+  };
+  const h = await createViewEnv({ fake, open: false });
+  t.after(() => h.close());
+  const data = h.plugin.data, during = [];
+  data.subscribe(e => { if (e.reason === "lists" && data.list({ repo }).items) during.push(data.list({ repo }).items.map(r => r.number)); });
+  const shown = await data.loadList({ repo });
+  assert.deepEqual(shown.items.map(r => r.number), rows.map(r => r.number));
+  assert.deepEqual([shown.complete, shown.error], [true, null]);
+  for (const numbers of during) assert.deepEqual(numbers, [...new Set(numbers)].sort((a, b) => b - a), "what is shown meanwhile has every row once and in order");
+});
+
+test("a list and a conversation that have become a page shorter are read, although their first page is unchanged", async t => {
+  const rows = Array.from({ length: 201 }, (_, i) => pullRequest(repo, 300 - i));
+  const comments = Array.from({ length: 201 }, (_, i) => ({ id: i + 1, body_html: "Comment " + i }));
+  const h = await createViewEnv({ repos: { [repo]: { pulls: rows, issues: [issue(repo, 1)], comments: { 1: comments } } }, open: false });
+  t.after(() => h.close());
+  const data = h.plugin.data;
+  await data.loadList({ repo });
+  await data.loadDetail(item);
+  rows.splice(150, 1);
+  comments.splice(150, 1);
+  assert.deepEqual((await data.loadList({ repo })).items.map(r => r.number), rows.map(r => r.number));
+  const shown = await data.loadDetail(item);
+  assert.equal(shown.sections.comments, "ready");
+  assert.equal(shown.timeline.length, 200);
+});
+
+test("a list that moves at every reading keeps the rows of its last complete one", async t => {
+  let moving = false;
+  const h = await projectSession(t, ({ url }) => pageNumber(url) === 1
+    ? page(url, pulls(4, 3), "first", 2)
+    : page(url, moving ? pulls(3, 2, 1) : pulls(2, 1), "last"));
   await h.data.loadList({ repo });
-  for (change of ["insert", "remove"]) {
-    const chunks = [];
-    await assert.rejects(h.data.loadList({ repo }, { onChunk: items => chunks.push(...items.map(r => r.number)) }), { code: "incomplete" });
-    assert.equal(chunks.length, new Set(chunks).size);
-    assert.deepEqual(h.data.list({ repo }).items.map(r => r.number), [4, 3, 2, 1]);
-  }
+  moving = true;
+  h.calls.length = 0;
+  await assert.rejects(h.data.loadList({ repo }), { code: "incomplete" });
+  assert.deepEqual(h.data.list({ repo }).items.map(r => r.number), [4, 3, 2, 1]);
+  assert.deepEqual(h.calls.map(c => pageNumber(c.url)), [1, 2, 1, 2], "it is read once more, not endlessly");
+});
+
+test("an issue list follows a next link that names a cursor and no page number", async t => {
+  const h = await projectSession(t, ({ url }) => {
+    if (url.searchParams.has("after")) return answer([issue(repo, 1)]);
+    const next = new URL(url);
+    next.searchParams.delete("page");
+    next.searchParams.set("after", "Y3Vyc29y");
+    return answer([issue(repo, 2)], 200, { link: `<${next}>; rel="next"` });
+  });
+  const shown = await h.data.loadList({ repo, kind: "issues" });
+  assert.deepEqual(shown.items.map(r => r.number), [2, 1]);
+  assert.equal(shown.complete, true);
 });
 
 test("a failed later page leaves the saved list, its row data and its validators unchanged, even across a flush", async t => {
@@ -309,6 +355,11 @@ test("a failed, incomplete or redirected search cannot replace the saved review 
   await assert.rejects(poll(), { code: "incomplete" });
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.data.inbox().rows.map(r => r.number), [7]);
+});
+
+test("a review search that counts more requests than it lists still updates the inbox", async t => {
+  const h = await projectSession(t, () => answer({ total_count: 3, items: [requestRow(7)] }));
+  assert.deepEqual((await h.data.reviewRequests({ repos: [repo] })).map(r => r.number), [7]);
 });
 
 test("review search stops at Notify's 200 newest rows instead of publishing a partial first page", async t => {

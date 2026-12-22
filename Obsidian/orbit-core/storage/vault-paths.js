@@ -158,7 +158,8 @@ function queueFileChange(key, change) {
 function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   return queueFileChange(queueKey || filePath, async () => {
-    if (!current()) return false;
+    const initial = current();
+    if (initial !== true && !await initial) return false;
     const parts = String(filePath || "").split("/");
     const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
     const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
@@ -177,7 +178,8 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         let moved = false;
         try {
           await fs.promises.writeFile(tmp, content, "utf8");
-          if (!current()) return false;
+          const ready = current();
+          if (ready !== true && !await ready) return false;
           await fs.promises.rename(tmp, target);
           moved = true;
         }
@@ -193,7 +195,8 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         catch { await ensureParentDirs(adapter, filePath); }
       }
     }
-    if (!current()) return false;
+    const ready = current();
+    if (ready !== true && !await ready) return false;
     await adapter.write(filePath, content);
   });
 }

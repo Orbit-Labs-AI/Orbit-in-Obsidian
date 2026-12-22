@@ -66,7 +66,6 @@ const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
 const DEVICE_KEY = "orbit-identity-device", DEVICE_RETRY_MS = 300000;
 const IDENTITY_RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]), IDENTITY_TURNS = 3;
-const WORK_LIMIT_MS = 600000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const JOURNAL_PLACES = Object.freeze(["events", "packs", "purged", "flags", "admin"]);
 const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal", "identity:workspace", "identity:reminders"]);
@@ -162,6 +161,8 @@ function extractDecisionIds(text, wanted) {
   return found;
 }
 
+const workOf = plugin => (plugin._openWork ||= new (require("../../orbit-core/runtime/open-work").OpenWork)());
+
 class OrbitIdentityPlugin extends Plugin {
   emit(...args) {
     if (!this.disposed) this.app.workspace.trigger(...args);
@@ -217,7 +218,7 @@ class OrbitIdentityPlugin extends Plugin {
       lastChecked: null, refreshPromise: null, identityRequested: false, journalRequested: false, journalPaths: null,
       journalQueue: Promise.resolve(), listeners: new Set(), dialogs: new Set(), issues: {}, timers: new Map(),
       pendingStorePaths: null, membersSettled: false, adminList: null, syncFileAdmins: null, device: null,
-      settingsTrusted: false, storeMoving: false, storeClaimed: false, work: new Set(), storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
+      settingsTrusted: false, storeMoving: false, storeClaimed: false, storeState: { phase: "", done: 0, total: 0, result: null, error: "" },
       commentsService: null, closeDocuments: null, _sharedRegistered: false,
       teamState: { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" }, devices: new Map(),
     });
@@ -377,6 +378,7 @@ class OrbitIdentityPlugin extends Plugin {
         restore: dryRef("restore"),
         archive: dryApply("archive"),
         delete: dryApply("delete"),
+        intercept: refAsync((s, action, files) => s?.intercept(action, files) ?? "native"),
         operations: () => this.referencesService()?.operations() || [],
         register: provider => this.referencesService().registry.register(provider),
         declarations: () => this.referencesService()?.registry.declarations() || [],
@@ -1019,10 +1021,8 @@ class OrbitIdentityPlugin extends Plugin {
 
   hasUnsavedWork() {
     if (this.disposed) return false;
-    const now = Date.now();
     return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
-      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.())
-      || [...this.work].some(item => now - item.since < WORK_LIMIT_MS);
+      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.() || this._openWork?.busy);
   }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
@@ -1670,13 +1670,9 @@ for (const [name, mod, fn] of [
   OrbitIdentityPlugin.prototype[name] = function (...args) { return mod()[fn](this, ...args); };
 }
 
-for (const name of ["mutate", "request", "withWritableJournal", "compact", "savePreferences", "createAttributedNote"]) {
+for (const name of ["mutate", "request", "withWritableJournal", "withJournal", "compact", "savePreferences", "createAttributedNote"]) {
   const run = OrbitIdentityPlugin.prototype[name];
-  OrbitIdentityPlugin.prototype[name] = async function (...args) {
-    const item = { since: Date.now() }, work = (this.work ||= new Set());
-    work.add(item);
-    try { return await run.apply(this, args); } finally { work.delete(item); }
-  };
+  OrbitIdentityPlugin.prototype[name] = function (...args) { return workOf(this).track((async () => run.apply(this, args))()); };
 }
 
 for (const [name, modal, requireArg] of [
