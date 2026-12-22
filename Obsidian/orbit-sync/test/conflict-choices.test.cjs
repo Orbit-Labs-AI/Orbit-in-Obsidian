@@ -125,6 +125,21 @@ test("keeping one version puts the other version's copy into the trash, but a co
   assert.deepEqual(notices, [say("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: copy })]);
 });
 
+test("a missing history check leaves even a conflict copy and its card untouched", async t => {
+  const c = await createConflicts(t), binary = c.record(PICTURE).copyPath, json = "data/plan (conflict anna 2026-11-20 1000).json";
+  c.put(binary, "\0newer");
+  c.put(json, VERSIONS[SETTING].theirs);
+  await c.forge(SETTING, { copyPath: json });
+  c.engine.changedSince = async (_, p) => { if (p === binary) throw new Error("Git timed out"); return null; };
+  for (const [path, choice, copy, contents] of [[PICTURE, "keep", binary, "\0newer"], [SETTING, "theirs", json, VERSIONS[SETTING].theirs]]) {
+    await assert.rejects(c.choose(path, choice), refused("Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment."));
+    assert.equal(c.text(copy), contents);
+    assert.equal(c.text(path), VERSIONS[path].ours);
+    assert.equal(c.closed(path), false);
+  }
+  assert.deepEqual(c.trashed, []);
+});
+
 test("nothing is replaced or deleted while Git cannot say what the conflict left", async t => {
   const c = await createConflicts(t), run = c.engine.git.run;
   c.engine.git.run = (args, options) => (args[0] === "log" ? Promise.reject(new Error("no Git")) : run(args, options));

@@ -192,19 +192,33 @@ class ConflictStore {
   }
   async changedSince(rec, p) {
     const folders = [this.folder, ...(this.plugin.conflictFolders?.() || [])].map(folder => `${folder}/${rec.id}.json`);
-    try { return await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p); } catch { return null; }
+    try {
+      const changed = await this.plugin.engine.changedSince([...new Set([this.files.get(rec.id), ...folders])].filter(Boolean), p);
+      if (typeof changed === "boolean") return changed;
+    } catch {}
+    throw new Error(t(NOT_KNOWN_YET));
   }
   async saveTyping(file) { if (await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED)); }
-  async assertUntouched(rec, file) {
-    const stamp = async () => { const s = await this.app.vault.adapter.stat?.(file.path); return `${s?.mtime}:${s?.size}`; };
-    await this.saveTyping(file);
-    const seen = await stamp(), changed = await this.changedSince(rec, file.path);
-    if (changed === null) throw new Error(t(NOT_KNOWN_YET));
-    if (changed || await stamp() !== seen) throw new Error(t(CHANGED_SINCE));
+  async stamp(path) {
+    const s = await this.app.vault.adapter.stat?.(path);
+    return `${s?.mtime}:${s?.size}`;
   }
-  async dropCopy(rec) {
-    if (!rec.copyPath) return;
-    if (await this.changedSince(rec, rec.copyPath)) new Notice(t("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: rec.copyPath }), 12000);
+  async assertUntouched(rec, file) {
+    await this.saveTyping(file);
+    const seen = await this.stamp(file.path);
+    if (await this.changedSince(rec, file.path) || await this.stamp(file.path) !== seen) throw new Error(t(CHANGED_SINCE));
+  }
+  async checkCopy(rec) {
+    const p = rec.copyPath;
+    if (!p || !(await this.app.vault.adapter.exists(p))) return null;
+    const copy = this.app.vault.getAbstractFileByPath(p);
+    if (copy) await this.saveTyping(copy);
+    const seen = await this.stamp(p);
+    return { seen, changed: await this.changedSince(rec, p) };
+  }
+  async dropCopy(rec, check) {
+    if (!check) return;
+    if (check.changed || await this.stamp(rec.copyPath) !== check.seen) new Notice(t("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: rec.copyPath }), 12000);
     else await this.deletePath(rec.copyPath, copy => this.trash(copy));
   }
   async remove(rec) {
@@ -242,7 +256,7 @@ class ConflictStore {
     const refused = await this.refusal(rec, rec.kind === "deleted" && choice === "theirs" ? "delete" : "edit");
     if (refused) throw new Error(refusalText(refused));
     if (choice === "keep") {
-      if (rec.kind !== "moved") await this.dropCopy(rec);
+      if (rec.kind !== "moved") await this.dropCopy(rec, await this.checkCopy(rec));
       return this.remove(rec);
     }
     const file = this.app.vault.getAbstractFileByPath(rec.path);
@@ -272,14 +286,14 @@ class ConflictStore {
     if (!file || file.extension === undefined) fail("The note {path} is unavailable. It may have been moved or deleted.", { path: rec.path });
     if (rec.kind === "json") {
       if (choice !== "theirs" || !rec.pointer) fail("Only one version of a setting can stay.");
-      const target = await this.jsonTheirs(rec);
+      const check = await this.checkCopy(rec), target = await this.jsonTheirs(rec);
       if (!rec.ours) await this.assertUntouched(rec, file);
       await this.app.vault.process(file, raw => {
         const root = JSON.parse(raw), now = getAt(root, rec.pointer);
         if (rec.ours && now.found && ![JSON.parse(rec.ours), target.value].some(v => isDeepStrictEqual(now.value, v))) fail(CHANGED_SINCE);
         return formatJson(setAt(root, rec.pointer, target.value, target.remove, !rec.ours), raw);
       });
-      await this.dropCopy(rec);
+      await this.dropCopy(rec, check);
     } else {
       if (!rec.theirs && !rec.copyPath && choice === "both") fail("The other version is empty.");
       if (!rec.theirs && rec.copyPath) fail("The other version is too long to insert here. Compare it with the copy {path}.", { path: rec.copyPath });
