@@ -2,7 +2,8 @@
 
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
-const { sanitizeRenderedDom, safeUrl, vaultMediaFilter, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
+const { vaultMediaFilter } = require("../markdown/vault-media");
+const { sanitizeRenderedDom, safeUrl, escapeHtmlOutsideCode } = require("../markdown/safe-markdown");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
