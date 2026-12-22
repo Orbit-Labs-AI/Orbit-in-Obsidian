@@ -2,32 +2,34 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { identityWith, team } from "./vault-device.mjs";
 
-class Node {}
-
 async function dragging(t, options) {
-  const { d, identity } = await team(t, { globals: { Node, Element: Node }, ...options });
+  const { d, identity } = await team(t, options);
   const { access } = identity.plugin.api;
   const { can } = access;
-  const listeners = new Map();
-  const labels = [];
-  const row = new Node();
-  const list = { contains: node => node === row };
-  const container = { addEventListener: (type, run) => listeners.set(type, run), removeEventListener() {} };
-  const drag = { d, identity, labels, questions: 0, target: "" };
+  const drag = { d, identity, questions: 0 };
   access.can = (...args) => { drag.questions += 1; return can(...args); };
-  d.plugin.containerOf = () => container;
-  d.plugin._dropPlace = () => ({ folder: d.item(drag.target), el: row, area: false });
-  d.plugin.watchDrops({ navFileContainerEl: list, fileItems: {} });
-  Object.assign(d.app.dragManager, { setAction: label => labels.push(label), updateHover() {} });
-  drag.start = path => { d.app.dragManager.draggable = { type: "file", file: d.item(path) }; };
-  drag.send = async type => {
-    listeners.get(type)({ type, target: row, dataTransfer: {}, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
-    await d.settle();
+  let transfer = null, source = null;
+  const tell = (row, type) => {
+    const event = new d.dom.window.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: 5, clientY: 5 });
+    row.dispatchEvent(event);
+    return event;
+  };
+  drag.start = async path => {
+    source = await d.reveal(path);
+    transfer = new d.dom.DataTransfer();
+    tell(source, "dragstart");
   };
   drag.over = async (path, times = 1) => {
-    drag.target = path;
-    for (let index = 0; index < times; index += 1) listeners.get("dragover")({ type: "dragover", target: row, dataTransfer: {}, preventDefault() {}, stopImmediatePropagation() {} });
-    return labels.at(-1);
+    const row = await d.reveal(path);
+    for (let index = 0; index < times; index += 1) tell(row, "dragover");
+    const said = d.host.explorer.dragManager.action;
+    await d.clock.advance(0);
+    return said;
+  };
+  drag.drop = async path => {
+    tell(await d.reveal(path), "drop");
+    tell(source, "dragend");
+    await d.settle();
   };
   return drag;
 }
@@ -36,8 +38,9 @@ test("a drag asks for the rights once for each folder it passes, however long it
   const pages = Object.fromEntries(Array.from({ length: 40 }, (_, index) => ["Work/Plan/p" + index + ".md", "text " + index]));
   const drag = await dragging(t, { files: { ...pages, "Third/c.md": "c" } });
   const { d, identity } = drag;
-  drag.start("Work/Plan");
-  await drag.over("Other");
+  await drag.start("Work/Plan");
+  drag.questions = 0;
+  assert.match(await drag.over("Other"), /Other/);
   const first = drag.questions;
   assert.ok(first > 40, "the pages inside are asked for");
   await drag.over("Other", 50);
@@ -45,10 +48,10 @@ test("a drag asks for the rights once for each folder it passes, however long it
   await drag.over("Other", 50);
   assert.ok(drag.questions <= first * 2, drag.questions + " questions");
   identity.state.rules = { "Other/": { owners: ["ann"], editors: [] } };
-  await drag.send("drop");
+  await drag.drop("Other");
   assert.equal(d.text("Work/Plan/p1.md"), "text 1", "rights lost during the drag count");
-  assert.match(d.lastNotice().message, /ann/);
-  drag.start("Work/Plan");
+  assert.match(d.lastNotice(), /ann/);
+  await drag.start("Work/Plan");
   assert.match(await drag.over("Other"), /ann/, "the next drag asks anew");
 });
 
@@ -57,23 +60,24 @@ test("dragging a legacy note onto the archive needs no section rule, but other c
   const rules = "/Archive\n/Other\n";
   const drag = await dragging(t, { files: { ".split-explorer": rules, "Work/a.md": note, "Archive/log/x.md": "x" } });
   const { d } = drag;
-  d.plugin.viewSection = () => "agent";
-  drag.start("Work/a.md");
+  await drag.start("Work/a.md");
+  assert.ok(d.view("agent").fileItems.Other.selfEl === await d.reveal("Other"), "Other is a folder of the Agent pane");
   assert.match(await drag.over("Other"), /maint/);
   await drag.over("Archive");
-  await drag.send("drop");
+  await drag.drop("Archive");
   assert.equal(d.text("Archive/Work/a.md"), note);
   assert.equal(d.text(".split-explorer"), rules);
 });
 
 test("a drop where the item already is says so at the pointer only, and other refused drops say why", async t => {
-  const { d, ...drag } = await dragging(t, { identity: identityWith({ actor: "maint" }), files: { "Work/Plan/p.md": "p" } });
-  drag.start("Work/a.md");
+  const drag = await dragging(t, { identity: identityWith({ actor: "maint" }), files: { "Work/Plan/p.md": "p" } });
+  const { d } = drag;
+  await drag.start("Work/a.md");
   assert.equal(await drag.over("Work"), "Already here");
-  await drag.send("drop");
+  await drag.drop("Work");
   assert.deepEqual(d.notices(), []);
-  drag.start("Work");
+  await drag.start("Work");
   assert.match(await drag.over("Work/Plan"), /into itself/);
-  await drag.send("drop");
-  assert.match(d.lastNotice().message, /into itself/);
+  await drag.drop("Work/Plan");
+  assert.match(d.lastNotice(), /into itself/);
 });

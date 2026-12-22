@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { team, identityWith, watchConfirm } from "./vault-device.mjs";
+import { team, identityWith } from "./vault-device.mjs";
 
 for (const action of ["Undo", "Restore"]) test(action + " of an archive keeps other notes linked to their original neighbour, not a namesake", async t => {
   const { d } = await team(t, {
@@ -13,9 +13,8 @@ for (const action of ["Undo", "Restore"]) test(action + " of an archive keeps ot
   assert.equal(d.text("Archive/Work/Overview.md"), "mine");
   assert.equal(d.text("Work/keep.md"), "[[Overview]]");
   if (action === "Restore") {
-    const confirmed = watchConfirm(d);
     await d.on(d.plugin.restore(entry));
-    await d.on(confirmed()());
+    await d.confirm();
   } else await d.on(d.plugin.undoLast());
   await d.settle();
   assert.equal(d.text("Work/Overview.md"), "mine");
