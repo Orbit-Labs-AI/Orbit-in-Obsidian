@@ -110,7 +110,7 @@ test("a HEAD that Git could not list changes neither a kept file nor the record"
   await second.cycle();
   const run = second.git.run, record = second.record();
   second.git.run = async (args, opts) => (args[0] === "ls-tree" && args[1] === "-z" ? { code: 128, stdout: Buffer.alloc(0), stderr: "fatal: not a tree object" } : run(args, opts));
-  second.config.headBlobMemo = null;
+  second.config.heldFiles.headBlobMemo = null;
   await second.config.settleConfig();
   second.git.run = run;
   assert.deepEqual([second.read(MAIN), second.record()], [V1[MAIN], record]);

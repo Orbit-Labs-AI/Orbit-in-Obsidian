@@ -1,6 +1,7 @@
 "use strict";
 
 module.exports = {
+  "Orbit Sync could not check the saved settings and plugins; your changes stay on this device until it can.": "Orbit Sync 暂时无法核对已保存的设置和插件；核对前，你的修改会保留在本机。",
   "Orbit Sync could not check {plugin} against the team manifest; the update stays on this device until it can.": "Orbit Sync 暂时无法按团队清单核对 {plugin}，核对前更新只保留在本机。",
   "{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.": "{plugin} 已在本机更新，但与团队清单不符；请先更新清单，再共享这个版本。",
   "plugin update waiting for the team manifest": "插件更新暂留本机，等待核对团队清单",
