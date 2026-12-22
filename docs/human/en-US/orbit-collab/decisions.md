@@ -93,7 +93,7 @@ These steps are in the details of the vote. Maintainers can take them in the vot
 
 **Change history** shows every change, every vote and every comment, with its author and time.
 
-If the page with a vote is deleted and no other page shows it, the vote is archived. It comes back with the page.
+If the page with a vote is deleted and no other page shows it, the vote is archived. It comes back with the page. If you choose **Keep** for the vote when you delete the page, it stays open.
 
 ## Decision format 2
 
@@ -136,13 +136,13 @@ One approval is enough, also when a page has several reviewers. If two reviewers
 
 When a reviewer asks for changes, the page is among the to-dos of its authors. Revise it, then click **Mark revised**. The next round begins, and the reviewers find the page among their to-dos again. If `Author` names only an agent, it is the turn of the member who asked for the review.
 
-If a page is deleted before its approval and written again under the same name, its review goes on.
+If a page is deleted before its approval and written again, its review goes on: under the same name, or under another one if the page still has its review line.
 
 ### After the approval
 
 - Later edits do not take the approval away. If the page should be read again, choose **Reopen review** in its menu on the Board. Its reviewers and all who may edit it can do this.
 - The Board lists approved pages when **Related to me** is off, and only those that changed in the last 30 days.
-- A page keeps its approval when it is renamed or moved. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
+- A page keeps its approval when it is renamed or moved. The same holds when it was deleted and is put back unchanged. A copy, another page with the old name, and a page that was deleted and written again need a review of their own.
 - A page that waits for its review cannot be [published to GitHub](projects.md#publish-a-page).
 
 ## What agents can do
