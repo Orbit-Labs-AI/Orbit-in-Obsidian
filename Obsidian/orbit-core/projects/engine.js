@@ -87,7 +87,7 @@ function trimDetail(d) {
   return {
     ...d,
     files: d.files.map(f => {
-      if (typeof f?.patch !== "string" || (kept += f.patch.length) <= MAX_PATCH_BYTES) return f;
+      if (typeof f?.patch !== "string" || (kept += Buffer.byteLength(f.patch, "utf8")) <= MAX_PATCH_BYTES) return f;
       const { patch: _, ...rest } = f;
       return { ...rest, patchDropped: true };
     }),
