@@ -38,21 +38,21 @@ async function linesUpTo(git, changes) {
 
 class MaintainerTerms {
   constructor({ git, maintainers, changed = () => {}, failed = () => {} }) {
-    Object.assign(this, { git, maintainers, changed, failed, changes: null, key: "null", lines: new Map(), reading: null });
+    Object.assign(this, { git, maintainers, changed, failed, changes: null, key: "null", lines: new Map(), reading: null, isRead: false });
   }
   async follow(changes) {
     const key = JSON.stringify(changes ?? null);
     if (key === this.key) return this.reading;
-    Object.assign(this, { key, changes });
-    const settle = lines => { if (this.key === key) { Object.assign(this, { lines, reading: null }); this.changed(); } };
+    Object.assign(this, { key, changes, isRead: false });
+    const settle = lines => { if (this.key === key) { Object.assign(this, { lines, reading: null, isRead: true }); this.changed(); } };
     if (!changes?.length) return settle(new Map());
     return (this.reading = linesUpTo(this.git(), changes).then(settle, error => { if (this.key === key) { Object.assign(this, { key: "", reading: null }); this.failed(error); } }));
   }
   wrote(login, sign) {
-    const role = this.lines.get(login)?.get(sign);
+    const role = this.lines.get(login)?.get(sign), hasChanged = this.changes?.some(({ roles }) => Object.hasOwn(roles, login));
     if (typeof role === "boolean") return role;
-    if (this.maintainers().includes(login)) return true;
-    return this.changes && !this.changes.some(({ roles }) => Object.hasOwn(roles, login)) ? false : null;
+    if (this.maintainers().includes(login)) return hasChanged && !this.isRead ? null : true;
+    return this.changes && !hasChanged ? false : null;
   }
 }
 

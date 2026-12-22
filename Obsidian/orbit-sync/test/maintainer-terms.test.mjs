@@ -74,6 +74,18 @@ describe("what a maintainer wrote about a page keeps its weight when they hand t
     assert.deepEqual(await heldWhenBobWrites(s, bob, ["Free", "Later", "Locked"], "after"), ["Later", "Locked"]);
   });
 
+  it("somebody who hands the role on and gets it back is judged line by line: as a maintainer in both terms, as a member in between", async t => {
+    const first = sets("carol", "First", "owner"), between = sets("carol", "Between", "owner"), again = sets("carol", "Again", "owner"), s = carolsTeam(t, { carols: first }), bob = await joined(s);
+    names(s, ["maint"]);
+    s.commitAs(s.carol, "as a member", { [recordsOf("carol")]: first + between });
+    names(s, ["maint", "carol"]);
+    s.commitAs(s.carol, "as a maintainer again", { [recordsOf("carol")]: first + between + again });
+    await bob.sync();
+    const roles = () => [first, between, again].map(text => bob.config.wroteAsMaintainer("carol", signsIn(text)[0]));
+    for (let turn = 0; turn < 100 && roles().includes(null); turn++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(roles(), [true, false, true]);
+  });
+
   it("while Git cannot say what they had written, a page that they had opened waits, and it is asked again at the next sync", async t => {
     const s = carolsTeam(t, { pages: { Opened: "alice" }, alices: sets("alice", "Opened", "owner"), carols: sets("carol", "Opened", "team") }), bob = await joined(s);
     names(s, ["maint"]);
@@ -145,10 +157,22 @@ describe("how the list of maintainers changed", () => {
   it("leaves a doubt about somebody whom only one of two joined histories names, unless they are a maintainer now", () => {
     let now = ["maint", "carol"];
     const terms = new MaintainerTerms({ git: () => null, maintainers: () => now });
-    Object.assign(terms, { changes: [{ commit: "m", roles: { carol: null } }], lines: new Map([["carol", new Map([["a line", null]])]]) });
+    Object.assign(terms, { isRead: true, changes: [{ commit: "m", roles: { carol: null } }], lines: new Map([["carol", new Map([["a line", null]])]]) });
     assert.equal(terms.wrote("carol", "a line"), true);
     now = ["maint"];
     assert.equal(terms.wrote("carol", "a line"), null);
+  });
+
+  it("leaves a doubt about whoever once joined or left until their earlier lines have been read, also when they are a maintainer now", async () => {
+    let answer = null;
+    const terms = new MaintainerTerms({ git: () => ({ fields: () => new Promise(resolve => { answer = resolve; }) }), maintainers: () => ["maint", "carol"] });
+    const roles = () => ["maint", "carol", "erin", "bob"].map(login => terms.wrote(login, "a line"));
+    assert.deepEqual(roles(), [true, true, null, null], "the changes of the list are not known either");
+    const read = terms.follow([{ commit: "c".repeat(40), roles: { carol: false, erin: true } }]);
+    assert.deepEqual(roles(), [true, null, null, false]);
+    answer([]);
+    await read;
+    assert.deepEqual(roles(), [true, true, null, false]);
   });
 
   it("names at each version only those whose role ended or began there, with the role they had until then", () => {

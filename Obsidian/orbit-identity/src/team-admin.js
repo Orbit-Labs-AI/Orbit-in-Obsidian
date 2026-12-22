@@ -243,7 +243,8 @@ function toldBySync(app, login, line) {
 
 function wroteAsAdmin(plugin, login, line) {
   const told = toldBySync(plugin.app, login, line);
-  return typeof told === "boolean" ? told : plugin.isAdmin(login) || (told === null ? null : false);
+  if (typeof told === "boolean" || (told === null && verifiedAdmins(plugin))) return told;
+  return plugin.isAdmin(login) || (told === null ? null : false);
 }
 
 const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);
