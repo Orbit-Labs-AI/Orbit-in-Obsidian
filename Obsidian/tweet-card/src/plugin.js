@@ -21,6 +21,7 @@ const SUITE_EVENTS = ['identity:preferences', 'language:changed', 'identity:load
 
 const agentErr = (msg, code) => Object.assign(new Error(msg), { code });
 const sameAnswer = (a, b) => b?.state === 'ok' && JSON.stringify(a.data) === JSON.stringify(b.data);
+const identityActor = (app) => tryGet(() => pluginApi(app, 'orbit-identity')?.getActor?.()) || '';
 
 class TweetCardPlugin extends Plugin {
   onload() {
@@ -117,6 +118,7 @@ class TweetCardPlugin extends Plugin {
     this.settingsUnreadable = saved.failed;
     const purge = this.store.hydrate(cache);
     this.projectsConnection = this.projectsConnected();
+    this.actor = identityActor(this.app);
     this.hydrated = true;
     this.syncUi(this.renderedBeforeReady ? 'detect' : null);
     if (purge) void this.writeCache();
@@ -173,7 +175,13 @@ class TweetCardPlugin extends Plugin {
 
   suiteChanged(ev) {
     if (this.unloaded || !this.hydrated) return;
-    if (ev === 'identity:changed') this.projectsChanged({ reason: 'connection' });
+    if (ev === 'identity:changed') {
+      const actor = identityActor(this.app);
+      if (actor !== this.actor || (!actor && this.projectsConnection)) {
+        this.actor = actor;
+        this.projectsChanged({ reason: 'connection' });
+      }
+    }
     const prev = lang.locale;
     this.applySettings();
     if (lang.locale !== prev) this.refreshViews('content');
@@ -408,7 +416,11 @@ class TweetCardPlugin extends Plugin {
       if (scope === 'detect') v.previewMode?.rerender(true);
     });
     if (previous) {
-      for (const h of previous) if (!h.orbitCard?.where?.view) this.unwatch(h);
+      for (const h of previous) {
+        if (!this.hosts.has(h) || h.orbitCard?.where?.view) continue;
+        if (h.isConnected) this.remount(h);
+        else this.unwatch(h);
+      }
       return;
     }
     for (const h of [...this.hosts]) {

@@ -14,6 +14,7 @@ const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", prio
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
+const TASKS_PLUGIN_DATE = /(?:\s+[✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2})+$/;
 const RESERVED_DELIM = /(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/;
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
@@ -209,8 +210,7 @@ function contentRange(block, masked = null) {
   return begin ? { start: begin.end, end: end.start } : null;
 }
 
-function commentRange(block, id, masked = null) {
-  const source = masked ?? maskCodeFences(block);
+function commentMarks(block, id, source) {
   const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
   const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
   if (!openings.length && !end) return null;
@@ -218,10 +218,12 @@ function commentRange(block, id, masked = null) {
   const m = openings[0], start = m.index;
   const from = start + m[0].length + (block[start + m[0].length] === "\n" ? 1 : 0);
   const slice = block.slice(from, end.start);
-  if (from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2])) {
-    throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  }
-  return { start, end: end.end, from, to: end.start };
+  return { start, end: end.end, from, to: end.start, typed: from > end.start || (commentHash(slice) !== m[2] && hash(slice) !== m[2]) };
+}
+function commentRange(block, id, masked = null) {
+  const marks = commentMarks(block, id, masked ?? maskCodeFences(block));
+  if (marks?.typed) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return marks;
 }
 
 function rememberParsed(raw, value) {
@@ -332,7 +334,7 @@ function parsePersonalTasks(raw) {
     tasks.push({
       data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
       primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
+      checkbox: primary[1], shown: primary[2], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "",
     });
   }
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
@@ -390,7 +392,9 @@ function updatePersonalTask(raw, id, patch, ctx = {}) {
     edits.push({ ...r, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
   if (patch.title !== undefined || patch.status !== undefined) {
-    edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+    const box = patch.status === undefined ? task.checkbox : data.status === "done" ? "x" : " ", typed = task.shown === task.data.title ? task.shown : task.shown.replace(TASKS_PLUGIN_DATE, "");
+    const shown = patch.title === undefined ? typed : data.title;
+    edits.push({ start: task.primaryStart - task.start, end: task.primaryEnd - task.start, text: `- [${box}] ${shown} ^orbit-${id}` });
   }
   const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, ctx)), eol);
   if (meta) edits.push(meta);
@@ -407,6 +411,17 @@ function removeBlocks(raw, ids) {
   for (const t of [...tasks].reverse()) next = next.slice(0, t.start) + next.slice(lineEndAfter(raw, t.end));
   return { raw: next, blocks: tasks.map(t => ({ data: t.data, text: t.text })) };
 }
+function writtenText({ data, text }) {
+  const block = text.replace(/\r\n/g, "\n"), masked = maskCodeFences(block), from = block.indexOf("\n") + 1;
+  const region = masked.slice(from).search(/^<!-- orbit-(?:content|comments):begin\b/m), head = masked.slice(from, region < 0 ? masked.length : from + region);
+  const meta = /^[^\n]*<!-- orbit-meta -->\n/m.exec(head), derived = [{ start: 0, end: from }];
+  if (meta) derived.push({ start: from + meta.index, end: from + meta.index + meta[0].length });
+  let comments = null;
+  try { comments = commentRange(block, data.id, masked); } catch {}
+  if (comments) derived.push(comments);
+  return derived.reverse().reduce((rest, part) => rest.slice(0, part.start) + rest.slice(part.end), block).replace(/\n{2,}/g, "\n").trim();
+}
+const sameTaskBlock = (a, b) => stableJson(a.data) === stableJson(b.data) && writtenText(a) === writtenText(b);
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
@@ -499,5 +514,6 @@ function syncComments(raw, id, comments) {
 module.exports = {
   STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath,
   isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks,
-  emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments,
+  emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, sameTaskBlock, syncComments, projectComments,
+  ARRAY_FIELDS, LABEL, META, maskCodeFences, contentRange, commentMarks, metaLine, metadataLine,
 };

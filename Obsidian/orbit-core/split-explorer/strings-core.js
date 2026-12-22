@@ -325,7 +325,7 @@ function prepareKitText() {
   if (kitReady) return;
   kitReady = true;
   const { configureI18n, registerCatalogs } = require('../runtime/i18n');
-  registerCatalogs([() => require('../locales/shared/loading'), () => require('../locales/shared/common'), () => require('../locales/shared/split-explorer')]);
+  registerCatalogs([() => require('../locales/shared/loading'), () => require('../locales/shared/common'), () => require('../locales/shared/plugin-data'), () => require('../locales/shared/split-explorer')]);
   configureI18n(() => (isChinese() ? 'zh-CN' : 'en'));
 }
 

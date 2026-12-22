@@ -39,6 +39,8 @@ After a restart the Board shows the last task list at once, with placeholder row
 - **Reminders & personal task rollover**: Due-soon and overdue work surfaces in your inbox until completed, while new tasks live as managed blocks in each member's shared task note (automatically rolling closed subtrees untouched for 30 days into sibling quarterly archive pages once the live file exceeds 256 KiB or holds closed items older than 90 days).
 - **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.
 - **Links that every tool can follow**: Links in a member's task note and personal board are relative to that note (`../`, or `./` beside it) and sit in angle brackets when a path holds spaces, so Obsidian and other Markdown tools resolve each one to exactly one note.
+- **Ticking in the task note itself**: Tick or clear a task in a member's task note, and its status, its section and Board follow. The device on which you ticked it does this once, in your name; devices that receive the note through sync no longer rewrite it. You can go on typing: the task is finished once the note is saved. Words you add to a task's line stay there.
+- **Changing one task list at the same time**: When two people change the same member's task note at once, Orbit Sync merges it task by task and field by field. A conflict card appears only when both set the same field of one task differently; it names the task and the field, and choosing a version changes the whole task.
 
 ### Related to Me and the Message Board
 
