@@ -53,7 +53,7 @@ const signaturePrincipals = out => String(out || "").split(/\r?\n/).map(l => GOO
 const isPath = v => typeof v === "string" && v.length > 0 && v.length <= 1024;
 const rosterDigest = m => (Array.isArray(m) && m.length ? crypto.createHash("sha1").update(JSON.stringify(m)).digest("hex") : "");
 const emptyMemo = () => ({
-  head: "", roster: "", maintainers: null, headTops: null,
+  head: "", checked: "", roster: "", maintainers: null, headTops: null,
   who: new Map(), facts: new Map(), tracked: new Map(), manifests: null, texts: new Map(), disk: new Map(),
 });
 
@@ -76,7 +76,7 @@ function serializeMemo(memo, scope) {
     if (b <= TRUST_MEMO_TEXT_MAX_BYTES && total + b <= TRUST_MEMO_TEXTS_MAX_BYTES) { total += b; texts.push([k, text]); }
   }
   return {
-    schema: TRUST_MEMO_SCHEMA, rules: TRUST_RULES_VERSION, scope, head: memo.head, roster: memo.roster,
+    schema: TRUST_MEMO_SCHEMA, rules: TRUST_RULES_VERSION, scope, head: memo.head, checked: memo.checked, roster: memo.roster,
     maintainers: Array.isArray(memo.maintainers) ? memo.maintainers : null,
     headTops: Array.isArray(memo.headTops) ? memo.headTops : null,
     who: take(memo.who), facts: take(memo.facts), tracked: take(memo.tracked),
@@ -93,6 +93,7 @@ function restoreMemo(v, scope) {
       .filter(e => Array.isArray(e) && e.length === 2 && isPath(e[0]) && ok(e[1])),
   );
   return {
+    checked: typeof v.checked === "string" && OID_RE.test(v.checked) ? v.checked.toLowerCase() : "",
     head: v.head.toLowerCase(), roster: typeof v.roster === "string" ? v.roster : "",
     maintainers: strs(v.maintainers), headTops: strs(v.headTops),
     who: mapOf(v.who, x => isObj(x) && typeof x.trusted === "boolean" && (x.trusted || typeof x.sha === "string")),
@@ -237,6 +238,12 @@ function loadPrefixHistory(git, hs, prefixes) {
 }
 
 const headName = hs => hs?.headOid || "HEAD";
+
+async function configHistory(git, context, opts) {
+  const hs = await resolveHeadState(git, context);
+  const paths = await loadPrefixHistory(git, hs, trustPrefixes(opts));
+  return paths.keys();
+}
 
 async function historyForPath(git, p, members, hs, opts = {}) {
   const pre = trustPrefixes(opts);
@@ -831,18 +838,6 @@ async function headFactsOf(git, hs, p, hint) {
 
 const headFacts = async (git, p, opts = {}) => headFactsOf(git, await resolveHeadState(git, opts.context || null), p, opts.diskHint || null);
 
-async function artifactFacts(git, p, maintainers, members = [], opts = {}) {
-  if (!git) return { noGit: true };
-  const ctx = opts.context || { signatures: new Map() }, hs = await resolveHeadState(git, ctx);
-  const who = await authorship(git, p, maintainers, members, null, { ...opts, context: ctx });
-  const asset = opts.checkManifest !== false ? assetOf(p, opts.configDir || ".obsidian") : null;
-  const mf = async () => manifestFactsOf(await loadManifests(git, maintainers, members, { ...opts, context: ctx }), asset);
-  if (who.untracked) return { who, head: null, manifest: asset ? await mf() : null };
-  if (!who.trusted) return { who, head: null, manifest: null };
-  const head = await headFactsOf(git, hs, p, opts.diskHint || null);
-  return { who, head, manifest: asset && !head.missing ? await mf() : null };
-}
-
 function assetMismatch(manifest, hash) {
   if (!manifest?.listed) return "";
   if (manifest.expected.some(h => h !== hash)) return "manifest-mismatch";
@@ -874,17 +869,6 @@ function judgeArtifact(facts, disk, opts = {}) {
   return res(true, { headHash: head.hash });
 }
 
-async function verifyObsidianArtifact(git, p, maintainers, members = [], opts = {}) {
-  if (!git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
-  let disk = null;
-  if (opts.checkWorktree !== false) {
-    if (typeof opts.worktreeDigest === "function") disk = await opts.worktreeDigest(p);
-    else if (typeof opts.readWorktree === "function") disk = digestOf(await opts.readWorktree(p));
-    else if (git.cwd) { try { disk = digestOf(await fs.promises.readFile(nodePath.join(git.cwd, ...p.split("/")))); } catch (e) { if (e?.code !== "ENOENT") throw e; } }
-  }
-  return judgeArtifact(await artifactFacts(git, p, maintainers, members, { ...opts, diskHint: disk }), disk, opts);
-}
-
 async function listHeadPathsUnder(git, prefix, ctx = null) {
   if (!git || typeof prefix !== "string" || !prefix) return new Set();
   const clean = prefix.replace(/\/+$/, ""), hs = await resolveHeadState(git, ctx), tree = hs ? await loadHeadTree(git, hs) : null;
@@ -895,10 +879,10 @@ async function listHeadPathsUnder(git, prefix, ctx = null) {
 module.exports = {
   authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
-  maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit, newestUsable,
+  maintainerChain, maintainerAuthority, loadManifests, headFacts, textAtCommit, newestUsable,
   MANIFEST_FILES, addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
-  changedPaths, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
+  changedPaths, configHistory, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
 };

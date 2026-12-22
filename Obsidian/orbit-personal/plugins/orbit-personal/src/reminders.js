@@ -162,23 +162,15 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     if (!device || !this.app?.vault) return;
     let store;
-    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => this.plugin.logger?.warn?.("reminders.store-failed", { error: error.code || error.name }) }); }
+    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => console.error("Orbit reminders", error) }); }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
-    this.loadStore(store, device);
-  }
-  loadStore(store, device) {
     this.storeLoad = store.load().then(() => {
       if (this.store !== store || this.disposed) return;
-      this.plugin.setIssue?.("reminder-state", null);
       this.migrate(store, device);
       this.storeReady = true;
       this.remoteChanged();
-    }, error => {
-      if (this.store !== store || this.disposed) return;
-      this.plugin.setIssue?.("reminder-state", new Error(t(error.message)));
-      this.storeRetryTimer = setTimeout(() => this.loadStore(store, device), LOAD_WAIT_MS);
-    });
+    }).catch(error => console.error("Orbit reminders", error));
   }
   migrate(store, device) {
     const marker = `reminders.migrated:${device}`;
@@ -284,7 +276,7 @@ class ReminderService {
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.storeRetryTimer);
+    this.disposed = true; clearTimeout(this.timer);
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const modal of [...this.modals]) modal.close(); this.status?.remove();
   }

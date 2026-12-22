@@ -112,6 +112,31 @@ describe("orbit-core runtime/plugin-data: reading a plugin's settings", () => {
 });
 
 describe("orbit-core runtime/plugin-data: saving a plugin's settings", () => {
+  it("an explicit replacement writes only over the unreadable version the member saw", async () => {
+    const box = fixture(BROKEN);
+    const { copy } = await waitingOut(() => box.readPluginData(box.plugin));
+    const recover = () => "local";
+    box.put(FILE, '{ "width": 510 }');
+    assert.equal(await box.savePluginData(box.plugin, { width: 200 }, { recover }), "changed");
+    assert.equal(box.onDisk(), '{ "width": 510 }');
+    box.put(FILE, BROKEN);
+    const check = () => { throw new Error("No longer allowed"); };
+    await assert.rejects(waitingOut(() => box.savePluginData(box.plugin, { width: 200 }, { recover, check })), /No longer allowed/);
+    assert.equal(box.onDisk(), BROKEN);
+    assert.equal(await waitingOut(() => box.savePluginData(box.plugin, { width: 200 }, { recover })), "saved");
+    assert.equal(box.onDisk(copy), BROKEN);
+  });
+
+  it("the policy is checked again if the account changes while an unreadable file is retried", async () => {
+    const box = fixture(BROKEN);
+    let tries = 0;
+    const recover = () => ++tries === 1 ? "local" : "sync";
+    await assert.rejects(waitingOut(() => box.savePluginData(box.plugin, { width: 200 }, { recover })), { code: "ORBIT_SETTINGS_NOT_SAVED" });
+    assert.equal(tries, 2);
+    assert.equal(box.onDisk(), BROKEN);
+    assert.equal(box.log.some(([action]) => action === "write"), false);
+  });
+
   it("a save is checked on the disk, and an outside write right after it is still noticed by Obsidian", async () => {
     const box = fixture('{ "width": 280 }');
     assert.equal(await box.savePluginData(box.plugin, { width: 340, folder: undefined }), "saved");

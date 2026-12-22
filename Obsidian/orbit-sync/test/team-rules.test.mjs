@@ -361,6 +361,10 @@ describe("A rules file that cannot be used is not an empty file", () => {
       s.git(s.bob, "fetch", "-q", "origin");
       s.git(s.bob, "reset", "-q", "--hard", "origin/collab");
     }],
+    ["was cut off behind a member's commit by a shallow fetch", async s => {
+      s.commitAs(s.bob, "bob's note", { [NOTE]: "bob\n" });
+      s.git(s.bob, "fetch", "-q", "--depth", "1", "origin", "collab");
+    }],
   ]) it(`a device that cannot verify the maintainers because the history ${what} keeps the rules it knew, also after a restart`, async t => {
     const s = team(t), bob = await joined(s);
     await arrive(s, bob);
@@ -370,6 +374,8 @@ describe("A rules file that cannot be used is not an empty file", () => {
       await bob.sync();
       assert.deepEqual([s.remoteText(GUIDE), s.remoteText(MONEY), s.remoteText(DIARY), s.remoteText(NOTE), bob.held()], ["guide\n", "numbers\n", null, `shared ${when}\n`, [MONEY]], when);
       assert.match(bob.problem("maintainer-history"), /first maintainer list|首份维护者名单/, when);
+      assert.match(bob.problem("sync"), /shallow/.test(what) ? /fetch --unshallow/ : /cannot confirm yet who wrote it|暂时无法确认它由谁写入/, when);
+      assert.deepEqual([...bob.config.problems.keys()].filter(key => key.startsWith("untrusted-")), [], "nobody is blamed");
       assert.deepEqual(["protection", "access"].map(name => typeof JSON.parse(fs.readFileSync(path.join(s.bob, `.git/orbit-sync/${name}-last.json`), "utf8")).text), ["string", "string"], "the copies of the rules stay");
     }
   });

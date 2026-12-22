@@ -9,12 +9,16 @@ async function watched(t, files = {}, { platform, folder = false } = {}) {
   const clock = createClock({ platform });
   const disk = folder ? createFolderDisk(t, files, { clock }) : createMemoryDisk(files, { clock, platform });
   const adapter = createAdapter(disk, { clock });
-  const events = [];
-  await clock.until(adapter.watch((kind, path, other) => { if (kind !== "raw") events.push(kind === "renamed" ? `renamed ${other} -> ${path}` : `${kind} ${path}`); }));
+  const events = [], raw = [];
+  await clock.until(adapter.watch((kind, path, other) => {
+    if (kind === "raw") raw.push(path);
+    else events.push(kind === "renamed" ? `renamed ${other} -> ${path}` : `${kind} ${path}`);
+  }));
+  raw.length = 0;
   t.after(() => adapter.unwatch());
   const listed = events.splice(0);
   const on = work => clock.until(work);
-  return { clock, disk, adapter, events, listed, on };
+  return { clock, disk, adapter, events, raw, listed, on };
 }
 
 describe("the adapter that plugins reach as app.vault.adapter (read in app.js of Obsidian 1.15.1)", () => {
@@ -55,6 +59,17 @@ describe("the adapter that plugins reach as app.vault.adapter (read in app.js of
     hold.release();
     await on(Promise.all([add, write, read]));
     assert.deepEqual(seen, ["process", "append", "123"]);
+  });
+
+  it("a rejected text read emits no raw event, but a rejected binary read queues a recheck", async t => {
+    const path = "sync.json";
+    const { adapter, disk, on, raw } = await watched(t, { [path]: "{}" }, { platform: "win32" });
+    for (const method of ["read", "readBinary"]) {
+      disk.faults.fail("readFile", { path, code: "EBUSY" });
+      await assert.rejects(on(adapter[method](path)), { code: "EBUSY" });
+      assert.equal(await on(adapter.read(path)), "{}");
+      assert.deepEqual(raw, method === "read" ? [] : [path]);
+    }
   });
 
   it("goes on after a failed operation, and gives one up that takes a minute while the disk still finishes it", async t => {

@@ -31,6 +31,8 @@ module.exports = Object.assign({}, require("./common"), {
   "This vault is not a Git repository": "这个库不是 Git 仓库",
   "No branch is checked out": "当前没有检出分支",
   "The upstream branch is missing, so your changes stay here until a maintainer checks the remote.": "远程找不到上游分支，你的更改会保留在本机，请联系维护者检查远程仓库。",
+  "Sync could not verify that the push preserves the team’s history, so your changes stay here until a maintainer checks the repository.": "无法确认推送后团队的提交记录是否完整，你的更改会保留在本机，请联系维护者检查仓库。",
+  "Sync found no shared history with the team repository; your notes are safe here, so clone the repository into a new folder and copy your changes there.": "本地库与团队仓库没有共同的提交记录，笔记仍保留在本机；请把团队仓库克隆到新文件夹，再把你的更改复制过去。",
   "The branch has no upstream branch": "当前分支没有上游分支",
   "A rebase is in progress. Finish or abort it, then sync again.": "正在进行 rebase。请先完成或中止，再同步。",
   "A cherry-pick is in progress. Finish or abort it, then sync again.": "正在进行 cherry-pick。请先完成或中止，再同步。",

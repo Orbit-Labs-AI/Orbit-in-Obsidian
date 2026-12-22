@@ -8,7 +8,7 @@ registerCatalogs([
   () => require('../../orbit-core/locales/shared/loading'),
   () => require('../../orbit-core/locales/shared/common'),
   () => require('../../orbit-core/locales/shared/split-explorer'),
-  () => require('../../orbit-core/locales/shared/plugin-data'),
+  () => require('../../orbit-core/locales/collab/plugin-data'),
   () => require('../../orbit-core/locales/collab/split-explorer'),
 ]);
 
