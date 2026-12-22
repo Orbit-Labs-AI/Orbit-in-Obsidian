@@ -124,11 +124,10 @@ describe("what the records say about a page", () => {
   });
 
   it("the page removed at a path is the one that stood there last, not one that had moved away before", async t => {
-    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } }), { device, store } = await open(t, vault, "alice");
+    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } } }), { device, store } = await open(t, vault, "alice", { indexed: false });
     await store.saveDocument(PLAN, { documentId: IDS[0] });
     renamePage(vault, device, PLAN, MOVED);
     vault.notes.set(PLAN, { Owner: "alice" });
-    device.moves.clear();
     await store.saveDocument(PLAN, { documentId: IDS[1] });
     await store.documentRemoved(PLAN);
     await new Promise(resolve => setTimeout(resolve, 5));

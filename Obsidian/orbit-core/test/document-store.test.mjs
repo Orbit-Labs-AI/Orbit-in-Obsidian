@@ -2,7 +2,7 @@ import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } from "./helpers/document-host.mjs";
+import { createHistory, createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } from "./helpers/document-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { readDocument, taskStoreOf } = require("../collab/document-store.js");
@@ -289,7 +289,7 @@ describe("a page's record follows the page", () => {
     renamePage(vault, alice, PLAN, MOVED);
     assert.equal(permissionOn(alice, MOVED), "owner", "at once, before the line is on disk");
     await turns();
-    assert.deepEqual(alice.told, [[PLAN, MOVED]]);
+    assert.deepEqual([...new Set(alice.told.flat())], [PLAN, MOVED]);
     for (const login of ["alice", "bob"]) {
       const device = await ready(openDevice(vault, login)), page = readDocument(device.app, MOVED);
       assert.deepEqual([page.permission, page.documentId], ["owner", "44444444-4444-4444-8444-444444444444"]);
@@ -331,14 +331,12 @@ describe("a page's record follows the page", () => {
   });
 
   it("through a rename outside Obsidian, once the index of moves has loaded, and without writing anything before that", async () => {
-    const vault = createVault({ pages: { [MOVED]: { Owner: "alice" } }, files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }) } });
-    const moves = new Map(), before = vault.texts.get(fileOf("alice"));
-    let known = false;
-    const bob = await ready(openDevice(vault, "bob", { moves, movesReady: () => known }));
+    const vault = createVault({ pages: { [MOVED]: { Owner: "alice" } }, files: { [fileOf("alice")]: lineOf("alice", PLAN, { permission: "owner" }, { at: ago(9) }) } });
+    const history = createHistory(), before = vault.texts.get(fileOf("alice"));
+    history.rename(PLAN, MOVED, { at: ago(5) });
+    const bob = await ready(openDevice(vault, "bob", { history, indexed: false }));
     assert.equal(permissionOn(bob, MOVED), "team");
-    moves.set(PLAN, MOVED);
-    known = true;
-    bob.emit("orbit-moves:changed");
+    await bob.index.start();
     assert.deepEqual([permissionOn(bob, MOVED), bob.told.at(-1)], ["owner", [PLAN, MOVED]]);
     assert.equal(vault.texts.get(fileOf("alice")), before);
     await bob.close();

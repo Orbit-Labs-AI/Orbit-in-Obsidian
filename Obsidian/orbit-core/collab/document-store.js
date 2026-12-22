@@ -66,10 +66,11 @@ class DocumentStore {
     this.ready = new Promise(resolve => { this.becameReady = resolve; });
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
-      resolveMove: path => (host.movesReady?.() === false ? null : host.resolveMove?.(path) || null),
+      moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
       isAdmin: login => this.isAdmin(login),
     });
   }
+  get moves() { return this.host.moves?.() || null; }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return typeof this.host.folder === "function" ? this.host.folder() : place("tasksDb"); }
   get actor() { try { const login = this.host.actor?.(); return validLogin(login) ? login : ""; } catch { return ""; } }
@@ -228,8 +229,12 @@ class DocumentStore {
     if (this.state !== "ready" || (facts.known === false && this.records.restricts(path))) return whileLoading(facts);
     return Object.freeze({ state: "ready", owner: facts.owner || "", ...this.records.read(path, facts) });
   }
+  async runInformed(task) {
+    await this.moves?.current();
+    return this.run(task);
+  }
   saveDocument(path, patch, { revision, frontmatter } = {}) {
-    return this.run(async () => {
+    return this.runInformed(async () => {
       const fields = checkedPatch(path, patch), actor = await this.readyFor(), facts = factsAt(this.app, path, frontmatter), before = this.read(path, facts);
       const rights = POLICY_FIELDS.some(field => Object.hasOwn(fields, field)), inCharge = facts.owner === actor || this.isAdmin(actor);
       if (before.state !== "ready" || (rights && !facts.known)) throw refusal(NOT_LOADED, "NOT_READY");
@@ -262,7 +267,7 @@ class DocumentStore {
       return lines.length > 0;
     };
     const noted = note();
-    return this.run(async () => (noted || note() ? this.payOwed() : false));
+    return this.runInformed(async () => (noted || note() ? this.payOwed() : false));
   }
   showOwed() {
     this.records.setLocal(this.owed.map(entry => entry.line));
@@ -299,7 +304,7 @@ class DocumentStore {
   documentRemoved(path) { return this.owe("delete", path); }
   documentReturned(path, old = path) { return this.owe("restore", path, { from: old }); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
-    return this.run(async () => {
+    return this.runInformed(async () => {
       const actor = await this.readyFor();
       if (actor !== from && !this.isAdmin(actor)) throw refusal(OWNER_ONLY, "FORBIDDEN");
       const facts = factsAt(this.app, path, frontmatter);

@@ -4,6 +4,7 @@ import { describeApp, printsAs } from "../../../orbit-testkit/print.mjs";
 const require = createRequire(import.meta.url);
 const layout = require("../../collab/store-layout.js");
 const { openTaskStore } = require("../../collab/document-store.js");
+const { PathMoves } = require("../../../orbit-collab-core/path-moves.js");
 
 export const FOLDER = "Collaboration/records/tasks-db";
 const DEVICES = Object.freeze({ alice: "11111111-1111-4111-8111-111111111111", bob: "22222222-2222-4222-8222-222222222222", carol: "33333333-3333-4333-8333-333333333333" });
@@ -44,7 +45,25 @@ export function createVault({ files = {}, pages = {} } = {}) {
   return { texts, notes, hooks, put, adapter, lines: () => [...texts].filter(([path]) => path.startsWith(FOLDER)).flatMap(([, text]) => text.split("\n").filter(Boolean)).map(line => { try { return JSON.parse(line); } catch { return line; } }) };
 }
 
-export function openDevice(vault, login, { admins = [], adminsKnown = () => true, moves = new Map(), movesReady = () => true, plugins = null, ...host } = {}) {
+export function createHistory() {
+  const shaOf = number => number.toString(16).padStart(40, "c"), commits = [{ sha: shaOf(1), email: "", login: "alice", at: 0, changes: [] }];
+  const position = sha => commits.findIndex(commit => commit.sha === sha), blob = "1".repeat(40);
+  return {
+    rename: (from, to, { by = "alice", at = new Date().toISOString() } = {}) => {
+      commits.push({ sha: shaOf(commits.length + 1), email: `${by}@users.noreply.github.com`, login: by, at: Math.floor(Date.parse(at) / 1000) * 1000, changes: [{ status: "R", oldPath: from, path: to, oldBlob: blob, newBlob: blob }] });
+      return commits.at(-1).sha;
+    },
+    clone: () => {
+      let head = commits.length;
+      return {
+        pull: () => { head = commits.length; }, available: async () => true, head: async () => commits[head - 1].sha, isAncestor: async () => true,
+        changes: async (base, to) => commits.slice(position(base) + 1, position(to) + 1), dispose() {},
+      };
+    },
+  };
+}
+
+export function openDevice(vault, login, { admins = [], adminsKnown = () => true, history = createHistory(), indexed = true, plugins = null, ...host } = {}) {
   const handlers = new Map(), told = [], warnings = [];
   const emitter = () => ({ on: (name, handler) => { handlers.set(name, [...(handlers.get(name) || []), handler]); return { name, handler }; }, offref: ref => { handlers.set(ref.name, (handlers.get(ref.name) || []).filter(handler => handler !== ref.handler)); } });
   const emit = (name, ...args) => { for (const handler of handlers.get(name) || []) handler(...args); };
@@ -55,12 +74,16 @@ export function openDevice(vault, login, { admins = [], adminsKnown = () => true
     ...(plugins ? { plugins } : {}),
   };
   printsAs(app, describeApp);
-  const device = { app, told, warnings, emit, moves, actor: login };
+  const git = history.clone(), index = new PathMoves({ app, git, index: null, onChange: () => emit("orbit-moves:changed") });
+  const pull = async () => { git.pull(); await index.refresh(); };
+  const device = { app, told, warnings, emit, git, index, pull, actor: login };
+  if (indexed) void index.start();
   device.open = () => {
-    device.close = openTaskStore(app, {
+    const close = openTaskStore(app, {
       actor: () => device.actor, device: () => DEVICES[login], isAdmin: who => admins.includes(who), adminsKnown,
-      resolveMove: path => moves.get(path) || null, movesReady, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
+      moves: () => index, logger: { warn: (event, data) => warnings.push({ event, ...data }) }, ...host,
     });
+    device.close = async () => { await close(); index.dispose(); };
     return device;
   };
   return device.open();
@@ -70,5 +93,4 @@ export function renamePage(vault, device, from, to) {
   vault.notes.set(to, vault.notes.get(from));
   vault.notes.delete(from);
   device.emit("rename", { path: to }, from);
-  device.moves.set(from, to);
 }

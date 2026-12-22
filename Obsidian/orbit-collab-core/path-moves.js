@@ -3,7 +3,7 @@
 const { GitHistory, gitBinary, watchHead, movesOf } = require("./git-history");
 const { hiddenPath } = require("./markdown");
 
-const SL = 1e6;
+const SL = 1e6, STEPS = 64;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MOVES_INDEX_SAVE_COMMITS = 500;
 const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
@@ -161,6 +161,32 @@ class PathMoves {
       .sort((a, b) => (after === null ? b.seq - a.seq : a.seq - b.seq))
       .map(m => ({ ...m, target: swapPfx(np, m.from, m.to) }));
   }
+  async current() {
+    if (this.ready) await this.refresh();
+    return this.ready && this.rdy === true;
+  }
+  leftFrom(p) {
+    if (!this.ready) return null;
+    const away = this.departures(p);
+    return { gone: away.find(m => m.sha)?.sha || "", reused: away.length > 0 };
+  }
+  trail(p, { since = 0, gone = null, slack = 0 } = {}) {
+    if (!this.ready) return [p];
+    const away = this.departures(p).reverse(), known = gone ? away.findIndex(m => m.sha === gone) : -1, byTime = gone === null || (gone !== "" && known < 0);
+    const from = since - since % 1000 - (byTime ? slack : 0);
+    const first = away.findIndex((m, i) => (m.sha ? i > known && (m.at >= from || !(byTime || m.inferred)) : m.at > since));
+    const places = new Map(), seen = new Set();
+    const go = (place, list, depth) => {
+      for (const m of list) {
+        if (seen.has(m.seq)) continue;
+        seen.add(m.seq);
+        go(m.target, depth < STEPS ? this.departures(m.target, { after: m.seq }) : [], depth + 1);
+      }
+      if (!list[0]?.sha && !places.has(nfc(place))) places.set(nfc(place), place);
+    };
+    go(p, first < 0 ? [] : away.slice(first), 1);
+    return [...places.values()];
+  }
   resolve(p, { since = null } = {}) {
     if (typeof p !== "string" || !p) return null;
     const hit = x => { const f = at(this.app, x); return f ? f.path || x : null; };
@@ -168,7 +194,7 @@ class PathMoves {
     if (top) return top;
     const seen = new Set([nfc(p)]);
     const go = (c, a, d) => {
-      if (d >= 64) return null;
+      if (d >= STEPS) return null;
       for (const m of this.departures(c, d ? { after: a } : { since })) {
         const nt = nfc(m.target);
         if (seen.has(nt)) continue;
@@ -185,7 +211,7 @@ class PathMoves {
   history(p) {
     const o = [], seen = new Set();
     let c = p, bef = Infinity;
-    for (let s = 0; s < 64 && typeof c === "string" && !seen.has(nfc(c)); s++) {
+    for (let s = 0; s < STEPS && typeof c === "string" && !seen.has(nfc(c)); s++) {
       const nc = nfc(c);
       seen.add(nc);
       const m = this.candidates("to", c).filter(i => i.seq < bef).sort((a, b) => b.seq - a.seq)[0];
