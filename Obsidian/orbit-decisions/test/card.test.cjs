@@ -156,6 +156,25 @@ describe("the decision card in a note (card.js)", () => {
     h.plugin.onunload();
   });
 
+  it("when Orbit Identity reloads, a missing decision shows loading again until the new journal is read", async () => {
+    const h = createHarness(), identity = h.app.plugins.plugins["orbit-identity"], waits = [];
+    let ready = false;
+    h.plugin.startup.reached = () => ready;
+    h.plugin.startup.when = () => { const wait = deferred(); waits.push(wait); return wait.promise; };
+    const read = async () => { ready = true; waits.at(-1).resolve(true); await settle(timers); ready = false; };
+    const card = h.mount();
+    await read();
+    assert.equal(card.missingEl.textContent, "This decision was deleted.");
+    identity.api = { ...h.api };
+    h.plugin.refreshViews();
+    await settle(timers);
+    assert.equal(card.missingEl.textContent, "Loading decision");
+    await read();
+    assert.equal(card.missingEl.textContent, "This decision was deleted.");
+    assert.equal(waits.length, 2);
+    h.plugin.onunload();
+  });
+
   it("the first and last held ballot or decision change the warning without a readable head changing", async () => {
     const h = createHarness();
     h.plugin.startup.reached = () => true;

@@ -96,6 +96,22 @@ describe("Orbit Decisions plugin (plugin.js)", () => {
     plugin.onunload();
   });
 
+  it("a slash suggestion on a protected page is refused with the typed command still in the note", () => {
+    const { app, plugin, obsidian } = createWorld({ access: { can: () => ({ ok: false, reason: "protected", enforced: true }) } });
+    let suggest;
+    plugin.registerEditorSuggest = value => { suggest = value; };
+    plugin.onload();
+    const file = new obsidian.TFile("Guides/Test.md"), editor = createEditor("/vote");
+    app.workspace.getActiveViewOfType = () => ({ editor, file });
+    app.workspace.getLeavesOfType = () => [{ view: { editor, file } }];
+    editor.setCursor({ line: 0, ch: 5 });
+    suggest.context = { file, editor, ...suggest.onTrigger(editor.getCursor(), editor, file) };
+    for (const id of ["vote", "decision"]) suggest.selectSuggestion({ id });
+    assert.equal(editor.getValue(), "/vote");
+    assert.equal(plugin.modals.size, 0);
+    plugin.onunload();
+  });
+
   it("onload schedules the block index at idle through the startup scheduler and never waits for layout-ready itself", () => {
     const world = createWorld();
     world.plugin.onload();
@@ -328,6 +344,16 @@ describe("where a vote's block may go (blocks.js)", () => {
     assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), /still loading/);
     const protectedPage = { can: () => ({ ok: false, reason: "protected", enforced: true }) };
     assert.throws(() => blocks.commandSource(appFor(file, editor, protectedPage), editor, { file, editor }), e => e.code === "access");
+  });
+
+  it("a page whose own permission leaves the member out still takes the member's vote, but not a vote in place of its list", () => {
+    const file = new obsidian.TFile("Team/Own.md"), ownerOnly = { can: () => ({ ok: false, enforced: true, reason: "document", owners: ["carol"] }) };
+    const editor = createEditor("Intro\n");
+    editor.setCursor({ line: 1, ch: 0 });
+    blocks.insertBlock(blocks.commandSource(appFor(file, editor, ownerOnly), editor, { file, editor }), ID);
+    assert.equal(judgedBySync("Intro\n", editor.getValue()).exempt, true, editor.getValue());
+    const list = createEditor(LIST_NOTE);
+    assert.throws(() => blocks.captureSource(appFor(file, list, ownerOnly), list, { file, editor: list }, { range: listRange, replace: true }), error => error.code === "access");
   });
 
   it("turning a list into a vote takes the list out of the note, so a note whose folder rules refuse the member refuses it and names the people in charge", () => {
