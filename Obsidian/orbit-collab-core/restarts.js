@@ -17,14 +17,31 @@ const itemIn = (list, id) => (Array.isArray(list) ? list.find(i => plain(i) && i
 const EMPTY_STARTS = Object.freeze({ reopened: NaN, assigned: NaN, moved: NaN });
 const decStartCache = new WeakMap(), journalStepCache = new WeakMap();
 
+function journalEvents(history) {
+  const { causalOrder, byId } = require("../orbit-core/collab/core-constants");
+  const events = history.filter(plain).map((ev, i) => ({
+    id: ev.id ?? i, parents: Array.isArray(ev.parents) ? ev.parents : [],
+    at: timeOf(ev.at), patch: plain(ev.patch) ? ev.patch : {},
+  }));
+  const times = new Map();
+  for (const ev of causalOrder(events)) {
+    for (const parent of ev.parents) {
+      const at = times.get(parent);
+      if (ev.at <= at) ev.at = at + 1;
+    }
+    times.set(ev.id, ev.at);
+  }
+  return events.sort((a, b) => a.at - b.at || byId(a, b));
+}
+
 function decisionStart(record) {
   const hist = record?.history;
   if (!Array.isArray(hist) || hist.length < 2) return NaN;
   const last = hist[hist.length - 1], cached = decStartCache.get(hist);
   if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.start;
   let status = null, closesAt = "", start = NaN;
-  for (const ev of ordered(hist)) {
-    const p = plain(ev.patch) ? ev.patch : {}, at = timeOf(ev.at), first = status === null;
+  for (const { patch: p, at } of journalEvents(hist)) {
+    const first = status === null;
     const next = has(p, "status") ? p.status : first ? "open" : status;
     const dl = has(p, "closesAt") ? p.closesAt : closesAt;
     const resumed = status === "open" && has(p, "closesAt") && timeOf(closesAt) <= at && timeOf(dl) > at;
@@ -61,7 +78,7 @@ function journalSteps(rec) {
   if (!Array.isArray(hist) || !hist.length) return [];
   const last = hist[hist.length - 1], cached = journalStepCache.get(hist);
   if (cached && cached.len === hist.length && cached.lastId === last?.id && cached.lastAt === last?.at) return cached.steps;
-  const steps = ordered(hist).map(e => patchStep(plain(e.patch) ? e.patch : {}, timeOf(e.at)));
+  const steps = journalEvents(hist).map(e => patchStep(e.patch, e.at));
   journalStepCache.set(hist, { len: hist.length, lastId: last?.id, lastAt: last?.at, steps });
   return steps;
 }

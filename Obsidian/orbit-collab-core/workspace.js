@@ -1528,11 +1528,14 @@ class WorkspaceService {
   }
   persistenceFailed(e) {
     if (this.disposed) return;
-    const issue = errMsg(e);
+    const issue = errMsg(e), changed = issue !== this.persistenceIssue;
+    if (!changed && this.persistRetryTimer !== null) return;
     this.warn("workspace.persist-failed", { error: issue });
-    this.persistFailures++;
-    this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
-    if (issue !== this.persistenceIssue) { this.persistenceIssue = issue; this.publish(); }
+    if (this.persistRetryTimer === null) {
+      this.persistFailures++;
+      this.armTimer("persistRetryTimer", Math.min(600000, 30000 * 2 ** Math.min(this.persistFailures - 1, 8)), () => { void this.schedulePersist(); });
+    }
+    if (changed) { this.persistenceIssue = issue; this.publish(); }
   }
   persistenceRecovered() {
     this.persistFailures = 0;
@@ -2069,10 +2072,11 @@ class WorkspaceService {
     return this.get(id);
   }
   computeTasksApiToggle(rec, raw, tasks, status) {
-    const members = this.members(), lines = raw.split(/\r?\n/);
-    if (digest(raw) !== rec.source.documentHash || lines.slice(rec.source.line, rec.source.endLine + 1).join("\n") !== rec.source.text) fail("Source changed before Tasks API toggle.");
+    const { editableLines } = require("../orbit-core/markdown/source-lines");
+    const members = this.members(), { line, endLine } = rec.source;
+    if (digest(raw) !== rec.source.documentHash || editableLines(raw, line, endLine).lines.join("\n") !== rec.source.text) fail("Source changed before Tasks API toggle.");
     assertCanEdit(this.parsedRecords(rec.source.path, raw, undefined, members).find(i => i.id === rec.id), this.actor, { status });
-    const stableLines = patchBlock(raw, rec, {}, false, members).split(/\r?\n/), targetLine = stableLines[rec.source.line] || "";
+    const edit = editableLines(patchBlock(raw, rec, {}, false, members), line), targetLine = edit.lines[0];
     const quotePrefix = /^((?:[ \t]*>[ \t]?)+)/.exec(targetLine)?.[1] || "", plainLine = targetLine.slice(quotePrefix.length);
     const result = tasks.executeToggleTaskDoneCommand(plainLine, rec.source.path);
     if (typeof result !== "string" || !result.trim()) fail("Tasks returned no editable Markdown.");
@@ -2091,8 +2095,8 @@ class WorkspaceService {
       const text = output[idx].replace(/\s*<!--\s*orbit-(?:id:[0-9a-f-]{36}|status:[a-z-]+)\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "").trimEnd();
       output[idx] = `${text}${anchor === `orbit-${nextId}` ? "" : ` <!-- orbit-id:${nextId} -->`}${anchor ? ` ^${anchor}` : ""}`;
     }
-    stableLines.splice(rec.source.line, 1, ...(quotePrefix ? output.map(l => (l ? `${quotePrefix}${l}` : quotePrefix.trimEnd())) : output));
-    return stableLines.join(raw.includes("\r\n") ? "\r\n" : "\n");
+    edit.replaceLine(0, quotePrefix ? output.map(l => (l ? `${quotePrefix}${l}` : quotePrefix.trimEnd())) : output);
+    return edit.render();
   }
   toggleTask(id, expectedHeads, options = {}) { return this.enqueue(() => this._toggleTask(id, expectedHeads, options)); }
   async _toggleTask(id, expectedHeads, options = {}) {
