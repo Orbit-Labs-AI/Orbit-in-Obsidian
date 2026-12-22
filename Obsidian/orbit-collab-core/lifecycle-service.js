@@ -626,6 +626,13 @@ class LifecycleMonitor {
   }
   ops() { return safe(() => this.service.operations(), []); }
   settleRegistries(opts = {}) { return this.ser("rq", () => this._settleRegistries(opts)); }
+  async awaitingIndex(paths) {
+    for (let i = 0; i < paths.length; i += 16) {
+      const found = await Promise.all(paths.slice(i, i + 16).map(path => this.app.vault.adapter.exists(path)));
+      if (found.some(Boolean)) return true;
+    }
+    return false;
+  }
   async writeRegistry(f, planned, text) {
     const v = this.app.vault, ad = v.adapter, moved = new Error("The registry changed while it was planned.");
     this.selfW.set(f.path, Date.now() + 5000);
@@ -668,12 +675,24 @@ class LifecycleMonitor {
           chk(typeof bef === "string" && bef.length <= 33554432 && sp.format === "teamhub-attachments");
           const man = JSON.parse(bef), rows = man?.assets;
           chk(O(man) && Array.isArray(rows) && rows.length <= 1e5);
-          const mvS = new Set(), cands = [...parse];
+          const mvS = new Set(), cands = [...parse], missing = new Set();
+          const absent = p => {
+            if (sv.exists(p)) return false;
+            if (relOk(p)) missing.add(p);
+            return true;
+          };
           for (const o of this.ops()) if (o.action === "restore" && live(o) && Date.now() - Date.parse(o.at) <= 6048e5) cands.push(...o.documents.map(d => d.path));
           for (const r of rows) if (O(r)) {
-            const to = typeof r.path === "string" && !sv.exists(r.path) ? fwd(r.path) : "";
+            const to = typeof r.path === "string" && absent(r.path) ? fwd(r.path) : "";
             if (to) { mvS.add(norm(to)); cands.push(...A(r.related_notes)); }
-            for (const n of A(r.related_notes)) if (typeof n === "string" && !sv.exists(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
+            for (const n of A(r.related_notes)) if (typeof n === "string" && absent(n)) { const t2 = fwd(n); if (t2) cands.push(t2); }
+          }
+          e.rows = rows.length;
+          if (await this.awaitingIndex([...missing])) {
+            e.state = "pending";
+            e.reason = "index";
+            e.findings = [{ type: "registry-pending", registry: sp.id, count: missing.size, written: "derived" }];
+            break;
           }
           if (mvS.size) for (const [fr, ts] of Object.entries(resL)) if (Object.keys(ts || {}).some(k => mvS.has(norm(k)))) cands.push(fr);
           const parsed = new Map(), q = [], seen = new Set();
@@ -697,7 +716,6 @@ class LifecycleMonitor {
             exists: cntO.exists, size: p => { const x = sv.fileAt(p); return Number.isInteger(x?.stat?.size) ? x.stat.size : null; },
             forward: fwd, noteForward: fwd, removed: p => rems.has(norm(p)), counted: n => countedNote(n, sp, cntO), parsed, files: walk(sv.fileAt(sp.files)),
           });
-          e.rows = rows.length;
           e.findings = pl.findings;
           if (!pl.changed) { e.state = "current"; break; }
           e.changes = pl.changes.length;
