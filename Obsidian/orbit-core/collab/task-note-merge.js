@@ -1,9 +1,8 @@
 "use strict";
 
 const { STATUSES, ARRAY_FIELDS, sameTaskBlock, retitled } = require("./task-note-format");
-const { CLASH, same, pick, parentOf, readNote, taskIn, partsOf, commentLines, joined, writeBlock, withTask } = require("./task-block");
+const { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, partsOf, commentLines, joined, writeBlock, withTask } = require("./task-block");
 
-const MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/;
 const LIST_MAX = 100, LINKS_MAX = 20;
 const FIRST_FIELDS = new Set(["createdAt", "createdBy", "owner"]);
 

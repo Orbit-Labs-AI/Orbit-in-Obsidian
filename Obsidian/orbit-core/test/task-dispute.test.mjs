@@ -52,8 +52,8 @@ describe("a conflict record tells which task and which part it is about, and wha
     assert.deepEqual(record.pointer, [{ id: id(1), title: "Task 1" }]);
     assert.deepEqual([dispute.id, dispute.part, dispute.keys.sort()], [id(1), "task", ["due", "status"]]);
     assert.deepEqual(dispute.sides, [
-      [{ text: "- [ ] Task 1 today" }, { field: "due", value: "" }, { field: "status", value: "todo" }],
-      [{ text: "- [x] Task 1 tomorrow" }, { field: "due", value: "2026-12-31" }, { field: "status", value: "done" }],
+      [{ text: "☐ Task 1 today" }, { field: "due", value: "" }, { field: "status", value: "todo" }],
+      [{ text: "☑ Task 1 tomorrow" }, { field: "due", value: "2026-12-31" }, { field: "status", value: "done" }],
     ]);
   });
 

@@ -44,7 +44,7 @@ function textOf(pieces, titleOf, named) {
 }
 
 function besides(text, last) {
-  const near = String(text || "").split("\n").filter(line => line.trim() && !line.includes("<!-- orbit-"));
+  const pieces = String(text || "").split(/[^\n]*<!-- orbit-[^\n]*/), near = (last ? pieces.at(-1) : pieces[0]).split("\n").filter(line => line.trim());
   return ((last ? near.at(-1) : near[0]) || "").replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/, "");
 }
 
@@ -54,7 +54,10 @@ function plainValue(text) {
 }
 
 function sidesOf(rec, dispute, titleOf) {
-  if (dispute) { const [kept, other] = dispute.sides.map(pieces => textOf(pieces, titleOf, dispute.part !== "field")); return [kept ?? t("(cannot be shown here)"), other]; }
+  if (dispute) {
+    const [kept, other] = dispute.sides.map((pieces, side) => (pieces?.length || !(side ? rec.theirs : rec.ours || rec.quote) ? textOf(pieces, titleOf, dispute.part !== "field") : null));
+    return [kept ?? t("(cannot be shown here)"), other];
+  }
   return rec.kind === "json" ? [rec.ours || rec.quote, rec.theirs].map(plainValue) : [rec.quote, rec.theirs];
 }
 
@@ -66,11 +69,11 @@ function describeConflict(rec, { titleOf = () => "" } = {}) {
   };
   if (rec.copyPath && (!rec.theirs || (!rec.quote && rec.to > rec.from))) return { ...told, note: t(TOO_LONG), effect: "", copy: true };
   const [kept, other] = sidesOf(rec, dispute, titleOf), structured = rec.kind === "json" && (kept === null || other === null);
-  if (dispute && (other === null || (rec.theirs && !dispute.sides[1].length))) return { ...told, note: t(NOT_SHOWN), effect: "" };
+  if (dispute && other === null) return { ...told, note: t(NOT_SHOWN), effect: "" };
   const passage = rec.kind === "text" && !["passage", "list"].includes(dispute?.part);
   return {
     ...told, kept: structured ? null : kept, other: structured ? null : other,
-    ...(passage ? { before: besides(rec.prefix, true), after: besides(rec.suffix, false) } : {}),
+    ...(passage && dispute?.part !== "beside" ? { before: besides(rec.prefix, true), after: besides(rec.suffix, false) } : {}),
     note: structured ? t(STRUCTURED) : dispute && kept === other ? t(ALIKE) : "",
     choices: ["keep", ...(rec.kind !== "json" || rec.pointer ? ["theirs"] : []), ...(passage && rec.theirs ? ["both"] : [])],
   };

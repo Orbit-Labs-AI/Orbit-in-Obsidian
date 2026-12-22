@@ -196,7 +196,7 @@ describe("what a card shows on each side is what the choice leaves in the note",
   it("a whole task that cannot be merged part by part: both versions are there to read, and taking one leaves all of it", async t => {
     const torn = base.replace("<!-- orbit-content:begin -->\n", "").replace("<!-- orbit-content:end -->\n", ""), theirs = both(inLine(1, "Task 1，周五前"), edit(1, { due: "2026-12-31", status: "done" }));
     const card = await open(t, { base: torn, ours: inLine(1, "Task 1，等小林"), theirs, actor: "alice" }), shown = told(card.record);
-    assert.deepEqual([shown.about, shown.kept, shown.other], ["Task · Task 1 · Whole task", "- [ ] Task 1，等小林\nDue date: None\nStatus: todo\nNote beside it.\nIntro.\n\nEnd.", "- [x] Task 1，周五前\nDue date: 2026-12-31\nStatus: done\nNote beside it.\nIntro.\n\nEnd."]);
+    assert.deepEqual([shown.about, shown.kept, shown.other], ["Task · Task 1 · Whole task", "☐ Task 1，等小林\nDue date: None\nStatus: todo\nNote beside it.\nIntro.\n\nEnd.", "☑ Task 1，周五前\nDue date: 2026-12-31\nStatus: done\nNote beside it.\nIntro.\n\nEnd."]);
     await card.choose("theirs");
     assert.equal(told({ ...card.record, quote: card.task(1).text, ours: card.task(1).text, theirs: card.record.ours }).kept, shown.other);
   });

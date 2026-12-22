@@ -1,11 +1,10 @@
 "use strict";
 
 const { META, stableJson, metadataLine, sameTaskBlock, retitled } = require("./task-note-format");
-const { same, readNote, taskIn, blockOf, rewritten, withTask } = require("./task-block");
+const { MANAGED, same, readNote, taskIn, blockOf, rewritten, withTask } = require("./task-block");
 
-const MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/;
 const DATA = /^<!-- orbit-task:(\{.*\}) -->$/, ANCHOR = /[ \t]\^orbit-([0-9a-f-]{36})$/, NAMED = /^<!-- orbit-(?:task:end|comments:begin|comments:end) ([0-9a-f-]{36})\b/;
-const MARKER = /[ \t]*<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b[^\n]*?-->/g;
+const MARKER = new RegExp(`[ \\t]*${MANAGED.source}[^\\n]*?-->`, "g");
 const STAMPS = new Set(["updatedAt", "updatedBy"]), UNSEEN = new Set([...STAMPS, "version", "id", "rank", "createdAt", "createdBy"]);
 
 const linesOf = text => text.split("\n").map(line => line.trimEnd());
@@ -33,7 +32,7 @@ function piecesOf(text, others) {
       fields = keys.map(field => ({ field, value: data[field] }));
       continue;
     }
-    const words = line.replace(MARKER, "").replace(ANCHOR, "");
+    const plain = line.replace(MARKER, "").replace(ANCHOR, ""), words = primary ? plain.replace(/^- \[([^\]])\] /, (box, mark) => (/x/i.test(mark) ? "☑ " : "☐ ")) : plain;
     if ((words !== line && !words.trim()) || (data && line.endsWith(META))) continue;
     if (primary && data && words.includes(data.title)) fields = fields.filter(({ field }) => field !== "title");
     write(words);

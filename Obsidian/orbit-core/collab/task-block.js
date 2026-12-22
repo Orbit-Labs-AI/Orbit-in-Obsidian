@@ -5,7 +5,7 @@ const {
 } = require("./task-note-format");
 
 const REGION = "<!-- orbit-tasks:", DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->", COMMENTS_END = "<!-- orbit-comments:end ";
-const BLOCK_MAX_BYTES = 65536;
+const MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, BLOCK_MAX_BYTES = 65536;
 const LINE_FIELDS = ["parentId", "assignees", "priority", "due", "links", "sourceId", "sourceBlock", "sourceHeading", "note"];
 const PARENT_PART = new RegExp(`^${LABEL.parent}：(?:\\[(?:\\\\.|[^\\]\\\\])*\\]\\((?:<[^>\\n]*>|[^)\\s]*)\\)|.*?)(?= · | ${META})`);
 const CLASH = Symbol("clash");
@@ -127,4 +127,4 @@ function withTask(raw, task, { data, text, section }) {
   return insertBlocks(withoutTask(raw, task), [{ data: { ...data, status: section }, text }]);
 }
 
-module.exports = { CLASH, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, commentLines, joined, writeBlock, rewritten, withTask, withoutTask };
+module.exports = { CLASH, MANAGED, same, pick, parentOf, readNote, taskIn, blockOf, partsOf, commentLines, joined, writeBlock, rewritten, withTask, withoutTask };
