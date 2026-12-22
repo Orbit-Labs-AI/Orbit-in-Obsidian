@@ -224,6 +224,10 @@ Call `const cache = createMetadataCache(vault, { delay: 20 })` from `obsidian/me
 
 `createWorkspace(vault, { dom })` from `obsidian/workspace.mjs` starts before layout. Register views on `workspace.app.viewRegistry`, call `await workspace.loadLayout()`, then `await vault.clock.advance(0)` to run the waiting callbacks. Open a file with `await workspace.getLeaf("tab").openFile(file)`; `"window"` creates a pop-out. Hidden restored tabs defer construction until `loadIfDeferred()` or `revealLeaf(leaf)`. Await `workspace.dispose()` to close views and windows.
 
+## Obsidian host
+
+`createObsidian({ files })` from `obsidian.mjs` returns `app`, the `obsidian` module, `clock`, `dom`, `disk` and `sandbox()`. Use `await host.load("orbit-notify")` for one real plugin before layout, or `await host.start(["orbit-identity", "orbit-notify"])` for startup in that order. Each plugin gets its own module cache in one window. The host registers editor extensions but does not execute them or render Markdown. Menus, notices, modal controls and settings use the test DOM. End with `await host.dispose()`.
+
 ## Short failures and memory
 
 Node prints both values of a failing `assert.equal` in full. For two elements of one document that takes gigabytes. The kit compares large values itself and shows one line for each and the first difference. A stand-in of your own prints in one line with `printsAs(target, describe)`; a rule test asks for it.

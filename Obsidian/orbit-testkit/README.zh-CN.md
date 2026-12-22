@@ -224,6 +224,10 @@ test("the Enter that ends a composition does not send the reply", () => {
 
 `obsidian/workspace.mjs` 的 `createWorkspace(vault, { dom })` 创建尚未加载布局的工作区。先在 `workspace.app.viewRegistry` 注册视图，再 `await workspace.loadLayout()`，用 `await vault.clock.advance(0)` 触发排队的回调。用 `await workspace.getLeaf("tab").openFile(file)` 打开文件；改用 `"window"` 即可弹出新窗口。恢复布局时，隐藏标签页等到 `loadIfDeferred()` 或 `revealLeaf(leaf)` 才创建视图。最后 `await workspace.dispose()` 关闭视图和窗口。
 
+## Obsidian 宿主
+
+`obsidian.mjs` 的 `createObsidian({ files })` 返回 `app`、`obsidian` 模块、`clock`、`dom`、`disk` 和 `sandbox()`。用 `await host.load("orbit-notify")` 在恢复布局前单独加载真实插件，或用 `await host.start(["orbit-identity", "orbit-notify"])` 按指定顺序启动。各插件共享窗口，但模块缓存独立。宿主登记编辑器扩展，不执行扩展，也不渲染 Markdown。菜单、通知、对话框控件和设置使用测试 DOM。最后调用 `await host.dispose()`。
+
 ## 简短的失败信息与内存
 
 `assert.equal` 失败时，Node 会把两边的值完整打印出来；如果是同一个文档里的两个元素，会占用几个 GB。工具包自己比较大的值，两边各显示一行，再指出第一处不同。自己写的替身用 `printsAs(target, describe)` 也能只打印一行；有一条规则测试会检查这一点。
