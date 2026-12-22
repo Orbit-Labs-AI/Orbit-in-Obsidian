@@ -70,7 +70,7 @@ const MARGIN = path => {
 };
 
 export default {
-  name: 'qa-reported', fixture: 'teamhub', title: 'QA: the maintainer-reported defects of Split View, identity fields and page buttons, as checks that pass once fixed (qa-1 to qa-4)', devices: ['maint', 'bob1'], timeout: 600000,
+  name: 'qa-reported', fixture: 'teamhub', title: 'Resize Split View panes, edit Author by keyboard, check new note properties and find the page buttons', devices: ['maint', 'bob1'], timeout: 600000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts;
     await waitSynced(maint); await waitSynced(bob1);

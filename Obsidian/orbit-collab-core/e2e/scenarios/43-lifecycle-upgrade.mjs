@@ -8,7 +8,7 @@ const request = (host, input) => host.eval(async input => {
 const until = (fn, tries = 30, waitMs = 1000) => pollUntil(fn, { tries, waitMs });
 
 export default {
-  name: 'lifecycle-upgrade', title: 'Lifecycle upgrade: dangling state from the previous build gets one quiet summary, and the previous build ignores lifecycle records', devices: ['maint', 'bob1'], fixture: 'teamhub', upgrade: true, timeout: 900000,
+  name: 'lifecycle-upgrade', title: 'Start without the lifecycle API; after upgrade, find and repair a task link to a deleted page', devices: ['maint', 'bob1'], fixture: 'teamhub', upgrade: true, timeout: 900000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts, env = ctx.env;
     const before = await buildOf(maint);
