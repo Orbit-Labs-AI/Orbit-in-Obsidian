@@ -12,7 +12,7 @@ function memberError(text, cause) {
 function readableError(error, report) {
   const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : "";
   const system = error?.syscall || error?.errno !== undefined || PROGRAM_ERRORS.has(error?.name) || SYSTEM_MESSAGE.test(message);
-  const text = system || !message.trim() ? "" : error?.memberMessage === message ? message : catalogText(message);
+  const text = system || !message.trim() ? "" : catalogText(message) || (error?.memberMessage === message ? message : "");
   if (error && (!text || error.cause)) report?.(error.cause ?? error);
   return text;
 }
