@@ -721,7 +721,7 @@ class CommentsService {
   }
 
   hintIntent(id) {
-    return { actor: this.actor(), anchor: anchorIdentity(this.comment(id)?.values.anchor), choice: this.chosen.get(id), hints: this.hints.revision(id) };
+    return { actor: this.actor(), anchor: anchorIdentity(this.comment(id)?.values.anchor), choice: this.chosen.get(id), hints: this.hints.get(id) };
   }
 
   hintCurrent(id, intent, doc) {
@@ -750,12 +750,14 @@ class CommentsService {
       || root.values.anchor?.kind !== "range" || root.values.resolved || intent.choice?.pending) return false;
     const doc = this.locate(id, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
-    const current = () => this.hintCurrent(id, intent, doc) && !this.comment(id).values.resolved && this.hints.revision(id) === intent.hints;
+    const dev = this.deviceId(), rev = intent.anchor;
+    const relevant = h => target.source === "confirmed" || (h.writer === actor && h.device === dev) || (h.source === "selected" && h.anchorHash === rev);
+    const prior = intent.hints.filter(relevant);
+    const current = () => this.hintCurrent(id, intent, doc) && !this.comment(id).values.resolved && sameArr(prior, this.hints.get(id).filter(relevant));
     if (!current()) return false;
     const raw = await this.app.vault.read(doc.file);
     if (!current() || digest(raw) !== target.documentHash) return false;
-    const dev = this.deviceId(), rev = anchorHash(root.values.anchor);
-    const own = this.hints.get(id).find(h => h.writer === actor && h.device === dev && h.anchorHash === rev);
+    const own = prior.find(h => h.writer === actor && h.device === dev && h.anchorHash === rev);
     const others = this.hintsFor(root, doc).filter(h => h !== own);
     const cur = resolveAnchor(root.values.anchor, raw, others, { documentHash: target.documentHash });
     if (cur.from === target.from && cur.to === target.to && this.reproducible(root, doc, cur, others)) {
