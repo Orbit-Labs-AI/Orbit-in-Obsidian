@@ -1,11 +1,11 @@
 "use strict";
 
 const { historySource } = require("./history-source");
-const { trackAnchor, fastKey } = require("./anchor-track");
+const { trackAnchor, fastKey, passageKey } = require("./anchor-track");
 const { normalized, resolveAnchor } = require("./comment-anchor");
 
 const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
-const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 1, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
+const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 2, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
 const PENDING = Object.freeze({ state: "pending" });
 
 function remember(map, key, value) {
@@ -79,7 +79,7 @@ const yieldSlice = () => new Promise(resolve => {
 function lean(state) {
   const out = { ...state, trail: (state.trail || []).slice(-TRAIL_MAX) };
   if (typeof out.original === "string" && out.original.length > TEXT_CAP) {
-    out.originalKey = out.originalKey || fastKey(out.original);
+    out.originalKey = out.originalKey || passageKey(out.original);
     out.original = out.original.slice(0, LAST_MAX);
   }
   if (!out.ended && out.last && typeof out.last.text === "string" && out.last.text.length > TEXT_CAP) {

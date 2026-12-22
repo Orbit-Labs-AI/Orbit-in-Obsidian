@@ -1,6 +1,6 @@
 "use strict";
 
-const { diffKeys, lineDiff, trimTrailingSpace, MAX_EDITS: DIFF_MAX_EDITS } = require("../ui/diff");
+const { diffKeys, trimTrailingSpace, MAX_EDITS: DIFF_MAX_EDITS } = require("../ui/diff");
 const { parseStructure, extentOf } = require("./structure");
 const { ownShare, OWN_SHARE, EVIDENCE_MIN, weightedLength } = require("./comment-anchor");
 const { lineStarts, lineAt: lineAtStarts } = require("./excerpt");
@@ -83,34 +83,37 @@ function stepDiff(a, b, oidA = "", oidB = "", keyA = "", keyB = "") {
   const hit = stepCache.get(key);
   if (hit && (byOid || (hit.a === a && hit.b === b))) return lruSet(stepCache, key, hit, STEP_CACHE_MAX);
   const hunks = [], regions = [];
-  const push = (a0, a1, b0, b1, aFrom, aTo, bFrom, bTo) => {
-    hunks.push({ a0, a1, b0, b1, aFrom, aTo, bFrom, bTo });
-    let rA0 = aFrom, rA1 = aTo, rB0 = bFrom, rB1 = bTo;
-    while (rA0 < rA1 && rB0 < rB1 && a[rA0] === b[rB0]) { rA0++; rB0++; }
-    while (rA1 > rA0 && rB1 > rB0 && a[rA1 - 1] === b[rB1 - 1]) { rA1--; rB1--; }
-    if (rA0 !== rA1 || rB0 !== rB1) regions.push({ aFrom: rA0, aTo: rA1, bFrom: rB0, bTo: rB1 });
+  const edit = (aFrom, aTo, bFrom, bTo) => {
+    while (aFrom < aTo && bFrom < bTo && a[aFrom] === b[bFrom]) { aFrom++; bFrom++; }
+    while (aTo > aFrom && bTo > bFrom && a[aTo - 1] === b[bTo - 1]) { aTo--; bTo--; }
+    if (aFrom !== aTo || bFrom !== bTo) regions.push({ aFrom, aTo, bFrom, bTo });
   };
-  let cachedStartsA = null;
-  if (a.indexOf("\r") === -1 && b.indexOf("\r") === -1) {
-    let p = 0, aEnd = a.length, bEnd = b.length, preLines = 0;
-    const minLen = Math.min(aEnd, bEnd);
-    while (p < minLen && a.charCodeAt(p) === b.charCodeAt(p)) p++;
-    const preEnd = p === 0 ? 0 : a.lastIndexOf("\n", p - 1) + 1;
-    while (aEnd > preEnd && bEnd > preEnd && a.charCodeAt(aEnd - 1) === b.charCodeAt(bEnd - 1)) { aEnd--; bEnd--; }
-    while (aEnd < a.length && ((aEnd > preEnd && a.charCodeAt(aEnd - 1) !== 10) || (bEnd > preEnd && b.charCodeAt(bEnd - 1) !== 10))) { aEnd++; bEnd++; }
-    for (let i = a.indexOf("\n"); i !== -1 && i < preEnd; i = a.indexOf("\n", i + 1)) preLines++;
-    const atEnd = aEnd === a.length, mA = midLines(a, preEnd, aEnd, atEnd), mB = midLines(b, preEnd, bEnd, atEnd);
-    const pos = (s, end, i) => (i < s.length ? s[i] : end);
-    for (const h of diffKeys(mA.lines, mB.lines, DIFF_MAX_EDITS, trimTrailingSpace)) {
-      push(preLines + h.a0, preLines + h.a1, preLines + h.b0, preLines + h.b1, pos(mA.starts, aEnd, h.a0), pos(mA.starts, aEnd, h.a1), pos(mB.starts, bEnd, h.b0), pos(mB.starts, bEnd, h.b1));
+  let p = 0, aEnd = a.length, bEnd = b.length, preLines = 0;
+  const minLen = Math.min(aEnd, bEnd);
+  while (p < minLen && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  const preEnd = p === 0 ? 0 : a.lastIndexOf("\n", p - 1) + 1;
+  while (aEnd > preEnd && bEnd > preEnd && a.charCodeAt(aEnd - 1) === b.charCodeAt(bEnd - 1)) { aEnd--; bEnd--; }
+  while (aEnd < a.length && ((aEnd > preEnd && a.charCodeAt(aEnd - 1) !== 10) || (bEnd > preEnd && b.charCodeAt(bEnd - 1) !== 10))) { aEnd++; bEnd++; }
+  for (let i = a.indexOf("\n"); i !== -1 && i < preEnd; i = a.indexOf("\n", i + 1)) preLines++;
+  const atEnd = aEnd === a.length, mA = midLines(a, preEnd, aEnd, atEnd), mB = midLines(b, preEnd, bEnd, atEnd);
+  const pos = (starts, end, i) => (i < starts.length ? starts[i] : end);
+  const lineEnds = (from, to, other) => {
+    for (let i = from, j = other; i < to; i++, j++) {
+      if (mA.lines[i] === mB.lines[j]) continue;
+      const kept = trimTrailingSpace(mA.lines[i]).length;
+      edit(mA.starts[i] + kept, mA.starts[i] + mA.lines[i].length, mB.starts[j] + kept, mB.starts[j] + mB.lines[j].length);
     }
-  } else {
-    const diff = lineDiff(a, b, { words: false, oidA, oidB }), startsB = lineStarts(b);
-    cachedStartsA = lineStarts(a);
-    const pos = (s, len, i) => (i < s.length ? s[i] : len);
-    for (const h of diff.hunks) push(h.a0, h.a1, h.b0, h.b1, pos(cachedStartsA, a.length, h.a0), pos(cachedStartsA, a.length, h.a1), pos(startsB, b.length, h.b0), pos(startsB, b.length, h.b1));
+  };
+  let doneA = 0, doneB = 0;
+  for (const h of diffKeys(mA.lines, mB.lines, DIFF_MAX_EDITS, trimTrailingSpace)) {
+    lineEnds(doneA, h.a0, doneB);
+    const aFrom = pos(mA.starts, aEnd, h.a0), aTo = pos(mA.starts, aEnd, h.a1), bFrom = pos(mB.starts, bEnd, h.b0), bTo = pos(mB.starts, bEnd, h.b1);
+    hunks.push({ a0: preLines + h.a0, a1: preLines + h.a1, b0: preLines + h.b0, b1: preLines + h.b1, aFrom, aTo, bFrom, bTo });
+    edit(aFrom, aTo, bFrom, bTo);
+    doneA = h.a1; doneB = h.b1;
   }
-  return lruSet(stepCache, key, { a: byOid ? "" : a, b: byOid ? "" : b, hunks, regions, startsA: cachedStartsA }, STEP_CACHE_MAX);
+  lineEnds(doneA, mA.lines.length, doneB);
+  return lruSet(stepCache, key, { a: byOid ? "" : a, b: byOid ? "" : b, hunks, regions, startsA: null }, STEP_CACHE_MAX);
 }
 
 function regionsBetween(a, b) { return stepDiff(a, b).regions; }
@@ -229,8 +232,12 @@ function replaced(a, b, hunks, startsA, span, oidA = "", oidB = "") {
   return { from: partner.from, to: partner.to, how: "paired", kind: partner.kind };
 }
 
+const withoutLineEnds = text => text.split("\n").map(trimTrailingSpace).join("\n");
+const passageKey = text => fastKey(withoutLineEnds(text));
+
 function sameOriginal(s, passage) {
-  return s.originalKey ? fastKey(passage) === s.originalKey : passage === s.original;
+  if (s.originalKey) return passageKey(passage) === s.originalKey;
+  return passage === s.original || withoutLineEnds(passage) === withoutLineEnds(s.original);
 }
 
 function startState({ base, kind, mode }) {
@@ -339,4 +346,4 @@ function trackAnchor({ base, versions = [], kind = "paragraph", mode = "text", r
 
 function clearTrackCaches() { structCache.clear(); stepCache.clear(); }
 
-module.exports = { TRACK_RULES, trackAnchor, regionsBetween, mapPosition, fastKey, clearTrackCaches };
+module.exports = { TRACK_RULES, trackAnchor, regionsBetween, mapPosition, fastKey, passageKey, clearTrackCaches };

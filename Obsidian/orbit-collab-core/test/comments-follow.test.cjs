@@ -54,7 +54,7 @@ test("checkpoints stay on the device across a restart, and the walk continues fr
   assert.match(mark, /^c2:\d+$/);
   node.comments.follower.dispose();
   const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
-  assert.equal(stored.v, 1); assert.deepEqual(Object.keys(stored.items), [id]);
+  assert.equal(stored.v, 2); assert.deepEqual(Object.keys(stored.items), [id]);
   const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
   assert.equal(again.mark(id), "c2:0");
   calls.length = 0;
@@ -82,6 +82,28 @@ test("E4: a history that cannot be read leaves the matcher's answer and says tha
   const { node, id } = await rewritten(() => ({ versions: async () => null }));
   const location = node.comments.location(id);
   assert.equal(location.status, "detached"); assert.equal(location.follow.state, "not-followed"); assert.equal(location.follow.rule, "E4");
+});
+
+test("a formatter that strips whitespace at line ends leaves the comment on its passage, marks no change and shares no position", async () => {
+  const passage = "这一段是被评论的内容。", padded = `# 周会  \n\n第一点  \n第二点  \n\n${passage}\n\n结尾。\n`, stripped = padded.replace(/ +$/gm, "").replace("结尾。", "结尾，加了几个字。");
+  const vault = sharedVault({ "Notes/a.md": padded }), node = device(vault);
+  registerHistorySource(node.app, listSource(padded, [{ id: "c2", at: 2, text: stripped }]));
+  const from = padded.indexOf(passage), { id } = await documentThread(node, vault, { from, to: from + passage.length });
+  vault.put("Notes/a.md", stripped); await node.workspace.scan(); await node.comments.refresh(); await settle(node); await node.comments.refresh();
+  const location = node.comments.location(id);
+  assert.equal(location.quote, passage); assert.equal(location.follow.state, "unchanged"); assert.equal(location.follow.changed, false);
+  assert.equal(node.comments.hintQueue.size, 0);
+  assert.deepEqual([...vault.files.keys()].filter(file => file.includes("/anchors/")), []);
+});
+
+test("checkpoints that an earlier build stored are not continued: every thread is walked again from its own version", async () => {
+  const { node, id } = await rewritten(base => listSource(base, [{ id: "c2", at: 2, text: AFTER }]));
+  node.comments.follower.dispose();
+  const stored = node.app.loadLocalStorage("orbit-comments-anchor-follow");
+  node.app.saveLocalStorage("orbit-comments-anchor-follow", { ...stored, v: 1 });
+  const again = createAnchorFollower(node.app), root = node.comments.journal.get("comment", id);
+  assert.equal((await again.follow(root, { path: "Notes/a.md", raw: AFTER, hash: "" })).state, "pending");
+  again.dispose();
 });
 
 test("the Git history source reads each commit's blob of the note from a raw log, oldest first, and marks a deletion", () => {
