@@ -222,6 +222,27 @@ describe("orbit-core shared protected-text rules", () => {
   const fences = require("../markdown/fences.js");
   const { scanContainerProtection } = require("../markdown/markdown.js");
 
+  it("a code fence follows its quote and list item, not later siblings or over-indented examples", () => {
+    const cases = [
+      ["1. ```sh", "   body", "      ```", "after"],
+      ["12) ~~~", "    body", "       ~~~", "after"],
+      ["> 1. ~~~", ">", ">    ~~~", "> after"],
+      ["* > ~~~", "  > body", "  > ~~~", "  after"],
+      ["- ```", "  x", "  y", "- next"],
+      ["- parent", "  ~~~", "  x", "outside"],
+    ];
+    for (const lines of cases) {
+      const track = fences.fenceTracker();
+      const expected = [lines[0] !== "- parent", true, true, false];
+      assert.deepEqual(lines.map(line => Boolean(track(line))), expected, lines[0]);
+      assert.deepEqual(fences.scanLineProtection(lines).map(f => f.inFence), expected, lines[0]);
+    }
+    const track = fences.fenceTracker();
+    const lines = ["%%", "~~~", "    ~~~", "example", "~~~", "after"];
+    assert.deepEqual(lines.map(line => Boolean(track(line))), [false, true, true, true, true, false]);
+    assert.deepEqual(fences.scanLineProtection(lines).map(f => f.inFence), lines.map(() => false));
+  });
+
   it("scanLineProtection ends a math block at the first later line holding an unescaped $$", () => {
     const flags = fences.scanLineProtection(["$$", "a = b", "c = d$$", "after", "$$x$$ tail", "plain", "$$", "e \\$$ f", "g$$", "last"]);
     assert.deepEqual(flags.map(flag => flag.protected), [true, true, true, false, true, false, true, true, true, false]);

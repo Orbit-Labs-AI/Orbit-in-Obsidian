@@ -53,29 +53,110 @@ function obsidianCommentMarks(line) {
 }
 const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
-function htmlCommentLeavesOpen(line, alreadyOpen) {
-  let pos = 0, open = alreadyOpen;
-  while (pos < line.length) {
-    const idx = line.indexOf(open ? "-->" : "<!--", pos);
-    if (idx < 0) return open;
-    pos = idx + (open ? 3 : 4);
-    open = !open;
+const ITEM_PREFIX = /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
+const QUOTE = /^ {0,3}>[ \t]?/;
+const indentOf = text => /^[ \t]*/.exec(text)[0].length;
+function inContainers(line, scope) {
+  let rest = line, count = 0;
+  for (const level of scope) {
+    if (level === ">") {
+      const quote = QUOTE.exec(rest);
+      if (!quote) break;
+      rest = rest.slice(quote[0].length);
+    } else {
+      const indent = indentOf(rest);
+      if (indent < level && indent < rest.length && !(indent && scope[count + 1] === ">" && rest[indent] === ">")) break;
+      rest = rest.slice(Math.min(indent, level));
+    }
+    count++;
   }
-  return open;
+  return { rest, count };
+}
+function blockTracker() {
+  let scope = [], open = null;
+  return line => {
+    let { rest, count } = inContainers(line, scope);
+    if (count < scope.length) { scope = scope.slice(0, count); open = null; }
+    if (open) {
+      const fenceClose = isFenceClose(rest, open);
+      if (fenceClose) open = null;
+      return { code: { open, fenceOpen: false, fenceClose } };
+    }
+    for (;;) {
+      const quote = QUOTE.exec(rest), marker = quote || ITEM_PREFIX.exec(rest);
+      if (!marker) break;
+      scope.push(quote ? ">" : marker[1].length);
+      rest = rest.slice(marker[0].length);
+    }
+    const code = parseFenceOpen(rest);
+    if (!code) return { scope, content: rest };
+    open = {
+      ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
+      scope: scope.slice(), indent: indentOf(rest),
+    };
+    return { code: { open, fenceOpen: true, fenceClose: false } };
+  };
+}
+function fenceTracker() {
+  const track = blockTracker();
+  return line => track(line).code || null;
 }
 function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({ protected: false, inFence: false, inMath: false, inComment: false, isFenceEdge: false }));
-  let fence = null, inMath = false, inComment = false;
+  const flags = [], track = blockTracker();
+  let open = null;
   for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? ""), f = flags[i];
-    if (fence) { f.protected = f.inFence = true; if (isFenceClose(line, fence)) { f.isFenceEdge = true; fence = null; } continue; }
-    if (inMath) { f.protected = f.inMath = true; if (closesMathBlock(line)) { f.isFenceEdge = true; inMath = false; } continue; }
-    if (inComment) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, true); continue; }
-    const opened = parseFenceOpen(line);
-    if (opened) { f.protected = f.inFence = f.isFenceEdge = true; fence = opened; continue; }
-    if (isMathFenceLine(line)) { f.protected = f.inMath = f.isFenceEdge = true; if (opensMathBlock(line)) inMath = true; continue; }
-    if (/^\s*<!--/.test(line)) { f.protected = f.inComment = true; inComment = htmlCommentLeavesOpen(line, false); }
-    else if (line.includes("<!--") && !line.slice(0, line.indexOf("<!--")).includes("`")) inComment = htmlCommentLeavesOpen(line, false);
+    const line = String(lines[i] ?? "");
+    const f = { protected: false, inFence: false, inMath: false, inComment: false, hidden: false, isFenceEdge: false, open: null };
+    flags.push(f);
+    const inside = open ? inContainers(line, open.scope) : null;
+    if (open && inside.count < open.scope.length) open = null;
+    if (open?.kind === "math") {
+      f.inMath = f.protected = true;
+      if (closesMathBlock(line)) { f.fenceClose = f.isFenceEdge = true; open = null; }
+      f.open = open;
+      continue;
+    }
+    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line);
+    if (code) {
+      if (code.fenceOpen) code.open.start = i;
+      f.inFence = f.protected = true;
+      f.isFenceEdge = code.fenceOpen || code.fenceClose;
+      Object.assign(f, code);
+      continue;
+    }
+    const offset = line.length - content.length;
+    if (!open && isMathFenceLine(content)) {
+      f.inMath = f.protected = f.isFenceEdge = true;
+      if (opensMathBlock(content)) {
+        f.fenceOpen = true;
+        f.open = open = { kind: "math", start: i, scope };
+      } else f.fenceClose = true;
+      continue;
+    }
+    if (open || content.includes("<!--") || content.includes("%%")) {
+      const first = indentOf(content);
+      let at = 0;
+      while (at < content.length || open) {
+        if (!open) {
+          if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
+          const html = content.startsWith("<!--", at);
+          if (!html && !content.startsWith("%%", at)) { at++; continue; }
+          open = { kind: html ? "html" : "comment", start: i, scope };
+        }
+        const html = open.kind === "html", close = html ? "-->" : "%%";
+        const end = content.indexOf(close, at + (open.start === i ? html ? 4 : 2 : 0));
+        if (open.start < i || at === first) {
+          f.protected = f.inComment = true;
+          f.hidden = !html;
+        }
+        const to = end < 0 ? content.length : end + close.length;
+        (f.comments ||= []).push([offset + at, offset + to]);
+        if (end < 0) break;
+        open = null;
+        at = to;
+      }
+    }
+    f.open = open;
   }
   return flags;
 }
@@ -88,25 +169,25 @@ function fenceOpener(line) {
   return m && !(m[2][0] === "`" && m[3].includes("`")) ? { depth, indent: m[1].length, marker: m[2], info: m[3].trim() } : null;
 }
 function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), m = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(m) && m[2][0] === open.marker[0] && m[2].length >= open.marker.length && !m[3].trim();
+  const { depth, rest } = unquoteFenceLine(line);
+  return depth === open.depth && isFenceClose(rest, { char: open.marker[0], length: open.marker.length });
 }
 const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
 function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  const { body: source, offset } = require("./frontmatter").splitFrontmatter(String(text ?? ""), null);
+  const lines = source.split(/\r?\n/), blocks = [], flags = scanLineProtection(lines);
   for (let i = 0; i < lines.length; i++) {
-    const open = fenceOpener(lines[i]);
-    if (!open) continue;
+    const open = flags[i].open;
+    if (!flags[i].fenceOpen || open?.kind !== "code") continue;
     const body = [];
-    let end = i + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
+    let end = i;
+    while (end + 1 < lines.length && flags[end + 1].inFence && !flags[end + 1].fenceOpen) {
+      end++;
+      if (flags[end].fenceClose) break;
+      const { rest } = inContainers(lines[end], open.scope);
+      body.push(rest.slice(Math.min(indentOf(rest), open.indent)));
     }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: i, end, info: open.info, body: body.join("\n") });
+    blocks.push({ line: i + offset, end: end + offset, info: open.info, body: body.join("\n") });
     i = end;
   }
   return blocks;
@@ -114,5 +195,5 @@ function fencedBlocks(text) {
 
 module.exports = {
   OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
-  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
+  codeSpanEnd, obsidianCommentMarks, startsObsidianComment, scanLineProtection, fenceTracker, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };
