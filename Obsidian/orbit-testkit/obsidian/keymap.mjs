@@ -5,7 +5,7 @@ const FOCUSABLE = ["a[href]", "button", "input", "select", "textarea", "[content
 
 export function focusFirst(root) {
   const first = [...root.querySelectorAll(FOCUSABLE)].find(element => element.namespaceURI.endsWith("svg") || element.isShown());
-  first?.focus();
+  first?.focus({ preventScroll: true });
   return first ?? null;
 }
 
