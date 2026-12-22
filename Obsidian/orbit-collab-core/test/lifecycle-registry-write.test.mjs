@@ -9,8 +9,8 @@ const row = (path, notes = []) => ({ path, sha256: "00", bytes: 3, kind: "origin
 const manifest = rows => JSON.stringify({ version: 1, assets: rows }, null, 2) + "\n";
 const rowsOf = device => JSON.parse(device.textOf(REGISTRY)).assets;
 
-async function maintainer(t, { files = {}, sync = null } = {}) {
-  const device = createDevice({ login: "maint", admins: ["maint"], sync, files: { "Tools/obsidian/registries.json": DECLARATION, [REGISTRY]: manifest([row("Attachments/old.png")]), "Attachments/old.png": "png", ...files } });
+async function maintainer(t, { files = {}, sync = null, git = null } = {}) {
+  const device = createDevice({ login: "maint", admins: ["maint"], sync, git, files: { "Tools/obsidian/registries.json": DECLARATION, [REGISTRY]: manifest([row("Attachments/old.png")]), "Attachments/old.png": "png", ...files } });
   t.after(() => device.dispose());
   return device.start();
 }
@@ -112,4 +112,27 @@ test("the registry repair looks at Orbit Sync again right before it writes", asy
   const health = await device.service.monitor().health({ refresh: true });
   assert.deepEqual([health.registries[0].state, health.registries[0].reason], ["pending", "sync-behind"]);
   assert.equal(device.textOf(REGISTRY), before);
+});
+
+test("a registry keeps the notes of its rows while the commits that moved them are unread, and names their new places afterwards", async t => {
+  const sha = n => String(n).repeat(40), change = (status, path, oldPath = "") => ({ status, path, oldPath, oldBlob: "", newBlob: sha(7) });
+  const history = [{ sha: sha(1), login: "bob", email: "", at: 1, changes: [change("A", "Notes/a.md")] }], { blobs, upstream, dispose } = { blobs: async () => new Map(), upstream: async () => null, dispose() {} };
+  let answers = true;
+  const git = {
+    blobs, upstream, dispose, available: async () => true, head: async () => history.at(-1).sha, isAncestor: async () => true,
+    async changes(base) { if (!answers) throw new Error("git log timed out"); return history.slice(history.findIndex(commit => commit.sha === base) + 1); },
+  };
+  const link = "# A\n![](../Attachments/old.png)\n", device = await maintainer(t, { git, files: { "Notes/a.md": link, [REGISTRY]: manifest([row("Attachments/old.png", ["Notes/a.md"])]) } });
+  const monitor = device.service.monitor(), before = device.textOf(REGISTRY);
+  device.drop("Notes/a.md");
+  device.put("Work/a.md", link);
+  history.push({ sha: sha(2), login: "bob", email: "", at: 2, changes: [change("R", "Work/a.md", "Notes/a.md")] });
+  answers = false;
+  await device.moves.refresh();
+  const [waiting] = await monitor.settleRegistries({ cause: "pass:test", write: true });
+  assert.deepEqual([waiting.state, waiting.reason, waiting.findings], ["pending", "commits-unread", []]);
+  assert.equal(device.textOf(REGISTRY), before);
+  answers = true;
+  const [entry] = await monitor.settleRegistries({ cause: "pass:test", write: true });
+  assert.deepEqual([entry.state, rowsOf(device)[0].related_notes], ["updated", ["Work/a.md"]]);
 });

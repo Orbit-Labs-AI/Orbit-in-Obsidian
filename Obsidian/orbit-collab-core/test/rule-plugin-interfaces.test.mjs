@@ -17,23 +17,39 @@ const VALUE_ENDS = new Set([";", ",", ")", "]", "}"]);
 
 function holdsPlugins(model, index) {
   const { tokens } = model;
-  if (isMemberName(model, index)) return isName(tokens[index], "plugins") && isName(tokens[index - 2], "plugins");
-  const binding = isName(tokens[index]) ? bindingOf(model, index) : null;
-  if (binding?.kind !== "value") return false;
-  const { path, range } = binding;
-  if (path.length) return path.length === 1 && path[0] === "plugins" && isName(tokens[range.end], "plugins");
-  return range.end !== index && holdsPlugins(model, range.end);
+  const seen = new Set();
+  let depth = 0;
+  while (isName(tokens[index]) && !seen.has(index)) {
+    seen.add(index);
+    if (isMemberName(model, index) || (depth === 1 && isName(tokens[index], "plugins"))) {
+      if (!isName(tokens[index], "plugins")) return false;
+      if (++depth === 2) return true;
+      index -= 2;
+      continue;
+    }
+    const binding = bindingOf(model, index);
+    if (binding?.kind !== "value") return false;
+    for (let i = binding.path.length - 1; i >= 0; i--) {
+      if (binding.path[i] !== "plugins") return false;
+      if (++depth === 2) return true;
+    }
+    index = binding.range.end;
+  }
+  return false;
 }
 
 function lookupsOf(model) {
   const { tokens, partner } = model;
-  return tokens.flatMap((token, index) => {
-    if (!isName(token)) return [];
+  const lookups = [];
+  tokens.forEach((token, index) => {
+    if (!isName(token)) return;
     const open = isPunct(tokens[index + 1], "?.") ? index + 2 : index + 1;
+    const call = token.value === "getPlugin" && isMemberName(model, index) && isPunct(tokens[open], "(");
+    if (!call && !(isPunct(tokens[open], "[") && holdsPlugins(model, index))) return;
     const range = { start: chainStart(model, index), end: partner[open] };
-    if (token.value === "getPlugin" && isMemberName(model, index) && isPunct(tokens[open], "(")) return [{ range, id: itemsOf(model, open)[0] }];
-    return isPunct(tokens[open], "[") && holdsPlugins(model, index) ? [{ range, id: { start: open + 1, end: partner[open] - 1 } }] : [];
+    lookups.push({ range, id: call ? itemsOf(model, open)[0] : { start: open + 1, end: range.end - 1 } });
   });
+  return lookups;
 }
 
 function wholeValue(model, range) {
@@ -209,6 +225,19 @@ describe("what one plugin knows of another", () => {
       "orbit-collab-core/planted.js": "const host = \"orbit-identity\";",
     }));
     assert.deepEqual(keysOf(sites), ["1 names orbit-identity", "1 names orbit-personal"]);
+  });
+
+  it("the plugin table keeps its boundary through nested patterns and aliases of the manager", () => {
+    const sites = privateReadSites(plantedTree({ "orbit-board/src/planted.js": [
+      "const { plugins: { plugins: all } } = app;",
+      "const program = all['orbit-sync'].local.gitBinary;",
+      "const { plugins: manager } = app, { plugins: others } = manager;",
+      "const queue = others['orbit-sync']?.queue;",
+      "const table = manager.plugins; const count = table['orbit-notify'].rows.length;",
+      "const allowed = all['orbit-sync'].api || all['orbit-board'].private;",
+      "const { plugins: { manifests } } = app; const id = manifests['orbit-sync'].id;",
+    ] }));
+    assert.deepEqual(keysOf(sites), ["2 reads local of orbit-sync", "4 reads queue of orbit-sync", "5 reads rows of orbit-notify"]);
   });
 
   it(PRIVATE_READ_RULE, t => {

@@ -4,7 +4,7 @@ const path = require("node:path");
 const { loadLocal } = require("../../../orbit-collab-core/test/load.cjs");
 const { createBoardFixture } = require("./board-test-env.cjs");
 const markdown = require("../../../orbit-collab-core/markdown");
-const { Journal } = require("../../../orbit-collab-core/core");
+const { Journal } = require("../../../orbit-core/collab/journal");
 const { parse } = require("../../../orbit-collab-core/properties");
 const { openTaskStore, taskStoreOf } = require("../../../orbit-core/collab/document-store");
 
