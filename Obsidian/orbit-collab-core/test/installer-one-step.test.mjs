@@ -59,6 +59,40 @@ describe("one-step installer for Windows", () => {
     assert.match(text, /not who published them/);
     assert.doesNotMatch(text, /New-Item -ItemType Directory/, "folders are created with .NET, without wildcard paths");
   });
+  it("only Windows Cloud Files tags can pass the reparse-point guard", () => {
+    const guard = text.slice(text.indexOf("function Assert-Path"), text.indexOf("function Get-Token"));
+    assert.match(guard, /ReparsePoint\) \{\s*try \{ \$cloud = \[OrbitInstallFiles\]::IsCloudPlaceholder\(\$it\.FullName\) \}/);
+    assert.match(guard, /catch \{ Stop-FileError \$p \$_\.Exception \}\s*if \(-not \$cloud\) \{ Stop-U/);
+    const check = text.slice(text.indexOf("public static bool IsCloudPlaceholder"), text.indexOf("public static string DirectoryPath"));
+    assert.match(check, /CreateFile\(name, 0, 7, IntPtr.Zero, 3, 0x02000000 \| 0x00200000, IntPtr.Zero\)/);
+    assert.match(check, /!GetFileInformationByHandleEx\(file, 9, out info,/);
+    const rule = check.match(/return \(info\.ReparseTag & ~(0x[\dA-F]+)u\) == (0x[\dA-F]+)u;/);
+    assert.ok(rule, "a failed or unrecognised tag must never be accepted as a placeholder");
+    const cloud = tag => ((tag & ~Number(rule[1])) >>> 0) === Number(rule[2]);
+    for (let variant = 0; variant < 16; variant++) assert.ok(cloud(0x9000001a + (variant << 12)));
+    for (const other of [0, 0xa0000003, 0xa000000c, 0x9000001b, 0xb000001a]) assert.ok(!cloud(other));
+  });
+
+  it("the Windows installer accepts cloud folders and files but stops if their tag is unreadable", { skip: supported && "Windows only" }, async t => {
+    const { root, vault } = createInstaller(t);
+    const target = vault("Cloud"), before = tree(target);
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const command = [
+      "Add-Type 'public static class OrbitInstallFiles { public static string DirectoryPath(string path) { return path; } public static bool IsCloudPlaceholder(string path) { if (path == System.Environment.GetEnvironmentVariable(\"UNREADABLE\")) throw new System.IO.IOException(); return true; } }'",
+      'function Get-Item([string]$LiteralPath, [switch]$Force) {',
+      '  $item = Microsoft.PowerShell.Management\\Get-Item -LiteralPath $LiteralPath -Force',
+      '  if ($LiteralPath -eq $env:TARGET) { return $item }',
+      '  [pscustomobject]@{ FullName = $item.FullName; PSIsContainer = $item.PSIsContainer; Attributes = [IO.FileAttributes]::ReparsePoint }',
+      '}',
+      '& $env:INSTALLER -Vault $env:TARGET -Uninstall -DryRun -Yes; exit $LASTEXITCODE',
+    ].join("\n");
+    const env = { ...process.env, APPDATA: root, TEMP: root, TMP: root, INSTALLER: PS1, TARGET: target };
+    const check = UNREADABLE => run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { env: { ...env, UNREADABLE } });
+    assert.match((await check("")).stdout, /Dry run/);
+    await assert.rejects(check(path.join(target, ".obsidian", "community-plugins.json")), e => e.code === 1 && /Cannot access .*community-plugins\.json.*Nothing was changed/.test(e.stdout));
+    assert.deepEqual(tree(target), before);
+  });
+
   it("backups precede changes, failed removals abort, and recovery is verified before cleanup", () => {
     assert.ok(text.includes("function Restore-Changes"), "an explicit rollback covers removals too");
     const save = text.indexOf("Save-Original $enabledFile");
