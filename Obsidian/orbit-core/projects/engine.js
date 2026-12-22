@@ -382,7 +382,9 @@ function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } 
   const res = { core: mk(5000), graphql: mk(5000), search: mk(30) };
   const sec = new Map();
   let offlineSince = 0;
-  let failures = 0;
+  let sent = 0;
+  let lostTogether = 0;
+  let waits = 0;
   let askAgainAt = 0;
   const bOf = n => res[n] || res.core;
   const blockedUntil = (r = "core", g = "default") => {
@@ -390,6 +392,13 @@ function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } 
     const b = bOf(r);
     const s = sec.get(g);
     return Math.max(b.remaining <= 0 && b.resetAt > t0 ? b.resetAt : 0, s?.until > t0 ? s.until : 0);
+  };
+  const noteOffline = (until = 0) => {
+    const at = now();
+    offlineSince ||= at;
+    lostTogether = sent;
+    if (until > at) askAgainAt = until;
+    else if (askAgainAt <= at) askAgainAt = at + retryDelay(++waits);
   };
   return {
     noteHeaders(h, fb = "core") {
@@ -420,14 +429,14 @@ function createRateTracker({ now = () => Date.now(), retryDelay, retryPending } 
     noteSuccess(g = "default") { sec.delete(g); },
     noteAnswer() {
       const was = offlineSince > 0;
-      offlineSince = failures = askAgainAt = 0;
+      offlineSince = waits = askAgainAt = 0;
       return was;
     },
-    noteOffline(until = 0) {
-      const at = now();
-      offlineSince ||= at;
-      if (until > at) askAgainAt = until;
-      else if (askAgainAt <= at) askAgainAt = at + retryDelay(++failures);
+    noteOffline,
+    noteRequest: () => ++sent,
+    noteLost(request) {
+      if (!offlineSince) { offlineSince = now(); lostTogether = sent; }
+      else if (request > lostTogether) noteOffline();
     },
     blockedUntil,
     refusal(r = "core", { background = false, group = "default" } = {}) {
@@ -624,8 +633,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   const listeners = new Set();
   const pendingEvents = new Map();
   const running = new Map();
-  const clearables = Array.from({ length: 9 }, () => new Map());
-  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages] = clearables;
+  const clearables = Array.from({ length: 10 }, () => new Map());
+  const [listErrors, sectionStates, listMemo, failedPosts, heads, cardMemo, detailExtras, previews, statePages, missedCards] = clearables;
   let cardsLoading = null;
   let cardsAccount = "";
   let graphqlState = "unknown";
@@ -654,7 +663,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     m[n] = v;
     sectionStates.set(k, m);
   };
-  const answered = () => { if (tracker.noteAnswer()) emit("status"); };
+  const backOnline = () => {
+    emit("status", [...missedCards.keys()]);
+    missedCards.clear();
+  };
+  const answered = () => { if (tracker.noteAnswer() || missedCards.size) backOnline(); };
 
   function syncAccount() {
     const cur = curSession();
@@ -757,6 +770,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
   }
 
   async function guarded(work, group = "default") {
+    const request = tracker.noteRequest();
     try {
       const ans = await work();
       assertCurrent();
@@ -766,7 +780,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
       return ans;
     } catch (e) {
       if (e?.status) answered();
-      if (e?.code === "offline") { tracker.noteOffline(); emit("status"); }
+      if (e?.code === "offline") { tracker.noteLost(request); emit("status"); }
       else if (e?.code === "rate") { tracker.noteRateError(e, group); emit("status"); }
       throw e;
     }
@@ -1419,6 +1433,11 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     }
     syncAccount();
     const key = cardKey(at);
+    const name = at.kind === "repo" ? repoKey(at.repo) : key;
+    const noCard = missed => {
+      if (missed) remember(missedCards, name, true, MAX_SESSION_CARDS);
+      return { card: null };
+    };
     if (!opts?.force) {
       const m = cardMemo.get(key);
       if (m?.gone && cacheAge(m.gone.at, now()) < CARD_GONE_MS) return opts?.status ? { state: "gone", status: m.gone.status } : null;
@@ -1432,7 +1451,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     const out = await dedupe(running, `C:${key}`, async () => {
       try {
         const gh = await client({ background: !opts?.force, group: "cards" });
-        if (!gh) return { card: null };
+        if (!gh) return noCard(connection.problem?.()?.transient);
         await ensureCards();
         const rp = gh.repoPath(at.repo);
         const path = at.kind === "repo" ? rp : at.kind === "commit" ? `${rp}/commits/${at.sha}` : `${rp}/issues/${at.number}`;
@@ -1442,7 +1461,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
         if (card) {
           remember(cardMemo, key, { card, fetchedAt: now() }, MAX_SESSION_CARDS);
           db.putCard(key, card, ans.etag || "");
-          if (!sameValue(s?.card, card)) emit("cards", at.kind === "repo" ? repoKey(at.repo) : key);
+          if (!sameValue(s?.card, card)) emit("cards", name);
         }
         return { card: card && lookup(url) };
       } catch (e) {
@@ -1451,7 +1470,7 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
           remember(cardMemo, key, { gone: { at: now(), status: e.status } }, MAX_SESSION_CARDS);
           return { goneStatus: e.status };
         }
-        return { card: null };
+        return noCard(errCode(e) === "offline");
       }
     });
     if (!valid()) return null;
@@ -1643,9 +1662,8 @@ function sessionData({ app, connection, session, http, pluginDir, logger = null,
     },
     status: () => projectStatus(tracker, graphqlState, db.account, connected()),
     setOnline(v) {
-      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); }
-      else tracker.noteOffline();
-      emit("status");
+      if (v) { tracker.noteAnswer(); connection.noteOnline?.(); backOnline(); }
+      else { tracker.noteOffline(); emit("status"); }
     },
     async clear() {
       await db.clear();
