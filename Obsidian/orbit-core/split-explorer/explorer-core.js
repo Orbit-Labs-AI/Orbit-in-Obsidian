@@ -148,7 +148,8 @@ class SplitExplorerCorePlugin extends Plugin {
     this.settingsWrite = this.vaultWrite = Promise.resolve(true);
     this.historyWrite = this.moveQueue = Promise.resolve();
     this.historyGeneration = this.historyClock = this.sequence = this.historyTime = this.sortVersion = 0;
-    this.historyBasisFresh = this.splitActive = this.patched = this.dropping = this.gitTimerAway = false;
+    this.historyBasisFresh = this.splitActive = this.patched = this.gitTimerAway = false;
+    this.pendingWork = 0;
     this.middleOpen = true;
     this.modes = { upper: {}, middle: {}, agent: {} };
     this.targets = {};
@@ -2885,11 +2886,17 @@ class SplitExplorerCorePlugin extends Plugin {
     return this.endChange(ch, { type, section, items: moved });
   }
 
+  hasUnsavedWork() {
+    return Boolean(this.pendingWork || this.settingsPending || this.writes.size);
+  }
+
+  async _trackWork(work) {
+    this.pendingWork++;
+    try { return await work; } finally { this.pendingWork--; }
+  }
+
   exclusive(task) {
-    const run = (this.moveQueue ?? Promise.resolve()).then(async () => {
-      this.dropping = true;
-      try { return await task(); } finally { this.dropping = false; }
-    });
+    const run = this._trackWork((this.moveQueue ?? Promise.resolve()).then(() => task()));
     this.moveQueue = run.catch(() => {});
     return run;
   }
@@ -3005,7 +3012,7 @@ class SplitExplorerCorePlugin extends Plugin {
   async writeKindTag(file, kind, set) {
     this.watchWindow();
     try {
-      await this._writeFrontMatter(file, file.path, (fm) => setKindTag(fm, kind, set, this.propertyOrder()));
+      await this._trackWork(this._writeFrontMatter(file, file.path, (fm) => setKindTag(fm, kind, set, this.propertyOrder())));
       return true;
     } catch (err) {
       if (!this._blockedWrite(err)) {
@@ -3200,7 +3207,7 @@ class SplitExplorerCorePlugin extends Plugin {
   writeVaultRules(text, expected, { allowMerge = false, change = null, notes } = {}) {
     this.watchWindow();
     this._setVaultRules(text);
-    return (this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
+    return this._trackWork(this.vaultWrite = (this.vaultWrite ?? Promise.resolve(true)).then(async () => {
       try {
         await this._waitForRulesPull();
         const turn = this.pullVersion;
@@ -3470,7 +3477,7 @@ class SplitExplorerCorePlugin extends Plugin {
       this.forgetHistory();
       return false;
     });
-    const ok = await this.historyWrite;
+    const ok = await this._trackWork(this.historyWrite);
     if (ok) this.notifyHistoryViews();
     return ok ? full : null;
   }
