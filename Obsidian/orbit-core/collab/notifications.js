@@ -660,14 +660,14 @@ class NotificationDelivery {
         const isHeld = () => { try { return Boolean(src) && held(src) === true; } catch { return false; } };
         const announced = QUIET.has(r.category)
           && (r.category === "comment-mention" ? feedHealthy : analyzed(src) && (feedHealthy || isHeld()));
-        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null;
+        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null, asked = snoozed ? sn?.at ?? e.at : 0;
         if (snoozed && sn && shared.deliveredAt(r.id) > sn.at) {
           quiet.push({ activity: false, row: r });
           continue;
         }
         const foldedDoc = r.category === "assignment" && r.sourcePath
           && Object.entries(b.folds).some(([g, tm]) => g.startsWith(`doc:${r.sourcePath}:`) && now - tm < docWin);
-        const silent = r.kind === "release" || shared.readReminder(r.id) || (kind && st.kinds[kind] === false)
+        const silent = r.kind === "release" || shared.readReminder(r.id, asked) || (kind && st.kinds[kind] === false)
           || (!snoozed && (announced || shared.seen(r.id, false) || foldedDoc
             || (r.kind === "page" && this.recent(st, b, `review:${r.targetId}`, now))
             || (task && this.recent(st, b, `task:${r.targetId}`, now))));

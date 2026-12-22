@@ -104,10 +104,13 @@ export function createTeam(t, { files, now } = {}) {
       await device.cycle();
       return device;
     },
+    copyAccount(from, to) {
+      for (const path of from.accountFiles()) if (path.includes(from.deviceId)) to.disk.outside.write(path, from.disk.text(path));
+    },
     async share(...members) {
       for (const from of members) {
         await clock.until(from.flush());
-        for (const to of members) if (to !== from) for (const path of from.accountFiles()) if (path.includes(from.deviceId)) to.disk.outside.write(path, from.disk.text(path));
+        for (const to of members) if (to !== from) team.copyAccount(from, to);
       }
       for (const member of members) await clock.until(member.reloadAccount());
     },
