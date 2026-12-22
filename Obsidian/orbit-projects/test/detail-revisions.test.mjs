@@ -58,6 +58,7 @@ async function openPull(t, { pushed = false, legacy = false } = {}) {
     return request(q);
   };
   let h = await createViewEnv({ fake });
+  t.after(() => h.close());
   if (legacy) {
     h.view.openItem(1);
     await h.settle();
@@ -67,13 +68,15 @@ async function openPull(t, { pushed = false, legacy = false } = {}) {
     h = await createViewEnv({ fake, open: false, localStorage: Object.fromEntries(old._localStorage) });
     for (const [path, text] of old._configFiles) h.app._configFiles.set(path, text.replaceAll(/("base":\{"ref":"main"),"sha":"[0-9a-f]+"/g, "$1"));
     await h.plugin.data.preload([repo]);
-    h.view.detail = { number: 1 };
+    const cached = h.plugin.data.detail(item);
+    assert.ok(cached.body);
+    assert.equal(cached.entity.base.sha, undefined);
+    h.view.openItem(1);
     h.view.onOpen();
   } else {
     if (pushed) pulls[0] = pull(b);
     h.view.openItem(1);
   }
-  t.after(() => h.close());
   await h.settle();
   h.plugin.confirmGitHub = async () => true;
   return { ...h, pulls, reviewed, panel: h.view.item };
