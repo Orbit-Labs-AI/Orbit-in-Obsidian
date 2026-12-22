@@ -1,6 +1,6 @@
 "use strict";
 
-const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
+const { unquoteFenceLine, parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock, codeSpanEnd } = require("./fences");
 const ensureKitStyles = (doc, layer) => require("../ui/kit-styles-runtime").ensureKitStyles(doc, layer);
 
 const BLOCKED_TAGS = new Set([
@@ -134,14 +134,15 @@ function escapeInlineParagraph(text, remoteRefs) {
 function fenceTracker() {
   let fence = null;
   return line => {
-    if (fence && fenceLeft(fence, line)) fence = null;
+    const { depth, rest } = unquoteFenceLine(line);
+    if (fence && depth < fence.depth) fence = null;
     if (fence) {
-      if (fenceCloses(fence, line)) fence = null;
+      if (depth === fence.depth && isFenceClose(rest, fence)) fence = null;
       return true;
     }
-    const open = fenceOpener(line);
-    if (!open || open.indent > 3 || /^[ >]*\t/.test(line)) return false;
-    fence = open;
+    const open = parseFenceOpen(rest);
+    if (!open || /^[ >]*\t/.test(line)) return false;
+    fence = { ...open, depth };
     return true;
   };
 }

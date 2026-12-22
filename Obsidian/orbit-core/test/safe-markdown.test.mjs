@@ -135,6 +135,14 @@ describe("orbit-core safe Markdown escaping rules", () => {
     assert.equal(escapeHtmlOutsideCode(reference), reference.replace("![outside][real]", "outside"));
   });
 
+  it("an over-indented marker in an example cannot expose the image after the real closer", () => {
+    for (const prefix of ["", "> ", "> > "]) {
+      const example = ["~~~", "    ~~~", "<i>sample</i>", "~~~"].map(line => prefix + line).join("\n");
+      const after = prefix + "![outside](https://example.org/outside.png)";
+      assert.equal(escapeHtmlOutsideCode(example + "\n" + after), example + "\n" + prefix + "outside");
+    }
+  });
+
   it("keeps < inside an indented code block, and still escapes an indented paragraph of a list item", () => {
     assert.equal(escapeHtmlOutsideCode("Intro\n\n    <div>code</div>\n\nAfter <b>x</b>"), "Intro\n\n    <div>code</div>\n\nAfter &lt;b>x&lt;/b>");
     assert.equal(escapeHtmlOutsideCode("- item\n\n    <b>in the item</b>"), "- item\n\n    &lt;b>in the item&lt;/b>");
