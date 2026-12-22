@@ -34,6 +34,9 @@ test("a deleted page that comes back brings back what went with it, and stays th
   await device.journal.mutate("comment", THREAD, threadOn(THREAD, "Notes/plan.md"));
   await device.service.apply({ action: "delete", paths: ["Notes/plan.md"], choices: deleteAll });
   assert.deepEqual(shown(device), [false, false]);
+  device.put("Notes/plan.md", "# Another plan\n");
+  await device.settle();
+  assert.deepEqual(shown(device), [false, false]);
   device.put("Notes/plan.md", "\uFEFF# Plan\r\n");
   await device.settle();
   assert.deepEqual(shown(device), [true, true]);
@@ -43,11 +46,15 @@ test("a deleted page that comes back brings back what went with it, and stays th
   assert.deepEqual(device.operations(), ["delete:applied", "restore:applied"]);
 });
 
-test("a page with an ID of its own is known by that ID, however much its text changed while it was away", async t => {
+test("a page keeps its own ID even if the metadata cache was empty at archive time and the text changed later", async t => {
   const page = (id, text) => "---\norbit_document_id: " + id + "\n---\n" + text;
   const device = await deviceWith(t, { "Notes/plan.md": page(OWN, "one\n") });
   await device.journal.mutate("decision", DECISION, decisionAbout("Notes/plan.md"));
-  await device.service.apply({ action: "archive", paths: ["Notes/plan.md"] });
+  const cached = device.app.metadataCache.getFileCache;
+  device.app.metadataCache.getFileCache = () => null;
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/plan.md"] });
+  device.app.metadataCache.getFileCache = cached;
+  assert.equal(operation.documents[0].documentId, OWN);
   const archived = device.paths("Archive/")[0];
   device.drop(archived);
   device.put("Notes/plan.md", page(FOREIGN, "one\n"));
@@ -66,6 +73,9 @@ test("on a colleague's device a page that came back stays recognized while the c
   await bob.settle();
   assert.deepEqual([...bob.service.facts().tombstones.keys()], ["Notes/plan.md"]);
   bob.drop(operation.documents[0].to);
+  bob.put("Notes/plan.md", "# Bob's own page\n");
+  await bob.settle();
+  assert.equal(bob.service.facts().reverted.has(operation.id), false);
   bob.put("Notes/plan.md", "# Plan\n");
   await bob.settle();
   assert.ok(bob.service.facts().reverted.has(operation.id));
@@ -87,15 +97,33 @@ test("removing an old batch from the archive never brings back what was archived
   assert.deepEqual(device.operations(), ["archive:applied"]);
 });
 
-test("an archived page that is moved back by hand comes back with its decision, also when it is edited at once", async t => {
-  const device = await deviceWith(t, { "Notes/plan.md": "# Plan\n" });
+test("a page moved out of an archived folder by hand brings back its decision even if edited at once", async t => {
+  const device = await deviceWith(t, { "Notes/plan.md": "# Plan\n", "Notes/other.md": "other\n" });
   await device.journal.mutate("decision", DECISION, decisionAbout("Notes/plan.md"));
-  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes/plan.md"] });
-  await device.vault.rename(device.file(operation.documents[0].to), "Notes/plan.md");
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] });
+  await device.vault.createFolder("Notes");
+  await device.vault.rename(device.file(operation.documents[0].to + "/plan.md"), "Notes/plan.md");
   device.put("Notes/plan.md", "# Plan, edited before Orbit looked\n");
   await device.settle();
   assert.equal(device.shows("decision", DECISION), true);
   assert.deepEqual(device.operations(), ["archive:applied", "restore:applied"]);
+});
+
+test("a colleague's edit surviving a delete in a merge brings the thread back only once Git confirms the page survived", async t => {
+  const path = "Notes/plan.md", device = await deviceWith(t, { [path]: "# Plan\n" });
+  await device.journal.mutate("comment", THREAD, threadOn(THREAD, path));
+  const { operation } = await device.service.apply({ action: "delete", paths: [path], choices: deleteAll });
+  const deletion = "1".repeat(40), merge = "2".repeat(40), blob = "3".repeat(40);
+  const git = { blobs: async specs => new Map(specs.map(spec => [spec, { present: spec === merge + ":" + path }])) };
+  const change = { status: "D", oldPath: path, oldBlob: blob, path, newBlob: "" };
+  device.lifecycle.ingest([{ sha: deletion, at: Date.parse(operation.at), changes: [change] }], { head: deletion, git });
+  device.put(path, "# Plan, changed by Bob\n");
+  await device.settle();
+  assert.equal(device.shows("comment", THREAD), false);
+  device.lifecycle.ingest([], { head: merge, git });
+  await device.settle();
+  assert.equal(device.shows("comment", THREAD), true);
+  assert.deepEqual(device.operations(), ["delete:applied", "restore:applied"]);
 });
 
 test("one new page in a deleted folder brings back nothing that was deleted with the folder", async t => {

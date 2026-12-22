@@ -2,6 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+import { createDevice } from "./helpers/lifecycle-devices.mjs";
+
 const require = createRequire(import.meta.url);
 const { createOperation, operationText, parseOperation, withState, resolveFacts, pendingOn, validOperation } = require("../lifecycle-service.js");
 
@@ -214,12 +216,18 @@ describe("SL-P1-6 & SL-P1-7: restore safety and run partial-failure / hidden-fil
     assert.deepEqual(finalized[0].opts.parse, ["Guides/Sub/note.md"]);
   });
 
-  it("an emptied folder is removed only when it holds no hidden file either", async () => {
-    const files = new Map([["Dir/.gitattributes", "* text\n"]]), folders = new Set(["Dir", "Empty"]);
-    const { svc, trashed } = makeSvc({ files, folders });
-    await svc.dropEmpty("Dir");
-    await svc.dropEmpty("Empty");
-    assert.deepEqual(trashed, ["Empty"]);
+  it("restoring into an existing folder removes empty archive subfolders but keeps a folder with a hidden file", async t => {
+    const device = createDevice({ files: { "Dir/.gitattributes": "* text\n", "Dir/Sub/a.md": "a\n" } });
+    t.after(() => device.dispose());
+    await device.start();
+    const { operation } = await device.service.apply({ action: "archive", paths: ["Dir"] });
+    const archive = operation.documents[0].to;
+    await device.vault.createFolder("Dir");
+    await device.service.restore({ operation: operation.id });
+    assert.equal(device.textOf("Dir/Sub/a.md"), "a\n");
+    assert.ok(!device.file(archive + "/Sub"));
+    assert.equal(device.textOf(archive + "/.gitattributes"), "* text\n");
+    assert.deepEqual(device.trashed, []);
   });
 
   it("an operation without a record of what was confirmed never moves or deletes anything", async () => {
