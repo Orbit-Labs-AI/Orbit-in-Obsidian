@@ -224,6 +224,21 @@ test("a save that changes no record raises neither recordsRevision nor the event
   assert.deepEqual(f.published.map(entry => [entry.kind, entry.detail.paths]), [["vault.metadata", ["Notes/prose.md"]]]);
 });
 
+test("a replacement file with the same timestamps and size is read and published even when its text is unchanged", async t => {
+  const p = "Notes/plan.md", f = workspaceFixture({ [p]: "- [ ] Alpha @alice\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  for (const title of ["Alpha", "Bravo"]) {
+    const { documentsRevision } = f.service;
+    f.objects.set(p, new TFile(p, f.stats.get(p)));
+    f.put(p, `- [ ] ${title} @alice\n`, { keepStat: true });
+    await f.service.scan();
+    assert.ok(f.service.documents.get(p)?.file === f.objects.get(p), "the index publishes the current file");
+    assert.equal(f.service.documentsRevision, documentsRevision + 1);
+    assert.equal(f.service.list()[0].values.title.split(" ")[0], title);
+  }
+});
+
 test("a save of a note without records does not rebuild the index", async () => {
   const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/prose.md": "First words\n" });
   await f.service.scan();

@@ -1064,11 +1064,10 @@ class WorkspaceService {
       try {
         if (file.stat.size > this.scope.maxFileBytes) fail("Source exceeds 1 MiB; narrow or split it.");
         const p = file.path, stamp = stampOf(file.stat, true), earlier = parsed.get(p) || null;
-        const hit = stamp && earlier?.stamp === stamp && fits(earlier) && !forced.has(p) && !this.outdated.has(p);
+        const hit = stamp && earlier?.stamp === stamp && earlier.document.file === file && fits(earlier) && !forced.has(p) && !this.outdated.has(p);
         if (!hit) { parsed.delete(p); misses.push({ index, file, path: p, listed, stamp, earlier }); }
         else {
           if (this.fileAt(p) !== file) fail("Source moved or was replaced during scanning; refresh the scope.");
-          if (earlier.document.file !== file) earlier.document = { ...earlier.document, file };
           if (isPersonalTaskPath(p)) this.personalPaths.add(p);
           results[index] = { path: p, parse: earlier };
         }
@@ -1119,7 +1118,8 @@ class WorkspaceService {
       && journalRevision === this.journalSeen && Boolean(this.stateKey)
       && this.lastCleanScan?.context === context && this.lastCleanScan.entries.length === entries.length;
     const proseOnly = listingHeld ? this.proseOnlyEntries(entries) : null;
-    const same = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
+    const unchanged = proseOnly?.length === 0 || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
+    const same = unchanged && entries.every(({ path, parse }) => this.documents.get(path)?.file === parse.document.file);
     let change = {};
     if (!same && proseOnly?.length) change = this.applyProseOnly(proseOnly, entries, context, keyOf);
     else if (!same) {

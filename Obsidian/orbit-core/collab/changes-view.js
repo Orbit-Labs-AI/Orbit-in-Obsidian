@@ -429,10 +429,10 @@ class ChangesView extends ItemView {
         head = String(found.revision || "");
         extra = { state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
       } else {
-        const git = await this.reader();
-        found = await readHistory(this.app, path, { limit, git, look: this.look });
-        head = found.head || await git.head() || "";
-        extra = { look: found.look, base: found.base };
+        const look = this.look, actor = look?.actor ?? actorOf(this.app), git = await this.reader();
+        found = await readHistory(this.app, path, { limit, git, look });
+        head = found.head || "";
+        extra = { actor, look: found.look, base: found.base };
       }
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
       return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
@@ -487,8 +487,8 @@ class ChangesView extends ItemView {
       if (value.look) {
         this.look = value.look;
         this.since = value.look.at;
-        if (!value.keep && actor === value.look.actor) markSeen(this.app, actor, this.path, Date.now(), this.head);
       }
+      if (!value.keep && actor === value.actor && SHA.test(this.head)) markSeen(this.app, actor, this.path, Date.now(), this.head);
       this.unseen = all.filter(c => this.isUnseen(c, actor));
       const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
       this.sinceChange = oldest && newest ? {

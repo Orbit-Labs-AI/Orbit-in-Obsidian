@@ -156,7 +156,7 @@ async function readHistory(app, path, { limit = LIMIT, git: given = null, look =
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
   const { state, git, pooled } = await resolveGitState(app, given);
   return runPooled(app, state, git, pooled, async r => {
-    const head = look ? await r.head() : null;
+    const head = await r.head();
     const commits = await r.noteLog(path, count, { rev: head || "HEAD" });
     if (look && !look.path) {
       for (const c of [...commits].reverse()) {
@@ -167,7 +167,7 @@ async function readHistory(app, path, { limit = LIMIT, git: given = null, look =
       }
     }
     let arrived = null;
-    if (head && SHA.test(look.head || "")) {
+    if (head && SHA.test(look?.head || "")) {
       try { arrived = look.head === head ? new Set() : await r.reachable(look.head, head); }
       catch { report(app, "info", "changes.previous-head-unavailable"); }
     }
@@ -636,7 +636,9 @@ async function openChanges(app, path, options = {}) {
   const leaf = existing || find() || ws.getLeaf("tab");
   await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(look && { look }), ...(validChange(options?.change) ? { change: options.change } : {}) } });
   try { await ws.revealLeaf?.(leaf); } catch { report(app, "info", "changes.reveal-failed"); }
-  if (!look || typeof getCapability(app, "changes")?.open === "function") markSeen(app, actor, where);
+  if (typeof getCapability(app, "changes")?.open === "function" && actor === actorOf(app)) {
+    markSeen(app, actor, where, Date.now(), lastLook(app, actor, where).head);
+  }
   try { options?.onSeen?.(); } catch (err) { report(app, "warn", "changes.on-seen-failed", { data: { error: err?.name || "Error" } }); }
   return leaf;
 }
