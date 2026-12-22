@@ -3,7 +3,7 @@
 const newId = () => require("../runtime/ids").newId();
 const anchors = () => require("../collab/comment-anchor");
 
-const TEXTS_PREFIX = "orbit-comments-drafts:", UNSENT_PREFIX = "orbit-comments-unsent:";
+const NOT_KEPT = "What you are writing in comments cannot be kept on this device right now. Send it, or copy it before you close Obsidian.";
 const VERSION = 1, SAVE_MS = 400, MAX_ENTRIES = 64, MAX_CHARS = 200000, PLACE_CHARS = 400;
 const REPLY_FIELDS = Object.freeze(["text", "open", "compose", "parentId", "parentHeads", "topicRevision", "actor", "at"]);
 const POST_FIELDS = Object.freeze(["text", "parentId", "parentHeads", "topicRevision", "actor", "at", "message"]);
@@ -141,7 +141,8 @@ function unsentByTopic({ posts, edits }) {
 const hasEntries = value => Object.values(value).some(v => Object.keys(plain(v)).length > 0);
 const wordsIn = value => JSON.stringify(["compose", "replies", "posts", "edits"].map(part => Object.entries(plain(plain(value)[part])).map(([k, v]) => [k, v?.text ?? v]).sort()));
 
-function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
+function draftKeeper(app, { compose, replies, namespace = "orbit-comments", report = () => {}, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = h => clearTimeout(h) } = {}) {
+  const TEXTS_PREFIX = `${namespace}-drafts:`, UNSENT_PREFIX = `${namespace}-unsent:`;
   const since = Date.now(), written = new Map();
   let login = "", timer = null, disposed = false, kept = true, unsent = { posts: {}, edits: {}, places: {} };
   const load = prefix => {
@@ -200,4 +201,32 @@ function draftKeeper(app, { compose, replies, report = () => {}, setTimer = (fn,
   };
 }
 
-module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage };
+function repliesBusy(replies, keeper) {
+  for (const d of replies?.values() || []) if ((d?.pendingPosts || []).some(p => p?.state === "pending")) return true;
+  return keeper?.flush() === false;
+}
+
+function discussionDrafts(app, account, report) {
+  const stores = new Map();
+  const open = namespace => {
+    const actor = safe(account) || "", key = `${namespace}:${actor}`;
+    if (!stores.has(key)) {
+      const replies = new KeptDrafts(now => keeper.changed(now));
+      const keeper = draftKeeper(app, { namespace, replies, compose: new ComposeDrafts(), report });
+      replies.current = () => open(namespace);
+      keeper.useAccount(actor);
+      stores.set(key, { replies, keeper });
+    }
+    return stores.get(key).replies;
+  };
+  return {
+    open,
+    busy() {
+      for (const { replies, keeper } of stores.values()) if (repliesBusy(replies, keeper)) return true;
+      return false;
+    },
+    dispose() { for (const { keeper } of stores.values()) keeper.dispose(); },
+  };
+}
+
+module.exports = { KeptDrafts, ComposeDrafts, draftKeeper, samePassage, discussionDrafts, repliesBusy, NOT_KEPT };

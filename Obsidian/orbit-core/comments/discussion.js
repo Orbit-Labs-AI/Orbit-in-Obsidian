@@ -203,7 +203,7 @@ function renderDiscussion(parent, options = {}) {
   const topicKind = TOPIC_KINDS[options.topicKind];
   if (!topicKind) throw new Error("Invalid discussion context.");
   prepareLanguage(app);
-  const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (s => (app && typeof app === "object" && fallbackDrafts.set(app, s), s))(new Map()));
+  let draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (s => (app && typeof app === "object" && fallbackDrafts.set(app, s), s))(new Map()));
   const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
   const pinRoot = options.pinRoot === true;
   const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
@@ -238,6 +238,7 @@ function renderDiscussion(parent, options = {}) {
   const views = () => hub.of(draft), others = () => views().filter(v => v !== member);
   const onView = () => S.expanded && safe(() => !root.getClientRects || root.getClientRects().length > 0, true);
   const adoptDraft = () => {
+    if (draftStore.current) draftStore = draftStore.current();
     if (!ownDrafts || draftStore.get(key) === draft) return;
     if (!draftStore.has(key)) draftStore.set(key, { text: "", open: S.expanded, parentId: "" });
     draft = draftStore.get(key);
@@ -253,7 +254,7 @@ function renderDiscussion(parent, options = {}) {
     const body = app.workspace?.containerEl?.ownerDocument?.body || doc.body, path = topicKind === "document" ? renderPath() : "";
     const name = path ? noteName(path) : safe(() => provider()?.get(topicKind, topicId)?.values.title) || topicId;
     draft.notice?.close();
-    draft.notice = require("../ui/overlay").toast(body, ownDrafts ? {
+    draft.notice = require("../ui/overlay").toast(body, ownDrafts && !draftStore.current ? {
       text: t("What you wrote in “{name}” was not saved. The text is kept there.", { name }), timeoutMs: 0,
       action: { label: t("Open"), onClick: () => app.workspace.trigger("orbit-comments:open-thread", { topicId }) },
     } : {
@@ -454,7 +455,7 @@ function renderDiscussion(parent, options = {}) {
   }
 
   const pendingPosts = () => (Array.isArray(draft.pendingPosts) ? draft.pendingPosts : (draft.pendingPosts = []));
-  const dropPost = e => { draft.pendingPosts = pendingPosts().filter(x => x !== e); };
+  const dropPost = (e, target = draft) => { target.pendingPosts = target.pendingPosts.filter(x => x !== e); };
 
   function submit() {
     if (!S.alive || !S.ui) return;
@@ -484,6 +485,7 @@ function renderDiscussion(parent, options = {}) {
   }
 
   async function sendPost(entry) {
+    const sending = draftStore, original = draft;
     const sent = id => Object.assign(entry, { state: "sent", recordId: typeof id === "string" ? id : entry.recordId, sentAt: Date.now() });
     let api = null;
     try {
@@ -508,16 +510,18 @@ function renderDiscussion(parent, options = {}) {
     } catch (err) {
       if (entry.recordId || landed(api, entry.token)) { sent(entry.recordId || entry.token); return; }
       Object.assign(entry, { state: "failed", message: failureText(err, false) });
-      if (!views().some(v => v.onView())) tellUnsaved(entry.text);
-      if (!hasDraftText()) restorePost(entry);
-    } finally { touchDraft(); for (const v of views()) v.refresh(); }
+      const current = original === draft && (!sending.current || sending.current() === sending);
+      if (current && !views().some(v => v.onView())) tellUnsaved(entry.text);
+      if (!original.text?.trim()) restorePost(entry, original, current);
+    } finally { sending.touch?.(key); for (const v of views()) v.refresh(); }
   }
 
-  function restorePost(e) {
-    dropPost(e);
-    Object.assign(draft, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
-    if (e.topicRevision) draft.topicRevision = e.topicRevision;
-    if (e.actor) draft.actor = e.actor;
+  function restorePost(e, target, current) {
+    dropPost(e, target);
+    Object.assign(target, { text: e.text, parentId: e.parentId, parentHeads: e.parentHeads ? [...e.parentHeads] : undefined, compose: true, open: true });
+    if (e.topicRevision) target.topicRevision = e.topicRevision;
+    if (e.actor) target.actor = e.actor;
+    if (!current) return;
     S.expanded = true;
     touchDraft();
     for (const v of views()) v.tell(e.message);

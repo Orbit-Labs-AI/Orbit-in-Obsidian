@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin, MarkdownView, EditorSuggest, TFile } = require("obsidian");
+const { Plugin, MarkdownView, EditorSuggest, TFile, Notice } = require("obsidian");
 const { t, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
@@ -17,6 +17,7 @@ const { provider, manages, requireIdentity, errorMessage, need, must } = P;
 registerCatalogs([
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
+  () => require("../../orbit-core/locales/shared/comments-ui"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/decisions"),
   () => require("../../orbit-core/locales/collab/decision-refusals"),
@@ -475,13 +476,22 @@ class OrbitDecisionsPlugin extends Plugin {
 
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }
 
+  get commentDrafts() {
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/drafts");
+    this.keptReplies ||= discussionDrafts(this.app, () => provider(this.app)?.getActor(), kept => {
+      if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
+    });
+    return this.keptReplies.open("orbit-decisions");
+  }
+
+  hasUnsavedWork() { return Boolean(this.active && this.keptReplies?.busy()); }
+
   openDiscussion(id, { anchor = null } = {}) {
     must(this.active && provider(this.app)?.get("decision", id), "Decision unavailable.");
     const comments = P.commentsApi(this.app);
     must(typeof comments?.openDiscussion === "function", t(P.COMMENTS_MISSING));
     const r = [...this.renderers].find(c => c.id === id && c.alive && c.root?.isConnected !== false && (typeof c.root?.isShown !== "function" || c.root.isShown()));
     if (anchor) {
-      this.commentDrafts ||= new Map();
       try { return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: r?.sourcePath || "" }); } catch {}
     }
     if (r?.discussionCleanup?.open) { r.discussionCleanup.open({ scroll: true }); return true; }
@@ -536,6 +546,8 @@ class OrbitDecisionsPlugin extends Plugin {
     modalsMod?.openQuickVote()?.close();
     for (const m of [...this.modals]) m.close();
     for (const r of [...this.renderers]) r.unload();
+    this.keptReplies?.dispose();
+    this.keptReplies = null;
     try { require("../../orbit-core/ui/overlay").closeOverlays?.(this); }
     catch (e) { this.logger?.warn?.("decisions.overlays-close-failed", { error: e?.message || "Error" }); }
     require("../../orbit-core/ui/kit-styles-runtime").releaseKitStyles(this);

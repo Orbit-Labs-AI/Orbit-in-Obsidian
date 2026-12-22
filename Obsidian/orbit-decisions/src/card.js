@@ -22,7 +22,7 @@ function decisionChip(record, api) {
 class DecisionCardChild extends MarkdownRenderChild {
   constructor(containerEl, plugin, id, sourcePath = "") {
     super(containerEl);
-    Object.assign(this, { plugin, id, sourcePath, discussionDrafts: new Map(), alive: false, linkedFrom: new Set(), cold: null });
+    Object.assign(this, { plugin, id, sourcePath, alive: false, linkedFrom: new Set(), cold: null });
   }
 
   get app() { return this.plugin.app; }

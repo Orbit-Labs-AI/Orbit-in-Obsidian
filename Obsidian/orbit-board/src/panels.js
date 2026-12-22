@@ -976,7 +976,7 @@ const postsPanel = {
     if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
     if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
     const thread = this.discussion(row, record, kind, "posts", marks, {
-      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: (this.plugin.postDrafts ||= new Map()),
+      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: this.plugin.postDrafts,
       collapsed: true, peek: 2, foldStyle: "link",
     });
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));

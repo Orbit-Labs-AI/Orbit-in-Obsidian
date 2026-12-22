@@ -39,6 +39,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/ui-widgets"),
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/discussion"),
+  () => require("../../orbit-core/locales/shared/comments-ui"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
@@ -182,7 +183,6 @@ class OrbitBoardView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.app = plugin.app || this.app;
-    this.plugin.drafts ||= new Map();
     const view = this;
     this.state = {
       filters: defaultFilters(),
@@ -964,7 +964,7 @@ class OrbitBoardPlugin extends Plugin {
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     Object.assign(this, {
-      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
+      active: true, subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
       serials: { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 },
       data: null,
     });
@@ -1065,6 +1065,18 @@ class OrbitBoardPlugin extends Plugin {
       });
     });
   }
+
+  replies(namespace) {
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/drafts");
+    this.keptReplies ||= discussionDrafts(this.app, () => this.provider()?.getActor(), kept => {
+      if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
+    });
+    return this.keptReplies.open(namespace);
+  }
+
+  get drafts() { return this.replies("orbit-board"); }
+  get postDrafts() { return this.replies("orbit-board-posts"); }
+  hasUnsavedWork() { return Boolean(this.active && (this.unsavedLayouts?.size || this.keptReplies?.busy())); }
 
   saveLayouts() { return Promise.all([...(this.unsavedLayouts || [])].map(v => v.wbSave())); }
   labelRibbon() { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Board")); }
@@ -1613,6 +1625,8 @@ class OrbitBoardPlugin extends Plugin {
     this.api = undefined;
     this.releaseDrag();
     for (const m of [...(this.modals || [])]) m.close();
+    this.keptReplies?.dispose();
+    this.keptReplies = null;
     this.subscribers?.clear();
     try { require("../../orbit-core/ui/floating").closeOverlays(this); }
     catch (e) { this.logger?.warn?.("board.overlays-close-failed", { error: e instanceof Error ? e.message : String(e) }); }
