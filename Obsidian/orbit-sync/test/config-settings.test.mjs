@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createAdapter } from "../../orbit-testkit/adapter.mjs";
 import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
 import { configSyncFor, installWindow, pluginManager, policy, syncFile } from "./config-fixtures.mjs";
@@ -72,4 +73,21 @@ test("a failed settings write cannot advance a maintainer's base", async t => {
   await config.applySettings("alpha");
   assert.deepEqual(JSON.parse(disk.text(DATA)), next);
   assert.deepEqual(JSON.parse(disk.text(SHARED)), next);
+});
+
+test("a plugin that never answers a live update cannot block the next team setting", async t => {
+  const clock = createClock();
+  clock.install(t);
+  const { config, plugin, disk } = settings(t, { size: 1 }, { size: 2 });
+  config.role = "member";
+  config.sync.plugins.beta = config.sync.plugins.alpha;
+  const started = Promise.withResolvers();
+  plugin.onExternalSettingsChange = () => { started.resolve(); return new Promise(() => {}); };
+  config.serial(() => config.applySettings("alpha"));
+  const next = config.serial(() => config.applySettings("beta"));
+  await started.promise;
+  await clock.advance(31000);
+  await next;
+  assert.ok(config.status().problems.some(text => text.includes("alpha")));
+  assert.equal(JSON.parse(disk.text(".obsidian/plugins/beta/data.json")).size, 2);
 });

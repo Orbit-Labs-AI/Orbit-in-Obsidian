@@ -7,7 +7,7 @@ registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require
 const policy = require("./config-policy");
 const { pluginActive } = require("./plugin-active");
 const {
-  TAKEOVER, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, pluginsSettled,
+  TAKEOVER, PLUGIN_TIMEOUT, pluginCall, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, pluginsSettled,
   unloadBuild, enableBuild, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves, restoreObsidianGit,
 } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
@@ -1343,10 +1343,10 @@ class ConfigSync {
     for (const id of wanted) if ((await this.verifyPluginBuild(id, ctx)).ok) verified.add(id);
     this.sharedList = wanted;
     const res = await applyCommunityPlugins(this.app, wanted, {
-      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified,
+      apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified, signal: this.plugin.unloading?.signal,
       rollback: id => this.rollbackBuild(id), undo: id => this.undoRollback(id),
     });
-    for (const id of res.enabled) loadedAt().set(id, Date.now());
+    for (const id of res.enabled) { loadedAt().set(id, Date.now()); this.problems.delete(`reload-${id}`); }
     for (const id of res.rolledBack) this._notice(`rolled-back:${id}`, t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }));
     const old = res.skipped.filter(i => i.reason === "version");
     if (old.length) {
@@ -1358,7 +1358,9 @@ class ConfigSync {
     const idsOf = r => res.skipped.filter(i => i.reason === r).map(i => i.id).join(", ");
     this._setPending("plugins-missing", idsOf("missing") && t("Waiting for the files of {plugins}; they turn on when they arrive.", { plugins: idsOf("missing") }));
     this._setProblem("plugins-unverified", idsOf("unverified") && t("{plugins} could not be verified and stay off on this device until they can.", { plugins: idsOf("unverified") }));
-    this._setProblem("plugins-failed", res.failed.length && t("Could not turn on {plugins}.", { plugins: res.failed.map(i => i.id).join(", ") }));
+    const failed = res.failed.filter(i => i.error !== "timeout");
+    this._setProblem("plugins-failed", failed.length && t("Could not turn on {plugins}.", { plugins: failed.map(i => i.id).join(", ") }));
+    for (const item of res.failed) if (item.error === "timeout") this.pluginTimeout(item.id);
     if (res.enabled.includes(GIT_PLUGIN)) await this.retakeObsidianGit();
     return res.enabled;
   }
@@ -1408,6 +1410,12 @@ class ConfigSync {
     return { ...merged, ...TAKEOVER };
   }
   async retakeObsidianGit() { try { await this.plugin.retakeObsidianGit?.(); } catch (e) { this.warnOnce("takeover.failed", { error: scrubText(msgOf(e)).slice(0, 200) }); } }
+  pluginTimeout(id) {
+    const text = t("{plugin} did not respond; your settings are safe and the other plugins can still update. Restart Obsidian to try again.", { plugin: id });
+    this.problems.set(`reload-${id}`, text);
+    this._notice(`timeout:${id}`, text);
+    this._log("warn", "sync.plugin-timeout", { plugin: id });
+  }
   async applySettings(id, { reverted = false } = {}) {
     const entry = policy.policyOf(this.sync, id);
     if (entry.policy === "local" && !Object.keys(entry.defaults || {}).length) return;
@@ -1435,7 +1443,13 @@ class ConfigSync {
         return;
       }
       if (!res.changed) return;
-      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (e) { console.error("Orbit Sync: plugin settings", id, e); } }
+      if (plugin) {
+        try { await pluginCall(this.app, id, () => plugin.onExternalSettingsChange(), this.plugin.unloading?.signal); }
+        catch (e) {
+          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id); }
+          else console.error("Orbit Sync: plugin settings", id, e);
+        }
+      }
       if (id === GIT_PLUGIN) await this.retakeObsidianGit();
     }
     const drifted = this.role === "member" && base && !policy.same(res.localView, base) && !policy.same(res.localView, res.agreed);
@@ -1463,21 +1477,25 @@ class ConfigSync {
     }, CAPTURE_MS));
   }
 
-  hasDrafts() {
-    for (const el of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
+  inputDocuments() { return this.plugin.inputDocuments || require("./input-windows").inputDocuments(this.app); }
+  hasDrafts(docs = this.inputDocuments()) {
+    for (const doc of docs) for (const el of doc.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
       const text = el.tagName === "TEXTAREA" || el.tagName === "INPUT" ? el.value : el.textContent;
       if (text && String(text).trim() && (el.closest?.(LIVE_EDITOR) || !el.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`))) return true;
     }
     return false;
   }
   idle(id) {
-    if (Date.now() - this.lastInput < IDLE_MS || document.querySelector(".modal-container, .menu, .suggestion-container, .orbit-ui-overlay, .orbit-ui-toast")) return false;
-    const act = document.activeElement;
-    if (act && act !== document.body) {
+    if (Date.now() - this.lastInput < IDLE_MS) return false;
+    const docs = this.inputDocuments();
+    for (const doc of docs) {
+      if (doc.querySelector?.(".modal-container, .menu, .suggestion-container, .orbit-ui-overlay, .orbit-ui-toast")) return false;
+      const act = doc.activeElement;
+      if (!act || act === doc.body) continue;
       if (act.matches?.("input, textarea, select")) return false;
       if (act.isContentEditable && (act.closest?.(LIVE_EDITOR) || act.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown")) return false;
     }
-    if (this.hasDrafts() || (id && pluginBusy(this.app, id))) return false;
+    if (this.hasDrafts(docs) || (id && pluginBusy(this.app, id))) return false;
     const eng = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
     return !(eng && (eng.state === "syncing" || eng.running === true || eng.holds?.some(hold => !hold.dead)));
   }
@@ -1511,13 +1529,23 @@ class ConfigSync {
       await this.serial(async () => {
         if (!this.idle(id)) { this.reloads.set(id, job); return; }
         const tell = text => { this.problems.set(`reload-${id}`, text); this._notice(`reload:${id}:${text}`, text); };
+        if (job.lost) {
+          const wanted = this.sharedList ? this.sharedList.includes(id) : this.app.plugins?.enabledPlugins?.has(id);
+          if (!wanted) { this.problems.delete(`reload-${id}`); return; }
+          if (this.git && !(await this.verifyPluginBuild(id)).ok) return;
+        }
         let res;
         try {
           const apply = async () => { await this.writeMergedSettings(id, await this.settingsFor(id)); await this.saveState(); };
           res = await reloadPlugin(this.app, id, job.settings ? apply : null, {
             busy: () => !this.idle(id), rollback: () => this.rollbackBuild(id), undo: () => this.undoRollback(id),
+            resume: job.lost, signal: this.plugin.unloading?.signal,
           });
-        } catch (e) { res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) }; }
+        } catch (e) {
+          if (e?.code === PLUGIN_TIMEOUT) { if (this.running) this.pluginTimeout(id); return; }
+          res = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: msgOf(e) };
+        }
+        if (res.error === "gone") return;
         if (res.error === "busy") { this.reloads.set(id, job); return; }
         loadedAt().set(id, Date.now());
         this._log("info", "sync.plugin-reload", {
@@ -1527,7 +1555,7 @@ class ConfigSync {
         if (id === GIT_PLUGIN && res.reloaded) await this.retakeObsidianGit();
         if (res.reloaded && !res.rolledBack && !res.betweenError) { this.problems.delete(`reload-${id}`); await this.held.forgetRan(this.buildFiles(id)); return; }
         if (res.reloaded && res.rolledBack) { tell(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id })); return; }
-        if ((job.tries || 0) + 1 < RELOAD_TRIES) this.reloads.set(id, { settings: job.settings, tries: (job.tries || 0) + 1 });
+        if ((job.tries || 0) + 1 < RELOAD_TRIES) this.reloads.set(id, { settings: job.settings, tries: (job.tries || 0) + 1, lost: res.lost || job.lost });
         tell(t("Could not reload {plugin}: {error}", { plugin: id, error: res.betweenError || res.error || "load" }));
       });
     } finally { this.reloadingNow = false; this.reloadSettledAt = Date.now(); }
@@ -1577,7 +1605,10 @@ class ConfigSync {
           await unloadBuild(app, id);
           await app.plugins.loadManifests?.();
           ({ ok, rolledBack } = await enableBuild(app, id, { rollback: () => this.rollbackBuild(id) }));
-        } catch (e) { console.error("Orbit Sync: reload", e); }
+        } catch (e) {
+          if (e?.code === PLUGIN_TIMEOUT) { delete globalThis[RELOADING]; this.pluginTimeout(id); return; }
+          console.error("Orbit Sync: reload", e);
+        }
         if (rolledBack) new Notice(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }), 10000);
         delete globalThis[RELOADING];
         if (ok) return;
@@ -1695,6 +1726,7 @@ class ConfigSync {
     try { if (await this.adapter.exists(p) && await this.adapter.read(p) === text) return; } catch {}
     await this._ensureDir(p);
     await this.adapter.write(p, text);
+    if (p.endsWith("/data.json")) this.selfWritten.set(p, text);
   }
   async ownWrite(p) {
     const text = this.selfWritten.get(p);
@@ -1738,7 +1770,11 @@ class ConfigSync {
       this.renderSigners(sec, render, row);
       if (!this.sync) return;
       const btnRow = (name, desc, label, fn, off = false) => row(name, desc).addButton(b => b.setButtonText(label).setDisabled(off).onClick(() => this.settingsAction(b, render, fn)));
-      btnRow(t("Apply team settings now"), t("Applies the shared settings again without restarting Obsidian."), t("Apply"), () => { this.attempts.clear(); return this.serial(() => this.applyAll({ startup: false })); });
+      btnRow(t("Apply team settings now"), t("Applies the shared settings again without restarting Obsidian."), t("Apply"), () => this.serial(() => {
+        this.attempts.clear();
+        this.failedPlugins.clear();
+        return this.applyAll({ startup: false });
+      }));
       if (this.keepsAppearance) {
         btnRow(t("Appearance"), this.appearanceSummary(), t("Use the team's appearance"), () => this.serial(() => this.resetAppearance()), !policy.normalizeAppearance(this.state.appearance));
       }
