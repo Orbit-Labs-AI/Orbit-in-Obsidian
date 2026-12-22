@@ -333,4 +333,5 @@ module.exports = {
   "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
   "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
   "Open notifications": "打开通知",
+  "This note changed a moment ago. Try again in a moment.": "这篇笔记刚刚有变化，请稍等片刻再试一次。",
 };
