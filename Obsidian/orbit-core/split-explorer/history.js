@@ -7,7 +7,7 @@ const { traceOps, kindAfter, checkOp } = require('./disk-move');
 const { parentOf } = require('./hidden');
 const { getT } = require('./strings-core');
 
-const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to'.split(' '));
+const FIELDS = new Set('v id time sequence clock refs device type section items changes record as target archive undoes before snapshot name auto state from to partial'.split(' '));
 const SORTED = new WeakMap();
 const arr = (v) => (Array.isArray(v) ? v : []);
 const strLines = (v) => Array.isArray(v) && v.every((l) => typeof l === 'string');
@@ -203,7 +203,7 @@ function shouldSuppressPulledRename(entries, from, to, now = Date.now(), win = M
 
 function undoneIds(entries) {
   const s = new Set();
-  for (const e of entries) if (e.type === 'undo' && e.undoes && !s.has(e.id)) s.add(e.undoes);
+  for (const e of entries) if (e.type === 'undo' && !e.partial && e.undoes && !s.has(e.id)) s.add(e.undoes);
   return s;
 }
 
