@@ -39,6 +39,7 @@
 }
 body .orbit-ui-toast-icon svg { width: 15px; height: 15px; }
 .orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.orbit-ui-toast > button { flex: none; }
 .orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(6px); pointer-events: none; }
 @starting-style {
   .orbit-ui-overlay { opacity: 0; transform: translateY(-4px); }

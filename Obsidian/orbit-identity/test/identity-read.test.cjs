@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { createSandbox } = require("../../orbit-testkit/loader.cjs");
 const { createIdentityHost } = require("./helpers/identity-host.cjs");
 
 const FILES = {
@@ -16,10 +16,9 @@ const FILES = {
 const NO_GIT = "Cannot read this vault's Git repository. Git must be installed and the vault must be a repository.";
 
 async function signedIn(t, options = {}) {
-  const host = await createIdentityHost({ login: "alice", files: FILES, ...options });
-  t.after(() => host.plugin.unload());
+  const host = await createIdentityHost(t, { login: "alice", files: FILES, ...options });
   host.warnings = [];
-  await host.plugin.onload();
+  await host.plugin.load();
   host.plugin.logger.warn = (event, data) => host.warnings.push([event, data]);
   await host.layout();
   await host.plugin.access.ready();
@@ -33,7 +32,7 @@ test("changes in conditional, nested, missing, system and worktree configs inval
   const { execFileSync } = require("node:child_process");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orbit-git-account-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
+  const { identityStamp } = createSandbox({}).source("orbit-core/node/git-config-stamp.js");
   const vault = path.join(root, "work", "vault"), system = path.join(root, "system");
   const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_SYSTEM: system, GIT_CONFIG_GLOBAL: path.join(root, "global") };
   const git = (...args) => execFileSync("git", ["-C", vault, ...args], { env, encoding: "utf8" }).trim();
@@ -59,7 +58,7 @@ test("changes in conditional, nested, missing, system and worktree configs inval
     Object.assign(h.state, { stamp, login });
     const before = h.state.identityReads;
     for (let i = 0; i < 2; i++) {
-      h.windowHandlers.get("focus")();
+      h.focus();
       await h.plugin.identityCheck;
       assert.equal(h.plugin.getActor(), login);
     }
@@ -98,7 +97,7 @@ test("a Git call that fails leaves the member signed in and the notes editable w
 test("a changed Git configuration that cannot be read signs the member out, and Orbit reads it again by itself until it can", async t => {
   const host = await signedIn(t), before = host.state.identityReads, reads = () => host.state.identityReads - before;
   Object.assign(host.state, { stamp: "stamp-2", login: "alice-at-work", identityFailure: NO_GIT });
-  host.windowHandlers.get("focus")();
+  host.focus();
   await host.plugin.identityCheck;
   assert.equal(host.plugin.getActor(), null);
   assert.equal(locked(host), true);
@@ -125,7 +124,7 @@ test("a member who switches accounts while Git is being asked creates no note un
     throw new Error(NO_GIT);
   };
   await assert.rejects(host.plugin.createAttributedNote("Notes/New.md", "alice"), /Git must be installed/);
-  assert.equal(host.vault.files.has("Notes/New.md"), false);
+  assert.equal(host.disk.exists("Notes/New.md"), false);
   assert.equal(host.plugin.getActor(), null);
   await host.clock.advance(5000);
   await host.settle();
@@ -179,7 +178,7 @@ test("without a configuration stamp only a repository Git answered for once is a
 test("a repository that cannot be looked at is never taken for a vault without one", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-read-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
+  const { identityStamp } = createSandbox({}).source("orbit-core/node/git-config-stamp.js");
   const env = { HOME: path.join(root, "home") }, vault = path.join(root, "vault"), work = path.join(root, "work");
   const failing = (operation, wanted, code) => ({
     ...fs.promises, [operation]: async (file, ...rest) => { if (file.endsWith(wanted)) throw Object.assign(new Error(code), { code }); return fs.promises[operation](file, ...rest); },

@@ -23,10 +23,10 @@ describe("Notify's start", () => {
     const team = createTeam(t, { files: plan() });
     const bob = await team.ready("bob");
     const checks = async act => {
-      const before = bob.plugin.lastCycleAt;
+      const before = bob.plugin.refreshCycle.lastCycleAt;
       act();
       await team.clock.advance(1000);
-      return bob.plugin.lastCycleAt > before;
+      return bob.plugin.refreshCycle.lastCycleAt > before;
     };
     await team.clock.advance(MINUTE);
     assert.equal(await checks(() => {}), false);

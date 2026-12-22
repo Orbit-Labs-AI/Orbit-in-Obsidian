@@ -85,7 +85,7 @@ async function startDevice(host, env, side, tag) {
 async function recordStart(host, env, side, tag) {
   const phases = side.setup[host.name].phases;
   let startedAt = Date.now();
-  const notify = await host.waitFor(expected => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? (expected ? null : 'absent') : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
+  const notify = await host.waitFor(expected => { const plugin = window.app.plugins.plugins['orbit-notify'], cycle = plugin?.refreshCycle ?? plugin; return !plugin ? (expected ? null : 'absent') : cycle.cycled === true || typeof cycle.lastSignature === 'string' ? 'cycled' : null; },
     [env.plugins.includes('orbit-notify')], { timeout: NOTIFY_CYCLE_WAIT_MS, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
   phases.notify = Date.now() - startedAt;
   failStart(host, side, tag, startProblems(host.name, { errors: host.consoleErrors, notify, waitedMs: NOTIFY_CYCLE_WAIT_MS }));
