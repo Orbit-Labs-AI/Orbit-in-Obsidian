@@ -52,7 +52,7 @@ const signaturePrincipals = out => String(out || "").split(/\r?\n/).map(l => GOO
 const isPath = v => typeof v === "string" && v.length > 0 && v.length <= 1024;
 const rosterDigest = m => (Array.isArray(m) && m.length ? crypto.createHash("sha1").update(JSON.stringify(m)).digest("hex") : "");
 const emptyMemo = () => ({
-  head: "", roster: "", maintainers: null, headTops: null,
+  head: "", checked: "", roster: "", maintainers: null, headTops: null,
   who: new Map(), facts: new Map(), tracked: new Map(), manifests: null, texts: new Map(), disk: new Map(),
 });
 
@@ -75,7 +75,7 @@ function serializeMemo(memo, scope) {
     if (b <= TRUST_MEMO_TEXT_MAX_BYTES && total + b <= TRUST_MEMO_TEXTS_MAX_BYTES) { total += b; texts.push([k, text]); }
   }
   return {
-    schema: TRUST_MEMO_SCHEMA, rules: TRUST_RULES_VERSION, scope, head: memo.head, roster: memo.roster,
+    schema: TRUST_MEMO_SCHEMA, rules: TRUST_RULES_VERSION, scope, head: memo.head, checked: memo.checked, roster: memo.roster,
     maintainers: Array.isArray(memo.maintainers) ? memo.maintainers : null,
     headTops: Array.isArray(memo.headTops) ? memo.headTops : null,
     who: take(memo.who), facts: take(memo.facts), tracked: take(memo.tracked),
@@ -92,6 +92,7 @@ function restoreMemo(v, scope) {
       .filter(e => Array.isArray(e) && e.length === 2 && isPath(e[0]) && ok(e[1])),
   );
   return {
+    checked: typeof v.checked === "string" && OID_RE.test(v.checked) ? v.checked.toLowerCase() : "",
     head: v.head.toLowerCase(), roster: typeof v.roster === "string" ? v.roster : "",
     maintainers: strs(v.maintainers), headTops: strs(v.headTops),
     who: mapOf(v.who, x => isObj(x) && typeof x.trusted === "boolean"),
@@ -236,6 +237,12 @@ function loadPrefixHistory(git, hs, prefixes) {
 }
 
 const headName = hs => hs?.headOid || "HEAD";
+
+async function configHistory(git, context, opts) {
+  const hs = await resolveHeadState(git, context);
+  const paths = await loadPrefixHistory(git, hs, trustPrefixes(opts));
+  return paths.keys();
+}
 
 async function historyForPath(git, p, members, hs, opts = {}) {
   const pre = trustPrefixes(opts);
@@ -882,5 +889,5 @@ module.exports = {
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,
-  changedPaths, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
+  changedPaths, configHistory, evictPaths, evictAuthority, evictRoster, versionsOf, UNVERIFIABLE_REASONS, OFF_LIST,
 };

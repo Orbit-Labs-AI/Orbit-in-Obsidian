@@ -306,13 +306,19 @@ class HeldFiles {
   shownHeld(p) { return { path: p, reason: SHOWN[this.held.get(p)?.reason] || "" }; }
   async settleConfig({ lent = null, back = null } = {}) {
     await this.ensureState();
+    if (!lent?.size && !back) await this.checkTeamFiles();
     try { await this.settleHeld({ lent, back }); } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
     return this.held.list().filter(([p]) => !lent?.has(p)).map(([p]) => this.shownHeld(p));
   }
   async settleAtStart() {
     const engine = this.plugin.engine, local = this.plugin.local;
-    if (!this.git || !this.held.size || typeof engine?.exclusive !== "function" || engine.busy?.() || local?.letObsidianGit || local?.enabled === false) return;
-    try { await engine.exclusive(() => this.settleHeld()); } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
+    if (!this.git || typeof engine?.exclusive !== "function" || engine.busy?.() || local?.letObsidianGit || local?.enabled === false) return;
+    try {
+      await engine.exclusive(async () => {
+        await this.checkTeamFiles();
+        if (this.held.size) await this.settleHeld();
+      });
+    } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
   }
   async adoptFromEarlierBuild(stage, entries) {
     if (this.held.known || stage.some(p => this.manifestFile(p))) return [];

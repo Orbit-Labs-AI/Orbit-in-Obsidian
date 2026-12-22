@@ -427,6 +427,7 @@ class ConfigSync {
     const attrs = new Set([".gitattributes", ...(this.memo.who?.keys() || []), ...(this.memo.facts?.keys() || []), ...(this.memo.tracked?.keys() || [])].filter(policy.isGitattributes));
     const prefixes = [...new Set([...trust.trustPrefixes(this.trustOptions()), ...attrs])].sort();
     const changed = from ? await trust.changedPaths(this.git, from, headOid, prefixes) : null;
+    this.trustDelta = { from, head: headOid, changed };
     if (changed === null) this.resetTrustMemo(headOid);
     else if (changed.size) this.evictTrust([...changed]);
     this.memo.head = this.trustHeadOid = headOid;
@@ -1058,17 +1059,49 @@ class ConfigSync {
     return Object.keys(shared).some(k => !policy.same(mine[k], shared[k]));
   }
 
+  noteChecked(head) {
+    if (!head || this.held.unsaved || head !== this.currentHead()) return;
+    this.memo.checked = head;
+    this.problems.delete("team-check");
+    this.noteTrustMemo();
+  }
+  async checkTeamFiles() {
+    const now = this.currentHead();
+    if (!this.git || (now && (this.memo.checked === now || (this.syncError?.error === "missing" && this.syncMissingHead === now)))) return;
+    try {
+      const context = await this.syncTrustHead(), head = context?.headOid, before = this.memo.checked;
+      if (!head || before === head) return;
+      const delta = this.trustDelta;
+      const changed = before && delta?.from === before && delta.head === head ? delta.changed : null;
+      if (!this.sync || !changed || [...changed].some(p => policy.samePath(p, policy.SYNC_FILE))) await this.readSync();
+      if (this.syncError?.error === "missing") return;
+      const files = changed || await trust.configHistory(this.git, context, this.trustOptions());
+      await this.held.refresh();
+      const paths = [...files].filter(p => this.needsTrust(p) && !this.held.has(p)), clean = [];
+      if (paths.length) {
+        const heads = await this.headBlobs(paths);
+        for (const p of paths) if ((await this.diskState(p, heads.get(p))).atHead) clean.push(p);
+      }
+      if (this.currentHead() !== head) return;
+      if (clean.length) await this.checkPulled(clean, before);
+      this.noteChecked(head);
+    } catch (e) {
+      this.problems.set("team-check", t("Could not check who changed {path}: {error}", { path: this.configDir, error: this._scrubErr(e) }));
+      this.warnOnce("config.team-check-failed", { error: errTag(e) });
+    }
+  }
   async verifyPulledObsidian(paths, before = "") {
     if (!Array.isArray(paths) || !paths.length) return [];
     await this.ensureState();
     this.invalidateTrust(paths);
-    const checked = paths.filter(p => this.needsTrust(p));
+    const head = this.currentHead(), checked = paths.filter(p => this.needsTrust(p));
     let kept = [];
     if (checked.length && this.git) {
       if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) await this.readSync();
       if (this.syncError?.error !== "missing") kept = await this.checkPulled(checked, before);
     }
-    this.verifiedPull = { head: this.currentHead(), paths: new Set(paths) };
+    if (before && before === this.memo.checked && this.syncError?.error !== "missing") this.noteChecked(head);
+    this.verifiedPull = { head, paths: new Set(paths) };
     return kept;
   }
   pullVerified(paths) { const last = this.verifiedPull; return Boolean(last) && last.head === this.currentHead() && paths.every(p => last.paths.has(p)); }
