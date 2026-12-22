@@ -195,6 +195,10 @@ class SplitExplorerCorePlugin extends Plugin {
     this.classifier = this.createClassifier();
     this.api = Object.freeze({
       version: 3,
+      isLoaded: () => this._loaded !== false,
+      deviceId: () => this.deviceId,
+      isSplitActive: () => this.splitActive,
+      inheritedWorkspace: (file) => (this.settings.property === 'workspace' ? this.classifier.inheritedSection(file) : null),
       sectionOf: (p) => this._classifyPath(p, true),
       isRecord: (p) => {
         const s = this._classifyPath(p, false);
