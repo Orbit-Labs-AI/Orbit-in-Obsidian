@@ -31,7 +31,7 @@ const observed = (by, kind, later) => files(25, `log/history/${MONTH}`, n => ({
   schema: 1, id: uuid(kind, n), observedBy: by, at: at(n + later), action: "source-observation", actor: null,
   before: [{ id: "t", values: { status: `s${n}` } }], after: [{ id: "t", values: { status: `s${n + 1}` } }], changes: "fields", note: "",
 }));
-const HISTORY = observed("bob", "c", 0), SEEN_TWICE = observed("carol", "f", 5);
+const HISTORY = observed("bob", "c", 0), SEEN_TWICE = observed("carol", "f", 0.5);
 const others = (count, folder) => files(count, folder, n => ({ id: uuid("e", n), folder }));
 const REST = { ...others(12, `log/admin/${MONTH}`), ...others(18, "state/accounts/anna"), ...others(6, "state/devices"), ...others(12, "team/folders"), ...others(12, "records/publications") };
 const REMOVABLE = { ...others(40, "state/anchors"), ...others(30, "log/diagnostics"), ...others(3, "state/conflicts"), ...others(2, "log/flags") };

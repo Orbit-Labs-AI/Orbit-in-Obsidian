@@ -248,6 +248,43 @@ describe("a comment stays on its passage", () => {
     assert.equal(follow(before, section, [note("# 方案", section, "## 一、背景", "背景说明。", "## 三、上线", "上线前检查。")], heading).passage, section);
   });
 
+  it("an edit and a split in the same sentence keep a word with the fragment it belongs to", () => {
+    const before = note("开头。", "用户同意。下周确认供应商。", "结尾。");
+    for (const after of [before.replace("用户同意。", "用户代表同意。\n\n"), before.replace("用户同意。", "经用户同意。\n\n")]) {
+      const place = follow(before, "用户", [after]);
+      assert.deepEqual([place.passage, place.from], ["用户", after.indexOf("用户")]);
+    }
+  });
+
+  it("equal rows follow their own sections through a swap and a rewrite, not the old row number", () => {
+    const [p, q, r] = ["产品上线计划", "招聘岗位安排", "预算审批结果"].map(x => "## " + x + "\n\n状态：待定。\n\n备注：" + x);
+    const before = note("# 方案", p, q, r, "页尾。");
+    for (const after of [note("# 方案", r, q, p, "页尾。"), note("# 方案", r, p, q, "页尾。")]) {
+      const later = after.replace(p, p.replace("待定", "星期五"));
+      assert.equal(follow(before, "待定", [after]).from, after.indexOf("待定", after.indexOf(p)));
+      assert.equal(follow(before, "待定", [after, later]).passage, "星期五");
+      assert.equal(follow(before, "状态：待定。", [after], block).from, after.indexOf("状态：待定。", after.indexOf(p)));
+    }
+  });
+
+  it("copying a selected row together with its whole context leaves its last certain text and an ambiguous place", () => {
+    const inner = note("开头。".repeat(25), "状态：待定。", "结束。".repeat(25)), before = note("# 方案", inner), after = note("# 方案", inner, inner);
+    const result = follow(before, "待定", [after]);
+    assert.deepEqual([result.state, result.reason, result.last.text, result.last.version], ["ended", "ambiguous", "待定", "v0"]);
+  });
+
+  it("the existing parent or previous sibling is not a restored section heading", () => {
+    const title = "## 价格安排", body = "价格下周再定，先不写进方案。", section = note(title, body).trim(), heading = { mode: "structure", kind: "heading" };
+    for (const above of ["# 方案", "## 背景"]) {
+      const before = note(above, section, "## 上线", "上线前检查。"), bare = before.replace(title + "\n\n", "");
+      const later = bare.replace("上线前检查。", "上线前由团队检查。"), restored = later.replace(body, "## 费用\n\n" + body);
+      const broken = follow(before, section, [bare, later], heading);
+      assert.deepEqual([broken.state, broken.rule, broken.last.text], ["ended", "E2", section]);
+      const fixed = follow(before, section, [bare, later, restored], heading);
+      assert.deepEqual([fixed.rule, fixed.passage], ["R2", section.replace(title, "## 费用")]);
+    }
+  });
+
   it("a list that Markdown joins with its neighbour stays the comment's own list, and still grows with new items", () => {
     const [mine, other] = ["- 完成十位用户的访谈\n- 整理访谈纪要", "- 预订下周的会议室\n- 发出邀请邮件"], list = { mode: "structure", kind: "list" };
     for (const [blocks, joined] of [[[mine, "中间一段。", other], mine + "\n\n" + other], [[other, "中间一段。", mine], other + "\n\n" + mine]]) {

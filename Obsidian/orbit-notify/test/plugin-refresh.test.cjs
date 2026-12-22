@@ -391,16 +391,22 @@ test("a cycle reuses the reminder snapshot the inbox took in the same epoch: one
 
 test("sending a page's mentions again reads the access verdict as every writer does: no answer while rules apply waits, an enforced refusal names the owners, rules that only remind let it through", async () => {
   const Notify = loadNotify(), file = new TFile("Notes/Plan.md");
-  const attempt = async access => {
-    const plugin = new Notify();
-    let wrote = 0, text = "", front = 0;
-    const comments = { capture: async ({ from, to }) => ({ kind: from === to ? "document" : "range" }), add: async args => { wrote++; text = args.text; return { id: "c1" }; } };
-    const api = { version: 1, getActor: () => "bob", getMembers: () => [{ id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }], access, comments,
-      workspace: { documents: { get: () => ({ source: { documentHash: "h" } }) } } };
-    Object.assign(plugin, { active: true, provider: () => api, current: () => true, allowed: () => true, maintainerLogins: async () => [],
-      app: { vault: { getAbstractFileByPath: () => file, read: async () => "---\nOwner: bob\n---\n@carol" }, fileManager: { processFrontMatter: async () => { front++; } } } });
-    try { const result = await plugin.resendMentions("Notes/Plan.md", { notice: false }); return { wrote, text, front, result }; }
-    catch (error) { return { wrote, text, front, error: error.message }; }
+  const { sharedVault, device, disposeDevices } = require("../../orbit-collab-core/test/comment-service-fixture.cjs");
+  const attempt = async (access, duringRead = null) => {
+    const plugin = new Notify(), raw = "---\nOwner: bob\n---\n@carol", vault = sharedVault({ [file.path]: raw });
+    const node = device(vault, { actor: "bob", members: [{ id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }] });
+    await node.workspace.scan();
+    const api = { ...node.plugin.api, access, errors: () => [] };
+    let front = 0;
+    Object.assign(plugin, { active: true, provider: () => api, allowed: () => true, maintainerLogins: async () => {
+      await duringRead?.(node, vault, raw);
+      return [];
+    }, app: { vault: { getAbstractFileByPath: () => file, read: async () => vault.files.get(file.path) }, fileManager: { processFrontMatter: async () => { front++; } } } });
+    try {
+      const result = await plugin.handleRequest({ operation: "notify.resend", path: file.path }), rows = node.journal.list("comment");
+      return { wrote: rows.length, text: rows[0]?.values.text, id: rows[0]?.id, front, result };
+    } catch (error) { return { wrote: node.journal.list("comment").length, error: error.message }; }
+    finally { disposeDevices(); }
   };
   const silent = await attempt({ can: () => { throw new Error("rules unreadable"); }, enforce: () => true, rules: () => ({}) });
   assert.equal(silent.wrote, 0);
@@ -416,7 +422,18 @@ test("sending a page's mentions again reads the access verdict as every writer d
   assert.equal(reminded.wrote, 1);
   assert.equal(reminded.front, 0, "re-sending writes no page property");
   assert.match(reminded.text, /^@carol /);
-  assert.deepEqual(reminded.result, { path: "Notes/Plan.md", commentId: "c1" });
+  assert.ok(reminded.id);
+  assert.deepEqual(reminded.result, { path: "Notes/Plan.md", commentId: reminded.id });
+  const allowed = { can: () => ({ ok: true }) };
+  const switched = await attempt(allowed, node => node.as("carol"));
+  assert.equal(switched.wrote, 0);
+  assert.match(switched.error, /Identity changed/);
+  const changed = await attempt(allowed, async (node, vault, raw) => {
+    vault.put(file.path, raw.replace("@carol", "No longer mentioned."));
+    await node.workspace.scan();
+  });
+  assert.equal(changed.wrote, 0);
+  assert.match(changed.error, /Save and reindex|Source revision changed/);
 });
 
 test("the delivery lets a banner click through while Identity reports diagnostics for the same actor and API, as navigation does, and stops it for another actor", () => {
