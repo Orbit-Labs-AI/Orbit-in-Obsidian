@@ -90,8 +90,8 @@ test("switching to Reading view saves Source; setViewData edits the current mode
   assert.equal(view.editor.getValue(), "reading");
 });
 
-test("an external change rebases a disjoint dirty edit; the real guard refuses a stale base", async t => {
-  const host = createObsidian({ files: { "a.md": "first\nbody\n" } });
+async function openNote(t, text) {
+  const host = createObsidian({ files: { "a.md": text } });
   t.after(() => host.dispose());
   const { app, vault, disk, clock, notices } = await host.start();
   const file = vault.getFileByPath("a.md");
@@ -99,6 +99,50 @@ test("an external change rebases a disjoint dirty edit; the real guard refuses a
   await leaf.openFile(file);
   const { view } = leaf;
   const { saveOpenNote } = host.sandbox().source("orbit-core/storage/open-editor.js");
+  return { app, view, vault, file, disk, clock, notices, saveOpenNote };
+}
+
+for (const eol of ["\n", "\r\n"]) {
+  test("a dirty first line and an external last line survive a guarded save with " + (eol === "\n" ? "LF" : "CRLF"), async t => {
+    const before = ["甲", "乙", "丙", "丁", ""].join(eol);
+    const outside = before.replace("丁", "外部修改");
+    const { app, view, file, disk, clock, saveOpenNote } = await openNote(t, before);
+    view.editor.replaceRange("草稿", { line: 0, ch: 1 });
+    disk.outside.write(file.path, outside);
+    assert.equal(await saveOpenNote(app, file), "changed");
+    assert.equal(disk.text(file.path), outside);
+    await clock.advance(WATCH_DELAY_MS);
+    assert.equal(view.lastSavedData, outside);
+    assert.equal(view.getViewData(), "甲草稿\n乙\n丙\n外部修改\n");
+    assert.equal(await saveOpenNote(app, file), "saved");
+    assert.equal(disk.text(file.path), outside.replace("甲", "甲草稿"));
+  });
+}
+
+for (const before of ["first\r\nbody\r\n", ""]) {
+  test("a failed merge keeps the " + (before ? "original" : "empty") + " base so the guard still refuses the draft", async t => {
+    const { app, view, file, disk, clock, saveOpenNote } = await openNote(t, before);
+    view.editor.setValue("mine\nbody\n");
+    disk.outside.write(file.path, "theirs\r\nbody\r\n");
+    await assert.rejects(clock.advance(WATCH_DELAY_MS), /Overlapping edits/);
+    assert.equal(view.lastSavedData, before);
+    assert.equal(view.getViewData(), "mine\nbody\n");
+    assert.equal(await saveOpenNote(app, file), "changed");
+    assert.equal(disk.text(file.path), "theirs\r\nbody\r\n");
+  });
+}
+
+test("a change of line endings alone does not conflict with typing at the end of the file", async t => {
+  const { view, file, disk, clock } = await openNote(t, "first\r\nbody");
+  view.editor.replaceRange("!", { line: 1, ch: 4 });
+  disk.outside.write(file.path, "first\nbody");
+  await clock.advance(WATCH_DELAY_MS);
+  assert.equal(view.lastSavedData, "first\nbody");
+  assert.equal(view.getViewData(), "first\nbody!");
+});
+
+test("an external change rebases a disjoint dirty edit; the real guard refuses a stale base", async t => {
+  const { app, view, vault, file, disk, clock, notices, saveOpenNote } = await openNote(t, "first\nbody\n");
   view.editor.replaceRange("mine", { line: 1, ch: 4 });
   disk.outside.write(file.path, "second\nbody\n");
   assert.equal(await saveOpenNote(app, file), "changed");

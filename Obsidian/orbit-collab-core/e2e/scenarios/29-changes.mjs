@@ -136,7 +136,7 @@ async function size(host, width, height = 860) {
 const settle = host => host.eval(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
 
 export default {
-  name: 'changes', fixture: 'teamhub', title: 'Changes view 0.1.0-dev.6: a tab with a Git-graph rail, member filter, ranges, property chips, folds and highlight', devices: ['maint', 'bob1'], timeout: 900000,
+  name: 'changes', fixture: 'teamhub', title: 'Filter note history by member, compare a range of commits and highlight the passage in the note', devices: ['maint', 'bob1'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts;
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());

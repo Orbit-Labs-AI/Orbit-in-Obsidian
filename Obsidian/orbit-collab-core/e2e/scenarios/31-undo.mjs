@@ -256,21 +256,7 @@ export default {
       if (moment === 'after-save') { await sleep(450); timeline.undo = await undoOnly(rel); await sleep(2500); timeline.pull = await resumeMaint(); }
     } });
     Object.assign(variants, { 'pull-before-undo': pull('before-undo'), 'pull-between-undo-and-save': pull('between'), 'pull-after-save': pull('after-save') });
-    const merge = ({ overwritten = false, patched = false }) => ({ noType: true, prepare: prepareBob, run: async ({ rel, marker, timeline }) => {
-      if (patched) await maint.eval(() => {
-        const plugin = window.app.plugins.plugins['orbit-sync'], original = Object.getPrototypeOf(plugin).editorSession;
-        plugin.editorSession = async function (list) {
-          const session = await original.call(this, list);
-          if (!session) return session;
-          const read = session.read;
-          session.read = async path => {
-            const state = await read(path), view = this.markdownViews().find(v => v.file?.path === path && v.containerEl?.isConnected);
-            return state && typeof state.text === 'string' && view && state.seen?.length && view.lastSavedData === state.seen.at(-1) ? { ...state, seen: [] } : state;
-          };
-          return session;
-        };
-        return true;
-      });
+    const merge = ({ overwritten = false }) => ({ noType: true, prepare: prepareBob, run: async ({ rel, marker, timeline }) => {
       await maint.eval((rel, marker, first, overwritten) => {
         const U = window.__undo, engine = window.app.plugins.plugins['orbit-sync'].engine, view = U.view(rel), run = engine.git.run;
         engine.git.run = async function (args, options) {
@@ -299,28 +285,20 @@ export default {
       }, rel, marker, FIRST, overwritten);
       timeline.pull = await resumeMaint();
       timeline.merge = await maint.eval(() => window.__undo.merge);
-      if (patched) await maint.eval(() => { delete window.app.plugins.plugins['orbit-sync'].editorSession; return true; });
     } });
-    Object.assign(variants, { 'merge-undo': merge({}), 'merge-undo-patched': merge({ patched: true }), 'merge-overwritten': merge({ overwritten: true }), 'merge-overwritten-patched': merge({ overwritten: true, patched: true }) });
+    Object.assign(variants, { 'merge-undo': merge({}), 'merge-overwritten': merge({ overwritten: true }) });
     variants['merge-typing'] = { noType: true, prepare: prepareBob, run: async ({ rel, marker, timeline }) => {
       await maint.eval((rel, late, first) => {
-        const plugin = window.app.plugins.plugins['orbit-sync'], original = Object.getPrototypeOf(plugin).editorSession, U = window.__undo;
-        plugin.editorSession = async function (list) {
-          const session = await original.call(this, list);
-          if (!session) return session;
-          const read = session.read;
-          let typed = false;
-          session.read = async path => {
-            const state = await read(path);
-            if (path === rel && !typed && typeof state?.text === 'string') {
-              typed = true;
-              const editor = U.view(rel).editor, line = editor.getValue().split('\n').findIndex(text => text.startsWith(first));
-              editor.replaceRange(late, { line, ch: editor.getLine(line).length });
-              U.merge = { ...U.merge, late: Date.now() - U.t0 };
-            }
-            return state;
-          };
-          return session;
+        const { notes } = window.app.plugins.plugins['orbit-sync'], { meet } = Object.getPrototypeOf(notes), U = window.__undo;
+        let typed = false;
+        notes.meet = function (file, ...rest) {
+          if (file.path === rel && U.landed && !typed) {
+            typed = true;
+            const editor = U.view(rel).editor, line = editor.getValue().split('\n').findIndex(text => text.startsWith(first));
+            editor.replaceRange(late, { line, ch: editor.getLine(line).length });
+            U.merge = { ...U.merge, late: Date.now() - U.t0 };
+          }
+          return meet.call(this, file, ...rest);
         };
         return true;
       }, rel, marker.replace('ZQ', 'QZ'), FIRST);
@@ -332,13 +310,15 @@ export default {
           const editor = view.editor, line = editor.getValue().split('\n').indexOf(first);
           editor.replaceRange(marker, { line, ch: editor.getLine(line).length });
           U.merge = { typed: Date.now() - U.t0 };
-          return run.call(this, args, options);
+          const result = await run.call(this, args, options);
+          U.landed = true;
+          return result;
         };
         return true;
       }, rel, marker, FIRST);
       timeline.pull = await resumeMaint();
       timeline.merge = await maint.eval(() => window.__undo.merge);
-      await maint.eval(() => { delete window.app.plugins.plugins['orbit-sync'].editorSession; return true; });
+      await maint.eval(() => { delete window.app.plugins.plugins['orbit-sync'].notes.meet; delete window.__undo.landed; return true; });
     } };
     const resumed = () => maint.eval(async () => { const api = window.app.plugins.plugins['orbit-sync']?.api; if (api?.status().state === 'paused') await api.resume(); return true; });
 
@@ -372,7 +352,7 @@ export default {
       await resumed();
     }
     if (DIAGNOSIS.includes('d1')) {
-      for (const name of ['merge-undo', 'merge-undo-patched', 'merge-overwritten', 'merge-overwritten-patched']) await runCase('all', name, variants[name]);
+      for (const name of ['merge-undo', 'merge-overwritten']) await runCase('all', name, variants[name]);
       await resumed();
     }
     const setPlugins = wanted => maint.eval(async (wanted, all) => {
@@ -399,8 +379,7 @@ export default {
     await writeFile(path.join(ctx.results, 'undo-diagnostics.json'), JSON.stringify(report, null, 2) + '\n');
     ctx.note(`details: ${path.join(ctx.results, 'undo-diagnostics.json')}`);
     for (const result of report.cases) {
-      if (result.variant === 'merge-undo-patched') ctx.check('with the proposed fix, an undo right after Obsidian\'s save stays undone, and bob\'s change stays', !result.back && result.bobs.disk, result.timeline.merge);
-      else if (result.variant.startsWith('merge-overwritten')) ctx.check(`${result.variant}: typing whose save Git's write overwrote comes back, with bob's change`, result.samples.at(-1).disk && result.bobs.disk, result.timeline.merge);
+      if (result.variant.startsWith('merge-overwritten')) ctx.check(`${result.variant}: typing whose save Git's write overwrote comes back, with bob's change`, result.samples.at(-1).disk && result.bobs.disk, result.timeline.merge);
       else if (!/-now$|busy-key|^merge-undo$|-now-then-sync$|^external-then-undo$|^pull-before-undo$/.test(result.variant)) ctx.check(`[${result.pass}] ${result.variant}: the undone text stays gone`, result.typed?.includes(result.marker) && !result.back, result.samples.slice(0, 4));
     }
   },

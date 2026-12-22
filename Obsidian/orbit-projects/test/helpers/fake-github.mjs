@@ -26,7 +26,7 @@ export function issue(repo, number, { title = `Issue ${number}`, author = "carol
   };
 }
 
-export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
+export function createFakeGitHub({ viewer = "alice", repos = {}, now = () => Date.now() } = {}) {
   const log = [];
   const state = {
     viewer,
@@ -47,7 +47,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
 
   function rateHeaders(resource) {
     const rate = state.rate[resource];
-    return { "x-ratelimit-resource": resource, "x-ratelimit-limit": String(rate.limit), "x-ratelimit-remaining": String(rate.remaining), "x-ratelimit-reset": String(rate.reset || Math.floor(Date.now() / 1000) + 3600) };
+    return { "x-ratelimit-resource": resource, "x-ratelimit-limit": String(rate.limit), "x-ratelimit-remaining": String(rate.remaining), "x-ratelimit-reset": String(rate.reset || Math.floor(now() / 1000) + 3600) };
   }
 
   function json(value, { headers = {}, resource = "core", ifNoneMatch = "", status = 200 } = {}) {
@@ -74,7 +74,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
       return { status: 200, headers: rateHeaders("graphql"), text: JSON.stringify({ errors: [{ extensions: { code: "undefinedField" }, message: "Field 'checkRunCountsByState' doesn't exist" }] }) };
     }
     const repo = repoOf(body.variables.owner, body.variables.name);
-    const data = { rateLimit: { cost: 1, remaining: state.rate.graphql.remaining, resetAt: new Date(Date.now() + 3600e3).toISOString() }, repository: {} };
+    const data = { rateLimit: { cost: 1, remaining: state.rate.graphql.remaining, resetAt: new Date(now() + 3600e3).toISOString() }, repository: {} };
     for (const match of query.matchAll(/p(\d+): pullRequest\(number: (\d+)\)/g)) {
       const pull = repo?.pulls.find(item => item.number === Number(match[2]));
       if (!pull) { data.repository[`p${match[1]}`] = null; continue; }
@@ -174,7 +174,7 @@ export function createFakeGitHub({ viewer = "alice", repos = {} } = {}) {
     state.inFlight++;
     state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
     try {
-      await new Promise(resolve => setImmediate(resolve));
+      await Promise.resolve();
       for (const hold of state.holds) if (hold.match(entry)) await hold.gate;
       const answer = route(method, parsed, headers, body ? JSON.parse(body) : null);
       entry.status = answer.status;

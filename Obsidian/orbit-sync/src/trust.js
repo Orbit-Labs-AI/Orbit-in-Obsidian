@@ -481,7 +481,7 @@ function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roste
       if (merge && contested && !beforeList.every(x => named.includes(x) || steppedDown(x))) undecided.add(sha);
       else {
         if (merge && samePeople(written, named) && [...counted].some(i => versions[i].blob === blob)) restated.add(sha);
-        versions.push({ sha, blob, author: loginAt(r), maintainers: Object.freeze(named.length ? named : beforeList), ancestors: new Set(parentSeen), counted });
+        versions.push({ sha, blob, author: loginAt(r), maintainers: Object.freeze(named.length ? named : beforeList), ancestors: new Set(parentSeen), counted, before: Object.freeze(inForce.map(listOf)) });
         seen = new Set([...parentSeen, versions.length - 1]);
         allowed.add(sha);
       }
@@ -493,7 +493,7 @@ function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roste
   const listFile = Object.freeze({ contested, restated, overruled: new Set([...undecided, ...versions.filter((_, i) => !counted.has(i)).map(v => v.sha)]) });
   return Object.freeze({
     kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify(versions.map(v => [v.sha, v.maintainers])), "utf8"))}`, error: null,
-    maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
+    maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers, before: v.before }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
     roster, ambiguous: false, leadsTo: list => [headList, ...beforeOf.values()].some(l => samePeople(l, list)),
     listFileAt: p => (syncPaths.includes(p) ? listFile : null),

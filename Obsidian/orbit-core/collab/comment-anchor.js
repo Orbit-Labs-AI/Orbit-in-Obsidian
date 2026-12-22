@@ -2,7 +2,7 @@
 
 const { digest } = require("../markdown/markdown");
 const { safePath, excludedFolderPath, archivedPath } = require("../storage/vault-paths");
-const editionRules = () => require("../comments/edition");
+const editionRules = () => require("../runtime/comment-edition");
 const { UUID_RE: UUID } = require("../runtime/ids");
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -370,7 +370,7 @@ function afterChoice(text, hash, hints, pick) {
 }
 const hintsCacheKey = hints => Array.isArray(hints) && hints.length
   ? hints.map(h => h && typeof h === "object"
-    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
+    ? `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.documentHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0}`
     : "?").join(";")
   : "";
 
@@ -406,6 +406,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  ANCHOR_CONTEXT, DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
+  ANCHOR_CONTEXT, DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, unitList, weightedLength, captureAnchor, resolveAnchor, chosenHint, hintsCacheKey, validateAnchor,
   commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix, cutAt, safeSlice,
 };

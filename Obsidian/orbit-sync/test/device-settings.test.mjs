@@ -56,3 +56,33 @@ test("the handoff to Obsidian Git never replaces unreadable settings with a fres
   await assert.rejects(store().write({ obsidianGit: null }), /device\.json/);
   assert.equal(await adapter.read(FILE), '{"enabled":');
 });
+
+test("a choice over a damaged file never leaves this device without one, which would count as a first install", async t => {
+  const { root, adapter, store } = device(t), folder = path.join(root, path.dirname(FILE)), read = name => fs.readFileSync(path.join(folder, name), "utf8");
+  await adapter.write(FILE, '{"enabled":');
+  const write = t.mock.method(fs.promises, "writeFile", async () => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); });
+  await assert.rejects(store().decide({ enabled: false }, off), { code: "ENOSPC" });
+  write.mock.restore();
+  assert.equal(read("device.json"), '{"enabled":');
+  const { value, aside } = await store().decide({ enabled: false }, { ...off, branch: "" });
+  assert.deepEqual([value, await store().read()], [{ ...off, branch: "" }, { ...off, branch: "" }]);
+  assert.equal(await adapter.read(aside), '{"enabled":');
+});
+
+test("a choice keeps everything else that a readable device file says, and sets nothing aside", async t => {
+  const { adapter, store } = device(t);
+  await adapter.write(FILE, JSON.stringify(off));
+  assert.deepEqual(await store().decide({ enabled: true }, {}), { value: { ...off, enabled: true }, aside: "" });
+});
+
+test("the device file is flushed to the disk before it takes its name, so a power cut leaves the old or the new one", async t => {
+  const { root, store } = device(t), steps = [], { open, rename } = fs.promises, inRoot = file => path.relative(root, file).replace(/\.\d+\.[a-z0-9]+\.tmp$/, ".tmp");
+  t.mock.method(fs.promises, "open", async (file, ...rest) => {
+    const handle = await open(file, ...rest), { sync } = handle;
+    handle.sync = async () => { steps.push(["flush", inRoot(file)]); return sync.call(handle); };
+    return handle;
+  });
+  t.mock.method(fs.promises, "rename", async (from, to) => { steps.push(["rename", inRoot(from), inRoot(to)]); return rename(from, to); });
+  await store().write({ enabled: false });
+  assert.deepEqual(steps, [["flush", `${FILE}.tmp`], ["rename", `${FILE}.tmp`, FILE]]);
+});

@@ -1,13 +1,13 @@
 "use strict";
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const core = require("../core");
+const { Journal: SharedJournal } = require("../../orbit-core/collab/journal");
 const md = require("../markdown");
 const { CommentsService } = require("../comments");
 
 class TFile { constructor(filePath, raw) { this.path = filePath; this.extension = "md"; this.stat = { size: Buffer.byteLength(raw) }; } }
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
-const Journal = class extends core.Journal { constructor(options) { super({ checkIgnore: async () => false, ...options }); } };
+const Journal = class extends SharedJournal { constructor(options) { super({ checkIgnore: async () => false, ...options }); } };
 const { describeApp, printsAs } = require("../../orbit-testkit/print.mjs");
 const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), { TFile, parseYaml, stringifyYaml: JSON.stringify });
 
@@ -72,7 +72,7 @@ function device(vault, { actor: initialActor = "alice", visible = [], members = 
     registerEvent() {}, validateNotePath(filePath) { if (!md.safePath(filePath) || filePath.startsWith("Notes/Blocked/")) throw new Error("Excluded source"); } };
   const workspace = plugin.workspaceService = new WorkspaceService(plugin);
   const comments = plugin.commentsService = new CommentsService(plugin);
-  const journal = plugin.journal = new Journal({ adapter: vault.adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.sourceFor(values, id) });
+  const journal = plugin.journal = new Journal({ adapter: vault.adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.journalSource(values, id) });
   plugin.mutate = (kind, id, patch, options) => kind === "comment" && (patch.documentId || journal.get(kind, id)?.values.documentId) ? plugin.commentsService.mutate(id, patch, options) : journal.mutate(kind, id, patch, options);
   plugin.api = { version: 1, comments, workspace, getActor: plugin.getActor, getMembers: () => members,
     get: (kind, id) => kind === "task" ? workspace.get(id) || journal.get(kind, id) : journal.get(kind, id),

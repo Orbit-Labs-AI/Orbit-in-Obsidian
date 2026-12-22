@@ -14,6 +14,7 @@ const {
   scanMarkdown,
   splitTableCells,
   structuralBlocks,
+  blockAnchor,
 } = require("../markdown/markdown.js");
 
 describe("orbit-core markdown & frontmatter", () => {
@@ -52,7 +53,7 @@ describe("orbit-core markdown & frontmatter", () => {
 
     const paragraph = blocks.find(b => b.type === "paragraph" && b.start === 7);
     assert.equal(paragraph.end, 10);
-    assert.equal(paragraph.anchorLine, 7);
+    assert.equal(blockAnchor(md.split("\n"), paragraph).anchorLine, 7);
   });
 
   it("a deeply quoted checkbox and the task after it both stay readable", () => {
@@ -85,12 +86,12 @@ describe("orbit-core markdown & frontmatter", () => {
   });
 
   it("checking a wrapped task preserves a standalone block ID or anchors the last line before subtasks", () => {
-    for (const anchor of ["", "\n^numbers", "\n\n^numbers", "\n  ^numbers"]) {
+    for (const anchor of ["", "\n^numbers", "\n  ^numbers"]) {
       const body = "- [ ] Review\n  by Friday", tail = anchor ? "\n- [ ] Next" : "\n  - [ ] Child";
       const raw = body + anchor + tail;
       const [task] = scanMarkdown("Notes/a.md", raw);
       const done = patchBlock(raw, task, { status: "done" });
-      const suffix = anchor ? anchor + "\n\n" + (anchor.endsWith("  ^numbers") ? "  " : "") + "<!-- orbit-id:" + task.id + " -->" : " ^orbit-" + task.id;
+      const suffix = anchor ? " <!-- orbit-id:" + task.id + " -->" + anchor : " ^orbit-" + task.id;
       assert.equal(done, body.replace("[ ]", "[x]") + suffix + tail);
       const [after] = scanMarkdown("Notes/a.md", done);
       assert.equal(after.id, task.id);
@@ -98,6 +99,11 @@ describe("orbit-core markdown & frontmatter", () => {
       assert.equal(after.source.blockId, anchor ? "numbers" : "orbit-" + task.id);
       assert.equal(patchBlock(done, after, {}), done);
     }
+  });
+
+  it("an ID below a list after a blank line stays the list's, and checking its last item gives that item one of its own", () => {
+    const raw = "- [ ] Review\n  by Friday\n\n^numbers\n", [task] = scanMarkdown("Notes/a.md", raw);
+    assert.equal(patchBlock(raw, task, { status: "done" }), `- [x] Review\n  by Friday ^orbit-${task.id}\n\n^numbers\n`);
   });
 
   it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
@@ -207,6 +213,75 @@ const sectionedNote = sections => Array.from({ length: sections }, (_, index) =>
 const flatTasks = count => Array.from({ length: count }, (_, index) => `- [ ] task ${index}`).join("\n");
 const nestedTasks = count => ["- [ ] parent", ...Array.from({ length: count }, (_, index) => `  - [ ] child ${index}`)].join("\n");
 
+describe("one ID for each item, one owner for each ID", () => {
+  const pin = (raw, line, patch = {}) => { const record = scanMarkdown("Notes/a.md", raw).find(item => item.source.line === line); return { anchor: `^orbit-${record.id}`, text: patchBlock(raw, record, patch) }; };
+  const identities = raw => scanMarkdown("Notes/a.md", raw).map(item => [item.source.line, item.values.title, item.values.status, item.source.stable]);
+
+  it("an ID on its own line right after a nested item is that item's alone, and checking either item keeps both apart", () => {
+    for (const [lead, indent] of [["", " "], ["", "  "], ["  - [ ] Plan\n", "    "], ["  - [ ] Plan\n", "  "]]) for (const eol of ["\n", "\r\n"]) {
+      const raw = `- [ ] Release\n${lead}${lead ? "  " : ""}  - [ ] Count\n${indent}^numbers\n`.replace(/\n/g, eol), child = lead ? 2 : 1;
+      const rows = scanMarkdown("Notes/a.md", raw);
+      assert.deepEqual(rows.map(item => item.source.linkId), [...rows.slice(1).map(() => ""), "numbers"]);
+      const parent = pin(raw, 0, { status: "done" });
+      assert.equal(parent.text, raw.replace("[ ] Release", `[x] Release ${parent.anchor}`));
+      const pinned = pin(raw, child, { status: "done" });
+      assert.equal(pinned.text, raw.replace("[ ] Count", `[x] Count <!-- orbit-id:${pinned.anchor.slice(7)} -->`));
+      for (const both of [pin(pinned.text, 0).text, pin(parent.text, child).text]) {
+        const found = scanMarkdown("Notes/a.md", both);
+        assert.deepEqual([found[0], found[child]].map(item => [`^orbit-${item.id}`, item.source.stable, item.source.linkId]), [[parent.anchor, true, parent.anchor.slice(1)], [pinned.anchor, true, "numbers"]]);
+      }
+    }
+  });
+
+  it("a quote keeps the one ID Obsidian knows it by: the next item in it gets a marker and links through that ID", () => {
+    for (const eol of ["\n", "\r\n"]) for (const [raw, known] of [
+      ["> - [ ] Ship ^numbers\n> - [ ] Pack\n", "numbers"], ["> - [ ] Ship\n> - [ ] Pack\n>\n> Notes ^numbers\n", "numbers"], ["> - [ ] Ship\n> - [ ] Pack\n\n\n^numbers\n", "numbers"], ["> - [ ] Ship\n> - [ ] Pack\n", ""],
+    ]) {
+      const text = raw.replace(/\n/g, eol), { anchor, text: changed } = pin(text, 1, { status: "done" }), marker = `<!-- orbit-id:${anchor.slice(7)} -->`;
+      assert.equal(changed, text.replace("[ ] Pack", `[x] Pack ${known ? marker : anchor}`));
+      const [first, second] = scanMarkdown("Notes/a.md", changed);
+      assert.deepEqual([second.source.stable, `^orbit-${second.id}`, second.source.linkId, first.source.linkId], [true, anchor, known || anchor.slice(1), known || anchor.slice(1)]);
+      if (!known) assert.equal(pin(changed, 0).text, changed.replace("[ ] Ship", `[ ] Ship <!-- orbit-id:${first.id} -->`));
+    }
+  });
+
+  it("an item keeps the ID that Obsidian takes from the quote inside it", () => {
+    const raw = "- [ ] Ship\n  > as agreed ^numbers\n", { anchor, text } = pin(raw, 0, { status: "done" });
+    assert.equal(text, raw.replace("[ ] Ship", `[x] Ship <!-- orbit-id:${anchor.slice(7)} -->`));
+    assert.deepEqual(scanMarkdown("Notes/a.md", text).map(item => [`^orbit-${item.id}`, item.source.linkId]), [[anchor, "numbers"]]);
+  });
+
+  it("marking an item whose ID stands on its own line never splits the quote around it", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const raw = "> [!todo] Release\n> - [ ] Ship\n>   ^numbers\n> - [ ] Pack\n".replace(/\n/g, eol), { anchor, text } = pin(raw, 1, { status: "done" });
+      assert.equal(text, raw.replace("[ ] Ship", `[x] Ship <!-- orbit-id:${anchor.slice(7)} -->`));
+      assert.deepEqual(identities(text), [[1, "Ship", "done", true], [3, "Pack", "todo", false]]);
+    }
+  });
+
+  it("an item whose ID stands below its code example is marked inside that item, so the list stays in one piece", () => {
+    const raw = "- [ ] ~~~\n  code\n  ~~~\n^numbers\n- [ ] Next\n", { anchor, text } = pin(raw, 0);
+    assert.equal(text, raw.replace("^numbers\n", `^numbers\n\n  <!-- orbit-id:${anchor.slice(7)} -->\n`));
+    assert.deepEqual(identities(text).map(row => [row[0], row[3]]), [[0, true], [6, false]]);
+  });
+
+  it("an item directly above a quote keeps the ID that Obsidian takes from that quote", () => {
+    const raw = "- [ ] Ship\n> as agreed ^numbers\n", { anchor, text } = pin(raw, 0);
+    assert.equal(text, raw.replace("Ship", `Ship <!-- orbit-id:${anchor.slice(7)} -->`));
+  });
+
+  it("a to-do that holds only a comment or a marker stays on the list", () => {
+    const id = "aaaaaaaa-0000-4000-8000-000000000001";
+    assert.deepEqual(identities(`- [ ] <!-- later -->\n  - [ ] Deliver\n<!--\n- [ ] hidden\n-->\n`).map(row => [row[0], row[1], row[3]]), [[0, "<!-- later -->", false], [1, "Deliver", false]]);
+    assert.deepEqual(scanMarkdown("Notes/a.md", `- [ ] <!-- orbit-id:${id} -->\n`).map(item => [item.id, item.source.stable]), [[id, true]]);
+  });
+
+  it("an item in a quote that begins with code is refused instead of taking the quote's ID away", () => {
+    const raw = "> - [ ] ~~~\n>   code\n>   ~~~\n>\n> Notes ^numbers\n";
+    assert.throws(() => pin(raw, 0), /cannot give this item an ID of its own/);
+  });
+});
+
 describe("orbit-core markdown protected text and linear scans", () => {
   it("a display math block closes at a later line that holds $$ after content, so later tasks stay indexed", () => {
     for (const raw of ["$$\na = b\nc = d$$\n\n- [ ] Ship it\n", "$$a = b\nc = d$$\n\n- [ ] Ship it\n"]) {
@@ -292,7 +367,8 @@ describe("orbit-core shared protected-text rules", () => {
       ["> 1. ~~~", ">", ">    ~~~", "> after"],
       ["* > ~~~", "  > body", "  > ~~~", "  after"],
       ["- ```", "  x", "  y", "- next"],
-      ["- parent", "  ~~~", "  x", "outside"],
+      ["- parent", "  ~~~", "pasted", "- next"],
+      ["- parent", "\t~~~", "", "outside"],
     ];
     for (const lines of cases) {
       const track = fences.fenceTracker();

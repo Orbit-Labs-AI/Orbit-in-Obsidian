@@ -16,21 +16,19 @@ function readEntry(v) {
 }
 
 function readHeld(value) {
-  if (!isObj(value) || value.schema !== HELD_SCHEMA) return null;
-  let invalid = !isObj(value.paths);
-  const read = (source, parse) => {
-    const out = new Map();
-    if (source !== undefined && !isObj(source)) invalid = true;
-    for (const [p, v] of Object.entries(isObj(source) ? source : {})) {
-      const item = parse(v);
-      if (!p || item === null) invalid = true;
-      else out.set(p, item);
-    }
-    return out;
+  if (!isObj(value) || value.schema !== HELD_SCHEMA || !isObj(value.paths)) return null;
+  const listed = source => Object.entries(isObj(source) ? source : {}).filter(([p]) => p), entries = new Map(), strange = new Map();
+  for (const [p, v] of listed(value.paths)) {
+    const entry = readEntry(v);
+    if (entry) entries.set(p, entry); else strange.set(p, v);
+  }
+  return {
+    entries, strange,
+    ran: new Map(listed(value.ran).filter(([, v]) => isBlob(v)).map(([p, v]) => [p, blobOf(v)])),
+    pending: new Map(listed(value.pending).map(([p, v]) => [p, blobOf(v)])),
   };
-  const oid = v => isBlob(v) ? blobOf(v) : null;
-  return { entries: read(value.paths, readEntry), ran: read(value.ran, oid), pending: read(value.pending, oid), invalid };
 }
+const pathsOf = held => [...held.entries.keys(), ...held.pending.keys(), ...held.strange.keys()];
 
 const standsAt = (entry, head, app = "") => entry.head === head
   && (entry.reason === "waiting" || (entry.reason === "load-failed" && (entry.app || "") === app));
@@ -53,18 +51,16 @@ function nextStep(entry, { head, disk, atHead = disk === head, own = false, buil
 }
 
 class HeldConfig {
-  constructor({ shared = new Set(), read, write, failed = () => {}, recovered = () => {} }) {
-    Object.assign(this, { shared, read, write, failed, recovered, entries: new Map(), ran: new Map(), pending: new Map(),
-      known: false, unsaved: false, blocked: "", saving: Promise.resolve(), left: [] });
+  constructor({ shared = new Set(), read, write, failed = () => {}, recovered = () => {}, lost = () => {} }) {
+    Object.assign(this, { shared, read, write, failed, recovered, lost, entries: new Map(), ran: new Map(), pending: new Map(), strange: new Map(),
+      known: false, unsaved: false, blocked: "", saving: Promise.resolve(), unnamed: null });
   }
   get size() { return this.entries.size + this.pending.size; }
   has(p) { return this.entries.has(p); }
   get(p) { return this.entries.get(p) || null; }
   list() { return [...this.entries]; }
-  async open() {
-    try { await this.refresh(); } catch { return; }
-    this.left = [...this.shared].filter(p => !this.entries.has(p) && !this.pending.has(p));
-  }
+  get left() { return [...new Set([...this.strange.keys(), ...(this.unnamed || [])])].filter(p => !this.entries.has(p) && !this.pending.has(p)); }
+  open() { return this.refresh().catch(() => {}); }
   fail(kind, error = new Error(HELD_FILE)) {
     this.blocked = kind;
     this.failed(kind, error);
@@ -78,19 +74,21 @@ class HeldConfig {
   async refresh() {
     if (this.unsaved) return this.save();
     let found;
-    try { found = await this.read(HELD_FILE); } catch (e) { this.fail("read", e); }
-    if (found?.missing) {
-      this.ready();
-      if (this.size || this.ran.size) await this.save();
-      return;
-    }
-    const held = !found?.unreadable && readHeld(found?.value);
-    if (!held) this.fail("read");
-    for (const p of [...this.entries.keys(), ...this.pending.keys()]) if (!held.entries.has(p) && !held.pending.has(p)) this.shared.delete(p);
-    for (const p of [...held.entries.keys(), ...held.pending.keys()]) this.shared.add(p);
-    Object.assign(this, held, { known: true });
-    if (held.invalid) this.fail("read");
+    try { found = await this.read(HELD_FILE, readHeld); } catch (e) { this.fail("read", e); }
+    if (!found) this.fail("read");
+    const first = !this.unnamed;
+    if (found.value) this.follow(found.value);
     this.ready();
+    if (first) this.unnamed = [...this.shared].filter(p => !pathsOf(this).includes(p));
+    if (found.value) return;
+    if (pathsOf(this).length || this.ran.size) await this.save();
+    else if (first || found.aside) { this.known = false; this.lost(); }
+  }
+  follow(held) {
+    const now = new Set(pathsOf(held));
+    for (const p of pathsOf(this)) if (!now.has(p)) this.shared.delete(p);
+    for (const p of now) this.shared.add(p);
+    Object.assign(this, held, { known: true });
   }
   async defer(paths, before) {
     this.check();
@@ -114,6 +112,14 @@ class HeldConfig {
     const at = Date.now();
     for (const [p, entry] of entries) { this.entries.set(p, { ...entry, at }); this.shared.add(p); }
     if (entries.length) await this.save();
+  }
+  async settleLeft(paths, entries) {
+    this.check();
+    const rewrite = paths.filter(p => this.strange.delete(p)).length > 0;
+    this.unnamed = this.unnamed.filter(p => !paths.includes(p));
+    for (const p of paths) if (!this.entries.has(p) && !this.pending.has(p)) this.shared.delete(p);
+    await this.put(entries);
+    if (rewrite && !entries.length) await this.save();
   }
   async drop(paths) {
     this.check();
@@ -146,7 +152,7 @@ class HeldConfig {
   }
   toJSON() {
     const sorted = map => Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-    return { schema: HELD_SCHEMA, paths: sorted(this.entries), ...(this.ran.size ? { ran: sorted(this.ran) } : {}),
+    return { schema: HELD_SCHEMA, paths: sorted(new Map([...this.strange, ...this.entries])), ...(this.ran.size ? { ran: sorted(this.ran) } : {}),
       ...(this.pending.size ? { pending: sorted(this.pending) } : {}) };
   }
   save() {

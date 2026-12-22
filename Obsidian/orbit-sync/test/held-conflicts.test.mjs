@@ -1,0 +1,177 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+import { everyCrash } from "../../orbit-testkit/crash.mjs";
+import { createMemoryDisk } from "../../orbit-testkit/disk.mjs";
+
+const require = createRequire(import.meta.url);
+const { HeldConflicts } = require("../src/held-conflicts.js");
+const { joinNote } = require("../src/note-merge.js");
+
+const NOTE = "notes/plan.md", BASE = "one\n\ntwo\n", TEAM = "one by the team\n\ntwo\n", MINE = "one by bob\n\ntwo\n";
+
+function deskOf(disk, { team = TEAM } = {}) {
+  let serial = 0;
+  const at = { team, published: [], aside: [], failing: "" }, { promises } = disk.fs;
+  const fails = name => { if (at.failing === name) { at.failing = ""; throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); } };
+  const desk = {
+    fs: promises, clock: { now: () => 1_800_000_000_000 }, log() {}, changed() {},
+    folder: async () => disk.at("held"),
+    describe: async list => list.map(({ path: p, conflict }) => ({ item: desk.itemOf(p, conflict, 1), copy: null })),
+    itemOf: (p, conflict, when) => ({ id: `00000000-0000-4000-8000-${String(++serial).padStart(12, "0")}`, path: p, at: when, copyPath: "", oursLogin: "", theirsLogin: "", ...conflict }),
+    teamVersion: async () => { fails("Git"); return at.team === null ? null : Buffer.from(at.team); },
+    sign: async item => { Object.assign(item, { oursLogin: "bob", theirsLogin: "maint" }); return false; },
+    publish: async items => { fails("the store"); at.published.push(...items.map(({ item }) => item)); return items.map(({ item }) => `conflicts/${item.id}.json`); },
+    keepVersion: async (folder, p, text) => { fails("the kept copy"); const file = disk.at(path.posix.join("git", folder, p)); await promises.mkdir(path.posix.dirname(file), { recursive: true }); await promises.writeFile(file, text); at.aside.push(text); },
+    keptAside() {}, sortSoon() {},
+  };
+  return Object.assign(at, { desk });
+}
+const disputeOf = (base, ours, other) => ({ conflict: joinNote(NOTE, base, ours, other).conflicts[0], base, ours, other });
+const listOf = items => items.map(({ path: p, ours, theirs, theirsLogin }) => [p, ours.trim(), theirs.trim(), theirsLogin]);
+
+describe("a dispute between typing and another version of a note", () => {
+  it("waits on this device: it goes to the team with the note, stays while the note is held, and ends when nothing is left to tell", async () => {
+    for (const [name, { staging = [], skip = [], published }] of Object.entries({ "with the note": { staging: [NOTE], published: 1 }, "while the note is held": { skip: [NOTE], published: 0 } })) {
+      const disk = createMemoryDisk({}), at = deskOf(disk), held = new HeldConflicts(at.desk);
+      const [id] = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
+      assert.equal(held.waits(NOTE), true, "the note is not committed while its text is being replaced");
+      await held.close([id], new Set([id]));
+      assert.equal(held.waits(NOTE), true, "nor before it is known whose version it was");
+      held.beginStep();
+      await held.sort();
+      assert.equal(held.waits(NOTE), false);
+      assert.equal((await held.release(new Set(staging), new Set(skip))).length, published, name);
+      assert.deepEqual(listOf(at.published), Array(published).fill([NOTE, "one by bob", "one by the team", "maint"]), name);
+      assert.equal(held.count(NOTE), 1 - published, name);
+      held.beginStep();
+      await held.release(new Set(), new Set());
+      assert.deepEqual([held.count(NOTE), at.published.length], [0, published], "the note is as the team has it: there is no dispute any more");
+    }
+  });
+
+  it("is never dropped by a commit step that began before the note was changed", async () => {
+    const at = deskOf(createMemoryDisk({})), held = new HeldConflicts(at.desk);
+    held.beginStep();
+    const [id] = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
+    await held.release(new Set(), new Set());
+    await held.close([id], new Set([id]));
+    await held.sort();
+    await held.release(new Set(), new Set());
+    assert.equal(held.count(NOTE), 1);
+    held.beginStep();
+    await held.release(new Set([NOTE]), new Set());
+    assert.equal(at.published.length, 1);
+  });
+
+  it("with another program's version is no conflict of the team: that version is kept beside, each one once", async () => {
+    const at = deskOf(createMemoryDisk({}), { team: null }), held = new HeldConflicts(at.desk), others = ["one by a program\n\ntwo\n", "one by an agent\n\ntwo\n"];
+    const ids = await held.open(NOTE, [...others, others[0]].map(other => disputeOf(BASE, MINE, other)));
+    await held.close(ids, new Set(ids));
+    held.beginStep();
+    await held.sort();
+    await held.release(new Set([NOTE]), new Set());
+    assert.deepEqual([at.aside, at.published, held.count(NOTE)], [others, [], 0]);
+  });
+
+  it("with the team's version is recognised in a numbered list as in a bullet list when another item has moved the numbers", async () => {
+    for (const [kind, mark] of [["bullets", () => "- "], ["numbers", n => `${n + 1}. `]]) {
+      const list = (...items) => items.map((item, n) => `${mark(n)}${item}\n`).join(""), team = list("开场", "周一交付初稿给客户"), other = list("预订会议室", "开场", "周一交付初稿给客户");
+      const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(list("开场", "交付初稿给客户"), list("开场", "周五交付初稿给客户"), other)]);
+      await held.close(ids, new Set(ids));
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.length, at.aside], [1, []], kind);
+    }
+  });
+
+  it("is tried again when Git, the kept copy or the store fails once", async () => {
+    for (const [failing, team] of [["Git", TEAM], ["the kept copy", null], ["the store", TEAM]]) {
+      const at = deskOf(createMemoryDisk({}), { team }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, TEAM)]);
+      await held.close(ids, new Set(ids));
+      at.failing = failing;
+      for (let step = 0; step < 2; step++) { held.beginStep(); await held.sort(); await held.release(new Set([NOTE]), new Set()); }
+      assert.deepEqual([at.published.length, at.aside], team ? [1, []] : [0, [TEAM]], failing);
+    }
+  });
+
+  it("that begins while the older ones of the note are handed over stays on record", async () => {
+    const at = deskOf(createMemoryDisk({})), held = new HeldConflicts(at.desk), { publish } = at.desk;
+    await held.keep([{ path: NOTE, conflict: disputeOf(BASE, MINE, TEAM).conflict }], 1);
+    at.desk.publish = async items => { await held.open(NOTE, [disputeOf(TEAM, MINE, "one by an agent\n\ntwo\n")]); return publish(items); };
+    held.beginStep();
+    await held.release(new Set([NOTE]), new Set());
+    assert.deepEqual([at.published.length, held.count(NOTE), held.waits(NOTE)], [1, 1, true]);
+  });
+
+  it("whose record is damaged is set aside with everything that belongs to it, and the other disputes of the note go on", async () => {
+    for (const when of ["before a restart", "before the note leaves"]) {
+      const disk = createMemoryDisk({}), at = deskOf(disk), first = new HeldConflicts(at.desk), log = [];
+      at.desk.log = (level, event, data) => { log.push([event, data?.file]); };
+      const conflicts = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, "one\n\ntwo by bob\n", "one\n\ntwo by the team\n")].map(({ conflict }) => ({ path: NOTE, conflict }));
+      await first.keep(conflicts, 1);
+      const [damaged, whole] = (await first.load()).get(NOTE), held = when === "before a restart" ? new HeldConflicts(at.desk) : first;
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.copy`), TEAM);
+      await disk.fs.promises.writeFile(disk.at(`held/${damaged}.json`), '{"path": "notes');
+      held.beginStep();
+      await held.sort();
+      await held.release(new Set([NOTE]), new Set());
+      assert.deepEqual([at.published.map(({ id }) => id), held.count(NOTE)], [[whole], 0], when);
+      assert.deepEqual(log.filter(([event]) => event === "sync.record-set-aside"), [["sync.record-set-aside", `.git/orbit-sync/held-conflicts/${damaged}.json`]], when);
+      assert.deepEqual((await disk.fs.promises.readdir(disk.at("held"))).map(name => name.replace(/-\d{4}-\d\d-.*$/, "")).sort(), [`${damaged}.copy`, `${damaged}.json.unreadable`], when);
+    }
+  });
+
+  it("that cannot be recorded in full leaves nothing behind that would keep the note from the team", async () => {
+    const disk = createMemoryDisk({}), at = deskOf(disk), held = new HeldConflicts(at.desk), disputes = [disputeOf(BASE, MINE, TEAM), disputeOf(BASE, MINE, "one by an agent\n\ntwo\n")];
+    disk.faults.fail("rename", { nth: 3, code: "ENOSPC" });
+    await assert.rejects(held.open(NOTE, disputes), { code: "ENOSPC" });
+    disk.faults.assertUsed();
+    assert.deepEqual([held.waits(NOTE), held.count(NOTE)], [false, 0]);
+    assert.deepEqual(await disk.fs.promises.readdir(disk.at("held")).then(names => names.filter(name => name.endsWith(".json"))), []);
+  });
+
+  it("is known again after a restart, and the same dispute is not recorded twice", async () => {
+    const disk = createMemoryDisk({}), at = deskOf(disk), first = new HeldConflicts(at.desk), dispute = disputeOf(BASE, MINE, TEAM), ids = await first.open(NOTE, [dispute]);
+    await first.close(ids, new Set(ids));
+    const held = new HeldConflicts(at.desk);
+    assert.equal(held.waits(NOTE), true, "nothing of a note is committed before the records are read");
+    await held.keep([{ path: NOTE, conflict: dispute.conflict }], 1);
+    held.beginStep();
+    await held.sort();
+    await held.release(new Set([NOTE]), new Set());
+    assert.equal(at.published.length, 1);
+  });
+
+  it("two places in the same words stay two disputes", async () => {
+    const at = deskOf(createMemoryDisk({})), held = new HeldConflicts(at.desk), base = "# a\n\nopen\n\n# b\n\nopen\n", { conflicts } = joinNote(NOTE, base, base.replaceAll("open", "yes"), base.replaceAll("open", "no"));
+    assert.equal(conflicts.length, 2);
+    for (let i = 0; i < 2; i++) await held.keep(conflicts.map(conflict => ({ path: NOTE, conflict })), 1);
+    assert.equal(held.count(NOTE), 2);
+  });
+
+  it("survives the end of the program at every write: the other version is in the record, in the kept copy or still in the note", async () => {
+    const other = "one by a program\n\ntwo\n";
+    await everyCrash({
+      files: { [NOTE]: other },
+      run: async ({ disk }) => {
+        const at = deskOf(disk, { team: null }), held = new HeldConflicts(at.desk), ids = await held.open(NOTE, [disputeOf(BASE, MINE, other)]);
+        await disk.fs.promises.writeFile(disk.at(NOTE), MINE);
+        await held.close(ids, new Set(ids));
+        held.beginStep();
+        await held.sort();
+      },
+      check: async ({ disk }) => {
+        const at = deskOf(disk, { team: null }), held = new HeldConflicts(at.desk);
+        held.beginStep();
+        await held.sort();
+        await held.release(new Set([NOTE]), new Set());
+        const files = disk.tree("");
+        assert.ok(Object.entries(files).some(([name, text]) => text === other && (name === NOTE || name.startsWith("git/"))), JSON.stringify(files));
+      },
+    });
+  });
+});

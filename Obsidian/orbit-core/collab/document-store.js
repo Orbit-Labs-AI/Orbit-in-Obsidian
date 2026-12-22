@@ -56,7 +56,7 @@ class DocumentStore {
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
       moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
-      isAdmin: login => this.isAdmin(login),
+      wroteAsAdmin: line => this.wroteAsAdmin(line),
     });
   }
   get pages() { return (this._pages ||= factsMod().pageFacts(this.app, path => this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }))); }
@@ -66,6 +66,7 @@ class DocumentStore {
   get actor() { try { const login = this.host.actor?.(); return validLogin(login) ? login : ""; } catch { return ""; } }
   get state() { return this.complete && this.host.adminsKnown?.() !== false ? "ready" : "loading"; }
   isAdmin(login) { try { return this.host.isAdmin?.(login) === true; } catch { return false; } }
+  wroteAsAdmin({ actor, sign }) { return typeof this.host.wroteAsAdmin === "function" ? this.host.wroteAsAdmin(actor, sign) : this.isAdmin(actor); }
   warn(event, data) { try { this.host.logger?.warn?.(event, data); } catch {} }
   stamp(actor) { return { actor, device: textOf(this.host.device?.()), eventId: newId(), seq: ++this.seq, now: Date.now() }; }
   run(task) {
@@ -102,9 +103,13 @@ class DocumentStore {
     });
     on(workspace, "orbit-moves:changed", () => this.placesChanged());
     on(workspace, "orbit-store:changed", () => { if (this.folder && this.folder !== this.root) void this.reload(); });
-    on(workspace, "orbit-identity:changed", () => {
+    const judgeAgain = () => {
       if (this.rights !== this.rightsNow()) this.shown = this.rights = null;
       this.announce();
+    };
+    on(workspace, "orbit-sync:team-settings", judgeAgain);
+    on(workspace, "orbit-identity:changed", () => {
+      judgeAgain();
       if (this.owed.length) void this.run(() => this.payOwed());
     });
     this.placesChanged();
@@ -115,7 +120,7 @@ class DocumentStore {
     this.gatherTimer = setTimeout(() => { this.gatherTimer = null; void this.refresh(); }, GATHER_MS);
     this.gatherTimer?.unref?.();
   }
-  rightsNow() { return this.state === "ready" ? this.records.writers().filter(login => this.isAdmin(login)).join() : null; }
+  rightsNow() { return this.state === "ready" ? this.records.adminLines() : null; }
   placesChanged() {
     this.records.replace();
     this.laterThisTurn();
@@ -285,7 +290,7 @@ class DocumentStore {
       return this.owed.length > before;
     };
     const noted = note();
-    return this.runInformed(async () => (noted || note() ? this.payOwed() : false));
+    return this.runInformed(async () => (noted || note() || this.owed.length ? this.payOwed() : false));
   }
   showOwed() {
     this.records.setLocal(this.owed.map(entry => entry.line));
@@ -298,7 +303,7 @@ class DocumentStore {
   }
   dueLines(entries, actor) {
     this.records.setLocal([]);
-    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc }, { ...this.stamp(actor), eventId: line.eventId })); }
+    try { return entries.flatMap(({ op, path, details, line }) => this.records.linesFor(op, path, { ...details, doc: line.doc, seen: line.after }, { ...this.stamp(actor), eventId: line.eventId })); }
     finally { this.records.setLocal(this.owed.map(entry => entry.line)); }
   }
   async payOwed() {
@@ -321,8 +326,8 @@ class DocumentStore {
     return !this.owed.length;
   }
   documentMoved(path, old) { return this.owe([{ op: "move", path, details: { from: old, page: this.pageAt(path) } }]); }
-  documentRemoved(path) { return this.owe([{ op: "delete", path, details: {} }]); }
-  documentReturned(path, old = path) { return this.owe([{ op: "restore", path, details: { from: old } }]); }
+  documentRemoved(path, doc = "") { return this.owe([{ op: "delete", path, details: { doc } }]); }
+  documentReturned(path, old = path, doc = "") { return this.owe([{ op: "restore", path, details: { from: old, doc } }]); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
     const actor = this.actor;
     return this.runInformed(async () => {
@@ -361,9 +366,11 @@ class DocumentStore {
       read: (path, facts) => store.read(path, facts),
       saveDocument: (path, patch, options) => store.saveDocument(path, patch, options),
       documentMoved: (path, old) => store.documentMoved(path, old),
-      documentRemoved: path => store.documentRemoved(path),
-      documentReturned: (path, old) => store.documentReturned(path, old),
+      documentRemoved: (path, doc) => store.documentRemoved(path, doc),
+      documentReturned: (path, old, doc) => store.documentReturned(path, old, doc),
       removedDocument: path => store.records.removed(path),
+      recordsAt: path => store.records.recordsAt(path),
+      isOwed: doc => store.owed.some(entry => entry.line.doc === doc),
       documentIdTaken: (id, path) => store.records.idTaken(id, path),
       ownerChanged: (path, from, to, options) => store.ownerChanged(path, from, to, options),
       reload: () => store.reload(),

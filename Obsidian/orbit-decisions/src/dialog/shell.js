@@ -13,6 +13,7 @@ const {
 const { journalListing, decisionRecords } = require("../../../orbit-core/collab/journal-listing");
 const { documentStateChip, documentStateKey, documentStates, DOCUMENT_STATE_LOOKS } = require("../../../orbit-core/collab/document-state");
 const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
+const { shownRationale } = require("../../../orbit-core/collab/review-replay");
 const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-core/collab/pickers");
 const kit = require("../../../orbit-core/collab/ui-kit");
 const U = require("../ui");
@@ -218,7 +219,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   editContext(open) {
-    if (!this.mine || (open ? !this.canEditContext || !this.lastDecision : this.mine.context?.sent.length)) return;
+    if (!this.mine || (open ? !this.canEditContext || !this.lastDecision : this.mine.context?.saving)) return;
     if (open) this.mine.begin("context", this.lastDecision.values); else this.mine.context = null;
     this.refresh();
     if (open) { this.rationaleInput.focus?.(); this.contextEl?.scrollIntoView?.({ block: "nearest" }); }
@@ -470,8 +471,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.ownBallot = own;
     this.ownRevision = V.revision(own);
     const mine = list => (list || []).find(e => e.actor === this.actor) || null;
-    this.updateDraft(own, v, mine(tally.void) ? [] : mine(tally.ballots)?.choices);
+    const news = this.updateDraft(own, v, mine(tally.void) ? [] : mine(tally.ballots)?.choices);
     if (Array.isArray(v.options) && v.options.length >= 2) this.ensureBallot(v);
+    if (news) this.say(news, null, this.ballotStatus, "error");
     if (this.ballotHeading) this.updateBallot(shown, tally, own, { stale, conflict, allowed, diagnostics });
     this.renderOther(tally);
     this.updateOwner(v, api, unavailable, vote);
@@ -626,7 +628,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     memo(this, "outcome", this.outcomeEl, !!(selected || multiple), [selected, explained ? v.rationale : "", counts, breaker], box => {
       U.renderOutcomeCard(this, box, d, { app: this.app, sourcePath: this.sourcePath, selected, explained, counts, breaker, api: this.api() });
     }, true);
-    const context = explained ? "" : v.rationale || "";
+    const context = explained ? "" : shownRationale(v);
     memo(this, "context", this.contextBody, !!context, context, box => renderMarkdown(this, box, context, this.app, this.sourcePath), true);
     const editable = this.canEditContext = this.canManage && !explained && !this.isReview;
     this.contextBody.hidden = !context || this.editingContext;
@@ -669,17 +671,18 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   updateDraft(own, v, counted) {
     const { mine } = this, ballot = this.draft = this.actor ? mine.begin("ballot", own) : mine?.ballot?.unsaved ? mine.ballot : null;
-    if (!ballot) { this.ticked = []; return; }
+    if (!ballot) { this.ticked = []; return ""; }
     const allowed = new Set(V.optionIds(v)), over = ["ended", "closed"].includes(this.vote?.phase);
+    let news = "";
     if (this.actor && this.writable) {
-      ballot.noOther = !allowed.has("other");
-      if (ballot.meet(own)) { this.clearBallot(true); this.say(BALLOT_STALE, null, this.ballotStatus, "error"); }
-      if (over && !ballot.written && !ballot.sent.length) ballot.restore();
-      if (ballot.noOther && !ballot.written && ballot.dirty) ballot.answer({ choices: ballot.choices.filter(id => allowed.has(id)) });
+      if (ballot.meet(own)) { this.clearBallot(true); news = BALLOT_STALE; }
+      if (over && !ballot.written && !ballot.saving) ballot.restore();
+      if (ballot.fit(v)) news ||= P.BALLOT_CHANGED;
     }
     this.ticked = (ballot.dirty && !over ? ballot.choices : counted || ballot.base.answer.choices).filter(id => allowed.has(id));
     this.wordingChanged = ballot.dirty && !!ballot.wording && ballot.wording !== V.ballotWording(v);
     if (this.wordingChanged) this.clearBallot(true);
+    return this.wordingChanged && news === P.BALLOT_CHANGED ? "" : news;
   }
 
   ensureBallot(v) {
@@ -820,7 +823,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   returnsToSaved(ballot) { return this.lastDecision?.values.mode !== "multiple" && !ballot.choices.includes("other"); }
   unsavedVote() {
     const ballot = this.draft;
-    return !!ballot?.dirty && !ballot.sent.length && !this.ballotTimer && !this.ballotQueued && this.canVote && !ballot.choices.includes("other") && (!hasConflicts(this.ownBallot) || ballot.resolve);
+    return !!ballot?.dirty && !ballot.saving && !this.ballotTimer && !this.ballotQueued && this.canVote && !ballot.choices.includes("other") && (!hasConflicts(this.ownBallot) || ballot.resolve);
   }
 
   flushQueuedBallot() { if (this.ballotQueued && !this.busy) { this.ballotQueued = false; void this.saveDraft(); } }
@@ -1163,7 +1166,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   cancelEdit() {
-    if (!this.editing || this.mine.definition.sent.length) return;
+    if (!this.editing || this.mine.definition.saving) return;
     this.mine.definition = null;
     this.refresh();
     this.editButton?.focus?.();

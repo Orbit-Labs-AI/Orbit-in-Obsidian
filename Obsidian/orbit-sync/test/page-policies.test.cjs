@@ -85,7 +85,7 @@ test("while the rename index cannot catch up, page edits wait locally and are ch
   const s = await team(t), other = "Pages/Other.txt";
   const app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
   t.after(() => moves.dispose());
-  const index = { ready: () => moves.ready, current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  const index = { ready: path => moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: () => moves.current(), trail: (...args) => moves.trail(...args) };
   const bob = device(t, s, { hooks: { moves: () => index } });
   await moves.start();
   assert.equal(await index.current(), true);
@@ -108,6 +108,25 @@ test("while the rename index cannot catch up, page edits wait locally and are ch
   await bob.sync();
   assert.ok(!bob.engine.status().accessError);
   assert.deepEqual([bob.held(), isPublished(s, RENAMED), isPublished(s, OPEN)], [[[RENAMED, "edit", ["alice"]]], false, true]);
+});
+
+test("while a pull that did not get through is still announced, only the pages it moves wait, and before the first read no page does", async t => {
+  const s = await team(t), app = { vault: { adapter: { getBasePath: () => s.bob }, getAbstractFileByPath: () => null } }, moves = new PathMoves({ app, index: null });
+  t.after(() => moves.dispose());
+  const index = { ready: path => moves.isRead(path), leftFrom: path => moves.leftFrom(path), current: () => moves.current(), trail: (...args) => moves.trail(...args) };
+  const bob = device(t, s, { hooks: { moves: () => index } });
+  edit(s, OPEN);
+  await bob.sync();
+  assert.equal(isPublished(s, OPEN), true, "the index has not been read yet");
+  await moves.start();
+  s.commitAs(s.maint, "rename", { [PLAN]: null, [RENAMED]: page() });
+  s.git(s.bob, "fetch", "-q");
+  moves.pullBegins({ target: s.git(s.bob, "rev-parse", "@{upstream}").trim() });
+  await moves.refresh();
+  assert.deepEqual([index.ready(), index.ready(PLAN), index.ready(SHARED)], [false, false, true]);
+  const policies = bob.engine.policies, read = pages => policies.follow({ tracked: policies.tracked, admins: ["maint"], moves: index, pages });
+  await read([SHARED, OPEN]);
+  await assert.rejects(read([SHARED, PLAN]), error => assert.deepEqual([...error.waitingForMoves], [PLAN]) === undefined);
 });
 
 test("what a member writes into the records opens no page: a line of their own does not count, and a change of somebody else's file stays on the device", async t => {
@@ -157,6 +176,23 @@ for (const changed of [false, true]) test("a store move " + (changed ? "holds a 
   await bob.sync();
   await bob.sync();
   assert.deepEqual([!!s.remoteText(LEGACY), !!s.remoteText(ALICES), !!s.remoteText(MARKER), isPublished(s, PLAN)], [changed, !changed, !changed, false]);
+});
+
+test("the marker of a store move waits while another member's record stays in the old store, so it opens no page", async t => {
+  const s = await team(t);
+  s.commitAs(s.maint, "old layout", { [LEGACY]: s.read(s.maint, ALICES), [ALICES]: null });
+  const bob = device(t, s), own = LEGACY.replace("alice", "bob");
+  s.write(s.bob, MARKER, moved);
+  s.write(s.bob, own, line("bob", OPEN, { priority: "high" }));
+  edit(s, PLAN);
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), isPublished(s, PLAN), !!s.remoteText(own)], [false, false, true]);
+  assert.deepEqual(bob.held().filter(([path]) => path === MARKER), [[MARKER, "create", ["alice"]]]);
+  s.write(s.bob, ALICES, s.read(s.bob, LEGACY));
+  await bob.sync();
+  await bob.sync();
+  assert.deepEqual([!!s.remoteText(MARKER), !!s.remoteText(ALICES), isPublished(s, PLAN)], [true, true, false], "its exact copy in the new store takes its place");
 });
 
 test("a decision on a restricted page is published, but a later edit of the prose is not", async t => {

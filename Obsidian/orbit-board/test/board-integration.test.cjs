@@ -230,6 +230,72 @@ test("the vote opened once more keeps its unsaved words, and an older draft of i
   assert.deepEqual([f.view.activeDetail?.id, h.plugin.modals.size, undo().length, h.device.counts.mutate], [shown()[0].id, 1, 0, 0]);
 });
 
+test("Undo of one vote in the Board does not cost the unsaved words of the vote that is open there", async t => {
+  const board = await boardWithVote(t), { h, f, settle, undo, shown, open, press } = board, { read, write } = UNSAVED.context;
+  const other = await h.decision({ title: "Which city?" }, "22222222-2222-4222-8222-222222222222");
+  const state = () => [shown().map(child => [child.id, read(child)]), undo().length];
+  write(h, open(), "第一个投票的背景");
+  f.view.openDetail("decision", other);
+  await settle();
+  write(h, shown()[0], "第二个投票的背景");
+  await press();
+  assert.deepEqual(state(), [[[board.id, "第一个投票的背景"]], 1]);
+  await press();
+  assert.deepEqual(state(), [[[other, "第二个投票的背景"]], 1]);
+});
+
+test("closing the Board's tab during a save offers the words again only when that save fails", async t => {
+  for (const fails of [true, false]) {
+    const { h, f, id, settle, undo, shown, open, press } = await boardWithVote(t), { read, write } = UNSAVED.context;
+    const child = open(), gate = h.device.holdNextWrite();
+    write(h, child, "关闭时正在保存");
+    h.click(child.contextSave);
+    await settle();
+    await f.view.onClose();
+    await settle();
+    assert.equal(undo().length, 0, "the save decides");
+    if (fails) gate.reject(new Error("EBUSY: resource busy or locked, rename")); else gate.resolve();
+    await settle();
+    await settle();
+    assert.deepEqual([undo().length, h.api.get("decision", id).values.rationale], fails ? [1, "Saved background"] : [0, "关闭时正在保存"]);
+    if (!fails) continue;
+    await f.view.onOpen();
+    await press();
+    assert.deepEqual(shown().map(read), ["关闭时正在保存"]);
+  }
+});
+
+for (const [when, closed] of [["has closed", true], ["closes a moment later", false]]) test(`closing the window of its own that holds the Board offers the unsaved words in the main window when that window ${when}, and an update waits no longer than for this offer`, async t => {
+  const { h, f, settle, undo, shown, open } = await boardWithVote(t), { read, write } = UNSAVED.context, popout = f.doc.defaultView, { document } = globalThis;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  globalThis.document = h.doc;
+  t.after(() => { if (document === undefined) delete globalThis.document; else globalThis.document = document; });
+  const inMain = () => { h.env.flushFrames(); return h.doc.querySelectorAll(".orbit-ui-toast:not(.is-leaving) [data-action=\"toast-action\"]"); };
+  for (const taken of [true, false]) {
+    write(h, open(), "未保存的内容");
+    const closing = f.view.onClose();
+    popout.closed = closed;
+    await closing;
+    await settle();
+    popout.closed = true;
+    t.mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual([inMain().length, h.plugin.hasUnsavedWork()], [1, true]);
+    popout.closed = false;
+    await f.view.onOpen();
+    if (taken) {
+      h.click(inMain()[0]);
+      await settle();
+      await settle();
+      assert.deepEqual(shown().map(read), ["未保存的内容"]);
+      write(h, shown()[0], "");
+      f.view.closeDetail();
+    } else h.env.tick(11000);
+    assert.deepEqual([inMain().length, h.plugin.hasUnsavedWork()], [0, false]);
+  }
+  assert.equal(h.device.counts.mutate, 0);
+});
+
 test("a Board that moves to another window takes the unsaved words along and leaves no Undo behind", async t => {
   const { h, f, settle, undo, shown, open, showBoard } = await boardWithVote(t);
   UNSAVED.context.write(h, open(), "未保存的内容");

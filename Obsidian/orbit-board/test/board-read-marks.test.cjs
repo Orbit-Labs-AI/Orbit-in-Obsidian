@@ -12,7 +12,11 @@ function notifyWith(f, section, rows, extra = {}) {
   const read = [];
   const counts = { actor: "alice", todo: {}, activity: { [section]: Object.keys(rows).length }, keys: { [section]: Object.keys(rows) }, rows: { [section]: rows } };
   f.app.plugins.plugins["orbit-notify"] = {
-    api: { version: 1, sections: () => counts, markRead: async (ids, value) => { read.push([...ids, value]); return { updated: ids.length }; }, ...extra },
+    api: { version: 1, sections: () => counts, markRead: async (ids, value, { actor } = {}) => {
+      if (actor && actor !== f.identityApi.getActor()) throw new Error("Identity changed. Refresh before acting on notifications.");
+      read.push([...ids, value]);
+      return { updated: ids.length };
+    }, ...extra },
   };
   return read;
 }
@@ -127,6 +131,17 @@ test("A link acknowledges only the notification rows visible when the picker ope
   await f.lists[0].run(f.task.id);
   await f.settle();
   assert.deepEqual(f.read, [["row-1", true]]);
+});
+
+test("A link that the folder's rules refuse after the list opened tells the member who is in charge", async t => {
+  const f = await mentionFixture(t);
+  await f.press("link-to-task");
+  f.identityApi.access = { can: () => ({ ok: false, reason: "folder", owners: ["bob"], enforced: true }) };
+  await f.lists[0].run(f.task.id);
+  await f.settle();
+  assert.match(f.lists[0].error.textContent, /@bob/);
+  assert.equal(f.lists[0].error.hidden, false);
+  assert.deepEqual(f.read, []);
 });
 
 test("After a failed link the mention stays unread until its source opens successfully", async t => {

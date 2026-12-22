@@ -42,12 +42,12 @@ test("a shallow clone names the missing history instead of asking a maintainer t
   const engine = deviceEngine(dir, git);
   const { config } = configSyncFor(dir, { git, login: "carol", engine });
   await config.readSync();
-  const message = config.problems.get("sync") || "";
+  const problems = [...config.problems];
   await config.saveTrustMemo();
   config.stop();
   assert.equal(config.sync, null);
-  assert.equal(config.syncError?.error, "untrusted");
-  assert.match(message, /git fetch --unshallow/);
+  assert.equal(config.syncError?.error, "unreadable");
+  assert.deepEqual(problems.map(([key, text]) => [key, /git fetch --unshallow/.test(text)]), [["maintainer-history", true]]);
   s.git(dir, "fetch", "-q", "--unshallow");
   trust.clearTrustCaches();
   const reopened = configSyncFor(dir, { git, login: "carol", engine }).config;

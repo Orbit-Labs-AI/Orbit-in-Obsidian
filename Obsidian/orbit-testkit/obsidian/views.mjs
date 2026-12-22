@@ -1,4 +1,4 @@
-import { createEditor } from "./editor.mjs";
+import { createEditor, lf } from "./editor.mjs";
 import { describeView, printsAs } from "../print.mjs";
 
 export const SAVE_DELAY = 2000;
@@ -12,6 +12,11 @@ function span(base, text) {
 }
 
 function mergeDisjoint(base, draft, outside) {
+  base = lf(base);
+  draft = lf(draft);
+  outside = lf(outside);
+  if (draft === base || draft === outside) return outside;
+  if (outside === base) return draft;
   const a = span(base, draft), b = span(base, outside);
   if (a.start === b.start || (a.start < b.end && b.start < a.end)) throw new Error("Overlapping edits need a merge function in the test host");
   const offset = a.start < b.start ? 0 : outside.length - base.length;
@@ -128,21 +133,19 @@ export function createViewClasses(vault, { notice = () => {}, merge = mergeDisjo
       this.loadFileInternal(file, false).catch(error => clock.setTimeout(() => { throw error; }, 0));
     }
     async loadFileInternal(file, initial) {
-      let text = file.saving ? await vault.cachedRead(file) : await vault.read(file);
+      const outside = file.saving ? await vault.cachedRead(file) : await vault.read(file);
       const previous = this.lastSavedData;
-      this.lastSavedData = text;
-      if (!initial && previous) {
-        if (previous === text) return;
-        if (this.dirty) {
-          const draft = this.getViewData();
-          if (draft === text) return;
-          if (draft !== previous && this.isPlaintext) {
-            text = merge(previous, draft, text);
-            notice("File changed: " + file.path);
-          }
+      if (!initial && previous === outside) return;
+      const draft = !initial && previous !== null && this.dirty ? this.getViewData() : null;
+      if (draft !== outside) {
+        let text = outside;
+        if (draft !== null && draft !== previous && this.isPlaintext) {
+          text = merge(previous, draft, outside);
+          notice("File changed: " + file.path);
         }
+        this.setData(text, initial);
       }
-      this.setData(text, initial);
+      this.lastSavedData = outside;
     }
     setData(text, initial) {
       if (this.data === text && !initial) return;

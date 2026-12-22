@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 import { forAll } from "../../orbit-testkit/random.mjs";
 
-const { mergeFile } = createSandbox({}).source("orbit-sync/src/merge.js");
+const { mergeFile, mergeText } = createSandbox({}).source("orbit-sync/src/merge.js");
 const SEED = 20261223, TRIALS = 1500;
 const text = list => list.map(line => `${line}\n`).join("");
 const rows = value => value.split("\n").slice(0, -1);
@@ -174,6 +174,17 @@ test("deleting an item and rewriting it in the same gap keeps ours and records t
   for (const [left, right] of [[[], [replacement]], [[replacement], []]]) {
     const record = asks(["# 交付", old, "# 其他"], ["# 交付", ...left, "# 其他"], ["# 交付", ...right, "# 其他"]);
     assert.deepEqual([record.base, record.ours, record.theirs], [text([old]), text(left), text(right)]);
+  }
+});
+
+test("a paragraph that one member rewrites and the other removes with its blank line stays apart from its neighbours, and the record gives exactly what the other member wrote", () => {
+  const places = [[[], ["", "第二段。"]], [["第一段。", ""], ["", "第二段。"]], [["第一段。", ""], []], [["# 分工", ""], ["", "# 其他"]], [["- 报价", "- 合同", ""], []], [["- 报价", ""], ["", "", "- 合同"]]];
+  for (const [before, after] of places) for (const [old, fresh] of [["初稿。", "张三改写了这一段。"], ["Draft one of the plan.", "Draft one of the new plan."]]) {
+    const note = line => [...before, line, ...after], without = after.length ? [...before, ...after.slice(1)] : before.slice(0, -1);
+    for (const [ours, theirs] of [[note(fresh), without], [without, note(fresh)]]) {
+      const record = asks(note(old), ours, theirs), merged = text(ours);
+      assert.equal(merged.slice(0, record.from) + record.theirs + merged.slice(record.to), text(theirs));
+    }
   }
 });
 
@@ -355,6 +366,24 @@ test("a file of more lines than a call takes arguments merges like any other", (
   const result = merge(text(base), text(ours), text(theirs), "Data/list.csv");
   assert.equal(result.conflicts.length, 0);
   assert.ok(result.text === text(ours.with(last, theirs[last])), "both changes are in, and nothing else changed");
+});
+
+test("the text of a conflict is what each side wrote: a last line without a line end gets none, and a line inside keeps its own", () => {
+  const passage = (...sides) => { const { text: own, conflicts } = mergeText(...sides); return [own, ...conflicts.map(({ from, to, ours, theirs }) => [own.slice(from, to), ours, theirs])]; };
+  const [old, today, tomorrow] = ["Call the printer", "Call the printer today", "Call the printer tomorrow"];
+  assert.deepEqual(passage(old, today, tomorrow), [today, [today, today, tomorrow]]);
+  assert.deepEqual(passage(`Plan\n\n${old}`, `Plan\n\n${today}`, `Plan\n\n${tomorrow}\n`), [`Plan\n\n${today}`, [today, today, `${tomorrow}\n`]]);
+  assert.deepEqual(passage(`${old}\n\nEnd`, `${today}\n\nEnd`, `${tomorrow}\n\nEnd`), [`${today}\n\nEnd`, [`${today}\n`, `${today}\n`, `${tomorrow}\n`]]);
+});
+
+test("the only line of a text takes the words of both sides, however short it is, as long as each side kept its old words", () => {
+  for (const [old, mine, other, both] of [["Task 1", "急：Task 1", "Task 1，周五前", "急：Task 1，周五前"], ["买菜", "买菜做饭", "明天买菜", "明天买菜做饭"], ["Buy milk\n", "Buy milk today\n", "Please buy milk\n", null]]) {
+    for (const [ours, theirs] of [[mine, other], [other, mine]]) {
+      const { text: own, conflicts } = mergeText(old, ours, theirs);
+      assert.deepEqual([own, conflicts.length], both ? [both, 0] : [ours, 1]);
+    }
+  }
+  assert.deepEqual([mergeText("Task 1", "Buy milk", "Task 1，周五前")].map(({ text: own, conflicts }) => [own, conflicts.length]), [["Buy milk", 1]], "a line that was replaced takes nothing in");
 });
 
 test("both fill one empty item: both texts stay; line ends follow ours", () => {

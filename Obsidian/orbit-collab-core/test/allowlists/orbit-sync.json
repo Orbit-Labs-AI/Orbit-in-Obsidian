@@ -15,9 +15,6 @@
     "orbit-sync/src/config-sync.js": [
       "more than 1000 lines"
     ],
-    "orbit-sync/src/engine-access.js": [
-      "more than 1000 lines"
-    ],
     "orbit-sync/src/engine.js": [
       "more than 1000 lines"
     ],

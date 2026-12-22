@@ -114,8 +114,8 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     }
     case "review.list": return plugin.reviewService.list();
     case "review.timeline": return plugin.reviewService.timeline(args.path);
-    case "review.revised": await plugin.access?.ready?.(); return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
-    case "review.request": await plugin.access?.ready?.(); return plugin.reviewService.request(args.path);
+    case "review.revised": return plugin.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
+    case "review.request": return plugin.reviewService.request(args.path);
     case "journal.receipts": try { await plugin.thaw({ hidden: true }); } catch {} return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
@@ -215,7 +215,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "lifecycle.log": return (await lifecycleMonitor(plugin)).log({ since: args.since ?? "", limit: args.limit ?? 100, device: args.device ?? "" });
     case "document.archive": return (await ref()).apply({ action: "archive", paths: args.paths, choices: choices(), to: args.to ?? "", dryRun: dry(), agent: args.agent ?? null });
     case "document.delete": return (await ref()).apply({ action: "delete", paths: args.paths, choices: choices(), dryRun: dry(), agent: args.agent ?? null });
-    case "document.restore": return (await ref()).restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: dry() });
+    case "document.restore": return (await ref()).restore({ path: args.path ?? "", operation: args.operationId ?? "", accept: args.accept ?? [], dryRun: dry() });
     default: throw coded(t("Unknown Identity request operation."), "ORBIT_REQUEST_UNKNOWN_OPERATION");
   }
 }

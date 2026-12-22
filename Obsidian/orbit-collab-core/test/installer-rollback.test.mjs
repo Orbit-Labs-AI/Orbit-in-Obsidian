@@ -135,6 +135,33 @@ describe("the one-step installer for macOS and Linux, disturbed halfway", { skip
     assert.deepEqual(tree(target), { ".obsidian": { ...before[".obsidian"], [LIST]: "someone else" } }, out);
   });
 
+  for (const [cause, interrupt] of [["a hang-up", 'kill -HUP "$(cat "$HOME/main")"'], ["a failed move", "exit 1"]]) {
+    it("restores every file when the terminal hangs up just as rollback starts after " + cause, async t => {
+      const { root, release, shellInstaller, vault } = shellInstallation(t);
+      const target = vault("closed window", FEW), before = tree(target);
+      const setup = path.join(root, "hang-up.sh");
+      writeFileSync(setup, [
+        "trap() {",
+        '  if [[ -z "$1" && -f "$HOME/failed" && ! -f "$HOME/second" ]]; then',
+        '    : > "$HOME/second"; echo "hang-up at rollback" >&2; kill -HUP "$$"',
+        "  fi",
+        '  builtin trap "$@"',
+        "}", "",
+      ].join("\n"));
+      const { code, out } = await shellInstaller("closed", ["--offline", release, "--vault", target], {
+        env: { BASH_ENV: setup },
+        commands: { mv: [
+          '/bin/mv "$@" || exit 1',
+          'case "$last" in */plugins/orbit-board/main.js) if [ ! -e "$HOME/failed" ]; then : > "$HOME/failed"; ' + interrupt + "; fi;; esac",
+        ] },
+      });
+      assert.notEqual(code, 0, out);
+      assert.match(out, /hang-up at rollback/);
+      assert.deepEqual(tree(target), before, out);
+      assert.match(out, /the previous installation was restored/);
+    });
+  }
+
   it("goes on putting the vault back when Ctrl+C is pressed again meanwhile", async t => {
     const { release, shellInstaller, vault } = shellInstallation(t);
     const target = vault("impatient", ["orbit-identity", "orbit-board"]), before = tree(target);

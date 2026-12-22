@@ -141,8 +141,6 @@ const mkHero = (p, live = false) => {
 
 function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = "" }) {
   const setl = mode === "settle", ch = new Map(), del = action === "delete", attC = del ? ALL_C : ARC_C;
-  impact.items.forEach(i => { if (!i.fixed) ch.set(i.key, i.choice); });
-  impact.attachments.collected.forEach(a => { if (!a.locked) ch.set("attachment:" + a.key, a.choice); });
   if (setl && !impact.items.length && !impact.documents.length) return Promise.resolve(null);
   let cur = impact, tm = null, pend = null, seq = 0, draw = () => {};
   const subj = paths.length === 1 ? _.stem(paths[0]) : t("{count} documents", { count: cur.documents.length });
@@ -231,6 +229,7 @@ function openImpactDialog(svc, { action, paths, impact, mode = "impact", to = ""
           [t("Restorable"), "green", "rotate-ccw", "restore", restHint],
         ];
         for (const p of pills) if (p) tag(ln, p[0], p[1], p[2], p[4] ? { title: p[4] } : undefined).dataset.summary = p[3];
+        if (cur.attachments.unchecked?.length) box.createDiv({ cls: "orbit-ui-field-help", text: t("Orbit could not check {files}, so it will keep the attachments that those canvases might use.", { files: cur.attachments.unchecked.slice(0, 3).join(", ") }) });
         const det = box.createEl("details", { cls: "orbit-lifecycle-details" });
         det.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
         const detail = text => det.createDiv({ cls: "orbit-ui-field-help", text });
@@ -312,7 +311,7 @@ function openRestoreDialog(svc, { path, plan }) {
   const ops = svc.operations().filter(o => (plan?.operations || []).includes(o.id)), moves = _.A(plan?.moves);
   const raw = Array.isArray(plan?.items) ? plan.items : ops.flatMap(o => o.items.filter(i => i.choice === "archive" || i.choice === "delete"));
   const atts = Array.isArray(plan?.attachments) ? plan.attachments : ops.flatMap(o => o.attachments.filter(a => a.done && a.choice === "archive" && a.to));
-  const byK = new Map(), seen = new Set(), pages = moves.reduce((n, x) => n + (x.pages ?? 1), 0);
+  const byK = new Map(), seen = new Set(), moved = moves.reduce((n, x) => n + (x.pages ?? 1), 0), [here, missing, settings] = [plan?.here, plan?.missing, plan?.settings].map(_.A);
   for (const i of raw) {
     const k = i.kind + ":" + i.id;
     if (seen.has(k)) continue;
@@ -327,16 +326,26 @@ function openRestoreDialog(svc, { path, plan }) {
   const backMeta = (to, fr) => [t("Back to {path}", { path: to }), t("now in {path}", { path: fr })];
   return openShell(svc.app, t("Restore {name}", { name: _.stem(path) || _.base(path) || path }), false, {
     dialog: "restore",
-    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: pages }), icon: "archive-restore", variant: "primary" },
+    okOpts: { label: t("Restore {count} page(s) with what went with them", { count: moved + here.length }), icon: "archive-restore", variant: "primary" },
     onConfirm: (m, fin) => { fin(true); m.close(); },
     render: (m, head, body) => {
       const [, ln] = mkHero(head), ro = { cols: "auto minmax(0, 1fr)" };
-      tag(ln, t("{count} page(s) come back", { count: pages }), "green", "archive-restore");
+      if (moved) tag(ln, t("{count} page(s) come back", { count: moved }), "green", "archive-restore");
+      if (here.length) tag(ln, t("{count} page(s) already in place", { count: here.length }), "green", "file-text");
       for (const [k, l] of byK) {
         const [tx, ic] = CAT[KCAT[k]] || [k, "circle"];
         tag(ln, `${l.length} ${t(tx)}`, "gray", ic);
       }
       if (atts.length) tag(ln, t("{count} attachment(s)", { count: atts.length }), "gray", "paperclip");
+      if (settings.length) kit.el(head, "p", "orbit-ui-field-help", t("After this, the earlier permission and priority of {files} apply again.", { files: settings.slice(0, 3).join(", ") + (settings.length > 3 ? " …" : "") }));
+      if (missing.length) kit.el(head, "p", "orbit-ui-field-help", svc.notHere(missing));
+      for (const { path: at, why } of _.A(plan?.unsure)) {
+        if (why === "other" || why === "added") continue;
+        kit.el(head, "p", "orbit-ui-field-help", t({
+          changed: "{path} is not word for word what went. Restore it only if it is the same page.",
+          several: "{path} holds the words of more than one page that went from there. This brings back what went with the last of them.",
+        }[why] || "An earlier Orbit did not record what {path} held. Restore it only if it is the same page.", { path: at }));
+      }
       drawGroup(m, body, "pages", moves, (el, x) => drawRow(el, {
         title: _.stem(x.to) || _.base(x.to), mark: n => tag(n, t("Page"), "green", "file-text"), meta: backMeta(x.to, x.from),
       }), ro);

@@ -7,7 +7,7 @@ status: review
 
 # Identity & Sync Guide
 
-English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
+English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture](../../../agent/orbit-collab/architecture.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.
@@ -62,9 +62,9 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 If you commit with Git yourself, a protected folder name also covers a file with that name. An exception does not let you create a new top-level entry. The optional hook checks mixed case and accented spellings. At a level with a non-ASCII protected name, it can refuse a spelling it cannot compare safely. Check the path in the message with a maintainer.
 
-When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
+When a page gets a new owner, its restriction stays. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again. What a maintainer had restricted, opened or handed over also stays as it was when they hand the role on.
 
-**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**.
+**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**. If somebody renames a page while a colleague deletes it under its old name, the page stays under its new name and keeps its permission and priority.
 
 ### Commit-Time Access Holds Instead of Data Loss
 
@@ -125,6 +125,7 @@ When a note you currently have open receives remote updates during a background 
 - **After a manual or interrupted pull**: Orbit Sync also checks themes and snippets on startup and at the next full sync. If a shallow clone lacks the history needed to verify team settings, run `git fetch --unshallow` in the vault and restart Obsidian. Separate edits do not stop Orbit Sync from restoring a team file. Only three undos of the same change in ten minutes pause that undo.
 - **Local settings**: A team update keeps local changes you just saved, such as excluded folders. After reinstalling a plugin, a maintainer's device restores missing settings from the team instead of sharing the defaults.
 - **If the vault history changes**: A device that knows the maintainers keeps its list if the new history starts with a list from someone it does not recognize. The protected folders, the edit rules and the private folder it knew stay in force meanwhile. Ask a maintainer to check the history before applying updates.
+- **If a new device cannot tell who maintains the team**, for example after a shallow clone: It follows the team's rules as they stand in the vault. Protected files, restricted folders and new top-level folders stay on the device and are not lost, and every other note syncs. The sync status says once what to do.
 
 ### Signed maintainer commits
 
@@ -180,14 +181,14 @@ Every member can keep personal scratch notes, rough drafts, and private referenc
 
 ## Everyday Controls and Pause Workflows
 
-If Orbit Sync cannot read `device.json` at startup, it stays off and leaves your notes and settings in place. Check the file in the Orbit Sync plugin folder, then reload Orbit Sync. Do not delete the file to fix a read error: a new installation starts with sync on.
+If Orbit Sync cannot read this device's settings (`device.json`) when Obsidian starts, sync is off for the moment and your notes stay on this device. It tries again by itself and starts to sync as soon as it can read them. If the file is damaged, for example after a power cut, open Orbit Sync's settings and choose: turn on **Sync this vault with Git**, or click **Keep sync off**. The damaged file is kept beside the new one. Do not delete `device.json` yourself: without it, Orbit Sync takes the device for a new installation and turns sync on.
 
 Most days you never need to touch **Orbit Sync**. The status bar item shows the time of the last sync and turns only while changes are committed, pulled or pushed, not at every background check; while Orbit Sync starts it says **Sync starting**, and it also shows when you are offline with unpushed commits, paused, or holding a file for review. When you need manual control:
 
 - **Sync Now**: Click the status bar item and choose **Sync now**, or run **Orbit Sync: Sync now** from the command palette, to commit, pull and push immediately.
 - **Pause Before Manual Git Work**: Whenever you or a local coding agent plan to run manual `git commit`, `git merge`, or branch operations in a terminal, pause automatic background sync first (via the status bar menu or `sync.pause` on the CLI bridge, defaulting to 60 minutes, up to 7 days) and resume (`sync.resume`) once your terminal work finishes.
 - **While Orbit Changes Many Files**: Archiving, deleting and restoring documents, moving the shared records, cleaning up shared files and similar work waits until **Orbit Sync** has stopped, so your teammates receive the whole change at once. Meanwhile the status bar shows **Sync paused**, its tooltip says what sync is waiting for, and sync goes on by itself afterwards. If sync cannot stop within half a minute, Orbit changes nothing and asks you to try again. Such work never ends a pause you set yourself, and **Resume** never interrupts it.
-- **If Something Stops Half Way**: When Obsidian quits, a plugin reloads or a file is locked in the middle of an archive, a deletion or a restore, Orbit finishes it by itself, at the next start or within minutes. Sync waits until then, so your teammates never receive half of it. A move of the shared records or a compaction of the task history that stopped half way has to be done again. The sync status says what was not finished, and **Resume** shares the files as they are now.
+- **If Something Stops Half Way**: When Obsidian quits, a plugin reloads or a file is locked in the middle of an archive, a deletion or a restore, Orbit finishes it by itself, at the next start or within minutes. Sync waits until then, so your teammates never receive half of it. If Orbit cannot tell what became of a page, for example one that was just on its way to the system trash, it says so and sync goes on; **Try again ({count})** in **Rebuild caches and clean up** then finishes the deletion. A move of the shared records or a compaction of the task history that stopped half way has to be done again. The sync status says what was not finished, and **Resume** shares the files as they are now. Orbit then goes on trying to finish it, but sync no longer waits for it.
 - **Two Obsidians on One Vault Folder**: They sync one after the other, and the one that waits says so in its sync status.
 - Switching sync off: When you switch **Orbit Sync** off on a device, or let Obsidian Git sync it, nothing you type afterwards is sent by **Orbit Sync**, also when a sync was still running. Your text stays in your notes and syncs once you switch it on again.
 

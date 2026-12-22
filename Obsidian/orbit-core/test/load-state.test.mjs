@@ -148,6 +148,12 @@ describe("load state: an indicator always ends (contract section 5)", () => {
     assert.ok(error instanceof Error);
   });
 
+  it("a load that ran out of time carries the sentence for the reader itself, so whoever shows its message says it in the reader's language", () => {
+    const { source } = loader.createSandbox({}), { t, configureI18n } = source("orbit-core/runtime/i18n.js");
+    configureI18n({ language: "zh-CN", catalogs: [source("orbit-core/locales/shared/loading.js")] });
+    assert.equal(t(source("orbit-core/ui/load-state.js").loadTimeoutError(250).message), "加载用时过长。");
+  });
+
   it("a superseded request never changes phase, value or busy, and its signal is aborted", async () => {
     const { state, seen } = harness();
     const { run, calls } = controlledRun();

@@ -54,29 +54,50 @@ function obsidianCommentMarks(line) {
 const startsObsidianComment = line => /^\s*%%/.test(String(line ?? ""));
 
 const ITEM_PREFIX = /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
-const QUOTE = /^ {0,3}>[ \t]?/;
+const QUOTE = /^ {0,3}> ?/;
+const TAB = 4;
 const indentOf = text => /^[ \t]*/.exec(text)[0].length;
+const columnAfter = (column, char) => column + (char === "\t" ? TAB - column % TAB : 1);
+const columnsOf = text => Array.from(text).reduce(columnAfter, 0);
+function takeColumns(text, width) {
+  let at = 0, columns = 0;
+  while (columns < width && (text[at] === " " || text[at] === "\t")) columns = columnAfter(columns, text[at++]);
+  return { columns, rest: text.slice(at) };
+}
+const isDeep = text => takeColumns(text, TAB).columns === TAB;
 function inContainers(line, scope) {
-  let rest = line, count = 0;
+  const levels = [];
+  let rest = line;
   for (const level of scope) {
     if (level === ">") {
       const quote = QUOTE.exec(rest);
       if (!quote) break;
       rest = rest.slice(quote[0].length);
+      levels.push(level);
     } else {
-      const indent = indentOf(rest.slice(0, level));
-      if (indent < level && indent < rest.length && !(indent && scope[count + 1] === ">" && rest[indent] === ">")) break;
-      rest = rest.slice(Math.min(indent, level));
+      const inner = takeColumns(rest, level), least = Math.min(level, TAB);
+      if (inner.columns < least && inner.rest && !(inner.columns && scope[levels.length + 1] === ">" && inner.rest[0] === ">")) break;
+      rest = inner.rest;
+      levels.push(rest ? Math.min(level, Math.max(least, inner.columns)) : level);
     }
-    count++;
   }
-  return { rest, count };
+  return { rest, levels };
+}
+const OWN_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
+const OWN_BLOCK = /^ {0,3}(?:>|%%(?!.*%%)|<!--(?!.*-->))/;
+const hasText = line => /[^\s>]/.test(line);
+function leaves({ rest, levels }, scope, above, open) {
+  if (levels.length === scope.length) return false;
+  return scope.includes(">", levels.length) || !hasText(above) || !rest.trim() || OWN_START.test(rest) || (!open && OWN_BLOCK.test(rest));
 }
 function blockTracker() {
   let scope = [], open = null;
-  return line => {
-    let { rest, count } = inContainers(line, scope);
-    if (count < scope.length) { scope = scope.slice(0, count); open = null; }
+  return (line, above) => {
+    const inside = inContainers(line, scope), left = leaves(inside, scope, above, open);
+    if (left) open = null;
+    if (left || inside.levels.length === scope.length) scope = inside.levels;
+    const outer = scope.length;
+    let { rest } = inside;
     if (open) {
       const fenceClose = isFenceClose(rest, open);
       if (fenceClose) open = null;
@@ -85,21 +106,26 @@ function blockTracker() {
     for (;;) {
       const quote = QUOTE.exec(rest), marker = quote || ITEM_PREFIX.exec(rest);
       if (!marker) break;
-      scope.push(quote ? ">" : marker[1].length);
+      scope.push(quote ? ">" : columnsOf(marker[1]));
       rest = rest.slice(marker[0].length);
     }
     const code = parseFenceOpen(rest);
     if (!code) return { scope, content: rest };
     open = {
       ...code, kind: "code", marker: code.char.repeat(code.length), info: code.info.trim(),
-      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(count).some(level => level !== ">"),
+      scope: scope.slice(), indent: indentOf(rest), itemStart: scope.slice(outer).some(level => level !== ">"),
     };
     return { code: { open, fenceOpen: true, fenceClose: false } };
   };
 }
 function fenceTracker() {
   const track = blockTracker();
-  return line => track(line).code || null;
+  let above = "";
+  return line => {
+    const { code = null } = track(line, above);
+    above = line;
+    return code;
+  };
 }
 function scanComments(content, offset, scope, start, open, f) {
   const first = indentOf(content);
@@ -109,7 +135,7 @@ function scanComments(content, offset, scope, start, open, f) {
       if (content[at] === "`") { at = codeSpanEnd(content, at); continue; }
       const html = content.startsWith("<!--", at);
       if (!html && !content.startsWith("%%", at)) { at++; continue; }
-      open = { kind: html ? "html" : "comment", start, scope, inline: at !== first };
+      open = { kind: html ? "html" : "comment", start, scope: scope.slice(), inline: at !== first };
     }
     const html = open.kind === "html", close = html ? "-->" : "%%";
     const end = content.indexOf(close, at + (open.start === start ? html ? 4 : 2 : 0));
@@ -126,28 +152,42 @@ function scanComments(content, offset, scope, start, open, f) {
   return open;
 }
 const breaksInlineComment = text => !text.trim() || parseFenceOpen(text) || isMathFenceLine(text) || /^ {0,3}(?:<!--|%%[ \t]*\S)/.test(text);
+function endsAbove(open, inside, above) {
+  if (open.kind === "indented") return Boolean(inside.rest.trim()) && !isDeep(inside.rest);
+  return leaves(inside, open.scope, above, open) || Boolean(open.inline && breaksInlineComment(inside.rest));
+}
 function lineClassifier() {
   const track = blockTracker();
-  let open = null, index = 0;
+  let open = null, index = 0, line = "", indented = false;
   return raw => {
-    const i = index++, line = String(raw ?? "").replace(/\r$/, "");
+    const i = index++, above = line;
+    line = String(raw ?? "").replace(/\r$/, "");
     const f = { protected: false, inFence: false, inMath: false, inComment: false, hidden: false, isFenceEdge: false, open: null };
     const inside = open && inContainers(line, open.scope);
-    if (open && (inside.count < open.scope.length || (open.inline && breaksInlineComment(inside.rest)))) open = null;
-    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line);
+    if (open && endsAbove(open, inside, above)) open = null;
+    const { scope, content, code } = open ? { scope: open.scope, content: inside.rest } : track(line, above);
     if (code) {
       if (code.fenceOpen) code.open.start = i;
       f.inFence = f.protected = true;
       f.isFenceEdge = code.fenceOpen || code.fenceClose;
       return Object.assign(f, code);
     }
-    const offset = line.length - content.length;
+    const offset = line.length - content.length, text = content.trim();
     f.stripped = content;
+    if (text) indented = isDeep(content) && (indented || !hasText(above));
+    if (!open && indented && (parseFenceOpen(text) || isMathFenceLine(text))) open = { kind: "indented", start: i, scope: scope.slice(), fence: parseFenceOpen(text) };
+    if (open?.kind === "indented") {
+      const { fence, start } = open;
+      if (fence ? start < i && isFenceClose(text, fence) : mathClose(text, start < i ? 0 : 2) >= 0) open = null;
+      f.inFence = f.protected = true;
+      f.open = open;
+      return f;
+    }
     if (open?.kind === "math" || (!open && isMathFenceLine(content))) {
       f.inMath = f.protected = true;
       const close = mathClose(content, open ? 0 : content.indexOf("$$") + 2);
       if (close < 0) {
-        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope }; }
+        if (!open) { f.fenceOpen = f.isFenceEdge = true; open = { kind: "math", start: i, scope: scope.slice() }; }
         f.open = open;
         return f;
       }
@@ -195,6 +235,6 @@ function fencedBlocks(text) {
 }
 
 module.exports = {
-  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS, takeColumns, parseFenceOpen, isFenceClose, isMathFenceLine, opensMathBlock, closesMathBlock,
   codeSpanEnd, obsidianCommentMarks, startsObsidianComment, lineClassifier, scanLineProtection, mathClose, fenceTracker, unquoteFenceLine, fenceOpener, fenceCloses, fenceLeft, fencedBlocks,
 };

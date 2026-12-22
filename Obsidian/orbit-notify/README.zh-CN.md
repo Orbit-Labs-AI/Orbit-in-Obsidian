@@ -1,30 +1,32 @@
+---
+added: 2026-10-20
+updated: 2026-12-23
+---
+
 # Orbit Notify
 
-[English](README.md) | 简体中文 · [功能全景手册](../../docs/human/zh-CN/orbit-collab/features.md) · [协作工作流指南](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) · [协议规范（英文）](../orbit-collab-core/CONTRACT.md) · [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) | 简体中文
 
-**Orbit in Obsidian 团队协作版**（`0.1.0-dev.20`）的右侧通知收件箱、系统原生横幅、全屏团队动态面板与六维十二组件团队活跃度统计仪表盘。
+Orbit Notify 告诉每位成员什么事在等他处理，有什么和他有关的新消息：任务、投票、审阅、提及、评论、修改和通知，都在右侧栏的收件箱里，并弹出系统横幅。它的**团队动态**标签页显示整个团队做了什么，并附有统计。所有内容都来自成员自己电脑上的记录和 Git 历史，没有服务器。
 
-## 核心能力
+它是 Orbit in Obsidian 团队版的 10 个插件之一，只在电脑上运行。它需要 Orbit Identity。任务、投票和通知在 Orbit Board 里打开，讨论在 Orbit Comments 里打开；冲突来自 Orbit Sync，拉取请求来自 Orbit Projects。
 
-- **与看板 1:1 对齐的分区收件箱（`OC-37 B`、`OC-38 B`）**：**任务**、**决策**、**审阅**、**提及**、**讨论** 与 **通知** 六大核心分区与 Orbit Board 严格对齐，同时保留置顶的 **冲突与升级** 与独立的 **修改** 分区（点击直达 **ChangesView**）。
-- **重新发送本页提及**：有权限的成员可以用一条页面评论再次提醒正文里提到的人，不改动笔记或属性。
-- **直达详情路由与跨设备状态（`OC-39`）**：点击任务或决策直接定位至 Orbit Board 内嵌详情面板；已读水位、推迟、归档与动态浏览进度经 `AccountState` 无冲突跨设备同步；已读标记保留 30 天，更早的条目一律算作已读，读过的动态不会再作为新动态出现。启动时若文件被占用，Notify 会等到读出原有记录，不会把收件箱当成第一次使用。无论哪台设备的文件暂时读不到，收件箱都会保留已显示的列表，稍后自动重试。退出 Obsidian 时也会保存刚改过的标记。
-- **可控系统横幅与团队公告**：支持带正文隐私开关的桌面端原生横幅、多发送者与 Agent 定向寻址通知，以及维护者发布的版本升级提示。
-- **团队动态与六维统计仪表盘**：智能去重本地 Git 活动生成全屏团队动态时间线，并基于受 `.gitignore` 保护的本机增量缓存（`stats-cache/days-v1.json`）绘制六维活跃度十二类纯 SVG 统计组件。
-- **本机文件被占用**：如果本机的收件箱或读取进度文件重试后仍被占用，Notify 会暂停投递，保留原有记录。请在文件解除占用后重启 Obsidian。
-- **完整的页面审阅标题**：审阅列表完整显示笔记标题，并随侧栏宽度自动换行。
-- **在收件箱里投票**：如果选票保存前收到了对问题或选项的修改，待办会显示新内容，不会归档。请看过后重新选择。
-- **在收件箱里回复**：草稿按讨论串暂存在内存中。按 **Esc** 收起草稿，点**取消**才会丢弃。点**发送**后如果失败，草稿还在，焦点仍在按钮上。
-- **复制讨论通知**：在讨论通知上点「复制评论」，可复制整条评论的 Markdown，包括预览未显示的文字。
-- **与 Orbit 看板共用一个标签页**：团队动态和 Orbit 看板共用一个标签页，工具栏最左侧的两个图标用于切换；打开其中任何一个都会复用这个标签页。把**团队动态**标签页拖到另一个窗口，或重新加载 Orbit Notify，都不会把动态标为已看。
+## 相关文档
 
-入门导览会指向功能区的铃铛。如果还不能关闭任务通知，可以在**设置**里查看哪些成员尚需更新。
+- 成员指南：[通知收件箱](../../docs/human/zh-CN/orbit-collab/notifications.md)说明收件箱、横幅和通知，[团队动态与统计](../../docs/human/zh-CN/orbit-collab/activity.md)说明动态清单和统计。
+- 契约：[通知收件箱](../../docs/agent/orbit-collab/contract/notifications.zh-CN.md)规定记录、提醒、标记、横幅和版本发布，[团队动态与统计](../../docs/agent/orbit-collab/contract/activity.zh-CN.md)规定从 Git 读取什么、怎样统计。
+- [更新日志](CHANGELOG.zh-CN.md)。
 
-## 构建与安装
+插件的源码在 `src/`。`notifications.js` 决定什么时候弹横幅、哪些动态合成一张卡片，`notices.js` 规定通知可以包含什么；两者都在 [Orbit Core](../orbit-core/README.zh-CN.md) 的 `collab/` 里。提醒由 [Orbit Collab Core](../orbit-collab-core/README.zh-CN.md) 的 `reminders.js` 算出。
+
+## 构建、测试、安装
+
+在仓库根目录运行：
 
 ```sh
 node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-notify
 bash Obsidian/orbit-notify/install.sh "/path/to/your vault"
 ```
 
-完整说明见 [任务看板、页边批注、决策与通知](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) 与 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+安装脚本会复制 `main.js`、`manifest.json` 和 `styles.css`。之后请在 Obsidian 里启用这个插件。

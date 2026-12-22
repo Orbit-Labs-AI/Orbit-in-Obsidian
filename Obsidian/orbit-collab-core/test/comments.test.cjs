@@ -3,7 +3,9 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const { Journal, newId, project } = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { project, ROOT_OF } = require("../../orbit-core/collab/core-constants");
+const { newId } = require("../../orbit-core/runtime/ids");
 const md = require("../markdown");
 const { captureAnchor, resolveAnchor } = require("../comment-anchor");
 const { CommentsService, discussionTopics } = require("../comments");
@@ -27,7 +29,7 @@ function fixture(entries = { "Notes/a.md": "Before\nA selected passage\nAfter\n"
     validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Blocked/")) throw new Error("Excluded source"); } };
   const workspace = plugin.workspaceService = new WorkspaceService(plugin);
   const comments = plugin.commentsService = new CommentsService(plugin);
-  const journal = plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.sourceFor(values, id) });
+  const journal = plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => workspace.get(id), externalDocument: (values, id) => plugin.commentsService.journalSource(values, id) });
   plugin.mutate = (kind, id, patch, options) => kind === "comment" && (patch.documentId || journal.get(kind, id)?.values.documentId) ? plugin.commentsService.mutate(id, patch, options) : journal.mutate(kind, id, patch, options);
   plugin.api = { version: 1, comments, workspace, getActor: plugin.getActor, getMembers: () => [],
     get: (kind, id) => kind === "task" ? workspace.get(id) || journal.get(kind, id) : journal.get(kind, id),
@@ -123,7 +125,7 @@ test("append guards reject disk drift, unsaved editors, replacement, new exclusi
     const f = fixture(), first = await root(f), before = f.journal.list("comment").length;
     const originalWrite = f.app.vault.adapter.exists; let injected = false;
     f.app.vault.adapter.exists = async p => {
-      if (p.endsWith(".json") && p.startsWith(`${require("../core").ROOT}/`) && !f.files.has(p) && !injected) {
+      if (p.endsWith(".json") && p.startsWith(`${ROOT_OF()}/`) && !f.files.has(p) && !injected) {
         injected = true;
         if (fault === "disk") f.put("Notes/a.md", "Changed after review");
         if (fault === "editor") f.app.workspace.getLeavesOfType = () => [{ view: { file: f.objects.get("Notes/a.md"), editor: { getValue: () => "unsaved" } } }];
@@ -260,20 +262,52 @@ test("source navigation opens duplicates at the last known line and never opens 
   await assert.rejects(f.comments.open(first.id, { source: true }), /unavailable/); assert.equal(opened.length, 2); f.comments.dispose();
 });
 
-test("document source permissions remain separate from contributors and comment ownership", async () => {
-  const raw = `---\n${JSON.stringify({ Author: ["alice"], orbit_owner: "bob", orbit_permission: "owner" })}\n---\nOwned source`;
-  const f = fixture({ "Notes/a.md": raw }); await f.workspace.scan();
-  await assert.rejects(f.comments.capture({ path: "Notes/a.md", expectedHash: md.digest(raw) }), /permission/);
-  f.as("bob"); const first = await root(f, "Notes/a.md", 0, 0); f.as("alice");
-  await assert.rejects(f.comments.add({ topicKind: "document", topicId: first.id, text: "Not allowed", ...f.comments.revision("document", first.id), expectedParentHeads: first.heads }), /permission/);
-  assert.equal(f.journal.list("comment").length, 1); assert.equal(f.files.get("Notes/a.md"), raw); f.comments.dispose();
+test("discussion is open on an owner-only page but changing an existing range still needs permission to edit the page", async t => {
+  const path = "Notes/a.md", raw = `---\n${JSON.stringify({ Author: ["alice"], orbit_owner: "bob", orbit_permission: "owner" })}\n---\nOwned source`;
+  const f = fixture({ [path]: raw });
+  t.after(() => f.comments.dispose());
+  f.plugin.getMembers = () => ["alice", "bob", "carol"].map(id => ({ id }));
+  const first = await root(f, path, raw.indexOf("Owned"), raw.length);
+  const anchor = await f.comments.capture({ path, expectedHash: md.digest(raw), from: raw.indexOf("source"), to: raw.length });
+  const opts = () => options(f, f.journal.get("comment", first.id));
+  assert.equal(f.comments.canWrite("document", first.id), true);
+  assert.equal(f.comments.canChangeRange(first.id), false);
+  assert.equal(f.comments.canHint(first.id), false);
+  await assert.rejects(f.comments.changeRange(first.id, anchor), /may edit/);
+  await assert.rejects(f.comments.reattach(first.id, anchor, opts()), /permission|may edit/);
+  await assert.rejects(f.journal.mutate("comment", first.id, { anchor }, opts()), /permission|may edit/);
+  await assert.rejects(f.comments.mutate(first.id, { range: f.comments.writes.capturedRange(anchor) }, opts()), /permission|may edit/);
+  assert.equal(f.journal.get("comment", first.id).values.anchor.quote, "Owned source");
+  f.as("carol");
+  const reply = await f.comments.add({ topicKind: "document", topicId: first.id, text: "Please check", ...opts(), expectedParentHeads: first.heads });
+  assert.equal(reply.values.owner, "carol");
+  await f.comments.react(first.id, "like", { ...opts(), expectedCommentHeads: first.heads, expectedHeads: [] });
+  assert.equal(f.comments.reactions(first.id).like, 1);
+  await assert.rejects(f.comments.edit(first.id, { text: "Not mine" }, opts()), /owner/);
+  await assert.rejects(f.comments.resolve(first.id, true, opts()), /owner/);
+  f.as("alice");
+  const edited = await f.comments.edit(first.id, { text: "My correction" }, opts());
+  assert.equal(edited.values.text, "My correction");
+  assert.equal((await f.comments.resolve(first.id, true, opts())).values.resolved, true);
+  assert.equal((await f.comments.resolve(first.id, false, opts())).values.resolved, false);
+  await assert.rejects(f.comments.edit(first.id, { text: "Too late" }, {
+    ...opts(), beforeWrite: () => { f.plugin.getMembers = () => [{ id: "bob" }]; },
+  }), /permission|membership/);
+  assert.equal(f.journal.get("comment", first.id).values.text, "My correction");
+  for (const login of ["", "outsider"]) {
+    f.as(login);
+    assert.equal(f.comments.canWrite("document", first.id), false);
+    await assert.rejects(f.comments.capture({ path, expectedHash: md.digest(raw) }), /identity|member/);
+  }
+  assert.equal(f.files.get(path), raw);
+  assert.equal(f.writes.includes(path), false);
 });
 
 test("own document text conflicts remain explicitly resolvable without allowing replies or foreign edits", async () => {
   const f = fixture(), first = await root(f);
   const edited = await f.comments.edit(first.id, { text: "First edit" }, options(f, first));
   const alternate = { schema: 1, id: newId(), entity: "comment", entityId: first.id, actor: "alice", at: new Date().toISOString(), parents: first.heads, patch: { text: "Concurrent edit" } };
-  f.put(`${require("../core").ROOT}/${alternate.id}.json`, JSON.stringify(alternate)); await f.journal.refresh();
+  f.put(`${ROOT_OF()}/${alternate.id}.json`, JSON.stringify(alternate)); await f.journal.refresh();
   const conflicted = f.journal.get("comment", first.id); assert.ok(conflicted.conflicts.text); assert.equal(f.comments.canWrite("document", first.id), true);
   await assert.rejects(f.comments.add({ topicKind: "document", topicId: first.id, text: "Reply", ...f.comments.revision("document", first.id), expectedParentHeads: conflicted.heads }), /changed/);
   await assert.rejects(f.comments.edit(first.id, { text: "Replacement" }, options(f, conflicted)), /resolve/);
@@ -302,6 +336,22 @@ test("native mention service writes require topic/source revisions and deliberat
   await assert.rejects(f.comments.edit(first.id, { text: "Stale" }, revisions), /changed/);
   assert.equal(f.journal.get("comment", first.id).values.text, "Review note"); f.comments.dispose();
 });
+
+for (const [where, quote] of [["a callout that holds only its title", "> [!question] @bob 周五前能定稿吗？"], ["a callout with a body", "> [!question] @bob 周五前能定稿吗？\n> 细节在附件。"], ["a quote", "> @bob 周五前能定稿吗？"], ["a callout that begins with a table", "> [!question] @bob 周五前能定稿吗？\n> | 事项 | 时间 |\n> | --- | --- |\n> | 定稿 | 周五 |"]]) {
+  test("a member can comment more than once on a mention in " + where + ", and the note gets one ID", async t => {
+    const f = fixture({ "Notes/周会.md": "# 周会\n\n" + quote + "\n\n下一段。\n" });
+    t.after(() => f.comments.dispose());
+    await f.workspace.scan();
+    const topic = f.workspace.list().find(record => record.nativeKind === "mention");
+    for (const text of ["周四给你。", "收到。"]) {
+      const comment = await f.comments.add({ topicKind: "task", topicId: topic.id, text, ...f.comments.revision("task", topic.id) });
+      assert.equal(comment.values.taskId, topic.id);
+    }
+    assert.equal(f.journal.list("comment").length, 2);
+    assert.equal(f.files.get("Notes/周会.md").split("orbit-container-id").length, 2);
+    assert.equal(f.workspace.get(topic.id).source.stable, true);
+  });
+}
 
 test("actor-owned reactions toggle like/dislike/neutral without changing another author's comment", async () => {
   const f = fixture(), first = await root(f), original = structuredClone(first);
@@ -347,10 +397,10 @@ test("same-member concurrent reaction roots converge or conflict causally; resol
   const options = { ...f.comments.revision("document", first.id), expectedHeads: [], expectedCommentHeads: first.heads };
   const reaction = await f.comments.react(first.id, "like", options);
   const duplicate = { ...reaction.history[0], id: newId() };
-  f.put(`${require("../core").ROOT}/${duplicate.id}.json`, JSON.stringify(duplicate)); await f.journal.refresh();
+  f.put(`${ROOT_OF()}/${duplicate.id}.json`, JSON.stringify(duplicate)); await f.journal.refresh();
   assert.equal(f.comments.reactions(first.id).like, 1);
   const concurrent = { ...duplicate, id: newId(), patch: { ...duplicate.patch, value: "dislike" } };
-  f.put(`${require("../core").ROOT}/${concurrent.id}.json`, JSON.stringify(concurrent)); await f.journal.refresh();
+  f.put(`${ROOT_OF()}/${concurrent.id}.json`, JSON.stringify(concurrent)); await f.journal.refresh();
   const current = f.journal.get("reaction", reaction.id); assert.equal(current.conflicts.value.length, 3);
   assert.deepEqual(f.comments.reactions(first.id), { like: 0, dislike: 0, own: "neutral", excluded: 1 });
   await assert.rejects(f.comments.react(first.id, "neutral", { ...options, expectedHeads: current.heads }), /resolve/);
