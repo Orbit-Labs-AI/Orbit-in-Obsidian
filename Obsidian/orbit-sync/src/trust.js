@@ -469,7 +469,7 @@ function chainFrom({ graph, touching, blobAt, listOfBlob, loginAt, signed, roste
   const headList = tipForce.length ? intersectLists(tipForce.map(i => versions[i].maintainers)) : [];
   const headBlob = graph.tip ? blobOf.get(graph.tip) : MISSING;
   return Object.freeze({
-    kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify([genesis, versions.map(v => [v.sha, v.maintainers])]), "utf8"))}`, error: null,
+    kind: "chain", key: `chain:${sha256(Buffer.from(JSON.stringify(versions.map(v => [v.sha, v.maintainers])), "utf8"))}`, error: null,
     maintainers: Object.freeze(headList), versions: Object.freeze(versions.map(v => Object.freeze({ sha: v.sha, maintainers: v.maintainers }))),
     headTrusted: tipForce.length > 0 && tipForce.every(i => versions[i].blob === headBlob),
     roster, ambiguous: false, leadsTo: list => [headList, ...beforeOf.values()].some(l => samePeople(l, list)),
