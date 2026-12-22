@@ -77,6 +77,13 @@ describe("member task documents", () => {
     }
   });
 
+  it("an unfinished code example in a list item is closed where it stands, and a finished one stays as it was typed", () => {
+    for (const [text, closer] of [["- step\n\t```js\n\trun", "\n  ```"], ["1. step\n\t~~~\nrun", "\n   ~~~"], ["- step\n\t```js\n\trun\n\t```", ""], ["- step\n  ```js\nrun\n  ```", ""], ["- step\n\t```js\nrun\n\t```\n\nAfter", ""]]) {
+      const raw = tasks.appendTask(documentWith(1), task(2), text);
+      assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(t => t.description), [text + closer, "Notes for task 1\nline two"]);
+    }
+  });
+
   it("a fence on a list marker ends with its item without adding an orphan closer for older readers", () => {
     for (const text of ["- ```sh\n  run", "1. ~~~sh\n   run", "> - ~~~\n>   run"]) {
       const raw = tasks.appendTask(documentWith(1), task(2), text);

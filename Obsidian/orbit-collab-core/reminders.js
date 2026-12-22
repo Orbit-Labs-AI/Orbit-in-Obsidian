@@ -24,7 +24,7 @@ const STORE_FIRST_LOAD_WAIT_MS = 300, HISTORY_LIMIT = 200, HISTORY_DELAY_MS = 10
 const REFRESH_DELAY_MS = 500, BOUNDARY_RECHECK_MAX_MS = 15 * 60000, DIALOG_MAX_ROWS = 200;
 const REMINDERS_CHANGED = "orbit-reminders:changed";
 const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
-const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
+const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed", "orbit-references:changed"]);
 const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
 const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Reviewer", "Author", "orbit_author"]);
 

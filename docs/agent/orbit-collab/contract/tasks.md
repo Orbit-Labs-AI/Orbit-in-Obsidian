@@ -192,6 +192,8 @@ All changes that Board makes, also for other plugins, go through `writeTask`:
 5. The changes of a device are made in the order in which they were asked for. When one concerns several tasks, all are checked before the first is written; if a later one fails, the message says that a part was saved.
 6. A control is locked for the same reason, and with the same words, as the change would be refused.
 
+A dialog of Board with fields belongs to the account that opened it (`showToAuthor` in `orbit-core/collab/open-draft.js`). Another account sees one sentence instead of the fields, and they are there again when the author is back. An account that cannot be read changes nothing. Task details keep the words that are still being typed for each account. If another account closes the dialog, **Undo** stays until the author uses it or somebody dismisses it.
+
 ## Relations
 
 1. A task has one parent (`parentId`), prerequisites (`blockedBy`) and related tasks (`related`). Only what a change adds is checked; taking away is never refused.

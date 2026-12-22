@@ -214,14 +214,15 @@ class DocumentLifecycle {
     }
     return null;
   }
-  status(p) {
+  status(p, record) {
     const fr = typeof p === "string" ? p : "", app = this.app;
     const mk = (state, path, e = null) => ({ state, path, from: fr, at: Number.isFinite(e?.at) ? e.at : null, by: e?.by || null, commit: e?.commit || null });
     const mvSt = x => (archivedPath(x, app) ? "archived" : "moved");
     try {
       if (!fr || this.dead) return mk("unknown", fr);
-      if (has(app, fr)) return mk("live", fr);
-      const way = this.moves?.whereabouts?.(fr) || null, res = way?.at || way?.last;
+      const way = this.moves?.whereabouts?.(fr, record || {}) || null, res = way?.at || way?.last;
+      if (way ? way.state === "here" : has(app, fr)) return mk("live", fr);
+      if (way?.state === "unread" && has(app, fr)) return mk("unknown", fr);
       const found = (x, e) => (way?.state === "unread" && mvSt(x) === "moved" ? mk("unknown", fr) : mk(mvSt(x), x, e));
       if (res && res !== fr) {
         let s = null;

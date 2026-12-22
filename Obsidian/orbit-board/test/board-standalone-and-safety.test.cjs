@@ -201,7 +201,7 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     "<node attr='1'/>",
     "~~~",
   ].join("\n");
-  const escaped = escapeHtmlOutsideCode(md);
+  const escaped = escapeHtmlOutsideCode(md).replaceAll("\u2060", "");
   assert.match(escaped, /&lt;script>alert\(1\)&lt;\/script>/);
   assert.match(escaped, /&lt;img src=x onerror=alert\(2\)>/);
   assert.match(escaped, /&lt;img\nsrc='https:\/\/track\.example\/p\.png'>/);

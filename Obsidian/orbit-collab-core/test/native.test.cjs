@@ -113,6 +113,17 @@ test("giving one item in a quote an ID is no change of its neighbours for the hi
   assert.deepEqual(observedItem(f.service.get(pack.id)), before);
   assert.equal(f.service.get(pack.id).source.linkId, `orbit-${ship.id}`);
 });
+test("checking a to-do or commenting on a mention leaves the code example below it alone when that is indented with Tab", async t => {
+  const example = "\n\t```md\n\t- [ ] Example @bob\n\t```\n", f = fixture({ "Notes/a.md": "- [ ] Ship" + example, "Notes/b.md": "- Ask @bob" + example });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [todo, mention, ...rest] = f.service.list().sort((a, b) => a.source.path.localeCompare(b.source.path));
+  assert.deepEqual([todo.source.path, mention.source.path, rest.length], ["Notes/a.md", "Notes/b.md", 0]);
+  await f.service.updateTask(todo.id, { status: "done" }, { expectedHeads: todo.heads });
+  await f.service.pinTask(mention.id, mention.heads);
+  assert.equal(f.files.get("Notes/a.md"), `- [x] Ship ^orbit-${todo.id}${example}`);
+  assert.equal(f.files.get("Notes/b.md"), `- Ask @bob ^orbit-${mention.id}${example}`);
+});
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
   const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
   const record = f.service.list()[0]; await f.service.pinTask(record.id);
@@ -185,6 +196,14 @@ test("editing a document task keeps its byte order mark and returns the hash the
   assert.match(changed, /^\uFEFF---/);
   assert.equal(result.documentHash, md.digest(changed.slice(1)));
   assert.equal(f.service.list()[0].values.status, "in-review");
+});
+test("dragging the card of a document task changes only its own properties in a page with Windows line ends", async () => {
+  const f = await markedNote("---\r\norbit_kind: document-task\r\norbit_author: alice\r\nreviewed_with: Bob and Carol\r\n---\r\n# Manual\r\n"), [task] = f.service.list();
+  await f.service.updateTask(task.id, { status: "in-progress", rank: 5 }, { expectedHeads: task.heads });
+  const [{ values }] = f.service.list(), changed = f.files.get("Notes/a.md");
+  assert.deepEqual([values.status, values.rank], ["in-progress", 5]);
+  assert.match(changed, /^\uFEFF---\r\n[\s\S]*\r\nreviewed_with: Bob and Carol\r\n[\s\S]*\r\n---\r\n# Manual\r\n$/);
+  assert.doesNotMatch(changed, /[^\r]\n/);
 });
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];

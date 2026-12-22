@@ -248,7 +248,7 @@ function dialogHarness({ clientDelay = null, pulls = [], failPulls = false, fron
   let clientCalls = 0;
   const client = { openPulls: async () => { if (failPulls) throw new Error("offline"); return pulls; } };
   const plugin = {
-    app,
+    app, actor: () => "alice",
     connection: { state: () => ({ login: "alice", connected: true }) },
     projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo" }),
     frontmatterOf: () => frontmatter,
