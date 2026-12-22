@@ -74,7 +74,7 @@ class PagePolicies {
   }
   of(path, text) {
     const page = notePolicy(text, NO_PAGE);
-    if (!page) return this.records.restricts(path) ? CLOSED : null;
+    if (!page || page.owner === null) return this.records.restricts(path, page || {}) ? CLOSED : null;
     const { permission, editors, assignees } = this.records.read(path, page);
     return { owner: page.owner, permission, editors, assignees };
   }

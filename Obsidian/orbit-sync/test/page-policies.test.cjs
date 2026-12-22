@@ -237,6 +237,25 @@ test("YAML comments and legacy JSON keep the committed owner's restriction and t
   assert.match(s.read(s.bob, PLAN), /by bob/);
 });
 
+test("properties that Orbit leaves alone hold back nobody who may change the page: neither its owner, nor anybody once the page is open again", async t => {
+  const s = await team(t), odd = ["tags: [plan] # for the board\n", "tags: [plan]\ntags: [plan]\n", '"@source": web\n'], hers = odd.map((_, i) => `Pages/Hers ${i}.md`), open = [...odd, "Owner: bob\n"].map((_, i) => `Pages/Open ${i}.md`);
+  s.commitAs(s.maint, "pages with unusual properties", {
+    ...Object.fromEntries([...odd.map((more, i) => [hers[i], page("Text\n", more)]), ...[...odd, "Owner: bob\n"].map((more, i) => [open[i], page("Text\n", more)])]),
+    [ALICES]: s.read(s.maint, ALICES) + [...hers, ...open].map(path => line("alice", path, { permission: "owner" })).join("") + open.map(path => line("alice", path, { permission: "team" })).join(""),
+  });
+  const alice = device(t, s, { actor: "alice" });
+  for (const path of hers) edit(s, path, "Text by alice\n");
+  await alice.sync();
+  assert.deepEqual([alice.held(), hers.map(path => isPublished(s, path, /by alice/))], [[], [true, true, true]]);
+  s.write(s.bob, hers[0], page("Text by alice, repaired\n"));
+  await alice.sync();
+  assert.deepEqual([alice.held(), isPublished(s, hers[0], /repaired/)], [[], true]);
+  const bob = device(t, s);
+  for (const path of [...hers.slice(1), ...open]) s.write(s.bob, path, s.read(s.bob, path).replace("Text", "Text by bob"));
+  await bob.sync();
+  assert.deepEqual([bob.held(), open.map(path => isPublished(s, path))], [hers.slice(1).map(path => [path, "edit", ["alice"]]), [true, true, true, true]]);
+});
+
 test("when the committed properties cannot be read, a recorded restriction holds the edit and unrelated pages still sync", async t => {
   const s = await team(t), long = "Pages/Long.md", alias = "Pages/Alias.md";
   s.commitAs(s.maint, "ambiguous and oversized properties", {
