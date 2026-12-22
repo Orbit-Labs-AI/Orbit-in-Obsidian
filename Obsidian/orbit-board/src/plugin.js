@@ -676,12 +676,7 @@ class OrbitBoardView extends ItemView {
     const rows = counts.rows?.[section] || {};
     const ids = [...new Set(keys.flatMap(k => rows[k] || []))];
     if (!ids.length) return null;
-    return () => {
-      void invoke(() => {
-        if (!this.plugin.active || this.plugin.provider()?.getActor() !== actor || pluginApi(this.app, "orbit-notify") !== api || notifyCountsOf(this.app)?.actor !== actor) return;
-        return api.markRead(ids, true);
-      }).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
-    };
+    return () => { void invoke(() => api.markRead(ids, true, { actor })).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section })); };
   }
 
   mentionReadAction(id) {

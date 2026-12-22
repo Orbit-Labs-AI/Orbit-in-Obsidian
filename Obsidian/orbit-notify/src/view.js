@@ -1312,15 +1312,15 @@ class ReminderView extends ItemView {
     const { item, main, top, meta, slot, bar, error, open } = this.cardShell(row, data, {
       cls: `is-todo${snoozed ? " is-snoozed" : ""}${ended || arch ? " is-ended" : ""}`,
       section: arch ? "archived" : todoSection(row) || "tasks", kind: row.kind || "task", read,
-      open: async (_c, e) => { const res = await p.openReminder(actor, row.id, api, row, e); p.markTodos([row.id], true, { quiet: true }); return res; },
+      open: async (_c, e) => { const res = await p.openReminder(actor, row.id, api, row, e); p.settleTodo(actor, row.id); return res; },
     });
     const menu = [], act = fn => this.rowAction(actor, api, error, fn);
-    if (!arch) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => p.markTodos([row.id], !read), read ? "unread" : "read"]);
+    if (!arch) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => act(() => p.markTodos([row.id], !read, { actor }))({}), read ? "unread" : "read"]);
     if (!arch && !ended && row.kind !== "release" && row.kind !== PROVIDED_KIND) {
       menu.push(["Remind in 1 hour", "alarm-clock", () => act(() => p.snooze(row.id, HOUR, actor))({}), "remind-hour"]);
       menu.push(["Remind tomorrow", "alarm-clock", () => act(() => p.snooze(row.id, DAY, actor))({}), "remind-tomorrow"]);
     }
-    const archiveItem = ["Archive", "archive", () => act(() => p.archiveTodos([row.id], data.todo))({}), "archive"];
+    const archiveItem = ["Archive", "archive", () => act(() => p.archiveTodos([row.id], data.todo, actor))({}), "archive"];
     const conflict = row.kind === "sync" && !ended && !arch ? p.syncApi() : null;
     if (typeof conflict?.renderConflict === "function") {
       const box = node(main, "div", undefined, "orbit-notify-conflict");
@@ -1357,7 +1357,7 @@ class ReminderView extends ItemView {
     if (state && facts.review?.incomplete) node(meta, "span", t(revState().HELD_VERDICT_TEXT), "orbit-notify-warning");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e)));
-    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", () => p.restoreTodo(row.id), { variant: "quiet", action: "restore" }); }
+    if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", act(() => p.restoreTodo(row.id, null, actor)), { variant: "quiet", action: "restore" }); }
     else if (!row.held && (!facts.vote?.result?.incomplete || facts.voteRequested)) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();
@@ -1387,7 +1387,7 @@ class ReminderView extends ItemView {
       const run = this.rowAction(actor, api, error, async (ctrl, e) => {
         const others = ctrl ? qsa(bar, "button").filter(o => o !== ctrl && !o.disabled) : [];
         for (const o of others) o.disabled = true;
-        try { if ((await task(ctrl, e)) === false) return; p.markTodos([row.id], true, { quiet: true }); if (archive) p.archiveTodos([row.id], data.todo); }
+        try { if (await task(ctrl, e) !== false) p.settleTodo(actor, row.id, archive ? data.todo : null); }
         finally { for (const o of others) o.disabled = false; }
       });
       if (!button) return (menu.push([label, icon || "arrow-right", () => run({}), id]), null);
@@ -1416,7 +1416,7 @@ class ReminderView extends ItemView {
             try {
               p.pickDue(qs(bar, '[data-action="complete"]') || bar, row, due => this.rowAction(actor, api, error, async () => {
                 await p.setDue(actor, api, row.targetId, due);
-                p.markTodos([row.id], true, { quiet: true });
+                p.settleTodo(actor, row.id);
               })({}));
             } catch (e) { this.sayOn(error, t(e?.message || ERR.unavailable)); }
           }, "due"]);

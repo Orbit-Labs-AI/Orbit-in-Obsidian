@@ -53,7 +53,8 @@ class Navigation {
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(r => r.id === id)) return this.openActivity(actor, id, api);
     const { rows } = await this.snapshot(), res = await this.openReminder(actor, id, api);
-    if (isNews(rows.find(r => r.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
+    if (!isNews(rows.find(r => r.id === id))) this.settleTodo(actor, id);
+    else if (this.accountOf(actor)) this.markActivity([id], true, actor);
     return res;
   }
   async openMention(actor, entry, api, event = null) {
@@ -156,7 +157,7 @@ class Navigation {
     if (target.kind === "task") await this.openTask(target.id);
     else if (target.kind === "decision") await this.openDecision(target.id);
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api, event);
-    if (id && this.activity(actor).some(r => r.id === id && !r.read)) this.markActivity([id], true);
+    if (id && this.activity(actor).some(r => r.id === id && !r.read)) this.markActivity([id], true, actor);
   }
   async openPath(path, line, api, event = null) {
     return openPlace(this.app, { path: this.requirePage(path, api, true), ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
