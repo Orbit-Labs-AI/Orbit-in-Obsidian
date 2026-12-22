@@ -241,7 +241,7 @@ async function lsTreeBlobs(git, tree, paths, options) {
 async function lsTreeNames(git, tree, paths) { return new Set(await listTree(git, tree, ["-r", "--name-only"], paths)); }
 
 function parseMergeTree(raw) {
-  const fields = raw.split("\0"), stages = new Map(), renames = [];
+  const fields = raw.split("\0"), stages = new Map(), renames = [], joined = [];
   let i = 1;
   for (; fields[i]; i++) {
     const m = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(fields[i]);
@@ -260,9 +260,10 @@ function parseMergeTree(raw) {
         return e && Object.keys(e).length === 1 && e[j + 1]?.mode.startsWith("100");
       })) renames.push({ base: paths[0], ours: paths[1], theirs: paths[2] });
     }
+    if (count === 1 && type === "Auto-merging" && !stages.has(fields[i])) joined.push(fields[i]);
     i += count + 2;
   }
-  return { tree: fields[0], stages, renames };
+  return { tree: fields[0], stages, renames, joined };
 }
 
 function parseStatus(raw) {
@@ -325,7 +326,8 @@ async function gitShow(git, spec) {
 }
 
 async function isAncestor(git, a, b) {
-  try { return (await git.run(["merge-base", "--is-ancestor", a, b], { ok: [0, 1, 128] })).code === 0; }
+  const env = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "" };
+  try { return (await git.run(["merge-base", "--is-ancestor", a, b], { ok: [0, 1, 128], env })).code === 0; }
   catch { return false; }
 }
 

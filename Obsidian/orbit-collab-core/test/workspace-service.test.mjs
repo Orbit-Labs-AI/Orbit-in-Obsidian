@@ -932,6 +932,38 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
   assert.equal(f.writes.length, 0);
 });
 
+test("a whiteboard move waits for an unreadable device instead of treating it as an empty layout", async t => {
+  const f = workspaceFixture();
+  t.after(() => f.service.dispose());
+  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const id = core.newId(), at = new Date().toISOString();
+  f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
+  f.failures.read.set(peer, new Error("Busy layout"));
+  const nodes = [{ id, x: 200, y: 96, at, base: null }];
+  await assert.rejects(f.service.setBoardLayout({ nodes }), /Busy layout/);
+  assert.equal(f.writes.length, 0);
+  f.failures.read.delete(peer);
+  const result = await f.service.setBoardLayout({ nodes });
+  assert.equal(result.changed, false);
+  assert.equal(result.conflicts[0].current.x, 88);
+});
+
+test("a whiteboard save checks the team's positions after preparing the layout folder", async t => {
+  const f = workspaceFixture();
+  t.after(() => f.service.dispose());
+  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const id = core.newId(), at = new Date().toISOString();
+  const ensure = f.service.ensureFolder.bind(f.service);
+  f.service.ensureFolder = async p => {
+    await ensure(p);
+    f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
+    f.service.boardFileChanged(peer);
+  };
+  await f.service.setBoardLayout({ nodes: [{ id, x: 200, y: 96, at, base: null }] });
+  assert.equal(f.writes.length, 0);
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 88);
+});
+
 test("the whiteboard layout reads each device file once until it changes, and a save folds without reading the peers again", async () => {
   const boardLayout = require("../board-layout");
   const f = workspaceFixture();
@@ -1208,12 +1240,18 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
   bob.service.dispose();
 });
 
-test("boxes that a member ticks in a colleague's note are brought into the tasks at once, in that member's name", async () => {
-  const alice = await taskDevice("alice");
-  alice.put(BOBS, tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room"));
+test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
+  const alice = await taskDevice("alice"), bob = await taskDevice("bob");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  alice.put(BOBS, ticked);
+  await bob.pull(ticked);
   await alice.service.scan();
   assert.deepEqual([alice.task(), alice.task(ROOM)], [["done", "x", "done", "alice"], ["done", "x", "done", "alice"]]);
+  assert.equal(bob.note(), ticked);
+  await bob.pull(alice.note());
+  assert.equal(bob.note(), alice.note());
   alice.service.dispose();
+  bob.service.dispose();
 });
 
 test("a tick whose own device never finishes it is finished by the note owner's device after two minutes, and by no other", async t => {

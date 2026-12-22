@@ -175,6 +175,15 @@ describe("member task documents", () => {
     assert.equal(tasks.sameTaskBlock(plain, copy(undefined, { due: "2026-08-15" })), false, "other data");
   });
 
+  it("a new title takes the place of the old one in the task's line and never takes away a word typed there", () => {
+    const raw = documentWith(2), line = text => text.match(new RegExp(`^- \\[ \\] (.*) \\^orbit-${id(1)}$`, "m"))[1];
+    const renamed = words => { const next = tasks.updatePersonalTask(raw.replace("- [ ] Task 1 ^", `- [ ] ${words} ^`), id(1), { title: "Release" }); return [line(next), tasks.parsePersonalTasks(next).tasks.find(item => item.data.id === id(1)).data.title]; };
+    for (const [typed, kept] of [
+      ["Task 1", "Release"], ["Task 1 下午请联系林老师", "Release 下午请联系林老师"], ["先看预算：Task 1", "先看预算：Release"],
+      ["联系林老师", "联系林老师"], ["Task 12 and more", "Task 12 and more"], ["Task 1下午", "Task 1下午"], ["Task 1 ✅ 2026-12-23", "Release"],
+    ]) assert.deepEqual(renamed(typed), [kept, "Release"], typed);
+  });
+
   it("appending a task to a large member file parses it once", () => {
     const raw = `${documentWith(3)}${"filler line outside the region\n".repeat(9000)}`;
     assert.ok(raw.length > 262144);
