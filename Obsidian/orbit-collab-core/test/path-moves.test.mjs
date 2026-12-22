@@ -265,6 +265,103 @@ describe("PathMoves", () => {
   });
 });
 
+describe("the places where the page may be that a record names by its path", () => {
+  const A = "Notes/Plan.md", B = "Notes/Plan 2027.md", C = "Notes/Plan 2028.md";
+  const minute = n => T0 + n * 60000;
+  const indexed = async history => {
+    const moves = new PathMoves({ app: appWith(), git: fakeGit(history), index: null });
+    await moves.start();
+    return moves;
+  };
+
+  it("start with the first rename after the record, also when later pages took the name and left it too", async () => {
+    const moves = await indexed([commit(1, [rename(A, B, 1)]), commit(2, [add(A, 2)]), commit(3, [rename(A, C, 2)])]);
+    assert.deepEqual([0, 2, 4].map(at => moves.trail(A, { since: minute(at) })), [[B, C], [C], [A]]);
+    moves.dispose();
+  });
+
+  it("leave out the renames that the writer of the record knew, whatever the clocks say", async () => {
+    const slow = { at: minute(1) - 5 * 60000 }, fast = { at: minute(1) + 5 * 60000 };
+    for (const clock of [slow, fast]) for (const second of [B, C]) {
+      const moves = await indexed([commit(1, [rename(A, B, 1)], clock), commit(2, [rename(A, second, 2)], slow)]), after = gone => moves.trail(A, { since: minute(2), gone });
+      assert.deepEqual([after("")[0], after(sha(1)), after(sha(2))], [B, [second], [A]]);
+      moves.dispose();
+    }
+  });
+
+  it("go by the time alone when the record tells nothing or names a commit that this index does not know, and then as far back as asked", async () => {
+    const moves = await indexed([commit(1, [rename(A, B, 1)]), commit(5, [rename(A, C, 2)])]), slack = 5 * 60000;
+    for (const gone of [null, sha(99)]) {
+      assert.deepEqual([3, 9].map(at => moves.trail(A, { since: minute(at), gone })), [[C], [A]]);
+      assert.deepEqual([moves.trail(A, { since: minute(9), gone, slack }), moves.trail(A, { since: minute(9), gone: sha(5), slack })], [[C], [A]]);
+    }
+    moves.dispose();
+  });
+
+  it("end where a later rename or the rename of a folder took the page", async () => {
+    const moves = await indexed([commit(1, [rename(A, B, 1)])]);
+    moves.noteRename(B, C);
+    moves.noteRename("Notes", "Archive", true);
+    assert.equal(moves.trail(A, { since: minute(0) })[0], "Archive/Plan 2028.md");
+    moves.dispose();
+  });
+
+  it("include a name that the page left only in this session, since that rename may be taken back, and never one that it left in Git", async () => {
+    const moves = await indexed([commit(1, [rename(A, B, 1)])]);
+    moves.noteRename(B, C);
+    assert.deepEqual(moves.trail(A, { since: minute(0) }), [C, B]);
+    moves.dispose();
+  });
+
+  it("come back to a page that was renamed back", async () => {
+    const moves = await indexed([commit(1, [rename(A, B, 1)]), commit(2, [rename(B, A, 1)])]);
+    assert.deepEqual(moves.trail(A, { since: minute(0), gone: "" }), [A]);
+    moves.dispose();
+  });
+
+  it("take a deletion and an identical new page from before the record for no rename of its page", async () => {
+    const history = [commit(1, [remove(A, 1), add(B, 1)])];
+    assert.equal(movesOf(history)[0].inferred, true);
+    const moves = await indexed(history);
+    assert.deepEqual([moves.trail(A, { since: minute(2), gone: "" }), moves.trail(A, { since: minute(0), gone: "" })], [[A], [B]]);
+    moves.dispose();
+  });
+
+  it("go by this device's own clock for a rename of the running session", async () => {
+    const moves = await indexed([commit(1, [add(A, 1)])]);
+    moves.noteRename(A, B);
+    const [{ at }] = moves.departures(A);
+    assert.deepEqual([moves.trail(A, { since: at, gone: "" }), moves.trail(A, { since: at - 1, gone: "" })], [[A], [B, A]]);
+    moves.dispose();
+  });
+
+  it("are the name itself, and what a writer knows of a name is nothing, until the index has loaded", async () => {
+    const moves = new PathMoves({ app: appWith(), git: fakeGit([commit(1, [rename(A, B, 1)])]), index: null });
+    assert.deepEqual([moves.leftFrom(A), moves.trail(A)], [null, [A]]);
+    await moves.start();
+    assert.deepEqual([moves.leftFrom(A), moves.leftFrom(B)], [{ gone: sha(1), reused: true }, { gone: "", reused: false }]);
+    moves.noteRename(B, C);
+    assert.deepEqual(moves.leftFrom(B), { gone: "", reused: true });
+    moves.dispose();
+  });
+
+  it("are up to date once every commit has been read, and the index says so when Git does not answer", async () => {
+    const git = fakeGit([commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)])]);
+    git.moveHead(0);
+    const moves = new PathMoves({ app: appWith(), git, index: null });
+    await moves.start();
+    git.moveHead(1);
+    assert.equal(await moves.current(), true);
+    assert.equal(moves.leftFrom(A).gone, sha(2));
+    const { head } = git;
+    git.head = async () => { throw new Error("git did not answer"); };
+    assert.equal(await moves.current(), false);
+    git.head = head;
+    assert.equal(await moves.current(), true);
+    moves.dispose();
+  });
+});
+
 describe("path moves across Unicode spellings and letter case", () => {
   const composed = "Notes/Caf\u{e9}.md", decomposed = "Notes/Cafe\u{301}.md";
 

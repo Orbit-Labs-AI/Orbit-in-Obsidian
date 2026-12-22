@@ -257,6 +257,21 @@ describe("the store's layout on a real disk", () => {
     try { assert.equal(await layout.layoutAt(obsidianAdapter(base)), 2); } finally { fs.chmodSync(root, 0o755); }
   }));
 
+  it("is not undone by a plugin that loads before Obsidian has indexed the vault while the store's folder cannot be opened", { skip: !mayBeUnreadable }, () => onDisk(async (base, root) => {
+    startFrom(1);
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "store.json"), "{}");
+    const vault = vaultApp({ indexed: false }), first = vault.plugin(), second = vault.plugin();
+    vault.app.vault.adapter = obsidianAdapter(base);
+    fs.chmodSync(root, 0o000);
+    try {
+      await layout.watchLayout(first)();
+      const later = bundledCopy(), answered = await later.followLayout(second);
+      assert.deepEqual([answered, layout.currentLayout(), layout.place("events")], [2, 2, `${ROOT}/log/events`]);
+      await layout.layoutReady();
+    } finally { fs.chmodSync(root, 0o755); first.unload(); second.unload(); }
+  }));
+
   it("is unknown while the vault itself cannot be listed", { skip: !mayBeUnreadable }, () => onDisk(async (base, root) => {
     startFrom(2);
     fs.mkdirSync(root);

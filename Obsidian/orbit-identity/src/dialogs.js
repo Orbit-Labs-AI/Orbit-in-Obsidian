@@ -4,8 +4,8 @@ const { TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian"
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
-const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
-const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
+const { readDocument, taskStoreOf, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
+const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, assertCanEdit } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
 const {
   PRIORITY_LABELS, PERMISSION_LABELS, OrbitModal, fail, div, span, pluginApi, openNote, fmtTime,
@@ -492,44 +492,37 @@ class DocumentPolicyModal extends IdentityModal {
     this.errorEl = this.errorArea();
     this.saveButton = this.cancelSave(t("Save"));
     this.saveButton.disabled = true;
+    this.refs.push(this.app.workspace.on(DOCUMENTS_CHANGED, () => { if (!this.base && !this.closed) void this.load(); }));
     void this.load();
   }
   async read() {
     this.plugin.assertActive();
     this.plugin.validateNotePath(this.file.path);
-    const raw = await this.app.vault.read(this.file);
-    const base = documentPolicy(splitFrontmatter(raw, parseYaml).properties);
-    const stored = await this.plugin.readDocumentMeta?.(this.file.path) ?? this.plugin.workspaceService?.getDocumentPolicy?.(this.file.path) ?? null;
-    if (stored && typeof stored === "object") {
-      if (PRIORITIES.includes(stored.priority)) base.values.priority = stored.priority;
-      if (PERMISSIONS.includes(stored.permission)) base.values.permission = stored.permission;
-      if (Array.isArray(stored.editors)) base.values.editors = [...stored.editors];
-    }
-    return { raw, policy: base };
+    const frontmatter = splitFrontmatter(await this.app.vault.read(this.file), parseYaml).properties;
+    const doc = readDocument(this.app, this.file.path, frontmatter);
+    if (doc.state === "loading") throw refuse(t("Document permissions are still loading. Wait a moment and try again."), "NOT_READY");
+    return { frontmatter, doc };
   }
   async load() {
     try {
       await this.plugin.access?.ready?.();
-      const { policy } = await this.read();
-      if (this.closed) return;
-      this.base = policy;
-      this.draft = { priority: policy.values.priority, permission: policy.values.permission, editors: [...policy.values.editors] };
+      const { doc } = await this.read();
+      if (this.closed || this.base) return;
+      this.base = doc;
+      this.draft = { priority: doc.priority, permission: doc.permission, editors: [...doc.editors] };
+      this.errorEl.empty();
       this.render();
       this.priorityButtons.find(i => (i.getAttribute("aria-checked") === "true" || i.getAttribute("aria-pressed") === "true") && !i.disabled)?.focus();
     } catch (err) {
       this.showError(err);
     }
   }
-  accessDoc() {
-    const v = this.base?.values;
-    return v ? { owner: v.owner || "", permission: v.permission || "team", editors: v.editors || [], assignees: [] } : null;
-  }
   render() {
     if (!this.base || this.closed) return;
     const actor = this.plugin.getActor();
     const members = this.plugin.getMembers();
-    const owner = this.base.values.owner;
-    const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.accessDoc() });
+    const owner = this.base.owner;
+    const verdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: this.base });
     const blocked = isBlocked(verdict);
     const editable = !blocked && canEdit(this.base, actor);
     const policy = !blocked && canChangePolicy(this.base, actor);
@@ -606,7 +599,7 @@ class DocumentPolicyModal extends IdentityModal {
   }
   patch() {
     if (!this.base) return {};
-    const v = this.base.values, out = {};
+    const v = this.base, out = {};
     if (this.draft.priority !== v.priority) out.priority = this.draft.priority;
     if (this.draft.permission !== v.permission) out.permission = this.draft.permission;
     if (JSON.stringify([...this.draft.editors].sort()) !== JSON.stringify([...v.editors].sort())) out.editors = [...this.draft.editors];
@@ -615,22 +608,16 @@ class DocumentPolicyModal extends IdentityModal {
   update() { if (this.saveButton) this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length; }
   submit() {
     const patch = this.patch();
-    return Object.keys(patch).length ? this.runBusy(this.saveButton, () => this.save(patch), () => this.update()) : Promise.resolve();
+    return Object.keys(patch).length ? this.runBusy(this.saveButton, () => this.save(patch), () => this.render()) : Promise.resolve();
   }
   async save(patch) {
     await this.plugin.access?.ready?.();
-    this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: this.accessDoc() });
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
-    }
-    const { policy } = await this.read();
-    if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
-      this.base = policy;
-      this.render();
-      fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
-    }
-    if (typeof this.plugin.saveDocumentPolicy === "function") await this.plugin.saveDocumentPolicy(this.file.path, patch);
-    else if (typeof this.plugin.workspaceService?.setDocumentPolicy === "function") await this.plugin.workspaceService.setDocumentPolicy(this.file.path, patch);
+    const { frontmatter, doc } = await this.read(), actor = this.plugin.getActor(), shown = JSON.stringify(this.base);
+    this.base = doc;
+    this.plugin.access?.assert?.("edit", this.file.path, { actor, doc });
+    assertCanEdit(doc, actor, patch);
+    if (JSON.stringify(doc) !== shown) fail("This note's priority or permission changed meanwhile. Review the current values and save again.");
+    await taskStoreOf(this.app).saveDocument(this.file.path, patch, { revision: doc.revision, frontmatter });
     this.close();
   }
 }
