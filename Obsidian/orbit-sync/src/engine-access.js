@@ -3,7 +3,8 @@
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
-const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { boardPageExempt } = require("../../orbit-core/collab/board-page");
+const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { mergeFile } = require("./merge");
 const { keptFolder } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
@@ -201,11 +202,7 @@ class AccessPart {
   }
 
   verdictOf({ path, action, before, after, actor, context, follows, team }) {
-    const board = team.memberRoot ? boardPage(path, team.memberRoot) : null;
-    if (board && memberFolderOk(board, team.members)) {
-      if (action === "create" && actor && board.login === actor) return { held: false };
-      if (action === "edit" && before && noteKind(before, board.page) === boardKind(board.page)) return { held: false };
-    }
+    if (boardPageExempt(path, action, actor, team, page => noteKind(before, page))) return { held: false };
     const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
     if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
     if (action === "edit" && before && after) {

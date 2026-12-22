@@ -12,6 +12,7 @@ const {
   splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers,
 } = require("./markdown");
 const { assertCanEdit, canEdit } = require("./permissions");
+const { boardNoteKind } = require("../orbit-core/collab/board-page");
 const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, AGENT_ID, kindOf, serialize, plan, pageProperties } = require("./properties");
@@ -1771,8 +1772,14 @@ class WorkspaceService {
     await this.vault.create(p, `${this.personalDocument(member)}\n${personalMod().emptyRegion()}`);
     return p;
   }
+  boardPageKind(path) {
+    const parsed = this.parsed?.get(path), file = this.fileAt(path);
+    if (!parsed?.stamp || this.restored || this.quarantine.has(path) || parsed.document.file !== file || parsed.stamp !== stampOf(file?.stat, true)) return "";
+    return parsed.document.source.boardKind || "";
+  }
   documentSnapshot(path, raw, pre = null) {
     const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;
+    const boardKind = (personalMod().isPersonalTaskPath(path) || path.endsWith("/个人看板.md")) && boardNoteKind(raw, path.slice(path.lastIndexOf("/") + 1));
     const documentHash = pre?.documentHash ?? digest(raw), editorHash = pre?.editorHash ?? editorHashOf(raw, documentHash);
     const meta = this.docMetaOf(path), priority = meta?.priority || fm.orbit_priority || undefined;
     return {
@@ -1781,7 +1788,7 @@ class WorkspaceService {
         editors: loginList(meta?.editors ?? fm.orbit_editors), ...(priority !== undefined ? { priority } : {}),
       },
       assignees: loginList(meta?.assignees ?? fm.orbit_assignees),
-      source: { path, documentHash, editorHash },
+      source: { path, documentHash, editorHash, ...(boardKind ? { boardKind } : {}) },
     };
   }
   async verifyCandidate(rec, actor) {
