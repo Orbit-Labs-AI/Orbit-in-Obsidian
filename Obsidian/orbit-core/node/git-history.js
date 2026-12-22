@@ -20,7 +20,6 @@ const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f
 const MARKDOWN = ":(glob,icase)**/*.md";
 const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const MOVES_INDEX_VERSION = 1;
 const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
 const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576, GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
 const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
@@ -180,62 +179,42 @@ function parseRawLog(text) {
 }
 
 function trackMoves(commits, state = null) {
-  const moves = [], open = new Map();
+  const steps = [], open = new Map(), gone = new Set();
   for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
-    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => ({ ...x })));
+    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(x => { gone.add(x.path); return { ...x }; }));
   }
   const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
   commits.forEach((c, pos) => {
-    const index = offset + pos, added = new Map(), deleted = new Map();
+    const index = offset + pos, by = { sha: c.sha, login: c.login, email: c.email, at: c.at }, added = new Map(), deleted = new Map(), known = new Set();
     for (const ch of c.changes) {
-      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from: ch.oldPath, to: ch.path });
+      if (ch.status === "R" && ch.oldPath && ch.path && ch.oldPath !== ch.path) steps.push({ ...by, from: ch.oldPath, to: ch.path });
       else if (ch.status === "A" && ch.newBlob && !EMPTY_BLOBS.has(ch.newBlob)) added.set(ch.newBlob, [...(added.get(ch.newBlob) || []), ch.path]);
       else if (ch.status === "D" && ch.oldBlob && !EMPTY_BLOBS.has(ch.oldBlob)) deleted.set(ch.oldBlob, [...(deleted.get(ch.oldBlob) || []), ch.oldPath]);
     }
     for (const [blob, found] of added) {
       const here = deleted.get(blob) || [];
       const earlier = (open.get(blob) || []).filter(item => item.login && item.login === c.login && c.at - item.at <= PASTE_MS && c.at >= item.at - 60000);
-      let from = "";
-      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
-      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
-      if (from && from !== found[0]) moves.push({ sha: c.sha, login: c.login, email: c.email, at: c.at, from, to: found[0], inferred: true });
+      const cut = !here.length && earlier.length === 1 ? earlier[0] : null;
+      if (found.length !== 1 || !(cut || here.length === 1)) continue;
+      const from = cut ? cut.path : here[0], to = found[0];
+      if (cut) { open.set(blob, open.get(blob).filter(item => item !== cut)); gone.delete(from); } else deleted.delete(blob);
+      known.add(to);
+      if (from !== to) steps.push({ ...by, from, to, inferred: true, ...(cut ? { left: { sha: cut.sha, index: cut.index } } : {}) });
     }
-    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index }]);
-    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(x => c.at - x.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+    for (const ch of c.changes) if (ch.status === "A" && !known.has(ch.path)) steps.push({ ...by, from: "", to: ch.path, ...(gone.has(ch.path) ? { reused: true } : {}) });
+    for (const [blob, found] of deleted) if (found.length === 1) { open.set(blob, [...(open.get(blob) || []), { path: found[0], login: c.login, at: c.at, index, sha: c.sha }]); gone.add(found[0]); }
+    if (index % 200 === 0) {
+      gone.clear();
+      for (const [blob, items] of open) {
+        const kept = items.filter(x => c.at - x.at <= PASTE_MS);
+        if (kept.length) open.set(blob, kept); else open.delete(blob);
+        for (const x of kept) gone.add(x.path);
+      }
+    }
   });
-  return { moves, state: { open: [...open], count: offset + commits.length } };
+  return { steps, moves: steps.filter(m => m.from), state: { open: [...open], count: offset + commits.length } };
 }
 const movesOf = commits => trackMoves(commits).moves;
-
-function createMovesIndex({ git, store = null }) {
-  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
-  const load = () => (loaded ||= (async () => {
-    try {
-      const v = await store?.read?.();
-      if (v && v.version === MOVES_INDEX_VERSION && SHA.test(v.head || "") && Array.isArray(v.moves) && v.state && Array.isArray(v.state.open) && Number.isSafeInteger(v.state.count)) {
-        const ok = v.moves.filter(m => m && SHA.test(m.sha || "") && typeof m.from === "string" && typeof m.to === "string");
-        if (ok.length === v.moves.length) { head = v.head; moves = ok; state = v.state; fromStore = true; }
-      }
-    } catch {}
-  })());
-  return {
-    async update(target = null) {
-      await load();
-      const first = !current; current = true;
-      const next = target || await git.head();
-      if (!next || next === head) return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
-      const base = head && await git.isAncestor(head, next) ? head : null;
-      const commits = await git.changes(base, next);
-      const tracked = trackMoves(commits, base ? state : null);
-      moves = base ? moves.concat(tracked.moves) : tracked.moves;
-      head = next; state = tracked.state;
-      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
-      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
-    },
-    moves: () => moves,
-    head: () => head,
-  };
-}
 
 function windowArgs(since, until) {
   const args = [];
@@ -1315,5 +1294,5 @@ module.exports = {
   GIT_RESULT_CACHE_MAX_BYTES, GIT_RESULT_ENTRY_MAX_BYTES, HEAD_POLL_ACTIVE_MS, HEAD_POLL_IDLE_MS, HEAD_POLL_IDLE_AFTER_MS,
   HEAD_OUTSIDE_GRACE_MS, HEAD_SIGNATURE_MAX_AGE_MS, GIT_BINARY_MEMO_MS, GitHistory, createGitResultCache, gitBinary,
   resolveGitShim, gitEnv, trustedGit, useGitLogger, watchHead, headSignature, readHeadOid, readGitConfig, getGitClient,
-  MOVES_INDEX_VERSION, createMovesIndex, trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
+  trackMoves, movesOf, parseRawLog, STORE_EXCLUDES,
 };

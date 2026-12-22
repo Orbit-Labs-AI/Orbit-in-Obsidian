@@ -93,14 +93,25 @@ class DocumentLifecycle {
     if (this.dead) return;
     if (git) this.git = git;
     const rb = full || !this.gR;
+    const found = Array.isArray(moves) ? moves : movesOf(cs);
     if (full) { this.evs = []; this.last = new Map(); this.seq = 0; }
-    const { events, last } = eventsOf(cs, Array.isArray(moves) ? moves : movesOf(cs), { before: this.last, archived: p => archivedPath(p, this.app) });
+    if (!rb) for (const m of found) if (m.left) this.takeBack(m);
+    const { events, last } = eventsOf(cs, found, { before: this.last, archived: p => archivedPath(p, this.app) });
     for (const e of events) { e.seq = ++this.seq; this.evs.push(e); }
     this.last = last;
     this.gR = true;
     this.head = head;
     rb ? this.reindex() : this.idxEv(events);
     void this.after();
+  }
+  takeBack({ from, left }) {
+    const key = nfc(from), own = this.byP.get(key) || [], i = own.findIndex(e => e.event === "deleted" && e.commit === left.sha);
+    if (i < 0) return;
+    const [gone] = own.splice(i, 1);
+    for (const list of [this.evs, this.dels]) list.splice(list.indexOf(gone), 1);
+    this.fc--;
+    if (own[i]?.event === "restored") own[i].event = "created";
+    if (this.last.get(key) === gone) this.last.set(key, { event: "arrived" });
   }
   reindex() { this.byP = new Map(); this.arr = new Map(); this.dels = []; this.fc = 0; this.idxEv(this.gR ? this.evs : this.recEvs()); }
   idxEv(ev) {
@@ -141,7 +152,7 @@ class DocumentLifecycle {
     return {
       events: this.evs.map(e => [
         enc.commit({ sha: e.commit, login: e.by, email: "", at: e.at }), EV.indexOf(e.event),
-        enc.path(e.path), e.to ? enc.path(e.to) : -1, e.event === "deleted" && SHA.test(e.blob || "") ? e.blob : "", e.inferred ? 1 : 0,
+        enc.path(e.path), e.to ? enc.path(e.to) : -1, ["deleted", "restored"].includes(e.event) && SHA.test(e.blob || "") ? e.blob : "", e.inferred ? 1 : 0,
       ]),
       last: [...this.last].map(([p, e]) => [enc.path(p), pos.has(e) ? pos.get(e) : -1]),
       blobs: [...this.bids],
@@ -247,6 +258,18 @@ class DocumentLifecycle {
     } catch { return ""; }
   }
   lat(p, a = 0) { const l = this.byP.get(nfc(p)) || []; for (let i = l.length - 1; i >= 0; i--) if (l[i].seq > a) return l[i]; return null; }
+  fate(p, by = null) {
+    const own = this.byP.get(nfc(p)) || [], came = this.arr.get(nfc(p)) || [], last = own.at(-1) || null, next = came.at(-1);
+    if (!by) return last && next && (next.seq > last.seq || next.commit === last.commit) ? null : last;
+    const other = came.find(e => e.seq > by.seq && e.commit !== by.commit);
+    let fate = null;
+    for (const e of own) {
+      if (e.seq < by.seq || e.commit === by.commit) continue;
+      if (e.event === "created" || (e.event === "restored" && e.blob !== fate?.blob) || (other && e.seq > other.seq && e.commit !== other.commit)) break;
+      fate = e;
+    }
+    return fate;
+  }
   status(p) {
     const fr = typeof p === "string" ? p : "", app = this.app;
     const mk = (state, path, e = null) => ({ state, path, from: fr, at: Number.isFinite(e?.at) ? e.at : null, by: e?.by || null, commit: e?.commit || null });
@@ -262,15 +285,15 @@ class DocumentLifecycle {
         try { s = this.moves.history?.(res)?.at(-1) || null; } catch {}
         return mk(mvSt(res), res, s ? { at: s.at, by: s.login || "", commit: s.sha || null } : inOf(res));
       }
-      let c = fr, a = 0, f = null;
+      let c = fr, by = null, f = null;
       const seen = new Set();
       for (let i = 0; i < 64; i++) {
-        const e = this.lat(c, a);
-        if (!e) return i && has(app, c) ? mk(mvSt(c), c, inOf(c)) : mk("unknown", fr);
+        const e = this.fate(c, by);
+        if (!e) return mk("unknown", fr);
         if (e.event !== "moved" || seen.has(nfc(e.to))) { f = e; break; }
         seen.add(nfc(c));
         c = e.to;
-        a = e.seq;
+        by = e;
         if (has(app, c)) return mk(mvSt(c), c, e);
       }
       if (f?.event === "archived") return mk("archived", f.to, f);

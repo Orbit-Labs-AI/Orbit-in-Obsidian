@@ -577,9 +577,10 @@ class WorkspaceService {
     for (let m; (m = pat.exec(line));) {
       let target = (m[1].startsWith("<") ? m[1].slice(1, -1) : m[1]).split("#")[0];
       try { target = decodeURIComponent(target); } catch {}
+      const named = personalMod().linkedNotePath(target, sourcePath);
       let file = null;
       try { file = target ? this.app.metadataCache.getFirstLinkpathDest(target, sourcePath) : null; } catch { file = null; }
-      paths.push({ target, path: typeof file?.path === "string" ? file.path : "" });
+      paths.push({ target: named, path: typeof file?.path === "string" && (named === target || file.path === named) ? file.path : "" });
     }
     return paths;
   }

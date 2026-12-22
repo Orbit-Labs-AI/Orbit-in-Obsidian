@@ -687,6 +687,56 @@ test("narrowing the shared scope never deletes a stored task relation", async ()
   assert.deepEqual(f.service.get(task.id).relatedIds, []);
 });
 
+async function linkedTask(t, pages, link) {
+  const f = workspaceFixture(pages), note = memberPath("alice");
+  t.after(() => f.service.dispose());
+  f.app.metadataCache = { getFirstLinkpathDest(target, source) {
+    const parts = target.startsWith("../") ? source.split("/").slice(0, -1) : [];
+    for (const part of target.split("/")) if (part === "..") parts.pop(); else parts.push(part);
+    const wanted = parts.join("/"), named = [...f.files.keys()].filter(p => p.split("/").at(-1) === wanted.split("/").at(-1));
+    return f.objects.get(named.find(p => p === wanted) || named.find(p => p.endsWith(wanted))) || null;
+  } };
+  const { id } = await f.service.createTask({ title: "Read it", assignees: ["alice"], links: [link] });
+  return Object.assign(f, {
+    shown: () => f.service.get(id).values.links,
+    stored: () => personal.parsePersonalTasks(f.files.get(note)).tasks[0].data.links,
+    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.repairRelations(); },
+    write: edit => f.put(note, edit(f.files.get(note))),
+  });
+}
+
+test("a task keeps naming its page after the page is deleted, although an earlier page had the name and lives on under another", async t => {
+  const { PathMoves } = require("../path-moves"), sha = n => String(n).repeat(40), by = { login: "bob", email: "", at: Date.parse("2026-01-10T08:00:00Z") };
+  const f = await linkedTask(t, { "Notes/Budget 2025.md": "Last year\n", "Notes/Budget.md": "This year\n" }, "Notes/Budget.md");
+  const january = { ...by, sha: sha(1), changes: [{ status: "R", oldPath: "Notes/Budget.md", path: "Notes/Budget 2025.md" }] };
+  const november = { ...by, sha: sha(2), changes: [{ status: "A", path: "Notes/Budget.md", newBlob: sha(3) }] };
+  const git = { available: async () => true, head: async () => sha(2), isAncestor: async () => true, changes: async () => [january, november], dispose() {} };
+  const moves = f.plugin.moves = new PathMoves({ app: f.app, git, index: null });
+  t.after(() => moves.dispose());
+  await moves.start();
+  f.drop("Notes/Budget.md");
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [["Notes/Budget.md"], ["Notes/Budget.md"]]);
+});
+
+test("a task keeps naming a page that is gone, never another page that only has the same file name", async t => {
+  const f = await linkedTask(t, { "README.md": "Start here\n", "Projects/Orbit/README.md": "Orbit\n" }, "README.md");
+  f.drop("README.md");
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [["README.md"], ["README.md"]]);
+});
+
+test("a task follows the link in its note that Obsidian rewrote when the page moved, also when no move is known", async t => {
+  for (const link of ["../../../Work/Plan.md", "Work/Plan.md"]) {
+    const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
+    f.drop("Notes/Plan.md");
+    f.put("Work/Plan.md", "Plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", `(${link})`));
+    await f.settle();
+    assert.deepEqual([f.shown(), f.stored()], [["Work/Plan.md"], ["Work/Plan.md"]], link);
+  }
+});
+
 test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {
   const { patchProperties } = workspaceFixture();
   const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });
