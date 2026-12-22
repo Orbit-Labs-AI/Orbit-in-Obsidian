@@ -8,7 +8,7 @@ English | [简体中文](journal.zh-CN.md)
 
 The shared log of decisions, votes, comments, reactions, member cards and saved views: what a change looks like, which changes count, how a record goes and comes back, and how old records move into packs. The page on the [store](store.md) names the folders. Who may do what stands on the page `rights`.
 
-Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`
+Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/workspace.js`
 
 ## Records
 
@@ -23,11 +23,11 @@ A record is everything with one `entity` and one `entityId`. It is never stored 
   "actor": "alice",
   "at": "2026-12-23T08:00:00.000Z",
   "parents": ["<uuid>"],
-  "patch": { "resolved": true }
+  "patch": { "resolved": true, "authors": ["alice"] }
 }
 ```
 
-- `id` is also the name of the file. `parents` names the events that the writer had seen last. `patch` holds only the fields that change.
+- `id` is also the name of the file. `parents` names the events that the writer had seen last. `patch` holds only the fields that change, and in a comment also who wrote this event: `authors`, and `agent` for an agent.
 - The first event of a record has no `parents`. It holds every required field and `owner`: its own `actor`, for good.
 
 | `entity` | `entityId` | Fields |
@@ -50,11 +50,11 @@ Three other kinds of file change what a record shows:
 
 ## Heads and conflicts
 
-1. A head is an event that no other event of the record names in `parents`. A record can have several.
+1. A head is an event that no other event of the record names in `parents`. A record can have several; `heads` lists them.
 2. Neither the clock nor the order of arrival decides, only `parents` does. Devices with the same files compute the same record.
 3. When two devices change different fields without having seen each other's event, both changes count.
 4. When they change the same field, equal values are no conflict. Different values are one: `conflicts` lists each with `event`, `actor` and `at`, and `values` leaves the field out.
-5. A record with a conflict takes only a write with `resolve: true` that sets every field in conflict.
+5. A record with a conflict takes only a change with `resolve: true` that sets every field in conflict.
 6. A decision whose outcome is no longer one of its options has a conflict in `outcome`.
 7. A member can create the same ballot, reaction or member card on two devices; the two are joined like other changes. Two first events of any other record do not fit together, and the record is held (see [Files that do not count](#files-that-do-not-count)).
 
@@ -73,16 +73,19 @@ The journal refuses a write when
 
 - no GitHub login is known, a field is unknown or its value not valid, or the event would be larger than 64 KiB;
 - the record is deleted, archived or held;
-- others have changed the record: `expectedHeads` differs from its heads. Reactions, deletions and archiving always need `expectedHeads`, the other writes are checked when they pass it;
+- others have changed the record: `expectedHeads` differs from its heads. Reactions, deletions and archiving always need `expectedHeads`; other changes are checked when they pass it;
 - the member may not make this change;
 - a task, decision or comment that it names is missing or has a conflict, subtasks or blocking tasks would form a circle, or a reply belongs to another topic than its parent or to a resolved thread;
 - it would change a fixed field: `decisionId` of a ballot, `commentId` of a reaction, or `taskId`, `decisionId`, `documentId`, `parentId` or `origin` of a comment;
-- the record has 1,000 events, or the journal 50,000 active ones. Even then a decision can be closed, and a comment resolved or deleted.
+- the record has 1,000 events;
+- the journal has 50,000 active events: events in single files, without those of deleted records. Even then a decision can be closed, and a comment resolved or marked `deleted`.
+
+Deleting a record and archiving a decision add no event to it. Both also work with a conflict and at these two limits, and an archived decision can be deleted.
 
 ## Reading
 
 1. Every file is checked as strictly as at a write: its keys, `schema`, name, size and values. The same goes for each event in a pack.
-2. A record counts only if all `parents` are there, no fixed field changes, and each event is by somebody who may write it: its owner; for the decision behind a page review also a reviewer or editor who closes or reopens it; for a task everybody, but only its owner changes `permission` and `editors`.
+2. A record counts only if all `parents` are there, no fixed field changes, and each event is by somebody who may write it: its owner; for a task everybody, but only its owner changes `permission` and `editors`. The decision behind a page review can also be closed and reopened by a reviewer, and reopened by everybody whom its `permission` lets edit.
 3. `actor` is what the writing device states; nothing proves it. A member who forges a name is not stopped here.
 4. Parsed files stay in `journal-cache` on the device and are used while the size and the time of a file are the same. 15 seconds after the start the journal checks them against the disk: every file whose size or time differs, and a sample of the others.
 5. `list` and `get` give frozen copies, without records that are deleted, held or packed.
@@ -93,21 +96,22 @@ One bad file never stops the others.
 
 | Found | Result |
 | --- | --- |
-| A file that cannot be parsed, or a flag that is not valid | It is listed. The record keeps its older state and can be changed |
+| A file that cannot be parsed, a flag that is not valid, or an event of an `entity` that only a newer build knows | It is listed. Records keep their older state and can be changed |
 | An event with a value that is not valid | Its record is held |
-| An event or flag with a key, a field, a kind or a `schema` of a newer build | Its record is held until this device has that build |
+| An event or flag with a key, a field, a `flag` or a `schema` of a newer build | Its record is held until this device has that build |
 | Such an event or flag in the name of somebody who may not change the record | The file is ignored. The record stays as it was |
 | Such an event when nothing else of its record is there | It is listed and holds nothing. But a vote in the voter's own name holds the vote, and a first event its new record |
-| Two different files with the same `id`, a missing parent, two first events | The record is held |
-| A pack that cannot be read although a shown record needs it | The records it is needed for are held |
+| Two different files with the same `id`, two first events, or valid events that break rule 2 of [Reading](#reading) | The record is held |
+| A pack that is missing or not valid although a shown record needs it | The records it is needed for are held |
 | A deletion receipt, an admin receipt or the index of a pack that is not valid | It is skipped with a notice |
-| Any other file or folder | It is ignored |
+| Any other file or folder | It is ignored; a file in `purged` or `admin` with a notice |
 
-1. A held record is in no list and takes no change. It comes back by itself when its files are in order.
-2. While a vote or its decision is held, the decision has no result.
-3. Packing leaves held events and their topics where they are.
-4. `journal.held` lists all of this with path, reason and the Git author who added the file. **Rebuild caches and clean up** shows the same list, and maintainers see a hint in Identity's status.
-5. If a folder of the journal cannot be listed, nothing can be written until it can.
+1. In this table a record may be changed by its owner, by an admin and, unless it is a comment or a reaction, by everybody whom its `permission` lets edit. A vote belongs to the voter alone.
+2. A held record is in no list and takes no change. It comes back by itself when its files are in order.
+3. While a vote or its decision is held, the decision has no result.
+4. [Packing](#packing) leaves held events and their topics where they are.
+5. `journal.held` gives the held records and the listed and ignored files with their reasons, and for a file the Git author who added it. **Rebuild caches and clean up** shows the same list, and maintainers see a hint in Identity's status. Notices appear in this status for every member.
+6. While `events`, `purged`, `flags` or `packs` cannot be listed, nothing can be written. While `admin` cannot be listed, or holds a folder that is not a month, no admin receipt counts.
 
 ### Files that cannot be read at the moment
 
@@ -115,8 +119,8 @@ Another program holds the file, or the disk reports an error. That does not mean
 
 1. What was read of it before still counts.
 2. It is read again before the next write, and also after 2 seconds, then after 10, then every 60.
-3. For 2 minutes no write and no packing goes ahead, because the file may delete, end or archive any record. After that it is only listed.
-4. A pack that cannot be read stops only what needs it.
+3. A file in `events`, `purged` or `flags` stops every write and all packing for 2 minutes, because it may delete, end or archive any record. After that it is only listed.
+4. A pack stops only what needs it, an admin receipt nothing.
 
 ## Deletion and restore
 
@@ -136,7 +140,7 @@ Another program holds the file, or the disk reports an error. That does not mean
 1. An admin's change of another member's decision, comment or task `permission` and `editors` is written with the owner as `actor`. An admin receipt, written before the event, names the admin. The words of a comment stay its author's alone.
 2. A change of a task that touches these two fields and others becomes two events. Both are checked before the first is written.
 3. A receipt counts while its event is there and fits it, the owner it names owns the record, and the admin it names is still an admin. History and conflicts then show the admin in `by`.
-4. Archiving, deleting and restoring for somebody else needs no receipt: the flag or deletion receipt names the admin.
+4. Archiving and deleting for somebody else needs no admin receipt: the flag or the deletion receipt names the admin. A restore only removes that file; who did it stands in Git's history alone.
 
 ## Packing
 
@@ -144,11 +148,11 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 
 1. A topic moves as a whole: a decision with its ballots, comments and reactions, a thread on a page, or everything that one deletion took. Member cards, views, tasks and the threads on tasks never move.
 2. A decision is settled when it is closed or a draft, or when its vote has ended and nobody has to act; a thread when it is resolved or deleted. A topic with a conflict or a held record is not settled.
-3. A topic moves 7 days after its last event, a draft after 30 days, a deletion after 3 days. From 30,000 active events on it is 3 days and 1 day. A vote that ended by its deadline counts from its end.
+3. A topic moves 7 days after its last event, a draft after 30 days, a deletion after 3 days. From 30,000 active events on it is 3 days and 1 day. A vote that ended by its deadline counts from its end, or from the choice of the tie-breaker if that came later.
 4. Identity starts a pass about 2 minutes after its start and then once a day; once an hour after a failed pass or with 40,000 active events. Every member's device packs for all.
 5. A pass writes packs when 20 events are due, or a topic from an earlier month, or one that is 7 days over its time.
 6. A pack is a body `<uuid>.json` with at most 4,000 events and 4 MiB, and an index `<uuid>.index.json` with at most 512 KiB. Both are read back and compared. Only then each single file is read once more, compared and removed, later events before earlier ones. A pass that is interrupted leaves events twice, never a gap, and an event that is there twice counts once.
-7. At the start only the indexes are read. A packed record is in no list. `get` answers `null` and wakes it, and `warming` says when it is there; `thaw` wakes records, decisions, deletions or the threads of a page.
+7. At the start only the indexes are read, and a body only where its index is missing or not valid. A packed record is in no list. `get` answers `null` and wakes it, and `warming` says when it is there; `thaw` wakes records, decisions, deletions or the threads of a page.
 8. A write to a packed topic first brings all its events back as single files.
 9. A pass also brings back a topic that got new events, or was restored, on a device that did not know the pack. It removes leftovers in `staging` after 1 day, and an event file that was cut short when a pack holds the event.
 
@@ -157,13 +161,13 @@ Settled records leave their single files for packs, so that Orbit starts faster.
 `history` tells what changed in the tasks and mentions that stand in notes.
 
 1. A device compares every scan with the state it recorded last. It writes a change 60 seconds after the latest one, at most 10 minutes after the first. What was changed back by then leaves nothing.
-2. The devices of the assignees and the owner write it; if an item has neither, those of the page's authors; if there are none, every device.
-3. The record, a `source-observation`, holds the fields that differ, before and after. An item that appeared or went is held whole. Of a text longer than 240 characters only the SHA-256 value is kept.
-4. What somebody does through Orbit is recorded by its name instead, as `…-intent` before and `…-completed` after it.
-5. Items that went into the archive or were deleted are only named, in `moved-to-archive` and `source-deleted`.
+2. The devices of the assignees and the owner write it; if an item has neither, those of the page's authors; if there are none, every device. A member's second device does not repeat what the first has recorded.
+3. The record, a `source-observation`, holds the fields that differ, before and after. An item with an Orbit ID, such as a task, is held whole when it appears or goes; for other items this is not recorded. Of `source.text`, the item's text in the note, only the SHA-256 value is kept when it is longer than 240 characters.
+4. What somebody does through Orbit is recorded by its name, as `…-intent` before and `…-completed` after it. The device that did it writes no `source-observation` for it; those of other people concerned do.
+5. Items that went into the archive or were deleted are only named, at once, in `moved-to-archive` and `source-deleted`.
 6. A new device takes its first scan as the state to compare with and writes nothing.
-7. Once in a session, 3 minutes after its start, a device packs its own records that are older than 30 days, if there are at least 200. A pack holds at most 5,000 records and 8 MiB. `history.compact`, for maintainers, packs all records at once. It drops a change that was recorded again within an hour, unless another change of the same item lies between.
-8. A record that cannot be read is left out of the answer and tried again at the next question. Identity's status counts such files. Two different copies of one record are an error.
+7. Once in a session, 3 minutes after its start, a device packs its member's records that are older than 30 days, if there are at least 200. A pack holds at most 5,000 records and 8 MiB. `history.compact`, for maintainers, packs the records of all members at once when `dryRun` is `false`; Orbit Sync waits meanwhile. It drops a change that was recorded again within an hour, unless another change of the same item lies between.
+8. A question fails when a record cannot be read at that moment. If the next question cannot read it either, the record is left out, and every later question tries it again. A damaged record is left out at once, until its file changes. Identity's status counts both. Two different copies of one record are an error.
 
 ## Errors
 
@@ -185,16 +189,16 @@ A held record refuses a write with the reason for the hold. A record with more t
 
 ## Interface
 
-Identity's `api` gives the other plugins `get`, `list`, `mutate`, `purge`, `restore`, `archive`, `unarchive`, `held`, `hidden`, `isCold`, `warming` and `thaw`. A plugin that misses a record asks `held(kind, id)` and `isCold(kind, id)` before it treats the record as gone. `orbit-collab:changed` names the `keys` of the records that changed and the `places` whose files did.
+Identity's `api` gives the other plugins `get`, `list`, `mutate`, `purge`, `restore`, `archive`, `unarchive`, `held`, `hidden`, `isCold`, `warming` and `thaw`. A plugin that misses a record asks `held(kind, id)` and `isCold(kind, id)` before it treats the record as gone. `orbit-collab:changed` names the `keys` of the records that changed and the `places` whose files did; without `keys` anything may have changed.
 
 | Request | Gives |
 | --- | --- |
 | `journal.receipts`, `journal.restore` | The deletions, packed ones too; undoes one |
 | `journal.held` | What does not count, and why |
-| `journal.capacity` | Active events, their limit, packs, and a warning from 30,000 events on |
+| `journal.capacity` | Active events, their limit, packs, and a warning from 30,000 active events or 100,000 files on |
 | `journal.cold`, `journal.thaw` | The packed topics; wakes some |
 | `journal.compact` | A packing pass now |
-| `history.query`, `history.compact` | The history of an item, newest first; packs all history |
+| `history.query`, `history.compact` | The history of an item, newest first; packs all history, or only says what that would do |
 
 The [bridge reference](../agent-bridge-reference.md) describes their parameters.
 

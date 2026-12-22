@@ -33,7 +33,7 @@ Orbit 在共享知识库里保存什么，每台设备自己又留着什么：�
 | `noticeAddresses` | `Collaboration/records/notice-addresses` | `<YYYY-MM>/<uuid>.json`：通知来自和发给哪些 Agent | Notify | 随通知一起 |
 | `events` | `Collaboration/log/events` | `<YYYY-MM>/<uuid>.json`：决策、投票、评论、回应、成员名片或视图的一次改动 | 每个插件，通过协作日志 | 移入历史记录包 |
 | `history` | `Collaboration/log/history` | `<YYYY-MM>/<uuid>.json`：笔记里任务或提及的一次改动 | Identity | 移入历史记录包 |
-| `packs` | `Collaboration/log/packs/events` | `<uuid>.json` 和 `<uuid>.index.json`：已了结的事件 | Identity | 不会 |
+| `packs` | `Collaboration/log/packs/events` | `<uuid>.json` 和 `<uuid>.index.json`：已完结的事件 | Identity | 不会 |
 | `historyPacks` | `Collaboration/log/packs/history` | `<uuid>.json` 和 `<uuid>.index.json`：较早的历史 | Identity | 不会 |
 | `purged` | `Collaboration/log/purged` | `<uuid>.json`：成员删除了什么 | Identity | 撤销删除时 |
 | `flags` | `Collaboration/log/flags` | `<uuid>.json`：已归档、已拍板或投票已延长 | Identity | `archived`：决策移出归档时 |
