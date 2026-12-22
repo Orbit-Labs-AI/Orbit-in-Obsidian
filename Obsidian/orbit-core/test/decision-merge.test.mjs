@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { project } = require("../collab/core-constants.js");
-const { decisionState } = require("../collab/decisions-tally.js");
+const { decisionState, latestWith } = require("../collab/decisions-tally.js");
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const eventId = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -52,6 +52,15 @@ describe("a decision changed on two devices at once", () => {
       const record = project("decision", ID, [...merged, event(5, [2, 3], patch)]);
       assert.deepEqual([record.conflicts, record.values.status, record.values.outcome], [{}, patch.status, patch.outcome]);
     }
+  });
+
+  it("the latest status is the one that no other status answers; of several the later in time, and at the same moment the same one on every device", () => {
+    const reopened = (n, parents, minutes) => event(n, parents, { status: "open", outcome: "" }, minutes), edit = (n, parents) => event(n, parents, { priority: "high" });
+    for (const [name, history, latest] of [
+      ["a longer branch is not a later one", [created(), edit(2, [1]), edit(3, [2]), { ...close(4, [3], "a"), at: at(5) }, reopened(5, [1], 6)], 5],
+      ["an answer counts whatever its clock says", [created(), close(2, [1], "a"), reopened(3, [2], 1)], 3],
+      ["the same moment", [created(), close(2, [1], "a"), reopened(3, [1], 2)], 3],
+    ]) for (const events of shuffled(history)) assert.equal(latestWith(project("decision", ID, events).history, "status").id, eventId(latest), name);
   });
 
   it("a decision created with a result that is no option, and any other invalid field, is still refused", () => {

@@ -280,8 +280,10 @@ function prepare(raw) {
     front = y.trim() ? `---\n${y}\n---\n` : "";
     body = split.body;
   }
-  const banner = body.includes("Agent 撰写") && require("../../orbit-core/collab/review-state").readCallout(body);
-  if (banner) body = body.replace(banner.line, "");
+  if (/Agent 撰写|\|orbit-review-/.test(body)) {
+    const { readCallout, withBanner } = require("../../orbit-core/collab/review-state");
+    while (readCallout(body)) body = withBanner(body, "");
+  }
   const text = splitPage(body, report).map(p => (p.code ? p.text : transformProse(p.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };

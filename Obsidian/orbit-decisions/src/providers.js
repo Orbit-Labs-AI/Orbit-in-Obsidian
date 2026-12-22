@@ -13,6 +13,11 @@ const OWNER_ONLY = "Only the owner can update a conflict-free decision.";
 const CLOSED_BALLOT = "The decision view closed before saving. No new ballot was submitted.";
 const CLOSED_OWNER = "The decision view closed before saving. No owner change was submitted.";
 const MISSING_CONFLICT = "The decision is missing or conflicted. Refresh before voting.";
+const CONFIRM_CONFLICTS = "Review and explicitly confirm resolution of every conflicting ballot field first.";
+const PAGE_DELETED = "The page with this decision was deleted, so the decision is read-only. Restore the page first.";
+const ARCHIVED_VOTE = "This decision is archived. Unarchive it to vote again.";
+const VOTES_CHANGED = "The votes changed while you chose. Review them and end the vote again.";
+const STALE_DECISION = "The decision changed during this action. Review the refreshed record and try again.";
 const MAX_LINKS_MSG = "A decision links at most 50 tasks, pages and decisions.";
 const UNTRANSLATED = "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.";
 const REF_RE = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi;
@@ -29,6 +34,7 @@ const END_REASONS = {
 const END_ERRORS = {
   conflict: "Resolve the decision's conflicts first.",
   archived: "This decision is archived. Unarchive it before ending the vote.",
+  "page-deleted": PAGE_DELETED,
   review: "A review decision ends through its page's review.",
   "not-owner": "Only the decision owner can end the vote.",
   "not-open": "Only an open vote can end.",
@@ -160,7 +166,7 @@ function agentError(error) {
 }
 
 function endRefusal(plan, api) {
-  const key = plan.other && (plan.code === "choose" || plan.code === "choice") ? `other-${plan.code}` : plan.code;
+  const key = plan.pageDeleted ? "page-deleted" : plan.other && (plan.code === "choose" || plan.code === "choice") ? `other-${plan.code}` : plan.code;
   return coded(
     plan.code, END_ERRORS[key] || "The vote cannot end now.",
     { name: personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
@@ -172,7 +178,7 @@ const notifyError = error => new Notice(t("Orbit Decisions: {message}", { messag
 
 module.exports = {
   COMMENTS_MISSING, NO_IDENTITY, NO_DECISION, DISABLED_MSG, OWNER_ONLY, CLOSED_BALLOT, CLOSED_OWNER,
-  MISSING_CONFLICT, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
+  MISSING_CONFLICT, CONFIRM_CONFLICTS, PAGE_DELETED, ARCHIVED_VOTE, VOTES_CHANGED, STALE_DECISION, MAX_LINKS_MSG, END_REASONS, END_ERRORS, coded, need, must, queued, provider, isAdminApi,
   manages, isAdmin, personName, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask,
   openLinkedTask, canPickMembers, commentsApi, retireComments, requireIdentity, refreshedIdentity,
   errorMessage, agentError, endRefusal, notifyError,
