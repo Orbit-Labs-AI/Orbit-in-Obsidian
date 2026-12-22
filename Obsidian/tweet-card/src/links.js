@@ -176,10 +176,15 @@ function sectionDigest(str) {
   return `${str.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
+function withoutWidth({ name }) {
+  const prefix = splitWidth(name).name;
+  return prefix === name ? name : prefix + '\\' + name.slice(prefix.length);
+}
+
 function switchLink(text, on, named, short) {
   const link = parseLinkLine(text);
   if (!link) return null;
-  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : link.name;
+  const label = link.bare ? escapeLabel(short(link.url)) : on ? link.label : withoutWidth(link);
   const title = on ? 'card' : link.id && (link.bare || named) ? 'nocard' : '';
   return { from: link.start, to: link.end, insert: linkMarkdown(label, link.url, title), url: link.url };
 }
@@ -192,7 +197,7 @@ function resizeLink(text, width, short) {
     const insert = linkMarkdown(`${escapeLabel(short(link.url))}${size}`, link.url, 'card');
     return { from: link.start, to: link.end, insert, url: link.url };
   }
-  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: `${link.name}${size}`, url: link.url };
+  return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: size ? link.name + size : withoutWidth(link), url: link.url };
 }
 
 function sameUrl(a, b) {
