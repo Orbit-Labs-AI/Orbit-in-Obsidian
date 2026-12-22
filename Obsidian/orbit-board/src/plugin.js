@@ -65,6 +65,7 @@ const TAB_DATA = {
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
 const EMPTY_MAP = new Map();
+const QUIT_SAVE_MS = 3000;
 const ballotIndexCache = new WeakMap();
 let viewSerial = 0;
 let panelsInstalled = false;
@@ -203,6 +204,7 @@ class OrbitBoardView extends ItemView {
   getIcon() { return "kanban-square"; }
 
   async onOpen() {
+    if (this.wb) this.wb.closing = false;
     this.paint();
     if (this.plugin.isLoading?.()) this.startLoad();
     this.unsubscribe?.();
@@ -448,7 +450,7 @@ class OrbitBoardView extends ItemView {
     this.countsAbort = null;
     this.dataLoad?.destroy();
     this.dataLoad = null;
-    if (this.wb?.pending.size) void this.wbSave();
+    if (this.wb) { this.wb.closing = true; void this.wbSave(); }
     this.wbDispose?.();
     this.disposeCachedPanels();
     this.disposeHeader();
@@ -593,21 +595,28 @@ class OrbitBoardView extends ItemView {
     return sets.get(section) || sets.set(section, new Set(list)).get(section);
   }
 
-  markNotifyRead(section, keys) {
-    const api = pluginApi(this.app, "orbit-notify");
-    const map = notifyCountsOf(this.app)?.rows?.[section] || {};
-    const ids = [...new Set(keys.flatMap(k => map[k] || []))];
-    if (ids.length && typeof api?.markRead === "function") {
-      void Promise.resolve().then(() => api.markRead(ids, true)).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
-    }
+  notifyReadAction(section, keys) {
+    const api = pluginApi(this.app, "orbit-notify"), counts = notifyCountsOf(this.app);
+    const actor = readText(() => this.plugin.provider()?.getActor());
+    if (!actor || counts?.actor !== actor || typeof api?.markRead !== "function") return null;
+    const rows = counts.rows?.[section] || {};
+    const ids = [...new Set(keys.flatMap(k => rows[k] || []))];
+    if (!ids.length) return null;
+    return () => {
+      void invoke(() => {
+        if (!this.plugin.active || this.plugin.provider()?.getActor() !== actor || pluginApi(this.app, "orbit-notify") !== api || notifyCountsOf(this.app)?.actor !== actor) return;
+        return api.markRead(ids, true);
+      }).catch(e => this.plugin.reportOnce?.("board.notify-read-failed", e, { section }));
+    };
   }
 
-  markMentionRead(id) {
+  mentionReadAction(id) {
     const rec = this.plugin.snapshot?.()?.tasks?.find(r => r.id === id);
-    if (rec) this.markNotifyRead("mentions", notifySections().mentionKeysOf(rec));
+    return rec ? this.notifyReadAction("mentions", notifySections().mentionKeysOf(rec)) : null;
   }
 
-  markTopicRead(topic) { this.markNotifyRead("discussions", [notifySections().topicKey(topicKindOf(topic), topic.id)]); }
+  markMentionRead(id, action = this.mentionReadAction(id)) { action?.(); }
+  topicReadAction(topic) { return this.notifyReadAction("discussions", [notifySections().topicKey(topicKindOf(topic), topic.id)]); }
   mentionUnread(record, keys) { return Boolean(keys) && notifySections().mentionKeysOf(record).some(k => keys.has(k)); }
 
   notifyCount(tab, snapshot) {
@@ -955,7 +964,7 @@ class OrbitBoardPlugin extends Plugin {
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     Object.assign(this, {
-      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [],
+      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
       serials: { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 },
       data: null,
     });
@@ -1021,6 +1030,7 @@ class OrbitBoardPlugin extends Plugin {
     });
     on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
     on("orbit-language:changed", () => this.languageChanged());
+    on("quit", tasks => { if (this.unsavedLayouts.size) tasks.addPromise(Promise.race([this.saveLayouts(), new Promise(done => { setTimeout(done, QUIT_SAVE_MS); })])); });
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1056,6 +1066,7 @@ class OrbitBoardPlugin extends Plugin {
     });
   }
 
+  saveLayouts() { return Promise.all([...(this.unsavedLayouts || [])].map(v => v.wbSave())); }
   labelRibbon() { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Board")); }
 
   languageChanged() {
@@ -1092,7 +1103,6 @@ class OrbitBoardPlugin extends Plugin {
       },
       openReviews: p => this.openReviews(p),
       openNotices: run("Open message board", this.openNotices),
-      migrateTasksToDb: o => this.migrateTasksToDb(o),
       personalLink: m => this.personalLink(m),
       query: f => this.provider()?.workspace?.query(f) || [],
       createTask: values => {
@@ -1503,14 +1513,7 @@ class OrbitBoardPlugin extends Plugin {
     return taskModals().openConvertTask(this, cur);
   }
 
-  linkMention(record) { return panelsModule().linkMention(this, record); }
-
-  async migrateTasksToDb(options = {}) {
-    const api = options.dryRun === false ? this.writableProvider() : this.liveProvider();
-    return require("./task-db").migratePersonalTasks(this.app, api, options);
-  }
-
-  migrateTasksCommand(view) { this.liveProvider(); require("./task-db").openMigrateModal(this, view); }
+  linkMention(record, onLinked) { return panelsModule().linkMention(this, record, onLinked); }
 
   async openDecision(id, options = {}) {
     if ((options?.inBoard || options?.view === "detail") && !options?.modal) {
@@ -1603,6 +1606,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const off of this.routeDisposers || []) { try { off(); } catch {} }
     this.routeDisposers = [];
     this.notifySoon?.cancel();
+    void this.saveLayouts();
     void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
     for (const w of [...(this.readyWaiters || [])]) w.abort(new Error("Orbit Board was disabled during this action. No new action was started."));

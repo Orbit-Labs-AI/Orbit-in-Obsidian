@@ -1,5 +1,6 @@
 "use strict";
 
+const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-core/collab/ui-kit");
 const controls = require("../../orbit-core/ui/controls");
@@ -42,7 +43,13 @@ class ListPanel {
     this.rowsEl.classList.add("op-rows", `op-l${kind === "published" ? "u" : kind[0]}`);
     this.rows = keyedList(this.rowsEl, {
       key: m => m.key, sig: m => m.sig,
-      create: m => (this.kind === "published" ? this.publishedRow(m.row) : this.itemRow(m.entity)),
+      create: m => {
+        const guard = fn => () => {
+          if (!this.disposed && this.rowOwner() === m.owner && (!m.row || this.view.plugin.projectOf(m.row.file.path)?.id === this.view.current()?.id)) return fn();
+          new Notice(t("The project changed; choose the item again."));
+        };
+        return this.kind === "published" ? this.publishedRow(m.row, guard) : this.itemRow(m.entity, guard);
+      },
       discard: n => this.clocks.get(n)?.stop(),
       keep: 0, firstPaint: LIST_FIRST_PAINT_ROWS, more: { root: view.bodyEl, page: LIST_PAGE_ROWS },
     });
@@ -56,7 +63,7 @@ class ListPanel {
 
   key() {
     const p = this.view.current();
-    return !p ? "" : this.kind === "published" ? `${p.id}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
+    return !p ? "" : this.kind === "published" ? `${p.id}|${p.repo}|${p.folder}|published` : `${p.repo.toLowerCase()}|${this.kind}|${this.view.view.state}`;
   }
 
   stored() {
@@ -75,21 +82,30 @@ class ListPanel {
     return { scope: this.kind === "published" ? "everyone" : this.view.view.scope, words: parts.filterWords(this.view.view.filter), viewer: this.view.viewer() };
   }
 
+  rowOwner() {
+    const p = this.view.current();
+    return JSON.stringify([this.view.data().account(), p?.id, p?.repo, p?.folder]);
+  }
+
+  rowKey(id, owner = this.rowOwner()) { return `${owner}:${id}`; }
+
   models(items) {
     if (!Array.isArray(items)) return null;
     const { scope, words, viewer } = this.filters();
-    const drawing = `${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
-    const ctx = `${drawing}|${scope}|${words.join(" ")}`;
+    const owner = this.rowOwner();
+    const drawing = `${owner}|${this.kind}|${parts.webBase(this.view.plugin.settings.apiBase)}|${viewer.toLowerCase()}|${this.view.plugin.canCreateTask() ? 1 : 0}|${language()}`;
+    const session = this.view.plugin.reviewedThisSession;
+    const ctx = `${drawing}|${scope}|${session?.size}|${words.join(" ")}`;
     if (this.memo?.items === items && this.memo.context === ctx) return this.memo.models;
     const models = [];
     for (const it of items) {
       if (this.kind === "published") {
         if (words.length && !parts.matchesWords(`${it.file.basename} ${it.info.repo}:${it.info.path}`.toLowerCase(), words)) continue;
-        models.push({ key: it.file.path, sig: `${drawing}\u0000${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
+        models.push({ owner, key: this.rowKey(it.file.path, owner), sig: `${drawing}\u0000${it.info.repo}|${it.info.path}|${it.info.hash}|${it.info.pr}|${it.changed ? 1 : 0}|${it.open ? 1 : 0}|${it.file.basename}`, row: it });
       } else {
-        if (scope === "mine" && !parts.involves(it, viewer)) continue;
+        if (scope === "mine" && !parts.involves(it, viewer, session)) continue;
         if (words.length && !parts.matchesWords(parts.searchTextOf(it), words)) continue;
-        models.push({ key: String(it.number), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
+        models.push({ owner, key: this.rowKey(it.number, owner), sig: `${drawing}\u0000${parts.rowSignature(it)}`, entity: it });
       }
     }
     this.memo = { items, context: ctx, models };
@@ -101,14 +117,14 @@ class ListPanel {
     const models = this.models(stored?.items ?? null);
     const own = this.ownSnap();
     const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading);
-    const error = own?.phase === "error" && !own.quiet ? own.error : null;
+    const error = own?.phase === "error" && !own.quiet ? own.error : !busy ? stored?.error : null;
     const inc = busy && !stored?.complete;
     const phase = !models ? (busy ? "loading" : error ? "error" : "idle")
       : !models.length ? (inc ? "loading" : error ? "error" : "empty")
       : busy ? (inc ? "loading" : "refreshing") : error ? "error" : "ready";
     return {
       phase, value: models && (models.length || phase === "empty") ? models : null,
-      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet), at: Date.now(),
+      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet && !error), at: Date.now(),
     };
   }
 
@@ -117,7 +133,7 @@ class ListPanel {
     const own = this.ownSnap();
     return {
       busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items),
-      error: own?.phase === "error" && !own.quiet ? own.error : null,
+      error: own?.phase === "error" && !own.quiet ? own.error : stored?.error || null,
       fetchedAt: stored?.fetchedAt || 0,
     };
   }
@@ -134,19 +150,27 @@ class ListPanel {
     this.surface.update(this.snapshot());
   }
 
+  scanPublished(project, quiet = true) {
+    this.view.publishedStale = false;
+    return this.load.request(async ({ signal }) => {
+      await this.view.loadPublished(project, signal);
+      return this.view.published;
+    }, { quiet, coalesce: quiet });
+  }
+
   loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
-    if (!project || (quiet && !Array.isArray(this.stored()?.items))) return Promise.resolve(null);
+    if (!project) return Promise.resolve(null);
+    const cold = quiet && !Array.isArray(this.stored()?.items);
+    if (cold && (this.kind === "published" || !["offline", "rate", "failed"].includes(this.ownSnap()?.error?.code)
+      || this.view.data().status().offline)) return Promise.resolve(null);
     const key = this.key();
     const data = this.view.data();
     this.loadKey = this.requestedKey = key;
     this.view.loadedKeys.add(key);
     if (this.kind === "published") {
-      return this.load.request(async () => {
-        await this.view.loadPublished(project);
-        void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
-        return this.view.published;
-      }, { quiet, coalesce: quiet });
+      if (this.view.shownNow()) void data.loadList({ repo: project.repo, kind: "pulls", state: "open" }, { background: true }).catch(() => null);
+      return this.scanPublished(project, quiet);
     }
     const q = this.query();
     return this.load.request(async ({ signal, progress }) => {
@@ -160,7 +184,7 @@ class ListPanel {
         }
       }
       return shown;
-    }, { quiet, coalesce: quiet });
+    }, { quiet: quiet && !cold, coalesce: quiet });
   }
 
   show(shown) { this.el.hidden = !shown; }
@@ -186,7 +210,9 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const text = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const text = kept && ["failed", "incomplete"].includes(error?.code)
+      ? t("GitHub did not return a consistent list; saved results are unchanged.")
+      : error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
       const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];
@@ -206,10 +232,10 @@ class ListPanel {
     return row;
   }
 
-  itemRow(e) {
+  itemRow(e, guard) {
     const view = this.view;
     const plugin = view.plugin;
-    const row = this.makeRow(() => view.openItem(e.number), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
+    const row = this.makeRow(guard(() => view.openItem(e.number)), { number: String(e.number), kind: e.kind, state: parts.stateOf(e) }, parts.stateKindOf(e));
     const title = kit.cell(row, "mod-title op-row-t");
     title.title = e.title;
     kit.el(title, "span", "op-trunc", e.title);
@@ -229,7 +255,7 @@ class ListPanel {
       const revCell = kit.cell(row, "mod-chips orbit-projects-review");
       if (chip) controls.chip(revCell, chip);
       const diffCell = kit.cell(row, "mod-meta op-hm");
-      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, () => view.openItem(e.number));
+      if (+e.additions || +e.deletions) diffBarWidget(diffCell, e, guard(() => view.openItem(e.number)));
       const checks = kit.cell(row, "mod-icon orbit-projects-checks op-meta-i op-num");
       const mark = parts.checksKindOf(e.checks);
       if (mark) {
@@ -253,15 +279,15 @@ class ListPanel {
     this.clocks.set(row, controls.liveTime(updated, e.updatedAt));
     const actions = kit.cell(row, "mod-actions");
     const url = parts.itemUrl(e, plugin.settings.apiBase);
-    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", () => view.createTask(e));
-    parts.actionButton(actions, "link", t("Copy link"), "copy", () => view.copyLink(url));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(url));
+    if (plugin.canCreateTask()) parts.actionButton(actions, "list-plus", t("Create a task"), "task", guard(() => view.createTask(e)));
+    parts.actionButton(actions, "link", t("Copy link"), "copy", guard(() => view.copyLink(url)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(url)));
     return row;
   }
 
-  publishedRow({ file, info, changed, open }) {
+  publishedRow({ file, info, changed, open }, guard) {
     const view = this.view;
-    const row = this.makeRow(() => view.openNote(file), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
+    const row = this.makeRow(guard(() => view.openNote(file)), { kind: "published", pull: String(info.pr), path: file.path }, { icon: "file-up", tone: "gray" });
     kit.cell(row, "mod-title op-trunc", file.basename).title = file.path;
     kit.cell(row, "mod-meta op-hm", `${info.repo}:${info.path}`);
     kit.cell(row, "mod-num op-hs", `#${info.pr}`);
@@ -269,9 +295,9 @@ class ListPanel {
     controls.chip(sync, { text: changed ? t("Changed since publishing") : t("In step"), tone: changed ? "orange" : "green" });
     if (open) controls.chip(sync, { text: t("Pull request open"), tone: "blue" });
     const actions = kit.cell(row, "mod-actions");
-    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository…"), "publish", () => { void view.plugin.run(() => view.plugin.openPublish(file)); });
-    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", () => view.openNote(file));
-    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", () => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`));
+    if (changed) parts.actionButton(actions, "upload", t("Publish to the repository…"), "publish", guard(() => view.plugin.run(() => view.plugin.openPublish(file))));
+    parts.actionButton(actions, "file-text", t("Open the note"), "open-note", guard(() => view.openNote(file)));
+    parts.actionButton(actions, "external-link", t("Open on GitHub"), "github", guard(() => view.openExternal(`${parts.webBase(view.plugin.settings.apiBase)}/${info.repo}/pull/${info.pr}`)));
     return row;
   }
 

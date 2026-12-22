@@ -79,6 +79,9 @@ const NOTICES = {
   "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
   "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
 };
+const PAGE_NOTICES = {
+  "git-failed": "Git could not read {item} after several tries, so changes to it may be missing here. The page itself is safe.",
+};
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
 const PREFERENCE_KEYS = Object.freeze(["enabled", "previews", "foldMinutes", "threadFoldMinutes", "kinds"]);
 const BUCKET_PARTS = Object.freeze(["receipts", "folds", "cursor", "inbox", "rebaseline", "feed", "recent"]);
@@ -355,6 +358,15 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   });
 }
 
+function missedByFeed({ inbox, receipts }, now = Date.now()) {
+  const lost = new Map(), keyOf = r => (r.commentId ? `c:${r.commentId}` : `p:${r.path || r.sourcePath || ""}`);
+  for (const r of inbox) if (r.kind === "notice" && r.reason === "git-failed" && receipts[r.id]?.at > (lost.get(keyOf(r)) || 0)) lost.set(keyOf(r), receipts[r.id].at);
+  return r => {
+    const since = lost.get(keyOf(r)), told = receipts[r.id]?.at ?? now;
+    return since !== undefined && told >= since && told - since < PAGE_GRACE;
+  };
+}
+
 function prune(bucket, rows, now) {
   const keep = new Set([...rows.map(r => r.id), ...bucket.inbox.map(r => r.id)]);
   const needed = (id, e) => keep.has(id) || (e.status === "snoozed" && e.until > now);
@@ -424,8 +436,9 @@ function dateText(iso) {
 function activityText(row, name, item = "", facts = {}) {
   const own = (m, k, fb) => (Object.hasOwn(m, k) ? m[k] : fb);
   if (row.kind === "notice") {
-    return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), {
-      from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason,
+    const page = /\.md$/i.test(row.path || "") ? row.path.split("/").at(-1).replace(/\.md$/i, "") : "";
+    return t((page && own(PAGE_NOTICES, row.reason, "")) || own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), {
+      from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason, item: page && quote(page),
     });
   }
   const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
@@ -610,7 +623,7 @@ class NotificationDelivery {
   refresh(actor, input, ctx) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, ctx)) return { ...this.unavailable(actor, ctx), count: 0 };
-      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const { reminders = [], teller = () => "reminder", told = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), st = this.state;
       const b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
       let baseline = false;
@@ -632,14 +645,13 @@ class NotificationDelivery {
       for (const r of b.inbox) {
         if (b.receipts[r.id]?.status !== "pending") continue;
         const show = r.kind !== "notice" && st.kinds[ACTIVITY_KIND[r.kind]] !== false
-          && !shared.seen(r.id, true) && !shared.read(r);
+          && !shared.seen(r.id, true) && !shared.read(r) && !told(r);
         (show ? banner : quiet).push({ activity: true, row: r });
       }
       for (const r of rows) {
         const sn = shared.snooze(r.id), e = b.receipts[r.id];
-        if (sn && Number.isSafeInteger(sn.until) && !(e && e.at >= sn.at) && !(e?.status === "snoozed" && e.until === sn.until)) {
-          b.setReceipt(r.id, receipt("snoozed", now, sn.until));
-        }
+        if (!sn || !Number.isSafeInteger(sn.until) || (e?.status === "snoozed" && e.until === sn.until)) continue;
+        if (!e || e.at < sn.at || (e.status === "baseline" && sn.until > now)) b.setReceipt(r.id, receipt("snoozed", now, sn.until));
       }
       banner.sort((a, b0) => (b0.row.kind === "agent") - (a.row.kind === "agent") || b0.row.at - a.row.at);
       for (const { row } of banner) {
@@ -657,18 +669,17 @@ class NotificationDelivery {
         if (waiting && e.until > now) continue;
         if (r.acknowledged || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
         const kind = r.kind === "page" ? "review" : REMINDER_KIND[r.category] || "";
-        const task = r.kind === "task" && TASK_REMINDERS.has(r.category), src = r.sourcePath || "";
-        const isHeld = () => { try { return Boolean(src) && held(src) === true; } catch { return false; } };
-        const announced = QUIET.has(r.category)
-          && (r.category === "comment-mention" ? feedHealthy : analyzed(src) && (feedHealthy || isHeld()));
-        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null;
+        const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
+        if (who === "later" && !e) continue;
+        const announced = who !== "reminder";
+        const snoozed = e?.status === "snoozed", sn = snoozed ? shared.snooze(r.id) : null, asked = snoozed ? sn?.at ?? e.at : 0;
         if (snoozed && sn && shared.deliveredAt(r.id) > sn.at) {
           quiet.push({ activity: false, row: r });
           continue;
         }
         const foldedDoc = r.category === "assignment" && r.sourcePath
           && Object.entries(b.folds).some(([g, tm]) => g.startsWith(`doc:${r.sourcePath}:`) && now - tm < docWin);
-        const silent = r.kind === "release" || shared.readReminder(r.id) || (kind && st.kinds[kind] === false)
+        const silent = r.kind === "release" || shared.readReminder(r.id, asked) || (kind && st.kinds[kind] === false)
           || (!snoozed && (announced || shared.seen(r.id, false) || foldedDoc
             || (r.kind === "page" && this.recent(st, b, `review:${r.targetId}`, now))
             || (task && this.recent(st, b, `task:${r.targetId}`, now))));
@@ -752,6 +763,6 @@ class NotificationDelivery {
 module.exports = {
   ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState,
   validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle,
-  rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
+  rowId, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
   ...links,
 };

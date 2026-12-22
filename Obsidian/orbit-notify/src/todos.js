@@ -1,10 +1,15 @@
 "use strict";
-const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster } = require("../../orbit-collab-core/notifications");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision, rowId, cluster, missedByFeed } = require("../../orbit-collab-core/notifications");
 const { notifyRound, mentionText } = require("../../orbit-core/collab/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-core/collab/markdown");
 const { DAY, READ_MARK_DAYS, SEEN_MAX, isMention, isNews, isAcceptance, SNAPSHOT_MAX, HASH, CANDIDATES, basename, fileOf, record, snapshotOf, shareable, isObj, safely, mapGet, sameDeps } = require("./common");
 
 const ARCHIVE_KEEP = 30 * DAY, isInt = Number.isSafeInteger, isArr = Array.isArray;
+const markNow = (store, keys, at) => {
+  const again = keys.filter(k => store.get(k) === 1);
+  if (again.length) store.setMany(Object.fromEntries(again.map(k => [k, null])));
+  store.setMany(Object.fromEntries(keys.map(k => [k, 1])), at);
+};
 const outlivesReadMark = at => isInt(at) && at <= Date.now() - READ_MARK_DAYS * DAY;
 const sortedJson = v => (isObj(v) ? JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))) : JSON.stringify(v ?? null));
 const sinceOf = r => { const t = Date.parse(r?.since || ""); return Number.isFinite(t) ? t : NaN; };
@@ -120,11 +125,9 @@ class Lists {
     }
     return { ids, lines, origins, pageMax, comments };
   }
-  mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
-    const list = (reminders || []).filter(r => isNews(r) && !r.acknowledged);
-    if (!list.length) return [];
-    const idx = this.mentionRows(actor, rows, { timed: false }), store = this.store(actor);
-    const covered = r => {
+  coveredBy(actor, api, rows) {
+    const idx = this.mentionRows(actor, rows, { timed: false });
+    return r => {
       if (r.commentId) return idx.comments.has(r.commentId);
       const src = record(api, "task", r.targetId)?.source;
       if (!src?.path || !idx.pageMax.has(src.path)) return false;
@@ -132,14 +135,28 @@ class Lists {
       for (let line = first; line >= 0 && line <= end; line++) if (idx.lines.has(`${src.path}\u0000${line + 1}`)) return true;
       return mentionKeysOf(src).some(key => [0, 1, 2, 3, 4].some(k => idx.ids.has(rowId(actor, "mention", src.path, key, k))));
     };
-    const st = this.feed?.status;
-    const healthy = (Boolean(this.feed) && (st?.actor !== actor || st?.state === "idle")) || this.feed?.healthy?.(actor) === true;
-    const announced = r => {
-      if (r.category === "comment-mention" || (!r.category && r.commentId)) return healthy;
-      const p = r.sourcePath || record(api, "task", r.targetId)?.source?.path || "";
-      return this.analyzed(p) && (healthy || safely(() => Boolean(p) && this.feed?.held?.(actor, p) === true, false));
+  }
+  tellerOf(actor, api) {
+    const { feed } = this, st = feed?.status, starting = Boolean(feed) && (st?.actor !== actor || st?.state === "idle");
+    const bucket = this.delivery?.state?.actors?.[actor], missed = bucket ? missedByFeed(bucket) : () => false;
+    return r => {
+      const commentId = r.commentId && (!r.category || r.category === "comment-mention") ? r.commentId : "";
+      const path = commentId ? "" : r.sourcePath || record(api, "task", r.targetId)?.source?.path || "";
+      if (!commentId && !this.analyzed(path)) return "reminder";
+      if (starting || feed?.awaits?.(actor, { path, commentId })) return "later";
+      return feed?.healthy?.(actor) && !missed({ id: r.id, sourcePath: path, commentId }) ? "feed" : "reminder";
     };
-    const shown = list.filter(r => !isMention(r) || (!covered(r) && !announced(r)));
+  }
+  toldByReminder(actor, api, reminders, row) {
+    if (row.kind !== "mention" && row.kind !== "comment") return false;
+    const rang = reminders.filter(r => isMention(r) && (e => e?.status === "submitted" && e.at >= row.at)(this.delivery?.receipt(actor, r.id)));
+    return rang.length > 0 && rang.some(this.coveredBy(actor, api, [row]));
+  }
+  mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
+    const list = (reminders || []).filter(r => isNews(r) && !r.acknowledged);
+    if (!list.length) return [];
+    const covered = this.coveredBy(actor, api, rows), store = this.store(actor);
+    const teller = this.tellerOf(actor, api), shown = list.filter(r => !isMention(r) || (!covered(r) && teller(r) === "reminder"));
     const times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
     return shown.map(r => {
       const c = r.commentId ? record(api, "comment", r.commentId) : null, written = Date.parse(c?.history?.[0]?.at || "");
@@ -248,20 +265,16 @@ class Lists {
     return !(Number.isFinite(since) && typeof store.stamp === "function" && store.stamp(k) < since);
   }
   markTodos(ids, read, opts = {}) {
-    const actor = this.actorOf(opts.actor), store = this.store(actor), vals = {}, renewed = [];
-    for (const id of ids) {
-      if (!HASH.test(id) || this.todoRead(id, actor) === read) continue;
-      vals[`t:${id}`] = read ? 1 : null;
-      if (read && store.get(`t:${id}`) === 1) renewed.push(id);
+    const actor = this.actorOf(opts.actor), store = this.store(actor);
+    const keys = ids.filter(id => HASH.test(id) && this.todoRead(id, actor) !== read).map(id => `t:${id}`);
+    if (keys.length && !read) store.setMany(Object.fromEntries(keys.map(k => [k, null])));
+    else if (keys.length) {
+      const now = Date.now(), at = Math.max(now, ...ids.map(id => this.todoSince?.get(id)).filter(Number.isFinite));
+      markNow(store, keys, at > now ? at : undefined);
     }
-    if (renewed.length) store.setMany(Object.fromEntries(renewed.map(id => [`t:${id}`, null])));
-    if (Object.keys(vals).length) {
-      const now = Date.now(), starts = ids.map(id => this.todoSince?.get(id)).filter(Number.isFinite);
-      const at = starts.length ? Math.max(now, ...starts) : undefined;
-      if (read && at > now) store.setMany(vals, at); else store.setMany(vals);
-    }
-    if (!opts.quiet && (Object.keys(vals).length || ids.length)) this.changed();
+    if (!opts.quiet && ids.length) this.changed();
   }
+  markDelivered(ids) { markNow(this.store(), ids.map(id => `b:${id}`)); }
   async markAllTodosRead() {
     const { api, rows, actor } = await this.snapshot();
     const ids = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(r => !this.todoRead(r.id, actor)).map(r => r.id);
