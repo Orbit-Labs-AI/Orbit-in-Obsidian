@@ -6,7 +6,7 @@ const { t, language } = require("../runtime/i18n");
 const { nextFrame } = require("../runtime/frame");
 const kit = require("../collab/ui-kit");
 const { chip } = require("../ui/controls");
-const { leafVisible } = require("../runtime/visibility");
+const { leafVisible, rebuildWhenMoved } = require("../runtime/visibility");
 const { BLOCK_LABELS } = require("./structure-mode");
 const { safe, node, placeInOrder, setLabel, iconAction, kitBtn, threadQuote, quoteRenderer, followStatus, renderPassageChanges } = require("./comment-panel");
 
@@ -34,7 +34,28 @@ class CommentsSidebarView extends ItemView {
   getDisplayText() { return t("Comments"); }
   getIcon() { return "message-square"; }
 
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitComments: {
+      state: this.state, flags: [...this.flags], query: this.searchBox?.input.value ?? this.text,
+    } };
+  }
+
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitComments;
+    if (!["open", "resolved", "all"].includes(saved?.state) || !Array.isArray(saved.flags) || typeof saved.query !== "string") return;
+    this.state = saved.state;
+    this.stateControl?.set(this.state);
+    this.flags = new Set(FLAGS.map(([id]) => id).filter(id => saved.flags.includes(id)));
+    for (const [id, button] of this.flagButtons || []) button.setAttribute("aria-pressed", String(this.flags.has(id)));
+    this.text = saved.query.trim().toLowerCase();
+    this.searchBox?.set(saved.query);
+    this.revision = "";
+    void this.reload();
+  }
+
   async onOpen() {
+    rebuildWhenMoved(this);
     const root = this.contentEl;
     root.empty?.();
     root.classList.add("orbit-comments-sidebar");

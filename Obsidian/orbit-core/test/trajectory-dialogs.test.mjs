@@ -13,7 +13,7 @@ const BUSY_DELAY_MS = 400;
 function setup() {
   const env = createControlsEnvironment();
   const i18n = loadOrbitModule("runtime/i18n.js");
-  i18n.configureI18n({ language: "en" });
+  i18n.configureI18n({ language: "en", catalogs: [require("../locales/shared/common.js"), { "Git history is unavailable.": "无法读取 Git 历史记录。" }] });
   class Modal {
     constructor(app) {
       this.app = app;
