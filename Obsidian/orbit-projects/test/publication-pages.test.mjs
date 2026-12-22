@@ -16,7 +16,7 @@ const blob = n => (n + 0xb000).toString(16).padStart(40, "0");
 const added = (path, page) => ({ status: "A", oldPath: "", path, oldBlob: "", newBlob: blob(page) });
 const deleted = (path, page) => ({ status: "D", oldPath: path, path, oldBlob: blob(page), newBlob: "" });
 const renamed = (from, to, page) => ({ status: "R", oldPath: from, path: to, oldBlob: blob(page), newBlob: blob(page) });
-const commit = (hour, changes, { after = null, login = "bob" } = {}) => ({ sha: sha(hour), email: `${login}@example.org`, login, at: at(hour), changes, after });
+const commit = (hour, changes, { after = null, login = "bob", clock = hour } = {}) => ({ sha: sha(hour), email: `${login}@example.org`, login, at: at(clock), changes, after });
 
 function teamHistory(commits) {
   const place = id => commits.findIndex(entry => entry.sha === id), between = (base, head) => commits.slice(base ? place(base) + 1 : 0, place(head) + 1);
@@ -76,16 +76,19 @@ async function device(t, { pages, commits, records = [], read = commits.length }
   };
 }
 
-test("publishing a page follows it through a rename and replaces its earlier record", async t => {
-  const h = await device(t, {
-    pages: [OLD], commits: [commit(1, [added(BUDGET, 1)]), commit(100, [renamed(BUDGET, OLD, 1)])],
-    records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }],
+for (const [when, clock] of [["long after its publication", 100], ["an hour after it", 3], ["right after it, by a member whose clock is behind", 1.5]]) {
+  test(`a page renamed ${when} keeps its publication, and publishing it again replaces the record`, async t => {
+    const h = await device(t, {
+      pages: [OLD], commits: [commit(1, [added(BUDGET, 1)]), commit(3, [renamed(BUDGET, OLD, 1)], { clock })],
+      records: [{ page: BUDGET, path: "docs/budget.md", pr: 5, at: at(2) }],
+    });
+    assert.equal(await h.shownAs(OLD), 5);
+    const { path, pull } = await h.offered(OLD);
+    assert.deepEqual({ path, pull }, { path: "docs/budget.md", pull: "5" });
+    await h.publish(OLD);
+    assert.deepEqual(h.kept(), [90]);
   });
-  const { path, pull } = await h.offered(OLD);
-  assert.deepEqual({ path, pull }, { path: "docs/budget.md", pull: "5" });
-  await h.publish(OLD);
-  assert.deepEqual(h.kept(), [90]);
-});
+}
 
 test("publishing a page never removes the record of a later page that had its earlier name while the newest commits are unread", async t => {
   const h = await device(t, {

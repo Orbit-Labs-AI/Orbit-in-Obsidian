@@ -52,10 +52,15 @@ async function movesRead(app) {
   try { return typeof moves.trail === "function" && await moves.current() === true; } catch { return false; }
 }
 function pagesOf(app, record, clockError = 0) {
-  let places = null;
-  try { places = movesOf(app)?.trail?.(record.page, { since: Date.parse(record.at) + clockError }); } catch {}
-  const spelled = place => [place, place.normalize("NFC"), place.normalize("NFD")].find(path => app.vault.getAbstractFileByPath(path));
-  return [...new Set((places || [record.page]).map(spelled).filter(Boolean))];
+  const { page } = record, moves = movesOf(app);
+  const spelled = path => [path, path.normalize("NFC"), path.normalize("NFD")].find(name => app.vault.getAbstractFileByPath(name));
+  const standing = paths => [...new Set(paths.map(spelled).filter(Boolean))], named = standing([page]);
+  try {
+    const pages = moves?.trail ? standing(moves.trail(page, { since: Date.parse(record.at) + clockError })) : named;
+    if (pages.length || named.length) return pages;
+    const last = moves?.resolve?.(page, { sure: true });
+    return last ? standing([last]) : [];
+  } catch { return named; }
 }
 const isOnly = (pages, page) => pages.length === 1 && pages[0] === page;
 const isPublicationPath = path => storeLayout().placeOf(path)?.key === "publications";

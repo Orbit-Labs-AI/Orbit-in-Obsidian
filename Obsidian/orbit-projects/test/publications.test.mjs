@@ -152,7 +152,7 @@ test("the Published tab lists pages from their store records, follows a moved pa
   await plugin.onload();
   await plugin.loadBindings();
   plugin.http = async () => ({ status: 404, headers: {}, text: "{}" });
-  app.plugins.plugins["orbit-identity"] = { api: { version: 1, moves: { trail: path => (path === "Docs/guide.md" ? ["Docs/renamed.md"] : [path]) } } };
+  app.plugins.plugins["orbit-identity"] = { api: { version: 1, moves: { resolve: path => (path === "Docs/guide.md" ? "Docs/renamed.md" : path) } } };
   const h = await mountView({ app, plugin, open: false });
   try {
     await h.view.loadPublished(plugin.project("docs"));
