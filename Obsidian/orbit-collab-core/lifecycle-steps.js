@@ -233,7 +233,7 @@ async function carryOut(start, host) {
   }
   if (operation.action === "delete") {
     const removed = operation.documents.filter(({ path }) => isTaken(operation, path)).map(({ path }) => ({ path, doc: evidenceFor(operation, path).doc })).filter(({ doc }) => doc);
-    if (removed.length) await host.forget(removed);
+    if (removed.length) await host.forget(operation, removed);
   }
   const due = operation.items.filter(item => !item.done && !isRow(item) && isReady(keyOf(item))), facts = new Map(), writes = [];
   for (const item of due) {

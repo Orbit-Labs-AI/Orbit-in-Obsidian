@@ -207,7 +207,7 @@ The dialog lists the affected items by kind: tasks, the tasks that follow their 
 
 A checkbox written in the note goes with it. Keeping a decision also keeps the tasks that depend on it unless you explicitly archive them. If Orbit cannot check a canvas, the dialog names it and leaves the attachments it might use in place.
 
-Orbit archives or deletes exactly what you confirmed. If a page or a picture changes while Orbit works, that file stays where it is, a message names it, and the rest is done. If Obsidian or the computer stops in the middle, the next start finishes what is still unchanged. Orbit cannot always tell what became of a file, for example one that was just on its way to the system trash. It then leaves what belongs to the file alone and tells you. **Try again ({count})** in **Rebuild caches and clean up** finishes the job: unchanged files go, changed ones are left out.
+Orbit archives or deletes exactly what you confirmed. If a page or a picture changes while Orbit works, that file stays where it is, a message names it, and the rest is done. If Obsidian or the computer stops in the middle, the next start finishes what is still unchanged. Orbit cannot always tell what became of a file, for example one that was just on its way to the system trash. It then leaves what belongs to the file alone and tells you. **Try again ({count})** in **Rebuild caches and clean up** finishes the job: unchanged files go, changed ones are left out. Pages you already restored keep their permissions and priority.
 
 ### The Lifecycle Runs by Itself
 
@@ -229,7 +229,7 @@ An item whose page was archived, deleted or brought back shows the same chips wh
 
 ### Restoring
 
-Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. What somebody archived or deleted separately stays as it is. Orbit recognizes a page by its content, not by its name, so a new page with the old name brings back nothing. If the page came back with other words, Orbit tells you once and leaves the rest to you: if it is the same page, choose **Restore with what went with it…** in its menu. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
+Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. What somebody archived or deleted separately stays as it is. If you restore only part of a folder, each missing page’s settings and decisions wait for that page to return. Orbit recognizes a page by its content, not by its name, so a new page with the old name brings back nothing. If the page came back with other words, Orbit tells you once and leaves the rest to you: if it is the same page, choose **Restore with what went with it…** in its menu. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
 
 To restore on purpose:
 

@@ -271,7 +271,7 @@ The procedures below combine the operations of section 3 for the tasks that agen
 1. Send `lifecycle.impact` (`action`, `paths`) or the write itself (`document.archive` or `document.delete` with `paths` and `agent`) without `dryRun`: the answer is a dry run that lists every item that belongs to the documents, by kind.
 2. Give the impact to the person who decides. An agent MUST NOT choose `keep`, `archive` or `delete` for an item by itself.
 3. Send the write again with `dryRun: false` and the person's `choices`.
-4. To undo, send `document.restore` with `path` or `operationId`, first as a dry run. Its `unsure` lists files that a person has to look at; send the paths that the person confirms as `accept`, never your own guess. `left` of the answer says what stayed and why. An operation that ended `partial` is completed with `lifecycle.retry` and its `operationId`.
+4. To undo, send `document.restore` with `path` or `operationId`, first as a dry run. For a folder, `missing` lists the recorded pages still absent; restoring the rest leaves those pages' settings and items alone. The `unsure` list names files that a person has to look at; send the paths that the person confirms as `accept`, never your own guess. `left` of the answer says what stayed and why. An operation that ended `partial` is completed with `lifecycle.retry` and its `operationId`. Retrying a deletion preserves the settings of pages already restored from that operation.
 5. `lifecycle.scan` lists the findings of the store without a change; `lifecycle.settle` handles the records of pages that left without the lifecycle, with the same dry run and choices.
 
 ### 4.6 Sync State

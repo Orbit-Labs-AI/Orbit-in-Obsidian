@@ -684,12 +684,15 @@ class LifecycleService {
       },
       isLost: async (op, i) => !(await after(op)).live.has(ik(i)),
       isFree: async (op, p) => { const { g } = await after(op); return !g.unchecked.length && g.canvasChange === this.canvases.lastChange && !this.isUsed(p) && ![...(g.usersOf.get(pathKey(p)) || [])].some(user => g.docs.get(user)?.state === "live"); },
-      forget: async pages => {
-        const store = taskStoreOf(this.app);
-        for (const { path, doc } of pages) for (const id of doc.split("+")) {
-          if (store?.state !== "ready") throw new Halted(stopped());
-          await store.documentRemoved(path, id);
-          if (store.isOwed(id)) throw new Halted(stopped());
+      forget: async (op, pages) => {
+        const store = taskStoreOf(this.app), recorded = this.facts().recorded.get(op.id);
+        for (const { path, doc } of pages) {
+          if (recorded?.has(nfc(path))) continue;
+          for (const id of doc.split("+")) {
+            if (store?.state !== "ready") throw new Halted(stopped());
+            await store.documentRemoved(path, id);
+            if (store.isOwed(id)) throw new Halted(stopped());
+          }
         }
       },
       finish: async op => { if (live(op)) await this.monitor()?.finalize(op); },
@@ -978,11 +981,20 @@ class LifecycleService {
     return p;
   }
   async stepsBack(op, picked) {
-    const files = [], back = [], missing = [], folders = [], chosen = new Set(picked.map(d => nfc(d.path))), { rows } = shapeOf(op);
+    const files = [], back = [], missing = [], folders = [], chosen = new Set(picked.map(d => nfc(d.path))), { rows, below } = shapeOf(op);
     const whyOf = ({ was, now, isSure }) => (isSure ? "" : was.id && now.id ? "other" : was.words ? "changed" : "unrecorded");
-    for (const entry of picked) {
-      if (parentIn(chosen, entry.path)) continue;
+    const pending = outermost(picked);
+    for (const entry of pending) {
       const found = await whereIs(op, entry, this.finder()), { now, path } = found, home = this.homeOf(entry.path);
+      const pages = below.get(nfc(entry.path));
+      if (pages && !found.isSure) {
+        const archived = found.isArchived && now?.holds ? now.files : null;
+        for (const page of pages) {
+          const at = nfc(page.path);
+          if (chosen.has(at) && !archived?.has(nfc(path) + at.slice(nfc(entry.path).length))) pending.push(page);
+        }
+        if (!archived) continue;
+      }
       if (!found.isArchived) { if (found.isBack) back.push({ entry, path, now, why: whyOf(found) }); else missing.push(entry); continue; }
       if (now.holds) this.assertIndexed([...now.files.keys()], walk(this.fileAt(path), hiddenPath));
       if (!now.holds || (found.isSure && !await this.onDisk(home))) { files.push({ entry, from: path, home, now, why: whyOf(found) }); continue; }
@@ -1065,9 +1077,11 @@ class LifecycleService {
     } catch (e) { if (e?.isHalt) throw e; skip(step.from, err(e)); }
     const stays = [];
     for (const row of here) if ((await evidenceOf(this.app, row.path))?.words === row.now.words) stays.push(row); else skip(row.path, REASONS.changed());
+    const named = new Set([...(this.facts().recorded.get(op.id) || []), ...stays.map(row => nfc(row.entry.path))]);
     for (const folder of folders) {
       await this.dropEmpty(folder.path);
-      if (stays.filter(row => row.folder === folder.path).length === folder.now.files.size) stays.unshift({ entry: folder.entry, path: folder.home });
+      const pages = shapeOf(op).below.get(nfc(folder.entry.path)) || [];
+      if (pages.every(d => named.has(nfc(d.path))) && stays.filter(row => row.folder === folder.path).length === folder.now.files.size) stays.unshift({ entry: folder.entry, path: folder.home });
     }
     run.isBegun ||= stays.length > 0;
     const documents = this.documentsAt(op, stays), at0 = new Map();

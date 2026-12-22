@@ -92,3 +92,76 @@ test("a new page with the words of a deleted one, but with settings of its own, 
   await device.settle();
   assert.equal(device.shows("decision", DECISION), false);
 });
+
+const OTHER = "Notes/other.md", OF_OTHER = uuid(2);
+const deleteBoth = (device, paths) => device.service.apply({ action: "delete", paths, choices: { ["decision:" + DECISION]: "delete", ["decision:" + OF_OTHER]: "delete" } });
+const settingsOf = device => {
+  const page = device.documents.readDocument(device.app, PLAN), { canEdit } = device.load("orbit-core/collab/permissions.js");
+  return { permission: page.permission, priority: page.priority, bobMayEdit: canEdit(page, "bob") };
+};
+const ownerOnly = { permission: "owner", priority: "high", bobMayEdit: false };
+
+async function twoPages(t) {
+  const device = await startDevice(t, { [PLAN]: FIRST, [OTHER]: SECOND }, { admins: ["alice"] });
+  await pin(device, 8, "owner", "high");
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  await device.journal.mutate("decision", OF_OTHER, decisionAbout(OTHER));
+  return device;
+}
+
+test("retrying a locked deletion leaves the permission and priority of a page already restored from the same batch intact", async t => {
+  const device = await twoPages(t);
+  device.gate.faults.fail("trash", { path: OTHER, code: "EBUSY" });
+  const { operation } = await deleteBoth(device, [PLAN, OTHER]);
+  assert.equal(operation.state, "partial");
+  device.put(PLAN, FIRST);
+  await device.settle();
+  assert.deepEqual([settingsOf(device), device.shows("decision", DECISION)], [ownerOnly, true]);
+  await device.service.retry(operation.id);
+  assert.deepEqual([device.has(OTHER), device.shows("decision", OF_OTHER), device.shows("decision", DECISION)], [false, false, true]);
+  assert.deepEqual(settingsOf(device), ownerOnly);
+});
+
+test("retrying an interrupted deletion keeps the settings of a page put back while Obsidian was closed", async t => {
+  const device = await twoPages(t);
+  await cutAt(device, { op: "trash", path: OTHER, stage: "after" }, () => deleteBoth(device, [PLAN, OTHER]));
+  device.stop();
+  device.gate.restart();
+  device.put(PLAN, FIRST);
+  await device.start();
+  await device.settle();
+  assert.deepEqual([settingsOf(device), device.shows("decision", DECISION)], [ownerOnly, true]);
+  const [open] = device.service.partials();
+  assert.equal(open.action, "delete");
+  await device.service.retry(open.id);
+  assert.deepEqual(settingsOf(device), ownerOnly);
+});
+
+test("restoring a deleted folder from its menu leaves a missing page's decision and settings closed", async t => {
+  const device = await twoPages(t);
+  const { operation } = await deleteBoth(device, ["Notes"]);
+  device.put(OTHER, SECOND);
+  await device.settle();
+  assert.deepEqual([device.shows("decision", DECISION), device.shows("decision", OF_OTHER)], [false, true]);
+  if (device.service.restorable("Notes")) {
+    const shown = await device.service.restoreOffer({ path: "Notes" }).catch(error => { assert.match(error.message, /Restore Notes\/plan\.md from the trash or from Git first/); });
+    if (shown) await device.service.restore({ path: "Notes", shown });
+  }
+  device.put(PLAN, pageWithId(7, "a new page\n"));
+  assert.deepEqual([device.shows("decision", DECISION), settingsOf(device)], [false, { permission: "team", priority: "none", bobMayEdit: true }]);
+  assert.equal(device.service.facts().reverted.has(operation.id), false);
+});
+
+test("restoring an incomplete archive folder brings back only the listed decision and names the missing page", async t => {
+  const device = await twoPages(t);
+  const { operation } = await device.service.apply({ action: "archive", paths: ["Notes"] }), path = operation.documents[0].to;
+  device.drop(path + "/plan.md");
+  await device.settle();
+  const shown = await device.service.restoreOffer({ path });
+  const { left } = await device.service.restore({ path, shown });
+  assert.deepEqual(shown.items.map(item => item.id), [OF_OTHER]);
+  assert.deepEqual([device.has(OTHER), device.shows("decision", OF_OTHER), device.shows("decision", DECISION)], [true, true, false]);
+  assert.deepEqual(shown.missing, [PLAN]);
+  assert.deepEqual(left.map(row => row.path), [PLAN]);
+  assert.equal(device.service.facts().reverted.has(operation.id), false);
+});
