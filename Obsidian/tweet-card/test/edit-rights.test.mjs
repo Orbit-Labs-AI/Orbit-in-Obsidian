@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { refusalOf, pasteLink, STRINGS } = loadPlugin(["refusalOf", "pasteLink", "STRINGS"]);
+import { installGlobals } from "./fake-dom.mjs";
+import { MANIFEST, makeApp, settle, startPlugin } from "./plugin-host.mjs";
+
+const { refusalOf, pasteLink, STRINGS, OrbitCardsPlugin } = loadPlugin(["refusalOf", "pasteLink", "STRINGS", "OrbitCardsPlugin"]);
 
 test("an edit verdict is read by its reason alone: loading and an unknown account under rules wait, refusals name valid owners", () => {
   const waits = STRINGS.en.rulesLoading;
@@ -70,4 +73,74 @@ test("a verdict that cannot be read leaves the member waiting: an error never le
   const verdict = { ok: false, reason: "folder", enforced: true, get owners() { throw new Error("unreadable"); } };
   const plugin = { app: { plugins: { plugins: { "orbit-identity": { api: { access: { can: () => verdict } } } } } } };
   assert.equal(refusalOf(plugin, "Note.md"), STRINGS.en.rulesLoading);
+});
+
+const path = "Note.md";
+const note = "https://x.com/user/status/1234567890";
+const request = { operation: "cards.switch", path, line: 1, card: false };
+
+function toggle(plugin, file) {
+  let wrote = false;
+  const command = plugin.registered.commands.find(c => c.id.endsWith(":toggle-line-card"));
+  command.editorCheckCallback(false, {
+    getCursor: () => ({ line: 0 }), getLine: () => note, replaceRange: () => { wrote = true; },
+  }, { file });
+  return wrote;
+}
+
+test("card commands never edit before the vault check and bridge requests wait without blocking onload", async (t) => {
+  const restore = installGlobals();
+  const app = makeApp({ notes: { [path]: note } });
+  const gate = Promise.withResolvers();
+  app.vault.adapter.exists = async name => name === "Tools/obsidian/access.json" ? gate.promise : false;
+  const plugin = new OrbitCardsPlugin(app, MANIFEST);
+  t.after(() => { gate.resolve(true); plugin.onunload(); restore(); });
+  assert.equal(plugin.onload(), undefined);
+  const pending = plugin.api.request(request);
+  const denied = assert.rejects(pending, { code: "refused" });
+  let ready = false;
+  plugin.ready.then(() => { ready = true; });
+  await settle();
+  const wrote = toggle(plugin, { path });
+  const early = ready;
+  gate.resolve(true);
+  await denied;
+  assert.equal(wrote, false);
+  assert.equal(early, false);
+  assert.equal(app.vault.notes.get(path), note);
+});
+
+test("a team file in either store layout or an unreadable marker never grants standalone editing", async (t) => {
+  t.after(installGlobals());
+  for (const marker of ["Agent/collaboration/team.json", "Collaboration/store.json", "collaboration/team/team.json",
+    "Tools/obsidian/protection.json", "tools/obsidian/sync.json", "COLLABORATION/team/team.json", "error"]) {
+    const app = makeApp({ notes: { [path]: note }, files: { [marker]: "{}" } });
+    app.vault.getRoot = () => ({ children: [{ name: marker.split("/")[0] }] });
+    if (marker === "error") app.vault.adapter.exists = async name => {
+      if (name === "Tools/obsidian/access.json") throw new Error("I/O");
+      return false;
+    };
+    const plugin = await startPlugin(OrbitCardsPlugin, app);
+    try {
+      assert.equal(toggle(plugin, { path }), false, marker);
+      assert.equal(toggle(plugin, null), false, marker);
+      await assert.rejects(plugin.api.request(request), { code: "refused" }, marker);
+      assert.equal(app.vault.notes.get(path), note);
+    } finally { plugin.onunload(); }
+  }
+});
+
+test("a rule change while a card edit waits for vault.process leaves the note alone", async (t) => {
+  const restore = installGlobals();
+  const access = { editRefusal: () => null };
+  const app = makeApp({ notes: { [path]: note }, plugins: { "orbit-identity": { api: { access } } } });
+  const plugin = await startPlugin(OrbitCardsPlugin, app);
+  t.after(() => { plugin.onunload(); restore(); });
+  const process = app.vault.process;
+  app.vault.process = async (...args) => {
+    access.editRefusal = () => ({ pending: false, reason: "document", owners: ["alice"] });
+    return process(...args);
+  };
+  await assert.rejects(plugin.api.request(request), { code: "refused" });
+  assert.equal(app.vault.notes.get(path), note);
 });

@@ -1,18 +1,13 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
+const { textBytes } = require("./packed-ids");
 const {
   VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, DAY, INVALID_PACK, UUID,
   FIELDS, isUuid, safePath, validId, has, plain, ensure, iso, stable, envelope, keyOf,
 } = require("./core-constants");
 
 const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
-
-const textBytes = (text) => {
-  const value = text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text;
-  if (typeof Buffer !== "undefined") return Buffer.byteLength(value, "utf8");
-  return new TextEncoder().encode(value).length;
-};
 
 function packTopics(topics) {
   ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);

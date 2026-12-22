@@ -59,3 +59,15 @@ test("without the raw line a card takes the default width instead of guessing fr
     restore();
   }
 });
+
+test("a rendered anchor from a hidden example is not a card or a source of width", (t) => {
+  t.after(installGlobals());
+  const plugin = readingPlugin();
+  const hidden = '[A|480](https://example.com/a "card")';
+  const text = ["%%", hidden, "%%", hidden.replace("480", "320")].join("\n");
+  const section = (lineStart, lineEnd) => ({ sourcePath: "Note.md", getSectionInfo: () => ({ text, lineStart, lineEnd }) });
+  renderLinks(plugin, sectionWith("A|480"), section(1, 1));
+  assert.equal(plugin.mounted.length, 0);
+  renderLinks(plugin, sectionWith("A|320"), section(0, 3));
+  assert.equal(plugin.mounted[0]?.width, 320);
+});

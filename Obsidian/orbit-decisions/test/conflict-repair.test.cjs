@@ -201,6 +201,46 @@ async function repairStep(device, id) {
 const LABELS = { a: "First approach", b: "Second approach" };
 const listed = (...labels) => labels.map(label => ({ id: Object.keys(LABELS).find(key => LABELS[key] === label), label }));
 
+describe("a linked task that disappears while a decision is in conflict", () => {
+  async function taskConflict(t, differentLinks) {
+    const team = voteTeam(t), one = await team.device("alice"), two = await team.device("alice");
+    const first = newId(), second = newId(), tasks = new Map([first, second].map(id => [id, { id, kind: "task", conflicts: {}, values: { title: "Order" } }]));
+    for (const device of team.devices) device.journal.externalTask = key => tasks.get(key);
+    const id = await one.decide({ taskId: differentLinks ? "" : first });
+    await team.sync();
+    await one.api.mutate("decision", id, differentLinks ? { taskId: first } : { priority: "high" });
+    await two.api.mutate("decision", id, differentLinks ? { taskId: second } : { priority: "urgent" });
+    tasks.clear();
+    await team.sync();
+    return { team, one, id, first };
+  }
+
+  it("repairing another field keeps the original task reference without accepting a new missing link", async t => {
+    const { team, one, id, first } = await taskConflict(t, false);
+    const change = patch => one.api.mutate("decision", id, patch, { resolve: true, expectedHeads: one.heads(id) });
+    await assert.rejects(change({ priority: "high", taskId: newId() }), /Linked task is missing/);
+    const repair = await repairStep(one, id);
+    await repair.press("High");
+    await repair.resolve();
+    await team.sync();
+    for (const d of team.devices) assert.deepEqual([d.get(id).values.priority, d.get(id).values.taskId], ["high", first]);
+    await assert.rejects(change({ priority: "urgent" }), /Linked task is missing/);
+    await assert.rejects(one.decide({ taskId: first }), /Linked task is missing/);
+  });
+
+  it("when none of the conflicting tasks exists, the owner must explicitly unlink before resolving", async t => {
+    const { team, one, id, first } = await taskConflict(t, true);
+    await assert.rejects(one.api.mutate("decision", id, { taskId: first }, { resolve: true }), /Linked task is missing/);
+    const repair = await repairStep(one, id);
+    assert.equal(repair.resolvable(), false);
+    await repair.press("Remove task link");
+    assert.equal(repair.resolvable(), true);
+    await repair.resolve();
+    await team.sync();
+    for (const d of team.devices) assert.equal(d.get(id).values.taskId, "");
+  });
+});
+
 describe("the result that the repair of an ended vote proposes", () => {
   async function lostResult(t, { closesAt = "", votes = [["bob", "b"]], late = [["carol", "a"]] } = {}) {
     const team = voteTeam(t, { format: 2 }), laptop = await team.device("alice"), desktop = await team.device("alice"), voters = {};
@@ -506,6 +546,23 @@ describe("two versions that look alike", () => {
     assert.deepEqual(details, [["version 1", "February."], ["version 2", "March."]]);
     await repair.resolve();
     assert.equal(one.get(id).values.rationale, `${START}February.`);
+  });
+
+  it("long results show their actual option numbers, full labels and the text of the selected result before it is saved", async t => {
+    const options = [{ id: "a", label: "No change" }, { id: "b", label: `${START}February.` }, { id: "c", label: `${START}March.` }];
+    const { id, one } = await changedApart(t, { format: 1, values: { options }, first: { status: "closed", outcome: "c" }, second: { status: "closed", outcome: "b" } });
+    const repair = await repairStep(one, id);
+    await repair.press("Closed");
+    const choices = repair.names().filter(name => name.startsWith("The deadline"));
+    assert.deepEqual(choices.map(name => name.replace(/^.*… · /, "")), ["Option 2", "Option 3"]);
+    assert.deepEqual(choices.map(name => buttonOf(repair.step, name).title), options.slice(1).map(o => o.label));
+    await repair.press(choices[0]);
+    assert.match(repair.step.textContent, /to February\./);
+    await repair.press(choices[1]);
+    assert.match(repair.step.textContent, /to March\./);
+    assert.doesNotMatch(repair.step.textContent, /to February\./);
+    await repair.resolve();
+    assert.equal(one.get(id).values.outcome, "c");
   });
 
   it("the same holds for pages of one name and for options that differ only at the end of a long label", async t => {
