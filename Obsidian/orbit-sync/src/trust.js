@@ -21,7 +21,7 @@ const TRUST_MEMO_FILE = "orbit-sync/trust-cache.json", TRUST_MEMO_SCHEMA = 1, TR
 const VERSIONS_MAX = 40, SLOW_READ_MS = 1000, REREAD_FACTOR = 4, REREAD_MAX_MS = 15 * 60000, MANIFEST_UNREAD = "manifest-read-failed";
 const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST_MEMO_TEXTS_MAX_BYTES = 1048576, TRUST_MEMO_ENTRIES_MAX = 4096;
 
-const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
+const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "unnamed", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
 const low = s => String(s || "").trim().toLowerCase();
@@ -678,7 +678,8 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
 
 async function checkCommitsTrust(git, p, maintainers, members, commits, signers, ctx, headEntry, exempt, head = "HEAD") {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
-  const authority = authorityOf(maintainers), settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true } : r);
+  const authority = authorityOf(maintainers), unnamed = commits.some(c => !c.login);
+  const settle = (r, ...ls) => (rosterUsed(commits, ...ls) ? { ...r, roster: true, ...(unnamed && !r.trusted ? { unnamed } : {}) } : r);
   const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, p, commits, headEntry, head);
   const cand = commits.filter(c => authority.allows(c) && ((c.parents?.length || 0) <= 1 || mergeAuthored.has(c.sha)));
   let own = cand;

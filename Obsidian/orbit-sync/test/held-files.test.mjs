@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTeam, eachOrder, build, release, listOf, file, notices, syncFile, SYNC, MANIFEST, LIST, APP } from "./held-device.mjs";
+import { require } from "./config-fixtures.mjs";
+
+const { t } = require("../../orbit-core/runtime/i18n");
 
 const MAIN = file("tasks"), STYLES = file("tasks", "styles.css"), SNIPPET = ".obsidian/snippets/team.css", THEME = ".obsidian/themes/Team/theme.css";
 const V1 = build("tasks", "v1").files, V2 = build("tasks", "v2").files, V3 = build("tasks", "v3").files;
@@ -363,6 +366,16 @@ test("a refused new stylesheet stays outside the plugin across restarts until a 
   assert.equal(bob.config.problems.has(`untrusted-${STYLES}`), false);
 }));
 
+test("a refused file that its author takes back is no problem any more", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start();
+  team.push("a member adds two files", { [STYLES]: ".refused{}\n", [SNIPPET]: ".refused{}\n" }, "carol");
+  await bob.cycle();
+  assert.deepEqual(Object.keys(bob.record().paths).sort(), [STYLES, SNIPPET].sort());
+  team.push("and takes them back", { [STYLES]: null, [SNIPPET]: null }, "carol");
+  await bob.cycle();
+  assert.deepEqual([bob.record().paths, [...bob.config.problems.keys()].filter(key => key.startsWith("untrusted-"))], [{}, []]);
+}));
+
 test("a refused plugin file that could not be moved stays blocked and the next cycle retries", () => withTeam(noStyles, async team => {
   const bob = await team.device("bob", { enabled: ["tasks"] }).start();
   team.push("a member adds a stylesheet", { [STYLES]: ".new{}\n" }, "carol");
@@ -408,4 +421,88 @@ test("a quit between the record of a refused plugin file and its move is made go
   assert.deepEqual([bob.read(STYLES), bob.record().paths[STYLES].disk], [".refused{}\n", ""]);
   await bob.restart(undefined, { clean: false });
   assert.equal(bob.read(STYLES), null);
+}));
+
+const GALLERY = file("gallery"), KEPT = ".git/orbit-sync/kept", STATE = ".obsidian/plugins/orbit-sync/config-state.json";
+const IN_PLACE = "{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.";
+const AS_BEFORE = "{path} was changed by @{login}, who does not maintain the team settings; this device keeps the version it had.";
+const keptAside = device => { try { return fs.readdirSync(path.join(device.dir, KEPT), { recursive: true }).filter(name => /\.(?:js|json|css)$/.test(name)); } catch { return []; } };
+
+test("a plugin that only a member ever built stays where it runs, and a member's next build does not replace it until a maintainer's does", () => withTeam({ ...noStyles, [LIST]: JSON.stringify(["tasks", "gallery"]) }, async team => {
+  team.push("a member adds a plugin", build("gallery", "v1").files, "carol");
+  const bob = team.device("bob", { enabled: ["tasks", "gallery"] });
+  bob.write(STATE, JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"], appearance: null }));
+  await bob.start();
+  for (let start = 0; start < 2; start++) {
+    await bob.cycle();
+    assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, keptAside(bob)], ["gallery v1\n", "v1", []], "the first check of a device that ran it already");
+    assert.equal(bob.config.problems.get(`untrusted-${GALLERY}`), t(IN_PLACE, { path: GALLERY, login: "carol" }));
+    await bob.restart();
+  }
+  team.push("the member's next build", build("gallery", "v2").files, "carol");
+  await bob.cycle();
+  await bob.restart();
+  await bob.cycle();
+  assert.deepEqual([bob.read(GALLERY), bob.read(file("gallery", "styles.css")), bob.plugins.plugins.gallery?.version], ["gallery v1\n", build("gallery", "v1").files[file("gallery", "styles.css")], "v1"]);
+  assert.equal(bob.config.problems.get(`untrusted-${GALLERY}`), t(AS_BEFORE, { path: GALLERY, login: "carol" }));
+  assert.equal(team.remote(GALLERY), "gallery v2\n", "nothing is undone for the team");
+  team.push("a maintainer builds it", build("gallery", "v3").files);
+  await bob.cycle();
+  assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, bob.config.problems.has(`untrusted-${GALLERY}`)], ["gallery v3\n", "v3", false]);
+}));
+
+test("a new plugin file that arrived while its author could not be checked leaves the plugin folder once it is refused", () => withTeam(noStyles, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start(), git = unreadable(bob);
+  team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
+  await bob.cycle();
+  assert.deepEqual([bob.read(STYLES), bob.record().paths[STYLES].reason], [".refused{}\n", "unverified"]);
+  git.on = false;
+  await bob.restart();
+  await bob.cycle();
+  assert.deepEqual([bob.read(STYLES), bob.record().paths[STYLES].reason, keptAside(bob).length], [null, "untrusted", 1]);
+}));
+
+const roster = [{ id: "maint", label: "Maint Er" }, { id: "carol", label: "Carol" }];
+function fromOrdinaryAddress({ s }, message, files, name = "Maint Er") {
+  s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+  for (const [p, text] of Object.entries(files)) s.write(s.maint, p, text);
+  s.git(s.maint, "add", "-A");
+  s.git(s.maint, "-c", `user.name=${name}`, "-c", "user.email=somebody@example.com", "commit", "-q", "-m", message);
+  s.git(s.maint, "push", "-q", "origin", "collab");
+}
+const both = version => release({ tasks: version, "orbit-identity": version, "orbit-sync": version });
+const ordinary = { [SYNC]: syncFile(["maint"]), [LIST]: JSON.stringify(["tasks", "orbit-identity", "orbit-sync"]), ...both("v1") };
+const builds = device => ["tasks", "orbit-identity", "orbit-sync"].map(id => device.read(file(id))?.trim().split(" ").at(-1) || "gone");
+
+test("a release by an ordinary Git address that arrives before Identity knows the members waits beside the running builds and is taken once it does", () => withTeam({}, async team => {
+  fromOrdinaryAddress(team, "the team", ordinary);
+  const bob = team.device("bob", { enabled: ["tasks"], members: [] });
+  bob.write(STATE, JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: ["maint"], appearance: null }));
+  await bob.start("engine first");
+  assert.deepEqual([builds(bob), keptAside(bob)], [["v1", "v1", "v1"], []]);
+  assert.equal(bob.config.problems.has("maintainer-history"), false, "names that are still missing are no doubt about the history");
+  fromOrdinaryAddress(team, "a release", both("v2"));
+  await bob.cycle();
+  assert.deepEqual([builds(bob), keptAside(bob)], [["v1", "v1", "v1"], []], "never run before somebody can say who built it");
+  bob.members.push(...roster);
+  await bob.cycle();
+  assert.deepEqual([builds(bob), bob.record().paths], [["v2", "v2", "v2"], {}]);
+}));
+
+test("a device whose Identity does not run takes the release that repairs it, and still no build of a stranger", () => withTeam({}, async team => {
+  fromOrdinaryAddress(team, "the team", ordinary);
+  const bob = await team.device("bob", { enabled: ["tasks"], members: [...roster] }).start();
+  await bob.cycle();
+  await bob.quit();
+  bob.members = [];
+  bob.open();
+  await bob.start();
+  fromOrdinaryAddress(team, "a stranger's build", { [MAIN]: "EVIL\n" }, "Mallory");
+  await bob.cycle();
+  assert.equal(bob.read(MAIN), V1[MAIN]);
+  fromOrdinaryAddress(team, "the release that repairs Identity", both("v2"));
+  await bob.cycle();
+  await bob.restart();
+  await bob.cycle();
+  assert.deepEqual([builds(bob), keptAside(bob)], [["v2", "v2", "v2"], []]);
 }));
