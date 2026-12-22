@@ -3,6 +3,7 @@ const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { atomicWriteFile, safeNotePath } = require("../orbit-core/storage/vault-paths");
+const { processNote } = require("../orbit-core/storage/note-text");
 const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
@@ -39,7 +40,7 @@ const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isClosed = s => s === "done" || s === "canceled";
 const isCand = r => r?.nativeKind === "mention" || r?.nativeKind === "request";
-const lfOf = s => s.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+const lfOf = s => require("../orbit-core/storage/open-editor").plain(s);
 const editorHashOf = (raw, h) => (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(lfOf(raw)) : h);
 const dirOf = p => p.slice(0, p.lastIndexOf("/") + 1);
 const errMsg = e => (e instanceof Error ? e.message : String(e));
@@ -1892,7 +1893,7 @@ class WorkspaceService {
       const prepare = cur => this.prepareWritten(p, personalMod().appendTask(cur, data, content, this.taskContext(p, data)), this.members(), "Member task note exceeds 1 MiB; no text was written.");
       await this.queueEdit(p, async () => {
         if (file) {
-          await this.vault.process(file, cur => {
+          await processNote(this.vault, file, cur => {
             this.assertSourceEditor(snapshot, file, actor);
             check();
             if (digest(cur) !== snapshot.source.documentHash) fail("Member task document changed; refresh before creating a task.");
@@ -1946,7 +1947,7 @@ class WorkspaceService {
   }
   async auditedProcess(file, { action, actor, writer = actor, taskId, patch, rec, expectedHash, changedMsg, beforeWrite, queued = false }, transform) {
     const intent = await this.audit({ action: `${action}-intent`, actor, taskId, ...(patch !== undefined ? { patch } : {}), path: file.path });
-    const run = () => this.vault.process(file, raw => {
+    const run = () => processNote(this.vault, file, raw => {
       this.assertSourceEditor(rec, file, writer);
       beforeWrite?.();
       const rawHash = digest(raw);
@@ -2257,7 +2258,7 @@ class WorkspaceService {
           const raw = await this.vault.read(file), { syncComments } = personalMod();
           if (digest(raw) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
           if (syncComments(raw, taskId, this.journal.list("comment")) === raw) return false;
-          await this.vault.process(file, cur => {
+          await processNote(this.vault, file, cur => {
             this.assertSourceEditor(rec, file, actor);
             if (digest(cur) !== rec.source.documentHash) fail("Task document changed; refresh before projecting comments.");
             const liveDoc = this.documentSnapshot(file.path, cur), members = this.members();
@@ -2297,7 +2298,7 @@ class WorkspaceService {
           const file = this.fileAt(p);
           this.assertSourceEditor(rec, file, actor);
           this.assertEditDoc(p, this.documents.get(p), actor);
-          await this.queueEdit(p, () => this.vault.process(file, raw => {
+          await this.queueEdit(p, () => processNote(this.vault, file, raw => {
             this.assertSourceEditor(rec, file, actor);
             if (digest(raw) !== rec.source.documentHash) fail("Member task note changed; the next run repairs it.");
             const liveDoc = this.documentSnapshot(p, raw);
@@ -2357,7 +2358,7 @@ class WorkspaceService {
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
         scanMarkdown(page, nextPage, parseYaml, this.members());
-        await this.queueEdit(page, () => this.vault.process(pageFile, cur => {
+        await this.queueEdit(page, () => processNote(this.vault, pageFile, cur => {
           this.assertActor(actor);
           this.assertEditDoc(page, this.documentSnapshot(page, cur), actor);
           if (digest(cur) !== digest(rawPage)) fail("Rolled task note changed during duplicate cleanup.");
@@ -2627,13 +2628,13 @@ class WorkspaceService {
       check();
       let created = null;
       if (toFile) {
-        await this.vault.process(toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
+        await processNote(this.vault, toFile, cur => { check(); if (digest(cur) !== digest(rawTo)) fail("A member task note changed; the next run moves the tasks."); return nextTo; });
       } else {
         if (this.fileAt(to)) fail("Member task note appeared; retry without replacing it.");
         created = await this.vault.create(to, nextTo);
       }
       try {
-        await this.vault.process(fromFile, cur => {
+        await processNote(this.vault, fromFile, cur => {
           this.assertSourceEditor(first, fromFile, actor);
           check();
           if (digest(cur) !== digest(rawFrom)) fail("A member task note changed; the next run moves the tasks.");
@@ -2644,7 +2645,7 @@ class WorkspaceService {
           const f = created || toFile;
           if (digest(await this.vault.read(f)) === digest(nextTo)) {
             if (created) { if (typeof this.vault.delete === "function") await this.vault.delete(f); else await this.adapter.remove(to); }
-            else await this.vault.process(f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
+            else await processNote(this.vault, f, cur => (digest(cur) === digest(nextTo) ? rawTo : cur));
           }
         } catch (undo) { this.warn("tasks.rollover-undo-failed", { path: to, error: errName(undo) }); }
         throw err;
@@ -2828,7 +2829,7 @@ class WorkspaceService {
     let documentHash = expectedHash;
     const saved = Object.keys(recorded).length ? await this.saveRecorded(path, recorded, { revision: options.policyRevision, frontmatter }) : readDocument(this.app, path, frontmatter);
     if (Object.keys(changes).length) {
-      await this.vault.process(file, cur => {
+      await processNote(this.vault, file, cur => {
         check(cur);
         const next = patchProperties(cur, { ...changes, updated: todayIso() }, this.propertyOptions(path));
         this.parseWritten(path, next, this.members());
