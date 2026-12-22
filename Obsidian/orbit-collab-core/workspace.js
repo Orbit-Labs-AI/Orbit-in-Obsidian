@@ -2385,9 +2385,9 @@ class WorkspaceService {
           result.skipped = "nothing-eligible";
           return result;
         }
-        const sync = await this.quietSync();
-        if (!sync.ok) { result.skipped = sync.reason; this.tidyAfter = Date.now() + 600000; return result; }
-        try {
+        const { withSyncHold, whyNotSettled } = holdMod(), unsettled = await whyNotSettled(this.app);
+        if (unsettled) { result.skipped = unsettled; this.tidyAfter = Date.now() + 600000; return result; }
+        await withSyncHold(this.app, { reason: "moving finished tasks" }, async () => {
           await this.scan();
           await this.enqueue(async () => {
             this.assertActor(actor);
@@ -2405,12 +2405,12 @@ class WorkspaceService {
           });
           if (result.failed) this.tidyAfter = Date.now() + 600000;
           await this.scan();
-        } finally { await sync.release(); }
+        });
         return result;
       } catch (e) {
-        result.skipped = "failed";
+        result.skipped = e?.beforeWork ? "sync-busy" : "failed";
         this.tidyAfter = Date.now() + 600000;
-        this.warn("tasks.rollover-failed", { error: errName(e) });
+        if (!e?.beforeWork) this.warn("tasks.rollover-failed", { error: errName(e) });
         return result;
       } finally {
         span?.end({ returned: result.returned, rolled: result.rolled, deduplicated, pages: result.pages.length, failed: result.failed, skipped: result.skipped });
@@ -2558,19 +2558,6 @@ class WorkspaceService {
       p.get(page).push(...ids);
     }
     return p;
-  }
-  async quietSync() {
-    const installed = this.app.plugins?.plugins?.["orbit-sync"], sync = installed?.api, noop = async () => {}, nope = reason => ({ ok: false, reason, release: noop });
-    if (!installed) return { ok: true, reason: "", release: noop };
-    if (typeof sync?.hold !== "function") return nope("sync-outdated");
-    const status = () => { try { return sync.status() || {}; } catch { return {}; } };
-    if (status().paused) return nope("sync-paused");
-    if (["off", "unsupported"].includes(status().state)) return { ok: true, reason: "", release: noop };
-    try { if (typeof sync.syncNow === "function") await sync.syncNow(); } catch { return nope("sync-failed"); }
-    const after = status();
-    if (after.state !== "synced" || after.behind || after.paused) return nope("sync-not-settled");
-    try { return { ok: true, reason: "", release: (await sync.hold("moving finished tasks")).release }; }
-    catch { return nope("sync-failed"); }
   }
   rolledDocument(member, p, eol) {
     const { MANAGED_NOTICE, rolledTitle, emptyRegion } = personalMod();

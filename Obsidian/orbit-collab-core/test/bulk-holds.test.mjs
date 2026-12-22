@@ -10,11 +10,10 @@ const obsidian = {
 const { source } = loader.createSandbox(obsidian);
 const { IdentityExtension } = source("orbit-collab-core/identity-extension.js"), { WorkspaceService } = source("orbit-collab-core/workspace.js");
 
-function syncStandIn({ refuses = false, status = {}, holds = [] } = {}) {
+function syncStandIn({ refuses = false, holds = [] } = {}) {
   const log = [];
   const api = {
-    status: () => ({ state: "synced", behind: 0, paused: null, holds, ...status }),
-    syncNow: async () => { log.push("sync"); },
+    status: () => ({ state: "synced", paused: null, holds }),
     pause: () => assert.fail("nothing but the member pauses sync"),
     resume: () => assert.fail("nothing but the member resumes sync"),
     async hold(reason, { operationId = "", keep = false } = {}) {
@@ -58,15 +57,4 @@ test("a history compaction that stops half way keeps sync waiting and the next o
   const whole = syncStandIn();
   assert.equal((await workspaceWith(whole, async () => ({ packs: [], removed: 0 })).compactHistory()).sync, "paused");
   assert.deepEqual(whole.log, [hold, "release"]);
-});
-
-test("moving finished tasks waits for a settled sync, holds it, and is put off while the member has paused", async () => {
-  const ready = syncStandIn(), quiet = await workspaceWith(ready, null).quietSync();
-  assert.equal(quiet.ok, true);
-  await quiet.release();
-  assert.deepEqual(ready.log, ["sync", "hold moving finished tasks", "release"]);
-  for (const [standIn, reason] of [[syncStandIn({ status: { paused: { until: 0 } } }), "sync-paused"], [syncStandIn({ status: { behind: 1 } }), "sync-not-settled"], [syncStandIn({ refuses: true }), "sync-failed"]]) {
-    const answer = await workspaceWith(standIn, null).quietSync();
-    assert.deepEqual([answer.ok, answer.reason, standIn.log.includes("release")], [false, reason, false]);
-  }
 });

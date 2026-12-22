@@ -1122,9 +1122,8 @@ class LifecycleService {
     try { return await p; } finally { if (this.applying === p) this.applying = null; }
   }
   async withSync(work, { operationId = "" } = {}) {
-    let began = false;
-    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, () => { began = true; return work(); }); }
-    catch (e) { if (!began && !this.tm) this.sched(RESUME_RETRY_MS); throw e; }
+    try { return await withSyncHold(this.app, { reason: HOLD_REASON, operationId }, work); }
+    catch (e) { if (e?.beforeWork && !this.tm) this.sched(RESUME_RETRY_MS); throw e; }
   }
   async settleHolds() {
     const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api, pending = new Set(pendingOn(this.operations(), this.device()).map(o => o.id));

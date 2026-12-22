@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { withSyncHold } = require("../sync-hold.js");
+const { withSyncHold, whyNotSettled } = require("../sync-hold.js");
 
-function vault({ refuse = null, state = "synced", old = false } = {}) {
+function vault({ refuse = null, state = "synced", old = false, status = {}, syncNow = async () => {} } = {}) {
   const log = [];
   let stopped;
   const engineStops = new Promise(resolve => { stopped = resolve; });
   const api = {
-    status: () => ({ state }),
+    status: () => ({ state, behind: 0, paused: null, ...status }),
+    async syncNow() { log.push(["sync"]); await syncNow(status); },
     async hold(reason, options) {
       log.push(["hold", reason, options]);
       await engineStops;
@@ -36,15 +37,17 @@ test("work starts only once Orbit Sync has stopped, and Orbit Sync goes on when 
 test("work that fails lets Orbit Sync go on and keeps its own error", async () => {
   const { app, log, stopped } = vault();
   stopped();
-  await assert.rejects(withSyncHold(app, { reason: "clean-up" }, async () => { throw new Error("The disk is full"); }), /The disk is full/);
+  const error = await withSyncHold(app, { reason: "clean-up" }, async () => { throw new Error("The disk is full"); }).catch(failure => failure);
+  assert.deepEqual([error.message, error.beforeWork], ["The disk is full", undefined]);
   assert.deepEqual(steps(log), ["hold", "release"]);
 });
 
-test("work does not start when Orbit Sync does not stop", async () => {
+test("work does not start when Orbit Sync does not stop, and the error says that nothing began", async () => {
   const { app, log, stopped } = vault({ refuse: "Orbit Sync did not stop in time." });
   stopped();
   let started = false;
-  await assert.rejects(withSyncHold(app, { reason: "clean-up" }, async () => { started = true; }), /did not stop in time/);
+  const error = await withSyncHold(app, { reason: "clean-up" }, async () => { started = true; }).catch(failure => failure);
+  assert.deepEqual([error.message, error.beforeWork], ["Orbit Sync did not stop in time.", true]);
   assert.equal(started, false);
   assert.deepEqual(steps(log), ["hold"]);
 });
@@ -69,11 +72,22 @@ test("without Orbit Sync the work runs, unless it has to reach the team as a who
   assert.equal(started, false);
 });
 
-test("an Orbit Sync that cannot be held, because it is of an earlier build or has not started, refuses the work", async () => {
+test("an Orbit Sync of an earlier build or one that has not started refuses the work, and the member reads what to do", async () => {
   let started = false;
-  const starting = { plugins: { plugins: { "orbit-sync": {} } } };
-  for (const app of [vault({ old: true }).app, starting]) {
-    await assert.rejects(withSyncHold(app, { reason: "clean-up" }, async () => { started = true; }), { code: "PLUGIN_DISABLED" });
-  }
+  const work = async () => { started = true; }, starting = { plugins: { plugins: { "orbit-sync": {} } } };
+  await assert.rejects(withSyncHold(vault({ old: true }).app, { reason: "clean-up" }, work), { code: "PLUGIN_DISABLED", message: /^Nothing was changed: .* Restart Obsidian to finish it, then try again\.$/ });
+  for (const required of [false, true]) await assert.rejects(withSyncHold(starting, { reason: "clean-up", required }, work), { code: "NOT_READY", message: /still starting/ });
   assert.equal(started, false);
+});
+
+test("sync is settled only after a cycle that left nothing to pull, unless nothing here syncs at all", async () => {
+  const broken = async () => { throw new Error("offline"); }, late = async status => { status.behind = 1; };
+  for (const [options, answer, log] of [
+    [{}, "", ["sync"]], [{ state: "offline" }, "sync-not-settled", ["sync"]], [{ status: {}, syncNow: late }, "sync-not-settled", ["sync"]],
+    [{ syncNow: broken }, "sync-failed", ["sync"]], [{ status: { paused: { until: 0 } } }, "sync-paused", []], [{ state: "off" }, "", []],
+  ]) {
+    const { app, log: calls } = vault(options);
+    assert.deepEqual([await whyNotSettled(app), steps(calls)], [answer, log]);
+  }
+  assert.equal(await whyNotSettled({ plugins: { plugins: {} } }), "");
 });
