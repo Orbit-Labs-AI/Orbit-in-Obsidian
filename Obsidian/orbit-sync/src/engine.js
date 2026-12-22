@@ -18,7 +18,8 @@ const { storePath, place, inLayout, inStore, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, PRIVATE_FOLDER, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { AccessPart, SyncStop, SyncWait, SPECIAL, HASH_RE } = require("./engine-access");
 const { CommitPart, INDEX, signingFailed } = require("./engine-commit");
-const { BEHIND_LINK, IS_LINK, TOO_LARGE } = require("./commit-index");
+const { BEHIND_LINK, IS_LINK, TOO_LARGE, UNREADABLE } = require("./commit-index");
+const { EmptiedFiles } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
@@ -29,6 +30,7 @@ const storeCanon = p => layoutMod.canonicalPath(p), within = (p, f) => layoutMod
 const PAUSE = "orbit-sync.pause", VAULT_LOCK = "orbit-sync.lock", REMOTE_TIP = "orbit-sync/remote-tip";
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json";
 const TRANSPORT_FILE = "orbit-sync/transport.json", MOVES_LOG = "orbit-sync/private-moves.jsonl";
+const MAX_EMPTIED = 200;
 const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
@@ -46,6 +48,7 @@ const SIGNING_HELD = "signing is unavailable on this device, so this maintainer 
 const ATTRIBUTE_REWRITE = "a .gitattributes file in the repository would change this binary file; it stays on this device until .gitattributes is fixed";
 const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.";
 const missingUpstream = repo => new SyncStop("blocked", "The upstream branch is missing, so your changes stay here until a maintainer checks the remote.", `${repo.remote}/${repo.remoteBranch}`);
+const DECIDE_LATER = "Sync is paused; resume it, then decide about these files.";
 const NAME_CLASH = "A pulled change has two names that differ only in letter case or form, which Mac and Windows keep as one, so nothing was pulled. "
   + "A maintainer removes one of the two names with Git; this device then syncs again by itself.";
 const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
@@ -302,7 +305,7 @@ class SyncEngine {
       git, fs, root, hooks, clock: c, settings: s, log: s.log || null, phase: "", lastFailure: "",
       state: {
         state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null,
-        heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null,
+        heldDeletes: null, heldEmptied: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null,
         crossed: [], privateSort: null, paused: null, holds: [], next: 0, branch: "", upstream: "", staleLock: false,
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
@@ -316,7 +319,7 @@ class SyncEngine {
       cyclePhases: {}, remoteProbe: null, probeLive: false, lastFetch: null, fetchFallbackMs: 0,
       countsKey: "", countsValue: null, upstreamCache: null, gitCfgCache: null, cycleToken: 0,
       lastTips: { head: "", remote: "" }, lastActivity: c.now(), deleteCheck: null, selfWriteExpiry: Infinity, composeSince: 0,
-      heldConflicts: new HeldConflicts(this.conflictDesk()),
+      heldConflicts: new HeldConflicts(this.conflictDesk()), emptied: new EmptiedFiles(),
     });
     this.resetStats();
   }
@@ -1085,6 +1088,7 @@ class SyncEngine {
     for (const e of this.accessHeld?.values() || []) {
       for (const p of [e.path, e.from].filter(Boolean)) if (e.reason === "typing") typing.add(p); else acc.set(p.toLowerCase(), p);
     }
+    for (const p of this.emptied.paths()) acc.set(p.toLowerCase(), p);
     const blocked = [...new Set(named.map(p => acc.get(p.toLowerCase())).filter(Boolean))], free = named.filter(p => !acc.has(p.toLowerCase()) && !typing.has(p));
     if (blocked.length) await this.keepHeldForPull(blocked);
     if (!free.length) return [];
@@ -1183,6 +1187,7 @@ class SyncEngine {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
       this.clearLazy();
+      await this.holdEmptied([]);
       await this.settleAccess(new Map());
       await this.heldConflicts.release(new Set(), new Set());
       return 0;
@@ -1328,6 +1333,10 @@ class SyncEngine {
     }
     const stagedByHand = new Set(entries.filter(e => e.x !== " " && e.x !== "?").flatMap(e => [e.path, e.from].filter(Boolean)));
     index.begin({ parent, staged: stagedByHand, deleted: new Set(list.filter(deletedOf).map(i => i.path)), leaving: caseVariant });
+    const changed = entries.filter(e => tracked.has(e.path) && !deletedOf(e)).map(e => e.path), going = new Set(stage);
+    const unread = await this.holdEmptied(changed.filter(p => going.has(p)), changed.filter(p => !going.has(p)));
+    if (unread.size) { for (const p of unread) skipped.push({ path: p, reason: UNREADABLE }); this.setSkipped(skipped); }
+    stage = stage.filter(p => !unread.has(p) && !this.emptied.has(p));
     stage = await this.holdDeletions(stage, candidates, tracked, index);
     stage = await this.accessStep(stage, candidates, tracked, entries, index);
     let deferred = new Set();
@@ -1482,6 +1491,47 @@ class SyncEngine {
     });
     await this.sync("manual");
     return restored;
+  }
+
+  async holdEmptied(paths, later) {
+    const { fresh, unread } = await this.emptied.hold(this, paths, later), files = this.emptied.list(), shown = files.slice(0, MAX_EMPTIED);
+    if (JSON.stringify(shown) !== JSON.stringify(this.state.heldEmptied?.files || [])) this.set({ heldEmptied: files.length ? { count: files.length, files: shown } : null });
+    if (fresh.length) {
+      this._log("warn", "sync.files-emptied", { count: fresh.length, paths: fresh.slice(0, 20) }, { keep: true });
+      this.announce("onEmptied", { count: fresh.length, paths: fresh });
+    }
+    return unread;
+  }
+  async restoreEmptied(paths = this.emptied.paths()) {
+    const restored = await this.exclusive(async () => {
+      await this.locate();
+      await this.assertGoing(DECIDE_LATER);
+      const keptRoot = this._gitRel(keptFolder(this.clock.now())), head = await this.treeEntries("HEAD", paths), done = [];
+      await this.inFileQueue(async () => {
+        for (const p of paths) {
+          try {
+            const kept = await this._backupKept(p, keptRoot);
+            if (kept !== undefined && head.has(p) && await this.replaceKept(p, kept, head.get(p))) done.push(p);
+          } catch (err) { this._log("warn", "sync.emptied-kept-waiting", { path: p, error: String(err?.code || err?.name || "Error") }); }
+        }
+        if (done.length) await this.setIndex(done.map(p => [p, head.get(p)]));
+      });
+      await this.emptied.settle(this, done);
+      this._log("info", "sync.emptied-restored", { count: done.length, paths: done.slice(0, 20) }, { keep: true });
+      return done.length;
+    });
+    await this.sync("manual");
+    if (restored < paths.length) throw new Error("Some of these files changed just now or are open in another program, so they still wait. Try again in a moment.");
+    return restored;
+  }
+  async publishEmptied(paths) {
+    await this.exclusive(async () => {
+      await this.locate();
+      await this.assertGoing(DECIDE_LATER);
+      await this.emptied.publish(this, paths);
+      this._log("info", "sync.emptied-published", { count: paths.length, paths: paths.slice(0, 20) }, { keep: true });
+    });
+    return this.sync("manual");
   }
 
   spellFolders(p, folders) {
