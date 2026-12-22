@@ -142,9 +142,6 @@
     ],
     "orbit-core/locales/personal/ui-widgets.js": [
       "only re-exports"
-    ],
-    "orbit-core/node/git-client.js": [
-      "only re-exports"
     ]
   },
   "module-size": {
@@ -163,9 +160,6 @@
     "orbit-core/comments/plugin-core.js": [
       "more than 1000 lines"
     ],
-    "orbit-core/node/git-history.js": [
-      "more than 1000 lines"
-    ],
     "orbit-core/projects/engine.js": [
       "more than 1000 lines"
     ],
@@ -177,9 +171,6 @@
     ]
   },
   "module-unreached": {
-    "orbit-core/node/git-client.js": [
-      "no plugin loads it"
-    ],
     "orbit-core/ui/kit-styles.js": [
       "no plugin loads it"
     ]
