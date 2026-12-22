@@ -97,7 +97,9 @@ OTHER_EDITION="$(v_get edition_other "$edition")"
 OTHER_PRODUCT="$(v_get edition_name "$OTHER_EDITION")"
 REFUSES="$(v_get edition_refuses "$edition")"
 default_list="$(v_get edition_default_plugins "$edition")"
-if [[ $uninstall -eq 0 && $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
+personal_hint=""
+if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."; fi
+if [[ $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
 else read -r -a plugin_ids <<< "$(v_get edition_plugins "$edition")"
 fi
 
@@ -421,7 +423,7 @@ put_file() {
 
 unpack_archive() {
   local arc="$1" id="$2" msg entries entry
-  if [[ "$json_engine" == "python3" ]]; then msg="$(json unpack "$arc" "$id" "$stage" 2>&1)" || die "$msg" 5; return; fi
+  if [[ "$json_engine" == "python3" ]]; then msg="$(json unpack "$arc" "$id" "$stage" 2>&1)" || die "$msg$personal_hint" 5; return; fi
   if entries="$(unzip -Z1 -- "$arc" 2>/dev/null)"; then
     unzip -Z -- "$arc" 2>/dev/null | awk '$1 ~ /^l/ {bad = 1} END {exit !bad}' && die_u "${arc##*/} holds a symbolic link; refusing it." 5
   else
@@ -429,7 +431,7 @@ unpack_archive() {
     [[ -n "$entries" ]] || die_u "${arc##*/} is not a readable zip archive." 5
   fi
   while IFS= read -r entry; do
-    case "$entry" in "$id/"|"$id/main.js"|"$id/manifest.json"|"$id/styles.css") ;; *) die_u "${arc##*/} holds an unexpected entry ($entry); refusing it." 5 ;; esac
+    case "$entry" in "$id/"|"$id/main.js"|"$id/manifest.json"|"$id/styles.css") ;; *) die_u "${arc##*/} holds an unexpected entry ($entry); refusing it.$personal_hint" 5 ;; esac
   done <<< "$entries"
   unzip -q -o -- "$arc" -d "$stage" >/dev/null 2>&1 || die_u "${arc##*/} could not be unpacked." 5
 }
@@ -569,7 +571,7 @@ asset_url() {
 if [[ -n "$offline" ]]; then
   [[ -d "$offline" ]] || die "the offline folder $offline does not exist."
   source_dir="$(real_dir "$offline")"
-  [[ -f "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file."
+  [[ -f "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file.$personal_hint"
   tag="offline"
 else
   find_token
@@ -595,7 +597,7 @@ else
     fetch "$API_BASE/repos/$REPO/releases/tags/$tag" "$release" "application/vnd.github+json" || die_u "cannot read release $tag." 4
   fi
   json assets "$release" > "$assets"
-  url="$(asset_url "$CHECKSUMS")" || die_u "release $tag has no $CHECKSUMS file, so it cannot be verified." 4
+  url="$(asset_url "$CHECKSUMS")" || die_u "release $tag has no $CHECKSUMS file, so it cannot be verified.$personal_hint" 4
   fetch "$url" "$source_dir/$CHECKSUMS" "application/octet-stream" || die_u "cannot download $CHECKSUMS." 4
 fi
 

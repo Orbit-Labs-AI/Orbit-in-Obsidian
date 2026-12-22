@@ -314,7 +314,7 @@ function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
   try { $zip = [System.IO.Compression.ZipFile]::OpenRead($arc) } catch { Stop-U "$leaf is not a readable zip archive." 5 }
   try {
     foreach ($e in $zip.Entries) {
-      if ($ok -notcontains $e.FullName) { Stop-U "$leaf holds an unexpected entry ($($e.FullName)); refusing it." 5 }
+      if ($ok -notcontains $e.FullName) { Stop-U "$leaf holds an unexpected entry ($($e.FullName)); refusing it.$personalHint" 5 }
       if ($e.PSObject.Properties['ExternalAttributes'] -and ((($e.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000)) { Stop-U "$leaf holds a symbolic link; refusing it." 5 }
     }
     $dir = P $st $id; Mkdir $dir
@@ -339,7 +339,8 @@ try {
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $Plugins = if (-not $Uninstall -and -not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } else { '' }
+  $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
   $OtherEdition = $info.Other
   $OtherProduct = $Editions[$OtherEdition].Product
@@ -396,7 +397,7 @@ try {
     if ($Offline) {
       if (-not (Has $Offline Container)) { Stop-Install "The offline folder $Offline does not exist." }
       $sourceDir = Real-Dir $Offline
-      if (-not (Has (P $sourceDir $Checksums) Leaf)) { Stop-U "$sourceDir has no $Checksums file." }
+      if (-not (Has (P $sourceDir $Checksums) Leaf)) { Stop-U "$sourceDir has no $Checksums file.$personalHint" }
       $tag = 'offline'
     } else {
       $script:Token = Get-Token; $relFile = P $work 'release.json'
@@ -428,7 +429,7 @@ try {
         $aid = [string]$a.id; $an = [string]$a.name
         if ($aid -match '^\d+$' -and $an -match '^[0-9A-Za-z.+_-]+$' -and -not $assets.ContainsKey($an)) { $assets[$an] = $aid }
       }
-      if (-not $assets.ContainsKey($Checksums)) { Stop-U "Release $tag has no $Checksums file, so it cannot be verified." 4 }
+      if (-not $assets.ContainsKey($Checksums)) { Stop-U "Release $tag has no $Checksums file, so it cannot be verified.$personalHint" 4 }
     }
     $assetUrl = { param([string]$n); if ($script:Token) { "$ApiBase/repos/$Repo/releases/assets/$($assets[$n])" } else { "$WebBase/$Repo/releases/download/$tag/$n" } }
     if (-not $Offline -and -not (Fetch (& $assetUrl $Checksums) (P $sourceDir $Checksums) 'application/octet-stream')) { Stop-U "Cannot download $Checksums." 4 }
