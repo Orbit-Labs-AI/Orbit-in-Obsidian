@@ -99,7 +99,7 @@ async function rangeChange() {
   const documentHash = md.digest(raw), from = raw.indexOf("After");
   const anchor = await bob.comments.capture({ path, expectedHash: documentHash, from, to: from + 5 });
   const map = () => bob.comments.persistHint(id, { path, documentHash, from: 8, to: 23, source: "mapped" });
-  return { vault, bob, id, anchor, map };
+  return { vault, alice, bob, id, anchor, map };
 }
 
 for (const phase of ["read", "write", "remove"]) test(`a range chosen while a previous hint waits to ${phase} wins on disk and in the running session`, async t => {
@@ -136,6 +136,42 @@ test("a hint that waited through an account change is neither saved nor reported
     else assert.equal(await map(), false);
     assert.deepEqual(hintNames(vault, id), []);
   }
+});
+
+for (const resolved of [false, true]) test(`a member's choice made ${resolved ? "after" : "before"} resolution survives reopening on another device`, async () => {
+  const { vault, alice, bob, id, anchor } = await rangeChange();
+  const setResolved = async value => {
+    const service = alice.comments;
+    await service.resolve(id, value, { ...service.revision("document", id), expectedHeads: service.comment(id).heads });
+    await bob.journal.load();
+  };
+  if (resolved) await setResolved(true);
+  assert.equal(bob.comments.canChangeRange(id), true);
+  assert.equal((await bob.comments.changeRange(id, anchor)).mode, "hint");
+  if (!resolved) await setResolved(true);
+  await bob.comments.cleanHints();
+  assert.equal(hintNames(vault, id).length, 1);
+  alice.comments.hints.reset(); await alice.comments.hints.load();
+  await alice.comments.cleanHints();
+  await setResolved(false);
+  await alice.comments.refresh();
+  assert.equal(alice.comments.location(id).quote, "After");
+});
+
+test("packing keeps a chosen range without loading the thread; automatic hints can be discarded", async () => {
+  const { vault, bob, id, anchor } = await rangeChange();
+  await bob.comments.changeRange(id, anchor);
+  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own);
+  await bob.comments.hints.write(hintFor(vault, bob.comments.comment(id), { writer: "alice", device: "aaaaaaaa", at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  const packed = device(vault, { actor: "bob" });
+  packed.comments.device = own;
+  await packed.comments.hints.load();
+  packed.journal.isCold = (kind, key) => kind === "comment" && key === id;
+  let reads = 0;
+  packed.journal.get = () => { reads++; return null; };
+  await packed.comments.cleanHints();
+  assert.equal(reads, 0);
+  assert.deepEqual(hintNames(vault, id), [selected]);
 });
 
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {

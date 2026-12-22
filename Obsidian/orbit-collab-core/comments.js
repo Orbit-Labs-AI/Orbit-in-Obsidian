@@ -617,6 +617,7 @@ class CommentsService {
         const revAt = root ? lastChangeOf(root, "anchor") : NaN;
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
+          if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;
           const own = h.writer === actor && h.device === device, at = Date.parse(h.at);
           const before = m => own || (Number.isFinite(m) && Number.isFinite(at) && at < m);
           const aged = Number.isFinite(at) && now - at > 30 * DAY;
@@ -744,7 +745,7 @@ class CommentsService {
     const others = this.hintsFor(root, doc).filter(h => h !== own);
     const cur = resolveAnchor(root.values.anchor, raw, others, { documentHash: target.documentHash });
     if (cur.from === target.from && cur.to === target.to && this.reproducible(root, doc, cur, others)) {
-      if (own && await this.hints.remove(id, actor, dev, { current, expected: own })) this.schedule();
+      if (own && own.source !== "selected" && await this.hints.remove(id, actor, dev, { current, expected: own })) this.schedule();
       return false;
     }
     const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
