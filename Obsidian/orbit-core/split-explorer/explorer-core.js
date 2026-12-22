@@ -187,13 +187,20 @@ class SplitExplorerCorePlugin extends Plugin {
       window.crypto.getRandomValues(bs);
       ss(DEVICE_KEY, (this.deviceId = Array.from(bs, (b) => b.toString(16).padStart(2, '0')).join('')));
     }
-    const sc = ls(SCOPE_KEY);
+    const importChoice = (key, legacy) => {
+      const value = ls(key);
+      if (value != null) return value;
+      const old = ls(legacy);
+      if (old != null) ss(key, old);
+      return old;
+    };
+    const sc = importChoice(SCOPE_KEY, 'split-explorer-scopes');
     const rv = ls(REVEALS_KEY);
     this.scopes = {};
     for (const p of ['upper', 'middle']) {
       if (sc?.[p] === '' || (typeof sc?.[p] === 'string' && !sc[p].includes('/') && safeVaultPath(sc[p]))) this.scopes[p] = sc[p];
     }
-    this.splitOff = ls(SPLIT_OFF_KEY) === '1';
+    this.splitOff = importChoice(SPLIT_OFF_KEY, 'split-explorer-split-off') === '1';
     this.reveals = new Set(Array.isArray(rv) ? rv.filter((k) => typeof k === 'string' && /^(?:record|audit):/.test(k)) : []);
     this.unified = ls(UNIFIED_KEY) === '1';
     this.classifier = this.createClassifier();
@@ -1470,7 +1477,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async setSplitOff(off) {
     this.splitOff = off;
-    this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : null);
+    this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : '0');
     if (off) for (const l of this.paneLeaves()) l.detach();
     else await this.ensurePanes();
     this.updateSplit();
@@ -1625,7 +1632,7 @@ class SplitExplorerCorePlugin extends Plugin {
     return ['upper', 'middle', AGENT].includes(key) && this.isPanes() && this.splitActive && !this.isUnified() && Boolean(this.paneView(key));
   }
   applySections() { this.sections.apply(); }
-  saveScopes() { this.app.saveLocalStorage(SCOPE_KEY, Object.keys(this.scopes).length ? { ...this.scopes } : null); }
+  saveScopes() { this.app.saveLocalStorage(SCOPE_KEY, { ...this.scopes }); }
   _saveReveals() { this.app.saveLocalStorage(REVEALS_KEY, this.reveals.size ? [...this.reveals].sort() : null); }
 
   removeRow(v) {

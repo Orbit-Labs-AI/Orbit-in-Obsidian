@@ -70,6 +70,28 @@ test("a member's rename and drop leave shared hidden-item settings alone", async
   assert.deepEqual(JSON.parse(d.text(DATA_FILE)).hidden, hidden);
 });
 
+test("pane folders and the split switch import old device keys once, prefer current values and stay cleared", async t => {
+  const legacy = { "split-explorer-scopes": { upper: "Work" }, "split-explorer-split-off": "1" };
+  const scope = "split-explorer-scope";
+  const off = "split-explorer-off";
+  const { d } = await team(t, { storage: legacy });
+  assert.equal(d.plugin.scopes.upper, "Work");
+  assert.equal(d.plugin.splitOff, true);
+  assert.deepEqual(d.storage.get(scope), { upper: "Work" });
+  assert.equal(d.storage.get(off), "1");
+  d.storage.set(scope, { upper: "Other" });
+  d.storage.set(off, "0");
+  await d.restart();
+  assert.equal(d.plugin.scopes.upper, "Other");
+  assert.equal(d.plugin.splitOff, false);
+  d.plugin.scopes = {};
+  d.plugin.saveScopes();
+  await d.on(d.plugin.setSplitOff(false));
+  await d.restart();
+  assert.deepEqual(d.plugin.scopes, {});
+  assert.equal(d.plugin.splitOff, false);
+});
+
 test("external changes to the member root refresh the member folders too", async t => {
   const { d } = await team(t, { settings });
   const shown = d.plugin.suite.memberShownLogin;
