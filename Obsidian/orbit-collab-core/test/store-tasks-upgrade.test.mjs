@@ -9,7 +9,10 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { loadLocal } = require("./load.cjs");
 const md = require("../markdown");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal.js");
+const { project } = require("../../orbit-core/collab/core-constants.js");
+const { decisionState } = require("../../orbit-core/collab/decisions-tally.js");
+const { newId } = require("../../orbit-core/runtime/ids.js");
 const layout = require("../store-layout");
 const personal = require("../personal-tasks");
 const boardLayout = require("../board-layout");
@@ -190,7 +193,7 @@ function createServiceFixture(entries = {}, options = {}) {
 
   openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin);
-  plugin.journal = new core.Journal({
+  plugin.journal = new Journal({
     adapter,
     actor: () => actor,
     externalTask: (id) => Boolean(service.get(id)),
@@ -272,7 +275,7 @@ function createJournalFixture(initialActor = "alice", extra = {}) {
   layout.setStoreRoot("Collaboration");
   layout.setLayout(2);
 
-  const journal = new core.Journal({
+  const journal = new Journal({
     adapter,
     actor: () => actor,
     team: () => teamSettings,
@@ -312,8 +315,8 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
   assert.equal(f.parseYamlCalls(), 0);
   assert.equal(f.reads.length, readCountBefore);
 
-  const parentId = core.newId();
-  const childId = core.newId();
+  const parentId = newId();
+  const childId = newId();
   const liveRaw = frontmatterNote(
     { orbit_kind: "personal-tasks", orbit_owner: "alice" },
     personal.appendTask("", {
@@ -371,11 +374,11 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
 });
 
 test("V2-ARCH-08: journal compacts historical prior-month settled topics across owners and removes loose files", async () => {
-  const extTaskId = core.newId();
-  const dClosed = core.newId();
-  const dOpen = core.newId();
-  const dDocComment = core.newId();
-  const taskComment = core.newId();
+  const extTaskId = newId();
+  const dClosed = newId();
+  const dOpen = newId();
+  const dDocComment = newId();
+  const taskComment = newId();
 
   const octoberClosedAt = "2026-10-05T10:00:00.000Z";
   const octoberSettledAt = "2026-10-06T10:00:00.000Z";
@@ -389,15 +392,15 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
     octEvents[`Collaboration/log/events/2026-10/${ev.id}.json`] = `${JSON.stringify(ev, null, 2)}\n`;
   };
   const dClosedEv1 = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberClosedAt, parents: [],
+    schema: 1, id: newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberClosedAt, parents: [],
     patch: { owner: "bob", title: "Oct Decision", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "" },
   };
   const dClosedEv2 = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberSettledAt, parents: [dClosedEv1.id],
+    schema: 1, id: newId(), entity: "decision", entityId: dClosed, actor: "bob", at: octoberSettledAt, parents: [dClosedEv1.id],
     patch: { status: "closed", outcome: "a" },
   };
   const dDocEv1 = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberClosedAt, parents: [],
+    schema: 1, id: newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberClosedAt, parents: [],
     patch: {
       owner: "bob", taskId: "", decisionId: "", documentId: dDocComment, parentId: "",
       anchor: captureAnchor("Notes/doc.md", "Line\nBody", { from: 0, to: 4 }),
@@ -405,11 +408,11 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
     },
   };
   const dDocEv2 = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberSettledAt, parents: [dDocEv1.id],
+    schema: 1, id: newId(), entity: "comment", entityId: dDocComment, actor: "bob", at: octoberSettledAt, parents: [dDocEv1.id],
     patch: { resolved: true },
   };
   const taskCommentEv = {
-    schema: 1, id: core.newId(), entity: "comment", entityId: taskComment, actor: "alice", at: octoberClosedAt, parents: [],
+    schema: 1, id: newId(), entity: "comment", entityId: taskComment, actor: "alice", at: octoberClosedAt, parents: [],
     patch: { owner: "alice", taskId: extTaskId, decisionId: "", documentId: "", parentId: "", anchor: null, text: "Task thread stays loose", deleted: false, resolved: true },
   };
   for (const ev of [dClosedEv1, dClosedEv2, dDocEv1, dDocEv2, taskCommentEv]) addOctEvent(ev);
@@ -456,8 +459,8 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
 });
 
 test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF hashes, and rollover returns full subtrees & heals duplicates", async () => {
-  const id = core.newId();
-  const commentId = core.newId();
+  const id = newId();
+  const commentId = newId();
   const baseBody = personal.appendTask("", {
     version: 1, id, owner: "alice", title: "Fence Safe", status: "todo",
     assignees: ["alice"], editors: [], permission: "team", priority: "none",
@@ -483,7 +486,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
     id: commentId,
     values: { taskId: id, text: "Line one\nLine two", parentId: "", owner: "bob", deleted: false },
     conflicts: {},
-    history: [{ id: core.newId(), at: "2026-11-10T08:00:00.000Z", parents: [] }],
+    history: [{ id: newId(), at: "2026-11-10T08:00:00.000Z", parents: [] }],
   }];
   const withCommentsLf = personal.syncComments(baseBody, id, comments);
   const withCommentsCrlf = withCommentsLf.replace(/\r?\n/g, "\r\n");
@@ -491,10 +494,10 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.equal(personal.syncComments(withCommentsLf, id, comments), withCommentsLf);
   assert.throws(() => personal.syncComments(withCommentsCrlf.replace("Line one", "Tampered"), id, comments), /edited manually/);
 
-  const parentId = core.newId();
-  const childId = core.newId();
-  const grandchildId = core.newId();
-  const dupId = core.newId();
+  const parentId = newId();
+  const childId = newId();
+  const grandchildId = newId();
+  const dupId = newId();
 
   const liveEmpty = frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, personal.appendTask("", {
     version: 1, id: dupId, owner: "alice", title: "Keep In Live", status: "todo",
@@ -539,7 +542,7 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
 });
 
 test("a finished task that was opened again moves back only while a settled Orbit Sync is held, and waits in its page when sync is paused, behind or cannot stop", async () => {
-  const task = (title, id = core.newId()) => personal.appendTask("", { version: 1, id, owner: "alice", title, status: "todo", assignees: ["alice"], editors: [], permission: "team", priority: "none" });
+  const task = (title, id = newId()) => personal.appendTask("", { version: 1, id, owner: "alice", title, status: "todo", assignees: ["alice"], editors: [], permission: "team", priority: "none" });
   const page = body => frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, body), pages = { [memberPath("alice")]: page(task("Stays")), [rolledPath("alice")]: page(task("Opened again")) };
   for (const { status = {}, refuses = false, skipped = "", log = [] } of [
     { log: ["sync", "hold moving finished tasks", "write", "write", "release"] },
@@ -614,10 +617,10 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   let raw = f.files.get(filePath);
   raw = personal.updatePersonalTask(raw, b.id, { title: "Task B Edited on Disk" });
   raw = personal.syncComments(raw, a.id, [{
-    id: core.newId(),
+    id: newId(),
     values: { taskId: a.id, text: "Projected remark", parentId: "", owner: "bob", deleted: false },
     conflicts: {},
-    history: [{ id: core.newId(), at: "2026-11-14T08:00:00.000Z", parents: [] }],
+    history: [{ id: newId(), at: "2026-11-14T08:00:00.000Z", parents: [] }],
   }]);
   f.put(filePath, raw, true);
 
@@ -651,13 +654,13 @@ test("a relation is stored on the task that was edited, goes from both tasks whe
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 
-  const archivedId = core.newId();
+  const archivedId = newId();
   const archivedNotePath = "Notes/doc-archived.md";
   f.put(archivedNotePath, frontmatterNote({
     orbit_kind: "document-task", orbit_document_id: archivedId, orbit_author: "alice", orbit_assignees: ["alice"], orbit_archived: true,
   }, "# Archived"));
   const gonePath = "Notes/gone.md";
-  const goneId = core.newId();
+  const goneId = newId();
   f.put(gonePath, frontmatterNote({
     orbit_kind: "document-task", orbit_document_id: goneId, orbit_author: "alice", orbit_assignees: ["alice"],
   }, "# Gone Soon"));
@@ -735,14 +738,14 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   const bobFolders = new Set();
   const bobStats = new Map();
 
-  const decisionId = core.newId();
+  const decisionId = newId();
   const nowMs = Date.now();
   const openedAt = new Date(nowMs - 2 * DAY_MS).toISOString();
   const t0Ms = nowMs - 5 * 60 * 1000;
   const closesAt = new Date(t0Ms).toISOString();
   const createdEvent = {
     schema: 1,
-    id: core.newId(),
+    id: newId(),
     entity: "decision",
     entityId: decisionId,
     actor: "alice",
@@ -767,7 +770,7 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   const aliceVoteAt = new Date(t0Ms - 30 * 1000).toISOString();
   const aliceBallotEvent = {
     schema: 1,
-    id: core.newId(),
+    id: newId(),
     entity: "ballot",
     entityId: `${decisionId}--alice`,
     actor: "alice",
@@ -803,7 +806,7 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
     merged.journal.get("ballot", `${decisionId}--alice`),
     merged.journal.get("ballot", `${decisionId}--bob`),
   ];
-  const state = core.decisionState(dRecord, ballots, {
+  const state = decisionState(dRecord, ballots, {
     team: { decisionFormat: 2 },
     now: nowMs + 4 * DAY_MS,
   });
@@ -816,9 +819,9 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
 
 test("S4-06: Other winner resolves automatically when normalized text matches, waits only on differing answers, and supports manual Other outcome", async () => {
   const f = createJournalFixture("alice");
-  const dUnanimous = core.newId();
-  const dSplit = core.newId();
-  const dTie = core.newId();
+  const dUnanimous = newId();
+  const dSplit = newId();
+  const dTie = newId();
   const baseMs = Date.now();
   const openUntil = new Date(baseMs + 60000).toISOString();
   const afterCloseMs = baseMs + 300000;
@@ -836,7 +839,7 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
   f.as("bob");
   await f.journal.mutate("ballot", `${dUnanimous}--bob`, { decisionId: dUnanimous, choices: ["other"], otherText: "Route C", withdrawn: false });
 
-  const stateUnanimous = core.decisionState(
+  const stateUnanimous = decisionState(
     f.journal.get("decision", dUnanimous),
     [f.journal.get("ballot", `${dUnanimous}--alice`), f.journal.get("ballot", `${dUnanimous}--bob`)],
     { team: { decisionFormat: 2 }, now: afterCloseMs }
@@ -853,7 +856,7 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
   f.as("bob");
   await f.journal.mutate("ballot", `${dSplit}--bob`, { decisionId: dSplit, choices: ["other"], otherText: "Route D", withdrawn: false });
 
-  const stateSplit = core.decisionState(
+  const stateSplit = decisionState(
     f.journal.get("decision", dSplit),
     [f.journal.get("ballot", `${dSplit}--alice`), f.journal.get("ballot", `${dSplit}--bob`)],
     { team: { decisionFormat: 2 }, now: afterCloseMs }
@@ -869,7 +872,7 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
   f.as("bob");
   await f.journal.mutate("ballot", `${dTie}--bob`, { decisionId: dTie, choices: ["other"], otherText: "Alternative", withdrawn: false });
 
-  const stateTie = core.decisionState(
+  const stateTie = decisionState(
     f.journal.get("decision", dTie),
     [f.journal.get("ballot", `${dTie}--alice`), f.journal.get("ballot", `${dTie}--bob`)],
     { team: { decisionFormat: 2 }, now: afterCloseMs }
@@ -879,9 +882,9 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
 });
 
 test("S4-11: unrelated quarantined note does not block board GC, clock skew yields & advances monotonically, and task-graph separates related clusters and card heights", async () => {
-  const t1 = core.newId();
-  const t2 = core.newId();
-  const deletedId = core.newId();
+  const t1 = newId();
+  const t2 = newId();
+  const deletedId = newId();
 
   const f = createServiceFixture({
     "Notes/broken.md": "---\n: bad: [yaml\n---\n- [ ] Broken @alice",
@@ -901,7 +904,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(savedAfterNoteQuarantine.has(deletedId), false);
   assert.equal(savedAfterNoteQuarantine.get(t1).x, 120);
 
-  const keptPersistedId = core.newId();
+  const keptPersistedId = newId();
   const personalQuarantineFx = createServiceFixture({
     [memberPath("alice")]: frontmatterNote(
       { orbit_kind: "personal-tasks", orbit_owner: "alice" },
@@ -947,10 +950,10 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
 
   const r1 = { id: t1, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
   const r2 = { id: t2, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
-  const t3 = core.newId();
+  const t3 = newId();
   const r3 = { id: t3, values: { parentId: t1, blockedBy: [] }, relatedIds: [] };
-  const t4 = core.newId();
-  const t5 = core.newId();
+  const t4 = newId();
+  const t5 = newId();
   const r4 = { id: t4, values: { parentId: "", blockedBy: [] }, relatedIds: [t5] };
   const r5 = { id: t5, values: { parentId: "", blockedBy: [] }, relatedIds: [t4] };
   const heights = new Map([[t1, 180], [t2, 96], [t3, 120], [t4, 150], [t5, 96]]);
@@ -962,10 +965,10 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
 
 test("V3-15: non-admin review decisions allow eligible close and editor reopen with deterministic ancestor validation", async () => {
   const reviewOptions = [{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }];
-  const reviewId = core.newId();
-  const teamRestrictedId = core.newId();
-  const nonReviewId = core.newId();
-  const fakeAllowOtherId = core.newId();
+  const reviewId = newId();
+  const teamRestrictedId = newId();
+  const nonReviewId = newId();
+  const fakeAllowOtherId = newId();
 
   const fx = createJournalFixture("alice");
   await fx.journal.load();
@@ -1036,9 +1039,9 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   await assert.rejects(() => fx.journal.mutate("decision", nonReviewId, { status: "closed", outcome: "a" }), /edit only your own/i);
   await assert.rejects(() => fx.journal.mutate("decision", fakeAllowOtherId, { status: "closed", outcome: "approve" }), /edit only your own/i);
 
-  const dagId = core.newId();
+  const dagId = newId();
   const rootEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:00:00.000Z", parents: [],
+    schema: 1, id: newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:00:00.000Z", parents: [],
     patch: {
       owner: "alice", title: "审阅：DAG Check", options: reviewOptions, mode: "single", allowOther: false,
       eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "",
@@ -1046,30 +1049,30 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
     },
   };
   const closeEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "bob", at: "2026-11-14T10:01:00.000Z", parents: [rootEv.id],
+    schema: 1, id: newId(), entity: "decision", entityId: dagId, actor: "bob", at: "2026-11-14T10:01:00.000Z", parents: [rootEv.id],
     patch: { status: "closed", outcome: "approve" },
   };
   const restrictEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:02:00.000Z", parents: [rootEv.id],
+    schema: 1, id: newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:02:00.000Z", parents: [rootEv.id],
     patch: { permission: "owner" },
   };
   const reopenOnTeamEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:03:00.000Z", parents: [closeEv.id],
+    schema: 1, id: newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:03:00.000Z", parents: [closeEv.id],
     patch: { status: "open", outcome: "" },
   };
-  const forward = core.project("decision", dagId, [rootEv, closeEv, restrictEv, reopenOnTeamEv]);
-  const reversed = core.project("decision", dagId, [reopenOnTeamEv, restrictEv, closeEv, rootEv]);
+  const forward = project("decision", dagId, [rootEv, closeEv, restrictEv, reopenOnTeamEv]);
+  const reversed = project("decision", dagId, [reopenOnTeamEv, restrictEv, closeEv, rootEv]);
   assert.equal(forward.values.permission, "owner");
   assert.equal(forward.values.status, "open");
   assert.deepEqual(reversed.values, forward.values);
   assert.deepEqual(reversed.heads, forward.heads);
 
   const badReopenAfterRestrictEv = {
-    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:04:00.000Z", parents: [closeEv.id, restrictEv.id],
+    schema: 1, id: newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:04:00.000Z", parents: [closeEv.id, restrictEv.id],
     patch: { status: "open", outcome: "" },
   };
-  assert.throws(() => core.project("decision", dagId, [badReopenAfterRestrictEv, closeEv, restrictEv, rootEv]), /Only the owner may write decision history/);
-  assert.throws(() => core.project("decision", dagId, [rootEv, restrictEv, closeEv, badReopenAfterRestrictEv]), /Only the owner may write decision history/);
+  assert.throws(() => project("decision", dagId, [badReopenAfterRestrictEv, closeEv, restrictEv, rootEv]), /Only the owner may write decision history/);
+  assert.throws(() => project("decision", dagId, [rootEv, restrictEv, closeEv, badReopenAfterRestrictEv]), /Only the owner may write decision history/);
 });
 
 test("S4-02 concurrent sibling writes: Promise.all updateTask and toggleTask preserve unrelated sibling blockHeads", async () => {
@@ -1104,8 +1107,8 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   const openNote = "Notes/Open/work.md";
   const peerNote = "Notes/Blocked/peer-task.md";
   const blockedMentionNote = "Notes/Blocked/mention.md";
-  const peerTaskId = core.newId();
-  const docTaskId = core.newId();
+  const peerTaskId = newId();
+  const docTaskId = newId();
   const inlineText = frontmatterNote({ orbit_author: "alice" }, "- [ ] Blocked inline @alice\n");
   const f = createServiceFixture({
     [blockedNote]: inlineText,

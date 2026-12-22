@@ -16,7 +16,7 @@ const {
   commentsPlaceholder, localDay, followTasks, chip, kitControls, memberLabelMap, compareTasks, rank,
   adminState, MENTION_KINDS, documentLinks, noteName, holdsRelated, plainTitleOf,
 } = require("./ui");
-const { statusPatch, shownOf } = require("./task-change");
+const { statusPatch, shownOf, asStored, storedLinks } = require("./task-change");
 const { taskRefusal } = require("./task-rights");
 const { writeTask } = require("./task-write");
 const {
@@ -499,7 +499,7 @@ class TaskDetailPane {
       onMove: editable && personal ? order => this.saveField("links", order, null, rec, "Change order") : null,
       onRemove: editable ? p => {
         this.pendingFocus = "documents-add";
-        if (personal) this.changeItems("links", [p], []);
+        if (personal) this.changeItems("links", storedLinks(rec, [p]), []);
         else this.saveField("note", "", null, rec);
       } : null,
       onAdd: (paths, add) => {
@@ -750,7 +750,7 @@ class TaskDetailPane {
   writeItems(field, before, after) { return writeTask(this.plugin, this.id, listChange(field, before, after)); }
 
   saveField(field, next, ctrl, rec, label = "", input = null) {
-    const set = typeof field === "string" ? { [field]: next } : field, name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
+    const set = asStored(rec, typeof field === "string" ? { [field]: next } : field), name = Object.keys(set)[0], displayed = shownOf(rec, Object.keys(set));
     const save = (_value, previous) => {
       const shown = name === field && previous !== undefined ? { ...displayed, [field]: previous } : displayed;
       return field === "labels" ? this.writeItems(field, shown.labels, next) : writeTask(this.plugin, this.id, { set, shown });

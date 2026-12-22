@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const { pastsOf } = require("../collab/document-owners.js");
 
 const gives = (from, to, actor = from) => ({ op: "owner", actor, from, to });
-const pasts = (owner, ...hands) => pastsOf(hands.map((hand, order) => ({ ...hand, order })), owner, login => login === "maint")?.map(had => Object.fromEntries(had)) ?? null;
+const pasts = (owner, ...hands) => pastsOf(hands.map((hand, order) => ({ ...hand, order })), owner, ({ actor }) => (actor === "maybe" ? null : actor === "maint"))?.map(had => Object.fromEntries(had)) ?? null;
 
 describe("who may have had a page before its present owner, and until which line", () => {
   it("nobody, while no line says how the page came to its owner", () => {
@@ -29,6 +29,10 @@ describe("who may have had a page before its present owner, and until which line
     assert.deepEqual(pasts("bob", gives("alice", "bob", "dave")), [{}]);
     assert.deepEqual(pasts("bob", gives("dave", "bob"), gives("alice", "bob", "maint")), [{ alice: 1 }]);
     assert.deepEqual(pasts("erin", gives("alice", "bob", "maint"), gives("bob", "erin")), [{ bob: 1, alice: 0 }, {}]);
+  });
+
+  it("the word of somebody who may have been a maintainer adds a past and rules none out", () => {
+    assert.deepEqual(pasts("bob", gives("dave", "bob"), gives("alice", "bob", "maybe")), [{ alice: 1 }, { dave: 0 }, {}]);
   });
 
   it("a page that the hand-overs themselves bring back begins a new turn, one that was given away in vain does not", () => {

@@ -80,11 +80,6 @@
       "body .orbit-decisions-repair-choices > button"
     ]
   },
-  "registry-key-owner": {
-    "orbit-decisions/src/providers.js": [
-      "Symbol.for(\"orbit.shared.v1\")"
-    ]
-  },
   "stand-in-printing": {
     "orbit-decisions/test/card.test.cjs": [
       "app app"

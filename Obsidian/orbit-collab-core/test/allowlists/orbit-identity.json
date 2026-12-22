@@ -1,10 +1,4 @@
 {
-  "event-without-sender": {
-    "orbit-identity/src/plugin.js": [
-      "waits for orbit-split-explorer:changed",
-      "waits for orbit-split-explorer:loaded"
-    ]
-  },
   "hand-made-button": {
     "orbit-identity/src/plugin.js": [
       "role=\"button\""

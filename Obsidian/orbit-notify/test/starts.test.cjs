@@ -71,3 +71,23 @@ test("a decision to-do whose vote started again is open although its subject was
   member.plugin.noteSince([plain]);
   assert.equal(member.plugin.todoRead(row.id, "alice"), true);
 });
+
+test("an archived to-do of a page that moved stays archived while Orbit does not know yet where the page is, and goes when the page is gone", () => {
+  const member = device("alice"), { plugin, api, store } = member, now = Date.now(), files = new Set(["Plan.md"]);
+  const row = { id: "d".repeat(64), kind: "page", targetId: "Plan.md", sourcePath: "Plan.md", category: "page-review", title: "Plan", reason: "Waits for your review" };
+  plugin.app.vault.getAbstractFileByPath = path => (files.has(path) ? { path } : null);
+  plugin.todoList([row], api, "alice", now);
+  store.set(`a:${row.id}`, now, now);
+  files.clear();
+  files.add("Work/Plan.md");
+  let isRead = false;
+  Object.assign(api.moves, { ready: () => isRead, resolve: path => (files.has(path) ? path : isRead && files.has("Work/Plan.md") ? "Work/Plan.md" : null) });
+  const listed = at => { plugin.markRevision++; return plugin.todoList([], api, "alice", now + at).archived.map(item => item.targetId); };
+  const marks = () => [`s:${row.id}`, `a:${row.id}`].map(key => store.get(key) !== undefined);
+  listed(1);
+  assert.deepEqual(marks(), [true, true]);
+  isRead = true;
+  assert.deepEqual([listed(2), marks()], [["Work/Plan.md"], [true, true]]);
+  files.clear();
+  assert.deepEqual([listed(3), marks()], [[], [false, false]]);
+});
