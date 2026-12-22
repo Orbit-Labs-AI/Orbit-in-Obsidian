@@ -1,12 +1,12 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { GitHubError } = require("./github");
 
 const ONE_STEP_ACTIONS = Object.freeze(["assign-me", "request-review", "ready", "close", "reopen", "add-label", "remove-label"]);
 const MAX_REQUESTED_REVIEWERS = 15;
 const MAX_LABEL_LENGTH = 50;
-const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_RE = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/;
 
 const ACTION_LABELS = {
@@ -56,9 +56,9 @@ function reviewerLogins(logins) {
   if (!Array.isArray(logins) || !logins.length) throw new Error(t("Choose who should review."));
   const names = new Set();
   for (const value of logins) {
-    const login = typeof value === "string" ? value.trim().replace(/^@/, "") : "";
-    if (!LOGIN_RE.test(login)) throw new Error(t("Check the GitHub logins before requesting review; no requests were sent."));
-    names.add(login.toLowerCase());
+    const login = typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!validLogin(login)) throw new Error(t("Check the GitHub logins before requesting review; no requests were sent."));
+    names.add(login);
     if (names.size > MAX_REQUESTED_REVIEWERS) throw new Error(t("Choose at most {max} reviewers; no requests were sent.", { max: MAX_REQUESTED_REVIEWERS }));
   }
   return [...names];

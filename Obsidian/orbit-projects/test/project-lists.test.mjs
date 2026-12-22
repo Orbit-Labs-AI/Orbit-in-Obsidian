@@ -68,7 +68,7 @@ test("Request review sends every distinct login or makes no change, including on
   const request = logins => h.plugin.runAction({ repo }, 1, "request-review", { logins, confirmed: true });
   await assert.rejects(request(["bob", "missing"]), /missing/);
   assert.equal(h.calls.length, 1);
-  await assert.rejects(request(["bob", "bad!"]), /review|审阅/);
+  for (const bad of ["bad!", "bad--login", "bad-"]) await assert.rejects(request(["bob", bad]), /review|审阅/);
   const logins = Array.from({ length: 16 }, (_, n) => "user" + n);
   await assert.rejects(request(logins), /15/);
   assert.equal(h.calls.length, 1);
