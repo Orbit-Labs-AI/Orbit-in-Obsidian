@@ -3344,6 +3344,8 @@ class SplitExplorerCorePlugin extends Plugin {
       const text = (await adapter.exists(GIT_ATTRIBUTES)) ? await adapter.read(GIT_ATTRIBUTES) : '';
       const ls = splitText(text);
       ls.push('# Orbit Split View: keep the rule lines from both sides when two devices change them.', UNION_LINE);
+      const ref = this.mayChange('edit', GIT_ATTRIBUTES);
+      if (ref) return this.noticeRefusal(ref);
       await adapter.write(GIT_ATTRIBUTES, joinText(ls, text));
       this.notifyGit();
     } catch (err) {
