@@ -149,7 +149,7 @@ async function ensureParentDirs(adapter, filePath) {
 
 function queueFileChange(key, change) {
   const previous = WRITE_QUEUES.get(key);
-  const next = (previous ? previous.catch(() => {}) : Promise.resolve()).then(change)
+  const next = (previous ? previous.catch(() => {}).then(change) : change())
     .finally(() => { if (WRITE_QUEUES.get(key) === next) WRITE_QUEUES.delete(key); });
   WRITE_QUEUES.set(key, next);
   return next;
