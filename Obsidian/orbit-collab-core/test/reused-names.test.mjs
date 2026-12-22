@@ -120,3 +120,28 @@ test("to delete the next page of a name with everything on it leaves the comment
   await settle(device);
   assert.equal(device.shows("comment", THREAD), true);
 });
+
+test("to delete the next page of a name leaves the decision and the comments of the page before it, also when its dialog was opened while a pull was landing", async t => {
+  const { git, commit } = createHistory(), THREAD = uuid(2), { changes } = git, choices = { [KEY]: "delete", ["comment:" + THREAD]: "delete" }, elsewhere = "Notes/elsewhere.md";
+  let reading = null, read = () => {};
+  git.changes = async (...range) => { await reading; return changes(...range); };
+  commit([["A", PLAN, TEXT]], { minute: -5 });
+  const device = await startDevice(t, { [PLAN]: TEXT }, { git });
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  await device.journal.mutate("comment", THREAD, threadOn(THREAD, PLAN));
+  await device.vault.rename(device.file(PLAN), LATER);
+  commit([["R", LATER, TEXT, PLAN]], { minute: 1 });
+  device.put(PLAN, OTHER);
+  commit([["A", PLAN, OTHER]], { minute: 2 });
+  await settle(device);
+  reading = new Promise(done => { read = done; });
+  commit([["A", elsewhere, OTHER]], { minute: 3 });
+  device.moves.pullBegins({ target: await git.head() });
+  const shown = await device.service.impact({ action: "delete", paths: [PLAN], choices });
+  read();
+  device.put(elsewhere, OTHER);
+  device.moves.pullEnds({ after: await git.head() });
+  await device.service.apply({ action: "delete", paths: [PLAN], choices, shown });
+  await settle(device);
+  assert.deepEqual([device.has(PLAN), device.shows("decision", DECISION), device.shows("comment", THREAD)], [false, true, true]);
+});
