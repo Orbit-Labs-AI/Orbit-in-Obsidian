@@ -51,7 +51,7 @@ test("diagnostics carry the device's own time", async () => {
 });
 ```
 
-`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量，测试结束后自动恢复。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
+`advance(ms)` 执行到期的回调，中间会等待 promise 和文件操作；`until(promise)` 把时间推进到这个 promise 需要的地方，如果已经没有任何事情能唤醒它，就立刻失败。`sleepComputer(ms)`、`setWallClock(time)` 和 `hide()` 分别模拟合上笔记本、校正系统时间和最小化窗口。无法通过沙箱加载的代码，用 `clock.install(t)` 替换进程的全局变量。测试结束时会自动恢复，也可以提前调用它返回的恢复函数。嵌套安装时，无论按什么顺序清理，始终使用最近安装且仍然有效的时钟。`queueMicrotask` 仍与 Promise 回调共用原生微任务队列，无需推进时钟。
 
 ## 磁盘与故障
 
