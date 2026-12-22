@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { answer, item, projectSession, repo } from "./helpers/project-session.mjs";
 import { createViewEnv } from "./helpers/view-env.mjs";
-import { issue } from "./helpers/fake-github.mjs";
+import { obsidianState } from "./helpers/mock-env.mjs";
+import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
 
 function panel(h) {
   const { ItemPanel } = h.load("detail-view");
@@ -14,7 +15,7 @@ function panel(h) {
 }
 
 async function session(t) {
-  const h = await projectSession(t, () => answer({}, 403));
+  const h = await projectSession(t, q => q.method === "GET" ? answer([]) : answer({}, 403));
   h.plugin.afterOwnAction = () => {};
   h.data.account();
   h.failed = () => h.data.detail(item).failed;
@@ -25,10 +26,49 @@ async function session(t) {
     t.after(hold.release);
     return hold;
   };
-  h.accept = q => h.gate.perform({ op: "post" }, { whole: () => answer({ id: 10, body: q.body.body }, 201) });
+  h.accept = q => q.method === "GET" ? answer([]) : h.gate.perform({ op: "post" }, { whole: () => answer({ id: 10, body: q.body.body }, 201) });
   h.posts = () => h.calls.filter(q => q.method === "POST").length;
   return h;
 }
+
+test("a saved refusal names the missing token permissions even after reconnecting", async t => {
+  const h = await session(t);
+  h.request = q => q.method === "GET" ? answer([]) : answer({}, 403, { "x-accepted-github-permissions": "issues=write" });
+  const reason = new (h.load("github").GitHubError)("permissions").message;
+  await assert.rejects(h.data.comment({ ...item, body: "Keep this" }), { message: reason });
+  await h.switchTo("bob");
+  await h.switchTo("alice");
+  const [entry] = h.failed();
+  assert.equal(entry.body, "Keep this");
+  assert.ok(entry.message.includes(reason), entry.message);
+  assert.ok(entry.message.includes(h.load("orbit-core/runtime/i18n").t("The post was not sent; your text is saved on this device.")));
+});
+
+test("the failed review explains that the pull closed before confirmation", async t => {
+  const h = await session(t);
+  const pull = pullRequest(repo, 1);
+  h.request = q => answer(q.path.endsWith("/pulls") ? [pull] : q.path.endsWith("/reviews") ? [] : { ...pull, state: "closed" });
+  await h.data.loadList({ repo });
+  const reason = h.load("orbit-core/runtime/i18n").t("Only an open pull request by someone else can be reviewed here.");
+  await assert.rejects(h.data.review({ ...item, revision: h.data.item(item), event: "APPROVE" }), { message: reason });
+  assert.ok(h.failed()[0].message.includes(reason), h.failed()[0].message);
+  assert.equal(h.posts(), 0);
+});
+
+test("posting or retrying after an account switch explains the refusal and keeps the original reply", async t => {
+  const h = await session(t), p = panel(h);
+  await p.post("comment", "original");
+  const [entry] = h.failed();
+  const notices = obsidianState.notices.length;
+  p.confirmPost = async () => { await h.switchTo("bob"); return true; };
+  await p.retryPost(entry);
+  await p.post("comment", "stale");
+  assert.equal(h.posts(), 1);
+  const changed = h.load("orbit-core/runtime/i18n").t("The GitHub connection changed. Check the account and try again.");
+  assert.deepEqual(obsidianState.notices.slice(notices), [changed, changed]);
+  await h.switchTo("alice");
+  assert.deepEqual(h.bodies(), ["original"]);
+});
 
 test("overlapping retries keep each refused comment until its own acknowledgement", async t => {
   const h = await session(t), p = panel(h);
@@ -79,12 +119,15 @@ test("a lost response makes Retry check GitHub, not publish a second copy", asyn
     throw new Error("connection broke after the write");
   };
   await p.post("comment", "once");
-  await p.retryPost(h.failed()[0]);
-  assert.equal(received.length, 1);
-  assert.ok(h.calls.some(q => q.method === "GET" && q.path.endsWith("/comments")));
-  assert.equal(h.failed()[0]?.code, "post-matched");
+  const [entry] = h.failed();
+  const checking = p.retryPost(entry);
   await p.post("comment", "once");
+  await checking;
   assert.equal(received.length, 1, "the editor must not bypass the unknown-delivery guard");
+  assert.ok(h.calls.some(q => q.method === "GET" && q.path.endsWith("/comments")));
+  assert.deepEqual(h.failed(), [], "GitHub has the new reply, so no failed entry remains");
+  await p.retryPost(entry);
+  assert.equal(received.length, 1, "a stale Retry cannot post again");
 });
 
 test("unknown delivery survives reopening and a missing match never authorizes a repost", async t => {
@@ -98,6 +141,116 @@ test("unknown delivery survives reopening and a missing match never authorizes a
   await panel(h).retryPost(h.failed()[0]);
   assert.equal(h.posts(), 1);
   assert.deepEqual(h.bodies(), ["lost answer"]);
+});
+
+test("an old identical reply cannot acknowledge a new one; Retry checks again after a fresh confirmation", async t => {
+  const h = await session(t), p = panel(h), body = "收到";
+  const old = { id: 31, user: { login: "alice" }, body, created_at: "2099-01-01T00:00:00Z" };
+  let allowed = false, confirms = 0;
+  p.confirmPost = () => { confirms++; return allowed; };
+  h.request = q => q.method === "GET" ? answer([old]) : answer({}, 502);
+  await p.post("comment", body);
+  const first = h.failed()[0];
+  await p.retryPost(first);
+  assert.equal(h.failed()[0]?.code, "post-missing");
+  assert.equal(h.posts(), 1);
+  assert.equal(confirms, 0);
+  await p.retryPost(first);
+  assert.equal(h.posts(), 1, "a stale check cannot authorize a resend");
+  await p.retryPost(h.failed()[0]);
+  assert.equal(confirms, 1);
+  assert.equal(h.posts(), 1, "cancelling keeps the reply on the device");
+  allowed = true;
+  h.request = q => q.method === "GET" ? answer([old]) : h.accept(q);
+  await p.retryPost(h.failed()[0]);
+  assert.equal(confirms, 2);
+  assert.equal(h.posts(), 2);
+  assert.deepEqual(h.bodies(), []);
+});
+
+test("an incomplete check never unlocks a resend and a delayed match cancels it even after confirmation", async t => {
+  const h = await session(t), p = panel(h), body = "Checked";
+  h.request = q => q.method === "GET" ? answer([]) : answer({}, 503);
+  await p.post("comment", body);
+  h.request = () => answer([], 200, { link: '<https://api.github.com/repos/o/r/issues/1/comments?per_page=100&page=2>; rel="next"' });
+  await p.retryPost(h.failed()[0]);
+  assert.equal(h.failed()[0].unknown, true);
+  assert.notEqual(h.failed()[0].code, "post-missing");
+  h.request = () => answer([]);
+  const before = obsidianState.notices.length;
+  await p.post("comment", body);
+  assert.equal(h.failed()[0].code, "post-missing");
+  assert.ok(obsidianState.notices.length > before, "a confirmed Comment that only checked delivery explains why");
+  p.confirmPost = () => {
+    h.request = () => answer([{ id: 42, body, user: { login: "alice" }, created_at: "2001-01-01T00:00:00Z" }]);
+    return true;
+  };
+  await p.retryPost(h.failed()[0]);
+  assert.deepEqual(h.failed(), []);
+  assert.equal(h.posts(), 1);
+});
+
+test("Retry checks a lost review by server ID across pages and keeps a newer draft", async t => {
+  const h = await session(t), pull = pullRequest(repo, 1);
+  const p = panel(h), body = "Looks right";
+  const old = { id: 3, state: "APPROVED", user: { login: "alice" }, body, commit_id: pull.head.sha };
+  let sent = false;
+  h.request = q => {
+    if (q.path.endsWith("/pulls")) return answer([pull]);
+    if (q.path.endsWith("/pulls/1")) return answer(pull);
+    if (q.method === "POST") { sent = true; throw new Error("response lost"); }
+    if (q.url.searchParams.has("page")) return answer([{ ...old, id: 5, submitted_at: "2001-01-01T00:00:00Z" }]);
+    return answer([old], 200, sent ? { link: `<${q.url}&page=2>; rel="next"` } : {});
+  };
+  await h.data.loadList({ repo });
+  p.reviewRevision = h.data.item(item);
+  await p.post("approve", body);
+  p.composer = { value: "Newer", acknowledge: () => assert.fail("another draft must survive") };
+  await p.retryPost(h.failed()[0]);
+  assert.equal(h.posts(), 1);
+  assert.deepEqual(h.failed(), []);
+  assert.ok(h.calls.some(q => q.url.searchParams.get("page") === "2"));
+});
+
+test("trying to submit from the keyboard while offline says the draft was not sent", async t => {
+  const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
+  t.after(() => h.close());
+  h.view.openItem(1);
+  await h.settle();
+  h.plugin.onOnline(false);
+  await h.settle();
+  const p = h.view.item;
+  p.composer.set("Send when online");
+  const before = obsidianState.notices.length;
+  assert.equal(await p.composer.submit(), false);
+  assert.equal(p.composer.value, "Send when online");
+  assert.ok(obsidianState.notices.length > before);
+  assert.equal(h.fake.count(q => q.method === "POST" && q.path.endsWith("/comments")), 0);
+});
+
+test("a matched lost reply leaves the editor and the failed list without a second copy", async t => {
+  const comments = { 1: [] };
+  const fake = createFakeGitHub({ viewer: "alice", repos: { [repo]: { issues: [issue(repo, 1)], comments } } });
+  const plain = fake.request;
+  fake.request = async q => {
+    const result = await plain(q);
+    if (q.method === "POST" && q.url.endsWith("/comments")) throw new Error("connection reset");
+    return result;
+  };
+  const h = await createViewEnv({ tab: "issues", fake });
+  t.after(() => h.close());
+  h.view.openItem(1);
+  await h.settle();
+  const p = h.view.item;
+  h.plugin.confirmGitHub = async () => true;
+  p.composer.set("Please rebase");
+  await p.composer.submit();
+  await h.settle();
+  await p.retryPost(p.detail().failed[0]);
+  await h.settle();
+  assert.equal(p.composer.value, "");
+  assert.deepEqual(p.detail().failed, []);
+  assert.deepEqual(comments[1].map(c => c.body), ["Please rebase"]);
 });
 
 test("an interrupted send is recoverable on this device until the server acknowledges it", async t => {
