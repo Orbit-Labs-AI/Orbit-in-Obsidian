@@ -1275,6 +1275,39 @@ for (const [who, state] of [["remembers where the history began", undefined], ["
   });
 }
 
+test("a first list that does not name its own author leaves a new device with the beginning that does", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const seed = s.git(s.maint, "rev-parse", "HEAD").trim();
+  s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]) });
+  s.git(s.maint, "checkout", "-q", "-b", "draft", seed);
+  s.commit(s.maint, "a member drafts a settings file", { [SYNC]: syncFile(["maint", "dave"]) }, "bob");
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "draft");
+  const chain = await authority(s, s.maint);
+  assert.deepEqual([chain.maintainers, chain.ambiguous], [["maint"], false]);
+  s.git(s.maint, "checkout", "-q", "-b", "stranger", seed);
+  s.commit(s.maint, "somebody names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
+  s.git(s.maint, "checkout", "-q", "collab");
+  s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "stranger");
+  assert.deepEqual([(await authority(s, s.maint)).maintainers, (await authority(s, s.maint)).ambiguous], [[], true], "two people who each name themselves stay undecided");
+});
+
+test("a device that knows the maintainers follows the beginning that leads to them, also when the team's vault was merged into another one of the same maintainer", async t => {
+  const s = scratch();
+  t.after(() => s.cleanup());
+  const first = s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]) });
+  s.commit(s.maint, "carol joins", { [SYNC]: syncFile(["maint", "carol"]) });
+  s.git(s.maint, "checkout", "-q", "--orphan", "second");
+  s.git(s.maint, "rm", "-rfq", ".");
+  s.commit(s.maint, "a second vault", { [SYNC]: syncFile(["maint"]), "own.md": "own\n" });
+  s.git(s.maint, "merge", "-q", "--allow-unrelated-histories", "-X", "theirs", "-m", "take the team's vault in", "collab");
+  for (const known of [{ anchor: ["maint", "carol"], root: first }, { anchor: ["maint", "carol"] }]) {
+    const chain = await authority(s, s.maint, known);
+    assert.deepEqual([chain.maintainers, chain.versions[0].sha], [["maint", "carol"], first]);
+  }
+});
+
 test("a verified hand-over survives a restart even when the first maintainer has retired", async t => {
   const s = scratch(), restore = installWindow();
   const app = ".obsidian/app.json";

@@ -420,8 +420,9 @@ async function buildMaintainerChain(git, hs, opts) {
     const r = touching.get(sha);
     return r && (r.parents?.length || 0) <= 1 && !syncBefore.get(sha) && blobAt(sha).startsWith("blob:") && signed(sha);
   });
-  const writer = sha => loginAt(touching.get(sha)), firstUse = !anchor && !root && new Set(geneses.map(writer)).size === 1;
-  const remembered = geneses.includes(root), counts = sha => (remembered ? sha === root : firstUse || Boolean(anchor?.includes(writer(sha))));
+  const writer = sha => loginAt(touching.get(sha)), remembered = geneses.includes(root);
+  let firstUse = false;
+  const counts = sha => (remembered ? sha === root : firstUse || Boolean(anchor?.includes(writer(sha))));
   const traceable = Boolean(anchor) && !remembered && (!root || await isAncestor(git, root, hs.headOid));
   const decisive = new Set(geneses.filter(sha => traceable || !anchor || counts(sha)));
   const lists = await readNamedLists(git, [...touching.values()].filter(r => signed(r.sha.toLowerCase())), {
@@ -431,9 +432,10 @@ async function buildMaintainerChain(git, hs, opts) {
   const listOfBlob = id => lists.get(oidOfTag(id)) || null;
   const roster = rosterUsed([...touching.values()].map(r => commitOf(r.sha, r.parents.join(" "), r.email, r.name, members)));
   const history = { graph, touching, blobAt, listOfBlob, loginAt, signed, roster, syncPaths };
-  const firstList = sha => listOfBlob(blobAt(sha));
-  const genesis = onMainLine(graph, [...decisive].filter(sha => firstList(sha)?.includes(writer(sha)))
-    .filter(sha => counts(sha) || (traceable && chainFrom(history, sha).leadsTo(anchor))));
+  const firstList = sha => listOfBlob(blobAt(sha)), named = [...decisive].filter(sha => firstList(sha)?.includes(writer(sha)));
+  firstUse = !anchor && !root && new Set(named.map(writer)).size === 1;
+  const leading = traceable ? named.filter(sha => chainFrom(history, sha).leadsTo(anchor)) : [];
+  const genesis = onMainLine(graph, leading.length ? leading : named.filter(counts));
   if (genesis) return chainFrom(history, genesis);
   const known = authorityOf(anchor), ambiguous = geneses.length > 0 && !geneses.some(counts), unsettled = geneses.some(sha => !decisive.has(sha) || firstList(sha)?.length > 0);
   return Object.freeze({ ...known, key: `${known.key}:${ambiguous}:${unsettled}`, error: null, versions: Object.freeze([]), headTrusted: false, roster, ambiguous, unsettled });
