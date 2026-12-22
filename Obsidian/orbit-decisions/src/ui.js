@@ -283,7 +283,7 @@ function renderMarkdown(owner, p, text, app, sourcePath = "") {
   owner.markdownViews.set(p, entry);
   const target = el(p, "div", "orbit-ui-markdown od-md"), scratch = p.ownerDocument.createElement("div");
   const cur = () => owner.markdownViews.get(p) === entry;
-  renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict" }).then(() => {
+  renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict", ensureStyles: require("../../orbit-core/ui/kit-styles-runtime").ensureKitStyles }).then(() => {
     if (!cur()) return;
     while (scratch.firstChild) target.appendChild(scratch.firstChild);
     if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
