@@ -189,7 +189,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "document.create": await assertWriteAccess(plugin, "create", args.path, null); return ws.createDocument(args.path, args.content || "", { authorship: args.authorship ?? "agent" });
     case "document.author": return ext.setAuthor(args.path, args.member);
     case "document.owner": return ext.setOwner(args.path, args.to);
-    case "document.reviewers": return ext.setReviewers(args.path, args.set);
+    case "document.reviewers": return ext.setReviewers(args.path, { set: args.set ?? null });
     case "document.authors": return ext.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return ext.normalizeDocument(args.path, { final: args.final === true });
     case "document.normalizeAll": return ext.normalizeAll({ dryRun: dry(), final: args.final === true, folder: args.folder ?? "", limit: args.limit });

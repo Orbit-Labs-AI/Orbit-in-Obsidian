@@ -20,6 +20,8 @@ const {
   sliceWork,
   createRenderRun,
   reportUncaught,
+  nextFrame,
+  nextTurn,
   windowTiming,
 } = require("../runtime/frame.js");
 
@@ -345,6 +347,26 @@ describe("frameScheduler: tasks", () => {
       assert.deepEqual(env.pending(), QUIET);
     }
   });
+
+  it("a callback that throws in a hidden window is reported and never stops the window's scheduler: the work queued behind it runs, and later work too", async () => {
+    const env = renderEnv({ hidden: true });
+    const scheduler = frameScheduler(env.win);
+    const ran = [];
+    nextFrame(env.win, () => { throw new Error("margin failed"); });
+    nextTurn(env.win, () => { throw new Error("turn failed"); });
+    nextFrame(env.win, () => ran.push("frame behind it"));
+    scheduler.read(() => ran.push("read"));
+    const done = scheduler.task(() => ran.push("task"));
+    await env.drain();
+    await done;
+    env.setHidden(false);
+    scheduler.write(() => ran.push("write after the window shows"));
+    env.frame();
+    await env.drain();
+    assert.deepEqual(ran, ["frame behind it", "read", "task", "write after the window shows"]);
+    assert.deepEqual(env.errors.map(error => error.message), ["margin failed", "turn failed"]);
+    assert.deepEqual(env.pending(), QUIET);
+  });
 });
 
 describe("sliceWork", () => {
@@ -473,6 +495,27 @@ describe("windowTiming: frame.js owns the frame, idle and turn timing of every c
     assert.equal(timing.monotonicNow(), clock.now);
     assert.equal(timing.wallNow(), clock.now);
     assert.deepEqual(clock.pending(), nothingPending);
+  });
+
+  it("a frame, turn or idle callback that throws reports to diagnostics under its phase, with or without the window's own frames, channel and idle time", async () => {
+    for (const options of [{}, { idle: false, frames: false, channel: false }, { hidden: true }]) {
+      const env = renderEnv(options), pushed = [];
+      env.win.app = { orbitDiagnostics: { push: record => pushed.push(record) } };
+      const timing = windowTiming(env.win);
+      for (const phase of ["nextFrame", "nextTurn", "whenIdle"]) timing[phase](() => { throw new Error(`${phase} failed`); }, 50);
+      env.frame();
+      await env.drain();
+      env.advance(FRAME_FALLBACK_MS);
+      env.idle();
+      await env.drain();
+      assert.deepEqual(pushed.map(record => [record.event, record.data.phase, record.data.error.message]).sort(), [
+        [FRAME_CALLBACK_FAILED_EVENT, "frame", "nextFrame failed"],
+        [FRAME_CALLBACK_FAILED_EVENT, "idle", "whenIdle failed"],
+        [FRAME_CALLBACK_FAILED_EVENT, "turn", "nextTurn failed"],
+      ]);
+      assert.deepEqual(env.errors, []);
+      assert.deepEqual(env.pending(), QUIET);
+    }
   });
 
   it("waits FRAME_IDLE_FALLBACK_MS for idle time where the window has no requestIdleCallback, and turns a frame into a turn where it has no frames", async () => {

@@ -132,4 +132,26 @@ function pollWhileVisible(work, { intervalMs, idleIntervalMs = 0, view = null, w
   return stop;
 }
 
-module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, windowOf, documentOf };
+async function reopen(leaf) {
+  if (typeof leaf.rebuildView === "function") { await leaf.rebuildView(); return; }
+  const state = leaf.getViewState(), ephemeral = leaf.getEphemeralState?.();
+  await leaf.setViewState({ type: "empty" });
+  await leaf.setViewState(state, ephemeral);
+}
+
+function rebuildWhenMoved(view) {
+  const el = elementOf(view);
+  if (typeof el?.onWindowMigrated !== "function") return noop;
+  let watching = true;
+  const release = el.onWindowMigrated(() => {
+    const leaf = view.leaf;
+    if (!watching || leaf?.view !== view) return;
+    stop();
+    void reopen(leaf).catch(error => reportFailure(appOf(view), "visibility.rebuild-failed", error));
+  });
+  const stop = () => { if (!watching) return; watching = false; release?.(); };
+  registerCleanup(view, stop);
+  return stop;
+}
+
+module.exports = { VISIBILITY_WORKSPACE_EVENTS, POLL_MIN_INTERVAL_MS, windowHidden, leafVisible, whenVisible, pollWhileVisible, rebuildWhenMoved, windowOf, documentOf };

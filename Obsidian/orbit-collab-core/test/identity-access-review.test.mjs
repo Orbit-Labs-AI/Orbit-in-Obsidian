@@ -746,7 +746,7 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   assert.equal(newNoteModal.errorEl.textContent, "Blocked by folder rule");
 });
 
-test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover, tieBreaker admins, Agent note attribution, parallel startup, restore filtering", async () => {
+test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover, no admin from the tie-breaker, Agent note attribution, parallel startup, restore filtering", async () => {
   const obsidian = makeObsidian();
   const app = makeMemoryApp({
     "Agent/collaboration/team.json": JSON.stringify({ schema: 1, tieBreaker: "carol", decisionFormat: 1 }),
@@ -810,7 +810,7 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
   plugin.localValue = () => null;
   plugin.saveLocalValue = () => {};
   await plugin.readTeam();
-  assert.deepEqual(await readSyncFileAdmins(plugin), ["carol"]);
+  assert.deepEqual(await readSyncFileAdmins(plugin), []);
 
   const { restoreObsidianGit } = loadLocal(path.join(identitySrcDir, "sync-takeover.js"), obsidian, { overrides: makeOverrides() });
   const takeoverApp = makeMemoryApp({

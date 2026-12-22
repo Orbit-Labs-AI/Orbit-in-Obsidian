@@ -11,6 +11,7 @@ module.exports = Object.assign({}, require("./common"), {
   "No owner": "尚无负责人",
   "Agent": "Agent",
   "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
+  "Name the reviewers as a list of GitHub logins; an empty list removes all of them.": "请用 GitHub 账号列表写出审阅人；空列表表示移除全部审阅人。",
   "Normalize document properties": "规范文档属性",
   "Document properties normalized.": "文档属性已规范。",
   "Document properties are already in order.": "文档属性已经符合规范。",
