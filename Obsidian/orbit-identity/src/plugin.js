@@ -1037,7 +1037,7 @@ class OrbitIdentityPlugin extends Plugin {
   hasUnsavedWork() {
     if (this.disposed) return false;
     return Boolean(this.storeClaimed || this.storeMoving || this.teamSaving || this.cleaning || this.references?.applying
-      || this.extension?.normalizing || this.extension?.contributions?.size || this.workspaceService?.busy?.() || this._openWork?.busy);
+      || this.extension?.busy?.() || this.workspaceService?.busy?.() || this._openWork?.busy);
   }
 
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
