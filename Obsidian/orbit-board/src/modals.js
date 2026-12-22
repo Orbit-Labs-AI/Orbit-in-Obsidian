@@ -60,6 +60,25 @@ function applyStatus(node, msg, tone = "warning") {
   node.hidden = !msg;
 }
 
+const controlChanges = new WeakMap();
+
+function savingControl(control, previous, action, key = "value") {
+  const submitted = control[key], token = {};
+  const input = control.querySelector?.("input"), typed = input?.value;
+  return async () => {
+    controlChanges.set(control, token);
+    try { return await action(submitted); }
+    catch (error) {
+      if (controlChanges.get(control) === token && same(control[key], submitted)) {
+        const later = input?.value;
+        control[key] = previous;
+        if (input && later !== typed) input.value = later;
+      }
+      throw error;
+    } finally { if (controlChanges.get(control) === token) controlChanges.delete(control); }
+  };
+}
+
 function runHostAttempt(host, plugin, label, action, ctrl) {
   return plugin.run(label, async () => {
     host.error = "";
@@ -272,7 +291,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       const ck = input(item, "checkbox", row.check.checked);
       ck.className = "orbit-ui-list-check"; ck.disabled = Boolean(row.check.disabled);
       ck.setAttribute("aria-label", row.check.label || row.hint || ""); ck.dataset.focusKey = `${focusKey}-${row.id}-check`;
-      ck.addEventListener("change", () => act("Toggle task", () => row.check.onChange(ck.checked), ck));
+      ck.addEventListener("change", () => act("Toggle task", savingControl(ck, row.check.checked, row.check.onChange, "checked"), ck));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
     const title = kit.el(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
     if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
@@ -433,6 +452,6 @@ function relatedTasks(snapshot, record, idx) {
 }
 
 module.exports = {
-  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList,
+  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 };

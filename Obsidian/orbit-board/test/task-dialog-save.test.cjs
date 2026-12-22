@@ -145,3 +145,51 @@ for (const timing of ["while editing", "while queued"]) {
     assert.equal(f.service.list().filter(r => r.nativeKind === "task").length, 1);
   });
 }
+
+test("A refused change restores just the task properties and subtask checkbox that failed", async t => {
+  const f = await dialogFixture(t);
+  const parent = await f.createTask({ title: "Parent", assignees: ["alice"] });
+  const child = await f.createTask({ title: "Child", assignees: ["alice"], parentId: parent.id });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, parent.id);
+  modal.open();
+  const select = field => modal.side.querySelectorAll("dd").find(n => n.dataset.field === field).querySelector("select");
+  const checkbox = () => modal.subtasks.querySelector("input");
+  f.app.vault.process = async () => { throw new Error("EACCES"); };
+  for (const [field, next] of [["status", "done"], ["priority", "urgent"], ["permission", "owner"]]) {
+    const control = select(field);
+    control.value = next;
+    control.emit("change");
+    await f.settle();
+    assert.match(modal.banner.textContent, /EACCES/);
+    assert.equal(select(field).value, f.stored(parent.id).values[field]);
+  }
+  const box = checkbox();
+  box.checked = true;
+  box.emit("change");
+  await f.settle();
+  modal.update();
+  assert.equal(f.stored(child.id).values.status, "todo");
+  assert.equal(checkbox().checked, false);
+});
+
+test("A late refusal does not replace newer input or move the focus", async t => {
+  const f = await dialogFixture(t);
+  const task = await f.createTask({ title: "Parent" });
+  const modal = new f.taskModalsModule.TaskDetailModal(f.plugin, task.id);
+  modal.open();
+  let refuse;
+  f.app.vault.process = () => new Promise((_, reject) => { refuse = reject; });
+  const status = modal.side.querySelectorAll("dd").find(n => n.dataset.field === "status").querySelector("select");
+  status.value = "done";
+  status.emit("change");
+  await f.settle();
+  const input = modal.side.querySelector(".orbit-picker-combo-input");
+  input.focus();
+  input.value = "Still typing";
+  status.value = "in-progress";
+  refuse(new Error("EACCES"));
+  await f.settle();
+  assert.equal(status.value, "in-progress");
+  assert.ok(f.doc.activeElement === input);
+  assert.equal(input.value, "Still typing");
+});

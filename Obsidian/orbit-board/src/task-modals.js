@@ -28,7 +28,7 @@ const {
   docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
 } = require("./ui");
 const {
-  BoardModal, kitButton, kitField, sortableList,
+  BoardModal, kitButton, kitField, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 } = require("./modals");
 const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisions, decisionState } = require("./panels");
@@ -275,18 +275,20 @@ function documentControls(plugin, parent, record, { compact = false } = {}) {
     const ctrl = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
     const refused = record.source?.path ? noteAccessRefusal(plugin.app, api, record.source.path, { action: "edit", actor: api.getActor(), doc: docPolicyOf(record) }) : null;
     const locked = () => !plugin.canWrite() || !canEdit(record, api.getActor()) || Boolean(refused) || (field === "permission" && !permissions.canChangePolicy(record, api.getActor()));
+    let accepted = ctrl.value;
     ctrl.disabled = locked();
     if (refused) ctrl.title = refused.text;
     ctrl.addEventListener("change", () => {
       ctrl.disabled = true;
-      void plugin.run("Update document properties", async () => {
+      void plugin.run("Update document properties", savingControl(ctrl, accepted, async next => {
         const live = await plugin.readyProvider(true), cur = live.get("task", record.id);
         if (!cur || !canEdit(cur, live.getActor()) || (field === "permission" && !permissions.canChangePolicy(cur, live.getActor()))) throw new Error("Only the explicit owner can change document permissions.");
         const target = cur.source?.path || record.source?.path;
         if (target) await assertNoteAccess(plugin.app, live, target, { action: "edit", doc: docPolicyOf(cur) });
         if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
-        await live.workspace.updateDocument(target, { [field]: ctrl.value }, record.source.documentHash);
-      }, ctrl).then(() => { ctrl.disabled = locked(); });
+        await live.workspace.updateDocument(target, { [field]: next }, record.source.documentHash);
+        accepted = next;
+      }), ctrl).then(() => { ctrl.disabled = locked(); });
     });
   }
   return section;
@@ -1477,7 +1479,7 @@ class TaskDetailPane {
       ctrl.dataset.focusKey = `prop-${field}`;
       ctrl.dataset.value = cur;
       ctrl.setAttribute("aria-label", fieldLabel(field));
-      ctrl.addEventListener("change", () => this.saveField(patch(ctrl.value), null, ctrl, rec, SAVE_LABELS[field]));
+      ctrl.addEventListener("change", () => this.saveField(patch(ctrl.value), null, ctrl, rec, SAVE_LABELS[field], ctrl));
     };
     const text = (cell, content, empty = false) => { element(cell, "span", `orbit-board-prop-text${empty ? " orbit-board-prop-empty" : ""}`).textContent = content; };
     const remBtn = (cell, label, onClick, key) => {
@@ -1499,7 +1501,7 @@ class TaskDetailPane {
       const field = dateField(cell, {
         value: v.due || "", label: t("Due date"), placeholder: t(editable ? "Set due date" : "None"), disabled: !editable,
         className: "mod-quiet orbit-board-prop-date", overdue: d => isOverdue({ ...v, due: d }),
-        onChange: next => { this.pendingFocus = "prop-due"; this.saveField("due", next, field, rec); },
+        onChange: next => { this.pendingFocus = "prop-due"; this.saveField("due", next, field, rec, "", field); },
       });
       field.dataset.focusKey = "prop-due";
     });
@@ -1511,7 +1513,7 @@ class TaskDetailPane {
       if (!editable && !(f === "labels" ? (v.labels || []).length : v[f])) continue;
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
-        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
+        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
         if (target) target.dataset.focusKey = `prop-${f}`;
@@ -1571,17 +1573,19 @@ class TaskDetailPane {
     if (v.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, v.owner, null); });
   }
 
-  saveField(field, next, ctrl, rec, label = "") {
+  saveField(field, next, ctrl, rec, label = "", input = null) {
     const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
     const shown = (tk, k) => k === "archived"
       ? Boolean(tk?.values?.[k])
       : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
         ? (tk?.values?.[k] || [])
         : (tk?.values?.[k] ?? "");
-    void this.attempt(label || SAVE_LABELS[name] || "Save task", () => this.guardedSave(
+    const save = () => this.guardedSave(
       this.id, c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))),
       ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
-    ), ctrl);
+    );
+    const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;
+    void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
   }
 
   renderFooter(rec, snap, _w, native, rel) {
