@@ -162,15 +162,15 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 
   watchHomes() {
-    this.homes = new DecisionHomes(this);
+    this.homes = new DecisionHomes(this, ids => this.homesChanged(ids));
     const cache = this.app.metadataCache, vault = this.app.vault;
-    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { void this.homes?.index(f).then(c => { if (c) this.refreshViews(); }); }));
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", f => { void this.homes?.index(f); }));
     if (typeof vault?.on === "function") {
       this.registerEvent(vault.on("rename", (f, prev) => this.homes?.rename(f, prev)));
-      this.registerEvent(vault.on("delete", f => { if (this.homes?.remove(f)) this.refreshViews(); }));
+      this.registerEvent(vault.on("delete", f => { this.homes?.remove(f); }));
     }
-    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (this.homes?.scanned) this.scheduleHomes("decisions:backfill", () => this.learnPlacements()); }));
-    this.scheduleHomes("decisions:homes", async ({ signal }) => { if (await this.homes?.scan({ signal }) && this.active) this.refreshViews(); await this.learnPlacements(); });
+    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (this.homes?.scanned) this.scheduleHomes("decisions:backfill", () => this.homes?.fromGit()); }));
+    this.scheduleHomes("decisions:homes", async ({ signal }) => { await this.homes?.scan({ signal }); await this.homes?.fromGit(); });
   }
 
   scheduleHomes(label, task) {
@@ -179,11 +179,10 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  async learnPlacements() {
-    if (!this.active || !this.homes || !await this.homes.fromGit() || !this.active) return false;
-    this.app.workspace.trigger("orbit-collab:changed");
+  homesChanged(ids) {
+    if (!this.active) return;
     this.refreshViews();
-    return true;
+    this.app.workspace.trigger("orbit-collab:changed", { keys: ids.map(id => `decision/${id}`), places: [] });
   }
 
   watchViews() {

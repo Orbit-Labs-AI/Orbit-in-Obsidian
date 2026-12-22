@@ -100,12 +100,13 @@ function repeatedLines(lists) {
 }
 
 class LineAlignment {
-  constructor(lists, written = lists) {
+  constructor(lists, written = lists, shown = written) {
     const told = lists.map((list, s) => list.map((line, n) => (wordy(line) ? line : written[s][n])));
-    Object.assign(this, { lists, written }, align(told.map(list => ({ list, keys: list.map(line => withoutNumber(keyOf(line))) }))));
+    Object.assign(this, { lists, shown }, align(told.map(list => ({ list, keys: list.map(line => withoutNumber(keyOf(line))) }))));
     this.known = lists.map(() => []);
     this.code = written.map(insideCode);
     this.repeated = repeatedLines(lists);
+    this.single = lists.every(list => list.length === 1);
     this.unmatched = this.maps.map((to, s) => {
       const taken = new Set(to);
       return [[...to.keys()].filter(i => to[i] < 0), [...lists[s + 1].keys()].filter(j => !taken.has(j))];
@@ -120,7 +121,7 @@ class LineAlignment {
     const line = this.words(0, i), text = this.words(s, j), id = blockId(this.lists[0][i]);
     if (!line.length || !text.length || line.kind !== text.kind || id !== blockId(this.lists[s][j])) return false;
     const [old, fresh] = this.unmatched[s - 1];
-    if (old.length * fresh.length > MAX_PAIRS || !similar(line, text)) return false;
+    if (old.length * fresh.length > MAX_PAIRS || !(similar(line, text) || (this.single && kept(line, text) === line.length))) return false;
     const alternative = (side, n, target) => {
       if (id) return blockId(this.lists[side][n]) === id;
       const other = this.words(side, n);
@@ -172,7 +173,7 @@ class LineAlignment {
     maps[near].forEach((j, i) => { if (j >= 0 && on[j] >= 0 && maps[far][i] < 0 && !crosses(maps[far], i, on[j])) maps[far][i] = on[j]; });
     this.pairEdited(piece, far + 1, maps[far], new Set(on));
     start.forEach((to, s) => to.forEach((j, i) => { if (j >= 0 && maps[s][i] < 0 && !crosses(maps[s], i, j)) maps[s][i] = j; }));
-    const joined = joinAdditions(lists, maps, near, on), [old, ...sides] = this.written.map((list, s) => list.slice(at[s], end[s]));
+    const joined = joinAdditions(lists, maps, near, on), [old, ...sides] = this.shown.map((list, s) => list.slice(at[s], end[s]));
     return joined && { ...joined, at, written: [joined.from.map((i, n) => old[i] ?? joined.lists[0][n]), ...sides] };
   }
 
