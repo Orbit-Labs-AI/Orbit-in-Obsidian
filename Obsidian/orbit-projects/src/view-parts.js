@@ -154,9 +154,9 @@ function copyText(win, text) {
   return typeof cb?.writeText === "function" ? cb.writeText(String(text)).then(() => true, () => false) : Promise.resolve(false);
 }
 
-const errorText = err => (err?.code === "rate" && err.reset > 0
+const errorText = (err, app) => (err?.code === "rate" && err.reset > 0
   ? t("GitHub's rate limit is reached until {time}.", { time: new Date(err.reset).toLocaleTimeString() })
-  : (typeof err?.message === "string" && err.message.trim()) || t("GitHub could not be reached."));
+  : require("./action-error").projectError(app, err, "load-list"));
 
 function popupMenu(event, items) {
   const { Menu } = require("obsidian");

@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
-import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
 
+import { assertLinearCost } from "../../orbit-core/test/helpers/cpu-growth.mjs";
 import { FakeDocument, elementsOf } from "../../orbit-core/test/kit/dom-stub.mjs";
 import { createMemoryAdapter, withTempDir } from "../../orbit-core/test/kit/vault-stub.mjs";
 
@@ -102,23 +102,25 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     assert.ok(escaped.includes(`\`<i>${extB}</i>\``));
   });
 
-  it("resists ReDoS and pathological markdown constructs within 50ms (TR-35)", () => {
-    const hyphens500 = "-".repeat(500);
-    const pipesHyphens = `| ${"-".repeat(250)} | ${"-".repeat(250)} |`;
-    const deepQuotes = `${"> ".repeat(200)}- [ ] @alice deeply nested task`;
-    const inlineMathLine = "Formula $$a + b = c$$ followed by - [ ] @bob task after math";
-    const commentedTask = "%% - [ ] @alice commented out task %%";
+  it("scans pathological Markdown in linear time without treating headings as conflicts", () => {
     const setextHeading = "Normal Heading\n=======\n\nBody text @bob\n";
-    const doc = [hyphens500, pipesHyphens, deepQuotes, inlineMathLine, commentedTask, setextHeading].join("\n\n");
-
-    const t0 = performance.now();
-    const scanned = markdown.scanMarkdown("Notes/redos.md", doc, MEMBERS);
-    const found = mentions.mentions(doc, MEMBERS);
-    const conflictFalse = markdown.hasConflictMarkers(setextHeading);
-    const conflictTrue = markdown.hasConflictMarkers("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n");
-    const elapsedMs = performance.now() - t0;
-
-    assert.ok(elapsedMs < 50, `pathological markdown scan took ${elapsedMs.toFixed(1)}ms (limit 50ms)`);
+    const { scanned, found, conflictFalse, conflictTrue } = assertLinearCost("pathological Markdown", 25, 200, depth => {
+      const cell = "-".repeat(Math.floor(250 * depth / 200));
+      const doc = [
+        cell + cell,
+        `| ${cell} | ${cell} |`,
+        `${"> ".repeat(depth)}- [ ] @alice deeply nested task`,
+        "Formula $$a + b = c$$ followed by - [ ] @bob task after math",
+        "%% - [ ] @alice commented out task %%",
+        setextHeading,
+      ].join("\n\n");
+      return () => ({
+        scanned: markdown.scanMarkdown("Notes/redos.md", doc, MEMBERS),
+        found: mentions.mentions(doc, MEMBERS),
+        conflictFalse: markdown.hasConflictMarkers(setextHeading),
+        conflictTrue: markdown.hasConflictMarkers("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n"),
+      });
+    });
     assert.equal(conflictFalse, false, "setext ======= underline must not be treated as Git conflict marker");
     assert.equal(conflictTrue, true, "true Git conflict markers must be detected");
     assert.ok(found.includes("bob"), "inline $$ closing on same line must not swallow trailing mentions");
@@ -134,10 +136,10 @@ describe("Tier 3 adversarial corner-case suite (TR-01..TR-50)", () => {
     const parsedBig = properties.parse(bigNote);
     assert.ok(parsedBig);
 
-    const brokenYaml = `---\ntitle: "${"x".repeat(40000)}\nAuthor: [alice\n---\nBody\n`;
-    const t0 = performance.now();
-    const parsedBroken = properties.parse(brokenYaml);
-    assert.ok(performance.now() - t0 < 50);
+    const parsedBroken = assertLinearCost("unclosed YAML", 10000, 40000, size => {
+      const brokenYaml = `---\ntitle: "${"x".repeat(size)}\nAuthor: [alice\n---\nBody\n`;
+      return () => properties.parse(brokenYaml);
+    });
     assert.ok(parsedBroken === null || typeof parsedBroken === "object");
 
     const doc = new FakeDocument();

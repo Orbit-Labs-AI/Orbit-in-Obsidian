@@ -43,6 +43,10 @@ const isVisible = node => !node.hidden && (typeof node.getClientRects !== "funct
 const focusNode = node => node?.focus?.({ preventScroll: true });
 const focusablesIn = el => [...el.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && isVisible(n));
 
+function hasLastingToast(owner = bundleOwner) {
+  return liveDocuments().some(doc => doc[TOASTS_KEY]?.toasts?.some(entry => ownedBy(entry, owner) && entry.el.getAttribute("data-lasting") === "true"));
+}
+
 function closeOverlays(owner = bundleOwner) {
   let closed = 0;
   for (const doc of liveDocuments()) {
@@ -341,5 +345,5 @@ function floating(anchor, build, options = {}) {
 
 module.exports = {
   OVERLAY_OFFSET_PX, OVERLAY_VIEWPORT_MARGIN_PX, OVERLAY_KINDS, TOASTS_KEY, bundleOwner,
-  floating, closeOverlays, overlayPosition, documentOf, contains, trackDocument,
+  floating, closeOverlays, hasLastingToast, overlayPosition, documentOf, contains, trackDocument,
 };

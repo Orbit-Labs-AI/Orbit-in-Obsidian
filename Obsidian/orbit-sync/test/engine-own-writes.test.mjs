@@ -46,6 +46,14 @@ describe("a file that a pull has just written", () => {
     });
   }
 
+  it("checks a Windows save reported only by the raw watcher at the first poll after the pull", async t => {
+    const { team, bob } = await justPulled(t, { autocrlf: true });
+    bob.disk.outside.write(NOTE, bob.text(NOTE).replace("two", "新内容"));
+    bob.engine.markDirty(NOTE);
+    await team.clock.advance(5500);
+    assert.equal(team.lab.remoteText(NOTE), CHANGE[NOTE].replace("two", "新内容"));
+  });
+
   it("goes out again when the member brings back what the team deleted", async t => {
     const { team, bob } = await justPulled(t);
     eventsOf(bob, Object.keys(CHANGE));

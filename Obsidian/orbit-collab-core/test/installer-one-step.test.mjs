@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { INSTALL, PS1, TEAM, install, installerDir, release, root, run, shellInstaller, supported, tree, vault } from "./helpers/one-step-installer.mjs";
+import { INSTALL, PS1, TEAM, createInstaller, installerDir, run, shellInstaller, supported, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
 
 shellInstaller(() => {
-  it("installs every plugin of the edition from verified archives, keeps the plugins already enabled and the settings already there, and enables its own after them", async () => {
+  it("installs every plugin of the edition from verified archives, keeps the plugins already enabled and the settings already there, and enables its own after them", async t => {
+    const { install, release, vault } = teamInstaller(t);
     const target = vault("Team Vault 团队", { plugins: ["other-plugin", "orbit-board"], files: { "plugins/orbit-board/main.js": "// old\n", "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.0.1\"}", "plugins/orbit-board/data.json": "{\"keep\":true}\n" } });
     const result = await install(["--offline", release, "--vault", target, "--yes"]);
     assert.equal(result.code, 0, result.out);
@@ -22,7 +23,8 @@ shellInstaller(() => {
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), enabled, "running twice changes nothing more");
   });
 
-  it("a dry run verifies everything and writes nothing; uninstall removes only the program files and keeps the settings", async () => {
+  it("a dry run verifies everything and writes nothing; uninstall removes only the program files and keeps the settings", async t => {
+    const { install, release, vault } = teamInstaller(t);
     const target = vault("Dry And Back", { files: { "plugins/orbit-board/data.json": "{\"keep\":1}\n" } });
     const before = tree(target);
     const dry = await install(["--offline", release, "--vault", target, "--dry-run"]);
@@ -43,6 +45,9 @@ describe("one-step installer for Windows", () => {
     const cmd = readFileSync(path.join(installerDir, "Install-Orbit.cmd"), "utf8");
     assert.match(cmd, /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install\.ps1" %\*/);
     assert.doesNotMatch(cmd.replace(/"%SystemRoot%[^"]*powershell\.exe"/i, ""), /powershell/i);
+  });
+  it("Windows PowerShell 5.1 counts each release, not the whole JSON page as one release", () => {
+    assert.deepEqual(text.split(/\r?\n/).filter(line => /@\(\s*Read-Json\b/i.test(line)), []);
   });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
     assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");
@@ -77,7 +82,33 @@ describe("one-step installer for Windows", () => {
     assert.match(text, /finally \{\s*if \(Has \$staged\) \{ Remove-Item -LiteralPath \$staged/);
   });
 
-  it("an open Windows junction cannot be hidden by an earlier closed entry", { skip: supported && "Windows only" }, async () => {
+  it("a volume without final paths falls back to its absolute name, including the drive root", () => {
+    const real = text.slice(text.indexOf("function Real-Dir"), text.indexOf("function Read-Json"));
+    assert.match(real, /\$full = \(Get-Item -LiteralPath \$p -Force\)\.FullName/);
+    assert.match(real, /try \{ \[OrbitInstallFiles\]::DirectoryPath\(\$full\) \}\s*catch \{/);
+    assert.match(real, /GetPathRoot\(\$full\)[\s\S]*return \$full/);
+  });
+
+  it("a listed vault without a final path does not block another Windows vault or lose its open flag", { skip: supported && "Windows only" }, async t => {
+    const { root, vault } = createInstaller(t);
+    const other = vault("Virtual disk"), target = vault("Local disk");
+    const registry = path.join(root, "virtual-home", "obsidian");
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(path.join(registry, "obsidian.json"), JSON.stringify({ vaults: { virtual: { path: other, open: true } } }));
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const command = [
+      "Add-Type 'public static class OrbitInstallFiles { public static string DirectoryPath(string path) { if (path == System.Environment.GetEnvironmentVariable(\"VIRTUAL\")) throw new System.ComponentModel.Win32Exception(50); return path; } }'",
+      'function Get-Process { return $true }',
+      '& $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE',
+    ].join("\n");
+    const env = { ...process.env, APPDATA: path.dirname(registry), TEMP: root, TMP: root, INSTALLER: PS1, VIRTUAL: other };
+    const select = TARGET => run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], { env: { ...env, TARGET } });
+    assert.match((await select(target)).stdout, /Removed 0 files/);
+    await assert.rejects(select(other), e => e.code === 3 && /Obsidian is running/.test(e.stdout));
+  });
+
+  it("an open Windows junction cannot be hidden by an earlier closed entry", { skip: supported && "Windows only" }, async t => {
+    const { root, vault } = createInstaller(t);
     const target = vault("Open on Windows", { plugins: ["orbit-identity"] });
     const alias = path.join(root, "Windows junction");
     symlinkSync(target, alias, "junction");
@@ -97,7 +128,8 @@ describe("one-step installer for Windows", () => {
     assert.ok(text.includes("GetBaseException().Message"));
   });
 
-  it("a locked build or enabled list rolls back a Windows uninstall, including read-only files, and says how to retry", { skip: supported && "Windows only" }, async () => {
+  it("a locked build or enabled list rolls back a Windows uninstall, including read-only files, and says how to retry", { skip: supported && "Windows only" }, async t => {
+    const { root, vault } = createInstaller(t);
     const { chmodSync, statSync } = await import("node:fs");
     const target = vault("Locked on Windows", { plugins: ["orbit-identity", "orbit-board", "other"], files: {
       "plugins/orbit-identity/main.js": "old",

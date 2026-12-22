@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { absolutePath } from "./helpers/source-walk.mjs";
 import { REFERENCE, OPERATIONS_BEGIN, OPERATIONS_END, CODES_BEGIN, CODES_END, answeredOperations, contractRows, declarationProblems, generatedBlock, renderCodes, renderOperations } from "./helpers/bridge-reference.mjs";
 
-const REFERENCE_RULE = "The agent bridge reference lists every operation a router answers, with the parameters the router accepts, and the stable request codes, exactly as they are generated from the routers and CONTRACT.md (qa-8).";
+const REFERENCE_RULE = "The agent bridge reference lists every operation a router answers, with the parameters the router accepts, and the stable request codes, exactly as they are generated from the routers and CONTRACT.md.";
 const DECLARED_RULE = "Every operation a router answers declares the parameters it accepts, apart from those its plugin checks itself, and no router declares an operation it does not answer.";
 const DOCUMENTED_RULE = "Every operation a router answers is described in a request table of CONTRACT.md.";
 const REGENERATE = "run node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write after changing a router's operations or a request table of CONTRACT.md";

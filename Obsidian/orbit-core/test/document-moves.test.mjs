@@ -1,4 +1,4 @@
-import { describe, it, mock } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
@@ -14,10 +14,12 @@ const MINUTE = 60000, HOUR = 60 * MINUTE;
 const byAlice = () => ({ Owner: "alice" });
 const from = ms => new Date(Date.now() + ms).toISOString();
 const ago = minutes => from(-minutes * MINUTE);
-const tick = async () => { const now = Date.now(); while (Date.now() <= now + 1) await new Promise(done => setTimeout(done, 1)); };
 const restricted = (at, patch = {}, extra = {}) => ({ [fileOf("alice", at)]: lineOf("alice", PLAN, { permission: "owner", ...patch }, { at, ...extra }) });
 
+beforeEach(t => t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 1, 12) }));
+
 async function open(t, login, { pages, files = {}, vault = createVault({ pages, files }), ...options }) {
+  const tick = () => t.mock.timers.tick(2);
   const device = openDevice(vault, login, options), store = taskStoreOf(device.app), { notes } = vault;
   t.after(() => device.close());
   await store.whenReady();
@@ -28,9 +30,9 @@ async function open(t, login, { pages, files = {}, vault = createVault({ pages, 
   return {
     login, vault, device, store, page, create, trash,
     permission: path => page(path).permission, documentId: path => page(path).documentId,
-    save: async (path, patch) => { const saved = await store.saveDocument(path, patch); await tick(); return saved; },
-    rename: async (old, path) => { renamePage(vault, device, old, path); await turns(); await tick(); },
-    remove: async path => { await trash(path); const told = await store.documentRemoved(path); await tick(); return told; },
+    save: async (path, patch) => { const saved = await store.saveDocument(path, patch); tick(); return saved; },
+    rename: async (old, path) => { renamePage(vault, device, old, path); await turns(); tick(); },
+    remove: async path => { await trash(path); const told = await store.documentRemoved(path); tick(); return told; },
     pull: async renames => { for (const [old, path] of renames) { const front = notes.get(old); await trash(old); await create(path, front); } await device.pull(); await turns(); },
   };
 }

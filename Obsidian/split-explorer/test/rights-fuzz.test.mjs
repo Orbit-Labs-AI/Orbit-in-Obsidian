@@ -47,11 +47,12 @@ async function open(random) {
     adapter[method] = (path, second, ...rest) => {
       const to = method === "rename" || method === "copy" ? second : undefined;
       const refusal = OWN_RECORDS.test(path) ? "" : asked.get(path) ?? refusalOf(world, action, path, to);
-      if (refusal) world.refusedWrites.push([method, path, to, refusal].join(" "));
-      return write(path, second, ...rest);
+      const written = write(path, second, ...rest);
+      if (refusal) written.then(() => world.refusedWrites.push([method, path, to, refusal].join(" ")), () => {});
+      return written;
     };
   }
-  d.app.vault.on("rename", (item, from) => { if ([...d.plugin.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });
+  d.app.vault.on("rename", (item, from) => { if ([...d.plugin.moves.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });
   world.confirmed = watchConfirm(d);
   world.items = () => d.app.vault.getAllLoadedFiles().filter(item => /^(?:Work|Other|Archive|Guides|Top)(?:\/|$)/.test(item.path)).sort((left, right) => (left.path < right.path ? -1 : 1));
   world.some = () => [...new Set(Array.from({ length: random.int(1, 3) }, () => random.pick(world.items())))];

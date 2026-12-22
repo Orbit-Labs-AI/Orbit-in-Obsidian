@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { install, release, root, shellInstaller, tree, vault } from "./helpers/one-step-installer.mjs";
+import { shellInstaller, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
 
 shellInstaller(() => {
   for (const [name, program, hook] of [
@@ -14,7 +14,8 @@ shellInstaller(() => {
     ["corrupted replacement", "mv", '*/plugins/orbit-sync/main.js) /bin/mv "$@" && printf "short" > "$last"; exit 0;;'],
     ["failed enabled-list write", "mv", '*/.obsidian/community-plugins.json) exit 1;;'],
   ]) {
-    it(name + " leaves the whole vault exactly as it was", async () => {
+    it(name + " leaves the whole vault exactly as it was", async t => {
+      const { install, release, root, vault } = teamInstaller(t);
       const target = vault(name, { plugins: ["orbit-identity", "other-plugin"], files: {
         "plugins/orbit-identity/main.js": "old",
         "plugins/orbit-identity/data.json": "{\"keep\":true}",
@@ -35,7 +36,8 @@ shellInstaller(() => {
     });
   }
 
-  it("keeps a complete recovery copy and still restores the other files when one rollback move fails", async () => {
+  it("keeps a complete recovery copy and still restores the other files when one rollback move fails", async t => {
+    const { install, release, root, vault } = teamInstaller(t);
     const target = vault("locked rollback", { files: {
       "plugins/orbit-identity/main.js": "first",
       "plugins/orbit-identity/styles.css": "second",
