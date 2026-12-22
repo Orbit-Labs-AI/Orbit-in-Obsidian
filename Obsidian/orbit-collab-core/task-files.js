@@ -1,12 +1,14 @@
 "use strict";
 
 const { TFile, parseYaml } = require("obsidian");
+const { scanMarkdown } = require("../orbit-core/collab/markdown");
 const { assertCanEdit, canEdit } = require("../orbit-core/collab/permissions");
 const {
   MANAGED_NOTICE, emptyRegion, insertBlocks, isLiveTaskPath, isRolledTaskPath, parsePersonalTasks, removeBlocks, rolledTaskPath, rolledTitle, sameTaskBlock,
   staleParentLabel, updatePersonalTask,
 } = require("../orbit-core/collab/personal-tasks");
 const { pageProperties, serialize } = require("../orbit-core/collab/properties");
+const { place } = require("../orbit-core/collab/store-layout");
 const { digest } = require("../orbit-core/markdown/markdown");
 const { todayIso } = require("../orbit-core/runtime/dates");
 const { validLogin } = require("../orbit-core/runtime/login");
@@ -14,8 +16,6 @@ const { armTimer, clearTimers } = require("../orbit-core/runtime/timers");
 const { processNote } = require("../orbit-core/storage/note-text");
 const { atomicWriteFile } = require("../orbit-core/storage/vault-paths");
 const { stable } = require("./history-record");
-const { scanMarkdown } = require("./markdown");
-const { place } = require("./store-layout");
 const { whyNotSettled, withSyncHold } = require("./sync-hold");
 
 const fail = msg => { throw new Error(msg); };

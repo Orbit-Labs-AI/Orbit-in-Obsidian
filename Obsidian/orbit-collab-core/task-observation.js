@@ -1,13 +1,13 @@
 "use strict";
 
 const { isPersonalTaskPath } = require("../orbit-core/collab/personal-tasks");
+const { currentLayout, place, recordAt } = require("../orbit-core/collab/store-layout");
 const { t } = require("../orbit-core/runtime/i18n");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { armTimer, clearTimers } = require("../orbit-core/runtime/timers");
 const { atomicWriteFile } = require("../orbit-core/storage/vault-paths");
 const { changedPair, observedItem, stable } = require("./history-record");
-const { currentLayout, place, recordAt } = require("./store-layout");
 
 const historyMod = () => require("./history-store");
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";

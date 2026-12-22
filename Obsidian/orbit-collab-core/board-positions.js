@@ -1,8 +1,8 @@
 "use strict";
 
-const { assertPhysicalPath, statMtimeMs, within } = require("../orbit-core/storage/vault-paths");
+const { place } = require("../orbit-core/collab/store-layout");
 const { armTimer, clearTimers } = require("../orbit-core/runtime/timers");
-const { place } = require("./store-layout");
+const { assertPhysicalPath, statMtimeMs, within } = require("../orbit-core/storage/vault-paths");
 const { deviceIdOf } = require("./account-state");
 const { stable } = require("./history-record");
 const {
