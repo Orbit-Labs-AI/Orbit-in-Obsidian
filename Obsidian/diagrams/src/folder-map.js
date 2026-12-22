@@ -1,6 +1,6 @@
 'use strict';
 
-const { Component, MarkdownRenderChild, MarkdownRenderer } = require('obsidian');
+const { Component, MarkdownRenderChild, MarkdownRenderer, Notice } = require('obsidian');
 const { C } = require('./plugin');
 const { agentFolderOf, isNeverMappedPath } = require('../../orbit-core/collab/vault-paths');
 const { fencedBlocks } = require('../../orbit-core/markdown/fences');
@@ -172,6 +172,7 @@ class FolderMap extends MarkdownRenderChild {
   onunload() {
     this.unloaded = true;
     this.version += 1;
+    this.cancelPending?.();
     this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
@@ -186,43 +187,69 @@ class FolderMap extends MarkdownRenderChild {
 
   async draw() {
     const plugin = this.plugin;
-    const dead = () => this.unloaded || plugin.unloaded;
-    if (dead()) return;
+    if (this.unloaded || plugin.unloaded) return;
     this.stale = false;
     const t0 = performance.now();
     const text = plugin.folderMapText(this.source);
     if (text === this.text) return;
     this.text = text;
     const ver = ++this.version;
+    this.cancelPending?.();
+    const current = () => !this.unloaded && !plugin.unloaded && ver === this.version;
     const host = this.containerEl;
     const old = host.firstElementChild;
+    const forget = (err) => {
+      if (!current()) return;
+      this.text = null;
+      this.stale = true;
+      if (!err || !host.isConnected) return;
+      C.warn(plugin, 'folder-map-error', { name: err.name });
+      if (!this.drawn) C.showErr(host, plugin.folderMapError());
+      else if (!this.warned && typeof Notice === 'function') new Notice(plugin.folderMapError());
+      this.warned = true;
+    };
     const handle = this.drawn && plugin.peleMode && plugin.handles.get(old?.querySelector('.mermaid'));
     if (handle) {
-      try { handle.update(text); } catch (err) { C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-      return C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
+      try {
+        handle.update(text);
+        if (handle.error) return forget(handle.error);
+      } catch (err) { return forget(err); }
+    } else {
+      const next = host.createDiv({ cls: 'orbit-folder-map-body' });
+      const comp = new Component();
+      if (old) next.addClass('is-pending');
+      let cancelFrames;
+      const drop = this.cancelPending = () => {
+        if (this.cancelPending !== drop) return;
+        this.cancelPending = null;
+        cancelFrames?.();
+        comp.unload();
+        next.remove();
+      };
+      try {
+        comp.load();
+        await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp);
+        if (old && current() && host.isConnected) {
+          const { nextFrame } = require('../../orbit-core/runtime/frame');
+          const win = host.ownerDocument?.defaultView;
+          await new Promise((resolve) => {
+            let cancel = nextFrame(win, () => { cancel = nextFrame(win, resolve); });
+            cancelFrames = () => { cancel(); resolve(); };
+          });
+        }
+        if (!current() || !host.isConnected || next.parentElement !== host) { drop(); return forget(); }
+        if (old?.querySelector('svg') && !next.querySelector('svg')) throw new Error('missing-drawing');
+      } catch (err) {
+        drop();
+        return forget(err);
+      }
+      this.cancelPending = null;
+      old?.remove();
+      next.removeClass('is-pending');
+      this.drawn?.unload();
+      this.drawn = comp;
     }
-    const next = host.createDiv({ cls: 'orbit-folder-map-body' });
-    const comp = new Component();
-    if (old) next.addClass('is-pending');
-    comp.load();
-    let failed = false;
-    try { await MarkdownRenderer.render(plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, comp); }
-    catch (err) { failed = true; C.warn(plugin, 'folder-map-error', { name: err?.name }); }
-    const drop = () => { comp.unload(); next.remove(); };
-    const forget = () => { this.text = null; this.stale = true; };
-    if (dead() || ver !== this.version) return drop();
-    if (!host.isConnected) { drop(); return forget(); }
-    if (old) {
-      const { nextFrame } = require('../../orbit-core/runtime/frame');
-      const win = host.ownerDocument?.defaultView;
-      await new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
-    }
-    if (dead() || ver !== this.version) return drop();
-    for (const child of [...host.children]) if (child !== next) child.remove();
-    next.removeClass('is-pending');
-    this.drawn?.unload();
-    this.drawn = comp;
-    if (failed) forget();
+    this.warned = false;
     C.perf(plugin, 'folder-map', t0, { folders: (text.match(/\["/g) || []).length });
   }
 }

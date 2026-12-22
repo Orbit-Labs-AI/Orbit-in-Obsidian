@@ -22,6 +22,7 @@ import {
   nodesUnder,
 } from "./stub-dom.mjs";
 import { PLUGIN_FOLDER_NAMES } from "../../plugins.mjs";
+import { describeApp, describeHost, describeView, printsAs } from "../../../orbit-testkit/print.mjs";
 
 const helperDir = nodePath.dirname(fileURLToPath(import.meta.url));
 const nodeRequire = createRequire(import.meta.url);
@@ -720,6 +721,7 @@ function createObsidianModule({ host }) {
     async onOpen() {}
     async onClose() {}
   }
+  printsAs(View, describeView);
 
   class ItemView extends View {
     constructor(leaf) {
@@ -732,6 +734,7 @@ function createObsidianModule({ host }) {
       return element;
     }
   }
+  printsAs(ItemView, describeView);
 
   class Modal {
     constructor(app) {
@@ -1501,6 +1504,7 @@ function createApp({ host, manifest }) {
     showInFolder: async () => {},
     nextFrame: callback => host.clock.requestAnimationFrame(callback),
   };
+  printsAs(app, describeApp);
   return new Proxy(app, {
     get(target, property) {
       if (property in target) return target[property];
@@ -1598,7 +1602,7 @@ export function createBundleHost({ folder, obsidianRoot = OBSIDIAN_ROOT }) {
     throw new Error(`The budget host does not provide the module ${text}; extend test/helpers/bundle-host.mjs`);
   };
   host.app = null;
-  return host;
+  return printsAs(host, describeHost);
 }
 
 export function installHostGlobals(host) {

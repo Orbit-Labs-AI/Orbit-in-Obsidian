@@ -278,21 +278,30 @@ class OrbitDecisionsPlugin extends Plugin {
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can end the vote." });
-      const { effective, voteState, teamOf, endPlan, tieBreakerOf } = views();
+      const { effective, voteState, teamOf, endPlan, tieBreakerOf, stable } = views();
       const planned = () => {
         must(this.active && requireIdentity(this.app, me) === api, "Orbit Identity reloaded during this action. Review and try again.");
-        const now = Date.now(), cur = api.get("decision", id), plan = endPlan(effective(this.app, cur), voteState(api, cur, now), {
+        const now = Date.now(), cur = api.get("decision", id), state = voteState(api, cur, now);
+        const plan = endPlan(effective(this.app, cur), state, {
           actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsOf(this.app).has(id),
           stopTie: teamOf(api).decisionFormat >= 2, admin: manages(api, cur, me), now,
         });
         if (!plan.ok) throw P.endRefusal(plan, api);
         need(!choice || plan.choice, "stale", P.VOTES_CHANGED);
-        return plan;
+        return { patch: plan.patch, cur, state, now };
       };
       const { patch } = planned();
+      let pending;
       return api.mutate("decision", id, patch, {
         expectedHeads: d.heads,
-        beforeWrite: () => { const now = planned().patch; need(now.status === patch.status && now.outcome === patch.outcome, "stale", P.VOTES_CHANGED); },
+        onPending: record => { pending = record; },
+        beforeWrite: () => {
+          const { patch: current, cur, state, now } = planned();
+          need(current.status === patch.status && current.outcome === patch.outcome, "stale", P.VOTES_CHANGED);
+          if (patch.status !== "closed") return;
+          const closed = pending && voteState(api, { ...cur, ...pending }, now);
+          need(closed && stable(state.tally.ballots) === stable(closed.tally.ballots), "stale", "Voting stays open because the closing time would change which ballots count. Check the device clocks and try again.");
+        },
       });
     });
   }
@@ -339,9 +348,9 @@ class OrbitDecisionsPlugin extends Plugin {
   notify(text, tone = "neutral") { return ui().showToast({ text, tone, owner: this }); }
 
   async undoStart(id, placement) {
-    const d = requireIdentity(this.app).get("decision", id);
+    const api = requireIdentity(this.app), actor = api.getActor(), d = api.get("decision", id);
     must(d, "This vote is no longer available.");
-    await this.enqueue(() => this.deleteDecision(id, d.heads, { notice: false }));
+    await this.enqueue(() => this.deleteDecision(id, d.heads, { api, actor, notice: false }));
     try { await notes().removePlacement(this.app, placement); this.notify(t("Vote removed.")); }
     catch (e) { this.notify(t("The vote was deleted, but its block could not be taken out of the note: {message}", { message: errorMessage(e) }), "warning"); }
   }
@@ -424,8 +433,8 @@ class OrbitDecisionsPlugin extends Plugin {
     return !!f && this.openFile(f.path, f.line > 0 ? { eState: { line: f.line } } : {});
   }
 
-  async deleteDecision(id, expectedHeads, { notice = true } = {}) {
-    const api = requireIdentity(this.app), gate = gates().ownerGate(this, api, id, api.getActor(), { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
+  async deleteDecision(id, expectedHeads, { api, actor, notice = true }) {
+    const gate = gates().ownerGate(this, api, id, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
     must(typeof api.purge === "function", "Update Orbit Identity to delete decisions.");
     gate();
     const keys = await api.purge("decision", id, { expectedHeads, beforeWrite: gate });
@@ -457,10 +466,11 @@ class OrbitDecisionsPlugin extends Plugin {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
       catch (e) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(e) }); }
     }
-    new (forms().CreateDecisionModal)(this, null, api.getActor(), {
+    if (!this.active) return null;
+    return new Promise(done => new (forms().CreateDecisionModal)(this, null, api.getActor(), {
       title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []),
       draft: true, priority: priorityOf(task.values), note,
-    }).open();
+    }, done).open());
   }
 
   commentsChanged(unloading) { if (unloading) P.retireComments(this.app); for (const r of [...this.renderers]) r.mountDiscussion(true); }

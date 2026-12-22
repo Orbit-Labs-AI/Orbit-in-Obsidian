@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as realDelay } from "node:timers/promises";
 
 import loader from "../loader.cjs";
+import { createMemoryDisk } from "../disk.mjs";
 import { DEFAULT_NOW, FRAME_MS, createClock, withTimeZone } from "../clock.mjs";
 
 const START_MS = Date.parse(DEFAULT_NOW);
@@ -258,6 +259,45 @@ describe("handing the clock to code", () => {
     assert.equal(new Virtual("2026-01-02T03:04:05Z").getTime(), Date.UTC(2026, 0, 2, 3, 4, 5));
     assert.equal(Virtual.parse("2026-01-02"), Date.UTC(2026, 0, 2));
     assert.ok(new Virtual() instanceof Date);
+    assert.equal(Virtual(), String(new Date(START_MS)), "Date() without new is text");
+  });
+
+  it("a date from outside, such as a file's time, is a date to the program as well", () => {
+    const clock = createClock();
+    const { Date: Virtual } = clock.globals();
+    const disk = createMemoryDisk({ "a.md": "text" }, { clock });
+    assert.ok(disk.fs.statSync(disk.at("a.md")).mtime instanceof Virtual);
+    assert.deepEqual(new Virtual(5), new Date(5));
+  });
+
+  it("around a frame it tells who draws, before the callbacks and after them, also when nothing asked for a callback", async () => {
+    const clock = createClock();
+    const seen = [];
+    const off = clock.onFrame({ before: () => seen.push("before"), after: () => seen.push("after") });
+    clock.requestAnimationFrame(() => seen.push("callback"));
+    await clock.advance(FRAME_MS);
+    clock.wantFrame();
+    clock.wantFrame();
+    assert.equal(clock.size, 0, "a drawn frame is nobody's unfinished work");
+    await clock.advance(FRAME_MS);
+    off();
+    clock.wantFrame();
+    await clock.advance(FRAME_MS);
+    assert.deepEqual(seen, ["before", "callback", "after", "before", "after"]);
+    clock.assertIdle();
+  });
+
+  it("tells once that the window was hidden and once that it shows again", () => {
+    const clock = createClock();
+    const seen = [];
+    const off = clock.device().onVisibility(state => seen.push(state));
+    clock.hide();
+    clock.hide();
+    clock.show();
+    clock.show();
+    off();
+    clock.hide();
+    assert.deepEqual(seen, ["hidden", "visible"]);
   });
 
   it("a message channel delivers in a later task, and a closed port delivers nothing", async () => {

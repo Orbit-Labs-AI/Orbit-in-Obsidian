@@ -88,7 +88,8 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     for (const name of BUILD_FILES) if (!isRegular(path.join(folder, name))) throw new Error(`${folder} lacks ${name}`);
     const manifest = JSON.parse(readFileSync(path.join(folder, "manifest.json"), "utf8"));
     if (manifest.id !== id) throw new Error(`${folder} holds the manifest of ${manifest.id}, not ${id}`);
-    assets.set(`${id}-${label}.zip`, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: readFileSync(path.join(folder, n)) }))]));
+    const name = id === "orbit-personal" ? `${id}-${label}-plugin.zip` : `${id}-${label}.zip`;
+    assets.set(name, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: readFileSync(path.join(folder, n)) }))]));
   }
   for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName), "utf8"));
   for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {

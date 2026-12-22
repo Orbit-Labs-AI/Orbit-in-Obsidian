@@ -1106,7 +1106,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (!this.getActor()) fail("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
     try { return await work(); } finally { if (!this.disposed) this.changed(); }
   }
-  tiebreak(id, choice) { return this.withWritableJournal(() => this.withJournal(() => this.journal.tiebreak(id, choice))); }
+  tiebreak(id, choice, opts) { return this.withWritableJournal(() => this.withJournal(() => this.journal.tiebreak(id, choice, opts))); }
   flagRecord(action, kind, id, opts = {}) {
     return this.withWritableJournal(() => this.withJournal(() => (action === "archive" ? this.journal.archive(kind, id, opts) : this.journal.unarchive(kind, id))));
   }

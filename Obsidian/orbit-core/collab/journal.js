@@ -1572,7 +1572,8 @@ class Journal {
       if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) reqRec("decision", values.decisionId);
       walkChain(values.parentId, "Subtasks would form a cycle.", p => reqRec("task", p).values?.parentId);
     }
-    if (kind === "decision" && values.taskId) reqRec("task", values.taskId);
+    const keepsTask = resolve && conflicts.length && expectedHeads !== undefined && !has(patch, "taskId");
+    if (kind === "decision" && values.taskId && !keepsTask) reqRec("task", values.taskId);
     const checkTopic = (v, cid) => {
       const topic = v.documentId ? this.externalDocument(v, cid) : reqRec(v.decisionId ? "decision" : "task", v.decisionId || v.taskId);
       if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);

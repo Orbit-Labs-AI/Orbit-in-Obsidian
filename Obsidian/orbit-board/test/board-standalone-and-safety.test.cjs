@@ -259,3 +259,14 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
 
   owner.unload();
 });
+
+test("A task has one home: neither the board menu nor the plugin's API offers to copy tasks into a second store", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.view.selectTab("tasks", "");
+  f.view.openBoardMenu({ detail: 1, clientX: 1, clientY: 1 });
+  const titles = f.host.Menu.last.items.map(item => item.title || "");
+  assert.ok(titles.includes("Refresh"), "the board menu is open");
+  assert.deepEqual(titles.filter(title => /migrat|database/i.test(title)), []);
+  assert.deepEqual(Object.keys(f.plugin.api).filter(name => /migrat/i.test(name)), []);
+});

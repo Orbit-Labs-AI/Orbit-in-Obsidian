@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createMockApp, installObsidianMock, recordAdapterWrites } from "./helpers/mock-env.mjs";
 import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
 
@@ -52,7 +53,8 @@ test("further pages load in parallel waves of three after the first, and a list 
   assert.equal(shown.items.length, MAX_LIST_ITEMS);
   assert.equal(shown.complete, false);
   assert.deepEqual(order, [1, 2, 3, 4, 5]);
-  assert.equal(apiCalls(fake).length, 5);
+  assert.deepEqual(apiCalls(fake).map(entry => entry.page), [1, 2, 3, 4, 5, 1, 2, 3, 4]);
+  assert.ok(apiCalls(fake).slice(5).every(entry => entry.conditional && entry.status === 304));
   assert.equal(fake.state.maxInFlight, PAGE_CONCURRENCY);
   await data.dispose();
 });
@@ -61,7 +63,7 @@ test("loads of one list that overlap share one run", async () => {
   const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(140) } } });
   const results = await Promise.all([data.loadList(PULLS), data.loadList(PULLS), data.loadList(PULLS)]);
   assert.deepEqual(results.map(result => result.items.length), [140, 140, 140]);
-  assert.equal(apiCalls(fake).length, 2);
+  assert.deepEqual(apiCalls(fake).map(entry => [entry.page, entry.conditional]), [[1, false], [2, false], [1, true]]);
   assert.equal(fake.count(entry => entry.path === "/user"), 1);
   await data.dispose();
 });
@@ -502,4 +504,156 @@ test("creating the data layer reads no file, sends no request and starts no time
   await turn();
   assert.ok(reads.every(path => path.startsWith(`${PLUGIN_DIR}/snapshots/`)), reads.join(", "));
   await data.dispose();
+});
+
+test("GitHub cards expose the age of rows and refresh after an hour even when GitHub keeps the edit timestamp", async t => {
+  const clock = createClock();
+  const pull = pullRequest("o/r", 1);
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { pulls: [pull] } } });
+  t.after(() => data.dispose());
+  const url = "https://github.com/o/r/pull/1";
+  await data.preload(["o/r"]);
+  await data.loadList(PULLS);
+  const first = data.lookup(url);
+  assert.equal(first.fetchedAt, clock.now());
+  assert.equal(first.stale, false);
+  clock.advanceSync(CARD_REUSE_MS);
+  assert.equal(data.lookup(url).stale, true);
+  pull.title = "Renamed";
+  const refreshed = await data.fetchCard(url);
+  assert.equal(refreshed.title, "Renamed");
+  assert.equal(refreshed.fetchedAt, clock.now());
+  assert.equal(data.lookup(url).title, "Renamed");
+  assert.equal(data.lookup(url).stale, false);
+  fake.reset();
+  clock.advanceSync(CARD_REUSE_MS);
+  assert.equal(data.lookup(url).stale, true);
+  await data.fetchCard(url);
+  assert.equal(fake.log[0].status, 304);
+  assert.equal(data.lookup(url).fetchedAt, clock.now());
+  assert.equal(data.lookup(url).stale, false);
+});
+
+test("Notify can reread an empty inbox without a refresh loop and sees a saved inbox load once", async t => {
+  const app = createMockApp();
+  const first = setup({ app, repos: { "o/r": { pulls: [pullRequest("o/r", 5, { requested: ["alice"] })] } } });
+  t.after(() => first.data.dispose());
+  for (let i = 0; i < 4; i++) {
+    assert.equal(first.data.inbox(), null);
+    await turn();
+  }
+  assert.equal(first.events.filter(e => e.reason === "inbox").length, 0);
+  await first.data.reviewRequests({ repos: ["o/r"] });
+  await first.data.flush();
+  const second = setup({ app });
+  t.after(() => second.data.dispose());
+  for (let i = 0; i < 4; i++) second.data.inbox();
+  await turn();
+  assert.equal(second.data.inbox().rows[0].number, 5);
+  assert.equal(second.events.filter(e => e.reason === "inbox").length, 1);
+});
+
+test("GraphQL exhaustion, including partial answers, waits for its own reset without blocking REST", async t => {
+  for (const partial of [false, true]) {
+    const clock = createClock();
+    const reset = clock.now() + 90_000;
+    let queries = 0;
+    const fake = { request: async ({ url }) => {
+      if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+      if (!url.endsWith("/graphql")) return { status: 200, text: "[]" };
+      queries++;
+      const data = partial ? { repository: {}, rateLimit: { remaining: 0, resetAt: new Date(reset).toISOString() } } : null;
+      const headers = partial ? {} : { "x-ratelimit-reset": String(reset / 1000), "x-ratelimit-remaining": "0" };
+      return { status: 200, text: JSON.stringify({ data, errors: [{ type: "RATE_LIMITED" }] }), headers };
+    } };
+    const { data } = setup({ fake, now: clock.now });
+    t.after(() => data.dispose());
+    const ask = () => data.pullStates({ repo: "o/r", numbers: [1] });
+    await assert.rejects(ask(), e => e.code === "rate" && e.status === 429 && e.resource === "graphql");
+    assert.equal(data.status().rate.graphql.remaining, 0);
+    assert.equal(data.status().rate.graphql.resetAt, reset);
+    assert.equal(data.status().rate.core.remaining, 5000);
+    await data.loadList(PULLS);
+    clock.advanceSync(89_000);
+    await assert.rejects(ask(), { code: "rate" });
+    assert.equal(queries, 1);
+    clock.advanceSync(1000);
+    await assert.rejects(ask(), { code: "rate" });
+    assert.equal(queries, 2);
+  }
+});
+
+test("background cards, item sections and extra queries wait offline and at the REST reserve, even before login", async t => {
+  const clock = createClock();
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(1) } }, now: clock.now });
+  t.after(() => data.dispose());
+  const item = { repo: "o/r", number: 2000, kind: "pull" };
+  const url = "https://github.com/o/r/pull/2000";
+  data.setOnline(false);
+  await data.fetchCard(url);
+  await data.loadExtras(item).catch(() => null);
+  await data.loadDetail(item, { background: true }).catch(() => null);
+  assert.equal(fake.log.length, 0);
+  data.setOnline(true);
+  fake.state.rate.core.remaining = 40;
+  fake.state.rate.core.reset = clock.now() / 1000 + 90;
+  await data.loadList(PULLS);
+  fake.reset();
+  await data.fetchCard(url);
+  await assert.rejects(data.loadDetail(item, { background: true }), { code: "rate" });
+  assert.equal(fake.log.length, 0);
+  assert.equal(data.status().rate.core.remaining, 40);
+  fake.state.rate.core.remaining = 0;
+  assert.ok(await data.fetchCard(url, { force: true }));
+  fake.reset();
+  await assert.rejects(data.loadDetail(item), { code: "rate" });
+  assert.equal(fake.log.length, 0);
+  clock.advanceSync(90_000);
+  fake.state.rate.core.remaining = 4900;
+  await data.loadDetail(item, { background: true });
+  assert.ok(fake.log.some(call => call.path.endsWith("/check-runs")));
+});
+
+test("aborting a GitHub request does not put other readers offline", async t => {
+  const fake = { request: async ({ url }) => {
+    if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+    throw Object.assign(new Error("Stopped"), { name: "AbortError" });
+  } };
+  const { data } = setup({ fake });
+  t.after(() => data.dispose());
+  await assert.rejects(data.loadList(PULLS), { name: "AbortError" });
+  assert.equal(data.status().offline, false);
+});
+
+test("evicting an item removes the validators for its body and conversation", async t => {
+  const clock = createClock();
+  const issues = Array.from({ length: 21 }, (_, i) => issue("o/r", i + 1));
+  const comments = { 1: [{ id: 1, body_html: "First comment" }] };
+  const { data, fake } = setup({ now: clock.now, repos: { "o/r": { issues, comments } } });
+  t.after(() => data.dispose());
+  for (const { number } of issues) {
+    clock.advanceSync(1);
+    await data.loadDetail({ repo: "o/r", number });
+  }
+  await data.flush();
+  const item = { repo: "o/r", number: 1 };
+  assert.equal(data.detail(item).body, null);
+  fake.reset();
+  const reopened = await data.loadDetail(item);
+  assert.equal(reopened.body?.html, "<p>Issue 1</p>");
+  assert.equal(reopened.timeline?.[0].bodyHtml, "First comment");
+  assert.ok(fake.log.every(entry => !entry.conditional));
+});
+
+test("a malformed last page number cannot complete a GitHub list or leave pagination without a next step", async t => {
+  const fake = { request: async ({ url }) => {
+    if (url.endsWith("/user")) return { status: 200, text: JSON.stringify({ login: "alice" }) };
+    const last = new URL(url);
+    last.searchParams.set("page", "bad");
+    return { status: 200, headers: { link: `<${last}>; rel="last"` }, text: "[]" };
+  } };
+  const { data } = setup({ fake });
+  t.after(() => data.dispose());
+  await assert.rejects(data.loadList(PULLS), { code: "incomplete" });
+  assert.equal(data.list(PULLS).items, null);
 });

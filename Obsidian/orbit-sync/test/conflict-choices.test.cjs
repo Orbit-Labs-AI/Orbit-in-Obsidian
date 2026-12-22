@@ -1,0 +1,124 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { VERSIONS, createConflicts, notices } = require("./conflict-vault.cjs");
+const { t: say } = require("../../orbit-core/runtime/i18n");
+
+const PASSAGE = "notes/passage.md", PROPERTY = "notes/property.md", DELETED = "notes/deleted.md", SETTING = "data/plan.json", PICTURE = "img/plan.png";
+const refused = message => ({ message: say(message) });
+const CHANGED = refused("This file changed after the conflict, so nothing was replaced or deleted. Open it and decide by hand, then keep this version to close the conflict.");
+
+for (const [name, pane] of [["Reading view", { mode: "preview" }], ["an editor that drops the change", { refuses: true }]]) {
+  test(`a choice reaches a note that is open in ${name} before its conflict is closed`, async t => {
+    const c = await createConflicts(t);
+    for (const [note, choice, expected] of [[PASSAGE, "both", /^We meet on Monday\.\n\nWe meet on Friday\.$/m], [PROPERTY, "theirs", /^status: approved$/m]]) {
+      const view = c.open(note, pane);
+      await c.choose(note, choice);
+      assert.match(c.text(note), expected);
+      assert.match(view.getViewData(), expected, "the open pane shows it too");
+      assert.ok(c.closed(note));
+    }
+  });
+}
+
+test("a choice keeps what the member has typed into the open note and not saved yet", async t => {
+  const c = await createConflicts(t);
+  c.open(PASSAGE).type("typed just now\n");
+  await c.choose(PASSAGE, "theirs");
+  assert.equal(c.text(PASSAGE), `${VERSIONS[PASSAGE].theirs}typed just now\n`);
+  assert.ok(c.closed(PASSAGE));
+});
+
+test("a choice is refused while an open pane holds a text older than the file, and changes neither", async t => {
+  const c = await createConflicts(t), pane = c.open(PASSAGE);
+  pane.type("typed\n");
+  pane.lastSavedData = "an older text\n";
+  await assert.rejects(c.choose(PASSAGE, "theirs"), refused("This note changed a moment ago. Try again in a moment."));
+  assert.equal(c.text(PASSAGE), VERSIONS[PASSAGE].ours);
+  assert.equal(c.closed(PASSAGE), false);
+});
+
+test("Delete the file moves the file to the trash while it is what the conflict left", async t => {
+  const c = await createConflicts(t);
+  await c.choose(DELETED, "theirs");
+  assert.deepEqual(c.trashed, [DELETED]);
+  assert.ok(c.closed(DELETED));
+  assert.equal(await c.sync(), "synced");
+  assert.equal(c.shared(DELETED), null);
+});
+
+for (const [name, rewrite] of [
+  ["a colleague's edit that a pull brought", async c => { c.elsewhere(DELETED, "# Spec\n\nMine.\n\nand more\n"); await c.sync(); }],
+  ["the member's own saved edit", async c => c.put(DELETED, "# Spec\n\nMine, and more.\n")],
+  ["typing that is not saved yet", async c => c.open(DELETED).type("and more\n")],
+]) {
+  test(`Delete the file never takes away what was written after the conflict: ${name}`, async t => {
+    const c = await createConflicts(t);
+    await rewrite(c);
+    await assert.rejects(c.choose(DELETED, "theirs"), CHANGED);
+    assert.match(c.text(DELETED), /and more/);
+    assert.deepEqual(c.trashed, []);
+    assert.equal(c.closed(DELETED), false);
+    await c.choose(DELETED, "keep");
+    assert.ok(c.closed(DELETED), "keeping the file closes the conflict");
+  });
+}
+
+test("a file that is still there after its deletion was asked for leaves the conflict open", async t => {
+  const c = await createConflicts(t);
+  c.app.fileManager.trashFile = async () => {};
+  await assert.rejects(c.choose(DELETED, "theirs"), refused("The file was not deleted, so this conflict stays open."));
+  assert.equal(c.closed(DELETED), false);
+});
+
+test("a setting takes the other value only while it holds the one that the conflict kept", async t => {
+  const chosen = await createConflicts(t);
+  chosen.put(SETTING, chosen.text(SETTING).replace("anna", "carol"));
+  await chosen.choose(SETTING, "theirs");
+  assert.deepEqual(JSON.parse(chosen.text(SETTING)), { budget: 200, owner: "carol" });
+  assert.ok(chosen.closed(SETTING));
+  const changed = await createConflicts(t);
+  changed.put(SETTING, changed.text(SETTING).replace("100", "500"));
+  await assert.rejects(changed.choose(SETTING, "theirs"), CHANGED);
+  assert.deepEqual(JSON.parse(changed.text(SETTING)), { budget: 500, owner: "anna" });
+  assert.equal(changed.closed(SETTING), false);
+});
+
+test("a file that cannot be merged gives way to the other version only while nobody has changed it since", async t => {
+  const chosen = await createConflicts(t);
+  await chosen.choose(PICTURE, "theirs");
+  assert.equal(chosen.text(PICTURE), VERSIONS[PICTURE].theirs);
+  assert.deepEqual(chosen.trashed, [chosen.record(PICTURE).copyPath]);
+  assert.ok(chosen.closed(PICTURE));
+  const changed = await createConflicts(t);
+  changed.put(PICTURE, "\0ours, second draft");
+  await assert.rejects(changed.choose(PICTURE, "theirs"), CHANGED);
+  assert.equal(changed.text(PICTURE), "\0ours, second draft");
+  assert.equal(changed.text(changed.record(PICTURE).copyPath), VERSIONS[PICTURE].theirs);
+  assert.equal(changed.closed(PICTURE), false);
+});
+
+test("keeping one version puts the other version's copy into the trash, but a copy that somebody went on with stays", async t => {
+  const plain = await createConflicts(t);
+  await plain.choose(PICTURE, "keep");
+  assert.deepEqual(plain.trashed, [plain.record(PICTURE).copyPath]);
+  const edited = await createConflicts(t), copy = edited.record(PICTURE).copyPath;
+  edited.put(copy, "\0theirs, second draft");
+  notices.length = 0;
+  await edited.choose(PICTURE, "keep");
+  assert.equal(edited.text(copy), "\0theirs, second draft");
+  assert.deepEqual(edited.trashed, []);
+  assert.ok(edited.closed(PICTURE));
+  assert.deepEqual(notices, [say("The other version was edited after the conflict, so it stays as a file of its own: {path}", { path: copy })]);
+});
+
+test("nothing is replaced or deleted while Git cannot say what the conflict left", async t => {
+  const c = await createConflicts(t), run = c.engine.git.run;
+  c.engine.git.run = (args, options) => (args[0] === "log" ? Promise.reject(new Error("no Git")) : run(args, options));
+  c.engine.git.text = async (args, options) => (await c.engine.git.run(args, options)).stdout.toString("utf8");
+  for (const file of [DELETED, PICTURE]) {
+    await assert.rejects(c.choose(file, "theirs"), refused("Orbit Sync cannot tell yet whether this file changed after the conflict, so nothing was replaced or deleted. Try again in a moment."));
+    assert.equal(c.text(file), VERSIONS[file].ours);
+    assert.equal(c.closed(file), false);
+  }
+});
