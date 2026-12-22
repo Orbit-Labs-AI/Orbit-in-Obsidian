@@ -3,7 +3,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
-const core = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { ROOT_OF, LEGACY_ROOT } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision } = require("../../orbit-core/collab/decisions-tally");
+const { newId } = require("../../orbit-core/runtime/ids");
 const md = require("../markdown");
 const { openTaskStore } = require("../../orbit-core/collab/document-store");
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
@@ -33,14 +36,14 @@ function fixture(entries = {}, actor = "alice") {
   const memberFolders = async login => { const memberFolder = `团队/成员与分工/${login} (@${login})`; folders.add(memberFolder); return { memberFolder, tasksPath: `${memberFolder}/任务与待办.md` }; };
   const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true }, extension: { ensureMemberFolders: memberFolders },
     validateNotePath: p => { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); return p; } };
-  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
+  plugin.journal = new Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
   openTaskStore(app, { actor: () => actor });
   const service = new WorkspaceService(plugin); plugin.workspaceService = service;
   service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
   return { service, plugin, app, files, reads, writes, put, objects, as: value => { actor = value; } };
 }
 async function legacyTask(f, title) {
-  const id = core.newId(), p = `Agent/collaboration/tasks/${id}.md`;
+  const id = newId(), p = `Agent/collaboration/tasks/${id}.md`;
   f.put(p, `---\n${JSON.stringify({ orbit_kind: "task", orbit_id: id, orbit_author: "alice", orbit_title: title, orbit_status: "todo", orbit_assignees: [] }, null, 2)}\n---\n\n- [ ] ${title} ^orbit-${id}\n`);
   await f.service.scan(); return f.service.get(id);
 }
@@ -253,8 +256,8 @@ test("roster copies only GitHub identifiers, not roles, and does not impersonate
 });
 test("legacy journal mirroring is lossless and de-duplicates identical events", async () => {
   const f = fixture(); await f.plugin.journal.mutate("member", "alice", { label: "Alice" });
-  const p = [...f.files.keys()].find(p => p.startsWith(`${core.ROOT}/`) && p.endsWith(".json"));
-  const legacy = p.replace(core.ROOT, core.LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(core.LEGACY_ROOT);
+  const p = [...f.files.keys()].find(p => p.startsWith(`${ROOT_OF()}/`) && p.endsWith(".json"));
+  const legacy = p.replace(ROOT_OF(), LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(LEGACY_ROOT);
   await f.service.mirrorLegacy(); assert.equal(f.files.get(legacy), f.files.get(p)); assert.equal(f.plugin.journal.get("member", "alice").history.length, 1);
   f.put(legacy, f.files.get(p).replace('"Alice"', '"Different"'));
   await f.plugin.journal.refresh();
@@ -276,13 +279,13 @@ test("automatic attribution requires captured local creation intent, not an untr
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
 });
 test("draft decisions cannot accept ballots and only the owner opens voting", async () => {
-  const f = fixture(); const id = core.newId();
+  const f = fixture(); const id = newId();
   await f.plugin.journal.mutate("decision", id, { title: "Proposal", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: true, eligible: ["bob"], quorum: 1, closesAt: "", status: "draft", outcome: "", rationale: "", taskId: "" });
   f.as("bob"); await assert.rejects(f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false }), /missing or closed/);
   await assert.rejects(f.plugin.journal.mutate("decision", id, { status: "open" }), /own record/);
   f.as("alice"); await f.plugin.journal.mutate("decision", id, { status: "open" });
   f.as("bob"); await f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false });
-  assert.equal(core.tallyDecision(f.plugin.journal.get("decision", id), f.plugin.journal.list("ballot")).voters, 1);
+  assert.equal(tallyDecision(f.plugin.journal.get("decision", id), f.plugin.journal.list("ballot")).voters, 1);
 });
 
 test("unsaved editor contents block source writes even when disk is unchanged", async () => {
@@ -308,7 +311,7 @@ test("API status completion also honors Tasks instead of bypassing recurrence", 
 test("native task relations reject self-cycles and unknown targets", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Task" });
   await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /itself/);
-  await assert.rejects(f.service.createTask({ title: "Task", decisionId: core.newId() }), /decision is missing/);
+  await assert.rejects(f.service.createTask({ title: "Task", decisionId: newId() }), /decision is missing/);
 });
 
 test("invalid managed task identity or status is diagnosed, not silently reinterpreted", async () => {

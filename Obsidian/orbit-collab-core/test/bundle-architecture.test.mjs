@@ -80,8 +80,6 @@ const COLLAB_DYNAMIC_KEYS = {
   ],
 };
 
-const BARREL_MODULE_ID = "orbit-collab-core/core.js";
-const BARREL_OWNER = "orbit-identity";
 const REEXPORT_SHIMS = Object.freeze([
   ["orbit-collab-core/ui-widgets.js", "orbit-core/ui/ui-widgets.js"],
   ["orbit-collab-core/windowed-list.js", "orbit-core/ui/windowed-list.js"],
@@ -155,7 +153,6 @@ describe("Team bundles, installers and shared modules", () => {
       }
 
       assert.equal(mods.has("orbit-collab-core/i18n.js"), false, `${plugin}/main.js must not bundle monolith orbit-collab-core/i18n.js`);
-      if (plugin !== BARREL_OWNER) assert.equal(mods.has(BARREL_MODULE_ID), false, `${plugin}/main.js must not bundle the barrel ${BARREL_MODULE_ID}; only ${BARREL_OWNER} hosts the journal`);
 
       if (plugin === "orbit-board" || plugin === "orbit-comments" || plugin === "orbit-decisions" || plugin === "orbit-sync" || plugin === "orbit-projects") {
         assert.equal(
