@@ -132,7 +132,7 @@ test('plugins that were released on their own continue from their last separate 
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/orbit-projects'], '0.0.0');
 });
-test('the Team edition has a suite version over plugin versions', t => {
+test('the Team edition can release its test kit alongside a suite version over plugin versions', t => {
   const f = collabFixture(t);
   f.plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
   f.plugin('Obsidian/split-explorer', '0.0.5', '2026.10.09');
@@ -141,6 +141,7 @@ test('the Team edition has a suite version over plugin versions', t => {
   }
   f.suite('0.0.3');
   f.write('Obsidian/install.sh', '#!/bin/sh\n');
+  f.write('Obsidian/orbit-testkit/README.md', 'Test kit\n');
   for (const name of ['install.sh', 'install.ps1', 'Install-Orbit.command', 'Install-Orbit.cmd', 'editions.mjs', 'package-release.mjs']) f.write(`Obsidian/installer/${name}`, 'x\n');
   f.commit();
   const result = f.check({ base: f.released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
@@ -170,10 +171,10 @@ test('a suite manifest with another name is refused', t => {
   f.write(suiteFile, JSON.stringify({ ...data, name: 'Another suite' })); f.commit();
   assert.throws(() => f.check({ base: f.released, branch: 'orbit-collab' }), /must name the suite/);
 });
-test('the Team edition owns the vault installers, Obsidian/install.sh and Obsidian/installer/, which the Personal edition may not release', t => {
+test('the Personal edition cannot release the Team vault installers or test kit', t => {
   assert.deepEqual(TOOLS['orbit-collab'].paths, ['Obsidian/install.sh']);
-  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer']);
-  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs']) {
+  assert.deepEqual(TOOLS['orbit-collab'].folders, ['Obsidian/installer', 'Obsidian/orbit-testkit']);
+  for (const file of ['Obsidian/install.sh', 'Obsidian/installer/install.ps1', 'Obsidian/installer/editions.mjs', 'Obsidian/orbit-testkit/index.mjs']) {
     const f = fixture(t); f.tool('orbit-personal', '0.0.1'); f.write(file, 'x\n'); f.commit();
     assert.throws(() => f.check(), /exactly one tool/, file);
   }
@@ -217,6 +218,14 @@ test('rejects unregistered paths and governance-only releases', t => {
   f.tool('orbit-personal', '0.0.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
   assert.throws(() => f.check(), /Unregistered/);
 });
+for (const file of ['AGENTS.zh-CN.md', 'CONTRIBUTING.zh-CN.md']) {
+  test(`${file} may accompany a release but cannot be released alone`, t => {
+    const f = fixture(t); f.write(file, 'Policy'); f.commit();
+    assert.throws(() => f.check(), /exactly one tool/);
+    f.tool('orbit-personal', '0.0.1'); f.commit();
+    assert.equal(f.check().tool, 'orbit-personal');
+  });
+}
 test('the repository line endings, lint settings and shared notification source may accompany a release', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1');
   f.write('.gitattributes', '*.js text eol=lf\n');

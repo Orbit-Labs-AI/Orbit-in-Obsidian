@@ -230,6 +230,56 @@ test("a crash after the history append does not add a second copy of the drop", 
   assert.equal(d.text("Work/Specs/n.md"), "n");
 });
 
+const withNextBatch = t => folders(t, { files: { "Work/x.md": "x", "Work/y.md": "y" } });
+const nextBatch = d => d.plugin.moveToFolder(d.items("Work/x.md", "Work/y.md"), d.item("Other"));
+
+test("one failed removal of the recovery record does not refuse the next batch or duplicate history", async t => {
+  const { d } = await withNextBatch(t);
+  d.faults.fail("unlink", { path: /pending-drop-/, code: "EBUSY" });
+  await d.on(drop(d));
+  await d.settle();
+  d.faults.assertUsed();
+  await d.on(nextBatch(d));
+  assert.equal(d.text("Other/x.md"), "x");
+  assert.equal((await d.history()).filter(entry => entry.type === "drop").length, 2);
+  assert.doesNotMatch(d.notices().join(" "), /could not save the move record/i);
+});
+
+test("recovery sets a damaged record aside without blocking later batches", async t => {
+  const { d } = await withNextBatch(t);
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  const record = d.disk.paths().find(path => path.includes("pending-drop-"));
+  const damaged = "\0".repeat(64) + d.text(record).slice(64);
+  d.disk.outside.write(record, damaged);
+  await d.restart();
+  const copy = d.disk.paths().find(path => path !== record && d.text(path) === damaged);
+  assert.ok(copy && d.notices().some(message => message.includes(copy)));
+  assert.equal((await d.history()).some(e => e.type === "drop"), false);
+  await d.restart();
+  await d.on(nextBatch(d));
+  assert.equal(d.text("Other/x.md"), "x");
+  assert.equal(d.text(copy), damaged);
+});
+
+test("a temporary read error leaves the recovery record intact until the next batch can finish it", async t => {
+  const { d } = await withNextBatch(t);
+  const hold = d.faults.hold("rename", { path: "Work/a.md" });
+  void drop(d).catch(() => {});
+  await d.on(hold.reached);
+  const record = d.disk.paths().find(path => path.includes("pending-drop-"));
+  const bytes = d.text(record);
+  d.faults.fail("readFile", { path: record, code: "EBUSY" });
+  await d.restart();
+  d.faults.assertUsed();
+  assert.equal(d.text(record), bytes);
+  await d.on(nextBatch(d));
+  assert.equal(d.text("Other/x.md"), "x");
+  assert.equal(d.text(".split-explorer"), "/Other/Specs\n/Tools\n");
+  assert.equal((await d.history()).filter(e => e.type === "drop").length, 2);
+});
+
 test("a torn recovery header stops the first move but does not lock the next batch", async t => {
   const { d } = await folders(t);
   d.faults.tear("writeFile", { path: /pending-drop-/, keep: 0.4, code: "ENOSPC" });
