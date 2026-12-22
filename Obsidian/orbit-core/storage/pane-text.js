@@ -1,6 +1,7 @@
 "use strict";
 
-const plain = text => String(text ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+const { plain } = require("./note-text");
+
 const isComposing = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const inSource = view => typeof view.getMode !== "function" || view.getMode() === "source";
 
@@ -58,4 +59,4 @@ function showText(view, text) {
   return false;
 }
 
-module.exports = { plain, showText, isComposing };
+module.exports = { showText, isComposing };

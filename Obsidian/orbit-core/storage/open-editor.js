@@ -1,7 +1,6 @@
 "use strict";
 
-const { bare } = require("./note-text");
-const { plain, showText } = require("./pane-text");
+const { bare, plain } = require("./note-text");
 
 const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
 const ROUNDS = 20;
@@ -25,7 +24,9 @@ function savedAlone(raw, panes) {
   return panes.every(view => [disk, text].includes(textOf(view))) ? { text } : null;
 }
 
-async function meet(app, file, { join = savedAlone, show = showText, keep = null } = {}) {
+const showInPane = (view, text) => require("./pane-text").showText(view, text);
+
+async function meet(app, file, { join = savedAlone, show = showInPane, keep = null } = {}) {
   const { path } = file;
   for (let round = 0; round < ROUNDS; round++) {
     let met = null, open = [], shown = [], writing = false;

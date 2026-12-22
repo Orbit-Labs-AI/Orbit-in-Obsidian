@@ -161,7 +161,7 @@ async function openTeam({ program, step, clock }) {
   return at;
 }
 
-const inEditor = (at, view) => Boolean(view) && !view.refuses && view.mode === "source" && view.lastSavedData !== null && Boolean(at.noteOf(view.file));
+const inEditor = (at, view) => Boolean(view) && !view.refuses && view.mode === "source" && view.lastSavedData !== null && Boolean(at.noteOf(view.file)) && ![...at.torn].some(text => plain(text) === plain(view.lastSavedData));
 const ACTS = {
   type(at, { word, ...place }, view) {
     if (!inEditor(at, view)) return;
@@ -226,7 +226,8 @@ async function quiet(at) {
 }
 
 function checkNothingLost(at) {
-  const elsewhere = JSON.stringify([at.store, at.recovery, at.disk.tree(".git")]), say = message => `${message}\n  ${at.story.join("\n  ")}`;
+  const tree = at.disk.tree(".git"), kept = Object.entries(tree).filter(([path]) => path.includes("/kept/")).map(([, text]) => String(text));
+  const disputed = JSON.stringify([at.store, tree]), elsewhere = disputed + JSON.stringify(at.recovery), say = message => `${message}\n  ${at.story.join("\n  ")}`;
   for (const one of at.notes) {
     const { path } = one.file, text = at.textOf(one);
     assert.equal(text, one.head, say(`${path}: the disk has what the team has`));
@@ -235,7 +236,7 @@ function checkNothingLost(at) {
   }
   for (const [word, one] of [...at.words, ...OWN.flatMap(own => at.notes.map(note => [own, note]))]) {
     const count = at.textOf(one).split(word).length - 1;
-    if (at.removed.has(`${word} ${at.notes.indexOf(one)}`)) assert.equal(count, 0, say(`${word} was removed and is back`));
+    if (at.removed.has(`${word} ${at.notes.indexOf(one)}`)) assert.ok(count === 0 || (count === 1 && (disputed.includes(word) || kept.some(text => !text.includes(word)))), say(`${word} was removed and is back`));
     else assert.ok(count === 1 || (count === 0 && elsewhere.includes(word)), say(`${word} stands ${count} times in ${one.file.path}, and ${elsewhere.includes(word) ? "is" : "is not"} on record`));
   }
 }

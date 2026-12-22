@@ -118,7 +118,10 @@ class OpenNotes {
     if (!clear) { if (view.file === file && !this.stuck.has(file)) await quietly(this.meet(file)); return; }
     view.lastSavedData = null;
     this.opening.set(view, file);
-    try { await native.call(view, file, clear); } finally { this.opening.delete(view); }
+    try {
+      if (this.stuck.has(file)) await quietly(this.meet(file));
+      await native.call(view, file, clear);
+    } finally { this.opening.delete(view); }
     if (showing(view, file) && this.othersOf(view).length) await quietly(this.meet(file));
   }
 
@@ -140,12 +143,12 @@ class OpenNotes {
         const met = await meet(this.app, file, {
           join: (raw, panes, unfinished) => {
             states = this.statesOf(file).map(state => ({ ...state, shown: panes.includes(state.view) }));
-            for (const { view } of states) this.talk.joins(view, meeting);
             others = guests();
             const isHeld = unfinished === undefined || [...states, ...others].some(({ view }) => this.stuck.get(file)?.has(view));
             const out = joinTyping(path, isHeld ? raw : unfinished, states, others);
             disputes = out.disputes;
             const open = [...disputes].filter(([key]) => !onRecord.has(key));
+            if (!open.length) for (const state of states) this.talk.counted(state, meeting);
             if (!open.length && out.text !== plain(raw)) this.writing.add(file);
             return { text: out.text, open };
           },
@@ -167,7 +170,7 @@ class OpenNotes {
         if (error?.cut) {
           this.stuck.set(file, new Set([...states, ...others].map(({ view }) => view)));
           for (const key of disputes.keys()) onRecord.get(key).decided = true;
-          if (meeting.at) states.forEach(state => this.talk.failed(state, meeting));
+          states.forEach(state => this.talk.failed(state, meeting));
         }
         throw error;
       } finally { this.writing.delete(file); }
@@ -252,7 +255,7 @@ class OpenNotes {
 
   released(file, { view, text }) {
     if (isCard(view)) view.lastSavedData = text;
-    else if (showing(view, file)) takenIn(view, text);
+    else if (showing(view, file)) { takenIn(view, text); view.data = text; }
     if (view.file === file) this.talk.settle(view, text);
     for (const state of this.left.get(file) || []) if (state.view === view) Object.assign(state, { base: text, told: text, heard: text, from: [] });
   }

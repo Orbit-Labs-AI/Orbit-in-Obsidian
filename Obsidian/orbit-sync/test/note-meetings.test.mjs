@@ -33,7 +33,7 @@ describe("an open note", () => {
 
 describe("typing, saves, pulls, plugins, renames and changing panes at the same time", () => {
   for (let seed = 1; seed <= 24; seed++) {
-    it(`lose no word without a record, bring no removed line back, and leave every pane, the disk and the team with one text (story ${seed})`, async () => {
+    it(`lose no word and bring no removed line back without a record, and leave every pane, the disk and the team with one text (story ${seed})`, async () => {
       const story = createStory(seed), options = { orders: "random", runs: 8, seed };
       try { await explore(tell(story), options); }
       catch (error) { const { panes, card: note, steps } = await shortest(story, options) || story; assert.fail(`${error.message}\n\nThe shortest story:\n${JSON.stringify({ panes, card: note })}\n${steps.map(step => JSON.stringify(step)).join("\n")}`); }

@@ -54,7 +54,12 @@ class PaneTalk {
     this.note(view, { told, heard, from: [...new Set([...known.from, speaker.view])] });
   }
 
-  joins(view, meeting) { if (this.short.has(view)) this.short.set(view, meeting); }
+  counted(state, meeting) {
+    const { view, text, heard, from } = state;
+    if (this.short.has(view)) this.short.set(view, meeting);
+    this.note(view, { told: text, heard, from });
+    state.mark = this.known.get(view);
+  }
 
   show(view, text, base, meeting) {
     if (!showText(view, text)) { this.short.set(view, meeting); return false; }
@@ -67,17 +72,17 @@ class PaneTalk {
   level(view, meeting) { this.fresh.set(view, (meeting.at ||= ++this.count)); }
 
   filed(state, meeting) {
-    const { view, text, known } = state;
-    if (this.known.get(view) === known) this.settle(view, text);
+    const { view, text, mark } = state;
+    if (this.known.get(view) === mark) this.settle(view, text);
     this.known.get(view).base = view.lastSavedData;
     if (this.short.get(view) === meeting) this.short.delete(view);
   }
 
-  failed({ view, text, known }, meeting) {
+  failed({ view, known, mark }, meeting) {
     const now = this.known.get(view);
-    if (this.freshOf(view) === meeting.at) { now.from = [null]; return; }
-    this.short.set(view, true);
-    if (now === known) this.note(view, { ...this.knownOf(view), told: text });
+    if (!meeting.at) { if (now === mark) this.known.set(view, known); }
+    else if (this.freshOf(view) === meeting.at) now.from = [null];
+    else this.short.set(view, true);
   }
 }
 
