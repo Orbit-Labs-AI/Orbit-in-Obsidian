@@ -10,7 +10,7 @@ const { lineAt } = require("../collab/comment-anchor");
 const { nextFrame } = require("../runtime/frame");
 const {
   safe, listen, node, writeText, writeAttr, relabel, setLabel, iconAction, kitBtn,
-  mountComposer, quoteRenderer, SEND_TIMEOUT_CODE, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
+  mountComposer, quoteRenderer, buttonsShown, nearButtons, edgeUnfolds, commentsButtonAction,
 } = require("./comment-panel");
 
 const discussion = () => require("./discussion");
@@ -497,7 +497,7 @@ class MarginRail {
       () => { if (this.alive && this.path === path) this.olderError.hidden = true; },
       err => {
         if (!this.alive || this.path !== path) return;
-        this.olderError.textContent = err?.code === SEND_TIMEOUT_CODE ? t("Loading took too long.") : t(err?.message || "The action failed. Refresh and try again.");
+        this.olderError.textContent = t(err?.message || "The action failed. Refresh and try again.");
         this.olderError.hidden = false;
       },
     ).finally(() => { if (this.olderWork === work) this.olderWork = null; if (this.alive) this.requestSync(); });

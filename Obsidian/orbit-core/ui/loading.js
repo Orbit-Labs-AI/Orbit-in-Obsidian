@@ -2,7 +2,7 @@
 const { t, registerCatalogs } = require("../runtime/i18n");
 const { reportUncaught } = require("../runtime/frame");
 const { readableError } = require("../runtime/error-text");
-const { LOAD_DEADLINE_MS, LOAD_TIMEOUT_CODE, LOAD_PHASES, loadTimeoutError, isBusyPhase } = require("./load-state");
+const { LOAD_DEADLINE_MS, LOAD_PHASES, loadTimeoutError, isBusyPhase } = require("./load-state");
 
 const LOADING_CATALOG = () => require("../locales/shared/loading");
 registerCatalogs?.([LOADING_CATALOG]);
@@ -32,7 +32,7 @@ const clampInt = (v, lo, hi, fb) => { const n = Math.floor(Number(v)); return Nu
 const ensureStyles = doc => require("./kit-styles-runtime").ensureKitStyles(doc, "loading");
 const restoreAttr = (el, k, v) => (v == null ? el.removeAttribute(k) : el.setAttribute(k, v));
 const readable = (err, win, fallback, event, data) => readableError(err, cause => reportUncaught(win, cause, event, data)) || fallback;
-const loadErrText = (err, win, data) => (err?.code === LOAD_TIMEOUT_CODE ? t("Loading took too long.") : readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data));
+const loadErrText = (err, win, data) => readable(err, win, t("Could not load."), LOAD_FAILED_EVENT, data);
 
 function timersOf(node) {
   const v = node?.ownerDocument?.defaultView;
