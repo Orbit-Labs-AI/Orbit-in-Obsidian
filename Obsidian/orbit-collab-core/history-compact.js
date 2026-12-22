@@ -96,7 +96,7 @@ function dropDuplicates(records, counts, packed = []) {
   return kept;
 }
 
-function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored } = {}) {
+function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, beforeRemoval = () => {}, limits = PACK_LIMITS, ignored } = {}) {
   return store.locked(async () => {
     const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
     const span = store.logger?.span?.("history.compact");
@@ -199,6 +199,7 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         store.indexDirty = true;
         summary.removed++;
       };
+      if (toRemove.length) beforeRemoval();
       for (let s = 0; s < toRemove.length; s += READ_BATCH) {
         await check();
         await Promise.all(toRemove.slice(s, s + READ_BATCH).map(verifyRemove));
