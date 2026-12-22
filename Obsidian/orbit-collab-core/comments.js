@@ -5,7 +5,7 @@ const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { digest } = require("../orbit-core/markdown/markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, chosenHint, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const { place } = require("./store-layout");
@@ -474,7 +474,7 @@ class CommentsService {
         continue;
       }
       const hints = this.hintsFor(root, doc, pass.memberSet);
-      const res = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, ext));
+      const res = await this.followed(root, doc, text, this.placeIn(root, text.raw, text.hash, hints, ext), hints);
       if (!this.healthy()) continue;
       if (res.status === "attached") this.lastLines.set(root.id, res.line);
       else res.lastLine = res.fallback ? res.fallback.line : this.lastLines.get(root.id) ?? lineAt(text.norm, anchor.from);
@@ -485,10 +485,11 @@ class CommentsService {
     return !this.disposed;
   }
 
-  async followed(root, doc, text, result) {
+  async followed(root, doc, text, result, hints = []) {
     if (result.status === "attached" && result.exact) return result;
+    const chosen = chosenHint(hints, anchorIdentity(root.values.anchor));
     let follow = null;
-    try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash }); }
+    try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash, chosen }); }
     catch (e) { this.log().error("comments.follow-failed", e, { path: doc.source.path }); return result; }
     if (!follow || follow.state === "pending") return result;
     const { from, to, ...summary } = follow;
@@ -507,7 +508,7 @@ class CommentsService {
 
   placeIn(root, raw, hash, hints, ext = this.extensionOf(root)) {
     const a = root.values.anchor, res = resolveAnchor(a, raw, hints, { documentHash: hash });
-    return !ext?.range || hints.some(h => h.source === "selected" && h.anchorHash === anchorIdentity(a))
+    return !ext?.range || chosenHint(hints, anchorIdentity(a))
       ? res : origins().resolveRange(ext.range, raw, res, { key: hash });
   }
 

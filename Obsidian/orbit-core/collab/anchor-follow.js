@@ -2,7 +2,8 @@
 
 const { historySource } = require("./history-source");
 const { trackAnchor, fastKey, passageKey } = require("./anchor-track");
-const { normalized, resolveAnchor } = require("./comment-anchor");
+const { normalized, resolveAnchor, anchorHash } = require("./comment-anchor");
+const { resolveRange } = require("./comment-origin");
 
 const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
 const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 2, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
@@ -33,18 +34,31 @@ function summary(result) {
 
 const followKey = f => f ? [f.state, f.rule, f.reason || "", f.widened ? 1 : 0, f.changed, f.endedAt, f.since].join("|") : "";
 
-function basisOf(root) {
-  const anchor = root?.values?.anchor, origin = root?.values?.origin, range = root?.values?.range;
-  if (!anchor || anchor.kind !== "range") return null;
-  const placed = origin?.state === "range" && Number.isInteger(origin.from) && Number.isInteger(origin.to) && origin.to > origin.from;
+const anchorOfHint = h => ({
+  kind: "range", path: h.path, documentKey: h.documentKey, documentHash: h.documentHash, textHash: h.textHash,
+  from: h.from, to: h.to, quote: h.quote, prefix: h.prefix, suffix: h.suffix,
+});
+
+function anchoredAt(root) {
+  const history = Array.isArray(root?.history) ? root.history : [];
+  return history.findLast(e => e?.patch && Object.hasOwn(e.patch, "anchor"))?.at || history[0]?.at || root?.values?.createdAt || "";
+}
+
+function basisOf(root, chosen = null) {
+  const recorded = root?.values?.anchor;
+  if (!recorded || recorded.kind !== "range") return null;
+  const anchor = chosen ? anchorOfHint(chosen) : recorded, origin = chosen ? null : root.values.origin;
+  const range = !chosen && root.values.range?.anchor === anchorHash(recorded) ? root.values.range : null;
+  const first = origin?.state === "range" && origin.version?.hash === anchor.documentHash && origin.from === anchor.from && origin.to >= anchor.to;
   return {
-    blob: typeof origin?.version?.blob === "string" ? origin.version.blob : "",
-    hash: typeof origin?.version?.hash === "string" ? origin.version.hash : typeof anchor.documentHash === "string" ? anchor.documentHash : "",
-    from: placed ? origin.from : anchor.from, to: placed ? origin.to : anchor.to,
+    anchor, range,
+    blob: first && typeof origin.version.blob === "string" ? origin.version.blob : "",
+    hash: typeof anchor.documentHash === "string" ? anchor.documentHash : "",
+    from: anchor.from, to: range ? anchor.from + range.length : first ? origin.to : anchor.to,
     mode: range?.mode === "structure" ? "structure" : "text",
-    at: Date.parse(root?.history?.[0]?.at || root?.values?.createdAt || "") || null,
+    at: Date.parse(chosen ? chosen.at : anchoredAt(root)) || null,
     quote: typeof anchor.quote === "string" ? anchor.quote : "",
-    kind: range?.structure?.kind || origin?.block || "paragraph",
+    kind: range?.structure?.kind || (first && origin.block) || "paragraph",
   };
 }
 
@@ -63,6 +77,15 @@ function standsIn(anchor) {
     }
     return best === -1 ? null : { from: best, to: best + quote.length };
   };
+}
+
+function startIn(basis, text, given, nearest) {
+  const { anchor, range, quote } = basis;
+  if (!given && !nearest && basis.to <= text.length && text.startsWith(quote, basis.from)) return { from: basis.from, to: basis.to };
+  const place = given || placedIn(anchor, text);
+  if (!place || !range || range.length <= quote.length) return place;
+  const whole = resolveRange(range, text, { status: "attached", ...place, quote, exact: true, strong: true });
+  return whole.status === "attached" ? { from: whole.from, to: whole.to } : place;
 }
 
 function placedIn(anchor, raw) {
@@ -130,10 +153,10 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
     .then(() => source.versions(path, probe, opts))
     .catch(error => { if (report) { try { onError?.(error, { path }); } catch {} } return null; });
 
-  async function walk(id, { path, basis, key, anchor }) {
+  async function walk(id, { path, basis, key }) {
     const source = historySource(app);
     if (!source) return false;
-    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(anchor) };
+    const probe = { blob: basis.blob, hash: basis.hash, at: basis.at, quote: basis.quote, locate: standsIn(basis.anchor) };
     let point = points.get(id);
     if (point && (point.key !== key || point.unreadable)) point = null;
     let sliceStart = Date.now();
@@ -152,11 +175,11 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
         if (typeof history.base?.text !== "string") return unreadable(id, key, revisionOf(source));
         let baseText = normalized(history.base.text);
         const given = Number.isInteger(history.base.from) && Number.isInteger(history.base.to) ? { from: history.base.from, to: history.base.to } : null;
-        let start = given || (!history.base.nearest && baseText.slice(basis.from, basis.to) === anchor.quote ? { from: basis.from, to: basis.to } : placedIn(anchor, baseText));
+        let start = startIn(basis, baseText, given, history.base.nearest);
         if (!start && !given && probe.locate) {
           const stands = await fetchVersions(source, path, { locate: probe.locate }, { limit: CHUNK }, false);
           if (disposed) return false;
-          if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = { from: stands.base.from, to: stands.base.to }; }
+          if (typeof stands?.base?.text === "string" && Number.isInteger(stands.base.from)) { history = stands; baseText = normalized(stands.base.text); start = startIn(basis, baseText, { from: stands.base.from, to: stands.base.to }, false); }
         }
         if (!start) return unreadable(id, key, revisionOf(source));
         state = trackAnchor({ base: { id: history.base.id, blob: history.base.blob || "", text: baseText, from: start.from, to: start.to }, versions: [], kind: basis.kind, mode: basis.mode }).checkpoint;
@@ -213,12 +236,12 @@ function createAnchorFollower(app, { onCaughtUp = null, perf = null, onError = n
       const source = historySource(app);
       return "!" + (source ? revisionOf(source) : "") + ":" + walked;
     },
-    async follow(root, { path, raw, hash = "" }) {
-      const basis = basisOf(root);
+    async follow(root, { path, raw, hash = "", chosen = null }) {
+      const basis = basisOf(root, chosen);
       if (!basis || (!basis.blob && !basis.hash && !basis.quote)) return null;
       const source = historySource(app);
       if (!source) return null;
-      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key, anchor: root.values.anchor };
+      const key = basisKey(basis), point = points.get(root.id), revision = revisionOf(source), job = { path, basis, key };
       const retry = () => {
         const count = (tries.get(root.id) || 0) + 1;
         tries.set(root.id, count);

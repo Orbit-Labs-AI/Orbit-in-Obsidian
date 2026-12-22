@@ -344,9 +344,13 @@ function strictly(entry, bases) {
 const placeOf = (text, hash, b) => (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote)
   ? { from: b.from, to: b.to } : locateBasis(text, b, frontMatterEnd(text), new Map())?.found || null;
 const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(h => h.source === "selected" && String(h.at || "") === chosen).sort(order)[0], span = placeOf(text, hash, pick);
-  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= chosen
+const strongestFirst = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+function chosenHint(hints, revision) {
+  return (Array.isArray(hints) ? hints : []).filter(h => h?.source === "selected" && validBasis(h, revision)).sort(strongestFirst)[0] || null;
+}
+function afterChoice(text, hash, hints, pick) {
+  const span = placeOf(text, hash, pick);
+  return hints.filter(h => h === pick || (h.source !== "selected" && String(h.at || "") >= String(pick.at || "")
     && ((h.writer === pick.writer && h.device === pick.device) || (span && (p => p && meets(p, span))(placeOf(text, hash, h))))));
 }
 const hintsCacheKey = hints => Array.isArray(hints) && hints.length
@@ -366,11 +370,10 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
   };
   if (resKey && resolutions.has(resKey)) return { ...resolutions.get(resKey) };
   const rev = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
-  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(h => validBasis(h, rev));
-  const chosen = valid.filter(h => h.source === "selected").map(h => String(h.at || "")).sort().at(-1);
-  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
-  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
+  const chosen = chosenHint(valid, rev);
+  if (chosen) valid = afterChoice(text, hash, valid, chosen);
+  const bases = [...valid.sort(strongestFirst), ...(chosen ? [] : [anchor])];
   for (const b of bases) if (b.textHash === hash && b.to <= text.length && text.slice(b.from, b.to) === b.quote) return remember(attached(entry, b.from, b.to, true));
   if (strict) return remember(strictly(entry, bases));
   const memo = new Map(); let ambiguous = false, best = null, verbatim = null;
@@ -388,6 +391,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash =
 const commentTopic = v => v.documentId ? { kind: "document", id: v.documentId } : v.decisionId ? { kind: "decision", id: v.decisionId } : { kind: "task", id: v.taskId };
 
 module.exports = {
-  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, validateAnchor,
+  DOC_CACHE_MAX_CHARS, EVIDENCE_MIN, OWN_SHARE, ownShare, weightedLength, captureAnchor, resolveAnchor, chosenHint, validateAnchor,
   commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix,
 };
