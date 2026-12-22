@@ -96,7 +96,7 @@ The team's store has layout 2, shown above. Early builds used layout 1, and a va
 6. If a file cannot be moved, the files that have moved go back.
 7. Relative links in moved notes are corrected. `store.json` is written last.
 8. If Obsidian quits in the middle, Orbit Sync stays paused on this device, so the team never receives half a move. `store.migrate` then finishes it; of the checks in rule 2 only the one for the tie-breaker remains.
-9. Files that older devices still put into the old folder are filed by Identity at its start and 10 seconds after they arrive. Of `accounts`, `devices` and `anchors` the newer file wins, of `index`, `members` and `memberFolders` the one in the new place. Both files stay when their times are equal or unknown, when one of them cannot be read, and in every other case in which they differ; Identity's status then names the old one.
+9. Files that older devices still put into the old folder are filed by Identity at its start and 10 seconds after they arrive. Of `accounts`, `devices` and `anchors` the newer file wins; with equal or unknown times both stay. Of `index`, `members` and `memberFolders` the one in the new place wins. For every other file rule 5 holds. Identity's status names each file that stays, also one that cannot be compared with its copy.
 
 ## Files of this device
 
