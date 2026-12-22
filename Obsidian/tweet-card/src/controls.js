@@ -2,7 +2,7 @@
 
 const { Menu, Notice, editorInfoField, setIcon } = require('obsidian');
 const { STRINGS, lang } = require('./strings');
-const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
+const { protectedLines, insideBlock, parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { tryGet, pluginApi, makeButton, setCardWidth, widthRange } = require('./render');
 
 const STEP = 80;
@@ -85,7 +85,7 @@ async function editLine(plugin, host, accept, edit) {
   if (where?.view) {
     const { view } = where;
     const line = tryGet(() => view.state.doc.lineAt(view.posAtDOM(host)));
-    const link = line && parseLinkLine(line.text);
+    const link = line && !insideBlock({ getLine: i => view.state.doc.line(i + 1).text }, line.number - 1) && parseLinkLine(line.text);
     if (link && sameUrl(link.url, ref.url) && accept(link) && (change = edit(line.text))) {
       view.dispatch({
         changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert },
@@ -103,8 +103,10 @@ async function editLine(plugin, host, accept, edit) {
         stale = Boolean(sec) && !cur;
         const lines = text.split('\n');
         const last = cur ? Math.min(sec.lineEnd, lines.length - 1) : lines.length - 1;
+        const blocked = protectedLines(lines, last + 1);
         const found = [];
         for (let i = cur ? sec.lineStart : 0; i <= last; i += 1) {
+          if (blocked[i]) continue;
           const link = parseLinkLine(lines[i]);
           if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
         }
@@ -137,7 +139,7 @@ async function rewriteNoteLine(plugin, path, lineNo, accept, edit) {
     check();
     const lines = text.split('\n');
     const line = lines[lineNo - 1];
-    const link = typeof line === 'string' ? parseLinkLine(line) : null;
+    const link = typeof line === 'string' && !insideBlock(lines, lineNo - 1) ? parseLinkLine(line) : null;
     found = Boolean(link);
     change = link && accept(link) ? edit(line) : null;
     if (!change) return text;
@@ -244,7 +246,7 @@ function toggleLine(plugin, checking, editor, info) {
   const lineNo = editor.getCursor().line;
   const text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
-  if (!link) return false;
+  if (!link || insideBlock(editor, lineNo)) return false;
   if (checking) return true;
   const denied = refusalOf(plugin, info?.file?.path);
   if (denied) {

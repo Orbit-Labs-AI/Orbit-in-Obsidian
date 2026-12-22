@@ -113,6 +113,58 @@ function matchLinkLine(text, named) {
   return isCard(link, named) ? link : null;
 }
 
+function protectedLines(lines, count = lines.length) {
+  const { fenceOpener, fenceCloses, fenceLeft, opensMathBlock, closesMathBlock, codeSpanEnd } = require('../../orbit-core/markdown/fences');
+  const blocked = new Uint8Array(count);
+  let frontmatter = false;
+  let open = null;
+  let comment = '';
+  for (let i = 0; i < count; i += 1) {
+    const raw = Array.isArray(lines) ? lines[i] : lines.getLine(i);
+    const text = (i ? raw : raw.replace(/^\uFEFF/, '')).replace(/\r$/, '');
+    if (!i && /^---\s*$/.test(text)) frontmatter = true;
+    if (frontmatter) {
+      if (i && /^(---|\.\.\.)\s*$/.test(text)) frontmatter = false;
+      blocked[i] = 1;
+      continue;
+    }
+    if (open && fenceLeft(open, text)) open = null;
+    if (open) {
+      if (open.math ? closesMathBlock(text) : fenceCloses(open, text)) open = null;
+      blocked[i] = 1;
+      continue;
+    }
+    if (!comment) {
+      const prefix = PREFIX_RE.exec(text)[0];
+      const rest = text.slice(prefix.length);
+      const fence = fenceOpener(rest);
+      if (fence || opensMathBlock(rest)) {
+        open = { ...(fence || { math: true }), depth: (prefix.match(/>/g) || []).length };
+        blocked[i] = 1;
+        continue;
+      }
+      if (!text.includes('%%') && !text.includes('<!--')) continue;
+    }
+    if (comment) blocked[i] = 1;
+    for (let j = 0; j < text.length;) {
+      if (comment) {
+        const end = text.indexOf(comment, j);
+        if (end < 0) break;
+        j = end + comment.length;
+        comment = '';
+      } else if (text[j] === '`') j = codeSpanEnd(text, j);
+      else if (text[j] === '\\') j += 2;
+      else if (text.startsWith('%%', j)) { comment = '%%'; j += 2; }
+      else if (text.startsWith('<!--', j)) { comment = '-->'; j += 4; }
+      else j += 1;
+    }
+    if (comment) blocked[i] = 1;
+  }
+  return blocked;
+}
+
+const insideBlock = (editor, line) => Boolean(protectedLines(editor, line + 1)[line]);
+
 function sectionDigest(str) {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b1;
@@ -234,6 +286,6 @@ function fetchable(href) {
 }
 
 module.exports = {
-  LINE_PREFIX, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
+  LINE_PREFIX, protectedLines, insideBlock, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
   linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest, ipFamily, isPublicIP, fetchable,
 };

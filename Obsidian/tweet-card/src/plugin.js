@@ -3,7 +3,7 @@
 const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = require('./strings');
 const { applyStyle, setCardWidth, tryGet, pluginApi } = require('./render');
-const { matchLinkLine, fetchable } = require('./links');
+const { protectedLines, matchLinkLine, fetchable } = require('./links');
 const { CardStore } = require('./store');
 const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = require('./settings');
 const { refreshCards, editorExtension, renderLinks, pasteLink } = require('./live-preview');
@@ -443,8 +443,11 @@ class TweetCardPlugin extends Plugin {
   cardIdsOf(text) {
     const ids = new Set();
     let resolve = null;
-    for (const line of String(text).split('\n')) {
-      const m = matchLinkLine(line, this.settings.namedLinks);
+    const lines = String(text).split('\n');
+    const blocked = protectedLines(lines);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (blocked[i]) continue;
+      const m = matchLinkLine(lines[i], this.settings.namedLinks);
       const ref = m && (resolve ||= require('./registry').resolve)(m.url, m.title === 'card');
       if (ref) ids.add(ref.id);
     }
