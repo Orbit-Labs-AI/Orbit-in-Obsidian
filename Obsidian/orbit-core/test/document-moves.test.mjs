@@ -252,6 +252,22 @@ describe("the record of a deleted page", () => {
     assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["team", "team"]);
   });
 
+  it("leaves a maintainer's restriction to the next page of that name when only the earlier owner tells of the deletion, for a page that was never deleted has the same lines, until whoever owns it now chooses once", async t => {
+    const told = [], admins = ["carol"];
+    for (const isDeleted of [true, false]) {
+      const files = { [fileOf("carol", ago(9))]: lineOf("carol", PLAN, { permission: "owner", priority: "urgent" }, { at: ago(9) }) }, alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files, admins });
+      if (isDeleted) await alice.trash(PLAN);
+      await alice.store.documentRemoved(PLAN);
+      const bob = await open(t, "bob", { vault: alice.vault, admins }), name = isDeleted ? "a new page of bob's" : "the same page, with bob typed in as its owner", settings = () => { const { permission, priority } = bob.page(PLAN); return [permission, priority]; };
+      await bob.create(PLAN, { Owner: "bob" });
+      told.push(alice.vault.lines().map(({ op, actor, path, patch, from, gone }) => ({ op, actor, path, patch, from, gone })));
+      assert.deepEqual(settings(), ["owner", "urgent"], name);
+      await bob.save(PLAN, { permission: "team", priority: "none" });
+      assert.deepEqual(settings(), ["team", "none"], name);
+    }
+    assert.deepEqual(told[0], told[1]);
+  });
+
   it("two pages that used one name come back from their deletion each with its own record", async t => {
     for (const restart of [false, true]) {
       let alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9), { documentId: FIRST }), indexed: !restart });

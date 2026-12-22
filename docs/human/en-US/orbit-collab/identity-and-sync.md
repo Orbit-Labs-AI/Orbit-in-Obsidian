@@ -61,6 +61,8 @@ Orbit Identity uses the maintainers verified by Orbit Sync even if each device k
 
 **When a page gets a new owner.** A restriction stays with the page. If a maintainer hands the page over, everybody keeps the rights they had. If the owner hands it over, the stricter of the owner's and the maintainers' settings holds, so nobody gains a right; the new owner can name editors again.
 
+**When a new page takes the name of a deleted one.** If a maintainer had restricted the deleted page, the new page may start with that restriction and priority: Orbit cannot be sure that it is another page. Its owner can change both at once under **Set priority and permission**.
+
 ### Commit-Time Access Holds Instead of Data Loss
 
 What happens if you accidentally edit a read-only guide in Obsidian—or an external script modifies a protected file on disk? Orbit in Obsidian Team never silently deletes your local work, nor does it let an unauthorized commit break the shared remote push.
