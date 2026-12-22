@@ -81,6 +81,21 @@ function createWorld({ notes = {}, access = null } = {}) {
 }
 
 describe("Orbit Decisions plugin (plugin.js)", () => {
+  it("selecting a slash suggestion never erases text synced over the original command", () => {
+    const { app, plugin, obsidian } = createWorld();
+    let suggest;
+    plugin.registerEditorSuggest = value => { suggest = value; };
+    plugin.onload();
+    const file = new obsidian.TFile("Notes/Test.md"), editor = createEditor("/vote");
+    app.workspace.getActiveViewOfType = () => ({ editor, file });
+    editor.setCursor({ line: 0, ch: 5 });
+    suggest.context = { file, editor, ...suggest.onTrigger(editor.getCursor(), editor, file) };
+    editor.replaceRange("New text\n", { line: 0, ch: 0 });
+    suggest.selectSuggestion({ id: "vote" });
+    assert.equal(editor.getValue(), "New text\n/vote");
+    plugin.onunload();
+  });
+
   it("onload schedules the block index at idle through the startup scheduler and never waits for layout-ready itself", () => {
     const world = createWorld();
     world.plugin.onload();

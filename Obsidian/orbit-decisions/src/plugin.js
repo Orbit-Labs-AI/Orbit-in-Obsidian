@@ -43,6 +43,7 @@ const SLASH = [
   { id: "decision", names: ["decision", "决策"], title: "New decision…", note: "Every setting in one dialog", icon: "scale" },
 ];
 const slashMatches = q => SLASH.filter(c => c.names.some(n => n.startsWith(String(q || "").toLowerCase())));
+const NOTE_CHANGED = "The original note or editor changed. Nothing was inserted into another note.";
 const LIST_REASONS = { few: "it needs at least two items", nesting: "the list levels are unclear", outside: "other text is selected" };
 
 class DecisionSlashSuggest extends EditorSuggest {
@@ -79,7 +80,9 @@ class DecisionSlashSuggest extends EditorSuggest {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       must(view && view.editor === ctx.editor, "Return to the original Markdown editor.");
       const api = requireIdentity(this.app), { splitLinePrefix, lineInsertPrefix, captureSource } = notes();
-      ctx.editor.replaceRange("", ctx.start, ctx.end);
+      const current = this.onTrigger(ctx.editor.getCursor(), ctx.editor, view.file);
+      must(view.file === ctx.file && current && current.start.line === ctx.start.line && current.start.ch === ctx.start.ch && current.query === ctx.query, NOTE_CHANGED);
+      ctx.editor.replaceRange("", current.start, current.end);
       ctx.editor.setCursor(ctx.start);
       const lineText = ctx.editor.getLine(ctx.start.line) || "", empty = !splitLinePrefix(lineText).body.trim();
       const range = empty ? { from: { line: ctx.start.line, ch: 0 }, to: { line: ctx.start.line, ch: lineText.length } } : { from: ctx.start, to: ctx.start };
@@ -362,7 +365,12 @@ class OrbitDecisionsPlugin extends Plugin {
       item.setTitle(offer.parsed.ok ? t("Turn into a vote") : t("Turn into a vote: {reason}", { reason: t(LIST_REASONS[offer.parsed.code] || "the list cannot become options") }));
       item.setIcon?.("vote");
       if (!offer.parsed.ok) { item.setDisabled?.(true); return; }
-      item.onClick(() => { void this.guard(() => this.listToVote(editor, info, offer)); });
+      item.onClick(() => { void this.guard(() => {
+        const current = this.listOffer(editor, info);
+        must(current?.parsed.ok && current.file === offer.file && current.path === offer.path && current.lines === offer.lines
+          && current.parsed.question === offer.parsed.question, NOTE_CHANGED);
+        this.listToVote(editor, info, current);
+      }); });
     });
   }
 
@@ -374,7 +382,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const { listItem, parseListSelection } = notes();
     if (!lines.some(listItem) || blockedAtLine(editor, from.line)) return null;
     const parsed = parseListSelection(lines, from.line > 0 ? editor.getLine(from.line - 1) : "");
-    return parsed.code === "no-list" ? null : { parsed, start: from.line };
+    return parsed.code === "no-list" ? null : { parsed, start: from.line, file, path: file.path, lines: lines.join("\n") };
   }
 
   listToVote(editor, info, { parsed, start }) {
