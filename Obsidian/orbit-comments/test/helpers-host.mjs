@@ -1,4 +1,5 @@
 import { createClock } from "../../orbit-testkit/clock.mjs";
+import { createIdentityFake } from "../../orbit-testkit/fakes/providers.mjs";
 import { createDom } from "../../orbit-testkit/dom.mjs";
 import { createObsidian } from "../../orbit-testkit/obsidian.mjs";
 
@@ -24,6 +25,20 @@ function trackEditors(module, win) {
     return editor;
   };
   return editors;
+}
+
+export function installIdentity(host, { actor = "alice", documents = [], extra = {} } = {}) {
+  const calls = { query: 0 };
+  const service = {
+    version: 1, healthy: () => true, document: path => documents.find(doc => doc.path === path) || null,
+    query: () => { calls.query++; return []; }, locationsVersion: 0, location: () => ({ status: "detached" }),
+  };
+  const api = {
+    ...createIdentityFake({ actor }), comments: service, getActor: () => actor,
+    getMembers: () => [], admins: () => [], registerCommentsProvider: undefined, ...extra,
+  };
+  host.app.plugins.plugins["orbit-identity"] = { api, settings: {} };
+  return { api, service, calls, setActor(next) { actor = next; } };
 }
 
 export function commentsHost(t, { clock = createClock({ now: NOW }), language = "en", localStorage, ...options } = {}) {
