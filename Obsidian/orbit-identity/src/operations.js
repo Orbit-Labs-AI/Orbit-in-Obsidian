@@ -37,7 +37,7 @@ const SPECS = {
   "document.normalizeAll": "dryRun final folder limit",
   "document.archive": "paths choices to dryRun agent",
   "document.delete": "paths choices dryRun agent",
-  "document.restore": "path operationId dryRun",
+  "document.restore": "path operationId accept dryRun",
   "maintenance.status": "",
   "maintenance.clean": "dryRun shared",
   "access.get": "",

@@ -89,17 +89,16 @@ describe("each file is looked at again right before it goes", () => {
 });
 
 describe("what counts as a change", () => {
-  it("a changed property keeps the page, and the date and the author that Orbit sets itself do not", async t => {
-    const before = "---\nupdated: 2026-12-01\nAuthor:\n  - bob\norder: approved\n---\n# Order\n";
-    for (const [after, goes] of [
-      [before.replace("2026-12-01", "2026-12-22").replace("  - bob\n", "  - bob\n  - alice\n"), true],
-      [before.replace("approved", "cancelled by the customer"), false],
-      [before.replace("  - bob\n", "  - bob\n  - carol\n"), false],
-    ]) {
-      const device = await startDevice(t, { [PLAN]: before }), shown = await device.service.impact({ action: "delete", paths: [PLAN] });
-      device.put(PLAN, after);
+  it("the date and the author that Orbit still owes an edited page are written before the member is asked, and any later change of a property keeps the page", async t => {
+    const before = "---\nupdated: 2026-12-01\nAuthor:\n  - bob\norder: approved\n---\n# Order\n", stamped = before.replace("2026-12-01", "2026-12-22").replace("  - bob\n", "  - bob\n  - alice\n");
+    for (const [change, goes] of [[text => text, true], [text => text.replace("approved", "cancelled by the customer"), false], [text => text.replace("  - alice\n", "  - alice\n  - carol\n"), false]]) {
+      const device = await startDevice(t, { [PLAN]: before }), editor = openInEditor(device, PLAN, before);
+      device.plugin.extension.settleContribution = async file => { if (file.path === PLAN) editor.text = stamped; };
+      const shown = await device.service.impact({ action: "delete", paths: [PLAN] });
+      assert.equal(device.textOf(PLAN), stamped);
+      if (!goes) { device.leaves.length = 0; device.put(PLAN, change(stamped)); }
       const result = await remove(device, [PLAN], { shown }).then(() => true, () => false);
-      assert.deepEqual([result, device.textOf(PLAN)], goes ? [true, null] : [false, after]);
+      assert.deepEqual([result, device.textOf(PLAN)], goes ? [true, null] : [false, change(stamped)]);
     }
   });
 
@@ -216,18 +215,22 @@ describe("a batch that is interrupted", () => {
     }
   });
 
-  it("is not resumed over a file that the member may no longer touch, even if Obsidian has not read it yet", async t => {
+  it("is not finished over a file that the member may no longer touch, neither by the next start nor by trying again", async t => {
     const contract = "Notes/Legal/a.md", device = await startDevice(t, { [PLAN]: "first\n", [contract]: "contract\n" }, { admins: ["maint"] });
     await cutAt(device, { op: "trash", path: "Notes", stage: "before" }, () => remove(device, ["Notes"]));
     device.drop(contract);
     device.put(contract, "contract\n", { indexed: false });
     device.put("Tools/obsidian/access.json", JSON.stringify(locked("Notes/Legal/")));
     await device.restart();
-    assert.deepEqual([device.textOf(contract), device.operations()], ["contract\n", ["delete:rolled-back"]]);
+    assert.deepEqual([device.textOf(contract), device.operations()], ["contract\n", ["delete:partial"]]);
+    device.indexFile(contract);
+    assert.equal((await device.service.retry(device.service.operations()[0].id)).state, "rolled-back");
+    assert.equal(device.textOf(contract), "contract\n");
+    assert.match(device.notices.at(-1), /You may not delete Notes\/Legal\/a\.md \(@maint\)/);
   });
 
   for (const action of ["delete", "archive"]) for (const targets of [[PLAN, OTHER], ["Notes"]]) {
-    it("a crash at any write of " + action + " " + targets.join(" and ") + " ends as confirmed, and all of it can come back", async () => {
+    it("a crash at any write of " + action + " " + targets.join(" and ") + " ends as confirmed, after the member settled what nobody can know, and all of it can come back", async () => {
       const choices = { ["decision:" + DECISION]: action, ["comment:" + THREAD]: action, ["attachment:" + PICTURE]: action };
       const seen = device => [PLAN, OTHER, PICTURE].map(device.has).concat(device.shows("decision", DECISION), device.shows("comment", THREAD) && device.has(OTHER), device.journal.get("task", TASK).values.archived !== true);
       await everyCrash({
@@ -244,12 +247,20 @@ describe("a batch that is interrupted", () => {
         check: async device => {
           await device.settle();
           if (!device.operations().length) { assert.deepEqual(new Set(seen(device)), new Set([true]), "nothing was planned, so nothing happened"); return; }
+          if (device.operations()[0] === action + ":partial") {
+            const { isTaken } = device.load("orbit-collab-core/lifecycle-steps.js"), [open] = device.service.operations();
+            assert.equal(action, "delete", "where an archived file went can always be seen");
+            assert.match(device.notices.join(), /interrupted during the delete of .* and cannot tell what became of it/);
+            assert.equal(device.shows("decision", DECISION), !isTaken(open, PLAN), "what belongs to a page with an unknown fate is untouched");
+            await device.service.retry(open.id);
+          }
           assert.deepEqual([new Set(seen(device)), device.operations()], [new Set([false]), [action + ":applied"]]);
           const [operation] = device.service.operations();
           if (action === "archive") {
             const from = device.paths("Archive/").find(path => path.endsWith("/" + PLAN));
             device.put(from, FOREIGN);
-            await assert.rejects(device.service.restore({ operation: operation.id, dryRun: true }), /another document/);
+            const plan = await device.service.restore({ operation: operation.id, dryRun: true });
+            assert.deepEqual([plan.unsure.map(row => [row.path, row.why]), plan.moves.some(move => move.from === from)], [[[from, "changed"]], false]);
             device.put(from, files[PLAN]);
             await device.service.restore({ operation: operation.id });
           } else {

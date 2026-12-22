@@ -1503,13 +1503,13 @@ class Journal {
         ? Object.keys(patch).filter(f => ["permission", "editors"].includes(f)) : [];
       if (policy.length && policy.length < Object.keys(patch).length) {
         const p1 = this._plan(kind, id, Object.fromEntries(Object.entries(patch).filter(([f]) => !policy.includes(f))), options);
-        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined }, p1);
+        const p2 = this._plan(kind, id, Object.fromEntries(policy.map(f => [f, patch[f]])), { ...options, expectedHeads: undefined, event: undefined }, p1);
         return this._commit([p1, p2], options);
       }
       return this._commit([this._plan(kind, id, patch, options)], options);
     });
   }
-  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null } = {}, after = null) {
+  _plan(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null, event: eventId = newId() } = {}, after = null) {
     const actor = this.requireActor();
     ensure(has(C.FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
     this._notHeld(`${kind}/${id}`);
@@ -1629,7 +1629,7 @@ class Journal {
     };
     checkLinked();
     const event = {
-      schema: C.VERSION, id: newId(), entity: kind, entityId: id,
+      schema: C.VERSION, id: eventId, entity: kind, entityId: id,
       actor: onBehalf ? prev.values.owner : actor, at,
       parents: prev?.heads || [], patch: prev ? { ...clone(patch), ...(auth || {}) } : values,
     };

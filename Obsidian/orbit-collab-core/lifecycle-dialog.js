@@ -337,6 +337,12 @@ function openRestoreDialog(svc, { path, plan }) {
         tag(ln, `${l.length} ${t(tx)}`, "gray", ic);
       }
       if (atts.length) tag(ln, t("{count} attachment(s)", { count: atts.length }), "gray", "paperclip");
+      for (const { path: at, why } of _.A(plan?.unsure)) {
+        if (why === "other" || why === "added") continue;
+        kit.el(head, "p", "orbit-ui-field-help", why === "changed"
+          ? t("{path} is not word for word what went. Restore it only if it is the same page.", { path: at })
+          : t("An earlier Orbit did not record what {path} held. Restore it only if it is the same page.", { path: at }));
+      }
       drawGroup(m, body, "pages", moves, (el, x) => drawRow(el, {
         title: _.stem(x.to) || _.base(x.to), mark: n => tag(n, t("Page"), "green", "file-text"), meta: backMeta(x.to, x.from),
       }), ro);

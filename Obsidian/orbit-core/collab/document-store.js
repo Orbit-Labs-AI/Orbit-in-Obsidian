@@ -324,8 +324,8 @@ class DocumentStore {
     return !this.owed.length;
   }
   documentMoved(path, old) { return this.owe([{ op: "move", path, details: { from: old, page: this.pageAt(path) } }]); }
-  documentRemoved(path) { return this.owe([{ op: "delete", path, details: {} }]); }
-  documentReturned(path, old = path) { return this.owe([{ op: "restore", path, details: { from: old } }]); }
+  documentRemoved(path, doc = "") { return this.owe([{ op: "delete", path, details: { doc } }]); }
+  documentReturned(path, old = path, doc = "") { return this.owe([{ op: "restore", path, details: { from: old, doc } }]); }
   ownerChanged(path, from, to, { frontmatter } = {}) {
     return this.runInformed(async () => {
       const actor = await this.readyFor();
@@ -362,9 +362,11 @@ class DocumentStore {
       read: (path, facts) => store.read(path, facts),
       saveDocument: (path, patch, options) => store.saveDocument(path, patch, options),
       documentMoved: (path, old) => store.documentMoved(path, old),
-      documentRemoved: path => store.documentRemoved(path),
-      documentReturned: (path, old) => store.documentReturned(path, old),
+      documentRemoved: (path, doc) => store.documentRemoved(path, doc),
+      documentReturned: (path, old, doc) => store.documentReturned(path, old, doc),
       removedDocument: path => store.records.removed(path),
+      recordsAt: path => store.records.recordsAt(path),
+      isOwed: doc => store.owed.some(entry => entry.line.doc === doc),
       documentIdTaken: (id, path) => store.records.idTaken(id, path),
       ownerChanged: (path, from, to, options) => store.ownerChanged(path, from, to, options),
       reload: () => store.reload(),

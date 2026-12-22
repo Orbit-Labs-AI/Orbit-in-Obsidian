@@ -128,19 +128,62 @@ it("an unrelated task edit survives a delayed restore without keeping the task a
   assert.deepEqual([archived, title], [false, "New title"]);
 });
 
-it("retry never exchanges an archived attachment for the file that took its place", async t => {
+it("an archived picture whose place another file has comes back beside it, and the member reads where it is", async t => {
   const picture = "Attachments/chart.png";
   const device = await startDevice(t, { [PLAN]: "![[Attachments/chart.png]]\n", [picture]: "the original" });
   const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] });
-  const archived = operation.attachments[0].to;
   device.put(picture, "a different chart");
-  const { operations: [partial] } = await device.service.restore({ operation: operation.id });
-  assert.deepEqual([partial.state, partial.attachments[0].done], ["partial", false]);
-  await assert.rejects(device.service.retry(partial.id), /chart.png/);
-  assert.deepEqual([device.textOf(archived), device.textOf(picture)], ["the original", "a different chart"]);
-  device.drop(picture);
-  await device.service.retry(partial.id);
-  assert.deepEqual([device.has(archived), device.textOf(picture), await partials(device)], [false, "the original", 0]);
+  const { operations: [restored] } = await device.service.restore({ operation: operation.id });
+  assert.deepEqual([restored.state, restored.attachments], ["applied", [{ path: "Attachments/chart 2.png", to: operation.attachments[0].to, choice: "archive", done: true }]]);
+  assert.deepEqual([device.textOf("Attachments/chart 2.png"), device.textOf(picture), await partials(device)], ["the original", "a different chart", 0]);
+  assert.match(device.notices.join(), /Attachments\/chart\.png is taken by another file, so what was archived from there is now Attachments\/chart 2\.png/);
+});
+
+it("an archived picture that is gone, or back by hand, leaves nothing to do, and one that was replaced stays in the archive", async t => {
+  const picture = "Attachments/chart.png", files = { [PLAN]: "![[Attachments/chart.png]]\n", [picture]: "the original" };
+  for (const [what, change, state, notice] of [
+    ["gone", (device, at) => device.drop(at), "applied", /chart\.png is no longer in the archive, so it did not come back/],
+    ["back by hand", (device, at) => device.vault.rename(device.file(at), picture), "applied", null],
+    ["replaced", (device, at) => { device.drop(at); device.put(at, "another picture"); }, "partial", null],
+  ]) {
+    const device = await startDevice(t, files), { operation } = await device.service.apply({ action: "archive", paths: [PLAN] }), archived = operation.attachments[0].to;
+    await change(device, archived);
+    const left = device.textOf(archived), { operations: [restored] } = await device.service.restore({ operation: operation.id });
+    assert.deepEqual([restored.state, device.textOf(archived), device.has(PLAN)], [state, left, true], what);
+    if (notice) assert.match(device.notices.join(), notice, what); else assert.deepEqual(device.notices, [], what);
+    if (what === "replaced") assert.match(restored.errors[0].error, /is not the file that was archived there/);
+    assert.equal(await partials(device), what === "replaced" ? 1 : 0, what);
+  }
+});
+
+it("an open step of a restore waits while its page is away again, and is finished when the page is back", async t => {
+  const { alice, bob, sync, path } = await archive(t);
+  await bob.service.restore({ path });
+  const again = await bob.service.apply({ action: "archive", paths: [PLAN] });
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.shows("decision", DECISION), await partials(alice), (await alice.service.scan()).counts.leak || 0], [false, 0, 0]);
+  await bob.service.restore({ path: again.operation.documents[0].to });
+  sync();
+  await alice.settle();
+  assert.deepEqual([alice.has(PLAN), alice.shows("decision", DECISION), await partials(alice)], [true, true, 0]);
+});
+
+it("a step that cannot be finished does not stop Orbit Sync again at every new note", async t => {
+  let pauses = 0;
+  const sync = { paused: false, pause: async () => { sync.paused = true; pauses += 1; }, resume: async () => { sync.paused = false; }, status: () => ({ paused: sync.paused }) };
+  const device = await startDevice(t, files, { sync });
+  await device.journal.mutate("decision", DECISION, decisionAbout(PLAN));
+  const { operation } = await device.service.apply({ action: "archive", paths: [PLAN] }), { unarchive } = device.plugin.api;
+  device.plugin.api.unarchive = async () => { throw new Error("Read only"); };
+  await device.service.restore({ operation: operation.id });
+  await device.settle();
+  const before = pauses;
+  for (let number = 0; number < 5; number += 1) { device.put("Notes/new " + number + ".md", "new\n"); await device.settle(); }
+  assert.equal(pauses, before);
+  device.plugin.api.unarchive = unarchive;
+  await device.service.retry(device.service.partials()[0].id);
+  assert.deepEqual([device.shows("decision", DECISION), await partials(device)], [true, 0]);
 });
 
 it("an old retry cannot undo a later archive of the same task", async t => {

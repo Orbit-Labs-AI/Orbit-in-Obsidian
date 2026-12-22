@@ -5,6 +5,7 @@ const { validLogin } = require("../orbit-core/runtime/login");
 const { isUuid } = require("../orbit-core/runtime/ids");
 const { place, recordAt, currentLayout, monthFolder, inStore } = require("./store-layout");
 const { movesOf } = require("./git-history");
+const { documentIdOf } = require("./file-evidence");
 const { _p: { nfc, push, has, SHA } } = require("./path-moves");
 
 const KEYS = ["schema", "id", "event", "path", "to", "documentId", "at", "by", "commit"];
@@ -25,12 +26,6 @@ function validRecord(v, n = "") {
     && (!v.by || validLogin(v.by)) && SHA.test(v.commit || "") && v.id === recordId(v.commit, v.event, v.path) && (!n || n === v.id + ".json");
   if (!ok) throw new Error("invalid");
   return v;
-}
-
-function documentIdOf(s) {
-  const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(s || ""));
-  const m = fm && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/mi.exec(fm[1]);
-  return m && isUuid(m[1].toLowerCase()) ? m[1].toLowerCase() : "";
 }
 
 function eventsOf(cs, moves, { before = new Map(), archived = p => archivedPath(p) } = {}) {
@@ -64,7 +59,7 @@ class DocumentLifecycle {
       app, moves, tracked, docsOf: documents, canWrite, ensureFolder, onChange, onNotice,
       evs: [], last: new Map(), byP: new Map(), arr: new Map(), seq: 0, records: new Map(),
       files: new Map(), problems: new Map(), wr: new Set(), st: new Map(), bids: new Map(),
-      dels: [], fc: 0, trk: new Map(), sig: "", added: new Map(),
+      dels: [], fc: 0, trk: new Map(), sig: "",
     });
     this.unw = moves?.watch?.({ key: "lifecycle", ingest: (c, i) => this.ingest(c, i), snapshot: e => this.snap(e), restore: (p, d) => this.rest(p, d) }) || null;
   }
@@ -280,36 +275,6 @@ class DocumentLifecycle {
       }
       return mk("unknown", fr);
     } catch { return mk("unknown", fr); }
-  }
-  async addedIn(path, since) {
-    if (!this.added.has(path)) {
-      const { stdout } = await this.git.run(["log", "--diff-filter=A", "--format=%H", `--since=${Math.floor(since / 1000)}`, "--", path]);
-      const sha = String(stdout).trim().split("\n").at(-1);
-      if (SHA.test(sha)) this.added.set(path, sha);
-    }
-    return this.added.get(path) || "";
-  }
-  wasDeleted(p, since) { return (this.byP.get(nfc(p)) || []).some(e => e.event === "deleted" && e.at >= since); }
-  async textOf(blob) { return (await this.git.blobs([blob])).get(blob)?.text ?? null; }
-  async returned(p, { since = 0, until = Infinity, isOwn = null } = {}) {
-    const key = nfc(p), own = this.byP.get(key) || [], all = own.filter(e => e.event === "deleted" && e.at >= since && e.at <= until);
-    if (!all.length || !this.git || !this.head) return false;
-    const blobAt = async commit => {
-      const spec = `${commit}:${p}`, found = (await this.git.blobs([spec], { check: true })).get(spec);
-      return found?.present ? found.id || spec : "";
-    };
-    try {
-      let first = isOwn ? null : all.at(-1);
-      if (isOwn) for (const e of all) if (await isOwn(e)) { first = e; break; }
-      if (!first || (this.arr.get(key) || []).some(e => e.seq > first.seq)) return false;
-      let { blob } = first, gone = true;
-      for (const e of own) if (e.seq > first.seq) {
-        gone = e.event === "deleted";
-        if (gone) blob = e.blob;
-        else if (!["created", "restored"].includes(e.event) || (e.blob || await blobAt(e.commit)) !== blob) return false;
-      }
-      return !gone || Boolean(await blobAt(this.head));
-    } catch { return false; }
   }
   history(p) {
     try {

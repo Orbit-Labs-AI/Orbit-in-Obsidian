@@ -9,7 +9,7 @@ it("a partial restore tells the member that the page is back but a decision is s
   const dialogs = device.load("orbit-collab-core/lifecycle-dialog.js");
   t.mock.method(dialogs, "openRestoreDialog", async () => true);
   const failure = "You can restore only your own decisions.";
-  const service = { restore: async ({ dryRun }) => dryRun ? {} : { operations: [{ state: "partial", errors: [{ target: "decision:1", error: failure }] }] } };
+  const service = { restoreOffer: async () => ({}), restore: async () => ({ operations: [{ state: "partial", errors: [{ target: "decision:1", error: failure }] }] }) };
   await Plugin.prototype.restoreFromMenu.call({ ensureReferencesStarted: async () => service }, { path: "Archive/plan.md", name: "plan.md" });
   assert.equal(device.notices.length, 1);
   assert.match(device.notices[0], /plan\.md/);

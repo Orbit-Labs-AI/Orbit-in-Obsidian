@@ -320,6 +320,7 @@ function createDocumentRecords({ exists = () => true, moves = NO_MOVES, isAdmin 
     restricts: path => claiming(path).some(doc => doc.lines.some(setsPolicy)),
     writers: () => [...new Set([...folded().values()].flatMap(doc => doc.lines.map(line => line.actor)))].sort(),
     removed: path => { const doc = removedAt(path); return doc ? { documentId: doc.raw.documentId || "", at: new Date(doc.removed).toISOString() } : null; },
+    recordsAt: path => (placed().get(keyOf(path))?.docs || []).map(doc => doc.id).sort(),
     taskLines: () => [...files.values()].flatMap(file => file.tasks),
     read, idTaken, linesFor, picture,
   };

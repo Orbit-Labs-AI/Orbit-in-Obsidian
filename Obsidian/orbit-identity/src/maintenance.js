@@ -358,7 +358,7 @@ class MaintenanceModal extends ReportModal {
         button(actions, t("Review {count} item(s)", { count: report.counts.leak }), async () => {
           const impact = await service.settleImpact({});
           const choices = await require("../../orbit-collab-core/lifecycle-dialog").openImpactDialog(service, { action: "archive", paths: [], impact, mode: "settle" });
-          if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
+          if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false, shown: impact }); this.show(await status(this.plugin)); });
         }, { primary: true });
       }
       const partial = (report.findings || []).filter(f => f.type === "partial-operation");

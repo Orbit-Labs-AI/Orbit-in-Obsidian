@@ -49,10 +49,10 @@ test("trying again finishes only what failed, and never touches a new page at th
   assert.deepEqual([device.has("Attachments/b.png"), device.shows("decision", DECISION)], [false, false]);
 });
 
-test("after a quit in the middle of a deletion the next start finishes it only for the same page and the same account", async t => {
+test("after a quit in the middle of a deletion the next start finishes it only for the same page and the same account, and asks about a page that changed", async t => {
   for (const [what, change, expected] of [
     ["unchanged", () => {}, ["applied", false, false]],
-    ["rewritten", device => device.put("Notes/a.md", "rewritten by bob\n"), ["rolled-back", true, true]],
+    ["rewritten", device => device.put("Notes/a.md", "rewritten by bob\n"), ["partial", true, true]],
     ["another account", device => device.as("carol"), ["rolled-back", true, true]],
   ]) {
     const device = await deviceWith(t, { "Notes/a.md": "a\n" }, { admins: ["carol"] });
@@ -64,6 +64,10 @@ test("after a quit in the middle of a deletion the next start finishes it only f
     await device.restart();
     assert.deepEqual([device.service.operations()[0].state, device.has("Notes/a.md"), device.shows("decision", DECISION)], expected, what);
     assert.equal(device.notices.length, what === "unchanged" ? 0 : 1, what);
+    if (what !== "rewritten") continue;
+    assert.match(device.notices[0], /interrupted during the delete of Notes\/a\.md and cannot tell what became of it/);
+    assert.equal((await device.service.retry(device.service.operations()[0].id)).state, "rolled-back", "trying again never takes what changed");
+    assert.deepEqual([device.textOf("Notes/a.md"), device.shows("decision", DECISION), device.service.partials().length], ["rewritten by bob\n", true, 0]);
   }
 });
 

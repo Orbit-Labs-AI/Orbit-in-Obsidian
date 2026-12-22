@@ -918,6 +918,12 @@ class IdentityExtension {
     timer?.unref?.();
     this.contributions.set(p, timer);
   }
+  async settleContribution(file) {
+    if (!this.contributions.has(file.path)) return;
+    clearTimeout(this.contributions.get(file.path));
+    this.contributions.delete(file.path);
+    await this.contribute(file);
+  }
   editingProperties(file) {
     const active = this.app.workspace.containerEl?.ownerDocument?.activeElement;
     if (!active) return false;

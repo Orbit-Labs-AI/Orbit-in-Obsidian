@@ -533,6 +533,14 @@ class OrbitIdentityPlugin extends Plugin {
     }
     const list = arr.filter(f => typeof f?.path === "string" && f.path && !mdMod().archivedPath(f.path, this.app) && !mdMod().hiddenPath(f.path) && !inStore(f.path));
     if (!list.length || list.length !== arr.length || this.disposed || !this.getActor()) return;
+    let isOffered = false;
+    try { isOffered = Boolean(single) && this.referencesService()?.restorable?.(single.path) === true; } catch {}
+    if (isOffered) {
+      menu.addItem(i => {
+        i.setTitle(t("Restore with what went with it…")).setIcon("archive-restore").onClick(() => void this.restoreFromMenu(single));
+        i.setSection?.("action");
+      });
+    }
     menu.addItem(i => {
       i.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
         .setIcon("archive").onClick(() => void this.archiveFromMenu(list));
@@ -542,11 +550,11 @@ class OrbitIdentityPlugin extends Plugin {
   async restoreFromMenu(file) {
     const service = await this.ensureReferencesStarted();
     let plan;
-    try { plan = await service.restore({ path: file.path, dryRun: true }); } catch (err) { new Notice(String(err?.message || err)); return; }
+    try { plan = await service.restoreOffer({ path: file.path }); } catch (err) { new Notice(String(err?.message || err)); return; }
     if (!await require("../../orbit-collab-core/lifecycle-dialog").openRestoreDialog(service, { path: file.path, plan })) return;
     try {
-      const { operations } = await service.restore({ path: file.path, dryRun: false });
-      const name = file.name || file.path, errors = operations.flatMap(o => o.errors.map(e => t(e.error)));
+      const { operations, left = [] } = await service.restore({ path: file.path, dryRun: false, shown: plan });
+      const name = file.name || file.path, errors = [...operations.flatMap(o => o.errors.map(e => t(e.error))), ...left.map(row => row.reason)];
       if (errors.length) new Notice(t("Restored {name}, but Orbit could not bring everything back: {errors}", { name, errors: errors.slice(0, 3).join("; ") }), 0);
       else new Notice(t("Restored {name} with what went with it.", { name }));
     } catch (err) {
