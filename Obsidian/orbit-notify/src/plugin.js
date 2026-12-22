@@ -260,7 +260,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return new ActivityFeed({
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
       parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
-      headSignature: headSigOf,
+      headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -682,6 +682,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     entry.ready = (async () => {
       try { await entry.store.load(); } catch {}
       if (entry.store.memory) return;
+      if (!isInt(entry.store.get("feed:parts"))) entry.store.set("feed:parts", isInt(entry.store.get("feed:readBefore")) ? Date.now() : 0);
       const pending = this.pendingStart?.[actor];
       if (pending) { if (!isInt(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
     })();
@@ -1540,7 +1541,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {}, st = this.feed?.status || {};
-    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, ...r }) => r;
+    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, parts: _parts, mentionChange: _change, ...r }) => r;
     const stateOf = r => {
       const th = r.kind === "comment" && r.topicKind === "document" ? this.threadCache?.models.get(r.topicId)?.model : null;
       const info = th?.document && docState().DOCUMENT_STATE_LOOKS[th.document.state]

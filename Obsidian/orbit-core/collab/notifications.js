@@ -1,7 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { digest } = require("../markdown/markdown");
+const { rowId, MAX_PARTS } = require("./activity-parts");
 const { t, language } = require("../runtime/i18n");
 const links = require("./notification-links");
 
@@ -106,7 +106,6 @@ const exactKeys = (v, ks) => { const own = Object.keys(v); return own.length ===
 const shaText = v => typeof v === "string" && SHA.test(v);
 const optSha = v => v === "" || shaText(v);
 const hex16 = v => typeof v === "string" && HEX16.test(v);
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const rank = r => (Object.hasOwn(RANK, r) ? RANK[r] : -1);
 const lasting = r => !SEPARATE.has(r.reason) && !["notice", "release", "message"].includes(r.kind);
 const frozenRow = row => { for (const v of Object.values(row)) if (v && typeof v === "object") Object.freeze(v); return Object.freeze(row); };
@@ -127,6 +126,8 @@ const FIELDS = {
   agent: bool, request: bool, at: stamp, count: int(1, 1e6), head: optSha, base: optSha, paths: strings(1024),
   decisions: strings(256), tasks: strings(256), summary: text(200), read: bool, added: int(0, 1e6), removed: int(0, 1e6),
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
+  parts: v => Array.isArray(v) && v.length > 0 && v.length <= MAX_PARTS && v.every(id => FIELDS.id(id)),
+  mentionChange: v => FIELDS.id(v),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
 const validFold = (g, tm) => FIELDS.group(g) && stamp(tm);
@@ -558,6 +559,7 @@ class NotificationDelivery {
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor)) || (batch.remove !== undefined && !Array.isArray(batch.remove))) {
         throw new Error("Invalid activity batch.");
       }
+      if (batch.unread?.some(row => this.shared.read(row))) return { status: "stale" };
       const now = this.clock(), st = this.state, b = new BucketDraft(st.actors[actor] || emptyActor(), !Object.hasOwn(st.actors, actor));
       const created = new Map(), rebuilding = b.cursor === null;
       let inbox = batch.reset === true ? [] : [...b.inbox], added = 0, folded = 0, duplicates = 0;
@@ -763,6 +765,6 @@ class NotificationDelivery {
 module.exports = {
   ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initialState, validateState, validateBucket, migrateState,
   validRecent, validChange, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle,
-  rowId, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
+  rowId, RECENT, dateText, cluster, missedByFeed, LIMIT, INBOX, KINDS, FEED, BUCKET_PARTS, PREFERENCE_KEYS, PRUNE_INTERVAL_MS, BANNER_FACTS_TIMEOUT_MS,
   ...links,
 };
