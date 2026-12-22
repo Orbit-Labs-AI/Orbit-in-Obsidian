@@ -1,0 +1,315 @@
+import { describe, it, mock } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+import { createHistory, createVault, fileOf, FOLDER, lineOf, openDevice, renamePage, turns } from "./helpers/document-host.mjs";
+
+const require = createRequire(import.meta.url);
+const { readDocument, taskStoreOf } = require("../collab/document-store.js");
+const { documentIdFor, foldDocuments } = require("../collab/document-records.js");
+
+const PLAN = "笔记/计划.md", RENAMED = "笔记/计划 2027.md", OTHER = "笔记/草稿.md";
+const FIRST = "11111111-1111-4111-8111-111111111111", SECOND = "22222222-2222-4222-8222-222222222222";
+const MINUTE = 60000, HOUR = 60 * MINUTE;
+const byAlice = () => ({ Owner: "alice" });
+const from = ms => new Date(Date.now() + ms).toISOString();
+const ago = minutes => from(-minutes * MINUTE);
+const tick = async () => { const now = Date.now(); while (Date.now() <= now + 1) await new Promise(done => setTimeout(done, 1)); };
+const restricted = (at, patch = {}, extra = {}) => ({ [fileOf("alice", at)]: lineOf("alice", PLAN, { permission: "owner", ...patch }, { at, ...extra }) });
+
+async function open(t, login, { pages, files = {}, vault = createVault({ pages, files }), ...options }) {
+  const device = openDevice(vault, login, options), store = taskStoreOf(device.app), { notes } = vault;
+  t.after(() => device.close());
+  await store.whenReady();
+  await turns();
+  const page = path => readDocument(device.app, path);
+  const create = async (path, front = byAlice()) => { notes.set(path, front); device.emit("create", { path }); await turns(); };
+  const trash = async path => { notes.delete(path); device.emit("delete", { path }); await turns(); };
+  return {
+    login, vault, device, store, page, create, trash,
+    permission: path => page(path).permission, documentId: path => page(path).documentId,
+    save: async (path, patch) => { const saved = await store.saveDocument(path, patch); await tick(); return saved; },
+    rename: async (old, path) => { renamePage(vault, device, old, path); await turns(); await tick(); },
+    remove: async path => { await trash(path); const told = await store.documentRemoved(path); await tick(); return told; },
+    pull: async renames => { for (const [old, path] of renames) { const front = notes.get(old); await trash(old); await create(path, front); } await device.pull(); await turns(); },
+  };
+}
+async function send(sender, ...others) {
+  for (const { vault, store } of others) {
+    for (const [path, text] of sender.vault.texts) if (path.startsWith(FOLDER) && path.includes(`/${sender.login}--`)) vault.put(path, text);
+    await store.reload();
+    await turns();
+  }
+}
+const committed = ({ vault }, path, owner, moves) => foldDocuments(vault.texts, { exists: at => vault.notes.has(at), ...(moves ? { moves } : {}) }).read(path, owner).permission;
+
+describe("a page's record follows the page, not its name", () => {
+  it("a rename in Obsidian writes its move line although the index of moves hears of the rename too", async t => {
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9)) });
+    await alice.rename(PLAN, RENAMED);
+    await alice.create(PLAN);
+    assert.deepEqual(alice.vault.lines().map(line => line.op), ["update", "move"]);
+    assert.deepEqual([alice.permission(RENAMED), alice.permission(PLAN)], ["owner", "team"]);
+  });
+
+  it("a page renamed outside Obsidian keeps its restriction when a new page takes the old name", async t => {
+    const history = createHistory();
+    history.rename(PLAN, RENAMED, { at: ago(60) });
+    const bob = await open(t, "bob", { pages: { [RENAMED]: byAlice() }, files: restricted(ago(90)), history });
+    assert.equal(bob.permission(RENAMED), "owner");
+    await bob.create(PLAN);
+    assert.deepEqual([bob.permission(RENAMED), bob.permission(PLAN)], ["owner", "team"]);
+    assert.deepEqual([committed(bob, RENAMED, "alice", bob.device.index), committed(bob, PLAN, "alice", bob.device.index)], ["owner", "team"], "at commit time");
+  });
+
+  it("and so it does whatever the clock of the device said that renamed it", async t => {
+    for (const drift of [-30 * 24 * HOUR, -5 * MINUTE, 5 * MINUTE, 6 * HOUR]) {
+      const history = createHistory(), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, history });
+      await alice.save(PLAN, { permission: "owner" });
+      history.rename(PLAN, RENAMED, { by: "carol", at: from(drift) });
+      await alice.pull([[PLAN, RENAMED]]);
+      assert.equal(alice.permission(RENAMED), "owner", `${drift}`);
+      await alice.create(PLAN);
+      assert.deepEqual([alice.permission(RENAMED), alice.permission(PLAN)], ["owner", "team"], `${drift}, with a new page at the old name`);
+    }
+  });
+
+  it("a restriction of a new page at an old name stays there, whatever the clock said when the earlier page was renamed", async t => {
+    for (const drift of [-30 * 24 * HOUR, -5 * MINUTE, 5 * MINUTE, 6 * HOUR]) {
+      const history = createHistory();
+      history.rename(PLAN, RENAMED, { by: "carol", at: from(drift) });
+      const alice = await open(t, "alice", { pages: { [RENAMED]: byAlice(), [PLAN]: byAlice() }, history });
+      await alice.save(PLAN, { permission: "owner", documentId: SECOND });
+      const seen = [alice.permission(PLAN), alice.permission(RENAMED)];
+      await alice.trash(PLAN);
+      assert.deepEqual([seen, alice.permission(RENAMED), alice.documentId(RENAMED)], [["owner", "team"], "team", ""], `${drift}`);
+    }
+  });
+
+  it("a rename that was under way while the page was restricted takes the restriction along", async t => {
+    const history = createHistory(), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, history });
+    history.rename(PLAN, RENAMED, { by: "carol", at: ago(3 * 24 * 60) });
+    await alice.save(PLAN, { permission: "owner" });
+    await alice.pull([[PLAN, RENAMED]]);
+    await alice.create(PLAN);
+    assert.deepEqual([alice.permission(RENAMED), alice.permission(PLAN)], ["owner", "team"]);
+  });
+
+  it("two pages of one name that two devices restricted before they knew of each other keep one record each", async t => {
+    const history = createHistory(), options = { history, admins: ["carol"] };
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, ...options }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, ...options });
+    history.rename(PLAN, RENAMED, { by: "carol" });
+    await carol.pull([[PLAN, RENAMED]]);
+    await carol.create(PLAN);
+    await alice.save(PLAN, { permission: "owner", documentId: FIRST });
+    await carol.save(PLAN, { permission: "participants", documentId: SECOND });
+    await send(alice, carol);
+    assert.deepEqual([RENAMED, PLAN].map(path => [carol.permission(path), carol.documentId(path)]), [["owner", FIRST], ["participants", SECOND]]);
+  });
+
+  it("a page restricted right after a pull keeps the restriction although the index had not read the pulled rename yet", async t => {
+    const history = createHistory(), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, history });
+    history.rename(PLAN, RENAMED, { by: "carol" });
+    alice.vault.notes.set(RENAMED, byAlice());
+    alice.device.git.pull();
+    await alice.save(PLAN, { permission: "owner" });
+    await alice.device.pull();
+    assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["owner", "team"]);
+  });
+
+  it("a page whose rename is taken back is restricted again under its old name", async t => {
+    const bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9)) });
+    await bob.rename(PLAN, RENAMED);
+    assert.equal(bob.permission(RENAMED), "owner");
+    await bob.create(PLAN);
+    await bob.trash(RENAMED);
+    assert.equal(bob.permission(PLAN), "owner");
+  });
+
+  it("a page renamed back to a name that its record already mentions keeps the restriction on every device before Git tells of it", async t => {
+    const history = createHistory(), files = restricted(ago(9)), alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files, history });
+    history.rename(PLAN, RENAMED);
+    await alice.pull([[PLAN, RENAMED]]);
+    await alice.rename(RENAMED, PLAN);
+    const bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files, history });
+    await bob.device.pull();
+    await send(alice, bob);
+    assert.equal(bob.permission(PLAN), "owner");
+  });
+
+  it("a page saved under an earlier name of its record leaves nothing behind at the later one", async t => {
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9)) });
+    await alice.rename(PLAN, RENAMED);
+    await alice.trash(RENAMED);
+    await alice.create(PLAN);
+    await alice.save(PLAN, { permission: "participants" });
+    await alice.create(RENAMED);
+    assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["participants", "team"]);
+  });
+
+  it("a page that a line of an older build restricts follows a rename from the hours before, and none from long ago", async t => {
+    for (const [minutes, expected] of [[60, "owner"], [90 * 24 * 60, "team"]]) {
+      const history = createHistory();
+      history.rename(PLAN, RENAMED, { at: ago(minutes) });
+      const bob = await open(t, "bob", { pages: { [RENAMED]: byAlice() }, files: restricted(ago(9)), history });
+      assert.equal(bob.permission(RENAMED), expected, `${minutes} minutes`);
+    }
+  });
+
+  it("a member cannot send the record of a page along an older rename by a line with an early date", async t => {
+    const history = createHistory(), early = ago(100), late = ago(60), sha = history.rename(PLAN, OTHER, { at: ago(80) });
+    for (const known of [{}, { doc: documentIdFor(PLAN, 1), gone: sha }]) {
+      const files = { ...restricted(late, {}, known), [fileOf("bob", early)]: lineOf("bob", PLAN, { priority: "low" }, { at: early, ...known, gone: "" }) };
+      const bob = await open(t, "bob", { pages: { [PLAN]: byAlice(), [OTHER]: byAlice() }, files, history });
+      assert.deepEqual([bob.permission(PLAN), bob.permission(OTHER)], ["owner", "team"], JSON.stringify(known));
+    }
+  });
+});
+
+describe("a renamed folder", () => {
+  const FOLDER_PAGES = Array.from({ length: 40 }, (_, number) => `旧/${number}.md`), moved = path => path.replace("旧/", "新/");
+  const opened = async (t, options) => {
+    const files = { [fileOf("alice", ago(9))]: FOLDER_PAGES.map(path => lineOf("alice", path, { permission: "owner" }, { at: ago(9) })).join("") };
+    return open(t, "alice", { pages: Object.fromEntries(FOLDER_PAGES.map(path => [path, byAlice()])), files, ...options });
+  };
+  const renameAll = ({ vault, device }) => { for (const path of FOLDER_PAGES) renamePage(vault, device, path, moved(path)); };
+
+  it("takes every page's restriction along at once, tells its readers once and writes the lines in one go", async t => {
+    const alice = await opened(t);
+    let appends = 0;
+    alice.vault.hooks.before = op => { if (op === "append") appends++; };
+    alice.device.told.length = 0;
+    renameAll(alice);
+    assert.deepEqual(FOLDER_PAGES.filter(path => alice.permission(moved(path)) !== "owner"), []);
+    await turns();
+    assert.equal(appends, 1);
+    assert.ok(alice.device.told.length <= 2, `${alice.device.told.length} announcements`);
+    assert.deepEqual(alice.vault.lines().filter(line => line.op === "move").map(line => line.path), FOLDER_PAGES.map(moved));
+    const bob = await open(t, "bob", { vault: alice.vault });
+    assert.deepEqual(FOLDER_PAGES.filter(path => bob.permission(moved(path)) !== "owner"), []);
+  });
+
+  it("leaves every record at the last name of its page when one is renamed again in the same moment, also before the index of moves has loaded", async t => {
+    for (const indexed of [true, false]) {
+      const alice = await opened(t, { indexed });
+      renameAll(alice);
+      renamePage(alice.vault, alice.device, moved(FOLDER_PAGES[0]), RENAMED);
+      assert.equal(alice.permission(RENAMED), "owner", "at once");
+      await turns();
+      assert.deepEqual([...new Map(alice.vault.lines().slice(FOLDER_PAGES.length).map(line => [line.doc, line.path])).values()].sort(), [RENAMED, ...FOLDER_PAGES.slice(1).map(moved)].sort());
+    }
+  });
+
+  it("whose lines the disk refuses halfway is written once and whole when the disk accepts them", async t => {
+    const alice = await opened(t);
+    let refused = 0;
+    alice.vault.hooks.before = (op, path, text) => { if (op === "append" && !refused++) { alice.vault.put(path, alice.vault.texts.get(path) + text.slice(0, text.length / 2)); throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); } };
+    renameAll(alice);
+    await turns();
+    await alice.store.reload();
+    const lines = alice.vault.lines().filter(line => line.op === "move");
+    assert.equal(new Set(lines.map(line => line.eventId)).size, FOLDER_PAGES.length);
+    assert.equal(lines.length, FOLDER_PAGES.length);
+  });
+});
+
+describe("the record of a deleted page", () => {
+  it("a new page at the old name that is deleted again leaves the renamed page's restriction and document ID alone", async t => {
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9), { documentId: FIRST }) });
+    await alice.rename(PLAN, RENAMED);
+    await alice.create(PLAN);
+    await alice.save(PLAN, { permission: "team", documentId: SECOND });
+    const recorded = await alice.remove(PLAN);
+    assert.deepEqual([alice.permission(RENAMED), alice.documentId(RENAMED), recorded], ["owner", FIRST, true]);
+  });
+
+  it("stays off the page that had its name before, also when the deletion is never recorded", async t => {
+    for (const files of [restricted(ago(9), { documentId: FIRST }), {}]) {
+      const alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files }), before = [alice.permission(PLAN), alice.documentId(PLAN)];
+      await alice.rename(PLAN, RENAMED);
+      await alice.create(PLAN);
+      await alice.save(PLAN, { permission: "participants", documentId: SECOND });
+      await alice.trash(PLAN);
+      assert.deepEqual([alice.permission(RENAMED), alice.documentId(RENAMED)], before);
+    }
+  });
+
+  it("never moves to the page that had the same name long ago", async t => {
+    const history = createHistory();
+    history.rename(PLAN, RENAMED, { at: ago(60 * 24 * 90) });
+    const alice = await open(t, "alice", { pages: { [PLAN]: byAlice(), [RENAMED]: byAlice() }, files: restricted(ago(9), { documentId: SECOND }), history });
+    assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["owner", "team"]);
+    await alice.trash(PLAN);
+    assert.deepEqual([alice.permission(RENAMED), alice.documentId(RENAMED), await alice.store.documentRemoved(PLAN)], ["team", "", true]);
+  });
+
+  it("is closed also when the page had been renamed outside Obsidian", async t => {
+    const history = createHistory();
+    history.rename(PLAN, RENAMED, { at: ago(5) });
+    const alice = await open(t, "alice", { pages: { [RENAMED]: byAlice() }, files: restricted(ago(9)), history });
+    assert.equal(await alice.remove(RENAMED), true);
+    for (const path of [PLAN, RENAMED]) await alice.create(path);
+    assert.deepEqual([alice.permission(PLAN), alice.permission(RENAMED)], ["team", "team"]);
+  });
+
+  it("two pages that used one name come back from their deletion each with its own record", async t => {
+    for (const restart of [false, true]) {
+      let alice = await open(t, "alice", { pages: { [PLAN]: byAlice() }, files: restricted(ago(9), { documentId: FIRST }), indexed: !restart });
+      await alice.rename(PLAN, RENAMED);
+      await alice.create(PLAN);
+      await alice.save(PLAN, { priority: "low", documentId: SECOND });
+      if (restart) { await alice.device.close(); alice = await open(t, "alice", { vault: alice.vault }); }
+      await alice.remove(PLAN);
+      await alice.remove(RENAMED);
+      const named = [PLAN, RENAMED].map(path => alice.store.removedDocument(path)?.documentId);
+      for (const path of [PLAN, RENAMED]) { alice.vault.notes.set(path, byAlice()); await alice.store.documentReturned(path); await turns(); }
+      assert.deepEqual({ named, permission: [PLAN, RENAMED].map(alice.permission), documentId: [PLAN, RENAMED].map(alice.documentId) },
+        { named: [SECOND, FIRST], permission: ["team", "owner"], documentId: [SECOND, FIRST] }, restart ? "after a restart, when no index knows the rename" : "in one session");
+    }
+  });
+});
+
+describe("what one device does and another has not seen", () => {
+  it("a deletion that Orbit Sync holds back leaves the page restricted for everybody", async t => {
+    const files = restricted(ago(9)), bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
+    await bob.remove(PLAN);
+    await send(bob, carol);
+    assert.deepEqual([carol.permission(PLAN), committed(carol, PLAN, "alice")], ["owner", "owner"]);
+  });
+
+  it("a rename that Orbit Sync holds back leaves the page restricted when somebody else uses the new name", async t => {
+    const files = restricted(ago(9)), bob = await open(t, "bob", { pages: { [PLAN]: byAlice() }, files, indexed: false }), carol = await open(t, "carol", { pages: { [PLAN]: byAlice() }, files });
+    await bob.rename(PLAN, OTHER);
+    await send(bob, carol);
+    assert.equal(carol.permission(PLAN), "owner");
+    await carol.create(OTHER, { Owner: "carol" });
+    assert.deepEqual([carol.permission(PLAN), committed(carol, PLAN, "alice")], ["owner", "owner"]);
+  });
+
+  it("of two records on one page the newest permission counts, whatever was changed last", async t => {
+    const files = { [fileOf("alice", ago(90))]: lineOf("alice", PLAN, { permission: "team" }, { at: ago(90) }) }, pages = { [RENAMED]: byAlice() }, history = createHistory();
+    history.rename(PLAN, RENAMED, { at: ago(60) });
+    const alice = await open(t, "alice", { pages, files, indexed: false }), carol = await open(t, "carol", { pages, files, history });
+    await alice.save(RENAMED, { permission: "owner" });
+    await carol.save(RENAMED, { priority: "high" });
+    await send(alice, carol);
+    assert.equal(carol.permission(RENAMED), "owner");
+  });
+
+  it("a move line that the disk refuses is tried again ever more slowly", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const vault = createVault({ pages: { [PLAN]: byAlice() }, files: restricted(ago(9)) }), device = openDevice(vault, "alice");
+      await taskStoreOf(device.app).whenReady();
+      await turns();
+      let tries = 0;
+      vault.hooks.before = op => { if (op === "append") { tries++; throw Object.assign(new Error("EROFS"), { code: "EROFS" }); } };
+      renamePage(vault, device, PLAN, RENAMED);
+      await turns();
+      for (let second = 0; second < 600; second++) { mock.timers.tick(1000); await turns(6); }
+      vault.hooks.before = null;
+      await device.close();
+      assert.ok(tries <= 13, `${tries} tries in ten minutes; 2, 10 and then every 60 seconds are at most 13`);
+    } finally { mock.timers.reset(); }
+  });
+});

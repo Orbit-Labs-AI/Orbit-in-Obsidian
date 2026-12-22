@@ -8,6 +8,8 @@ Test parts for Orbit in Obsidian Team. Each part works alone; together they buil
 node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 ```
 
+The runner uses `impact.mjs` and `record-inputs.mjs` to [select affected tests and time each file](../orbit-collab-core/docs/testing.md#offline-suites). Tests need not import them.
+
 A test imports what it needs by path. The examples below are complete files for a package's `test/` folder; a test of this package runs every one of them.
 
 | File | What it gives |

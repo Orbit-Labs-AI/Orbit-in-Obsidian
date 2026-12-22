@@ -5,6 +5,7 @@ const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
 const { mergeFile } = require("./merge");
 const { mergeOpen } = require("./note-merge");
 const { keptFolder, isProtected } = require("./protection");
@@ -119,10 +120,10 @@ class AccessPart {
       if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const ctx = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
-      const refused = this.pathRefusals(stage, actionOf, guard, held);
+      const policies = await this.pagePolicies(stage, tracked, admins), refused = this.pathRefusals(stage, actionOf, guard, held, { tracked, policies });
       if (refused.size) {
         const staged = entries.filter(e => e.from && "RC".includes(e.x)).map(e => ({ from: e.from, to: e.path }));
-        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked })) held.set(p, e);
+        for (const [p, e] of await this.judgeRefused(refused, { context: ctx, actor, guard, staged, tracked, policies })) held.set(p, e);
         await this.pairMoves(held, stage, actionOf, staged);
       }
     }
@@ -142,18 +143,33 @@ class AccessPart {
     };
   }
 
-  pathRefusals(stage, actionOf, guard, held = new Map()) {
+  async pagePolicies(paths, tracked, admins) {
+    const pages = paths.filter(p => /\.md$/i.test(p) && !managedPath(p) && tracked.has(p));
+    if (!pages.length) return new Map();
+    this.policies ||= new PagePolicies({ headBlobs: list => this.headBlobs(list), readBlobs: (list, options) => this.catBlobs(list, options) });
+    await this.policies.follow({ tracked, admins, moves: await this.hooks.moves?.() });
+    const texts = await this.catBlobs(pages.map(p => `HEAD:${p}`));
+    return new Map(pages.map(p => [p, this.policies.of(p, texts.get(`HEAD:${p}`))]));
+  }
+
+  policiesOnDevice(paths, actionOf) {
+    return new Map(paths.filter(p => this.hooks.pageRefused?.(p, actionOf(p)) === true).map(p => [p, CLOSED]));
+  }
+
+  pathRefusals(stage, actionOf, guard, held = new Map(), { tracked = null, policies = new Map() } = {}) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
     const ctx = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
     for (const p of stage) {
-      if ((held.has(p) && held.get(p).reason !== "typing") || managedPath(p)) continue;
-      const action = actionOf(p);
+      if (held.has(p) && held.get(p).reason !== "typing") continue;
+      const action = actionOf(p), writer = foreignWriter(p, actor, tracked), doc = policies.get(p) || null;
+      if (writer) refused.set(p, { path: p, action, owners: [writer], reason: actor ? "rules" : "account" });
+      if (writer || managedPath(p)) continue;
       if (actor) {
-        const v = access.can(ctx, actor, action, p);
+        const v = access.can(ctx, actor, action, p, { doc });
         if (!v.ok) refused.set(p, { path: p, action, owners: v.owners, reason: "rules" });
-      } else if (access.restricts(guard.rules, p)) {
+      } else if (access.restricts(guard.rules, p) || (doc && doc.permission !== "team")) {
         const owners = access.effective(guard.rules, p).owners;
-        refused.set(p, { path: p, action, owners: owners.length ? owners : [...admins], reason: "account" });
+        refused.set(p, { path: p, action, owners: owners.length ? owners : doc?.owner ? [doc.owner] : [...admins], reason: "account" });
       }
     }
     return refused;
@@ -167,7 +183,8 @@ class AccessPart {
       const refused = guard?.rules ? this.pathRefusals([p], () => action, guard).get(p) : null;
       if (!refused) return null;
       const context = { rules: guard.rules, enforce: true, protection: null, admins: guard.admins }, team = await this.accessContext();
-      const { held } = this.verdictOf({ path: p, action, before: await this.blobAt(`HEAD:${p}`), after: null, actor: guard.actor, context, follows: null, team });
+      const before = await this.blobAt(`HEAD:${p}`), doc = before && /\.md$/i.test(p) ? this.policies?.of(p, before) : undefined;
+      const { held } = this.verdictOf({ path: p, action, before, after: null, actor: guard.actor, context, follows: null, team, doc });
       return held ? { reason: guard.actor ? "folder" : "unknown", owners: refused.owners, pending: !guard.actor } : null;
     } catch { return waiting; }
   }
@@ -185,7 +202,7 @@ class AccessPart {
     await this.writePending();
   }
 
-  async judgeRefused(refused, { context, actor, guard, staged, tracked }) {
+  async judgeRefused(refused, { context, actor, guard, staged, tracked, policies }) {
     const head = this.lastTips?.head || await revParseHead(this.git), team = await this.accessContext();
     const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`, keys = new Map();
     for (const p of refused.keys()) {
@@ -208,7 +225,7 @@ class AccessPart {
       if (unread && readable.includes(p)) continue;
       const item = refused.get(p), before = blobs.get(`${head}:${p}`) || null;
       const after = item.action === "edit" && before ? await this.readBounded(p) : null;
-      const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team });
+      const verdict = this.verdictOf({ path: p, action: item.action, before, after, actor, context, follows, team, doc: policies.get(p) });
       this.accessVerdicts.set(p, { key: keys.get(p), verdict });
     }
     const out = new Map();
@@ -219,10 +236,9 @@ class AccessPart {
     return out;
   }
 
-  verdictOf({ path, action, before, after, actor, context, follows, team }) {
-    if (boardPageExempt(path, action, actor, team, page => noteKind(before, page))) return { held: false };
-    const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
-    if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
+  verdictOf({ path, action, before, after, actor, context, follows, team, doc = before && /\.md$/i.test(path) ? notePolicy(before) : null }) {
+    const asked = doc && actor ? access.can(context, actor, action, path, { doc }) : null;
+    if (asked?.ok || (asked?.reason !== "document" && boardPageExempt(path, action, actor, team, page => noteKind(before, page)))) return { held: false };
     if (action === "edit" && before && after) {
       const j = judgeChange({
         before, after, actor, follows, members: team.memberSet,
