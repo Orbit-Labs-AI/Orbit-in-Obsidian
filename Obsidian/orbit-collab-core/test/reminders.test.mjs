@@ -219,6 +219,19 @@ test("listing again without a change of its inputs computes nothing, and a chang
   service.dispose();
 });
 
+test("a vote whose page is deleted is a to-do again as soon as Orbit has read that it was kept", async () => {
+  const f = fixture({ decisions: [decision("d1")], device: null, notify: true }), { plugins } = f.app.plugins;
+  let fact = null;
+  plugins["orbit-identity"] = { api: { version: 1, documentLifecycle: { version: 1, status: path => ({ state: "deleted", path }) }, references: { version: 1, ready: () => true, recordState: () => fact } } };
+  plugins["orbit-decisions"] = { api: { version: 1, documentBound: () => ({ path: "Notes/a.md", at: 1, by: "bob", commit: "" }) } };
+  const service = await started(new ReminderService(f.plugin)), listed = () => service.list().map(row => row.targetId);
+  assert.deepEqual(listed(), []);
+  fact = { state: "kept" };
+  f.app.workspace.trigger("orbit-references:changed", {});
+  assert.deepEqual(listed(), ["d1"]);
+  service.dispose();
+});
+
 test("a review to-do follows the reviewers, authors and round start without a journal change", async t => {
   const f = fixture({ device: null, notify: true });
   const page = { path: "Docs/Plan.md", state: "pending", round: 1, reviewers: ["bob"], authors: ["bob"] };
