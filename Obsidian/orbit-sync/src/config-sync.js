@@ -25,6 +25,7 @@ const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead, bytesForBlob,
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
 const { HeldFiles } = require("./held-files");
+const { MaintainerTerms, changesFrom, changesIn } = require("./maintainer-terms");
 
 const READ_RETRY_MS = [60000, 300000, 900000], RELOAD_QUIET_MS = 10000, READ_FAILED = Symbol("read failed");
 const SIGNERS_PIN = "orbit-sync/signers-pin.json", STATE_FILE = "config-state.json";
@@ -58,6 +59,10 @@ class ConfigSync {
     Object.assign(this, {
       plugin, app: plugin.app, sync: null, syncError: null, role: "unknown", roleAssumed: false,
       heldFiles: new HeldFiles(this),
+      terms: new MaintainerTerms({
+        git: () => this.git, maintainers: () => this.trustedMaintainers(), changed: () => this.teamSettingsChanged(),
+        failed: e => this.warnOnce("trust.terms-unreadable", { error: errTag(e) }),
+      }),
       gitignoreSeen: new Map(), failedPlugins: new Map(), login: null, sharedList: null, appearanceRestored: false, appearanceWrites: null,
       state: emptyState(), problems: new Map(), pending: new Map(), reloads: new Map(), captureTimers: new Map(), timers: new Set(),
       attempts: new SettingAttempts(MAX_ATTEMPTS), told: new Set(), selfWritten: new Map(), fileCache: new Map(), warned: new Set(),
@@ -496,18 +501,20 @@ class ConfigSync {
     if (epoch !== this.trustEpoch || head !== this.trustHeadOid) return chain;
     this.authorityMemo = { head, roster, value: chain };
     this._setProblem("maintainer-history", doubtful && t("This device cannot verify the first maintainer list in this history. The previous list is unchanged; ask a maintainer to check the vault history."));
-    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha);
+    if (chain.versions.length) this.adoptMaintainers(chain.maintainers, chain.versions[0].sha, changesIn(chain.versions));
+    else if (!chain.ambiguous && !chain.unsettled) void this.terms.follow(this.state.maintainerChanges ||= []);
     return chain;
   }
-  adoptMaintainers(list, root) {
+  adoptMaintainers(list, root, changes) {
     const next = [...list], changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
     this.authorityList = next;
     if (policy.stable(this.memo.maintainers) !== policy.stable(next)) { this.memo.maintainers = next; this.noteTrustMemo(); }
     const names = this.members().filter(m => next.includes(String(m.id).toLowerCase())).map(({ id, label }) => ({ id, label })), st = this.state;
-    if (policy.stable([st.maintainers, st.maintainerRoot, st.maintainerNames]) !== policy.stable([next, root, names])) {
-      Object.assign(st, { maintainers: next, maintainerRoot: root, maintainerNames: names });
+    if (policy.stable([st.maintainers, st.maintainerRoot, st.maintainerNames, st.maintainerChanges]) !== policy.stable([next, root, names, changes])) {
+      Object.assign(st, { maintainers: next, maintainerRoot: root, maintainerNames: names, maintainerChanges: changes });
       void this.saveState();
     }
+    void this.terms.follow(changes);
     if (changed) { this._forgetRules(); this.auditCache = undefined; this.teamSettingsChanged(); }
   }
 
@@ -682,7 +689,7 @@ class ConfigSync {
         const again = this.teamPath("sync.json");
         if (again !== p) { p = again; text = await readText(p); }
       }
-      if (this.git && this.authorityList === null) await this.trustAuthority();
+      if (this.git && (this.authorityList === null || !this.state.maintainerChanges)) await this.trustAuthority();
     } catch (e) { return unread(e); }
     if (text == null && who && !who.untracked && !who.sha) {
       const shallow = await this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false);
@@ -747,6 +754,7 @@ class ConfigSync {
       if (m) { this.login = m[1].toLowerCase(); this.resolveRole(); }
     } catch {}
   }
+  wroteAsMaintainer(login, line) { return this.terms.wrote(login, line); }
   maintainersLabel() { return this.trustedMaintainers().map(l => `@${l}`).join(", "); }
 
   get ruleFiles() {
@@ -835,7 +843,7 @@ class ConfigSync {
 
   _accessGuard(st, extra = null) {
     const actor = this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "";
-    return { rules: st.rules, admins: this.trustedMaintainers(), actor, key: st.key, ...extra };
+    return { rules: st.rules, admins: this.trustedMaintainers(), wroteAsAdmin: (login, line) => this.wroteAsMaintainer(login, line), actor, key: st.key, ...extra };
   }
   async _parseAccess(text) {
     const { enforce, rules } = parseEditRules(text, { privateFolder: (await this.privateFolder()) || "" });
@@ -846,6 +854,7 @@ class ConfigSync {
     if (this.role === "maintainer") return null;
     const st = await this.accessFile(), failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
     if (failed?.readError.unknown) return { rules: null, unknown: true, ...failed };
+    await this.terms.follow(this.state.maintainerChanges);
     return !st?.enforce ? (failed ? { rules: null, ...failed } : null) : this._accessGuard(st, failed);
   }
   async accessAudit() {
@@ -1854,6 +1863,7 @@ class ConfigSync {
     this.stateLoading ||= (async () => {
       const [st] = await Promise.all([this.loadState(), this.loadTrustMemo(), this.loadSignersPin(), this.held.open()]);
       this.state = st;
+      void this.terms.follow(st.maintainerChanges);
     })();
     await this.stateLoading;
   }
@@ -1863,7 +1873,7 @@ class ConfigSync {
     return v?.schema === 1
       ? { schema: 1, base: v.base || {}, reported: v.reported || {}, maintainers: Array.isArray(v.maintainers) ? v.maintainers : null,
         maintainerRoot: OID_RE.test(v.maintainerRoot || "") ? v.maintainerRoot.toLowerCase() : "",
-        maintainerNames: Array.isArray(v.maintainerNames) ? v.maintainerNames.filter(m => typeof m?.id === "string") : [], appearance: policy.normalizeAppearance(v.appearance) }
+        maintainerNames: Array.isArray(v.maintainerNames) ? v.maintainerNames.filter(m => typeof m?.id === "string") : [], maintainerChanges: changesFrom(v.maintainerChanges), appearance: policy.normalizeAppearance(v.appearance) }
       : emptyState();
   }
   async saveState() { try { await this.writeJson(this.stateFile, this.state); } catch (e) { console.error("Orbit Sync: state", e); } }

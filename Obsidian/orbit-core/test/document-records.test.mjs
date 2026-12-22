@@ -364,6 +364,19 @@ describe("telling the readers", () => {
     assert.equal(device.told.length, 2);
   });
 
+  it("every page is announced again when Orbit Sync learns what role somebody had when they wrote, and nothing is when it learns nothing new", async t => {
+    let role = null;
+    const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } }, files: Object.fromEntries(files({ carol: line("carol", 1, { permission: "owner" }) })) });
+    const { device, page } = await open(t, vault, "bob", { wroteAsAdmin: login => (login === "carol" ? role : false) });
+    const answers = () => { device.told.length = 0; device.emit("orbit-sync:team-settings"); return [page().permission, device.told]; };
+    assert.deepEqual(answers(), ["owner", []], "nobody can tell yet");
+    role = true;
+    assert.deepEqual(answers(), ["owner", [null]], "a maintainer then");
+    assert.deepEqual(answers(), ["owner", []]);
+    role = false;
+    assert.deepEqual(answers(), ["team", [null]], "a member then");
+  });
+
   it("a store that is closed before it could be read keeps nobody waiting, and a closed one writes and tells nothing", async t => {
     const vault = createVault({ pages: { [PLAN]: { Owner: "alice" } }, files: Object.fromEntries(files({ alice: restricted })) });
     vault.hooks.before = op => { if (op === "read") throw Object.assign(new Error("EIO"), { code: "EIO" }); };

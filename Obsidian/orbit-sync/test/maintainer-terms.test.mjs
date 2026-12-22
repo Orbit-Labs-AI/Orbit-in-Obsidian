@@ -1,0 +1,124 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { require, syncFile } from "./config-fixtures.mjs";
+import { SYNC, NOTE, device, joined, team } from "./team-device.mjs";
+
+const { signsIn } = require("../../orbit-core/collab/document-records");
+const { changesIn } = require("../src/maintainer-terms");
+const { scratchRepos } = require("./engine-helpers.cjs");
+const FOLDER = "Collaboration/records/tasks-db/2026-12", recordsOf = login => `${FOLDER}/${login}--one.jsonl`, STATE = ".obsidian/plugins/orbit-sync/config-state.json";
+const page = name => `Pages/${name}.md`, bodyOf = (owner = "alice") => `---\nAuthor: [alice]\nOwner: ${owner}\n---\n\nText\n`;
+let minute = 0;
+const at = () => new Date(Date.UTC(2026, 11, 1, 8, minute++)).toISOString();
+const line = (actor, name, patch, extra = {}) => `${JSON.stringify({ schema: 1, eventId: randomUUID(), kind: "doc-meta", op: "update", path: page(name), at: at(), seq: 1, actor, device: "one", patch, ...extra })}\n`;
+const sets = (actor, name, permission, extra) => line(actor, name, { permission }, extra);
+
+function carolsTeam(t, { maintainers = ["maint", "carol"], alices = "", carols = "", pages = {} } = {}) {
+  const s = team(t, { [SYNC]: syncFile(maintainers), ...Object.fromEntries(Object.entries(pages).map(([name, owner]) => [page(name), bodyOf(owner)])), ...(alices ? { [recordsOf("alice")]: alices } : {}) });
+  s.carol = s.clone("carol");
+  if (carols) s.commitAs(s.carol, "carol's records", { [recordsOf("carol")]: carols });
+  return s;
+}
+const names = (s, list) => s.commitAs(s.maint, `the maintainers are ${list}`, { [SYNC]: syncFile(list) });
+const adds = (s, dir, login, text) => fs.appendFileSync(path.join(s[dir], recordsOf(login)), text);
+async function heldWhenBobWrites(s, bob, pages, what) {
+  for (const name of pages) bob.write(page(name), (s.read(s.bob, page(name)) || bodyOf()).replace(/Text.*\n/, `Text by bob, ${what}\n`));
+  await bob.sync();
+  assert.deepEqual(pages.filter(name => !s.remoteText(page(name))?.includes(`by bob, ${what}`)).map(page), bob.held(), "what is not held is published");
+  return bob.held().map(file => path.basename(file, ".md"));
+}
+
+describe("what a maintainer wrote about a page keeps its weight when they hand the role on", () => {
+  it("a restriction, an opening and a hand-over stay as they were, on a device that saw it happen, after a restart and on a new device", async t => {
+    const s = carolsTeam(t, {
+      pages: { Closed: "alice", Opened: "alice", Given: "dave", Free: "alice" }, alices: sets("alice", "Opened", "owner") + sets("alice", "Given", "owner"),
+      carols: sets("carol", "Closed", "owner") + sets("carol", "Opened", "team") + line("carol", "Given", {}, { op: "owner", from: "alice", to: "dave" }),
+    });
+    const all = ["Closed", "Free", "Given", "Opened"], bob = await joined(s), [closed] = signsIn(s.read(s.carol, recordsOf("carol")));
+    assert.deepEqual(await heldWhenBobWrites(s, bob, all, "before"), ["Closed", "Given"]);
+    names(s, ["maint"]);
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, all, "after"), ["Closed", "Given"]);
+    bob.restart();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, all, "restarted"), ["Closed", "Given"]);
+    assert.deepEqual([bob.config.wroteAsMaintainer("carol", closed), bob.config.trustedMaintainers()], [true, ["maint"]]);
+    assert.deepEqual([bob.config.wroteAsMaintainer("maint", "a new line"), bob.config.wroteAsMaintainer("carol", "a new line"), bob.config.wroteAsMaintainer("bob", "a new line")], [true, null, false]);
+    const fresh = device(s, "bob", { folder: s.clone("new") });
+    await fresh.sync();
+    assert.equal(fresh.config.wroteAsMaintainer("carol", closed), true);
+  });
+
+  it("what they write afterwards opens nothing, whatever date it bears, and what a device wrote that had not heard of it yet still restricts", async t => {
+    const s = carolsTeam(t, { pages: { Locked: "alice", Offline: "alice", Early: "alice" }, alices: sets("alice", "Locked", "owner") + sets("alice", "Early", "owner"), carols: sets("carol", "Free", "team") }), bob = await joined(s);
+    adds(s, "carol", "carol", sets("carol", "Offline", "owner") + sets("carol", "Early", "team"));
+    s.git(s.carol, "commit", "-qam", "written offline");
+    names(s, ["maint"]);
+    s.git(s.carol, "pull", "-q", "--no-rebase", "--no-edit", "origin", "collab");
+    adds(s, "carol", "carol", sets("carol", "Locked", "team", { at: "2026-12-01T08:00:30.000Z" }));
+    s.git(s.carol, "commit", "-qam", "written afterwards");
+    s.git(s.carol, "push", "-q", "origin", "collab");
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Early", "Locked", "Offline"], "after"), ["Early", "Locked", "Offline"]);
+  });
+
+  it("a line that a member wrote gains no weight when they become a maintainer, and one they write then has it", async t => {
+    const s = carolsTeam(t, { maintainers: ["maint"], pages: { Locked: "alice", Free: "alice", Later: "alice" }, alices: sets("alice", "Locked", "owner"), carols: sets("carol", "Locked", "team") + sets("carol", "Free", "owner") }), bob = await joined(s);
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Free", "Later", "Locked"], "before"), ["Locked"]);
+    names(s, ["maint", "carol"]);
+    s.commitAs(s.carol, "as a maintainer", { [recordsOf("carol")]: s.read(s.carol, recordsOf("carol")) + sets("carol", "Later", "owner") });
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Free", "Later", "Locked"], "after"), ["Later", "Locked"]);
+  });
+
+  it("while Git cannot say what they had written, a page that they had opened waits, and it is asked again at the next sync", async t => {
+    const s = carolsTeam(t, { pages: { Opened: "alice" }, alices: sets("alice", "Opened", "owner"), carols: sets("carol", "Opened", "team") }), bob = await joined(s);
+    names(s, ["maint"]);
+    bob.faults.failing = args => args[0] === "ls-tree" && args.some(arg => arg.endsWith("tasks-db"));
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Opened"], "unread"), ["Opened"]);
+    bob.faults.failing = null;
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Opened"], "read"), []);
+  });
+
+  it("a device whose record of the maintainers was written before this rule learns it at the first sync, although no team file changed", async t => {
+    const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), bob = await joined(s);
+    names(s, ["maint"]);
+    await bob.sync();
+    const file = path.join(s.bob, STATE), { maintainerChanges, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepEqual(maintainerChanges, [{ commit: s.git(s.maint, "rev-parse", "HEAD").trim(), roles: { carol: true } }]);
+    for (const value of [undefined, "damaged", [{ commit: "x", roles: {} }]]) {
+      fs.writeFileSync(file, JSON.stringify({ ...older, maintainerChanges: value }));
+      bob.restart();
+      assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed"], String(value)), ["Closed"]);
+      assert.equal(bob.config.wroteAsMaintainer("carol", signsIn(s.read(s.carol, recordsOf("carol")))[0]), true);
+    }
+  });
+
+  it("a team whose list never changed asks Git for nothing, and in a vault without maintainers nobody ever was one", async t => {
+    const s = carolsTeam(t, { pages: { Closed: "alice" }, carols: sets("carol", "Closed", "owner") }), bob = await joined(s);
+    s.commitAs(s.maint, "another setting", { [SYNC]: syncFile(["maint", "carol"], { dataview: { policy: "local" } }) });
+    await bob.sync();
+    assert.deepEqual(await heldWhenBobWrites(s, bob, ["Closed"], "now"), ["Closed"]);
+    assert.deepEqual(bob.calls.filter(args => args[0] === "ls-tree" && args.some(arg => String(arg).endsWith("tasks-db"))), []);
+    const alone = scratchRepos("orbit-no-team-"), solo = device(alone, "bob");
+    t.after(alone.cleanup);
+    solo.write(NOTE, "text\n");
+    await solo.sync();
+    assert.equal(solo.config.wroteAsMaintainer("bob", "a line"), false);
+  });
+});
+
+describe("how the list of maintainers changed", () => {
+  const version = (sha, maintainers, ...before) => ({ sha, maintainers, before });
+
+  it("names at each version only those whose role ended or began there, with the role they had until then", () => {
+    assert.deepEqual(changesIn([version("a", ["maint", "carol"]), version("b", ["maint", "dave"], ["maint", "carol"]), version("c", ["maint", "dave"], ["maint", "dave"])]), [{ commit: "b", roles: { dave: false, carol: true } }]);
+  });
+
+  it("does not guess the role of somebody whom only one of two joined histories names", () => {
+    assert.deepEqual(changesIn([version("m", ["maint", "dave"], ["maint", "carol"], ["maint", "dave"])]), [{ commit: "m", roles: { dave: null, carol: null } }]);
+  });
+});

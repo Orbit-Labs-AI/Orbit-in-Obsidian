@@ -56,7 +56,7 @@ class DocumentStore {
     this.records = createDocumentRecords({
       exists: path => Boolean(app.vault.getAbstractFileByPath?.(path)),
       moves: { trail: (path, seen) => this.moves?.trail(path, seen) || [path], leftFrom: path => this.moves?.leftFrom(path) || null },
-      isAdmin: login => this.isAdmin(login),
+      wroteAsAdmin: line => this.wroteAsAdmin(line),
     });
   }
   get pages() { return (this._pages ||= factsMod().pageFacts(this.app, path => this.app.workspace?.trigger?.(DOCUMENTS_CHANGED, { paths: [path] }))); }
@@ -66,6 +66,7 @@ class DocumentStore {
   get actor() { try { const login = this.host.actor?.(); return validLogin(login) ? login : ""; } catch { return ""; } }
   get state() { return this.complete && this.host.adminsKnown?.() !== false ? "ready" : "loading"; }
   isAdmin(login) { try { return this.host.isAdmin?.(login) === true; } catch { return false; } }
+  wroteAsAdmin({ actor, sign }) { return typeof this.host.wroteAsAdmin === "function" ? this.host.wroteAsAdmin(actor, sign) : this.isAdmin(actor); }
   warn(event, data) { try { this.host.logger?.warn?.(event, data); } catch {} }
   stamp(actor) { return { actor, device: textOf(this.host.device?.()), eventId: newId(), seq: ++this.seq, now: Date.now() }; }
   run(task) {
@@ -102,9 +103,13 @@ class DocumentStore {
     });
     on(workspace, "orbit-moves:changed", () => this.placesChanged());
     on(workspace, "orbit-store:changed", () => { if (this.folder && this.folder !== this.root) void this.reload(); });
-    on(workspace, "orbit-identity:changed", () => {
+    const judgeAgain = () => {
       if (this.rights !== this.rightsNow()) this.shown = this.rights = null;
       this.announce();
+    };
+    on(workspace, "orbit-sync:team-settings", judgeAgain);
+    on(workspace, "orbit-identity:changed", () => {
+      judgeAgain();
       if (this.owed.length) void this.run(() => this.payOwed());
     });
     this.placesChanged();
