@@ -8,6 +8,8 @@ test("focus and reconnection defer list and branch checks until the Project tab 
   const h = await createViewEnv({ tab: "issues", repos: { [repo]: { issues: [issue(repo, 1)] } } });
   t.after(() => h.close());
   h.plugin.openViews = () => [h.view];
+  const later = Date.now() + 120_000;
+  t.mock.method(Date, "now", () => later);
   h.fake.reset();
   h.env.setHidden(true);
   const panel = h.view.panels.get("issues"), status = panel.status.bind(panel);

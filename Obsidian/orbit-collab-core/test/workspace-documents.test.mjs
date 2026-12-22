@@ -113,13 +113,23 @@ describe("while a page's permission cannot be told yet", () => {
   it("no change is recorded in the task history when the records arrive late", async t => {
     const { devices: [alice] } = await team(t, { [PLAN]: page(BODY.replaceAll("@bob", "@alice")) }, ["alice"]);
     await change(alice, PLAN, { priority: "high" });
+    const priorities = () => items(alice).map(record => record.values.priority);
+    assert.deepEqual(priorities(), ["high", "high"]);
     await alice.workspace.quiet();
     await alice.workspace.flushHistory();
     await alice.workspace.writeSourceCache();
     const history = () => alice.paths("Collaboration/log/history").map(path => alice.textOf(path)), before = history();
-    await withoutRecords(alice, async () => { await started(alice, { documents: false }); await settled(alice); });
+    assert.ok(before.length, "the page already has a history");
+    await withoutRecords(alice, async () => {
+      await started(alice, { documents: false });
+      await settled(alice);
+      await alice.workspace.flushHistory();
+      assert.deepEqual(priorities(), ["high", "high"]);
+      assert.deepEqual(history(), before);
+    });
     await alice.documents.taskStoreOf(alice.app).reload();
     await settled(alice);
+    assert.deepEqual(priorities(), ["high", "high"]);
     await alice.workspace.quiet();
     await alice.workspace.flushHistory();
     assert.deepEqual(history(), before);

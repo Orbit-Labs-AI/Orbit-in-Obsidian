@@ -161,7 +161,7 @@ Notes rarely stand alone—each document links to tasks, decisions, reviews, com
 - **Dated archive folders with recorded origin**: Confirmed archive actions move selected notes and chosen exclusive attachments into dated archive folders (such as `Archive/YYYY-MM/`) while recording original paths and related actions in lifecycle logs, immediately removing archived files from every plugin's active scan scope.
 - **One-step full restore**: Right-click an archived note or folder (**Restore with what went with it…**) or run `Orbit Identity: Restore this archived document with what went with it` to preview every item returning to its original location and restore the entire bundle in one confirmation.
 - **Retry and dangling-reference settlement**: Every lifecycle operation receives a unique operation ID supporting interrupted retries (`lifecycle.retry`) and dangling-reference cleanup (`lifecycle.settle` / `lifecycle.collect`).
-- **Cross-commit rename tracking (`PathMoves`)**: A device-local Git move index (`moves-index`) paired with document lifecycle records keeps comments, edit timelines, reviews, and task links attached even when notes move or rename outside Obsidian.
+- **Cross-commit rename tracking (`PathMoves`)**: A device-local Git move index (`moves-index`) paired with document lifecycle records keeps comments, edit timelines, reviews, and task links attached even when notes move or rename outside Obsidian. A note that is cut and pasted elsewhere within the hour counts as moved on every device, and a link to a note that reuses an earlier note's name never jumps to that earlier note.
 
 ### Document Change History View (ChangesView)
 
