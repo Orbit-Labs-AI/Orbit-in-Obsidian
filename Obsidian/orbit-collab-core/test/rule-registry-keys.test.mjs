@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { layerOf, plantedTree, sourceTree } from "./helpers/import-graph.mjs";
-import { checkSites, isName, isPunct, javaScriptOf, literalText, sourceFiles } from "./helpers/source-walk.mjs";
+import { checkSites, isName, isPunct, javaScriptOf, literalText, rootOf, sourceFiles } from "./helpers/source-walk.mjs";
 
 const KEY_OWNER_RULE = "One module owns a registry key and writes out its Symbol.for(...) name; every other module gets the key, or what stands under it, from the owner.";
 const INSTALLED_SYNC_REGISTRY_KEYS = Object.freeze([
@@ -25,6 +25,11 @@ export function registryKeys(model) {
   return keys;
 }
 
+function byOwnership(key) {
+  const strangerTo = rel => (key.startsWith(rootOf(rel)) || key.startsWith(`orbit-${rootOf(rel)}`) ? 0 : 1);
+  return (left, right) => layerOf(left.file) - layerOf(right.file) || strangerTo(left.file) - strangerTo(right.file) || left.file.localeCompare(right.file);
+}
+
 function keyOwnerSites(tree) {
   const uses = new Map();
   for (const site of tree.files.flatMap(rel => registryKeys(tree.modelOf(rel)))) {
@@ -32,7 +37,7 @@ function keyOwnerSites(tree) {
     if (!uses.get(site.key).has(site.file)) uses.get(site.key).set(site.file, site);
   }
   return [...uses].flatMap(([key, byFile]) => {
-    const [owner, ...others] = [...byFile.values()].sort((left, right) => layerOf(left.file) - layerOf(right.file) || left.file.localeCompare(right.file));
+    const [owner, ...others] = [...byFile.values()].sort(byOwnership(key));
     return others.map(({ file, line }) => ({ file, line, key: `Symbol.for("${key}")`, note: `belongs to ${owner.file}` }));
   });
 }
@@ -49,16 +54,19 @@ describe("registry keys that plugins of two builds share", () => {
     assert.deepEqual(registryKeys(planted).map(site => `${site.line} ${site.key}`), ["1 orbit-sync.locks", "2 orbit-diagrams.live"]);
   });
 
-  it("the check finds a planted key in a second module, names the module of the earliest layer as its owner, and passes a key that one module writes twice", () => {
+  it("the check finds a planted key in a second module, names the module of the earliest layer or of the plugin in the key's name as its owner, and passes a key that one module writes twice", () => {
     const tree = plantedTree({
       "orbit-board/src/a.js": "const SHARED = Symbol.for(\"orbit.planted\");",
       "orbit-core/collab/b.js": "const SHARED = Symbol.for('orbit.planted');",
       "orbit-core/runtime/z.js": "const SHARED = Symbol.for(\"orbit.planted\");",
       "orbit-sync/src/c.js": "const LOCKS = Symbol.for(\"orbit-sync.planted\");\nconst again = () => Symbol.for(\"orbit-sync.planted\");",
+      "orbit-comments/src/d.js": "const LIVE = Symbol.for(\"orbit-diagrams.planted\");",
+      "diagrams/src/e.js": "const LIVE = Symbol.for(\"orbit-diagrams.planted\");",
     });
     assert.deepEqual(keyOwnerSites(tree), [
       { file: "orbit-core/collab/b.js", line: 1, key: "Symbol.for(\"orbit.planted\")", note: "belongs to orbit-core/runtime/z.js" },
       { file: "orbit-board/src/a.js", line: 1, key: "Symbol.for(\"orbit.planted\")", note: "belongs to orbit-core/runtime/z.js" },
+      { file: "orbit-comments/src/d.js", line: 1, key: "Symbol.for(\"orbit-diagrams.planted\")", note: "belongs to diagrams/src/e.js" },
     ]);
   });
 
