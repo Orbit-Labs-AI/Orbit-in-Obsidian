@@ -156,8 +156,8 @@ function mergeHunk(hunk, following) {
 }
 
 function linePlan(texts, words = true) {
-  const written = texts.map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`));
-  const numbers = words ? new ListNumbers(written) : null, lists = numbers?.lists ?? written, alignment = new LineAlignment(lists, written);
+  const written = texts.map(lines), ended = texts.map(text => lines(text === "" || text.endsWith("\n") ? text : `${text}\n`));
+  const numbers = words ? new ListNumbers(ended) : null, lists = numbers?.lists ?? ended, alignment = new LineAlignment(lists, ended, written);
   return { written, numbers, lists, alignment, pieces: split(lists, alignment.maps, i => alignment.unchanged(i)) };
 }
 
@@ -198,7 +198,7 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
   }
   const done = numbers?.finish(text, conflicts, origins.flat()) ?? { text, conflicts };
   const size = ours !== "" && !ours.endsWith("\n") && done.text.endsWith("\n") ? done.text.length - 1 : done.text.length;
-  return { text: done.text.slice(0, size), conflicts: done.conflicts.map(entry => ({ ...entry, to: Math.min(entry.to, size) })) };
+  return { text: done.text.slice(0, size), conflicts: done.conflicts.map(entry => { const to = Math.min(entry.to, size); return { ...entry, to, ours: done.text.slice(entry.from, to) }; }) };
 }
 
 module.exports = { mergeText, crossesSection };
