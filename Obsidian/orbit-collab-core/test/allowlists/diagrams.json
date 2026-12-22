@@ -4,31 +4,9 @@
       "createEl(\"button\")"
     ]
   },
-  "import-cycle": {
-    "diagrams/src/folder-map.js": [
-      "requires ./heatmap",
-      "requires ./plugin"
-    ],
-    "diagrams/src/heatmap.js": [
-      "requires ./plugin"
-    ],
-    "diagrams/src/mermaid-config.js": [
-      "requires ./plugin"
-    ],
-    "diagrams/src/plugin.js": [
-      "requires ./folder-map",
-      "requires ./heatmap",
-      "requires ./mermaid-config"
-    ]
-  },
   "layout-ready-call": {
     "diagrams/src/plugin.js": [
       "DiagramsPlugin.onload: onLayoutReady("
-    ]
-  },
-  "module-size": {
-    "diagrams/src/plugin.js": [
-      "more than 1000 lines"
     ]
   },
   "private-control-style": {

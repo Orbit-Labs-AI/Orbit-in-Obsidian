@@ -1,7 +1,9 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { Journal, newId, ROOT } = require("../core");
+const { Journal } = require("../../orbit-core/collab/journal");
+const { newId } = require("../../orbit-core/runtime/ids");
+const ROOT = require("../../orbit-core/collab/core-constants").ROOT_OF();
 function fixture(externalTask = () => null) {
   let actor = "alice";
   const files = new Map(), folders = new Set();

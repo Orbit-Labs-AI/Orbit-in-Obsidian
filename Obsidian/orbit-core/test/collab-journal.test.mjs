@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const core = require("../collab/core.js");
+const { Journal } = require("../collab/journal.js");
+const { newId } = require("../runtime/ids.js");
 const layout = require("../collab/store-layout.js");
 const vaultPaths = require("../collab/vault-paths.js");
 
@@ -75,12 +76,7 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
     assert.equal(layout.layoutOf(app), 2);
   });
 
-  it("exposes split core barrel exports and skips malformed purged receipts without blocking (V2-ARCH-02, V3-34)", async () => {
-    assert.equal(typeof core.Journal, "function");
-    assert.equal(typeof core.parseDecisionBlock, "function");
-    assert.equal(typeof core.packIndex, "function");
-    assert.ok(core.ROOT);
-
+  it("skips malformed purged receipts without blocking (V3-34)", async () => {
     const warnings = [];
     const badPath = "Collaboration/log/purged/not-valid-name.json";
     const badContentPath = "Collaboration/log/purged/11111111-1111-4111-8111-111111111111.json";
@@ -92,7 +88,7 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
 
     layout.setStoreRoot("Collaboration");
     layout.setLayout(2);
-    const journal = new core.Journal({
+    const journal = new Journal({
       adapter,
       actor: "alice",
       checkIgnore: async () => false,
@@ -151,18 +147,18 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       layout.setStoreRoot("Collaboration");
       layout.setLayout(2);
 
-      const taskId = core.newId();
-      const j1 = new core.Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
+      const taskId = newId();
+      const j1 = new Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
       await j1.load();
       for (let i = 0; i < 20; i++) {
-        await j1.mutate("comment", core.newId(), {
+        await j1.mutate("comment", newId(), {
           taskId, text: `Comment ${i}`, deleted: false,
         });
       }
       await j1.dispose();
 
       reads.length = 0;
-      const j2 = new core.Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
+      const j2 = new Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
       await j2.load();
       assert.equal(reads.length, 0);
       assert.equal(j2.looseFiles.size, 20);

@@ -70,6 +70,27 @@ describe("what Orbit Sync commits is byte for byte what it checked", () => {
     });
   });
 
+  it("a file that another program locks, changed here and by the team, holds up nothing else and loses neither version", { skip: process.platform === "win32" || process.getuid() === 0 }, async t => {
+    const sheet = "data/计划.xlsx", note = "note.md";
+    const team = await createTeam(t, { devices: ["bob"], files: { "README.md": "init\n", [sheet]: "v0\n", [note]: "a\n" } }), bob = team.device("bob"), file = path.join(bob.folder, sheet);
+    await bob.sync();
+    bob.write(sheet, "bob\n");
+    fs.chmodSync(file, 0o000);
+    bob.faults.fail("rename", { path: sheet, times: Infinity, code: "EBUSY" });
+    bob.write(note, "a\nbob\n");
+    team.lab.push("maint", { [sheet]: "team\n", "README.md": "by the team\n" });
+    for (const reason of ["change", "timer", "manual"]) assert.equal((await bob.sync(reason)).state, "synced", `${bob.status().message} ${bob.status().detail}`);
+    assert.deepEqual([team.lab.remoteText(note), team.lab.remoteText(sheet), bob.text("README.md")], ["a\nbob\n", "team\n", "by the team\n"]);
+    assert.ok(bob.status().skipped.some(item => item.path === sheet));
+    bob.faults.clear();
+    fs.chmodSync(file, 0o644);
+    bob.engine.touch(sheet);
+    for (const reason of ["change", "manual"]) await bob.sync(reason);
+    const kept = [...bob.paths().map(name => bob.text(name)), ...team.lab.remotePaths().map(name => team.lab.remoteText(name))].join("\n");
+    for (const version of ["bob", "team"]) assert.ok(kept.includes(version) || kept.includes(Buffer.from(`${version}\n`).toString("base64")), `${version}'s version of the sheet is kept`);
+    assert.deepEqual(bob.status().skipped, []);
+  });
+
   it("a note that turns into a link while Sync commits is never shared as a link", { skip: process.platform === "win32" }, async t => {
     const note = n => `notes/${n}.md`;
     const team = await createTeam(t, { devices: ["bob"], files: { "README.md": "init\n", ...numbered(note, "old\n") } }), bob = team.device("bob");

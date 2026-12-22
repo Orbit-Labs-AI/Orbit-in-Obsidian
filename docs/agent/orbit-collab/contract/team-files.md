@@ -1,0 +1,267 @@
+---
+added: 2026-12-23
+---
+
+# Team files
+
+English | [简体中文](team-files.zh-CN.md)
+
+What only the maintainers change in a shared vault: the team's settings, plugins, rules and sidebars. On every device Orbit Sync decides whose version of such a file counts, and what happens to a change that may not go out. Who may do what in all plugins stands on the page `rights`. The [guide](../../../human/en-US/orbit-collab/maintainers.md) explains the work of a maintainer.
+
+Source: `Obsidian/orbit-sync/src/config-policy.js`, `Obsidian/orbit-sync/src/config-sync.js`, `Obsidian/orbit-sync/src/config-publish.js`, `Obsidian/orbit-sync/src/held-files.js`, `Obsidian/orbit-sync/src/trust.js`, `Obsidian/orbit-sync/src/engine.js`, `Obsidian/orbit-sync/src/engine-access.js`, `Obsidian/orbit-sync/src/access-guard.js`, `Obsidian/orbit-sync/src/layout-sync.js`, `Obsidian/orbit-core/collab/team-rules.js`
+
+## Records
+
+These files belong to the team. `<config>` is Obsidian's folder, usually `.obsidian`. `Tools` may be spelled as in the [table of agent folders](store.md#agent-folders).
+
+| File | Holds | Written by |
+| --- | --- | --- |
+| `Tools/obsidian/sync.json` | The maintainers; what each plugin shares; views for the start | A maintainer, by hand |
+| `Tools/obsidian/plugins/<id>.json` | The shared settings of a plugin | Orbit Sync on a maintainer's device |
+| `Tools/obsidian/layout.json` | The sidebars and the ribbon | Orbit Sync on a maintainer's device |
+| `Tools/obsidian/protection.json` | Protected paths; the private folder | A maintainer, by hand |
+| `Tools/obsidian/access.json` | Owners and edit rules of folders, see `rights` | Orbit Identity, for a maintainer |
+| `Tools/obsidian/projects.json` | The [bindings](projects.md#bindings) of Orbit Projects | Orbit Projects, for a maintainer |
+| `Tools/obsidian/registries.json` | Lists of files that Orbit keeps current, see `lifecycle` | A maintainer, by hand |
+| `Tools/obsidian/collaboration-plugins.json`, `Tools/obsidian/team-plugins.json` | The approved builds | A maintainer, by hand or with a script |
+| `Tools/obsidian/allowed_signers` | The maintainers' SSH keys | A maintainer, by hand |
+| `app.json`, `appearance.json`, `core-plugins.json`, `community-plugins.json` in `<config>` | Obsidian's settings; the plugins in use | Obsidian on a maintainer's device |
+| `plugins/<id>/`, `themes/<name>/`, `snippets/<name>.css` in `<config>` | Builds, the theme, the snippets | A maintainer's device |
+| `.gitattributes`, in any folder | How Git treats files | A maintainer, by hand |
+
+These files stay on the device:
+
+| File | Holds | Goes |
+| --- | --- | --- |
+| `config-state.json` in Orbit Sync's plugin folder | The maintainers this device knows; the shared settings as last agreed; the member's own appearance | Never |
+| `.git/orbit-sync/trust-cache.json` | What this device has checked | When it no longer fits; it is built again |
+| `.git/orbit-sync/signers-pin.json` | Which `allowed_signers` this device trusts | Never |
+| `.git/orbit-sync/held-config.json` | Settings and builds that are [kept back](#what-a-device-keeps-back) | Entry by entry |
+| `.git/orbit-sync/protection-last.json`, `.git/orbit-sync/access-last.json` | The rules read last, on a member's device | Never |
+| `.git/orbit-sync/kept/<UTC time>/<path>` | Versions that were put aside | At a clean-up, after 30 days |
+| `.git/orbit-sync/held-merges.json`, `.git/orbit-sync/held-since.json` | [Held changes](#held-changes): what is still to be merged; since when | With the held change |
+| `.git/orbit-sync/access-audit.json` | How far the [audit](#the-audit) has come and what it found | Never |
+| `.git/orbit-sync/private-moves.jsonl` | What moved to the private folder | Above 1 MiB, the oldest lines at a clean-up |
+
+## Whose version counts
+
+1. The maintainers are the GitHub logins in `maintainers` of `sync.json`; everybody else is a member. Orbit Identity names the login of the device. Without it, a GitHub noreply address in Git's `user.email` does.
+2. A version of a team file counts when its author was a maintainer at that point of the history. The list comes from the commits before it, never from the working copy. What a maintainer wrote still counts after they have left the list.
+3. The first `sync.json` counts when it names its own author. A device remembers this beginning. Another one, for example of a second vault that is merged in, changes nothing there.
+4. To take somebody on or off, a maintainer commits `sync.json`. A merge adds nobody who is on neither side and removes nobody who is on both. Where the sides differ, its text decides, but somebody whom another maintainer took off does not come back with a late change. If two versions have nobody in common, everybody they name is in charge until one of them saves the right list.
+5. A merge approves nothing that a member wrote, also when a maintainer's device merges by itself. A maintainer who merges a member's branch and rewrites the file in that merge approves it, unless both sides had changed the file.
+6. When a member has changed a team file, every device goes on with the last version that counts. A maintainer's device also brings that version back for the team, at most 3 times for a file and session. Only `allowed_signers` and the lists of approved builds stay as the member wrote them, without effect. A maintainer who then changes such a file approves all that stands in it.
+7. On a maintainer's device the file on the disk counts, so an edit applies there before it is committed.
+8. An invalid `sync.json`, or one with a newer `schema`, leaves the maintainers as they were. No shared setting is applied until it can be read again.
+9. If a device cannot verify the first list, because the history was replaced or a shallow clone ends before it, the maintainers it knows stay in charge and the rules read last stay in force. A device that knows nobody applies no setting. For it the committed rules and the list `FALLBACK` can only forbid: a change that they restrict and a new top-level folder wait, other notes sync, and the status says once what to do.
+10. While the login is unknown, changes of team files and protected paths wait. After at most 2 minutes the team settings apply all the same; the changes go on waiting.
+11. Without `sync.json` there are no maintainers. Then `protection.json` and `access.json` have no effect, and nobody checks who changed `<config>`.
+
+## Signatures
+
+1. While `allowed_signers` lists a key, a maintainer's change of a team file counts only with an SSH signature by a listed key. The line of that key names the author by e-mail address, login or GitHub noreply address.
+2. Any other signature counts as none, also the one that GitHub gives to a commit made on its web pages. An unsigned change in a maintainer's name has no effect, but no device takes it back for the team. The notice says that the signature is missing.
+3. Each device pins the version of `allowed_signers` that it trusts. A later version counts there only if it follows the pinned one and a key of the version in force has signed it; then the pin moves on. A key that was removed signs nothing more.
+4. What maintainers committed before the first pinned version needs no signature.
+
+| `how` | The pin comes from |
+| --- | --- |
+| `first-use` | The only first version by a maintainer, on a device without a pin |
+| `activation` | The first version, which this maintainer's device has signed itself |
+| `advance` | A fingerprint that the member entered beforehand |
+| `confirmed` | A version that the member chose |
+| `advanced` | A signed change of the version pinned before |
+
+5. If a device cannot choose, no maintainer's change after the start of the signatures counts there until the member confirms a key; notes go on syncing. This is so when unrelated first versions stand side by side (`ambiguous`), when no version lists the pinned key (`unmatched`), and when the pinned version or the pin itself cannot be read (`missing`).
+6. On a maintainer's device Orbit Sync signs its commits when the team requires it, when it cannot find out, or when `commit.gpgsign` is set. If Git cannot sign, changes of team files stay on the device and notes go out. `allowed_signers` itself goes out only with a signature.
+
+## Shared settings
+
+```json
+{
+  "schema": 1,
+  "maintainers": ["alice", "bob"],
+  "plugins": {
+    "orbit-board": { "policy": "shared", "local": ["layout.width"] },
+    "orbit-sync": { "policy": "keys", "keys": ["remoteHeadProbe"] },
+    "obsidian-git": { "policy": "local", "defaults": { "autoPullOnBoot": false } }
+  },
+  "startup": [{ "view": "orbit-notify-inbox", "place": "right" }, { "file": "Home.md" }]
+}
+```
+
+| `policy` | The team shares |
+| --- | --- |
+| `shared` | Every setting except those under `local` |
+| `keys` | Only the settings under `keys` |
+| `local` | Nothing, as for a plugin that is not named |
+
+1. `keys` and `local` name settings by their path, with dots. `defaults` fill in what a device has not set, with every `policy`.
+2. A setting that a maintainer changes on their device goes into `plugins/<id>.json` and out with the next commit. Changes of two maintainers are joined field by field; a list counts as one value.
+3. On a member's device the shared values go into the plugin's `data.json`, and what a maintainer removed goes. Settings that are not shared stay. A shared setting that the member changes goes back, and a notice says so. `data.json` itself is never committed.
+4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
+5. A plugin with `onExternalSettingsChange()` takes the settings at once. Any other is loaded again, as for a [new build](#builds).
+6. When a plugin has changed a value back 3 times within an hour, Orbit Sync leaves this setting alone and names it.
+7. A settings file that is no valid JSON stays as it is, here and in the vault.
+8. The views and files in `startup` open once in a session, if they are not open. `{login}` and `{alias}` stand for the member.
+
+## Obsidian's own settings
+
+| In `<config>` | On a member's device |
+| --- | --- |
+| `app.json`, `core-plugins.json` | The team's version. A change is undone, without a copy; a notice names the file |
+| `community-plugins.json` | The same. Orbit Sync turns on what the list names and turns off every other plugin but itself |
+| `appearance.json` | The team's version with the member's own changes on top. **Use the team's appearance** drops them |
+| `types.json` | Everybody may change it |
+| A theme or snippet of the member's own | Stays on the device. The team shares the active theme and the snippets that are on |
+| Anything else, such as `hotkeys.json` and `workspace.json` | Never leaves a device, not even a maintainer's |
+
+1. On a maintainer's device Orbit Sync keeps a block in `.gitignore` that lets just these files through. The text around it stays.
+2. If the same change comes back 3 times within 10 minutes, Orbit Sync stops undoing it for up to 10 minutes.
+3. A member's `.gitattributes` goes to the kept folder, and the team's version comes back.
+
+## Builds
+
+A build is the `main.js`, `manifest.json` and `styles.css` of a plugin. The two lists of approved builds have the same form; only `assets`, the SHA-256 of each file, counts:
+
+```json
+{
+  "schema": 1,
+  "plugins": {
+    "orbit-board": {
+      "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" }
+    }
+  }
+}
+```
+
+1. A device takes a pulled build when a maintainer wrote it and, if a list names the plugin, every file matches.
+2. From a maintainer's device go only builds of plugins in `community-plugins.json`, and Orbit Sync itself. A build of a listed plugin waits until the list names exactly these files. Meanwhile a change of its entry in the list waits, too, so both leave together.
+3. No older build of a listed plugin goes out by accident: when its files all come from one earlier commit, a maintainer's device puts the approved ones back. To go back to an older build, change its files and the list together.
+4. A new build is loaded when nobody is disturbed: 5 seconds without a key or a click, no dialog, menu or unsent text, no sync and no other work that holds Orbit Sync. A plugin whose view is in front or that has unsaved work waits. One plugin follows the other, Orbit Identity first and Orbit Sync last.
+5. If a new build does not start, the one that ran before comes back, on this device only, until the next update or another version of Obsidian.
+6. Orbit Sync's own update waits beside the running build and is written right before its reload, or at the next start.
+7. A plugin that does not answer within 30 seconds is named, and the others go on.
+
+## What a device keeps back
+
+A device can keep a version of a setting or build that differs from the team's. `held-config.json` says why:
+
+| Reason | When | The device keeps | Ends when |
+| --- | --- | --- | --- |
+| `untrusted` | No maintainer wrote the new version | The maintainers' last version | A maintainer commits one |
+| `manifest` | The list of builds names other files | The build it ran, else the listed one | List and files agree |
+| `unverified` | Git cannot say who wrote it | The version from before the pull | The check succeeds |
+| `load-failed` | The build does not start here | The build it ran | The next update comes, or another version of Obsidian runs |
+| `waiting` | It is Orbit Sync's own update | The running build | Orbit Sync loads again |
+
+1. Each entry is judged again at the start, at every sync and after every pull, so it ends by itself.
+2. A kept file is neither committed nor undone. The status lists it under **Not synced**.
+3. Of a plugin file that no maintainer ever committed, the device keeps the version it had, also when Git did not know the file yet. If the file is new to the device, it moves to the kept folder, so that Obsidian cannot load it. Any other file of this kind stays where it is, neither applied nor shared.
+4. A failed check deletes no file, turns off no plugin that runs and stops no note.
+5. A change that a maintainer makes to a kept file on their own device wins: a build goes out, a setting is merged with the team's newer version.
+6. While `held-config.json` cannot be read or saved, changes of settings and builds wait and notes go out. A damaged one is renamed, and the device checks the team files once more.
+
+## Protected paths
+
+```json
+{
+  "schema": 1,
+  "paths": ["AGENTS.md", "Guides/", "Memory/", "Tools/"],
+  "allow": ["Memory/Members/{login}/"],
+  "topLevel": true,
+  "gitHook": false,
+  "privateFolder": "私有"
+}
+```
+
+`paths` and `allow` each hold at most 200 entries of at most 200 characters. An entry that ends in `/` is a folder with everything below it, any other entry one file. Letter case does not count. `{login}` in `allow` stands for the member's login; while it is unknown, such an entry allows nothing. A path is protected when an entry of `paths` matches it and none of `allow` does.
+
+1. On a maintainer's device nothing is protected.
+2. On a member's device a change to a protected path is never committed. Orbit Sync copies the member's version to the kept folder and then brings the committed version back. A new file in a protected place moves to the kept folder.
+3. When the copy fails, or the file changes meanwhile, the file stays as it is, uncommitted, until the next sync.
+4. While Git cannot read the rules, those read last apply, also after a restart. If the file is damaged or has a newer `schema`, the maintainers' newest version that can be read applies. Without any, the built-in list `FALLBACK` does. In all these cases changes to protected paths wait where they are: not committed, not restored.
+5. No `protection.json` means no protection. Rules that Git could not read are read again after 1 minute, then after 5, then every 15.
+6. A file that was restored 3 times within 10 minutes, or that comes back with a text this device has restored before, stays uncommitted until the committed version changes. Otherwise a tool that keeps writing the file would fill the kept folder.
+7. With `topLevel`, a member's new file or folder at the top of the vault stays uncommitted, and a top-level folder that a member deleted or renamed comes back.
+8. When a member moves a file to a place where it may not go, the file comes back at its old place as well.
+9. With `gitHook`, a `pre-commit` hook on members' devices refuses a `git commit` that touches a protected path or, with `topLevel`, adds something at the top. Merges, cherry-picks and reverts pass, because they carry other people's changes, and so does a commit under a maintainer's address. A hook that somebody else installed stays, and so does a set `core.hooksPath`.
+
+## The private folder
+
+1. `私有` at the top of the vault never leaves a device, whatever `.gitignore` says, nor does the folder that `privateFolder` names. While no version of the rules can be read, new files in a top-level folder that the team does not have wait, because it may be the private one.
+2. With `privateFolder`, Orbit Sync moves files that Git ignores to `<privateFolder>/<path>`, so that they do not stay behind when the team moves a folder. It looks for them at the start, after a pull that deletes files, and at **Sync now**. It only renames, and only to a place that Git ignores.
+3. Keys and `.env` files, hidden files, `node_modules` and the like, and temporary files of other programs stay. A file that is open waits 5 minutes.
+4. A folder that holds only system files afterwards is removed.
+5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
+
+## Held changes
+
+While `access.json` has `enforce` on, a member's device commits only what the member may change. The page `rights` says who may change what. The rest is held:
+
+1. The file stays exactly as the member wrote it and is left out of the commit. Every sync judges it again, so it goes out by itself once the member has the right or `enforce` is off.
+2. Folder rules count, and so do the permission and the editors of a page, as the committed records have them. Both ends of a move are held together, as one change.
+3. The [store](store.md) is not judged, except that a device cannot change the page records of another member. The attachment index `Attachments/清单.json` is not judged either.
+4. A change goes out all the same when each difference is one of these:
+
+| Change | Condition |
+| --- | --- |
+| A decision block put in or taken out | The decision is the member's own. Whoever deleted the decision can take the block out, too |
+| A step of a review | The review would take this step from this member |
+| Links that follow a rename | The member may make this rename and made it within the last hour |
+| `orbit_notify_round` raised by 1 | The member may send the mentions again |
+| An edit of a member's Board page | The page is one that Orbit Board writes. Only its own member can create it |
+
+5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
+6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`).
+7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
+8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
+9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
+
+## The audit
+
+1. Devices with older builds and people who use Git by hand can commit what the rules refuse. After each pull a maintainer's device judges the members' new commits by the rules that were in force when they were made.
+2. It lists the newest 50 that crossed them, under **Commits that crossed the edit rules**. Nothing is taken back.
+3. A device begins with its first pull, not with the old history.
+
+## The layout
+
+1. A change of the sidebars on a maintainer's device goes into `layout.json` after 4 seconds: which views stand where, and which ribbon buttons show in which order. Sizes, collapsed sidebars and the chosen tab belong to each device.
+2. On the other devices a new layout comes at the next start of Obsidian, or at once with **Apply now** or **Apply team layout**. A running session is never rebuilt by itself.
+3. Applying waits for a running sync. It is refused while something is dragged or unsent text is open outside a note.
+4. A maintainer's device that has not taken the team's newest layout does not write its old one back.
+5. The open tabs belong to the account, in the [account state](store.md#account-state). When another computer has newer ones, the status offers **Open those tabs**; they never open by themselves.
+
+## Errors
+
+| The member reads | When | The file |
+| --- | --- | --- |
+| **These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.** | Protected paths, rule 2 | The committed version |
+| **New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.** | Protected paths, rule 7 | Stays, uncommitted |
+| **Team settings are managed by {maintainers}; your change to {file} was undone.** | Shared settings, rule 3; Obsidian's own settings | The team's version |
+| **{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.** | Kept back, `untrusted` | The maintainers' version |
+| **Orbit Sync could not check who wrote {path}; this device keeps the version it ran before the pull until it can.** | Kept back, `unverified` | The version from before the pull |
+| **{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.** | Builds, rule 2 | Stays on the maintainer's device |
+| **{count} of your changes are not synced: you have no permission to change them there. See the sync status.** | Held changes | Stays, uncommitted |
+| **{path} is invalid ({detail}); team settings are not applied until it is fixed.** | Whose version counts, rule 8 | Unchanged |
+| **Orbit Sync cannot verify the team settings yet; no changes were made. Try again shortly.** | `NOT_READY`: a plugin asked before the check was done | Unchanged |
+
+The diagnostics name the cause, for example `sync.config-held`, `protect.kept`, `protect.unreadable`, `access.unreadable` and `trust.signers-ignored`.
+
+## Interface
+
+| Name | Gives |
+| --- | --- |
+| `teamSettings(id)` | `managed`, `editable`, `maintainers`, `local`, `policy` and `keys` for a plugin. When it changes, the workspace gets the event `orbit-sync:team-settings` |
+| `readTeamFile(name)` | The version of `projects.json` or `registries.json` that counts; `null` when there is none |
+| `wroteAsMaintainer(login, line)` | Whether somebody was a maintainer when they wrote this line of the page records (the page `people-and-pages`): `true`, `false`, or `null` when nobody can tell. `line` is the start of its hash, as in `after` |
+| `replaceTeamFile(adapter, path, expected, next, options)` | Writes a team file in one step, only if it still has the text that was read; in `Obsidian/orbit-collab-core/team-file.js` |
+| `onExternalSettingsChange()`, `hasUnsavedWork()` | What a plugin offers so that it takes settings without a reload, and is not reloaded in the middle of work |
+| `status()` | `kept`, `heldAccess`, `heldTotal`, `accessNotes`, `accessError`, `crossed`, `privateSort`, `teamLayoutPending`, `accountTabsPending` |
+| `sync.access`, `sync.signers` | The held changes and the audit; the pin. See the [bridge reference](../agent-bridge-reference.md) |
+
+## Older builds
+
+- The builds of 0.0 know neither `protection.json` nor `access.json`.
+- Builds before 0.1.0-dev.18 do not pin `allowed_signers`.
+- Builds before 0.1.0-dev.23 also take `projects.json` and `registries.json` from a member, and forget at a restart what they kept back. A device that comes from such a build takes over what it finds and checks every team file once.

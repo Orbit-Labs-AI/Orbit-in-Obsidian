@@ -8,7 +8,7 @@ English | [简体中文](journal.zh-CN.md)
 
 The shared log of decisions, votes, comments, reactions, member cards and saved views: what a change looks like, which changes count, how a record goes and comes back, and how old records move into packs. The page on the [store](store.md) names the folders. Who may do what stands on the page `rights`.
 
-Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/workspace.js`
+Source: `Obsidian/orbit-core/collab/journal.js`, `Obsidian/orbit-core/collab/journal-pack.js`, `Obsidian/orbit-core/collab/core-constants.js`, `Obsidian/orbit-core/collab/pack.js`, `Obsidian/orbit-core/storage/staged-files.js`, `Obsidian/orbit-collab-core/history-store.js`, `Obsidian/orbit-collab-core/history-compact.js`, `Obsidian/orbit-collab-core/workspace.js`
 
 ## Records
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const { C } = require('./plugin');
+const C = require('./constants');
 
 const SCOPED = '.markdown-preview-view,.cm-editor,.hover-popover,.canvas-wrapper,.modal-container';
 const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);

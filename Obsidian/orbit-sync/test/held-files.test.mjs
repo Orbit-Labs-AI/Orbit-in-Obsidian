@@ -448,6 +448,56 @@ test("a plugin that only a member ever built stays where it runs, and a member's
   assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, bob.config.problems.has(`untrusted-${GALLERY}`)], ["gallery v3\n", "v3", false]);
 }));
 
+const byHand = { ...base, [LIST]: JSON.stringify(["tasks", "gallery"]) }, galleryIn = device => fs.readdirSync(path.join(device.dir, ".obsidian/plugins/gallery")).sort();
+const written = (device, version) => { for (const [p, text] of Object.entries(build("gallery", version).files)) device.write(p, text); };
+
+test("a plugin that a member builds on her own device stays where it runs when she commits it, and so does her next build", () => withTeam(byHand, async team => {
+  const carol = team.device("carol", { enabled: ["tasks", "gallery"] });
+  written(carol, "v1");
+  await carol.start();
+  for (const version of ["v1", "v2"]) {
+    written(carol, version);
+    team.s.git(carol.dir, "add", "-f", ".obsidian/plugins/gallery");
+    team.s.git(carol.dir, "commit", "-qm", `the member's plugin, ${version}`);
+    await carol.cycle();
+    await carol.restart();
+    await carol.cycle();
+    assert.deepEqual([carol.read(GALLERY), carol.plugins.plugins.gallery?.version, keptAside(carol)], [`gallery ${version}\n`, version, []]);
+    assert.equal(carol.config.problems.get(`untrusted-${GALLERY}`), t(IN_PLACE, { path: GALLERY, login: "carol" }));
+  }
+}));
+
+for (const [what, own] of [["the same build", "v1"], ["another build", "v0"]]) {
+  test(`a plugin that was installed by hand stays as it is when a member commits ${what} of it, until a maintainer's arrives`, () => withTeam(byHand, async team => {
+    const bob = team.device("bob", { enabled: ["tasks", "gallery"] });
+    written(bob, own);
+    await bob.start();
+    const before = galleryIn(bob);
+    team.push("a member shares her plugin", build("gallery", "v1").files, "carol");
+    for (let start = 0; start < 2; start++) {
+      await bob.cycle();
+      assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, keptAside(bob), galleryIn(bob)], [`gallery ${own}\n`, own, [], before]);
+      assert.equal(bob.config.problems.get(`untrusted-${GALLERY}`), t(own === "v1" ? IN_PLACE : AS_BEFORE, { path: GALLERY, login: "carol" }));
+      await bob.restart();
+    }
+    team.push("the member's next build", build("gallery", "v2").files, "carol");
+    await bob.cycle();
+    assert.deepEqual([bob.read(GALLERY), galleryIn(bob)], [`gallery ${own}\n`, before]);
+    team.push("a maintainer builds it", build("gallery", "v3").files);
+    await bob.cycle();
+    assert.deepEqual([bob.read(GALLERY), bob.plugins.plugins.gallery?.version, bob.config.problems.has(`untrusted-${GALLERY}`)], ["gallery v3\n", "v3", false]);
+  }));
+}
+
+test("a plugin file that comes with a member's build and was not here before is kept out, also beside files that were", () => withTeam(byHand, async team => {
+  const bob = team.device("bob", { enabled: ["tasks", "gallery"] }), { [file("gallery", "styles.css")]: styles, ...own } = build("gallery", "v1").files;
+  for (const [p, text] of Object.entries(own)) bob.write(p, text);
+  await bob.start();
+  team.push("a member shares her plugin", { ...own, [file("gallery", "styles.css")]: styles }, "carol");
+  await bob.cycle();
+  assert.deepEqual([bob.read(GALLERY), bob.read(file("gallery", "styles.css")), keptAside(bob).length], ["gallery v1\n", null, 1]);
+}));
+
 test("a new plugin file that arrived while its author could not be checked leaves the plugin folder once it is refused", () => withTeam(noStyles, async team => {
   const bob = await team.device("bob", { enabled: ["tasks"] }).start(), git = unreadable(bob);
   team.push("a member adds a stylesheet", { [STYLES]: ".refused{}\n" }, "carol");
@@ -503,3 +553,20 @@ test("a device whose Identity does not run takes the release that repairs it, an
   await bob.cycle();
   assert.deepEqual([builds(bob), keptAside(bob)], [["v2", "v2", "v2"], []]);
 }));
+
+for (const [when, step] of [["between its unload and its load", "loadManifests"], ["while its files are being checked", "attempt"]]) {
+  test(`a plugin whose reload has begun runs again when Orbit Sync and its engine stop ${when}`, () => withTeam(noStyles, async team => {
+    const bob = await team.device("bob", { enabled: ["tasks"] }).start(), reached = Promise.withResolvers(), go = Promise.withResolvers();
+    const target = step === "attempt" ? bob.config.heldFiles : bob.plugins, run = target[step].bind(target);
+    bob.plugin.unloading = new AbortController();
+    target[step] = async (...args) => { reached.resolve(); await go.promise; return run(...args); };
+    bob.config.reloads.set("tasks", { settings: false });
+    const work = bob.config.runReloads();
+    await reached.promise;
+    bob.plugin.unloading.abort();
+    bob.close();
+    go.resolve();
+    await work;
+    assert.equal(bob.plugins.plugins.tasks?.started, true);
+  }));
+}
