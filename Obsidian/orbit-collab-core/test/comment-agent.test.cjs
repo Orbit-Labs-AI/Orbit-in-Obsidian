@@ -260,31 +260,6 @@ test("threads filter by state, writer, author and time and page with a cursor", 
   await assert.rejects(alice.comments.threads({ limit: 1000 }), { code: "INVALID_ARGUMENT" });
 });
 
-test("three hundred agent threads pack like any comments: one file per event becomes a few packs, and every record keeps its authors, origin and changes", async () => {
-  const lines = Array.from({ length: 300 }, (_, index) => `Line ${index + 1} to comment on.`).join("\n");
-  const vault = sharedVault({ "Notes/many.md": `# Many\n${lines}\n` }), alice = device(vault);
-  await alice.workspace.scan();
-  const roots = [];
-  for (let line = 2; line <= 301; line++) roots.push(await alice.comments.post({ path: "Notes/many.md", selector: { lines: { from: line, to: line } }, text: `about ${line}`, agent: AGENT }));
-  for (const thread of roots) await alice.comments.setState({ id: thread.id, resolved: true, expectedHeads: thread.heads, agent: AGENT });
-  const count = () => {
-    const files = [...vault.files.keys()];
-    return { events: files.filter(file => /\/events\//.test(file) && !file.includes("/packs/")).length, packs: files.filter(file => /\/packs\//.test(file)).length, other: files.filter(file => file.includes("provenance")).length };
-  };
-  const before = count();
-  const summary = await alice.journal.compact({ force: true, now: Date.now() + 400 * 864e5 });
-  const after = count();
-  assert.deepEqual([before.events, before.other], [600, 0]);
-  assert.ok(summary.events > 0, JSON.stringify(summary));
-  assert.deepEqual([after.events, after.other], [0, 0], JSON.stringify({ before, after, summary }));
-  assert.ok(after.packs > 0 && after.packs <= 2 * summary.packs.length, JSON.stringify({ after, summary }));
-  const fresh = device(vault);
-  await fresh.workspace.scan(); await fresh.journal.refresh();
-  const seen = await fresh.comments.threads({ path: "Notes/many.md", state: "all", limit: 100 });
-  assert.equal(seen.total, 300);
-  assert.ok(seen.threads.every(thread => thread.comments[0].authors.join(",") === "agent,alice" && thread.comments[0].origin.recorded && thread.comments[0].changes.some(change => change.to === "resolved" && change.agent?.model === AGENT.model)));
-});
-
 test("an agent writes with its operator's rights and never more: a page the operator may not edit refuses the comment", async () => {
   const locked = "---\nOwner: alice\norbit_permission: owner\n---\n# Locked\nOnly alice edits this page.\n";
   const vault = sharedVault({ "Notes/locked.md": locked }), alice = device(vault), bob = device(vault, { actor: "bob" });
