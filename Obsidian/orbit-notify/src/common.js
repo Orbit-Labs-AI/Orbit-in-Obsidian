@@ -143,15 +143,6 @@ function glyph(parent, name, cls = "") {
   return el;
 }
 
-function ballotsByDecision(list) {
-  const index = new Map();
-  for (const b of Array.isArray(list) ? list : []) {
-    const k1 = b?.values?.decisionId, k2 = typeof b?.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.lastIndexOf("--")) : "";
-    for (const k of new Set([k1, k2].filter(v => typeof v === "string" && v))) mapGet(index, k, () => []).push(b);
-  }
-  return index;
-}
-
 function snapshotOf(id, item) {
   if (!HASH.test(id) || !isObj(item) || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
   const tx = (v, m) => (typeof v === "string" ? v.slice(0, m) : "");
@@ -227,6 +218,6 @@ module.exports = {
   FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, ERR, isObj, safely, mapGet, errCode,
   pluginApi, isMention, isNews, isAcceptance, memberList, basename, fileOf, mdFile, platform, record, reviewUi,
   workspaceQuiet, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph, ballotsByDecision,
+  commentRef, outcomeText, readJsonCached, bulletinState, BoundedMap, node, glyph,
   snapshotOf, shareable, dueText, leadingEdge, cycleRunner,
 };

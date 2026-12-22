@@ -22,7 +22,7 @@ const {
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
   workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, bulletinState, BoundedMap, ballotsByDecision, leadingEdge, cycleRunner,
+  commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
 const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
@@ -1149,11 +1149,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   voteOf(api, dec) {
     return safely(() => {
-      const now = Date.now();
-      if (this.ballotCache?.api !== api || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) {
-        this.ballotCache = { api, at: now, byDecision: ballotsByDecision(api?.list?.("ballot") || []) };
+      const now = Date.now(), revision = api?.journalRevision?.();
+      if (this.ballotCache?.api !== api || this.ballotCache.revision !== revision || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) {
+        const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
+        this.ballotCache = { api, revision, at: now, ...notificationVotes(api?.list?.("ballot") || [], voteInputs(api)) };
       }
-      const st = require("../../orbit-core/collab/decisions-tally").decisionState(dec, this.ballotCache.byDecision.get(dec.id) || [], { team: typeof api?.team === "function" ? api.team() : null, now });
+      const st = this.ballotCache.of(dec, now);
       const el = dec.values?.eligible || [];
       return { ...st, total: el.length ? new Set(el).size : memberList(api).filter(m => m?.agent !== true).length };
     });
@@ -1214,7 +1215,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
+    else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {

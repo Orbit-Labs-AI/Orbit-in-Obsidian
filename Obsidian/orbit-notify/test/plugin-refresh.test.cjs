@@ -293,6 +293,25 @@ test("the team's maintainers are the ones Orbit Sync has verified, without Orbit
   assert.deepEqual(await plugin.maintainerLogins(), [], "a verified list that names nobody is an answer");
 });
 
+test("team activity and statistics do not infer an end from an incomplete vote, but still show a recorded close", () => {
+  const Notify = loadNotify(), plugin = new Notify(), now = Date.parse("2026-12-20T10:00:00Z");
+  const { StatsEngine } = sandboxes.get(Notify).source("orbit-notify/src/stats-engine.js");
+  const started = new Date(now - 3 * 86400000).toISOString(), closesAt = new Date(now - 3600000).toISOString();
+  const vote = { id: "d1", kind: "decision", heads: ["e1"], conflicts: {},
+    values: { title: "Launch", status: "open", owner: "bob", mode: "single", options: [{ id: "a", label: "Yes" }, { id: "b", label: "No" }], eligible: ["amy"], quorum: 1, closesAt },
+    history: [{ id: "e1", at: started, actor: "bob", parents: [], patch: {} }] };
+  const closed = { ...vote, id: "d2", values: { ...vote.values, status: "closed", outcome: "a" },
+    history: [...vote.history, { id: "e2", actor: "bob", at: closesAt, parents: ["e1"], patch: { status: "closed" } }] };
+  const api = { list: kind => kind === "decision" ? [vote, closed] : [], held: () => ({ records: [vote, closed].map(d => ({ kind: "ballot", id: d.id + "--amy" })) }) };
+  const engine = Object.create(StatsEngine.prototype);
+  engine.host = plugin;
+  const events = plugin.bulletinRecords(api, { since: 0, until: now });
+  const states = engine.decisionStates(api, now);
+  const facts = engine.facts(api, [], now, () => 0, states);
+  for (const list of [events, facts]) assert.deepEqual(list.filter(e => e.type === "closed").map(e => e.id), ["d2"]);
+  assert.equal(states.of(vote).result.incomplete, true);
+});
+
 test("a ballot index serves every decision row of a moment with one listing", () => {
   const Notify = loadNotify(), plugin = new Notify();
   let listings = 0;
