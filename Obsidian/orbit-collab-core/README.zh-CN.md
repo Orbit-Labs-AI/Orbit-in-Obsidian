@@ -22,7 +22,7 @@ node Obsidian/orbit-collab-core/build.mjs
 node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 ```
 
-普通成员推荐使用 `Obsidian/installer/` 一键安装程序安装发布包。请始终同步更新全部已安装的团队插件。
+普通成员推荐使用 `Obsidian/installer/` 一键安装程序安装发布包。在 Windows 上，如果磁盘无法解析某个库的最终路径，安装程序会使用该库的完整文件夹路径，其他库仍会正常列出。请始终同步更新全部已安装的团队插件。
 
 ## 验证与发布状态
 
