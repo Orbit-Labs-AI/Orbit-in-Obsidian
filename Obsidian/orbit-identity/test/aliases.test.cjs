@@ -287,6 +287,20 @@ test("renames stop for link configuration, unsaved editors, exclusions and prote
   assert.equal(f.renames.length, 0);
 });
 
+test("a folder rename stops for a linking note that is restricted in the shared records, and says so while those are loading", async t => {
+  const { registerShared } = require("../../orbit-core/runtime/shared"), f = fixture(), old = await f.helper.ensure("alice");
+  await addFolder(f, "Notes");
+  const file = await f.app.vault.create("Notes/Link.md", "---\nOwner: bob\n---\n");
+  f.app.metadataCache.resolvedLinks = { [file.path]: { [old.boardPath]: 1 } };
+  await f.helper.preflightAlias("alice", "New");
+  let state = "ready";
+  t.after(registerShared(f.app, "taskStore", { read: (path, facts) => ({ ...facts, state, permission: path === file.path ? "owner" : "team" }) }));
+  await assert.rejects(f.helper.preflightAlias("alice", "New"), /permission to edit/);
+  state = "loading";
+  await assert.rejects(f.helper.preflightAlias("alice", "New"), error => error.code === "NOT_READY");
+  assert.equal(f.renames.length, 0);
+});
+
 test("a collision in the second destination blocks both renames before changing data", async () => {
   const f = fixture(), old = await f.helper.ensure("alice");
   await addFolder(f, folderPaths("alice", "Next").weeklyFolder); f.state.members[0].label = "Next";
