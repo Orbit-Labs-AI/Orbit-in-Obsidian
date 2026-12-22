@@ -11,7 +11,7 @@ const { placeBlock } = require("../../orbit-core/collab/placement");
 const V = require("./vote-view");
 const P = require("./providers");
 const { decisionBlock, editRefusal } = require("./blocks");
-const { needLive, ownerGate } = require("./owner-gate");
+const { needLive, ownerGate, writeTiebreak } = require("./owner-gate");
 
 const { has, hasConflicts, voteState, teamOf, sameHeads, checkTask, checkQuorum } = V;
 const { provider, manages, followPage, followedLinks, coded, need } = P;
@@ -189,7 +189,7 @@ class DecisionRequests {
 
   async deleteRequest(api, req, actor) {
     const { d } = await this.ownerRecord(api, req.id, req.expectedHeads, actor, { conflicted: true, reviewed: true, notOwner: "Only the owner can delete this decision." });
-    const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { notice: false }));
+    const keys = await this.enqueue(() => this.deleteDecision(d.id, d.heads, { api, actor, notice: false }));
     let receipt = "";
     try { receipt = api.hidden?.("decision", d.id)?.receipt || ""; } catch {}
     return { receipt, keys };
@@ -386,7 +386,7 @@ class DecisionRequests {
     need(V.tiebreakReady(state), "running", E.running, { time: new Date(Date.parse(state.deadline) + V.GRACE_MS).toISOString() });
     need(state.waiting === "tiebreak", "decided", "This tie is already broken.");
     need(result.tied.includes(req.choice), "choice", E.choice, { options: result.tied.join(", ") });
-    return { decision: await this.describeWithRef(api, (await api.tiebreak(d.id, req.choice)) || api.get("decision", d.id)) };
+    return { decision: await this.describeWithRef(api, (await writeTiebreak(this, api, d, actor, req.choice)) || api.get("decision", d.id)) };
   }
 
   async reopenVote(api, d, req, write) {

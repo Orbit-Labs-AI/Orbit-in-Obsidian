@@ -125,7 +125,7 @@ function identity(store, { actor = "alice", members = ["alice", "bob", "carol"],
     purge: (kind, id, options) => journal.purge(kind, id, options),
     restore: receipt => journal.restore(receipt),
     hidden: (kind, id) => journal.hidden(kind, id),
-    tiebreak: (id, choice) => journal.tiebreak(id, choice),
+    tiebreak: (id, choice, opts) => journal.tiebreak(id, choice, opts),
     held: (kind, id) => (kind === undefined ? journal.held() : journal.heldRecord(kind, id)),
   };
   return {
