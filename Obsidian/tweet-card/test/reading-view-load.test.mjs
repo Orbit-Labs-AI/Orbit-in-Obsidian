@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { startCards } from "./cards.mjs";
-import { recordingProvider, refOf } from "./plugin-host.mjs";
+import { recordingProvider, refOf } from "./provider.mjs";
 
 async function readingViewCard(t) {
   const { plugin, dom, clock } = await startCards(t);

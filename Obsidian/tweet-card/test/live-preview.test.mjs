@@ -3,7 +3,7 @@ import test from "node:test";
 import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 import { extensionRegistrations } from "../../orbit-testkit/obsidian/extensions.mjs";
 import { cards, startCards } from "./cards.mjs";
-import { recordingProvider, refOf } from "./plugin-host.mjs";
+import { recordingProvider, refOf } from "./provider.mjs";
 
 function measuringView() {
   const requests = [];

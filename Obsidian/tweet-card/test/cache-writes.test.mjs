@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cards, startCards, CACHE_PATH, DATA_PATH, ID } from "./cards.mjs";
-import { recordingProvider, refOf } from "./plugin-host.mjs";
+import { recordingProvider, refOf } from "./provider.mjs";
 import { createEditor } from "../../orbit-testkit/obsidian/editor.mjs";
 
 test("cache writes wait for an idle moment, at most 5 s, and run at once when the plugin unloads", async (t) => {

@@ -4,7 +4,7 @@ import test from "node:test";
 import zlib from "node:zlib";
 import * as fixtures from "./fixtures.mjs";
 import { cards, startCards, ID } from "./cards.mjs";
-import { recordingProvider, refOf } from "./plugin-host.mjs";
+import { recordingProvider, refOf } from "./provider.mjs";
 import { allowTestHttp, loopback, PUBLIC_IP } from "./http.mjs";
 
 function fakeIpNetwork(t) {
