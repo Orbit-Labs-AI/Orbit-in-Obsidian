@@ -317,7 +317,7 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     catch { return finish(trim(co), [mkConflict("json", { pointer: null, base: cb ?? "", ours: trim(co), theirs: trim(ct) })]); }
   }
   const words = !CODE.has(ext), tasks = words && [co, ct].every(s => s.includes(TASK_REGION));
-  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches: sameLines })) || mergeNote(cb, co, ct, { words });
+  const m = (tasks && require("../../orbit-core/collab/task-note-merge").mergeTaskNotes(cb, co, ct, { path, mergeNote, mergeText, matches })) || mergeNote(cb, co, ct, { words });
   const text = trim(m.text);
   return finish(text, m.conflicts.map(({ kind, from, to, ...x }) => mkConflict(kind, { ...locate(text, from, to), ...x })));
 }
