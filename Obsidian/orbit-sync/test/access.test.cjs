@@ -824,14 +824,14 @@ test("editor merge: the conflict record survives when the editor's text changed 
 test("editor merge: an undo right after Obsidian's save stays undone, and typing a reload replaced comes back (undo diagnosis B)", async () => {
   const marker = "第一段原文。刚输入又撤销";
   const saved = SAID.replace("第一段原文。", marker), pulled = SAID.replace("第三段原文。", "第三段原文。bob 的补充。");
-  const undone = await settleOpen({ text: SAID, seen: [], base: SAID }, { disk: saved, base: SAID, theirs: pulled });
+  const undone = await settleOpen({ text: SAID, seen: [], base: saved }, { disk: saved, base: SAID, theirs: pulled });
   assert.equal(undone.file, pulled, "the undone text stays gone, the pulled change is there");
   const overwritten = await settleOpen({ text: pulled, seen: [saved], base: pulled }, { disk: pulled, base: SAID, theirs: pulled });
   assert.equal(overwritten.file, pulled.replace("第一段原文。", marker));
   const later = pulled.replace("## 二", "## 二（新标题）");
   const both = await settleOpen({ text: later, seen: [saved], base: pulled }, { disk: later, base: SAID, theirs: pulled });
   assert.equal(both.file, later.replace("第一段原文。", marker));
-  const undoneAfter = await settleOpen({ text: pulled, seen: [saved], base: pulled }, { disk: later, base: SAID, theirs: pulled });
+  const undoneAfter = await settleOpen({ text: pulled, seen: [saved], base: later }, { disk: later, base: SAID, theirs: pulled });
   assert.equal(undoneAfter.file, pulled.replace("第一段原文。", marker), "the heading typed after the reload was undone and stays undone");
 });
 
@@ -952,6 +952,11 @@ function paneHost(root) {
     markdownViews: () => panes.filter(pane => pane.containerEl.isConnected),
     app: { vault: { on: (name, fn) => { handlers.add(fn); return fn; }, offref: fn => handlers.delete(fn), getAbstractFileByPath: rel => ({ path: rel }),
       modify: async (file, text) => { host.modifies.push(file.path); fs.writeFileSync(path.join(root, ...file.path.split("/")), text); },
+      process: async (file, change) => {
+        const at = path.join(root, ...file.path.split("/")), before = fs.readFileSync(at, "utf8"), after = change(before);
+        if (after !== before) { fs.writeFileSync(at, after); host.modified(file); }
+        return after;
+      },
       adapter: { read: async rel => fs.readFileSync(path.join(root, ...rel.split("/")), "utf8") } } },
     changed(pane) { setTimeout(() => { for (const other of panes) if (other !== pane && other.file.path === pane.file.path && other.text !== pane.text) other.setViewData(pane.text, false); }, 10); },
     modified(file) { for (const fn of handlers) fn(file); },
@@ -986,6 +991,7 @@ test("editor write: typing since the merge's read is never replaced; the change 
     pane.text = pane.lastSavedData = "a😀b";
     await write(pane, "a😁b", "a😀b");
     assert.deepEqual(pane.log, [{ how: "dispatch", from: 1, to: 3, insert: "😁", scroll: false }], "a surrogate pair is never split");
+    fs.writeFileSync(path.join(root, "c.md"), "x\n");
     const composing = host.open("c.md", "x\n");
     composing.editor.cm.composing = true;
     globalThis.window ??= { setTimeout, clearTimeout };
@@ -1012,8 +1018,7 @@ test("editor write: typing since the merge's read is never replaced; the change 
     host.modifies.length = 0;
     assert.equal(await write(stale, "编辑器里的版本。\n", "编辑器里的版本。\n"), true);
     assert.equal(fs.readFileSync(path.join(root, "stale.md"), "utf8"), "编辑器里的版本。\n");
-    assert.deepEqual(host.modifies, [], "no vault.modify over a live editor");
-    assert.equal(stale.saves, 2);
+    assert.deepEqual([host.modifies, stale.saves], [[], 0], "nothing writes the file without comparing it in the same step");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1070,7 +1075,7 @@ test("editor merge: when every try meets new typing the member's text stays, and
   } finally { s.cleanup(); }
 });
 
-test("editor merge: text typed during the merge of a held note survives too, and the note open in two panes gets one write (mergeHeldEditor)", async () => {
+test("editor merge: text typed during the merge of a held note survives too, and each pane of the note takes the text in once (mergeHeldEditor)", async () => {
   const s = scratch();
   try {
     const host = paneHost(s.bob);
@@ -1086,10 +1091,9 @@ test("editor merge: text typed during the merge of a held note survives too, and
     await new Promise(resolve => setTimeout(resolve, 30));
     const expected = `${OURS.replace("第三段原文。", "第三段原文。maint 的补充。")}右边正在输入。\n`;
     assert.equal(left.text, expected);
-    assert.equal(right.text, expected, "Obsidian copied the one write to the other pane");
+    assert.equal(right.text, expected);
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), expected);
-    assert.equal(left.log.filter(entry => entry.how === "dispatch").length, 1);
-    assert.equal(right.log.filter(entry => entry.how === "dispatch").length, 0);
+    assert.deepEqual([left, right].map(pane => pane.log.filter(entry => entry.how === "dispatch").length), [1, 1], "no pane gets it as another pane's typing, which Undo would take back");
     assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /bob 改写/, "still held");
   } finally { s.cleanup(); }
 });

@@ -2,31 +2,32 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-const { saveOpenEditor, saveOpenNote } = createRequire(import.meta.url)("../storage/open-editor.js");
+const { saveOpenNote } = createRequire(import.meta.url)("../storage/open-editor.js");
 
-function note(disk, { shown = disk, saved = disk, dirty = false } = {}) {
-  const at = { disk, writes: [] };
-  at.file = { path: "a.md" };
-  at.read = async () => at.disk;
-  at.view = {
-    file: at.file, lastSavedData: saved, dirty, saving: false, savePromise: null, text: shown,
-    getViewData() { return this.text; },
-    async save() {
-      this.dirty = false;
-      if (this.text === this.lastSavedData) return;
-      this.lastSavedData = this.text;
-      at.writes.push(this.text);
-      at.disk = this.text;
-    },
-  };
-  at.save = () => saveOpenEditor(at.view, at.read);
+function open(disk, ...panes) {
+  const file = { path: "a.md" }, writes = [];
+  const at = { disk, file, writes, failure: null };
+  let queue = Promise.resolve();
+  const process = (note, change) => (queue = queue.catch(() => {}).then(async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    const next = change(at.disk);
+    if (next === at.disk) return next;
+    if (at.failure) throw at.failure;
+    writes.push(next);
+    return (at.disk = next);
+  }));
+  at.views = panes.map(({ shown = disk, saved = disk, dirty = false, ...rest }) => ({ file, lastSavedData: saved, dirty, saving: false, savePromise: null, text: shown, getViewData() { return this.text; }, ...rest }));
+  [at.view] = at.views;
+  at.app = { vault: { process }, workspace: { getLeavesOfType: () => [...at.views.map(view => ({ view })), { view: { file: { path: "other.md" } } }, { view: null }] } };
+  at.save = () => saveOpenNote(at.app, file);
   return at;
 }
 
 test("text the member has typed is saved, and a note without unsaved text is left alone", async () => {
-  const typed = note("old", { shown: "old, typed", dirty: true }), untouched = note("old");
+  const typed = open("old", { shown: "old, typed", dirty: true }), untouched = open("old", {});
   assert.equal(await typed.save(), "saved");
   assert.equal(typed.disk, "old, typed");
+  assert.deepEqual([typed.view.lastSavedData, typed.view.dirty], ["old, typed", false], "Obsidian has nothing left to save");
   assert.equal(await untouched.save(), "clean");
   assert.deepEqual(untouched.writes, []);
 });
@@ -38,45 +39,78 @@ test("a save never writes over text that reached the file from outside", async (
     "an untouched pane that has not noticed the new file": { shown: "old", saved: "old", dirty: false },
   };
   for (const [name, state] of Object.entries(states)) {
-    const at = note("new", state);
+    const at = open("new", state);
     assert.equal(await at.save(), "changed", name);
     assert.equal(at.disk, "new", name);
-    assert.equal(at.view.text, state.shown, `${name}: the pane keeps its text`);
+    assert.deepEqual([at.view.text, at.view.lastSavedData, at.view.dirty], [state.shown, state.saved, state.dirty], `${name}: the pane is left as it was`);
   }
 });
 
+test("a change that another plugin makes in the same moment is never lost, whichever of the two comes first", async () => {
+  const first = open("one, two", { shown: "one, two, typed", dirty: true }), second = open("one, two", { shown: "one, two, typed", dirty: true });
+  const edit = at => at.app.vault.process(at.file, text => text.replace("one", "ONE"));
+  const edited = edit(first), refused = first.save();
+  assert.equal(await refused, "changed");
+  await edited;
+  assert.deepEqual([first.disk, first.view.text], ["ONE, two", "one, two, typed"]);
+  const saved = second.save(), later = edit(second);
+  assert.equal(await saved, "saved");
+  await later;
+  assert.equal(second.disk, "ONE, two, typed");
+});
+
+test("text typed while the save waits for its turn is saved with it", async () => {
+  const at = open("old", { shown: "old, typed", dirty: true }), saved = at.save();
+  at.view.text = "old, typed, and more";
+  assert.equal(await saved, "saved");
+  assert.equal(at.disk, "old, typed, and more");
+});
+
 test("a save that is still running is waited for, and a failed one is reported instead of being taken for saved", async () => {
-  const running = note("old", { shown: "old, typed", saved: "old, typed" });
-  running.view.saving = true;
+  const running = open("old", { shown: "old, typed", saved: "old, typed", saving: true });
   running.view.savePromise = new Promise(resolve => setTimeout(() => { running.disk = "old, typed"; running.view.saving = false; resolve(); }, 5));
   assert.equal(await running.save(), "clean");
-  const failed = note("old", { shown: "old, typed", saved: "old" });
-  failed.view.saving = true;
-  failed.view.savePromise = Promise.reject(new Error("EBUSY"));
+  const failed = open("old", { shown: "old, typed", saving: true, savePromise: Promise.reject(new Error("EBUSY")) });
   assert.equal(await failed.save(), "changed");
   assert.equal(failed.view.text, "old, typed");
 });
 
-test("line ends and a byte-order mark alone are no unsaved text", async () => {
-  const at = note("\uFEFFone\r\ntwo\r\n", { shown: "one\ntwo\n", saved: "one\r\ntwo\r\n", dirty: true });
-  assert.equal(await at.save(), "clean");
-  assert.deepEqual(at.writes, []);
+test("a write that fails is reported, and the text stays unsaved in the editor", async () => {
+  const at = open("old", { shown: "old, typed", dirty: true });
+  at.failure = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+  await assert.rejects(at.save(), { code: "EBUSY" });
+  assert.deepEqual([at.disk, at.view.text, at.view.lastSavedData, at.view.dirty], ["old", "old, typed", "old", true]);
+  at.failure = null;
+  assert.equal(await at.save(), "saved");
+});
+
+test("the file keeps its line ends and its byte-order mark, and these alone are no unsaved text", async () => {
+  const same = open("\uFEFFone\r\ntwo\r\n", { shown: "one\ntwo\n", saved: "one\r\ntwo\r\n", dirty: true });
+  assert.equal(await same.save(), "clean");
+  assert.deepEqual(same.writes, []);
+  const typed = open("\uFEFFone\r\ntwo\r\n", { shown: "one\ntwo\ntyped\n", saved: "one\r\ntwo\r\n", dirty: true });
+  assert.equal(await typed.save(), "saved");
+  assert.equal(typed.disk, "\uFEFFone\r\ntwo\r\ntyped\r\n");
 });
 
 test("a pane that is still loading, or that shows another note by now, writes nothing", async () => {
-  const loading = note("text", { shown: "", saved: null, dirty: true });
+  const loading = open("text", { shown: "", saved: null, dirty: true });
   assert.equal(await loading.save(), "clean");
-  const moved = note("text", { shown: "text, typed", dirty: true });
-  moved.read = async () => { moved.view.file = { path: "b.md" }; return "text"; };
-  assert.equal(await saveOpenEditor(moved.view, moved.read), "changed");
+  const moved = open("text", { shown: "text, typed", dirty: true }), saved = moved.save();
+  moved.view.file = { path: "b.md" };
+  assert.equal(await saved, "clean");
   assert.deepEqual([loading.writes, moved.writes], [[], []]);
 });
 
 test("saving a note covers every pane that shows it, and one pane in doubt stops it", async () => {
-  const one = note("old", { shown: "old, typed", dirty: true }), app = views => ({ vault: { adapter: { read: one.read } }, workspace: { getLeavesOfType: () => views.map(view => ({ view })) } });
-  const twin = Object.assign(Object.create(one.view), { dirty: false });
-  assert.equal(await saveOpenNote(app([one.view, twin, { file: { path: "other.md" } }]), one.file), "saved");
-  assert.deepEqual(one.writes, ["old, typed"]);
-  const stale = { ...one.view, text: "older", lastSavedData: one.disk, dirty: false };
-  assert.equal(await saveOpenNote(app([stale]), one.file), "changed");
+  const typed = { shown: "old, typed", dirty: true };
+  const twins = open("old", typed, { shown: "old, typed" });
+  assert.equal(await twins.save(), "saved");
+  assert.deepEqual(twins.writes, ["old, typed"]);
+  assert.ok(twins.views.every(view => view.lastSavedData === "old, typed" && !view.dirty));
+  for (const [name, other] of Object.entries({ "a pane with other typing": { shown: "old, other typing", dirty: true }, "a pane on an older text": { shown: "older", saved: "old" } })) {
+    const at = open("old", typed, other);
+    assert.equal(await at.save(), "changed", name);
+    assert.deepEqual(at.writes, [], name);
+  }
 });

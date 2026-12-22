@@ -87,7 +87,7 @@ test("SL-P1-2: untracked non-maintainer .gitattributes is reverted before attrib
   } finally { s.cleanup(); }
 });
 
-test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IME composition during await adapter.read()", async () => {
+test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IME composition while the write waits for its turn", async () => {
   let docText = "hello world\n";
   let dispatches = 0;
   let composing = false;
@@ -107,7 +107,7 @@ test("SL-P0-2: writeThroughEditor aborts with changed if user types or starts IM
     },
   });
   const plugin = Object.create(OrbitSyncPlugin.prototype);
-  plugin.app = { vault: { adapter: { read: async () => { onRead?.(); return "hello world\n"; } } } };
+  plugin.app = { vault: { process: async (file, change) => { onRead?.(); return change("hello world\n"); } } };
 
   onRead = () => { docText = "hello LIVE TYPING world\n"; };
   const r1 = await plugin.writeThroughEditor(view, "hello remote\n", "hello world\n", [view]);

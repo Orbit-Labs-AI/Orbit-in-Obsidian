@@ -5,6 +5,7 @@ const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
 const { mergeFile } = require("./merge");
+const { mergeOpen } = require("./note-merge");
 const { keptFolder } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
@@ -29,7 +30,6 @@ const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20, BLOB_MAX = 2 * 1048576
 const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50, EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = p => String(p).split("/").pop();
-const buf = t => (t === null ? null : Buffer.from(t, "utf8"));
 const toRel = rel => rel.split("/").join(nodePath.sep);
 const errName = e => String(e?.name || "Error");
 const errCode = e => String(e?.code || e?.name || "Error");
@@ -490,18 +490,18 @@ class AccessPart {
       if (i) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
       let disk;
       try { disk = await this.fs.readFile(this.workFile(p)); } catch { return { done: true, records: [] }; }
-      const open = await session.read(p);
+      const diskText = lf(disk.toString("utf8")), open = await session.read(p, diskText);
       if (!open || typeof open.text !== "string") return null;
-      const diskText = lf(disk.toString("utf8")), editorText = lf(open.text);
+      const editorText = lf(open.text);
       const out = this.mergeOpen({
-        path: p, baseText, theirsText, saves: [diskText, ...(Array.isArray(open.seen) ? open.seen : [])],
+        path: p, baseText, theirsText, disk: diskText, saves: Array.isArray(open.seen) ? open.seen : [],
         editor: editorText, editorBase: typeof open.base === "string" ? lf(open.base) : null, at,
       });
       if (!out) return { done: true, records: [] };
       const records = out.conflicts.map(conflict => ({ path: p, conflict, theirs, theirsPath }));
       if (out.text === diskText && out.text === editorText) return { done: true, records };
       let written;
-      try { written = await session.write(p, out.text, editorText); } catch { written = "changed"; }
+      try { written = await session.write(p, out.text, editorText, diskText); } catch { written = "changed"; }
       if (written === "changed") continue;
       return written ? { done: true, records } : { done: false, records: [] };
     }
@@ -566,28 +566,23 @@ class AccessPart {
     return res;
   }
 
-  mergeOpen({ path, baseText, theirsText, saves = [], editor = null, editorBase = null, at }) {
-    const now = new Date(at);
-    const step = (from, ours, theirs) => {
-      const r = mergeFile({ path, base: buf(from), ours: buf(ours), theirs: buf(theirs), now });
-      return r.copies.length || r.content === null ? null : lf(r.content.toString("utf8"));
-    };
-    let merged = theirsText;
-    for (const text of saves.map(lf)) {
-      if (text === merged || text === baseText) continue;
-      if ((merged = step(baseText, text, merged)) === null) return null;
-    }
-    const from = editorBase ?? baseText;
-    if (editor !== null && editor !== merged && editor !== from) {
-      const before = merged;
-      if ((merged = step(from, editor, before)) === null) return null;
-      if (from !== baseText) {
-        const again = step(baseText, merged, theirsText);
-        if (again !== null && again !== merged && (merged = step(baseText, editor, before)) === null) return null;
-      }
-    }
-    const conflicts = merged === theirsText ? [] : mergeFile({ path, base: buf(baseText), ours: buf(merged), theirs: buf(theirsText), now }).conflicts;
-    return { text: merged, conflicts };
+  mergeOpen(texts) { return mergeOpen(texts); }
+
+  async noteEditorMerge(p, conflicts, other) {
+    this.dirty = true;
+    const clashes = conflicts.filter(c => c.theirs);
+    if (!clashes.length) return;
+    await this.exclusive(async () => {
+      await this.locate();
+      const head = await this.blobAt(`HEAD:${p}`), team = head === null ? "" : lf(head.toString("utf8")), at = this.clock.now();
+      const shared = clashes.filter(c => team.includes(c.theirs));
+      if (shared.length) await this.recordEditorConflicts(shared.map(conflict => ({ path: p, conflict, theirs: head, theirsPath: p })), at);
+      if (shared.length === clashes.length) return;
+      const folder = keptFolder(at);
+      await ensureWrite(this.fs, nodePath.join(this._gitRel(folder), ...p.split("/")), other);
+      this._log("info", "sync.editor-kept", { path: p, folder: `.git/${folder}` }, { keep: true });
+      this.hooks.onEditorKept?.({ path: p, folder: `.git/${folder}` });
+    });
   }
 
   async lastAuthor(p) {

@@ -5,6 +5,7 @@ const { mergeFile } = require("../src/merge");
 
 const INTERNAL_CHANGE_MS = 10;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const over = promise => new Promise(resolve => { promise.then(resolve, resolve); });
 const frontEnd = text => /^---\n[\s\S]*?\n---(?=\n|$)/.exec(text)?.[0].length ?? -1;
 const frontOf = text => text.replace(/\r\n/g, "\n").slice(0, Math.max(0, frontEnd(text.replace(/\r\n/g, "\n"))));
 const ordered = changes => [].concat(changes || []).map(c => ({ from: c.from, to: c.to ?? c.from, insert: c.insert ?? "" })).sort((a, b) => a.from - b.from);
@@ -44,10 +45,11 @@ function difference(a, b) {
 class NoteView {
   constructor(host, mode = "source") {
     Object.assign(this, {
-      host, mode, file: null, data: null, lastSavedData: null, dirty: false, savePromise: null, containerEl: { isConnected: true },
+      host, app: host.app, mode, file: null, data: null, lastSavedData: null, dirty: false, savePromise: null, containerEl: { isConnected: true },
       source: "", preview: "", properties: "", cursor: 0, undoSteps: [], refuses: false, timer: null,
     });
     const view = this;
+    this.leaf = { view, working: false, async openFile(file) { if (!this.working) await view.open(file); } };
     this.editor = {
       getValue: () => view.source,
       cm: { composing: false, Transaction: { addToHistory: { of: value => ({ addToHistory: value }) } }, dispatch: spec => view.dispatch(spec) },
@@ -69,13 +71,13 @@ class NoteView {
     this.requestSave();
     this.timer ||= setTimeout(() => { this.timer = null; this.onInternalDataChange(); }, INTERNAL_CHANGE_MS);
   }
-  type(text) { this.dispatch({ changes: { from: this.source.length, insert: text }, userEvent: "input.type" }); }
+  type(text, at = this.source.length) { this.dispatch({ changes: { from: at, insert: text }, userEvent: "input.type" }); }
   onInternalDataChange() {
     const now = this.getViewData();
     if (this.data === now) return;
     this.data = now;
-    this.properties = frontOf(now);
     for (const view of this.host.views) if (view.file === this.file) view.setData(now, false);
+    this.properties = frontOf(now);
   }
   setViewData(text, clear) {
     const plain = text.replace(/\r\n/g, "\n");
@@ -102,28 +104,36 @@ class NoteView {
   async save(clear = false) {
     this.dirty = false;
     while (this.savePromise) await this.savePromise.catch(() => {});
+    const { file } = this;
+    if (!file || file.deleted) return;
     const now = this.getViewData(), before = this.lastSavedData;
-    if (!this.file || before === now || before === null) return;
+    if (before === now || before === null) return;
     Object.assign(this, { data: now, lastSavedData: now });
-    this.savePromise = this.host.modify(this.file, now).catch(error => { this.lastSavedData = before; throw error; });
+    this.savePromise = this.writeData(file, now, before);
     try { await this.savePromise; } finally { this.savePromise = null; }
     if (clear) Object.assign(this, { data: null, lastSavedData: null, source: "", preview: "" });
+  }
+  async writeData(file, text, before) {
+    const { vault } = this.app;
+    try { await over(vault.adapter.promise); await vault.modify(file, text); }
+    catch (error) { this.lastSavedData = before; throw error; }
   }
   async open(file) {
     if (this.file) await this.save(true);
     this.file = file;
-    await this.loadFileInternal(file, true);
+    if (file) await this.loadFileInternal(file, true);
   }
   onModify(file) { return this.saving || file !== this.file ? null : this.loadFileInternal(file, false); }
+  async onDelete(file) { if (file === this.file) await this.open(null); }
   async loadFileInternal(file, clear) {
-    let text = await this.host.read(file);
+    let text = await this.app.vault.read(file);
     const before = this.lastSavedData;
     this.lastSavedData = text;
     if (!clear && before) {
       if (before === text) return;
       const shown = this.getViewData();
       if (this.dirty && shown === text) return;
-      if (this.dirty && shown !== before) text = mergeFile({ path: file.path, base: Buffer.from(before), ours: Buffer.from(shown), theirs: Buffer.from(text) }).content.toString("utf8");
+      if (this.dirty && shown !== before) text = this.host.fuzzyMerge(before, shown, text);
     }
     this.setData(text, clear);
   }
@@ -131,42 +141,69 @@ class NoteView {
 
 class NoteHost {
   constructor(root) {
-    Object.assign(this, { root, views: [], handlers: new Set(), files: new Map(), seen: new Map(), queue: Promise.resolve() });
-    const raw = p => fs.promises.readFile(path.join(root, ...p.split("/")), "utf8");
+    const host = this, at = p => path.join(root, ...p.split("/")), disk = p => fs.promises.readFile(at(p), "utf8");
+    Object.assign(this, { root, disk, views: [], handlers: new Set(), files: new Map(), seen: new Map(), loads: new Set(), View: class extends NoteView {} });
+    const written = (p, text) => fs.promises.writeFile(at(p), text).finally(() => this.reconcile(p));
+    const adapter = {
+      promise: Promise.resolve(),
+      queue(work) { adapter.promise = adapter.promise.then(work, work); adapter.promise.catch(() => {}); return adapter.promise; },
+      read: p => adapter.queue(() => disk(p)),
+      write: (p, text) => adapter.queue(() => written(p, text)),
+    };
     this.vault = {
-      adapter: { read: raw, write: (p, text) => fs.promises.writeFile(path.join(root, ...p.split("/")), text) },
+      adapter,
       on: (name, run) => { const ref = { name, run }; this.handlers.add(ref); return ref; }, offref: ref => this.handlers.delete(ref),
-      getAbstractFileByPath: p => (fs.existsSync(path.join(root, ...p.split("/"))) ? this.file(p) : null), modify: (file, text) => this.modify(file, text),
+      getAbstractFileByPath: p => (fs.existsSync(at(p)) ? this.file(p) : null),
+      read: async file => (await adapter.read(file.path)).replace(/^\uFEFF/, ""),
+      modify: (file, text) => this.modify(file, text),
+      process: (file, change) => adapter.queue(async () => { const before = await disk(file.path), after = change(before); if (after !== before) await written(file.path, after); return after; }),
+    };
+    this.app = {
+      vault: this.vault,
+      workspace: { activeLeaf: null, getLeavesOfType: () => host.views.map(view => view.leaf), iterateAllLeaves: visit => { for (const view of host.views) visit(view.leaf); } },
     };
   }
-  file(p) { if (!this.files.has(p)) this.files.set(p, { path: p, extension: "md" }); return this.files.get(p); }
-  async read(file) { await this.queue; return (await this.vault.adapter.read(file.path)).replace(/^\uFEFF/, ""); }
-  async modify(file, text) { await this.vault.adapter.write(file.path, text); this.seen.set(file.path, text); await this.emit(file); }
-  emit(file) {
-    const loads = this.views.map(view => view.onModify(file));
-    for (const { name, run } of [...this.handlers]) if (name === "modify") run(file);
-    return Promise.all(loads);
+  file(p) { if (!this.files.has(p)) this.files.set(p, { path: p, extension: "md", deleted: false }); return this.files.get(p); }
+  read(file) { return this.vault.read(file); }
+  async modify(file, text) { await this.vault.adapter.write(file.path, text); await this.loaded(); }
+  fuzzyMerge(base, ours, theirs) { return mergeFile({ path: "note.md", base: Buffer.from(base), ours: Buffer.from(ours), theirs: Buffer.from(theirs) }).content.toString("utf8"); }
+  trigger(name, file) { for (const handler of [...this.handlers]) if (handler.name === name) handler.run(file); }
+  loading(work) { if (!work) return; const load = Promise.resolve(work).catch(() => {}).finally(() => this.loads.delete(load)); this.loads.add(load); }
+  async loaded() { while (this.loads.size) await Promise.all([...this.loads]); }
+  emit(file) { for (const view of [...this.views]) this.loading(view.onModify(file)); this.trigger("modify", file); }
+  async reconcile(p) {
+    const text = await this.disk(p).catch(() => null), file = this.file(p);
+    if (text === null || this.seen.get(p) === text) return;
+    this.seen.set(p, text);
+    this.emit(file);
   }
   async noticed() {
-    for (const file of new Set(this.views.map(view => view.file).filter(Boolean))) {
-      const text = await this.vault.adapter.read(file.path).catch(() => null);
-      if (text === null || this.seen.get(file.path) === text) continue;
-      this.seen.set(file.path, text);
-      await this.emit(file);
-    }
+    const known = new Set([...this.seen.keys(), ...this.views.map(view => view.file?.path).filter(Boolean)]);
+    for (const p of known) await this.vault.adapter.queue(() => this.reconcile(p));
+    await this.loaded();
   }
+  async noticedRemoval(p) {
+    const file = this.file(p);
+    Object.assign(file, { deleted: true });
+    this.files.delete(p); this.seen.delete(p);
+    for (const view of [...this.views]) this.loading(view.onDelete(file));
+    this.trigger("delete", file);
+    await this.loaded();
+  }
+  hold() { let release; void this.vault.adapter.queue(() => new Promise(resolve => { release = resolve; })); return async () => { await wait(0); release(); }; }
   async show(p, mode) {
-    const view = new NoteView(this, mode);
+    const view = new this.View(this, mode);
     this.views.push(view);
-    this.seen.set(p, await this.vault.adapter.read(p));
+    this.seen.set(p, await this.disk(p).catch(() => ""));
     await view.open(this.file(p));
     return view;
   }
   plugin(SyncPlugin) {
-    return Object.assign(Object.create(SyncPlugin.prototype), {
-      app: { vault: this.vault, workspace: { activeLeaf: null, iterateAllLeaves() {} } },
-      markdownViews: () => this.views.filter(view => view.file && view.containerEl.isConnected),
+    const plugin = Object.assign(Object.create(SyncPlugin.prototype), {
+      app: this.app, active: true, markdownViews: () => this.views.filter(view => view.file && view.containerEl.isConnected),
     });
+    this.release = plugin.guardNotes?.(this.View);
+    return plugin;
   }
 }
 

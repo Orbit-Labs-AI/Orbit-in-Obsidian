@@ -11,6 +11,7 @@ const {
 const { COMMIT_TOKEN_REL, isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const { isGitattributes } = require("./config-policy");
 const { mergeFile, copyPath, extension } = require("./merge");
+const { conflictKey } = require("./note-merge");
 const layoutMod = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutMod;
 const { AGENT_FOLDERS, TEAM_CONFIG, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
@@ -24,7 +25,7 @@ const DAY = 24 * 3600000, KEEP_DAYS = 30, STALE_LOCK = 10 * 60000, MIN_GIT = [2,
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480, HOT_MS = 3000;
-const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000;
+const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000, AFTER_PULL_CHECK_MS = 5000, CLASH_MEMORY_MS = 600000;
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]];
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const PRIVATE_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
@@ -1394,10 +1395,8 @@ class SyncEngine {
       this.markSelfWrite(planned.paths, 3000);
       announced = { before, target: targetCommit, added: planned.added, modified: planned.modified, deleted: planned.deleted };
       this.announce("pulling", announced);
-      try { session?.holdReload?.(true); } catch {}
       await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]);
     } catch (err) {
-      try { session?.holdReload?.(false); } catch {}
       if (announced) this.announce("pulled", { ...announced, after: before, added: [], modified: [], deleted: [], changed: [], failed: true, at: this.clock.now() });
       if (err?.code === "TIMEOUT") this._log("warn", "sync.merge-timeout", { before, target });
       try { session?.close?.(); } catch {}
@@ -1410,9 +1409,11 @@ class SyncEngine {
     try { after = (await this.tips(repo)).head || targetCommit; } catch {}
     this.markSelfWrite(changed, 2000);
     try {
-      if (changed.some(p => isProtectedConfig(p, this.settings.configDir))) await this.verifyPulledObsidian(changed, before);
-      try { await this.settleHeld(held, session); }
-      finally { await this.settleEditors(session, before, held); }
+      try { if (changed.some(p => isProtectedConfig(p, this.settings.configDir))) await this.verifyPulledObsidian(changed, before); }
+      finally {
+        try { await this.settleHeld(held, session); }
+        finally { await this.settleEditors(session, before, held); }
+      }
       if (changed.length) {
         if (this.privateSeen && (!this.privateDue || this.privateRetryAt) && pull.deleted.length) { this.privateDue = true; this.privateRetryAt = 0; }
         await this.hooks.afterIntegrate?.({ changed, before, after, added: pull.added, modified: pull.modified, deleted: pull.deleted, git: this.git });
@@ -1495,7 +1496,7 @@ class SyncEngine {
               const out = this.mergeOpen({ path: np, baseText, theirsText: lf(nTheirs.toString("utf8")), saves: seen, editor, editorBase, at });
               if (out) {
                 await ensureWrite(this.fs, this.workFile(np), restoreEnc(out.text, nTheirs ?? base), "utf8");
-                try { await session.redirect?.(p, np, out.text); } catch {}
+                try { await session.redirect?.(p, np, out.text, editor); } catch {}
                 for (const conflict of out.conflicts) records.push({ path: np, conflict, theirs: nTheirs, theirsPath: np });
                 this.stats.editorMerges++; this.dirty = true;
                 this._log("info", "sync.editor-merge-renamed", { from: p, to: np, conflicts: out.conflicts.length }, { keep: true });
@@ -1515,16 +1516,17 @@ class SyncEngine {
             if (i) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
             let disk = null;
             try { disk = lf(await this.fs.readFile(this.workFile(p), "utf8")); } catch {}
-            const st = await session.read(p);
+            const st = await session.read(p, disk);
             if (!st) { finished = true; break; }
-            const seen = Array.isArray(st.seen) ? st.seen : [], editor = typeof st.text === "string" ? lf(st.text) : null;
-            if (!seen.length && editor === null) { finished = true; break; }
-            const out = this.mergeOpen({ path: p, baseText, theirsText, saves: seen, editor, editorBase: typeof st.base === "string" ? lf(st.base) : null, at });
+            const seen = Array.isArray(st.seen) ? st.seen : [], editor = typeof st.text === "string" ? lf(st.text) : null, raced = disk !== theirsText;
+            if (!seen.length && editor === null && (disk === null || !raced)) { finished = true; break; }
+            const out = this.mergeOpen({ path: p, baseText, theirsText, disk, saves: seen, editor, editorBase: typeof st.base === "string" ? lf(st.base) : null, at });
             if (!out) { finished = true; break; }
             last = out;
+            if (raced) { this.dirty = true; this.changedDuring = true; }
             if (disk === out.text && (editor === null || editor === out.text)) { finished = true; break; }
             let written;
-            try { written = await session.write(p, out.text, editor); } catch { written = "changed"; }
+            try { written = await session.write(p, out.text, editor, disk); } catch { written = "changed"; }
             if (written === "changed") { changed = true; continue; }
             if (!written && disk !== null) {
               const raw = await this.fs.readFile(this.workFile(p), "utf8").catch(() => null);
@@ -1535,21 +1537,33 @@ class SyncEngine {
             }
             if (!written) { changed = true; continue; }
             finished = true;
-            const raced = disk !== theirsText;
             this.stats.editorMerges++;
             if (raced || out.text !== theirsText) { this.dirty = true; this.changedDuring = true; } else this.markSelfWrite([p], 2000);
             this._log("info", "sync.editor-merge", { path: p, raced, conflicts: out.conflicts.length, saves: seen.length, tries: i + 1 }, { keep: raced || i > 0 });
           }
           if (finished && last) for (const conflict of last.conflicts) records.push({ path: p, conflict, theirs });
           else if (!finished && changed) await this.deferEditorMerge(p, before);
-        } catch (err) { this._log("warn", "sync.editor-merge-failed", { path: p, error: String(err?.name || "Error") }); }
+        } catch (err) {
+          this._log("warn", "sync.editor-merge-failed", { path: p, error: String(err?.name || "Error") });
+          await this.deferEditorMerge(p, before).catch(() => {});
+        }
       }
       if (records.length) await this.recordEditorConflicts(records, at);
-    } finally { try { session.holdReload?.(false); } catch {} try { session.close?.(); } catch {} }
+    } finally { try { session.close?.(); } catch {} }
+  }
+  newClashes(list, at) {
+    const known = (this.clashes ||= new Map());
+    for (const [key, seen] of known) if (at - seen >= CLASH_MEMORY_MS) known.delete(key);
+    return list.filter(({ path: p, conflict }) => {
+      if (!conflict.theirs) return true;
+      const key = `${p}\0${conflictKey(conflict)}`, fresh = !known.has(key);
+      known.set(key, at);
+      return fresh;
+    });
   }
   async recordEditorConflicts(list, at, { local = false } = {}) {
     try {
-      const items = await this.conflictItems(list, at);
+      const items = await this.conflictItems(local ? list : this.newClashes(list, at), at);
       if (!items.length) return;
       const summary = items.map(e => ({ path: e.item.path, kind: e.item.kind }));
       if (local) { await this.keepHeldConflicts(items); this._log("info", "sync.conflict", { count: items.length, editor: true, held: "kept", items: summary }, { keep: true }); return; }
