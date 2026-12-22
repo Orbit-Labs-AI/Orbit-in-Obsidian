@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMemoryDisk } from "../disk.mjs";
+import { createMemoryDisk, WATCH_DELAY_MS } from "../disk.mjs";
 import { createVault } from "../vault.mjs";
 import { createMarkdownView } from "../obsidian/views.mjs";
-import { createSandbox } from "../loader.cjs";
+import { createObsidian } from "../obsidian.mjs";
 
 async function fixture(t, options = {}) {
   const disk = createMemoryDisk({ "a.md": "first\nbody\n" });
@@ -91,15 +91,25 @@ test("switching to Reading view saves Source; setViewData edits the current mode
 });
 
 test("an external change rebases a disjoint dirty edit; the real guard refuses a stale base", async t => {
-  const { view, vault, file, clock, notices } = await fixture(t);
-  const { saveOpenEditor } = createSandbox({}).source("orbit-core/storage/open-editor.js");
+  const host = createObsidian({ files: { "a.md": "first\nbody\n" } });
+  t.after(() => host.dispose());
+  const { app, vault, disk, clock, notices } = await host.start();
+  const file = vault.getFileByPath("a.md");
+  const leaf = app.workspace.getLeaf(false);
+  await leaf.openFile(file);
+  const { view } = leaf;
+  const { saveOpenNote } = host.sandbox().source("orbit-core/storage/open-editor.js");
   view.editor.replaceRange("mine", { line: 1, ch: 4 });
-  assert.equal(await saveOpenEditor(view, async () => "other"), "changed");
-  await vault.process(file, text => text.replace("first", "second"));
-  await clock.settle();
+  disk.outside.write(file.path, "second\nbody\n");
+  assert.equal(await saveOpenNote(app, file), "changed");
+  assert.equal(disk.text(file.path), "second\nbody\n");
+  assert.equal(view.getViewData(), "first\nbodymine\n");
+  assert.equal(view.dirty, true);
+  await clock.advance(WATCH_DELAY_MS);
   assert.equal(view.lastSavedData, "second\nbody\n");
   assert.equal(view.getViewData(), "second\nbodymine\n");
   assert.equal(notices.length, 1);
-  assert.equal(await saveOpenEditor(view, path => vault.adapter.read(path)), "saved");
+  assert.equal(await saveOpenNote(app, file), "saved");
+  assert.equal(view.dirty, false);
   assert.equal(await vault.read(file), "second\nbodymine\n");
 });
