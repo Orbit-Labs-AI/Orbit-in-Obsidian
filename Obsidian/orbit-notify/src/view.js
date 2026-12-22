@@ -1445,7 +1445,7 @@ class ReminderView extends ItemView {
       if (typeof p.boardApi()?.updateTask === "function") {
         add("complete", "Complete", () => p.completeTask(actor, api, row.targetId, shown), { primary: true, archive: true });
         if (shown.status !== "in-review") add("submit", "Submit for acceptance", () => p.submitTask(actor, api, row.targetId, shown), { button: true });
-        if (!row.due) {
+        if (!row.due && !require("../../orbit-core/tasks/task-tree").isInlineTask(tk)) {
           menu.push(["Set due date", "calendar", () => {
             const card = this.cardOf(error);
             if (!card) throw new Error("This notification is no longer in the inbox.");

@@ -3,6 +3,7 @@
 const { Component, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { isInlineTask } = require("../../orbit-core/tasks/task-tree");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { pickDecision, chipList } = require("../../orbit-collab-core/pickers");
@@ -23,7 +24,7 @@ const {
 } = require("./modals");
 const { breadcrumb, coldRecord, retryCold } = require("./rows");
 const {
-  clampMarkdown, decisionOf, isInlineTask, makeRichField, nextPanelSerial, openSourceById,
+  clampMarkdown, decisionOf, makeRichField, nextPanelSerial, openSourceById,
   permEntries, personChip, pickRelatedTasks, priorityEntries, qBtn, renderDocList, statusChoices,
   taskListRow, taskRelations, taskRow,
 } = require("./task-parts");

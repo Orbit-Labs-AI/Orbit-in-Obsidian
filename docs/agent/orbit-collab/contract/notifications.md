@@ -238,6 +238,7 @@ A card can stand for several rows:
 1. These archive the to-do once they are done: **Complete**, an option of a vote, **Approve**, **Request changes**, **Mark revised** and **Reopen review**. All others leave it open; after **Cast your vote** it ends by itself once the vote is cast.
 2. An action works on what the card shows. If the state or the due date of the task, the question or the options of the vote, or the state of the review is another by now, nothing is saved, and the card says so. No other change stands in the way, such as one elsewhere in the page of the task.
 3. An action that takes longer than 15 seconds goes on, and the card says so. The same button starts no second one.
+4. A task that is a checkbox in a page has no **Set due date**: its date is written in the page.
 
 ## Mentions sent again
 

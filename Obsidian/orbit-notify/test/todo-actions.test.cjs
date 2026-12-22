@@ -97,6 +97,16 @@ for (const [where, category, values] of [["its button", "vote", {}], ["its menu,
   });
 }
 
+for (const [kind, source, offered] of [
+  ["a checkbox in a page", { line: 3 }, false], ["a member's task note", { managed: true, personal: true }, true], ["a whole page", { documentTask: true }, true],
+]) test("the card of a task that is " + kind + (offered ? " offers" : " does not offer") + " Set due date", t => {
+  const task = { ...TASK, source: { path: "Notes/Week.md", ...source } };
+  return scene(t, { row: taskRow, records: { task: [task] } }, async s => {
+    const actions = s.view.menus.get(taskRow.id).map(item => item.action);
+    assert.deepEqual(["complete", "submit", "due"].filter(action => actions.includes(action)), ["complete", "submit", ...(offered ? ["due"] : [])]);
+  });
+});
+
 for (const [name, archived, press] of [
   ["Mark as read", false, s => s.choose("read")],
   ["Restore", true, s => s.button("restore").click()],
