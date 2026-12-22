@@ -681,4 +681,22 @@ export async function team(t, { identity = identityWith({ actor: "bob", enforce:
   return { d, policy: d.plugin.suite, identity };
 }
 
+export function watchConfirm({ obsidian }) {
+  let confirm = null;
+  obsidian.Setting.prototype.addButton = function (build) {
+    let primary = false;
+    build({
+      setButtonText() { return this; },
+      setCta() { primary = true; return this; },
+      onClick(run) { if (primary) confirm = run; return this; },
+    });
+    return this;
+  };
+  return () => {
+    const last = confirm;
+    confirm = null;
+    return last;
+  };
+}
+
 export { TFile, TFolder, isHidden };

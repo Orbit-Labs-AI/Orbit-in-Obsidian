@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSandbox } from "../../orbit-testkit/loader.cjs";
 import { createRandom, forAll } from "../../orbit-testkit/random.mjs";
-import { createDevice, identityWith, syncWith, TEAM_FILES, TEAM_PROTECTION } from "./vault-device.mjs";
+import { createDevice, identityWith, syncWith, TEAM_FILES, TEAM_PROTECTION, watchConfirm } from "./vault-device.mjs";
 
 const access = createSandbox({}).source("orbit-core/collab/access.js");
 const PAGES = ["Work/a.md", "Work/初稿.md", "Work/Sub/c.md", "Work/Sub/Deep/d.md", "Work/pic.png", "Other/a.md", "Other/Sub/c.md", "Archive/log/x.md", "Archive/Work/Sub/old.md", "Guides/g.md", "Top/t.md"];
@@ -24,7 +24,7 @@ function refusalOf({ identity: { state }, sync, isFolder }, action, path, to) {
 async function open(random) {
   const identity = identityWith({ actor: "bob", enforce: true, protection: TEAM_PROTECTION });
   const sync = syncWith();
-  const world = { identity, sync, isFolder: path => Boolean(world.d.item(path)?.children), refusedWrites: [], moved: [], confirm: null };
+  const world = { identity, sync, isFolder: path => Boolean(world.d.item(path)?.children), refusedWrites: [], moved: [] };
   const asked = new Map();
   world.d = await createDevice({
     identity, sync, config: { alwaysUpdateLinks: false },
@@ -52,11 +52,7 @@ async function open(random) {
     };
   }
   d.app.vault.on("rename", (item, from) => { if ([...d.plugin.ownMoves].some(move => move.from === from && move.to === item.path)) world.moved.push(from + " > " + item.path); });
-  d.obsidian.Setting.prototype.addButton = function (build) {
-    let primary = false;
-    build({ setButtonText() { return this; }, setCta() { primary = true; return this; }, onClick(run) { if (primary) world.confirm = run; return this; } });
-    return this;
-  };
+  world.confirmed = watchConfirm(d);
   world.items = () => d.app.vault.getAllLoadedFiles().filter(item => /^(?:Work|Other|Archive|Guides|Top)(?:\/|$)/.test(item.path)).sort((left, right) => (left.path < right.path ? -1 : 1));
   world.some = () => [...new Set(Array.from({ length: random.int(1, 3) }, () => random.pick(world.items())))];
   world.folder = () => random.pick([...world.items().filter(item => item.children), d.app.vault.getRoot()]);
@@ -74,9 +70,7 @@ const ACTIONS = [
     const place = random.int(0, 3);
     const entry = (await world.d.plugin.loadHistory())[place];
     if (entry) await world.d.plugin.restore(entry);
-    const { confirm } = world;
-    world.confirm = null;
-    await confirm?.();
+    await world.confirmed()?.();
   }],
   [2, ({ d, some, folder }, random) => d.plugin.pasteItems({ tree: { focusedItem: { file: folder() } } }, { paths: some().map(item => item.path), operation: random.pick(["cut", "copy"]) })],
   [2, ({ d, folder }, random) => {
