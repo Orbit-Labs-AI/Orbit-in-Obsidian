@@ -84,7 +84,7 @@ Create `Tools/obsidian/protection.json`:
 
 - Always protect `Tools/`. A member's change there does not count anyway, but some of these files would keep it, and nobody could tell what is in force.
 - When a member changes a protected file, Orbit Sync saves their version in `.git/orbit-sync/kept/`, brings yours back and tells them whom to ask.
-- Put the private folder into `.gitignore` as well. Then files that Git ignores move into it when the team moves their folder.
+- Put the private folder into `.gitignore` as well. Then Orbit Sync moves files that Git ignores into it, so that they do not stay behind when the team moves a folder.
 - If the file has a mistake, the version before stays in force, and every device names the file until you repair it.
 
 ## Say who looks after a folder
@@ -108,7 +108,14 @@ The team gets the plugin files that lie in your vault.
 The two lists make sure that every device runs exactly the build you approved. List at least the plugins of Orbit:
 
 ```json
-{ "schema": 1, "plugins": { "orbit-board": { "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" } } } }
+{
+  "schema": 1,
+  "plugins": {
+    "orbit-board": {
+      "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" }
+    }
+  }
+}
 ```
 
 The checksums come from `shasum -a 256 .obsidian/plugins/orbit-board/main.js` and the same for the two other files, on Windows from `Get-FileHash`.

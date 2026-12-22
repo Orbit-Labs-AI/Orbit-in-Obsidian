@@ -46,7 +46,7 @@ These files stay on the device:
 ## Whose version counts
 
 1. The maintainers are the GitHub logins in `maintainers` of `sync.json`; everybody else is a member. Orbit Identity names the login of the device. Without it, a GitHub noreply address in Git's `user.email` does.
-2. A version of a team file counts when its author was a maintainer at that point of the history. The list comes from the commits before it, never from the working copy. What a maintainer wrote still counts after he has left the list.
+2. A version of a team file counts when its author was a maintainer at that point of the history. The list comes from the commits before it, never from the working copy. What a maintainer wrote still counts after they have left the list.
 3. The first `sync.json` counts when it names its own author. A device remembers this beginning. Another one, for example of a second vault that is merged in, changes nothing there.
 4. To take somebody on or off, a maintainer commits `sync.json`. A merge adds nobody who is on neither side and removes nobody who is on both. Where the sides differ, its text decides.
 5. A merge approves nothing that a member wrote, also when a maintainer's device merges by itself. A maintainer who merges a member's branch and rewrites the file in that merge approves it, unless both sides had changed the file.
@@ -97,7 +97,7 @@ These files stay on the device:
 | `local` | Nothing, as for a plugin that is not named |
 
 1. `keys` and `local` name settings by their path, with dots. `defaults` fill in what a device has not set, with every `policy`.
-2. A setting that a maintainer changes on his device goes into `plugins/<id>.json` and out with the next commit. Changes of two maintainers are joined field by field; a list counts as one value.
+2. A setting that a maintainer changes on their device goes into `plugins/<id>.json` and out with the next commit. Changes of two maintainers are joined field by field; a list counts as one value.
 3. On a member's device the shared values go into the plugin's `data.json`, and what a maintainer removed goes. Settings that are not shared stay. A shared setting that the member changes goes back, and a notice says so. `data.json` itself is never committed.
 4. A setting is never shared when its name stands for a program or a secret, or when its value is a path on this device. The status names secrets and paths. A `sync.json` that names a program in `keys` or `defaults` is invalid.
 5. A plugin with `onExternalSettingsChange()` takes the settings at once. Any other is loaded again, as for a [new build](#builds).
@@ -125,7 +125,14 @@ These files stay on the device:
 A build is the `main.js`, `manifest.json` and `styles.css` of a plugin. The two lists of approved builds have the same form; only `assets`, the SHA-256 of each file, counts:
 
 ```json
-{ "schema": 1, "plugins": { "orbit-board": { "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" } } } }
+{
+  "schema": 1,
+  "plugins": {
+    "orbit-board": {
+      "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" }
+    }
+  }
+}
 ```
 
 1. A device takes a pulled build when a maintainer wrote it and, if a list names the plugin, every file matches.
@@ -152,7 +159,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 2. A kept file is neither committed nor undone. The status lists it under **Not synced**.
 3. Of a plugin file that no maintainer ever committed, the device keeps the version it had. If the file is new to the device, it moves to the kept folder, so that Obsidian cannot load it. Any other file of this kind stays where it is, neither applied nor shared.
 4. A failed check deletes no file, turns off no plugin that runs and stops no note.
-5. A change that a maintainer makes to a kept file on his own device wins: a build goes out, a setting is merged with the team's newer version.
+5. A change that a maintainer makes to a kept file on their own device wins: a build goes out, a setting is merged with the team's newer version.
 6. While `held-config.json` cannot be read or saved, changes of settings and builds wait and notes go out. A damaged one is renamed, and the device checks the team files once more.
 
 ## Protected paths
@@ -183,7 +190,7 @@ A device can keep a version of a setting or build that differs from the team's. 
 ## The private folder
 
 1. `私有` at the top of the vault never leaves a device, whatever `.gitignore` says, nor does the folder that `privateFolder` names. While no version of the rules can be read, new files in a top-level folder that the team does not have wait, because it may be the private one.
-2. With `privateFolder`, files that Git ignores do not stay behind when the team moves a folder. Orbit Sync moves them to `<privateFolder>/<path>` at the start, after a pull that deletes files, and at **Sync now**. It only renames, and only to a place that Git ignores.
+2. With `privateFolder`, Orbit Sync moves files that Git ignores to `<privateFolder>/<path>`, so that they do not stay behind when the team moves a folder. It looks for them at the start, after a pull that deletes files, and at **Sync now**. It only renames, and only to a place that Git ignores.
 3. Keys and `.env` files, hidden files, `node_modules` and the like, and temporary files of other programs stay. A file that is open waits 5 minutes.
 4. A folder that holds only system files afterwards is removed.
 5. Only `private-moves.jsonl` holds names; the status and the diagnostics hold numbers.
@@ -209,7 +216,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that has never read the rules holds every change outside the store (`unread`).
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
-9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; his version goes to the kept folder first.
+9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
 
 ## The audit
 

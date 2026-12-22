@@ -84,7 +84,7 @@ added: 2026-12-23
 
 - 务必保护 `Tools/`。成员在那里的修改本来就不算数，但有些文件会留着他们的修改，这样谁也看不出哪一份有效。
 - 成员改了受保护的文件时，Orbit Sync 会把他的版本存到 `.git/orbit-sync/kept/`，恢复你的版本，并告诉他该联系谁。
-- 私有文件夹也要写进 `.gitignore`。这样，团队移动文件夹时，其中被 Git 忽略的文件才会移到私有文件夹。
+- 私有文件夹也要写进 `.gitignore`。这样 Orbit Sync 会把 Git 忽略的文件移进去，团队移动文件夹时，它们就不会留在旧位置。
 - 这个文件写错时，之前的版本继续有效；在你修好之前，每台设备都会指出这个文件。
 
 ## 指定文件夹的负责人
@@ -108,7 +108,14 @@ added: 2026-12-23
 有了这两份清单，每台设备运行的就正是你认可的版本。至少把 Orbit 的插件写进去：
 
 ```json
-{ "schema": 1, "plugins": { "orbit-board": { "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" } } } }
+{
+  "schema": 1,
+  "plugins": {
+    "orbit-board": {
+      "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" }
+    }
+  }
+}
 ```
 
 校验和用 `shasum -a 256 .obsidian/plugins/orbit-board/main.js` 得到，另外两个文件也一样；在 Windows 上用 `Get-FileHash`。

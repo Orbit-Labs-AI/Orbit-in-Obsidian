@@ -125,7 +125,14 @@ added: 2026-12-23
 一个构建版本就是插件的 `main.js`、`manifest.json` 和 `styles.css`。两份认可清单的格式相同；起作用的只有 `assets`，也就是每个文件的 SHA-256：
 
 ```json
-{ "schema": 1, "plugins": { "orbit-board": { "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" } } } }
+{
+  "schema": 1,
+  "plugins": {
+    "orbit-board": {
+      "assets": { "main.js": "<sha256>", "manifest.json": "<sha256>", "styles.css": "<sha256>" }
+    }
+  }
+}
 ```
 
 1. 设备接受拉取来的构建版本，条件是它由维护者写入；如果清单列有这个插件，每个文件还必须与清单一致。
@@ -183,7 +190,7 @@ added: 2026-12-23
 ## 私有文件夹
 
 1. 知识库最上层的 `私有` 从不离开设备，不论 `.gitignore` 怎么写；`privateFolder` 指定的文件夹也一样。规则的任何版本都读不到时，如果某个一级文件夹是团队没有的，其中的新文件先等待，因为它可能就是私有文件夹。
-2. 设置了 `privateFolder` 后，团队移动文件夹时，被 Git 忽略的文件不会留在旧位置。Orbit Sync 在启动时、在带有删除的拉取之后，以及点击**立即同步**时，把它们移到 `<privateFolder>/<path>`。它只改名，而且只移到 Git 会忽略的位置。
+2. 设置了 `privateFolder` 后，Orbit Sync 会把 Git 忽略的文件移到 `<privateFolder>/<path>`，这样团队移动文件夹时，它们不会留在旧位置。它在启动时、在带有删除的拉取之后，以及点击**立即同步**时查找这些文件。它只改名，而且只移到 Git 会忽略的位置。
 3. 密钥和 `.env` 文件、隐藏文件、`node_modules` 之类的文件夹，以及其他程序的临时文件都留在原处。正在打开的文件等 5 分钟。
 4. 之后只剩系统文件的文件夹会被删除。
 5. 只有 `private-moves.jsonl` 里有文件名；状态和诊断记录里只有数量。
