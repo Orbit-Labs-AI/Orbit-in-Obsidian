@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 2375371,
+      "main": 2383368,
       "styles": 18896
     },
     "evaluation": {
-      "ratio": 3.52,
+      "ratio": 3.58,
       "nodeMajor": 26,
       "arch": "arm64"
     },
@@ -17,7 +17,7 @@
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 99
+      "modulesEvaluated": 100
     },
     "bootModules": [
       "orbit-collab-core/core.js",
@@ -30,6 +30,7 @@
       "orbit-core/collab/journal.js",
       "orbit-core/collab/mentions.js",
       "orbit-core/collab/pack.js",
+      "orbit-core/collab/packed-ids.js",
       "orbit-core/collab/permissions.js",
       "orbit-core/collab/properties.js",
       "orbit-core/collab/property-order.js",
