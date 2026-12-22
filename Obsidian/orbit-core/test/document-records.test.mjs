@@ -254,9 +254,9 @@ describe("a page that changes hands", () => {
 
 describe("a line counts by the role that its author had when they wrote it", () => {
   const BY_CAROL = { op: "owner", from: "alice", to: "bob" }, owners = (login, minute, permission) => line(login, minute, { permission });
-  const readLater = (byLogin, { wrote, admins = ["dave"] }) => {
+  const readLater = (byLogin, { wrote, admins = ["dave"], ...options }) => {
     const roles = new Map(Object.entries(wrote).flatMap(([role, text]) => signsIn(text).map(sign => [sign, JSON.parse(role)])));
-    return (path, page) => readAs(files(byLogin), { isAdmin: null, wroteAsAdmin: ({ actor, sign }) => (roles.has(sign) ? roles.get(sign) : admins.includes(actor)) }).read(path, page);
+    return (path, page) => readAs(files(byLogin), { isAdmin: null, wroteAsAdmin: ({ actor, sign }) => (roles.has(sign) ? roles.get(sign) : admins.includes(actor)), ...options }).read(path, page);
   };
 
   it("what a maintainer restricted, opened, or handed over for its owner stays as it was when they hand the role on", () => {
@@ -283,7 +283,8 @@ describe("a line counts by the role that its author had when they wrote it", () 
     assert.deepEqual([byBob("null"), byBob("false")], ["owner", "team"], "a hand-over");
     const page = { owner: "alice", permission: "owner" }, moved = line("carol", 2, {}, { op: "move", from: "Notes/Old.md", doc: IDS[0] });
     const carried = owners("carol", 1, "team").replace(PLAN, "Notes/Old.md").replace(RECORD, IDS[0]);
-    assert.equal(readLater({ carol: carried + moved }, { wrote: { null: carried + moved } })(PLAN, page).permission, "owner", "the page's own properties restrict it");
+    assert.equal(readLater({ carol: carried + moved }, { wrote: { null: carried + moved }, exists: () => true })(PLAN, page).permission, "owner", "the page's own properties restrict it, and an open record may have been renamed to it");
+    assert.equal(readLater({ carol: carried + moved }, { wrote: { true: carried + moved }, exists: () => true })(PLAN, page).permission, "team", "it was, by a maintainer");
   });
 
   it("becoming a maintainer brings nothing into force that somebody had written as a member", () => {
