@@ -13,6 +13,7 @@ const {
   MENTION_KINDS, descendantsOf, documentLinks, noteName, friendly, taskIndexOf, localDay, memberIndex, commentsApi,
   docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask,
 } = require("./ui");
+const { shownValue, sameField, taskGuard } = require("./task-guard");
 const { relationRefuser, relatedTasks } = require("./modals");
 const { linkedDecisions } = require("./read-model");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
@@ -110,8 +111,6 @@ function groupIcon(view, field, group, doc) {
 }
 
 const iconKey = spec => !spec ? "" : typeof spec === "string" ? spec : spec.nodeType === 1 ? "el" : JSON.stringify(spec);
-const shownValue = (rec, field) => field === "archived" ? Boolean(rec?.values?.archived) : field === "assignees" ? assigneesOf(rec) : rec?.values?.[field] ?? "";
-const sameField = (field, a, b) => same(a, b) || (field === "priority" && (a || "none") === (b || "none"));
 
 function commentCounts(snapshot) {
   const known = commentCountsBySnap.get(snapshot);
@@ -1034,17 +1033,16 @@ const tasksPanel = {
 
   editTask(task, values, _control, label) {
     const shown = Object.fromEntries(Object.keys(values).map(f => [f, shownValue(task, f)]));
+    const beforeWrite = taskGuard(this.plugin, task.id, { actor: this.plugin.provider()?.getActor(), shown });
     const toggle = inlineTask(task) && "status" in values;
     return this.queueEdit(label, task, { values: { ...values } }, async (api, current, guard, onPending) => {
-      for (const [f, v] of Object.entries(shown)) {
-        if (!sameField(f, shownValue(current, f), v)) throw new Error("The task changed since it was displayed. Review it and try again.");
-      }
+      beforeWrite();
       if (toggle) {
-        if ((current.values.status === "done") !== (values.status === "done")) return api.workspace.toggleTask(current.id, current.heads);
+        if ((current.values.status === "done") !== (values.status === "done")) return api.workspace.toggleTask(current.id, current.heads, { beforeWrite });
         guard.noop = true;
         return;
       }
-      return api.mutate("task", current.id, values, { expectedHeads: current.heads, onPending });
+      return api.mutate("task", current.id, values, { expectedHeads: current.heads, beforeWrite, onPending });
     });
   },
 
