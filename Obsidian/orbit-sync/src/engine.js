@@ -1775,7 +1775,7 @@ class SyncEngine {
         continue;
       }
       const ext = extension(p);
-      if (ext === "md" && require("../../orbit-core/collab/personal-tasks").isPersonalTaskPath(p)) {
+      if (ext === "md" && require("../../orbit-core/collab/task-note-format").isPersonalTaskPath(p)) {
         const { readableTaskNote } = require("../../orbit-core/collab/task-note-merge");
         const [base, mine, other] = await Promise.all([mergeBase, ours, theirs].map(rev => this.blobAt(`${rev}:${p}`)));
         if ([mine, other].every(blob => blob && readableTaskNote(lf(blob.toString("utf8"))))) await merge(p, base, mine, other, "100644");

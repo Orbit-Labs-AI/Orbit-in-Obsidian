@@ -33,7 +33,7 @@ const FOCUS_REFRESH_AFTER_MS = 30000, HELD_RECHECK_MS = 15000, SNOOZE_TIMER_MAX_
 const BALLOTS_MAX_AGE_MS = 1000;
 
 const mdMod = () => require("../../orbit-core/collab/markdown");
-const ptMod = () => require("../../orbit-core/collab/personal-tasks");
+const ptMod = () => require("../../orbit-core/collab/task-note-format");
 const actMod = () => require("../../orbit-core/collab/activity");
 const reqErr = () => require("../../orbit-core/runtime/request-errors");
 const refuse = (m, c = "INVALID_ARGUMENT") => reqErr().requestRefusal(m, c);
