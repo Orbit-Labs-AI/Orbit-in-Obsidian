@@ -5,6 +5,7 @@ const { randomUUID } = require("node:crypto");
 const access = require("../../orbit-collab-core/access");
 const { boardPageExempt } = require("../../orbit-core/collab/board-page");
 const { managedPath, noteKind, notePolicy, judgeChange, renameIndex } = require("./access-guard");
+const { GitRecords } = require("./git-records");
 const { HeldSince } = require("./held-since");
 const { CLOSED, PagePolicies, foreignWriter } = require("./page-policies");
 const { mergeFile } = require("./merge");
@@ -13,7 +14,7 @@ const { keptFolder, isProtected } = require("./protection");
 const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf, parseLog } = require("./trust");
 const {
   chunksOf, catBlobs: gitCatBlobs, lsTreeBlobs, lsTreeNames, BLOB_BATCH_BYTES,
-  parseStatus, ensureWrite, copyFileSafe, isAncestor, revParseHead, loginOf, OID_RE, lf,
+  parseStatus, ensureWrite, copyFileSafe, isAncestor, isObj, revParseHead, loginOf, OID_RE, lf,
 } = require("./git");
 
 class SyncStop extends Error {
@@ -651,38 +652,28 @@ class AccessPart {
     }
   }
 
-  async writeJson(rel, val, opts) {
-    const file = this._gitRel(rel), tmp = `${file}.tmp`;
-    await ensureWrite(this.fs, tmp, `${JSON.stringify(val, null, 2)}\n`);
-    if (opts?.flush) await this.vaultFiles.flush(tmp);
-    await this.fs.rename(tmp, file);
+  get records() {
+    return new GitRecords({ fs: this.fs, at: rel => this._gitRel(rel), now: () => this.clock.now(), log: (...args) => this._log(...args) });
   }
+  readJson(rel, parse) { return this.records.read(rel, parse); }
+  openJson(rel, parse) { return this.records.open(rel, parse); }
+  writeJson(rel, val) { return this.records.write(rel, val); }
 
-  async readJson(rel) {
-    let text;
-    try { text = await this.fs.readFile(this._gitRel(rel), "utf8"); } catch (e) { return e?.code === "ENOENT" ? { missing: true } : { unreadable: true, failed: e }; }
-    try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
-  }
-
-  async keepUnreadable(rel, kind) {
-    const file = this._gitRel(rel), stamp = new Date(this.clock.now()).toISOString().replace(/:/g, "-");
-    await this.fs.rename(file, `${file}.unreadable-${stamp}`).catch(() => {});
-    this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
-    this._log("warn", "sync.access-file-unreadable", { file: `.git/${rel}` });
+  async openAccessRecord(rel, kind) {
+    const { value, aside } = await this.openJson(rel, v => (isObj(v) ? v : null));
+    if (aside) this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
+    return value || {};
   }
 
   async refreshPending() { if (this.pendingUnsaved) await this.writePending(); else this.pendingHeld = null; }
 
   async loadPending() {
     if (this.pendingHeld) return this.pendingHeld;
-    const read = await this.readJson(PENDING);
-    if (read.failed) throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${read.failed.code || "Error"})`);
+    const v = await this.openAccessRecord(PENDING, "pending").catch(err => { throw new SyncWait(UNREAD_MERGES, `${this._gitRel(PENDING)} (${errCode(err)})`); });
     this.pendingHeld = new Map();
     this.heldAside = new Map();
     this.heldOrphans = new Map();
     this.heldMoves = new Map();
-    if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
-    const v = read.value || {};
     const fill = (src, dest, parse) => { for (const [k, i] of Object.entries(src || {})) { const val = parse(i); if (val !== null) dest.set(k, val); } };
     fill(v.paths, this.pendingHeld, i => (typeof i?.base === "string"
       ? { base: i.base, at: num(i.at), ...(typeof i.from === "string" && i.from ? { from: i.from } : {}), ...(i.kind === "editor" ? { kind: i.kind } : {}) }
@@ -709,7 +700,7 @@ class AccessPart {
       ...(this.heldAside?.size ? { aside: Object.fromEntries(this.heldAside) } : {}),
       ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
       ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}),
-    }, { flush: true });
+    });
   }
 
   async dropPending(paths) {
@@ -910,10 +901,7 @@ class AccessPart {
 
   async loadAudit() {
     if (this.auditState) return this.auditState;
-    const read = await this.readJson(AUDIT);
-    if (read.failed) throw read.failed;
-    if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
-    const v = read.value || {};
+    const v = await this.openAccessRecord(AUDIT, "audit");
     this.auditState = {
       cursor: typeof v.cursor === "string" && HASH_RE.test(v.cursor) ? v.cursor : "",
       crossed: Array.isArray(v.crossed) ? v.crossed.filter(i => i && typeof i.commit === "string" && typeof i.path === "string").slice(0, MAX_CROSSED) : [],

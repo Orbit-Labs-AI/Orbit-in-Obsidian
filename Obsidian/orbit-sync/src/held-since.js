@@ -1,13 +1,18 @@
 "use strict";
 
 const FILE = "orbit-sync/held-since.json";
+const datesOf = value => (value.schema === 1 ? new Map(Object.entries(value.paths || {})) : null);
 
 class HeldSince {
   async update(host, held) {
     const now = host.clock.now();
     if (!this.dates) {
-      const { value } = await host.readJson(FILE).catch(() => ({}));
-      this.dates = new Map(Object.entries(value?.schema === 1 ? value.paths || {} : {}));
+      try { this.dates = (await host.openJson(FILE, datesOf)).value || new Map(); }
+      catch (error) {
+        for (const [, entry] of held) entry.since ??= now;
+        host._log("warn", "sync.access-time-not-read", { error: error?.code || error?.name });
+        return { added: [], released: [] };
+      }
     }
     const next = new Map(), added = [];
     for (const [path, entry] of held) {
@@ -22,7 +27,7 @@ class HeldSince {
     this.dates = next;
     if (added.length || released.length || this.retry) {
       try {
-        await host.writeJson(FILE, { schema: 1, paths: Object.fromEntries(next) }, { flush: true });
+        await host.writeJson(FILE, { schema: 1, paths: Object.fromEntries(next) });
         this.retry = false;
       } catch (error) {
         this.retry = true;

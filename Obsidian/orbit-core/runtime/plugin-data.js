@@ -2,15 +2,14 @@
 
 const { t, registerCatalogs } = require("../runtime/i18n");
 const { errorFields } = require("./error-fields");
+const { UNREADABLE_RETRY_MS, retryUnreadable } = require("./record-file");
 const { reportRecord } = require("./report");
 
 registerCatalogs?.([() => require("../locales/shared/plugin-data")]);
 
-const UNREADABLE_RETRY_MS = 200;
 const SETTINGS_NOT_SAVED = "ORBIT_SETTINGS_NOT_SAVED";
 const saving = new WeakMap(), mentioned = new WeakMap();
 
-const pause = () => new Promise(resolve => setTimeout(resolve, UNREADABLE_RETRY_MS));
 const folderOf = plugin => plugin.manifest?.dir || `${plugin.app.vault.configDir}/plugins/${plugin.manifest?.id}`;
 const fileOf = plugin => `${folderOf(plugin)}/data.json`;
 const canonical = text => { try { return JSON.stringify(JSON.parse(text)); } catch { return null; } };
@@ -44,13 +43,6 @@ async function keepUnreadable(plugin) {
     ? t("{plugin}: the settings file cannot be read, so the settings in use stay. The file was kept as {path}.", { plugin: name, path: copy })
     : t("{plugin}: the settings file cannot be read and could not be copied, so the settings in use stay and the file is left alone.", { plugin: name }), 0);
   return copy;
-}
-
-async function retryUnreadable(read, failed) {
-  const first = await read();
-  if (!failed(first)) return first;
-  await pause();
-  return read();
 }
 
 async function readPluginData(plugin) {

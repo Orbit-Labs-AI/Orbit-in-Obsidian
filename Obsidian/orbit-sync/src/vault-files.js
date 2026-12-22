@@ -2,6 +2,7 @@
 
 const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { flushFile } = require("../../orbit-core/runtime/record-file");
 const { blobOid, ensureWrite, lfBytes, pathKey } = require("./git");
 const { replaceFile, place, move, sameFile, isGone, isThere, removeEmptyFolders } = require("./replace-file");
 
@@ -36,11 +37,6 @@ class VaultFiles {
     return { file: this.at(p), fresh: nodePath.join(folder, FRESH, id, ...parts), claim: nodePath.join(folder, TAKEN, id, ...parts) };
   }
 
-  async flush(file) {
-    const handle = await this.fs.open(file, "r+");
-    try { await handle.sync(); } finally { await handle.close(); }
-  }
-
   replace(p, was, next, options) {
     return this.swap(p, async taken => (taken === null || was === null ? taken === was : was.equals(await this.fs.readFile(taken))), next, { fresh: was === null, ...options });
   }
@@ -53,7 +49,7 @@ class VaultFiles {
     try {
       if (next !== null) {
         await ensureWrite(this.fs, fresh, next);
-        await this.flush(fresh);
+        await flushFile(this.fs, fresh);
         const own = (await this.fs.stat(mode || isNew ? fresh : file)).mode & 0o777;
         await this.fs.chmod(fresh, mode === "100755" ? own | ((own >> 2) & 0o111) : own);
       }
@@ -149,7 +145,7 @@ class VaultFiles {
     });
     for (const f of files.filter(i => isPlain(i.now))) {
       const { fresh } = await this.placesOf(id, f.path);
-      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await this.flush(fresh);
+      if (code === 0 || (await this.look(fresh, f.path, [f.now.sha])).oid === f.now.sha) await flushFile(this.fs, fresh);
       else await this.fs.unlink(fresh).catch(() => {});
     }
   }
