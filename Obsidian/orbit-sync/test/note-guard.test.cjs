@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { saveOpenNote } = require("../../orbit-core/storage/open-editor");
 const { scratchRepos, engineFor } = require("./engine-helpers.cjs");
 const { NoteHost, wait } = require("./note-view.cjs");
 
@@ -27,6 +28,32 @@ async function note(t, { text = TEXT, mode = "source", engine = null } = {}) {
 }
 const approve = text => text.replace("初稿。", "定稿。");
 const BOTH = approve(TEXT) + TYPED;
+
+test("saving an open note for a plugin keeps the edit another plugin queues at the same time", async t => {
+  const at = await note(t);
+  at.view.type(TYPED);
+  const flush = saveOpenNote(at.plugin.app, at.file), edited = at.edit(approve);
+  await Promise.all([flush, edited]);
+  await at.host.loaded();
+  assert.equal(at.disk(), BOTH);
+  assert.equal(at.view.getViewData(), BOTH);
+});
+
+test("a plugin that edits the merged note on its modify event keeps that edit", async t => {
+  const at = await note(t);
+  at.view.type(TYPED);
+  let next, read;
+  const ref = at.host.vault.on("modify", () => {
+    at.host.vault.offref(ref);
+    next = at.edit(text => { read = text; return text.replace("第二段。", "第二段，新内容。"); });
+  });
+  await at.plugin.writeThroughEditor(at.view, BOTH, TEXT + TYPED);
+  await next;
+  await at.host.loaded();
+  assert.equal(read, BOTH);
+  assert.equal(at.disk(), BOTH.replace("第二段。", "第二段，新内容。"));
+  assert.equal(at.view.getViewData(), at.disk());
+});
 
 test("Obsidian's own save and another plugin's edit in the same moment both stay, whichever of them is first in the file queue", async t => {
   for (const [order, start] of Object.entries({
