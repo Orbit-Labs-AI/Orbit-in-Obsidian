@@ -24,7 +24,7 @@ async function device(t) {
     registerEvent: ref => t.after(() => app.workspace.offref(ref)), setIssue() {}, localValue: () => null, saveLocalValue() {}, notifyError: error => told.push(error.message),
     assertActive() {}, validateNotePath() {}, refresh: async () => {},
     mutate: async (_kind, id, patch) => { saved.push([id, patch.label]); },
-    createAttributedNote: async (path, login) => { saved.push([login, path]); return null; },
+    async createAttributedNote(path, login) { if (login !== actor) throw new Error("Your Git identity changed. Review it and try again."); saved.push([login, path]); return null; },
   };
   const access = plugin.access = new (source("orbit-identity/src/access.js").AccessHost)(plugin), store = source("orbit-core/collab/document-store.js");
   const closeStore = store.openTaskStore(app, { actor: () => actor, device: () => "device", isAdmin: plugin.isAdmin });
@@ -40,7 +40,7 @@ async function device(t) {
   await clock.advance(1000);
   const dialogs = source("orbit-identity/src/dialogs.js");
   return {
-    app, clock, dom, saved, told, access, store: store.taskStoreOf(app),
+    app, clock, dom, saved, told, plugin, access, store: store.taskStoreOf(app),
     async signIn(login) {
       actor = login;
       app.workspace.trigger("orbit-identity:changed");
@@ -61,13 +61,24 @@ const wordsIn = modal => [modal.contentEl.textContent, ...[...modal.contentEl.qu
 const DIALOGS = {
   "My member card": {
     open: ({ dialogs, plugin }) => new dialogs.MemberCardModal(plugin).open(), field: "alias",
-    save: modal => modal.saveButton.click(), saved: ["alice", "Private words"],
+    save: modal => modal.saveButton.click(), saved: ["alice", "Private words"], waitsFor: d => [d.plugin, "refresh"],
   },
   "New attributed note": {
     open: ({ dialogs, plugin }) => new dialogs.NewNoteModal(plugin, "Notes").open(), field: "title",
-    save: modal => modal.createButton.click(), saved: ["alice", "Notes/Private words.md"],
+    save: modal => modal.createButton.click(), saved: ["alice", "Notes/Private words.md"], waitsFor: d => [d.access, "ready"],
   },
 };
+
+async function changeAccountWhile(d, [owner, step], start) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; }), usual = owner[step];
+  owner[step] = () => held;
+  start();
+  await d.signIn("bob");
+  release();
+  owner[step] = usual;
+  await d.clock.advance(1000);
+}
 
 describe("a dialog of Orbit Identity while the Git account changes", () => {
   for (const [name, { open, field, save, saved }] of Object.entries(DIALOGS)) it(`${name} shows and saves what one account typed for that account only`, async t => {
@@ -89,28 +100,34 @@ describe("a dialog of Orbit Identity while the Git account changes", () => {
     assert.deepEqual(d.saved, [saved]);
   });
 
+  for (const [name, { open, field, save, saved, waitsFor }] of Object.entries(DIALOGS)) it(`${name} refuses a save that is under way when the account changes, and keeps the words for another try`, async t => {
+    const d = await device(t), modal = await d.open(open);
+    await d.type(fieldOf(modal, field), "Private words");
+    await changeAccountWhile(d, waitsFor(d), () => save(modal));
+    assert.deepEqual(d.saved, []);
+    await d.signIn("alice");
+    assert.match(modal.errorEl.textContent, /identity .*changed/);
+    save(modal);
+    await d.clock.advance(1000);
+    assert.deepEqual(d.saved, [saved]);
+  });
+
   it("Document priority and permission keeps a choice for the account that made it, and a save that is under way does not change hands", async t => {
     const d = await device(t), modal = await d.open(({ dialogs, plugin, file }) => new dialogs.DocumentPolicyModal(plugin, file).open());
-    const priority = () => d.store.read?.(PLAN)?.priority ?? "none", high = () => modal.contentEl.querySelector('[data-priority="high"]');
+    const high = () => modal.contentEl.querySelector('[data-priority="high"]');
     high().click();
     await d.signIn("bob");
     assert.ok(!high(), "the next account does not see the choice");
     await d.signIn("alice");
     assert.equal(high().getAttribute("aria-pressed") || high().getAttribute("aria-checked"), "true");
-    let release;
-    const held = new Promise(resolve => { release = resolve; }), { ready } = d.access;
-    d.access.ready = () => held;
-    modal.saveButton.click();
-    await d.signIn("bob");
-    release();
-    d.access.ready = ready;
-    await d.clock.advance(1000);
-    assert.equal(priority(), "none");
+    await changeAccountWhile(d, [d.access, "ready"], () => modal.saveButton.click());
+    assert.deepEqual(d.store.recordsAt(PLAN), []);
     await d.signIn("alice");
     assert.match(modal.errorEl.textContent, /identity changed/);
     modal.saveButton.click();
     await d.clock.advance(1000);
     assert.equal(modal.closed, true);
+    assert.equal(d.store.recordsAt(PLAN).length, 1);
   });
 
   it("Owners and permissions keeps an unsaved duty for the account that typed it, also when the rules change meanwhile", async t => {
