@@ -10,11 +10,6 @@
       "role=\"button\""
     ]
   },
-  "module-only-reexports": {
-    "orbit-identity/src/git-identity.js": [
-      "only re-exports"
-    ]
-  },
   "module-size": {
     "orbit-identity/src/plugin.js": [
       "more than 1000 lines"
