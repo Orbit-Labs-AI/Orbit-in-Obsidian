@@ -1,7 +1,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+import { keptTexts, loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
 
 test("The margin keeps reserve mode when reserving room makes a scrollbar appear, and asks for no endless measure", () => {
   const { margin } = loadMargin();
@@ -65,13 +65,13 @@ test("Sending a margin comment shows it in place at once and keeps its text unti
   assert.equal(editor.el.hidden, true);
   assert.equal(draft.sent.hidden, false);
   assert.equal(draft.sent.classList.contains("is-pending"), true);
-  assert.equal(scene.plugin.composeDrafts.get(draft.draftKey), "A comment worth keeping");
+  assert.deepEqual(keptTexts(scene.plugin), ["A comment worth keeping"]);
   void draft.post();
   await tick();
   assert.equal(scene.plugin.posts.length, 1);
   write.resolve({ id: "new-thread" });
   await tick(); await tick();
-  assert.equal(scene.plugin.composeDrafts.has(draft.draftKey), false);
+  assert.deepEqual(keptTexts(scene.plugin), []);
   assert.equal(scene.state.provisional.id, "new-thread");
   assert.equal(rail.draft, draft);
   scene.state.topics = [topicOf("new-thread")];
@@ -90,8 +90,9 @@ test("A failed send returns to the composer with the text and the reason", async
   assert.equal(draft.el.classList.contains("is-sent"), false);
   assert.equal(draft.error.hidden, false);
   assert.equal(editor.getValue(), "A comment worth keeping");
-  assert.equal(scene.plugin.composeDrafts.get(draft.draftKey), "A comment worth keeping");
-  assert.equal(rail.draft, draft);
+  assert.deepEqual(keptTexts(scene.plugin), ["A comment worth keeping"]);
+  assert.deepEqual(scene.plugin.unsent, []);
+  assert.equal(rail.draft === draft, true);
   rail.destroy();
 });
 
@@ -206,8 +207,45 @@ test("A comment sent from a draft that was closed meanwhile leaves no kept text 
   rail.cancelDraft(false);
   write.resolve({ id: "posted-anyway" });
   await tick(); await tick();
-  assert.equal(scene.plugin.composeDrafts.has(draft.draftKey), false);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+  assert.deepEqual(scene.plugin.unsent, []);
   rail.destroy();
+});
+
+test("A comment that fails after its card was closed is reported with its text, before and after the deadline", async () => {
+  for (const [closed, passed] of [["at once", false], ["at once", true], ["after the deadline", true]]) {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const write = deferred(), { rail, draft, scene } = draftScene(() => write.promise);
+      void draft.post();
+      await Promise.resolve();
+      if (closed === "at once") rail.cancelDraft(false);
+      if (passed) { mock.timers.tick(15000); await tick(); }
+      if (closed !== "at once") rail.cancelDraft(false);
+      assert.deepEqual(scene.plugin.unsent, [], closed);
+      write.reject(new Error("offline"));
+      await tick(); await tick();
+      assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"], closed);
+      assert.deepEqual(keptTexts(scene.plugin), ["A comment worth keeping"]);
+      rail.destroy();
+    } finally {
+      mock.timers.reset();
+    }
+  }
+});
+
+test("A comment that fails while its card stands in a hidden tab is reported too, and the card keeps its text and the reason", async () => {
+  for (const [boxes, reported] of [[[], ["A comment worth keeping"]], [[{}], []]]) {
+    const write = deferred(), { rail, draft, editor, scene } = draftScene(() => write.promise);
+    draft.el.getClientRects = () => boxes;
+    void draft.post();
+    write.reject(new Error("offline"));
+    await tick(); await tick();
+    assert.deepEqual(scene.plugin.unsent, reported);
+    assert.equal(editor.getValue(), "A comment worth keeping");
+    assert.equal(draft.error.hidden, false);
+    rail.destroy();
+  }
 });
 
 test("Notes stack by anchor without overlapping, the active note stays at its anchor, and the group never crosses the rail top", () => {

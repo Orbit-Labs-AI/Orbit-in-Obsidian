@@ -5,7 +5,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { startupScheduler } = require("../../orbit-core/runtime/startup");
-const { teamConfigPath, rootNames, resolveTop, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
+const { teamConfigPath, rootNames, managedVaultMarkers, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
 const { initI18n } = require("./catalog");
 const bindings = require("./bindings");
 const github = () => require("./github");
@@ -104,9 +104,7 @@ class OrbitProjectsPlugin extends Plugin {
     const p = this.app?.plugins;
     let found = Boolean(this.identity() || p?.plugins?.["orbit-sync"] || p?.enabledPlugins?.has?.("orbit-identity") || p?.enabledPlugins?.has?.("orbit-sync"));
     if (!found) {
-      const r = rootNames(this.app);
-      const s = resolveTop(r, "store");
-      const m = [teamConfigPath(r, "sync.json"), teamConfigPath(r, "access.json"), teamConfigPath(r, "protection.json"), `${s}/store.json`, `${s}/team/team.json`];
+      const m = managedVaultMarkers(this.app);
       const a = this.app?.vault?.adapter;
       found = m.some(x => Boolean(this.app?.vault?.getAbstractFileByPath?.(x)));
       if (!found) {
@@ -599,8 +597,9 @@ class OrbitProjectsPlugin extends Plugin {
     if (action !== "comment") this.reviewedThisSession.add(itemKeyOf(repo, number));
     this.afterOwnAction(project, number, action === "comment" ? null : "pull");
   }
+  githubLogin() { return this.connection.state().login || this.expectedLogin || this.actor() || ""; }
   confirmGitHub({ anchor = null, label = "" } = {}) {
-    const login = this.connection.state().login || this.expectedLogin || this.actor() || "?";
+    const login = this.githubLogin() || "?";
     return askConfirm(this.app, { anchor, owner: this, title: t("Post to GitHub as @{login}?", { login }), confirmLabel: label || t("Post") });
   }
   afterOwnAction(project, number, kind = null) {
@@ -703,14 +702,16 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   async clearCache() {
+    const a = this.app.vault.adapter;
+    const p = `${this.manifest.dir}/cache.json`;
+    try { if (await a.exists(p)) await a.remove(p); } catch (e) {
+      this.logger.warn("projects.cache-failed", { code: errCode(e) });
+      throw new Error(t("Some GitHub cache files could not be cleared. Try again."));
+    }
     await this.data.clear();
     this.repoStates?.clear();
     this.links?.clear();
     this.listViews?.clear();
-    const a = this.app.vault.adapter;
-    const p = `${this.manifest.dir}/cache.json`;
-    try { if (await a.exists(p)) await a.remove(p); } catch (e) { this.logger.warn("projects.cache-failed", { code: errCode(e) }); }
-    this.changed("cards");
   }
 
   onunload() {

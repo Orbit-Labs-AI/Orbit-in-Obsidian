@@ -6,6 +6,42 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createBoardFixture } = require("./helpers/board-test-env.cjs");
 
+test("Folder rules allow assigning, editing and asking to edit through another member's managed task page, not bypassing task permissions", async t => {
+  const { realServiceFixture } = require("./helpers/real-service.cjs");
+  const f = await realServiceFixture({ notes: { "Notes/Plan.md": "Plan" } });
+  t.after(() => f.cleanup());
+  const { AccessHost } = f.moduleOf("orbit-identity/src/access.js");
+  const path = f.memberNote("bob");
+  await f.as("bob", () => f.service.ensurePersonalTasks("bob"));
+  await f.service.scan();
+  f.app.plugins.plugins["orbit-identity"].settings.memberRoot = f.identity.settings.memberRoot = "Team";
+  f.identity.notifyError = err => { throw err; };
+  const host = f.identity.access = new AccessHost(f.identity);
+  t.after(() => host.dispose());
+  host.loaded = true;
+  Object.assign(host.state, { enforce: true, rules: { "Team/Bob B (@bob)/": { owners: ["bob"], editors: [] } } });
+  f.identityApi.access = { can: (a, p, { actor, to } = {}) => host.can(a, p, { actor, to }) };
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, { assignees: ["bob"] });
+  editor.open();
+  assert.equal(editor.save.disabled, false, editor.live.textContent);
+  editor.close();
+  const task = await f.plugin.api.createTask({ title: "Review the draft", assignees: ["bob"] });
+  await f.settle();
+  const shown = f.shown(task.id);
+  assert.equal(shown.source.path, path);
+  assert.equal(shown.values.owner, "alice");
+  assert.ok(!f.view.taskLock(shown, f.plugin.snapshot()));
+  await f.view.editTask(shown, { status: "in-progress" }, null, "Change status");
+  await f.settle();
+  assert.equal(f.stored(task.id).values.status, "in-progress");
+  await host.askToEdit("Notes/Plan.md", "bob");
+  assert.ok(f.service.list().some(r => r.source.path === path && r.values.links?.includes("Notes/Plan.md")));
+  const denied = await f.as("bob", () => f.service.createTask({ title: "Private task", assignees: ["bob"], permission: "owner" }));
+  await f.settle();
+  assert.ok(f.view.taskLock(f.shown(denied.id), f.plugin.snapshot()));
+  await assert.rejects(f.service.updateTask(denied.id, { status: "done" }, { expectedHeads: f.stored(denied.id).heads }));
+});
+
 function flushMicrotasks() {
   return new Promise(resolve => setTimeout(resolve, 15));
 }

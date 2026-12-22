@@ -141,3 +141,29 @@ test("A failed resolution shows its reason and lets the member choose again", as
   assert.equal(theirs.disabled, false);
   assert.equal(keep.getAttribute("aria-disabled"), null);
 });
+
+test("A member who may not settle a conflict reads who can, and has no choice to press", async () => {
+  for (const fields of [{}, { kind: "deleted", deletedBy: "theirs" }]) {
+    const { host } = page();
+    const choices = [];
+    const card = renderConflictCard(host, passage(fields), { viewer: "bob", onResolve: async choice => { choices.push(choice); }, onOpen: async () => {}, refusal: async () => "@anna in charge" });
+    await settle();
+    const buttons = [...card.querySelectorAll("button")], open = buttons.at(-1);
+    assert.deepEqual(buttons.map(button => [button.dataset.action, button.disabled]), [...buttons.slice(0, -1).map(button => [button.dataset.action, true]), ["open-note", false]]);
+    assert.equal(open.dataset.action, "open-note");
+    assert.equal([...card.querySelectorAll(".orbit-sync-card-note")].at(-1).textContent, "@anna in charge");
+    for (const button of buttons.slice(0, -1)) button.click();
+    await settle();
+    assert.deepEqual(choices, []);
+  }
+});
+
+test("A card whose member may choose, or whose rules cannot be read yet, keeps its choices", async () => {
+  for (const refusal of [async () => "", async () => { throw new Error("not yet"); }]) {
+    const { host } = page();
+    const card = renderConflictCard(host, passage(), { viewer: "bob", refusal });
+    await settle();
+    assert.deepEqual([...card.querySelectorAll("button")].map(button => button.disabled), [false, false, false]);
+    assert.equal(card.querySelector(".orbit-sync-card-note"), null);
+  }
+});

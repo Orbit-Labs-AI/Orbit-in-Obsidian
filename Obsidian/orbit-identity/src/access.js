@@ -157,8 +157,14 @@ class AccessHost {
   can(action, p, { actor, to, doc } = {}) {
     try {
       const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
-      const verdict = access.can(this.context(), actor === undefined ? this.plugin.getActor() : actor, action, p, { doc: targetDoc, to: to || null });
-      return verdict.reason === "document" && targetDoc?.state === "loading" ? { ...verdict, reason: "loading", enforced: true } : verdict;
+      const login = actor === undefined ? this.plugin.getActor() : actor;
+      const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to: to || null });
+      if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };
+      if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
+      const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
+      const team = { memberRoot: memberRootOf(this.plugin.settings), members: this.plugin.getMembers?.() };
+      return boardPageExempt(p, action, login, team, () => this.plugin.workspaceService?.boardPageKind?.(p))
+        ? { ok: true, reason: "", owners: [], enforced: verdict.enforced } : verdict;
     } catch (error) {
       return { ok: false, reason: "unknown", owners: this.plugin.admins?.() || [], enforced: true, error: error.message };
     }

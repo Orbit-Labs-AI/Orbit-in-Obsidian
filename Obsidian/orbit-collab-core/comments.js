@@ -964,10 +964,9 @@ class CommentsService {
     } finally { this.lifecycleWrites.delete(id); }
   }
 
-  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
+  async add({ id = newId(), topicKind, topicId, text, parentId = "", anchor, ...options }) {
     validateFields("comment", { text, parentId });
     options = reviewed(options);
-    const id = newId();
     if (topicKind === "document") {
       if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
       if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
