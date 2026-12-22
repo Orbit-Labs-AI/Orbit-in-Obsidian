@@ -156,7 +156,7 @@ class HeldFiles {
     this.problems.set(key, text);
     if (!quiet && ["untrusted", "manifest"].includes(entry.reason)) this._notice(entry.reason === "manifest" ? `manifest:${id}` : `untrusted:${p}:${login}`, text);
   }
-  clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`]) if (key !== but) this.problems.delete(key); }
+  clearTold(p, but = "") { for (const key of [`untrusted-${p}`, `unverified-${p}`, `held-${p}`]) if (key !== but) this.problems.delete(key); }
 
   async keepVersions(plans, { quiet = false } = {}) {
     if (!plans.length) return;
@@ -306,6 +306,9 @@ class HeldFiles {
   shownHeld(p) { return { path: p, reason: SHOWN[this.held.get(p)?.reason] || "" }; }
   async settleConfig({ lent = null, back = null } = {}) {
     await this.ensureState();
+    for (const key of this.problems.keys()) {
+      if (key.startsWith("held-") && !await this.adapter.exists(key.slice(5)).catch(() => true)) this.problems.delete(key);
+    }
     try { await this.settleHeld({ lent, back }); } catch (e) { this.warnOnce("config.held-unsettled", { error: tagOf(e) }); }
     return this.held.list().filter(([p]) => !lent?.has(p)).map(([p]) => this.shownHeld(p));
   }

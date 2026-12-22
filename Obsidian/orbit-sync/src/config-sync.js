@@ -956,6 +956,7 @@ class ConfigSync {
     await this.ensureState();
     if (!this.sync && !(this.syncError?.error === "missing" && this.syncMissingHead && this.syncMissingHead === this.currentHead())) await this.readSync();
     this.resolveRole();
+    for (const key of this.problems.keys()) if (key.startsWith("held-")) this.problems.delete(key);
     const free = p => !this.held.shared.has(p);
     if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list).filter(free), revert: [], held: pathsOf(list).filter(p => !free(p)) };
     await this.noteTops(pathsOf(list));

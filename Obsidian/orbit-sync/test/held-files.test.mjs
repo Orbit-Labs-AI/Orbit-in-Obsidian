@@ -330,3 +330,13 @@ test("a kept build is told once per plugin, without naming the maintainer as a s
   assert.deepEqual(notices.filter(text => /tasks/.test(text)), [], "a restart does not say it again");
   assert.ok(bob.config.problems.has(`untrusted-${MAIN}`), "the panel still does");
 }));
+
+test("a local-only team file stops being a problem when it no longer needs holding", () => withTeam(base, async team => {
+  const bob = await team.device("bob").start(), p = "Tools/obsidian/plugins/local.json";
+  bob.write(p, "{}");
+  await bob.cycle();
+  assert.ok(bob.config.problems.has(`held-${p}`));
+  await bob.adapter.remove(p);
+  await bob.cycle();
+  assert.equal(bob.config.problems.has(`held-${p}`), false);
+}));
