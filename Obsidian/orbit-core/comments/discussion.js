@@ -165,11 +165,12 @@ function settleAt(app, until) {
       else if (ts < soonest) soonest = ts;
     }
     if (!Number.isFinite((state.next = soonest))) return;
+    const events = eventsOf("thread"), changed = eventsOf("posted").find(name => events.includes(name)) || events[0];
     const timer = setTimeout(() => {
       if (state.timer === timer) { state.timer = null; state.next = Infinity; }
       const tNow = Date.now();
       for (const ts of [...state.times]) if (ts <= tNow + 80) state.times.delete(ts);
-      safe(() => app.workspace.trigger("orbit-comments:changed"));
+      if (changed) safe(() => app.workspace.trigger(changed));
       arm();
     }, Math.max(0, soonest - now) + 80);
     timer?.unref?.();
