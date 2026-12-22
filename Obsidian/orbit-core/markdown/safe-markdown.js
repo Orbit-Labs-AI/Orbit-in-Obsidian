@@ -18,7 +18,7 @@ const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*
 const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
 const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
 const TAG_START = /[A-Za-z/!?]/, MATH_LT = "\\lt ";
-const BREAK = "\u2060", TAG_OR_IMAGE = /<(?!br *\/?>)(?=[a-z/!?])|!(?=\[)/gi;
+const BREAK = "\u2060", TAG_OR_IMAGE = /<(?!br *\/?>|[a-z]+>>)(?=[a-z/!?])|!(?=\[)/gi;
 const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
 const CONTAINERS = /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
 const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
