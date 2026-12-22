@@ -101,14 +101,14 @@ class ListPanel {
     const models = this.models(stored?.items ?? null);
     const own = this.ownSnap();
     const busy = Boolean(own && isBusyPhase(own.phase)) || Boolean(stored?.loading);
-    const error = own?.phase === "error" && !own.quiet ? own.error : null;
+    const error = own?.phase === "error" && !own.quiet ? own.error : !busy ? stored?.error : null;
     const inc = busy && !stored?.complete;
     const phase = !models ? (busy ? "loading" : error ? "error" : "idle")
       : !models.length ? (inc ? "loading" : error ? "error" : "empty")
       : busy ? (inc ? "loading" : "refreshing") : error ? "error" : "ready";
     return {
       phase, value: models && (models.length || phase === "empty") ? models : null,
-      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet), at: Date.now(),
+      error, progress: own?.progress ?? null, requestId: own?.requestId ?? 0, quiet: Boolean(own?.quiet && !error), at: Date.now(),
     };
   }
 
@@ -117,7 +117,7 @@ class ListPanel {
     const own = this.ownSnap();
     return {
       busy: Boolean(own && isBusyPhase(own.phase) && !own.quiet) || Boolean(stored?.loading && !stored?.items),
-      error: own?.phase === "error" && !own.quiet ? own.error : null,
+      error: own?.phase === "error" && !own.quiet ? own.error : stored?.error || null,
       fetchedAt: stored?.fetchedAt || 0,
     };
   }
@@ -136,7 +136,10 @@ class ListPanel {
 
   loadNow({ quiet = false, force = false } = {}) {
     const project = this.disposed ? null : this.view.current();
-    if (!project || (quiet && !Array.isArray(this.stored()?.items))) return Promise.resolve(null);
+    if (!project) return Promise.resolve(null);
+    const cold = quiet && !Array.isArray(this.stored()?.items);
+    if (cold && (this.kind === "published" || !["offline", "rate", "failed"].includes(this.ownSnap()?.error?.code)
+      || this.view.data().status().offline)) return Promise.resolve(null);
     const key = this.key();
     const data = this.view.data();
     this.loadKey = this.requestedKey = key;
@@ -160,7 +163,7 @@ class ListPanel {
         }
       }
       return shown;
-    }, { quiet, coalesce: quiet });
+    }, { quiet: quiet && !cold, coalesce: quiet });
   }
 
   show(shown) { this.el.hidden = !shown; }
@@ -186,7 +189,9 @@ class ListPanel {
   renderError(host, error, { kept }) {
     const view = this.view;
     const prob = view.plugin.connection?.problem?.();
-    const text = error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
+    const text = kept && ["failed", "incomplete"].includes(error?.code)
+      ? t("GitHub did not return a consistent list; saved results are unchanged.")
+      : error?.code === "not-connected" && prob?.message ? prob.message : parts.errorText(error);
     const reconnect = ["not-connected", "auth", "identity-required", "actor-mismatch", "no-credential"].includes(error?.code);
     if (kept) {
       const actions = [{ label: t("Retry"), icon: "rotate-cw", action: "retry", onClick: e => { void runBusy(e.currentTarget || null, () => this.loadNow({ force: true })); } }];
