@@ -142,6 +142,29 @@ test("same-file rename preserves immutable topic, path reuse cannot inherit it, 
   assert.equal(attached.id, first.id); await service.refresh(); assert.equal(service.location(first.id).status, "attached"); service.dispose();
 });
 
+for (const keyed of [false, true]) test(`a ${keyed ? "keyed" : "plain"} page follows a pulled move from its last local name, never a replacement while move evidence is pending`, async t => {
+  const old = "Notes/a.md", local = "Notes/b.md", pulled = "Notes/c.md";
+  const raw = (keyed ? `---\n${JSON.stringify({ orbit_document_id: newId() })}\n---\n` : "") + "Monday plan.";
+  const f = fixture({ [old]: raw });
+  t.after(() => f.comments.dispose());
+  const { id } = await root(f, old, 0, 0);
+  const scan = async () => { await f.workspace.scan(); await f.comments.refresh(); };
+  f.rename(old, local); f.put(old, "Another plan.");
+  await scan();
+  assert.equal(f.comments.location(id).path, local);
+  f.objects.delete(local); f.files.delete(local); f.put(pulled, raw);
+  await scan();
+  assert.equal(f.comments.location(id).status, "detached");
+  assert.equal(f.comments.canWrite("document", id), false);
+  f.plugin.moves = { resolve: path => path === local ? pulled : path };
+  await f.comments.refresh();
+  assert.equal(f.comments.location(id).path, pulled);
+  assert.equal(f.comments.canWrite("document", id), true);
+  f.objects.delete(pulled); f.put(pulled, raw);
+  await scan();
+  assert.equal(f.comments.location(id).status, "detached");
+});
+
 test("pre-existing explicit document identity survives reload/rename; duplicates are ambiguous and deletion stays detached", async () => {
   const key = newId(), raw = `---\n${JSON.stringify({ orbit_document_id: key })}\n---\nA paragraph`;
   const f = fixture({ "Notes/a.md": raw }), first = await root(f, "Notes/a.md", 0, 0);
@@ -333,6 +356,7 @@ test("after a rename comment.query, comment.threads and comment.thread give the 
 test("a page that left as one file and came back as another, as Git brings an archive and a restore to the other device, takes its thread back", async () => {
   const f = fixture(), first = await root(f), page = first.values.anchor.path, raw = f.files.get(page), archived = `Archive/${page}`;
   await f.comments.refresh(); assert.equal(f.comments.location(first.id).status, "attached");
+  f.app.vault.getRoot = () => ({ children: [{ path: "Archive", children: [] }] });
   f.objects.delete(page); f.files.delete(page); f.put(archived, raw);
   await f.workspace.scan(); await f.comments.refresh();
   assert.notEqual(f.comments.location(first.id).status, "attached");

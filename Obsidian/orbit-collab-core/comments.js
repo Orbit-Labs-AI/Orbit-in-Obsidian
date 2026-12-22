@@ -311,26 +311,36 @@ class CommentsService {
 
   locate(id, anchor, docLookup = null) {
     if (!this.healthy() || !anchor) return { status: "detached" };
-    const sig = anchorIdentity(anchor), binding = this.bindings.get(id);
-    const bind = d => (this.bindings.set(id, { signature: sig, file: d.file, path: d.source.path }), { status: "located", doc: d });
+    const sig = anchorIdentity(anchor), prior = this.bindings.get(id);
+    const binding = prior?.signature === sig ? prior : null, docs = this.workspace.documents;
+    const lookup = () => docLookup || this.buildDocLookup();
+    let doc;
     if (anchor.documentKey) {
-      const m = (docLookup || this.buildDocLookup()).byKey.get(anchor.documentKey) || [];
-      if (m.length > 1) return { status: "ambiguous" };
-      if (m.length === 1 && (!binding || binding.signature !== sig || binding.file === m[0].file) && this.validDocument(m[0])) return bind(m[0]);
-    } else if (binding?.signature === sig) {
-      const byPath = binding.path ? this.workspace.documents.get(binding.path) : null;
-      const doc = byPath?.file === binding.file ? byPath : (docLookup || this.buildDocLookup()).byFile.get(binding.file);
-      if (doc && this.validDocument(doc)) return { status: "located", doc };
-      const moved = binding.path ? this.movedPath(binding.path) : null;
-      const next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
-      if (next && this.validDocument(next)) return bind(next);
-      if (this.app.vault.getAbstractFileByPath(binding.file?.path) === binding.file) return { status: "detached" };
-      this.bindings.delete(id);
-      return this.locate(id, anchor, docLookup);
+      const matches = lookup().byKey.get(anchor.documentKey) || [];
+      if (matches.length > 1) return { status: "ambiguous" };
+      doc = matches[0];
+    } else if (binding) {
+      const here = docs.get(binding.path);
+      doc = here?.file === binding.file ? here : lookup().byFile.get(binding.file);
     } else {
-      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
-      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
-      if (doc && this.validDocument(doc)) return bind(doc);
+      doc = docs.get(anchor.path) || docs.get(this.movedPath(anchor.path));
+    }
+    if (binding && doc?.file !== binding.file) {
+      if (this.app.vault.getAbstractFileByPath(binding.file.path) === binding.file) return { status: "detached" };
+      const moved = this.movedPath(binding.path);
+      if (moved && moved !== binding.path) {
+        if (archivedNote(moved, this.app)) binding.archived = true;
+        if (!anchor.documentKey) doc = docs.get(moved);
+        if (doc?.source.path !== moved) return { status: "detached" };
+      } else {
+        if (this.workspace.movedToArchive?.(binding.path)) binding.archived = true;
+        if (!anchor.documentKey) doc = docs.get(binding.path);
+        if (!binding.archived || doc?.source.path !== binding.path || doc.source.documentHash !== binding.hash) return { status: "detached" };
+      }
+    }
+    if (doc && this.validDocument(doc)) {
+      this.bindings.set(id, { signature: sig, file: doc.file, path: doc.source.path, hash: doc.source.documentHash });
+      return { status: "located", doc };
     }
     return { status: "detached" };
   }
