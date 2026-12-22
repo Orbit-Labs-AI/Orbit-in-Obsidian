@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const { PathMoves, MOVES_INDEX_SAVE_COMMITS } = require("../path-moves.js");
 const { DocumentLifecycle } = require("../document-lifecycle.js");
 const { GitHistory } = require("../../orbit-core/node/git-history.js");
+const { changeBus } = require("../../orbit-core/runtime/change-bus.js");
 
 const sha = n => n.toString(16).padStart(40, "0");
 const blob = n => `b${n.toString(16).padStart(39, "0")}`;
@@ -818,6 +819,126 @@ describe("a page that was cut and pasted in two commits", () => {
       assert.deepEqual([told(d), whole.status.state], [whole, "deleted"]);
       d.close();
     }
+  });
+});
+
+describe("an answer about a page", () => {
+  const P = "Notes/Budget.md", OLD = "Notes/Budget 2025.md", PLAN = "Notes/Plan.md", WORK = "Work/Plan.md", KEPT = "Notes/Kept.md", GONE = "Notes/Gone.md", ARCHIVED = "Archive/Notes/Kept.md";
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  async function device(t, news = [commit(3, [add(P, 3)]), commit(4, [remove(P, 3)])]) {
+    const known = [commit(1, [add(P, 1), add(PLAN, 2), add(KEPT, 5), add(GONE, 6)]), commit(2, [rename(P, OLD, 1), rename(PLAN, WORK, 2), rename(KEPT, ARCHIVED, 5), remove(GONE, 6)])];
+    const git = fakeGit([...known, ...news]), app = appWith([OLD, WORK, ARCHIVED]), handlers = new Map();
+    app.workspace.on = (name, handler) => { handlers.set(name, handler); return {}; };
+    git.moveHead(1);
+    let told = 0;
+    const moves = new PathMoves({ app, git, index: null, onChange: () => { told += 1; } }), lifecycle = new DocumentLifecycle({ app, moves, tracked: () => true }), { changes } = git;
+    t.after(() => { lifecycle.dispose(); moves.dispose(); });
+    await moves.start();
+    const pull = { before: sha(2), target: sha(2 + news.length) };
+    return {
+      app, git, moves, pull,
+      fire: (name, detail) => handlers.get(`orbit-sync:${name}`)(detail),
+      toldNow() { const count = told; told = 0; return count; },
+      places: () => [P, PLAN].map(path => moves.resolve(path)),
+      states: () => [P, PLAN, KEPT, GONE].map(path => lifecycle.status(path).state),
+      block() { const read = Promise.withResolvers(); git.changes = async (...range) => { await read.promise; return changes(...range); }; return read; },
+      break() { git.changes = async () => { throw new Error("git log timed out"); }; },
+      mend() { git.changes = changes; },
+    };
+  }
+
+  it("is withheld from the moment a pull begins, and once its commits are read only for the pages that they touch", async t => {
+    const d = await device(t), read = d.block();
+    assert.deepEqual([d.places(), d.states()], [[OLD, WORK], ["moved", "moved", "archived", "deleted"]]);
+    d.fire("pulling", d.pull);
+    assert.deepEqual([d.places(), d.states()], [[null, null], ["unknown", "unknown", "archived", "deleted"]], "nothing is said to have moved; what is gone or archived stays so");
+    read.resolve();
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.states()], [[null, WORK], ["unknown", "moved", "archived", "deleted"]]);
+    assert.equal(await d.moves.current(), false, "nobody stores an answer while the files land");
+    d.git.moveHead(3);
+    d.fire("pulled", { ...d.pull, after: d.pull.target });
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.states(), await d.moves.current()], [[null, WORK], ["deleted", "moved", "archived", "deleted"], true]);
+  });
+
+  it("is withheld after a pull until its commits have been read, also when nobody told that it began", async t => {
+    const d = await device(t), read = d.block();
+    d.git.moveHead(3);
+    d.fire("pulled", { ...d.pull, after: d.pull.target });
+    assert.deepEqual(d.places(), [null, null]);
+    d.toldNow();
+    read.resolve();
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1], "whoever asked meanwhile is told to ask again");
+  });
+
+  it("stands again when the pull failed, and through a pull that brings records of the store and changes of pages alone", async t => {
+    const record = add("collaboration/log/events/2026-12/00000000-0000-4000-8000-000000000001.json", 8);
+    for (const [news, end] of [[undefined, { after: sha(2), failed: true }], [[commit(3, [])], { after: sha(3), failed: false }], [[commit(3, [record])], { after: sha(3), failed: false }]]) {
+      const d = await device(t, news);
+      d.fire("pulling", d.pull);
+      await d.moves.refresh();
+      if (!end.failed) assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
+      if (!end.failed) d.git.moveHead(2);
+      d.fire("pulled", { ...d.pull, ...end });
+      await d.moves.refresh();
+      assert.deepEqual([d.places(), await d.moves.current()], [[OLD, WORK], true]);
+    }
+  });
+
+  it("is withheld while Git does not answer, which the listeners are told, and comes back by itself", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const d = await device(t);
+    d.git.moveHead(3);
+    d.break();
+    d.toldNow();
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), await d.moves.current(), d.toldNow()], [[null, null], false, 1]);
+    d.mend();
+    t.mock.timers.tick(2000);
+    for (let i = 0; i < 20; i++) await turn();
+    assert.deepEqual([d.places(), d.toldNow()], [[null, WORK], 1]);
+  });
+
+  it("stands while the commit that this device just made is read, and is withheld while anybody else's is", async t => {
+    for (const isOwn of [true, false]) {
+      const d = await device(t, [commit(3, [add("Notes/New.md", 7)])]);
+      if (isOwn) {
+        changeBus(d.app).publish("git.head", { before: sha(2), after: sha(3), own: true });
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      const read = d.block();
+      d.git.moveHead(2);
+      const reading = d.moves.refresh();
+      for (let i = 0; i < 5; i++) await turn();
+      assert.deepEqual(d.places(), isOwn ? [OLD, WORK] : [null, null]);
+      read.resolve();
+      await reading;
+      assert.deepEqual(d.places(), [OLD, WORK]);
+    }
+  });
+
+  it("is known before Git has been read only for a page that this session saw move", async t => {
+    const app = appWith([OLD, WORK]), read = Promise.withResolvers(), git = fakeGit([commit(1, [add(P, 1), rename(PLAN, WORK, 2)])]), { changes } = git;
+    git.changes = async (...range) => { await read.promise; return changes(...range); };
+    const moves = new PathMoves({ app, git, index: null }), started = moves.start();
+    t.after(() => moves.dispose());
+    moves.noteRename(P, OLD);
+    assert.deepEqual([P, PLAN, "Notes/Never.md"].map(path => moves.whereabouts(path).state), ["moved", "unread", "unread"]);
+    read.resolve();
+    await started;
+    assert.deepEqual([P, PLAN, "Notes/Never.md"].map(path => moves.whereabouts(path).state), ["moved", "moved", "unseen"]);
+  });
+
+  it("does not wait for ever for the end of a pull that nobody tells", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const d = await device(t);
+    d.fire("pulling", { before: sha(2), target: "" });
+    await d.moves.refresh();
+    assert.deepEqual([d.places(), await d.moves.current()], [[null, null], false]);
+    t.mock.timers.tick(10 * 60000);
+    assert.deepEqual([await d.moves.current(), d.places()], [true, [OLD, WORK]]);
   });
 });
 

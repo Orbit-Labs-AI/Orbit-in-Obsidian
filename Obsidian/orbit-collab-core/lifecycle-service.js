@@ -676,6 +676,7 @@ class LifecycleService {
     await this.load();
     await this.plugin.access?.load?.();
     await this.plugin.journal?.refresh?.();
+    await this.plugin.moves?.current?.();
   }
 
   async send(p, to = "") {
