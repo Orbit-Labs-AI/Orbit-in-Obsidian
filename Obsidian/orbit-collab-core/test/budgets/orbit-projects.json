@@ -1,11 +1,11 @@
 {
   "startup": {
     "bytes": {
-      "main": 1071413,
+      "main": 1076887,
       "styles": 4373
     },
     "evaluation": {
-      "ratio": 1.35,
+      "ratio": 1.11,
       "nodeMajor": 26,
       "arch": "arm64"
     },

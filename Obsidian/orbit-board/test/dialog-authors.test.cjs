@@ -115,6 +115,32 @@ for (const name of ["New task", "Edit task", "Convert to task", "New notice"]) {
   });
 }
 
+test("a save that fails after the next account has closed the dialog gives the words back to their author, however late", async t => {
+  const s = await scene(t), { promote } = s.service;
+  let fail;
+  const held = new Promise((_, reject) => { fail = () => reject(new Error("EBUSY")); });
+  s.service.promote = () => held;
+  void s.plugin.promote(s.mention());
+  const dialog = s.last();
+  s.type(dialog.fields.title.el, "Private words");
+  s.fire(dialog.form, "submit");
+  await s.settle();
+  await s.signIn("bob");
+  dialog.close();
+  await s.settle();
+  assert.equal(s.offers().length, 0, "nothing is offered while the save may still succeed");
+  fail();
+  await s.settle();
+  s.service.promote = promote;
+  assert.ok(s.offers()[0]?.closest("[data-lasting]"));
+  assert.doesNotMatch(wordsIn(s.doc.body), /Private words/);
+  await s.signIn("alice");
+  s.offers()[0].click();
+  await s.settle();
+  assert.equal(s.last().rawField("title"), "Private words");
+  assert.deepEqual(s.titles(), []);
+});
+
 test("Undo never puts the words into a Convert to task dialog that another account opened", async t => {
   const s = await scene(t);
   void s.plugin.promote(s.mention());

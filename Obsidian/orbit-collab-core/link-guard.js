@@ -9,10 +9,9 @@ const valueAt = (data, keys) => keys.reduce((value, key) => (has(value, key) ? v
 const listed = pages => ({ count: pages.length, paths: `${pages.slice(0, NAMED_PAGES).join(", ")}${pages.length > NAMED_PAGES ? ", …" : ""}` });
 
 function placeOf(text, { original, position }) {
-  const from = position?.start?.offset, to = position?.end?.offset;
-  if (typeof original !== "string" || !original || to - from !== original.length) return null;
-  const start = from + (text.charCodeAt(0) === 0xfeff ? 1 : 0);
-  return text.startsWith(original, start) ? { start, end: start + original.length } : null;
+  const start = position?.start?.offset, end = position?.end?.offset;
+  if (typeof original !== "string" || !original || end - start !== original.length) return null;
+  return text.startsWith(original, start) ? { start, end } : null;
 }
 
 function withLinks(text, edits) {
@@ -38,11 +37,13 @@ function withProperties(text, updates, skip) {
     valueAt(data, keys.slice(0, -1))[keys.at(-1)] = change;
     changed = true;
   }
-  return changed ? text.slice(0, info.from) + stringifyYaml(data) + text.slice(info.to) : text;
+  if (!changed) return text;
+  const { lineEnd } = require("../orbit-core/collab/properties");
+  return text.slice(0, info.from) + stringifyYaml(data).replace(/\n/g, lineEnd(text)) + text.slice(info.to);
 }
 
-function rewritten(text, updates, skip) {
-  const edits = [], properties = [];
+function rewritten(raw, updates, skip) {
+  const text = require("../orbit-core/storage/note-text").bare(raw), edits = [], properties = [];
   for (const { reference, change } of updates) {
     if (has(reference, "position")) {
       const place = placeOf(text, reference);
@@ -51,7 +52,7 @@ function rewritten(text, updates, skip) {
     } else if (has(reference, "key")) properties.push({ reference, change });
   }
   const next = withLinks(text, edits);
-  return properties.length ? withProperties(next, properties, skip) : next;
+  return raw.slice(0, raw.length - text.length) + (properties.length ? withProperties(next, properties, skip) : next);
 }
 
 const rewrittenNote = (raw, updates, skip) => { const text = rewritten(raw, updates, skip); return { raw: text, text }; };

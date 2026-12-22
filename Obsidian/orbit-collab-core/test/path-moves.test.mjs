@@ -347,6 +347,13 @@ describe("the places where the page may be that a record names by its path", () 
     moves.dispose();
   });
 
+  it("are told from the last page that left the name, also when an earlier page has come back to it since", async () => {
+    const moves = await indexed([commit(1, [add(A, 1)]), commit(2, [remove(A, 1)]), commit(3, [add(A, 2)]), commit(4, [rename(A, B, 2)]), commit(5, [add(A, 1)])]), { gone } = moves.leftFrom(A);
+    assert.equal(gone, sha(4), "the rename of the other page, not the deletion before it");
+    assert.deepEqual(moves.trail(A, { since: minute(6), gone }), [A]);
+    moves.dispose();
+  });
+
   it("are up to date once every commit has been read, and the index says so when Git does not answer", async () => {
     const git = fakeGit([commit(1, [add(A, 1)]), commit(2, [rename(A, B, 1)])]);
     git.moveHead(0);
@@ -424,9 +431,39 @@ describe("a name that more than one page had", () => {
     moves => assert.deepEqual([[P, "Notes/Plan.md", "Work/Plan.md"].map(p => moves.resolve(p)), moves.history(NEW).map(m => m.from)], [[NEW, NEW, NEW], [P, "Notes/Plan.md", "Work/Plan.md", "Notes/Plan.md"]]));
 
   it("is followed when a reference tells its time, to the page that had it then", async t => {
-    const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])], at = minute => ({ since: T0 + minute * 60000 });
+    const pages = [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])];
     const gone = await read(t, [...pages, commit(4, [remove(P, 2)])]), moved = await read(t, [...pages, commit(4, [rename(P, NEW, 2)])]);
     assert.deepEqual([gone.resolve(P, at(1)), gone.resolve(P, at(3)), moved.resolve(P, at(1)), moved.resolve(P, at(3))], [OLD, null, OLD, NEW]);
+  });
+
+  const at = minute => ({ since: T0 + minute * 60000 });
+
+  it("leads a dated reference to its own page although another page has the name now", async t => {
+    const moves = await read(t, [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)])], { paths: [OLD, P] });
+    assert.deepEqual([at(1), { ...at(4), gone: "" }, at(4), { ...at(1), gone: sha(2) }, {}].map(record => moves.resolve(P, record)), [OLD, OLD, P, P, P]);
+    assert.deepEqual([at(1), at(4), {}].map(record => moves.whereabouts(P, record).state), ["moved", "here", "here"]);
+  });
+
+  it("leads a dated reference to the page that was written anew where its page was deleted, and on to where that one went", async t => {
+    const anew = [commit(1, [add(P, 1)]), commit(2, [remove(P, 1)]), commit(3, [add(P, 2)])], next = [...anew, commit(4, [rename(P, NEW, 2)]), commit(5, [add(P, 3)])];
+    const [here, gone, on] = [await read(t, anew, { paths: [P] }), await read(t, [...anew, commit(4, [remove(P, 2)])]), await read(t, next, { paths: [NEW, P] })];
+    assert.deepEqual([here, gone, on].map(moves => [moves.resolve(P, at(1)), moves.whereabouts(P, at(1)).state]), [[P, "here"], [null, "gone"], [NEW, "moved"]]);
+  });
+
+  it("leads a dated reference to nothing when its page was renamed and then deleted, whatever has the first name now", async t => {
+    const moves = await read(t, [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)]), commit(3, [add(P, 2)]), commit(4, [remove(OLD, 1)])], { paths: [P] });
+    assert.deepEqual([moves.resolve(P, at(1)), moves.whereabouts(P, at(1)).state], [null, "gone"]);
+  });
+
+  it("leads a reference that was written after the page had left, on a device that did not know it yet, to where the page went", async t => {
+    const moves = await read(t, [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)])]);
+    assert.equal(moves.resolve(P, { since: T0 + 5 * 60000 }), OLD);
+  });
+
+  it("leads a reference to the next page of the name while Git has not seen that page yet", async t => {
+    const never = await read(t, [commit(1, [add(OLD, 1)])], { paths: [P, OLD] }), left = await read(t, [commit(1, [add(P, 1)]), commit(2, [rename(P, OLD, 1)])], { paths: [P, OLD] });
+    assert.equal(never.whereabouts(P, at(0)).state, "here");
+    assert.deepEqual([at(3), { ...at(3), gone: sha(2) }, at(1)].map(record => left.whereabouts(P, record)).map(({ state, at: place }) => [state, place]), [["here", P], ["here", P], ["moved", OLD]]);
   });
 
   it("keeps this answer when the index comes back from the device", async t => {
@@ -609,6 +646,20 @@ describe("a history that several members wrote at once", () => {
     for (const answer of answers) assert.deepEqual(answer, [null, null, "unknown", [P], 1]);
   });
 
+  it("leads a record to the page that its writer knew by that name, told by the commit that brought the record and not by a clock", async t => {
+    const [offline, late, together] = [7, 8, 9].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`), minute = n => T0 + n * 60000, brings = id => add(`Collaboration/log/events/2026-11/${id}.json`, 50);
+    const history = [
+      on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1), brings(together)], { login: "bob" })), on([2], commit(3, [add(P, 2)], { login: "bob" })),
+      on([1], commit(4, [brings(offline)])), on([3, 4], commit(5, [])), on([5], commit(6, [brings(late)])),
+    ], index = memoryIndex();
+    for (const start of ["first", "next"]) {
+      const git = branchedGit(history, { head: sha(6) }), { moves } = await opened(t, git, [P, OLD], index), place = (event, at) => moves.resolve(P, { since: minute(at), event });
+      assert.deepEqual([place(offline, 30), place(late, 0), place(together, 30)], [OLD, P, OLD], start);
+      assert.deepEqual([place("", 30), place("", 0), place("another record", 30)], [P, OLD, P], "by the time while Git has not seen the record");
+      assert.equal(git.reads, start === "first" ? 1 : 0, "the next start has it from the saved index");
+    }
+  });
+
   it("finds a page that two members renamed at once, but is sure of its place only when one copy is left", async t => {
     const history = [on([], commit(1, [add(P, 1)])), on([1], commit(2, [rename(P, OLD, 1)])), on([1], commit(3, [rename(P, NEW, 1)], { login: "bob" })), on([2, 3], commit(4, [])), on([4], commit(5, [remove(OLD, 1)]))];
     const git = branchedGit(history, { head: sha(4) }), { app, moves } = await opened(t, git, [OLD, NEW]);
@@ -762,6 +813,15 @@ describe("what became of a page whose name was used again", () => {
     assert.deepEqual([idea, name, deleted], [["deleted", P, sha(3)], ["moved", NEW, sha(5)], [IDEA]]);
   });
 
+  it("is told by the time of a record that names it, although another page has the name now", async t => {
+    const first = [commit(1, [add(P, 1), add(IDEA, 9)])], second = commit(3, [add(P, 2)]), at = minute => ({ since: T0 + minute * 60000 });
+    const ask = lc => [at(1), at(4), undefined].map(record => { const { state, path, commit: by } = lc.status(P, record); return [state, path, by]; }), now = ["live", P, null];
+    assert.deepEqual(await told(t, [...first, commit(2, [rename(P, NEW, 1)]), second], [NEW, P], ask), [["moved", NEW, sha(2)], now, now]);
+    assert.deepEqual(await told(t, [...first, commit(2, [rename(P, "Archive/Budget.md", 1)]), second], ["Archive/Budget.md", P], ask), [["archived", "Archive/Budget.md", sha(2)], now, now]);
+    assert.deepEqual(await told(t, [...first, commit(2, [rename(P, NEW, 1)]), second, commit(4, [remove(NEW, 1)])], [P], ask), [["deleted", NEW, sha(4)], now, now]);
+    assert.deepEqual(await told(t, [...first, commit(2, [remove(P, 1)]), second], [P], ask), [now, now, now], "the page was written anew");
+  });
+
   it("is a move when the deletion was undone with the same text before the page moved on", async t => {
     const history = [commit(1, [add(IDEA, 1)]), commit(2, [rename(IDEA, P, 1)]), commit(3, [remove(P, 1)]), commit(4, [add(P, 1)]), commit(5, [rename(P, NEW, 1)])];
     assert.deepEqual(await told(t, history, [NEW], lc => [lc.status(IDEA).state, lc.status(IDEA).path]), ["moved", NEW]);
@@ -860,6 +920,21 @@ describe("an answer about a page", () => {
       mend() { git.changes = changes; },
     };
   }
+
+  it("that had a name at a certain time is not known while a pull that touches the name is unread, also when a file has the name", async t => {
+    const w = await device(t), then = { since: T0 }, tell = () => [w.moves.resolve(P, then), w.moves.resolve(P), w.moves.isRead(P)];
+    w.app.files.add(P);
+    assert.deepEqual(tell(), [OLD, P, true]);
+    const read = w.block();
+    w.fire("pulling", w.pull);
+    assert.deepEqual(tell(), [null, P, false]);
+    read.resolve();
+    await turn();
+    w.git.moveHead(3);
+    w.fire("pulled", { after: w.pull.target });
+    await w.moves.current();
+    assert.deepEqual(tell(), [OLD, P, true]);
+  });
 
   it("is withheld from the moment a pull begins, and once its commits are read only for the pages that they touch", async t => {
     const d = await device(t), read = d.block();

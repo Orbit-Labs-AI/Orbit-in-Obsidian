@@ -96,6 +96,14 @@ describe("an open dialog with unsaved words in it", () => {
     assert.ok(s.env.doc.activeElement === other, "a focus outside the dialog stays where it is");
   });
 
+  it("takes the focus out of a field while the field is still in the page, so an editor hears it and gives Obsidian's keys back", () => {
+    const s = scene(), heard = [];
+    s.field.addEventListener("focusout", event => heard.push([s.contentEl.contains(s.field), s.contentEl.contains(event.relatedTarget)]));
+    s.field.focus();
+    s.as("bob");
+    assert.deepEqual(heard, [[true, true]]);
+  });
+
   it("asks nobody any more once the words are saved or the dialog is closed", () => {
     const s = scene();
     s.held.end();
