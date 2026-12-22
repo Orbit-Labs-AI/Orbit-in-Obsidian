@@ -22,7 +22,7 @@ const {
   COUNT_SOON_MS, SNOOZE_SLACK_MS,
   workspaceQuiet, node, glyph, memberList, basename, fileOf, platform, record, dueText, isObj, safely,
   errCode, pluginApi, sameDeps, pickEntries, dayIso, hasMentionFor, attrs, rowIds, headSigOf, readLocal, writeLocal,
-  commentRef, outcomeText, bulletinState, BoundedMap, ballotsByDecision, leadingEdge, cycleRunner,
+  commentRef, outcomeText, bulletinState, BoundedMap, leadingEdge, cycleRunner,
 } = require("./common");
 const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
 const { ProvidedRows, PROVIDED_KIND } = require("./providers");
@@ -260,7 +260,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return new ActivityFeed({
       app: this.app, delivery: this.delivery, current: (a, api) => this.current(a, api), sameIdentity: (a, api) => this.sameIdentity(a, api),
       parseYaml, maintainers: () => this.maintainerLogins(), git: () => this.gitReader(), dropGit: () => this.dropReader(),
-      headSignature: headSigOf,
+      headSignature: headSigOf, legacyBefore: actor => this.store(actor).get("feed:parts") || 0,
       onStart: actor => {
         const s = this.store(actor);
         if (s.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -673,7 +673,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (device) {
       try {
         store = new AccountState(this.app, {
-          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, keep: ["feed:"], forever: ["visit:"],
+          login: actor, namespace: "notify", device, retentionDays: ACCOUNT_RETENTION, forever: ["visit:", "feed:"],
           onChange: () => { this.changed(); this.schedule({ feed: false }); }, onError: () => this.changed(),
         });
       } catch (e) { console.error("Orbit Notify account state", e); }
@@ -682,6 +682,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     entry.ready = (async () => {
       try { await entry.store.load(); } catch {}
       if (entry.store.memory) return;
+      if (!isInt(entry.store.get("feed:parts"))) entry.store.set("feed:parts", isInt(entry.store.get("feed:readBefore")) ? Date.now() : 0);
       const pending = this.pendingStart?.[actor];
       if (pending) { if (!isInt(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
     })();
@@ -841,27 +842,32 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     clearTimeout(timer);
     for (const j of jobs) j.quiet = false;
   }
-  async commentTarget(row, method, needMsg) {
-    const api = this.commentsPluginApi();
+  async withCommentTarget(row, method, needMsg, act) {
+    const identity = this.provider(), actor = identity?.getActor(), api = this.commentsPluginApi();
     if (typeof api?.[method] !== "function") throw new Error(needMsg);
     const thread = await api.thread(row.topicId);
     if (!thread || thread.deleted) throw new Error("This comment is no longer available.");
-    const rev = safely(() => this.provider()?.comments?.revision?.("document", thread.id) || null);
+    const rev = safely(() => identity?.comments?.revision?.("document", thread.id) || null);
     const meta = {
       expectedTopicHeads: [...(rev?.expectedTopicHeads || thread.heads || [])],
       ...(typeof rev?.expectedSourceHash === "string" ? { expectedSourceHash: rev.expectedSourceHash } : {}),
     };
-    return { api, thread, meta };
+    if (!actor || !this.current(actor, identity) || api !== this.commentsPluginApi()) throw new Error("Identity or Comments changed; nothing was sent or changed, and your draft is safe.");
+    return act(api, thread, meta, () => this.markThreadRead(actor, identity, row));
   }
-  async replyToComment(row, text) {
-    const { api, thread, meta } = await this.commentTarget(row, "add", "Enable Orbit Comments to reply.");
-    const comment = thread.comments?.find(i => i.id === row.commentId);
-    if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
-    let res;
-    try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
-    catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
-    this.markActivity(rowIds(row), true);
-    return res;
+  markThreadRead(actor, api, row) {
+    if (this.sameIdentity(actor, api)) this.markActivity(rowIds(row), true, actor);
+  }
+  replyToComment(row, text) {
+    return this.withCommentTarget(row, "add", "Enable Orbit Comments to reply.", async (api, thread, meta, mark) => {
+      const comment = thread.comments?.find(i => i.id === row.commentId);
+      if (!comment || comment.deleted) throw new Error("This comment is no longer available.");
+      let res;
+      try { res = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedParentHeads: [...(comment.heads || [])], ...meta }); }
+      catch (e) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(e?.message || "")) }).trim()); }
+      mark();
+      return res;
+    });
   }
   async openCommentThread(actor, row, api, event = null) {
     const c = this.commentsPluginApi();
@@ -869,13 +875,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const res = typeof c.openThread === "function"
       ? await c.openThread({ topicId: row.topicId, path: row.path || "", commentId: row.commentId || "" })
       : (safely(() => this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar")), await c.open({ topicId: row.topicId, commentId: row.commentId }));
-    this.markActivity(rowIds(row), true);
+    this.markThreadRead(actor, api, row);
     return res;
   }
-  async resolveCommentThread(row, resolved) {
-    const { api, thread, meta } = await this.commentTarget(row, "resolve", "Enable Orbit Comments to resolve.");
-    await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
-    if (resolved) this.markActivity(rowIds(row), true);
+  resolveCommentThread(row, resolved) {
+    return this.withCommentTarget(row, "resolve", "Enable Orbit Comments to resolve.", async (api, thread, meta, mark) => {
+      await api.resolve(thread.id, resolved, { expectedHeads: [...(thread.heads || [])], ...meta });
+      if (resolved) mark();
+    });
   }
   async openReviewRequest(id) {
     const { api, actor, rows } = await this.snapshot();
@@ -1142,11 +1149,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   voteOf(api, dec) {
     return safely(() => {
-      const now = Date.now();
-      if (this.ballotCache?.api !== api || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) {
-        this.ballotCache = { api, at: now, byDecision: ballotsByDecision(api?.list?.("ballot") || []) };
+      const now = Date.now(), revision = api?.journalRevision?.();
+      if (this.ballotCache?.api !== api || this.ballotCache.revision !== revision || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) {
+        const { notificationVotes, voteInputs } = require("../../orbit-collab-core/notification-votes");
+        this.ballotCache = { api, revision, at: now, ...notificationVotes(api?.list?.("ballot") || [], voteInputs(api)) };
       }
-      const st = require("../../orbit-core/collab/decisions-tally").decisionState(dec, this.ballotCache.byDecision.get(dec.id) || [], { team: typeof api?.team === "function" ? api.team() : null, now });
+      const st = this.ballotCache.of(dec, now);
       const el = dec.values?.eligible || [];
       return { ...st, total: el.length ? new Set(el).size : memberList(api).filter(m => m?.agent !== true).length };
     });
@@ -1207,7 +1215,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       chipOf(PRIORITY, tk.values?.priority, add);
     }
     const vote = facts.vote = live && dec ? this.voteOf(api, dec) : null;
-    if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
+    if (vote?.result?.incomplete) add({ text: t(require("../../orbit-collab-core/notification-votes").HELD_VOTE_TEXT), tone: "orange" });
+    else if (vote && hasOwn(VOTE_PHASE, vote.phase)) {
       chipOf(VOTE_PHASE, vote.phase, add, { status: true });
       if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
       if (vote.deadline && (vote.phase === "voting" || vote.phase === "ended")) {
@@ -1519,9 +1528,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         } catch (error) { skipped.push({ path, reason: error.message }); }
       }
     }
-    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([paths, decisions, tasks, summary])).slice(0, 32)}` : undefined);
+    if (!this.current(actor, api)) throw refuse(ERR.changed, "CONFLICT");
     const body = typeof input.body === "string" && input.body.trim() ? input.body : summary;
     const included = paths.filter(p => !skipped.some(item => item.path === p));
+    const key = input.key || (review ? `c-${mdMod().digest(JSON.stringify([included, decisions, tasks, summary, recipients.map(I.identityId).sort(), input.title || "", body])).slice(0, 32)}` : undefined);
     const posted = await this.postNotice({ to, with: input.with, title: input.title, body, paths: included, tasks, decisions, key, days: input.days, agent: input.agent ?? null, byAgent: true });
     const local = this.noticeRowOf(actor, posted.path, posted.notice, posted.recipients || undefined);
     const addressed = posted.recipients
@@ -1529,8 +1539,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       : {};
     if (skipped.length) addressed.skipped = skipped;
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted", ...addressed };
-    const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
-    if (ingested.status === "unavailable") throw refuse("Identity changed while recording the notice.", "CONFLICT");
+    let ingested;
+    try { ingested = await this.delivery.ingest(actor, { rows: [local] }, api); }
+    catch (error) { this.logger?.warn?.("notify.notice-delivery-failed", { error: error?.name || "Error" }); }
+    if (!ingested || ingested.status === "unavailable") return { id: local.id, notice: posted.notice.id, status: "pending", ...addressed };
     if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate", ...addressed };
     try { await this.refresh(); } catch {}
     const st = this.delivery.receipt(actor, local.id)?.status;
@@ -1542,7 +1554,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {}, st = this.feed?.status || {};
-    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, ...r }) => r;
+    const strip = ({ title: _t, summary: _s, reminder: _r, rows: _w, parts: _parts, mentionChange: _change, ...r }) => r;
     const stateOf = r => {
       const th = r.kind === "comment" && r.topicKind === "document" ? this.threadCache?.models.get(r.topicId)?.model : null;
       const info = th?.document && docState().DOCUMENT_STATE_LOOKS[th.document.state]

@@ -248,6 +248,45 @@ test("the send key posts a reply once, however often it is pressed or repeats wh
   same(field(), null, "the reply field has left");
 }));
 
+test("a change of account while the thread opens keeps the reply in the composer without sending it", () => scene({}, async ({ card, field, reply, posted, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, original = plugins["orbit-identity"];
+  let finish;
+  plugins["orbit-comments"].api.thread = () => new Promise(resolve => { finish = resolve; });
+  reply("Bob's private draft");
+  card().querySelector('[data-action="send"]').click();
+  await env.drain();
+  plugins["orbit-identity"] = { api: identityApi({ actor: "alice" }) };
+  finish(thread);
+  await env.drain();
+  plugins["orbit-identity"] = original;
+  assert.equal(posted.length, 0);
+  assert.equal(field()?.value, "Bob's private draft");
+  assert.match(card().querySelector(".orbit-notify-composer [role=alert]").textContent, /身份|Identity/);
+}));
+
+test("a replacement of Identity, even for the same account, cancels a pending change of thread state", () => scene({}, async ({ plugin, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, actions = [];
+  const api = plugins["orbit-comments"].api;
+  api.resolve = async () => { actions.push("resolve"); };
+  api.thread = async () => { plugins["orbit-identity"] = { api: identityApi() }; return thread; };
+  await assert.rejects(plugin.resolveCommentThread({ topicId: thread.id }, true), /Identity/);
+  assert.equal(actions.length, 0);
+}));
+
+test("a comment action that finishes under a different account never marks its inbox read", () => scene({}, async ({ plugin, thread }, env) => {
+  const plugins = env.host.app.plugins.plugins, original = plugins["orbit-identity"], marks = [];
+  const change = async () => { plugins["orbit-identity"] = { api: identityApi({ actor: "alice" }) }; };
+  Object.assign(plugins["orbit-comments"].api, { add: change, resolve: change, openThread: change });
+  plugin.markActivity = () => marks.push(plugin.actorNow());
+  const row = { topicId: thread.id, commentId: "comment-2", rows: [{ id: hex(8) }] };
+  await plugin.replyToComment(row, "Sent");
+  plugins["orbit-identity"] = original;
+  await plugin.resolveCommentThread(row, true);
+  plugins["orbit-identity"] = original;
+  await plugin.openCommentThread("bob", row, original.api);
+  assert.deepEqual(marks, []);
+}));
+
 test("a late post cannot discard a replacement reply or an edit back to the same words, even on reopening", async () => {
   for (const replace of [true, false]) {
     let answer;
