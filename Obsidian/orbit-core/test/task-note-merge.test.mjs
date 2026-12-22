@@ -6,7 +6,8 @@ import { createRandom, shrinkSequence } from "../../orbit-testkit/random.mjs";
 
 const require = createRequire(import.meta.url);
 const tasks = require("../collab/personal-tasks.js");
-const { mergeTaskNotes, recordedTask, readableTaskNote } = require("../collab/task-note-merge.js");
+const { mergeTaskNotes, readableTaskNote } = require("../collab/task-note-merge.js");
+const { disputeOf } = require("../collab/task-dispute.js");
 const { mergeNote, mergeText, matches } = require("../../orbit-sync/src/merge.js");
 
 const PATH = "团队/成员与分工/Bob B (@bob)/任务与待办.md";
@@ -178,7 +179,7 @@ describe("what people wrote around the managed lines survives the merge", () => 
     assert.match(merge(base, reworded, change(base, 1, { title: "Board title" })).text, /^- \[ \] Call the printer \^orbit-/m);
   });
 
-  it("comments edited by hand win over projected ones, and two hand edits of them keep ours with the whole other block on record", () => {
+  it("comments edited by hand win over projected ones, and two hand edits of them keep ours with the other words on record", () => {
     const base = tasks.syncComments(note([task(1)]), id(1), [comment(21, "bob", "Original")]);
     const typed = words => base.replace("Original", words), projected = tasks.syncComments(base, id(1), [comment(21, "bob", "Original"), comment(22, "alice", "New")]);
     for (const [ours, theirs] of [[typed("By hand"), projected], [projected, typed("By hand")]]) {
@@ -186,11 +187,25 @@ describe("what people wrote around the managed lines survives the merge", () => 
       assert.ok(text.includes("：By hand\n"));
       assert.deepEqual(conflicts, []);
     }
-    const { text, conflicts } = merge(base, typed("By hand"), typed("Other words"));
+    const { text, conflicts } = merge(base, typed("By hand"), change(typed("Other words"), 1, { due: "2026-12-30" }));
     assert.ok(text.includes("：By hand\n"));
-    assert.equal(conflicts.length, 1);
-    assert.equal(conflicts[0].kind, "frontmatter");
-    assert.ok(conflicts[0].theirs.includes("：Other words\n"));
+    assert.equal(read(text).get(id(1)).data.due, "2026-12-30");
+    assert.deepEqual(conflicts.map(entry => [entry.pointer, text.slice(entry.from, entry.to), entry.theirs.endsWith("：Other words\n")]), [[[{ id: id(1), title: "Task 1" }, { text: "comments" }], conflicts[0].ours, true]]);
+    assert.doesNotMatch(conflicts[0].theirs, /orbit-comments/);
+  });
+
+  it("only the words of a task's line that both members typed are in dispute: the title and everything else merge as usual", () => {
+    const base = note([task(1), task(2)]), typed = words => raw => raw.replace(/( \^orbit-0{7}1-)/, `${words}$1`), stated = typed("，等小林")(base);
+    const clash = merge(base, typed("，等小林")(base), change(typed("，周五前")(base), 1, { description: "Test first.", due: "2026-12-31" }));
+    assert.deepEqual([read(clash.text).get(id(1))].map(item => [item.shown, item.data.due, item.description]), [["Task 1，等小林", "2026-12-31", "Test first."]]);
+    assert.deepEqual(clash.conflicts.map(entry => [entry.kind, entry.pointer, clash.text.slice(entry.from, entry.to), entry.theirs]), [["frontmatter", [{ id: id(1), title: "Task 1" }, { text: "line" }], "Task 1，等小林", "Task 1，周五前"]]);
+    const renamed = merge(stated, change(stated, 1, { title: "发布" }), change(stated, 1, { title: "上线", due: "2026-12-31" }));
+    assert.deepEqual([read(renamed.text).get(id(1))].map(item => [item.shown, item.data.title, item.data.due]), [["发布，等小林", "发布", "2026-12-31"]]);
+    assert.deepEqual(renamed.conflicts.map(entry => [entry.pointer[1], entry.theirs]), [["title", '"title":"上线"']]);
+    const both = merge(base, change(typed("，等小林")(base), 1, { title: "发布" }), typed("，周五前")(base));
+    assert.deepEqual([read(both.text).get(id(1)).shown, both.conflicts.map(entry => [entry.pointer[1], entry.theirs])], ["发布，等小林", [[{ text: "line" }, "发布，周五前"]]]);
+    const apart = merge(base, base.replace("] Task 1 ^", "] 急：Task 1 ^"), typed("，周五前")(base));
+    assert.deepEqual([read(apart.text).get(id(1)).shown, apart.conflicts], ["急：Task 1，周五前", []]);
   });
 });
 
@@ -274,7 +289,12 @@ describe("random work of two members on one task note", () => {
     const { alice: ours, bob: theirs } = sides, merged = ours === theirs ? { text: ours, conflicts: [] } : merge(start, ours, theirs), found = read(merged.text);
     const kept = wordsIn([merged.text, ...merged.conflicts.flatMap(entry => [entry.ours, entry.theirs])].join("\n"));
     for (const [side, raw] of Object.entries(sides)) for (const word of wordsIn(raw)) assert.ok(kept.has(word), `${side} wrote ${word}; it is neither in the note nor in a record`);
-    for (const { from, to, ours: quoted } of merged.conflicts) assert.equal(merged.text.slice(from, to), quoted, "a record names another place");
+    for (const { from, to, ours: quoted, ...record } of merged.conflicts) {
+      assert.equal(merged.text.slice(from, to), quoted, "a record names another place");
+      const told = disputeOf({ ours: quoted, ...record }), inside = [...found.values()].find(item => item.start <= from && to <= item.end && from < item.end);
+      assert.equal(told?.id || "", inside?.data.id ?? "", "a record inside a task names that task, and no other record does");
+      if (told) assert.ok(told.sides.every(pieces => Array.isArray(pieces)) && JSON.stringify(told.sides[0]) !== JSON.stringify(told.sides[1]), "a record does not tell its two versions apart");
+    }
     const contradicts = (item, known) => Boolean(item && known) && /x/i.test(item.checkbox) !== (item.data.status === "done") && item.checkbox !== known.checkbox && item.data.status !== known.data.status;
     for (const [key, item] of found) {
       const [first, mine, other] = [start, ours, theirs].map(raw => read(raw).get(key));
@@ -301,18 +321,19 @@ describe("random work of two members on one task note", () => {
 });
 
 describe("notes the task merge does not take", () => {
-  it("a merge never writes a new unfinished example but preserves a member's existing one during unrelated edits", () => {
-    const base = note([task(1, { description: "Example" }), task(2)]);
-    const unfinished = base.replace("Example", "~~~js\nExample");
-    const mine = change(base, 2, { due: "2026-12-30" });
-    const result = merge(base, mine, unfinished);
-    assert.equal(result.text, mine);
-    assert.equal(result.conflicts.length, 1);
-    assert.equal(result.conflicts[0].theirs, unfinished);
-    const kept = merge(base, unfinished, mine);
-    assert.equal(read(kept.text).get(id(1)).description, "~~~js\nExample");
-    assert.equal(read(kept.text).get(id(2)).data.due, "2026-12-30");
-    assert.deepEqual(kept.conflicts, []);
+  it("an unfinished example that a member has in a task takes no part in unrelated edits, whoever merges", () => {
+    const base = note([task(1, { description: "Example" }), task(2)]), unfinished = base.replace("Example", "~~~js\nExample"), mine = change(base, 2, { due: "2026-12-30" });
+    for (const [ours, theirs] of [[mine, unfinished], [unfinished, mine]]) {
+      const { text, conflicts } = merge(base, ours, theirs);
+      assert.deepEqual([read(text).get(id(1)).description, read(text).get(id(2)).data.due, conflicts], ["~~~js\nExample", "2026-12-30", []]);
+    }
+  });
+
+  it("a merge never writes an unfinished example of its own: that description stays ours whole, and the rest of the note merges", () => {
+    const base = note([task(1, { description: "Run\n\nCheck\n\nShip" }), task(2)]), mine = "~~~\nRun\n~~~\n\nCheck\n\nShip", other = "~~~\nRun\n\nCheck\n~~~\n\nShip";
+    const { text, conflicts } = merge(base, change(base, 1, { description: mine }), change(change(base, 1, { description: other, due: "2026-12-31" }), 2, { status: "done" })), found = read(text);
+    assert.deepEqual([...found.values()].map(item => [item.data.status, item.data.due, item.description, Boolean(item.unfinishedFence)]).sort(), [["done", "", "", false], ["todo", "2026-12-31", mine, false]]);
+    assert.deepEqual(conflicts.map(entry => [entry.kind, entry.pointer, text.slice(entry.from, entry.to), entry.theirs]), [["text", [{ id: id(1), title: "Task 1" }, { text: "description" }], `${mine}\n`, `${other}\n`]]);
   });
 
   it("a note without a task region and a side that cannot be read are left to the text merge", () => {
@@ -328,58 +349,5 @@ describe("notes the task merge does not take", () => {
     const { text, conflicts } = merge(broken, change(good, 1, { due: "2026-12-30" }), change(good, 2, { status: "done" }));
     assert.equal(read(text).size, 2);
     assert.deepEqual(conflicts.map(entry => entry.pointer[1]).sort(), ["due", "status"]);
-  });
-});
-
-describe("choosing the other value of a recorded field", () => {
-  const base = note([task(1), task(2)]), member = (key, value) => JSON.stringify({ [key]: value }).slice(1, -1);
-  const chooseTaskField = (raw, task, key, { from, to }, options) => recordedTask({ kind: "frontmatter", pointer: [{ id: task, title: "Task" }, key], ours: member(key, from), theirs: member(key, to) }).choose(raw, options);
-
-  it("changes the field, the box, the section and the readable line together", () => {
-    const ours = change(base, 1, { status: "in-progress", due: "2026-12-30" }), stamp = by("alice", 9);
-    const chosen = read(chooseTaskField(ours, id(1), "status", { from: "in-progress", to: "done" }, { path: PATH, stamp })).get(id(1));
-    assert.deepEqual([stateOf(chosen), chosen.data.updatedBy], [{ status: "done", box: "x", section: "done" }, "alice"]);
-    const dated = chooseTaskField(ours, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH, stamp });
-    assert.match(dated, /截止：2026-12-31 <!-- orbit-meta -->/);
-    assert.match(chooseTaskField(ours, id(1), "title", { from: "Task 1", to: "Other" }, { path: PATH, stamp }), /^- \[ \] Other \^orbit-/m);
-  });
-
-  it("the other title never takes away words that were typed into the task's line after the conflict", () => {
-    const typed = base.replace("Task 1 ^", "Task 1 下午请联系林老师 ^"), chosen = chooseTaskField(typed, id(1), "title", { from: "Task 1", to: "Other" }, { path: PATH });
-    assert.match(chosen, /^- \[ \] Other 下午请联系林老师 \^orbit-/m);
-    assert.equal(read(chosen).get(id(1)).data.title, "Other");
-  });
-
-  it("is refused when the field changed since or the task left the note", () => {
-    assert.equal(chooseTaskField(base, id(1), "due", { from: "2026-12-30", to: "2026-12-31" }, { path: PATH }), null);
-    assert.equal(chooseTaskField(base, id(8), "due", { from: "", to: "2026-12-31" }, { path: PATH }), null);
-  });
-});
-
-describe("choosing the other side's whole task", () => {
-  const retyped = words => raw => raw.replace("Task 1 ^", `${words} ^`), options = { path: PATH, stamp: by("alice", 9) };
-  const conflictOf = (base, onTheirs = raw => raw) => { const { text, conflicts } = merge(base, retyped("原文")(base), onTheirs(retyped("新文")(base))); assert.equal(conflicts.length, 1); return { text, record: recordedTask(conflicts[0]) }; };
-
-  it("takes a task of any length, with its status and its place, while nobody has changed it", () => {
-    for (const size of [10, 5000]) {
-      const { text, record } = conflictOf(note([task(1, { description: "长".repeat(size) }), task(2)]), raw => change(raw, 1, { status: "in-review", due: "2026-12-31" })), next = record.choose(text, options), chosen = read(next).get(id(1));
-      assert.equal(record.id, id(1));
-      assert.deepEqual([chosen.shown, stateOf(chosen), chosen.data.due, chosen.data.updatedBy, chosen.description.length], ["新文", { status: "in-review", box: " ", section: "in-review" }, "2026-12-31", "alice", size]);
-      assert.deepEqual(titles(next).sort(), ["Task 1", "Task 2"]);
-      assert.ok(record.choose(next, options), "the same choice on a second device is no change since the conflict");
-    }
-  });
-
-  it("does not mind what Orbit writes into the block by itself, and refuses once a person has changed the task or taken it away", () => {
-    const { text, record } = conflictOf(note([task(1, { due: "2026-12-30" }), task(2)]));
-    assert.ok(record.choose(text.replace("截止：2026-12-30 <!--", "截止：2026-12-30 · 负责：@bob <!--"), options));
-    assert.equal(record.choose(change(text, 1, { priority: "high" }), options), null);
-    assert.equal(record.choose(text.replace("原文 ^", "原文，周五前 ^"), options), null);
-    assert.equal(record.choose(tasks.removeBlocks(text, [id(1)]).raw, options), null);
-  });
-
-  it("other records are no record of a task", () => {
-    assert.equal(recordedTask({ kind: "frontmatter", ours: "status: draft", theirs: "status: done" }), null);
-    assert.equal(recordedTask({ kind: "text", ours: "one", theirs: "two" }), null);
   });
 });

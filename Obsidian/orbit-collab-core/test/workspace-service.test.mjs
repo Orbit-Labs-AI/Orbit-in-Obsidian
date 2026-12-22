@@ -1375,7 +1375,7 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
 
 test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
   const alice = await taskDevice("alice"), bob = await taskDevice("bob");
-  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room，周五前");
   alice.put(BOBS, ticked);
   await bob.pull(ticked);
   await alice.service.scan();
@@ -1383,6 +1383,9 @@ test("two boxes ticked in a colleague's note are finished by the member who tick
   assert.equal(bob.note(), ticked);
   await bob.pull(alice.note());
   assert.equal(bob.note(), alice.note());
+  await bob.service.updateTask(ROOM, { title: "Book room 2" });
+  await alice.pull(bob.note());
+  assert.match(alice.note(), /^- \[x\] Book room 2，周五前 \^orbit-/m);
   alice.service.dispose();
   bob.service.dispose();
 });
@@ -1519,6 +1522,34 @@ test("a new title or another status changes only its own part of a task's line",
   assert.equal(change(ticked, { title: "Call the new printer" }), "- [x] Call the new printer", "a box ticked by hand stays");
   assert.equal(change(ticked, { status: "in-progress" }), "- [ ] Call the printer");
   assert.equal(change(bobsNote({ title: "Checked ✅ 2026-11-30" }), { status: "done" }), "- [x] Checked ✅ 2026-11-30", "a date in the title is the title's");
+});
+
+test("checking an empty checkbox checks that item and leaves the item inside it as it was", async t => {
+  const NOTE = "Notes/parent.md", f = workspaceFixture({ [NOTE]: "- [ ] \n  - [ ] Deliver\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [parent, child] = f.service.list().sort((a, b) => a.source.line - b.source.line), updated = await f.service.updateTask(parent.id, { status: "done" }, { expectedHeads: parent.heads });
+  assert.deepEqual([updated.id, updated.source.line, updated.values.status], [parent.id, 0, "done"]);
+  assert.deepEqual([f.service.get(child.id)?.source.line, f.service.get(child.id)?.values.status], [1, "todo"]);
+  assert.equal(f.files.get(NOTE), `- [x] ^orbit-${parent.id}\n  - [ ] Deliver\n`);
+});
+
+test("an item that cannot get an ID of its own is neither linked nor changed: the note stays as it is and Orbit still reads it", async t => {
+  const NOTE = "Notes/example.md";
+  for (const [text, reason] of [["- [ ] ~~~\n  work in progress\n", /still open/], ["- [ ] Ship\n  - [ ] Count\n  ^numbers\n", null]]) {
+    const f = workspaceFixture({ [NOTE]: text });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [item] = f.service.list().sort((a, b) => a.source.line - b.source.line);
+    for (const change of [() => f.service.pinTask(item.id, { expectedHeads: item.heads }), () => f.service.updateTask(item.id, { status: "done" })]) {
+      const failure = await change().then(result => (result.source.stable ? null : new Error("reported as done without an ID")), error => error);
+      if (reason) assert.match(String(failure?.message), reason);
+      if (failure) assert.equal(f.files.get(NOTE), text);
+      await f.service.scan();
+      assert.deepEqual([f.service.quarantined(), f.service.list().length], [[], text.split("- [ ]").length - 1]);
+      if (!failure) break;
+    }
+  }
 });
 
 test("a note open in Reading view takes a task edit after a pull changed it, and refuses one while newer text waits to be saved", async () => {

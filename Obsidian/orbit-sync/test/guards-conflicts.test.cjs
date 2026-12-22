@@ -382,9 +382,9 @@ test("A disputed field of a task: theirs changes the data, the box, the section 
   assert.deepEqual([stateOf(status.files.get(path), 1), stateOf(status.files.get(path), 2)], [["done", "x", "done", "Task 1"], ["canceled", " ", "canceled", "Renamed since"]]);
   assert.deepEqual(status.store.list(), []);
 
-  const title = await clash({ title: "Ship it" }, { title: "Ship the release" }, { windows: true });
+  const title = await clash({ title: "Ship it" }, { title: "Ship the release" }, { windows: true, later: raw => raw.replace("Ship it ^", "Ship it 下午请联系林老师 ^") });
   await title.store.resolve(ID1, "theirs");
-  assert.equal(stateOf(title.files.get(path), 1)[3], "Ship the release");
+  assert.equal(stateOf(title.files.get(path), 1)[3], "Ship the release 下午请联系林老师");
   assert.ok(title.files.get(path).startsWith("\uFEFF---\r\n") && !/[^\r]\n/.test(title.files.get(path)));
 
   const due = await clash({ due: "2026-12-30" }, { due: "2026-12-31" });
