@@ -4,12 +4,13 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const nodePath = require("node:path");
-const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch } = require("./git");
+const { loginOf, NOREPLY, OID_RE, isObj, readHeadOidSync, revParseHead, catCheck, catBatch, blobOid: gitBlobOid } = require("./git");
 const { AGENT_FOLDERS, TEAM_CONFIG, teamConfigPath } = require("../../orbit-collab-core/vault-paths");
 
 const FMT = "--format=%H%x00%P%x00%ae%x00%an";
 const BATCH_FMT = "--format=%x1e%H%x1f%P%x1f%ae%x1f%an";
-const DEFAULT_MANIFESTS = Object.freeze([teamConfigPath([], "collaboration-plugins.json"), teamConfigPath([], "team-plugins.json")]);
+const MANIFEST_FILES = Object.freeze(["collaboration-plugins.json", "team-plugins.json"]);
+const DEFAULT_MANIFESTS = Object.freeze(MANIFEST_FILES.map(name => teamConfigPath([], name)));
 const DEFAULT_SIGNERS = Object.freeze([teamConfigPath([], "allowed_signers")]);
 const BUILD_EXT = /\.(?:[cm]?js|css)$/i, BUILD_NAMES = new Set(["main.js", "manifest.json", "styles.css"]);
 const SYNC_LIST_MAX_BYTES = 1048576, SYNC_LISTS_MAX_BYTES = 64 * 1048576;
@@ -23,7 +24,6 @@ const TRUST_MEMO_SAVE_DELAY_MS = 2000, TRUST_MEMO_TEXT_MAX_BYTES = 131072, TRUST
 const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", MANIFEST_UNREAD, "manifest-invalid"]), OFF_LIST = new Set(["manifest-mismatch", "unlisted-asset"]);
 
 const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
-const gitBlobOid = b => crypto.createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
 const low = s => String(s || "").trim().toLowerCase();
 const oidOfTag = id => (id?.startsWith("blob:") ? id.slice(5).toLowerCase() : "");
 const uniqOids = oids => [...new Set(oids.filter(x => OID_RE.test(x)).map(x => x.toLowerCase()))];
@@ -482,10 +482,9 @@ async function principalsBatch(git, shas, signers, ctx = null, file = null) {
   }
   if (!todo.length) return out;
   const verify = async (f, list) => {
-    try {
-      const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
-      return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
-    } catch { return []; }
+    const r = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${f}`, "verify-commit", ...list], { ok: [0, 1] });
+    if (/^(?:fatal:|error: (?:cannot (?:exec|spawn|run|fork)\b|gpg\.ssh\.allowedSignersFile\b))/m.test(r.stderr || "")) throw new Error("Git could not run the SSH signature check");
+    return r.code === 0 ? signaturePrincipals(`${r.stderr || ""}\n${r.stdout || ""}`) : [];
   };
   const run = async f => {
     if (todo.length > 1) { const found = await verify(f, todo); if (found.length === todo.length) { todo.forEach((s, i) => remember(s, found[i])); return; } }
@@ -620,18 +619,14 @@ async function loadSigners(git, maintainers, members = [], opts = {}) {
   const ck = `${authKey(authority, members)}\0${undecided ? 1 : 0}\0${pinKeyOf(pin)}\0${candidates.join("\0")}`;
   if (hs?.signersCache.has(ck)) { const c = hs.signersCache.get(ck); if (ctx) ctx.signers = c; return c; }
   const headTree = hs ? await loadHeadTree(git, hs) : null;
-  let graph = null;
-  try { graph = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null; } catch {}
+  const graph = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
   const basis = pinKeyOf(pin);
   let res = signersResult({ basis, pin: pin && !pin.unreadable && !pin.commit ? { root: "", commit: "", fingerprints: [...pin.fingerprints] } : null });
   for (const p of candidates) {
-    let commits;
-    try { commits = await historyForPath(git, p, members, hs, opts); } catch { commits = []; }
+    const commits = await historyForPath(git, p, members, hs, opts);
     if (!commits.length) continue;
-    if (!graph) { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
-    let j;
-    try { j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided, head: headName(hs) }); }
-    catch { res = signersResult({ basis, active: true, compromised: true, state: "unreadable", path: p }); break; }
+    if (!graph) throw new Error("Git could not read the signers history");
+    const j = await judgeSigners(git, graph, p, commits, headTree?.get(p), { authority, pin, undecided, head: headName(hs) });
     if (j.state === "pinned") {
       const text = j.textOf(j.tip) || "", fps = signerFingerprints(text);
       res = signersResult({
@@ -699,10 +694,8 @@ async function checkCommitsTrust(git, p, maintainers, members, commits, signers,
 
 async function signedSinceExempt(git, signers, ctx, opts = {}) {
   if (!signers?.active || signers.compromised || !signers.roots?.length) return null;
-  try {
-    const hs = await resolveHeadState(git, ctx), g = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
-    return g ? exemptOf(g, signers.roots) : null;
-  } catch { return null; }
+  const hs = await resolveHeadState(git, ctx), g = hs ? await loadHistoryGraph(git, hs, trustPrefixes(opts)) : null;
+  return g ? exemptOf(g, signers.roots) : null;
 }
 
 async function authorship(git, p, maintainers, members = [], list = null, opts = {}) {
@@ -729,6 +722,18 @@ async function textAtCommit(git, sha, p) {
   }
 }
 
+function addManifest(byPlugin, mp, sha, parsed) {
+  if (!isObj(parsed)) return;
+  const addAsset = (id, e) => {
+    if (typeof id !== "string" || !id || !isObj(e)) return;
+    const assets = isObj(e.assets) ? e.assets : isObj(e.files) ? e.files : null;
+    if (assets) { if (!byPlugin.has(id)) byPlugin.set(id, []); byPlugin.get(id).push({ manifest: mp, trustedCommit: sha, assets }); }
+  };
+  if (Array.isArray(parsed.plugins)) for (const e of parsed.plugins) addAsset(e?.id, e);
+  else if (isObj(parsed.plugins)) for (const [id, e] of Object.entries(parsed.plugins)) addAsset(id, e);
+  if (Array.isArray(parsed.optional_plugins)) for (const e of parsed.optional_plugins) addAsset(e?.id, e);
+}
+
 async function loadManifests(git, maintainers, members = [], opts = {}) {
   if (!git) return { byPlugin: new Map(), error: "no-git" };
   const ctx = opts.context || { signatures: new Map() };
@@ -744,11 +749,6 @@ async function loadManifests(git, maintainers, members = [], opts = {}) {
 async function readManifests(git, cands, maintainers, members, opts) {
   const byPlugin = new Map(), loaded = [], skipped = [];
   let error = null, roster = false;
-  const addAsset = (mp, sha, id, e) => {
-    if (typeof id !== "string" || !id || !isObj(e)) return;
-    const assets = isObj(e.assets) ? e.assets : isObj(e.files) ? e.files : null;
-    if (assets) { if (!byPlugin.has(id)) byPlugin.set(id, []); byPlugin.get(id).push({ manifest: mp, trustedCommit: sha, assets }); }
-  };
   for (const mp of cands) {
     const who = await authorship(git, mp, maintainers, members, null, opts);
     if (who.roster === true) roster = true;
@@ -758,11 +758,7 @@ async function readManifests(git, cands, maintainers, members, opts) {
     try { text = await textAtCommit(git, who.sha, mp); } catch { error = { error: MANIFEST_UNREAD, path: mp, login: who.login }; break; }
     if (text === null) continue;
     try { parsed = JSON.parse(text); } catch { error = { error: "manifest-invalid", path: mp, login: who.login }; break; }
-    if (isObj(parsed)) {
-      if (Array.isArray(parsed.plugins)) for (const e of parsed.plugins) addAsset(mp, who.sha, e?.id, e);
-      else if (isObj(parsed.plugins)) for (const [id, e] of Object.entries(parsed.plugins)) addAsset(mp, who.sha, id, e);
-      if (Array.isArray(parsed.optional_plugins)) for (const e of parsed.optional_plugins) addAsset(mp, who.sha, e?.id, e);
-    }
+    addManifest(byPlugin, mp, who.sha, parsed);
     loaded.push({ path: mp, sha: who.sha, trusted: who.trusted });
   }
   const res = { byPlugin, loaded, skipped, ...(error || { error: null }), ...(roster ? { roster } : {}) };
@@ -829,6 +825,12 @@ async function artifactFacts(git, p, maintainers, members = [], opts = {}) {
   return { who, head, manifest: asset && !head.missing ? await mf() : null };
 }
 
+function assetMismatch(manifest, hash) {
+  if (!manifest?.listed) return "";
+  if (manifest.expected.some(h => h !== hash)) return "manifest-mismatch";
+  return manifest.unlisted && hash ? "unlisted-asset" : "";
+}
+
 function judgeArtifact(facts, disk, opts = {}) {
   if (!facts || facts.noGit) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
   const { who, head, manifest } = facts, checkWt = opts.checkWorktree !== false && !opts.allowWorktreeOverride;
@@ -838,8 +840,9 @@ function judgeArtifact(facts, disk, opts = {}) {
     if (manifest?.error) return unt(false, { reason: manifest.error, login: manifest.login || "" });
     if (manifest?.listed) {
       if (!disk) return unt(true, { deleted: true });
-      if (manifest.expected.length) return manifest.expected.some(h => h !== disk.sha256) ? unt(false, { reason: "manifest-mismatch" }) : unt(true);
-      if (manifest.unlisted) return unt(false, { reason: "unlisted-asset" });
+      const reason = assetMismatch(manifest, disk.sha256);
+      if (reason) return unt(false, { reason });
+      if (manifest.expected.length) return unt(true);
     }
     return opts.requireTracked ? unt(false, { reason: "untracked" }) : unt(true);
   }
@@ -847,15 +850,8 @@ function judgeArtifact(facts, disk, opts = {}) {
   if (head.missing) return opts.checkWorktree !== false && disk ? res(false, { reason: "worktree-mismatch", expectedDeleted: true }) : res(true, { deleted: true });
   if (manifest?.error) return res(false, { reason: manifest.error, login: manifest.login || who.login });
   const dh = disk ? disk.sha256 : "";
-  if (manifest?.listed) {
-    if (manifest.expected.length) {
-      if (manifest.expected.some(h => h !== head.hash)) return res(false, { reason: "manifest-mismatch" });
-      if (checkWt) {
-        if (!disk) return res(false, { reason: "worktree-missing" });
-        if (manifest.expected.some(h => h !== dh)) return res(false, { reason: "manifest-mismatch" });
-      }
-    } else if (manifest.unlisted) return res(false, { reason: "unlisted-asset" });
-  }
+  const reason = assetMismatch(manifest, head.hash);
+  if (reason) return res(false, { reason });
   if (checkWt) return !disk ? res(false, { reason: "worktree-missing" }) : dh !== head.hash ? res(false, { reason: "worktree-mismatch" }) : res(true, { headHash: head.hash });
   return res(true, { headHash: head.hash });
 }
@@ -882,7 +878,7 @@ module.exports = {
   authorship, authorityOf, loadSigners, verifyCommitSignature, signedSinceExempt, normalizePin, pinKeyOf,
   normalizeFingerprint, signerFingerprints, principalBinds, signaturePrincipals, mergeCommitsAuthored, parseLog,
   maintainerChain, maintainerAuthority, loadManifests, verifyObsidianArtifact, artifactFacts, headFacts, textAtCommit,
-  manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
+  MANIFEST_FILES, addManifest, assetMismatch, manifestFactsOf, assetOf, judgeArtifact, digestOf, listHeadPathsUnder, trustPrefixes, sha256,
   gitBlobOid, clearTrustCaches, readHeadOidSync, SYNC_LIST_MAX_BYTES, SYNC_LISTS_MAX_BYTES,
   TRUST_MEMO_FILE, TRUST_MEMO_SCHEMA, TRUST_RULES_VERSION, TRUST_MEMO_SAVE_DELAY_MS, TRUST_MEMO_TEXT_MAX_BYTES,
   TRUST_MEMO_TEXTS_MAX_BYTES, TRUST_MEMO_ENTRIES_MAX, emptyMemo, rosterDigest, serializeMemo, restoreMemo,

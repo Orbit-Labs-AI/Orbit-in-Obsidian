@@ -603,6 +603,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       presence: p => (this._presence ? this._presence.list(String(p || ""), Date.now()) : []),
       renderConflict: (c, id, opts = {}) => { const r = this._store?.get(id); return r && c ? this.renderConflictInto(c, r, opts) : null; },
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      readTeamFile: async name => {
+        if (!this.configSync) throw require("../../orbit-collab-core/team-file").teamFileUnavailable();
+        return this.configSync.readTeamFile(name);
+      },
       delivery: p => this.delivery(p),
     });
     const touch = f => {
@@ -824,6 +828,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         accessAudit: cfg("accessAudit", null),
         onAccessHeld: r => this.onAccessHeld(r),
         accessContext: () => this.accessContext(),
+        moves: async () => { const moves = this.identity()?.moves; try { await moves?.current?.(); } catch {} return moves; },
+        pageRefused: (p, action) => ["document", "loading"].includes(this.identity()?.access?.can?.(action, p)?.reason),
         verifyObsidian: i => this.configSync?.verifyPulledObsidian?.(i.changed, i.before),
         pulling: d => this.announcePulling(d),
         pulled: d => this.announcePulled(d),

@@ -15,7 +15,7 @@ const access = require("../../orbit-collab-core/access");
 const trust = require("./trust");
 const { UNVERIFIABLE_REASONS, OFF_LIST } = trust;
 const { KEEP_DAYS, DAY, scrubText } = require("./engine");
-const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead } = require("./git");
+const { NOREPLY, OID_RE, isObj, gitShow, isAncestor, revParseHead, bytesForBlob, lfBytes } = require("./git");
 const { memberRootOf } = require("./access-guard");
 const { HeldConfig, HELD_FILE } = require("./held-config");
 const { HeldFiles } = require("./held-files");
@@ -32,8 +32,8 @@ const ALWAYS_TOLD = new Set(["app.json", "appearance.json", "hotkeys.json"]), RE
 const CORE_FIELDS = ".view-header-title, .inline-title, .metadata-container, .document-search-container";
 const NOTE_TEXT = ".markdown-source-view .cm-content", LIVE_EDITOR = ".orbit-live-editor";
 const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers"]);
-const SIGNED_TEAM_FILES = new Set(["sync.json", "allowed_signers", "collaboration-plugins.json", "team-plugins.json"]);
-const MANIFEST_NAMES = new Set(["collaboration-plugins.json", "team-plugins.json"]), SIGNERS_NAMES = new Set(["allowed_signers"]);
+const SIGNED_TEAM_FILES = new Set([...TRUST_AUTHORITY_NAMES, ...trust.MANIFEST_FILES]);
+const MANIFEST_NAMES = new Set(trust.MANIFEST_FILES), SIGNERS_NAMES = new Set(["allowed_signers"]);
 const msgOf = e => String(e?.message || e || "");
 const errTag = e => String(e?.code || e?.name || "Error");
 const HEAD_BOUND = ["headState", "signers", "manifests"], HEAD_TRIES = 3;
@@ -371,12 +371,12 @@ class ConfigSync {
     const m = /^tools\/obsidian\/([^/]+)$/i.exec(p.trim());
     return Boolean(m && names.has(m[1].toLowerCase()));
   }
-  isPluginList(p) { return this.isTrustAuthorityPath(p, MANIFEST_NAMES); }
+  manifestFile(p) { return this.isTrustAuthorityPath(p, MANIFEST_NAMES); }
   evictTrust(paths) {
     const named = paths.filter(p => typeof p === "string" && p);
     if (!named.length) return false;
     let evicted = trust.evictPaths(this.memo, named);
-    if (this.memo.manifests && named.some(p => this.isPluginList(p))) { this.memo.manifests = null; evicted = true; }
+    if (this.memo.manifests && named.some(p => this.manifestFile(p))) { this.memo.manifests = null; evicted = true; }
     if (named.some(p => this.isTrustAuthorityPath(p))) { trust.evictAuthority(this.memo); this.authorityMemo = null; this.trustEpoch++; evicted = true; }
     return evicted;
   }
@@ -390,7 +390,7 @@ class ConfigSync {
     return {
       pin: this.signersPin || null, configDir: this.configDir,
       signersPaths: [this.teamPath("allowed_signers")],
-      manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
+      manifestPaths: trust.MANIFEST_FILES.map(name => this.teamPath(name)),
     };
   }
   syncPaths() { return spellingsOf(this.teamPath("sync.json")); }
@@ -516,7 +516,7 @@ class ConfigSync {
     const known = stamp ? this.memo.disk.get(p) : null;
     if (known?.stamp === stamp) return { blob: known.blob, sha256: known.sha256, ...(known.lf ? { lf: known.lf } : {}) };
     const bytes = await this._readBytes(p), digest = trust.digestOf(bytes);
-    if (bytes?.includes("\r\n")) digest.lf = trust.gitBlobOid(Buffer.from(bytes.toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
+    if (bytes?.includes("\r\n")) digest.lf = trust.gitBlobOid(lfBytes(bytes));
     if (digest && stamp) { this.memo.disk.set(p, { stamp, ...digest }); this.noteTrustMemo(); }
     else if (this.memo.disk.delete(p)) this.noteTrustMemo();
     return digest;
@@ -569,6 +569,17 @@ class ConfigSync {
     this.trustHeadOid = "";
     if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
     if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
+  }
+  async readTeamFile(name) {
+    if (name !== "projects.json" && name !== "registries.json") throw new TypeError("Unknown team file");
+    const { teamFileUnavailable } = require("../../orbit-collab-core/team-file");
+    if (!this.git || this.stopped) throw teamFileUnavailable();
+    await this._readyRole();
+    const head = this.currentHead(), p = this.teamPath(name);
+    if (!head || !this.sync) throw teamFileUnavailable();
+    const text = await this.trustedText(p);
+    if (this.stopped || head !== this.currentHead() || head !== this.trustHeadOid) throw teamFileUnavailable();
+    return text;
   }
   async trustedText(p) {
     if (!this.git) return null;
@@ -876,6 +887,72 @@ class ConfigSync {
     } catch { return false; }
   }
 
+  async buildCandidate(p, blobs) {
+    let data = await this._readBytes(p);
+    if (data?.includes(13) && this.plugin.engine?.hashFiles) {
+      const id = (await this.plugin.engine.hashFiles([p])).get(p);
+      data = id && bytesForBlob(data, id);
+      if (!data) throw new Error("The staged plugin file changed");
+    }
+    blobs.set(p, data ? trust.gitBlobOid(data) : "");
+    return data;
+  }
+  async proposedManifests(paths, blobs, ctx) {
+    if (!paths.length) return this.trustManifests(ctx);
+    const byPlugin = new Map();
+    for (const p of this.trustOptions().manifestPaths) {
+      let text;
+      if (paths.includes(p)) text = (await this.buildCandidate(p, blobs))?.toString("utf8");
+      else {
+        const who = await this.authorship(p, ctx);
+        if (!who.sha) continue;
+        text = await this.textAt(who.sha, p);
+      }
+      if (text == null) continue;
+      const parsed = JSON.parse(text);
+      if (!isObj(parsed)) throw new Error("Invalid team plugin manifest");
+      trust.addManifest(byPlugin, p, null, parsed);
+    }
+    if (blobs.size !== paths.length) throw new Error("The manifest path changed");
+    return { byPlugin };
+  }
+  async filterBuilds(res, enabled) {
+    for (const key of this.problems.keys()) if (key.startsWith("publish-build:")) this.problems.delete(key);
+    const { changedBuilds, checkBuilds } = require("./config-publish");
+    const groups = changedBuilds(res, this.configDir, enabled), history = this.buildHistory;
+    this.buildHistory = new Map();
+    if (!groups.length) return;
+    const paths = res.stage.filter(p => this.manifestFile(p)), listings = new Map();
+    let plan;
+    try {
+      const ctx = await this.syncTrustHead(), head = this.trustHeadOid;
+      if (!head || !this.deviceTrusted()) throw new Error("Cannot verify a maintainer build");
+      const manifests = await this.proposedManifests(paths, listings, ctx);
+      const checked = await checkBuilds(groups, manifests, {
+        git: this.git, head, listings, history, next: this.buildHistory,
+        read: (p, blobs) => this.buildCandidate(p, blobs),
+        committed: p => this.headFactsFor(p, ctx),
+        verify: p => this.verifyObsidian(p, { context: ctx, checkWorktree: false }),
+      });
+      if (this.currentHead() !== head || this.trustHeadOid !== head) throw new Error("The commit changed");
+      plan = checked;
+    } catch (e) { this.warnOnce("trust.build-check-failed", { error: errTag(e) }); }
+    const blocked = plan?.blocked || new Set([...paths, ...groups.flatMap(g => g.paths)]);
+    for (const { id } of plan?.held || groups) {
+      this.problems.set(`publish-build:${id}`, plan
+        ? t("{plugin} was updated on this device but does not match the team manifest; update the manifest before sharing the build.", { plugin: id })
+        : t("Orbit Sync could not check {plugin} against the team manifest; the update stays on this device until it can.", { plugin: id }));
+    }
+    if (plan?.outdated.length) {
+      res.checkedReverts = plan.outdated;
+      for (const { blobs } of plan.outdated) res.revert.push(...blobs.keys());
+    }
+    res.stage = res.stage.filter(p => !blocked.has(p) && !res.revert.includes(p));
+    res.held.push(...blocked);
+    if (plan?.approvals.length) res.checkedGroups = plan.approvals;
+    for (const path of blocked) (res.skipped ||= []).push({ path, reason: "plugin update waiting for the team manifest" });
+  }
+
   async filterCommit(entries, opts = {}) {
     const list = Array.isArray(entries) ? entries : [];
     await this.ensureState();
@@ -926,6 +1003,7 @@ class ConfigSync {
         this.problems.set(`held-${p}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path: p, maintainers: this._maint() }));
       }
     }
+    if (maintainer) await this.filterBuilds(res, base.enabled.add(this.selfId));
     if (maintainer && res.stage.includes(this.appearancePath)) {
       await this.ensureState();
       if (this.state.appearance && await this.suspendAppearance({ clear: true })) res.stage = res.stage.filter(p => p !== this.appearancePath);

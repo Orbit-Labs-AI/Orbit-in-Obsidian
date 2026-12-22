@@ -202,7 +202,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
     const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(diskTamper.trusted, false);
-    assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
+    assert.equal(diskTamper.reason, "worktree-mismatch", "only the working copy differs; the manifest still approves the committed build");
 
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
