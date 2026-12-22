@@ -7,7 +7,7 @@ status: review
 
 # Identity & Sync Guide
 
-English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
+English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture](../../../agent/orbit-collab/architecture.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit in Obsidian Team 0.1.0-dev.20 source code and is open for team review.

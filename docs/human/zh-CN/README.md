@@ -24,7 +24,7 @@ status: review
 | --- | --- |
 | [功能全景手册（团队协作版与个人版）](orbit-collab/features.md) | 按十二大功能领域完整梳理团队协作版与个人效率版的全部功能、入口、关键设置与数据归属。 |
 | [套件总览与快速上手](orbit-collab/index.md) | 套件整体定位、首次启用流程、十大插件能力矩阵及按角色划分的阅读路线。 |
-| [分层架构与安全信任模型](orbit-collab/architecture.md) | 三层模块架构、单插件独立降级机制、本地优先的 Git 事件日志与无冲突状态合并，以及默认拒绝的权限防线。 |
+| [架构](../../agent/orbit-collab/architecture.zh-CN.md) | 插件怎样搭起来、怎样协同工作：有哪些包、怎样启动、改动怎样传递，以及为什么这样做。 |
 | [身份归属与自动同步指南](orbit-collab/identity-and-sync.md) | GitHub 身份自动识别、目录归属与写入拦截、三路词级与结构化合并、编辑器无损热更新、改动多快到达队友，以及私有笔记自动隔离。 |
 | [三栏导航、图表与智能卡片](orbit-collab/navigation-and-content.md) | 人工区与 Agent 区三栏文件导航、待审阅与日志开关、Mermaid 与 Pele 主题图表、知识库热力图，以及外部链接智能卡片。 |
 | [任务看板、页边批注、决策与通知](orbit-collab/collaboration-workflows.md) | 多视图任务看板、页边锚定批注与变更轨道、去中心化投票决策、统一待办收件箱，以及经校准的团队活跃度面板。 |
