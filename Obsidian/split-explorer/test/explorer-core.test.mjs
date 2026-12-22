@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createSandbox } from "../../orbit-testkit/loader.cjs";
 
 const FRAME_KEY = Symbol.for("orbit.frame.v1");
 const STARTUP_KEY = Symbol.for("orbit.startup.v1");
@@ -101,10 +101,7 @@ function loadBundle({ locale = "en" } = {}) {
     setIcon: () => {},
     setTooltip: () => {},
   };
-  const module = { exports: {} };
-  const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
-  new Function("module", "require", source)(module, (name) => (name === "obsidian" ? obsidian : undefined));
-  const bag = module.exports.__exports;
+  const bag = createSandbox(obsidian).source("split-explorer/src/plugin.js").__exports;
   bag.SplitExplorerCorePlugin.bundleClassifier = bag.Classifier;
   return { ...bag, notices };
 }
