@@ -62,11 +62,11 @@ async function handover(t, run) {
   const env = await viewsEnv(t), { plugins } = env.host.app.plugins;
   const comment = n => ({ ...activityRow(n, { kind: "comment", path: "Notes/Plan.md" }), commentId: "c1", topicId: "c1" });
   const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: identityApi({ actor: login }), store: accountStore(env, { "ui:tab": "activity" }, login) }]));
-  const plugin = inboxPlugin(env, { api: people.bob.api, inbox: [comment(1)] });
-  delete plugin.store;
-  await plugin.delivery.ingest("carol", { rows: [comment(2)] }, people.carol.api);
+  const plugin = inboxPlugin(env, { ...people.bob, inbox: [comment(1)] });
   plugin.snapshot = async () => { const actor = plugin.actorNow(); return { actor, api: people[actor].api, rows: [], signature: actor }; };
   const signIn = login => { plugins["orbit-identity"] = { api: people[login].api }; plugin.account = { login, store: people[login].store }; };
+  signIn("carol");
+  await plugin.delivery.ingest("carol", { rows: [comment(2)] }, people.carol.api);
   signIn("bob");
   const view = openView(env, env.ReminderView, plugin);
   await view.onOpen();
