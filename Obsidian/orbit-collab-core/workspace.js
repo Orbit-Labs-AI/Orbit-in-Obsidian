@@ -1839,7 +1839,7 @@ class WorkspaceService {
       if (this.diagnostics.length) fail("Resolve workspace diagnostics before creating tasks.");
       const source = options.sourceRecord;
       if (source) await this.verifyCandidate(source, actor);
-      const tracked = source && this.findRecord(r => r.source.managed && r.values.sourceId === source.id);
+      const tracked = source && this.promotedTask(source.id);
       if (tracked) return tracked;
       if (this.get(id) || this.journal.get("task", id)) fail("Task already exists; nothing was overwritten.");
       const assignees = loginList(values.assignees ?? values.assignee);
@@ -2194,19 +2194,21 @@ class WorkspaceService {
     if (holder) fail(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
     return this.updateTask(taskId, { mentions: [...cur, id] }, { expectedHeads });
   }
+  promotedTask(id) { return this.findRecord(i => i.source.managed && i.values.sourceId === id); }
   async promote(id, values, { notes } = {}) {
     values ??= {};
     if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(k => !PROMOTE_FIELDS.includes(k))) fail("Unsupported conversion field.");
     this.assertWrite();
     let rec = this.get(id);
-    const tracked = () => this.findRecord(i => i.source.managed && i.values.sourceId === id);
-    if (tracked()) return tracked();
+    let tracked = this.promotedTask(id);
+    if (tracked) return tracked;
     if (!rec || !isCand(rec)) fail("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) fail("Resolve workspace diagnostics before accepting a candidate.");
     if (!rec.source.stable) {
       try { rec = await this.pinTask(id, { expectedHeads: rec.heads }); }
       catch (e) { notes?.push?.(errMsg(e)); rec = this.get(id) || rec; }
-      if (tracked()) return tracked();
+      tracked = this.promotedTask(id);
+      if (tracked) return tracked;
     }
     return this.createTask(
       { title: rec.values.title, assignees: rec.assignees, priority: rec.values.priority, status: "todo", note: rec.source.path, ...clone(values) },

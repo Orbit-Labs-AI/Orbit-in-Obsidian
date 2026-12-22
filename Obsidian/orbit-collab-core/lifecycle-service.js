@@ -38,6 +38,11 @@ const live = o => o?.state === "applied" || o?.state === "partial";
 const st = (v, m) => typeof v === "string" && v.length <= m && !CTL.test(v);
 const pt = v => st(v, 1024) && v.length > 0 && v[0] !== "/" && !v.split("/").includes("..");
 const ik = i => i.kind + ":" + i.id;
+const promotedKey = (i, bySource) => {
+  if (i.step !== "promote" || !i.done || i.choice !== "keep") return "";
+  const id = i.ref || bySource?.(i.id);
+  return id ? "task:" + id : "";
+};
 const chk = (ok, r = "invalid") => { if (!ok) throw new Error(r); };
 const keys = (v, ks) => chk(O(v) && Object.keys(v).sort().join() === [...ks].sort().join(), "unexpected keys");
 const pick = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
@@ -195,7 +200,7 @@ function returnedIn(op, named, isBack, holdsFiles) {
   return back;
 }
 
-function resolveFacts(list, { docLive = () => false, docBack = null, holdsFiles = () => false, device = "" } = {}) {
+function resolveFacts(list, { docLive = () => false, docBack = null, holdsFiles = () => false, bySource, device = "" } = {}) {
   const valid = A(list).filter(o => o && (live(o) || (o.state === "planned" && o.device === device)));
   const isBack = typeof docBack === "function" ? docBack : d => docLive(d.path);
   const recorded = new Map(), revived = new Map(), reverted = new Set(), returned = new Map(), byI = new Map(), tombstones = new Map();
@@ -208,7 +213,11 @@ function resolveFacts(list, { docLive = () => false, docBack = null, holdsFiles 
     if (hm.length === o.documents.length) { reverted.add(o.id); continue; }
     if (hm.length) returned.set(o.id, hm.map(d => d.path));
     const bk = revived.get(o.id);
-    for (const i of o.items) if (i.choice !== "left" && i.choice !== "restore" && (i.done || o.state !== "partial") && !bk?.has(ik(i))) push(byI, ik(i), { op: o, item: i });
+    for (const i of o.items) if (i.choice !== "left" && i.choice !== "restore" && (i.done || o.state !== "partial") && !bk?.has(ik(i))) {
+      push(byI, ik(i), { op: o, item: i });
+      const task = promotedKey(i, bySource);
+      if (task) push(byI, task, { op: o, item: i });
+    }
     for (const d of o.documents) {
       const k = nfc(d.path);
       if (docLive(d.path) || ds.has(k)) continue;
@@ -932,7 +941,7 @@ const STEP_DO = {
     await api.purge(i.kind, i.id, { expectedHeads: r.heads, receipt: own, beforeWrite: () => { sure(); same(); } });
     return own;
   },
-  promote: async (_api, i, { plugin }) => { await plugin.workspaceService.promote(i.id, {}); },
+  promote: async (_api, i, { plugin }) => (await plugin.workspaceService.promote(i.id, {})).id,
 };
 const STEP_UNDO = {
   flag: async (api, i, isOwn) => { const flag = i.ref || T(api.get("decision", i.id)?.archived?.flag); if (isOwn(flag)) await api.unarchive("decision", i.id, { flag }); },
@@ -1117,7 +1126,12 @@ class LifecycleService {
     const w = new Set(ps.filter(Boolean).map(pathKey));
     const inW = r => { const k = pathKey(g.docs.get(r)?.path || r); return w.has(k) || Boolean(parentIn(w, k)); };
     const ks = new Set(), go = op.items.filter(i => i.choice === "archive" || i.choice === "delete");
-    for (const i of go) { const n = g.nodes.get(ik(i)); if (n && pointersOf(n).some(inW)) ks.add(ik(i)); }
+    const { bySource } = this.view();
+    for (const i of op.items) {
+      const key = i.choice === "archive" || i.choice === "delete" ? ik(i) : promotedKey(i, bySource);
+      const n = key && g.nodes.get(key);
+      if (n && pointersOf(n).some(inW)) ks.add(ik(i));
+    }
     for (let ch = true; ch;) {
       ch = false;
       for (const i of go) { const k = ik(i); if (!ks.has(k) && [...(g.downstream.get(k) || [])].some(x => ks.has(x))) { ks.add(k); ch = true; } }
@@ -1174,11 +1188,11 @@ class LifecycleService {
     try { return await this.withLock(() => this.run(op)); } finally { this.notePartial(); }
   }
   facts() {
-    const k = `${this.rev}:${this.tick}`;
+    const k = `${this.rev}:${this.tick}:${this.plugin.workspaceService?.recordsRevision}`;
     if (this.fC?.k === k) return this.fC.v;
     return (this.fC = { k, v: resolveFacts([...this.records.values()], this.view()) }).v;
   }
-  view() { return { docLive: p => this.docLive(p), docBack: (d, o) => this.docBack(d, o), holdsFiles: d => this.holdsFiles(d), device: this.device() }; }
+  view() { return { docLive: p => this.docLive(p), docBack: (d, o) => this.docBack(d, o), holdsFiles: d => this.holdsFiles(d), bySource: id => this.plugin.workspaceService?.promotedTask?.(id)?.id, device: this.device() }; }
   operations() { return [...this.records.values()].sort(byIso); }
   recordState(k, id) { return this.facts().states.get(k + ":" + id) || null; }
 
@@ -1396,7 +1410,8 @@ class LifecycleService {
     this.plugin.workspaceService.assertWrite();
     const draft = ({ docs, items, atts = [] }, id) => {
       const ks = new Set(items.filter(i => i.kind !== SEEN).map(ik));
-      const sup = this.operations().filter(o => o.state !== "rolled-back" && o.items.some(i => ks.has(ik(i)))).map(o => o.id);
+      const { bySource } = this.view();
+      const sup = this.operations().filter(o => o.state !== "rolled-back" && o.items.some(i => ks.has(ik(i)) || ks.has(promotedKey(i, bySource)))).map(o => o.id);
       return createOperation({ id, action, actor: this.actor(), device: this.device(), at: new Date().toISOString(), documents: docs, items, attachments: atts, supersedes: sup, agent });
     };
     const id = newId(), { impact } = first, left = [];
@@ -1668,7 +1683,7 @@ class LifecycleService {
       if (i.done && STEP_UNDO[i.step]) {
         try { await STEP_UNDO[i.step](api, i, isOwn(i)); items.push({ ...i, choice: "restore", done: true }); }
         catch (e) { items.push({ ...i, choice: "restore", done: false }); errs.push({ target: ik(i), error: err(e) }); }
-      } else if (ks && (i.choice === "archive" || i.choice === "delete")) items.push({ ...i, choice: "restore", done: true });
+      } else if (ks && (i.choice === "archive" || i.choice === "delete" || i.step === "promote")) items.push({ ...i, choice: "restore", done: true });
     }
     for (const a of sel.atts) {
       this.assertGoing(actor);
