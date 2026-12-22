@@ -122,9 +122,15 @@ function resolveRange(range, raw, legacy, { key = "", anchor = null } = {}) {
   const text = normalized(raw), parsed = parseStructure(text, key);
   if (range.mode === "structure") {
     const found = resolveStructure(range.structure, text, { structure: parsed });
-    return found.status === "attached"
-      ? { ...attachedAt(text, found.from, found.to, found.exact, true, found.moved ? "moved" : "structure"), mode: "structure" }
-      : { ...legacy, status: found.status === "ambiguous" ? "ambiguous" : "detached", fallback: fallbackLocation(parsed, range), via: "structure", mode: "structure" };
+    const quote = anchor?.quote;
+    const lostCopy = found.moved && found.exact && quote && quote.length === range.length
+      && (anchor.prefix.includes(quote + "\n") || anchor.suffix.includes("\n" + quote))
+      && text.startsWith(quote, found.from) && text.indexOf(quote) === text.lastIndexOf(quote);
+    if (found.status !== "attached" || lostCopy) {
+      return { status: lostCopy ? "ambiguous" : found.status, fallback: fallbackLocation(parsed, range), via: "structure", mode: "structure" };
+    }
+    const exact = found.exact && anchor?.documentHash === key && range.start.offset === found.from && range.end.offset === found.to;
+    return { ...attachedAt(text, found.from, found.to, exact, true, found.moved ? "moved" : "structure"), mode: "structure" };
   }
   if (range.length > LEGACY_QUOTE) {
     if (key && key === anchor?.documentHash && range.start.offset === anchor.from && range.end.offset <= text.length && text.startsWith(anchor.quote, anchor.from)) {
