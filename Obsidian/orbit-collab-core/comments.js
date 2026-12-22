@@ -30,6 +30,7 @@ const SERVICE_MAPS = [
 
 const sameRecs = (a, b) => a.length === b.length && a.every((r, i) => r === b[i] || (r.id === b[i].id && sameArr(r.heads, b[i].heads)));
 const lastChangeOf = (root, field) => Date.parse([...(root?.history || [])].reverse().find(e => Object.hasOwn(e?.patch || {}, field))?.at || "");
+const hadAnchor = (root, revision) => (root.history || []).some(e => anchorIdentity(e?.patch?.anchor) === revision);
 const cachedLocation = e => Boolean(
   e && typeof e === "object" && CACHED_STATUSES.has(e.status)
   && [e.path, e.documentHash, e.anchor, e.key].every(v => typeof v === "string")
@@ -642,11 +643,11 @@ class CommentsService {
       const { records } = listing, known = this.knownDevices();
       for (const [id, files] of [...this.hints.byTopic]) {
         const hints = [...files.values()], root = records.get(id) || null;
-        if (!root && this.journal.heldRecord?.("comment", id)) continue;
         const cold = !root && safe(() => this.journal.isCold?.("comment", id) === true, false);
         const hidden = !root && !cold ? safe(() => this.journal.hidden?.("comment", id) || null) : null;
+        if (root ? conflict(root) : !cold && !hidden) continue;
         const rev = root?.values.anchor?.kind === "range" ? anchorIdentity(root.values.anchor) : "";
-        const doc = rev && members && !conflict(root) ? this.locate(id, root.values.anchor).doc : null;
+        const doc = rev && members ? this.locate(id, root.values.anchor).doc : null;
         if (doc && !this.hintPolicyCurrent(doc)) { recheckAt = 0; continue; }
         const chosen = doc ? chosenHint(this.hintsFor(root, doc, members), rev)?.at : undefined;
         const hiddenAt = Date.parse(hidden?.at || ""), undoable = Boolean(hidden) && !(hiddenAt + UNDO_MS < now);
@@ -655,10 +656,11 @@ class CommentsService {
         const resAt = root?.values.resolved ? lastChangeOf(root, "resolved") : NaN;
         for (const h of hints) {
           if (h.source === "selected" && (cold || (h.anchorHash === rev && (!chosen || h.at >= chosen)))) continue;
-          const own = h.writer === actor && h.device === device, at = Date.parse(h.at);
+          const own = h.writer === actor && h.device === device, at = Date.parse(h.at), isElsewhere = Boolean(root) && h.anchorHash !== rev;
+          if (isElsewhere && !(at < revAt) && !hadAnchor(root, h.anchorHash)) continue;
           const before = m => own || (Number.isFinite(m) && Number.isFinite(at) && at < m);
           const aged = Number.isFinite(at) && now - at > 30 * DAY;
-          const obsolete = root ? !rev || (rev !== h.anchorHash && (before(revAt) || aged)) : hidden ? !undoable && (before(hiddenAt) || aged) : !cold && aged;
+          const obsolete = root ? isElsewhere && (before(revAt) || aged) : Boolean(hidden) && !undoable && (before(hiddenAt) || aged);
           const superseded = chosen !== undefined && h.anchorHash === rev && h.at < chosen;
           const settled = (cold && (own || aged)) || (Boolean(root?.values.resolved) && before(resAt)) || superseded;
           const retired = Boolean(known) && !known.has(`${h.writer}\0${h.device}`) && aged;

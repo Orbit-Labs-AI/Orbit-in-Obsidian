@@ -110,8 +110,8 @@ A passage is followed through every committed version of its page, from the vers
 2. The newest choice counts. It retires the anchor and all older hints; a new `anchor` retires every hint.
 3. Devices also write hints by themselves: `mapped`, 2 seconds after the member's own typing moved a passage, at most every 10 seconds for a thread; `confirmed`, when the owner's device has found the changed passage twice at the same place, 5 seconds apart, and no other device wrote a hint in the last 10 minutes. Both only for open threads, and only if the stored words do not already find the place.
 4. A hint counts while its writer is a member who may edit the page. While the page's rights are not known, no hint counts and none is removed.
-5. A device removes its own hints when the thread is deleted permanently, was given a new `anchor`, is resolved or packed. Any device removes a hint that is older than the newest choice, or than the new `anchor`, the resolution or the deletion; and after 30 days one whose thread or device is unknown.
-6. What a member chose is kept while the thread is resolved or packed. A thread that this device cannot read keeps all its hints.
+5. A device removes its own hints when the thread is deleted permanently, was given a new `anchor`, is resolved or packed. Any device removes a hint that is older than the newest choice, or than the new `anchor`, the resolution or the deletion; and after 30 days one whose device is unknown.
+6. What a member chose is kept while the thread is resolved or packed. A thread that this device cannot see, or that is in conflict, keeps all its hints. A hint for an `anchor` that this device has not seen yet stays too.
 7. A file above 16 KB, or dated more than a day ahead, is ignored.
 
 ```json

@@ -236,22 +236,60 @@ test("packing keeps a chosen range without loading the thread; automatic hints c
   assert.deepEqual(hintNames(vault, id), [selected]);
 });
 
-test("a device that cannot read a thread's records keeps the range a member chose for it, however old the choice is", async () => {
-  const { vault, bob, id, anchor } = await rangeChange();
+const recordsOf = (vault, id) => [...vault.files.keys()].filter(file => /\/(events|packs)\//.test(file) && vault.files.get(file).includes(id));
+const byNewerBuild = raw => { const event = JSON.parse(raw); return JSON.stringify({ ...event, patch: { ...event.patch, mood: "from a newer build" } }); };
+async function chosenLongAgo({ packed = false } = {}) {
+  const { vault, alice, bob, id, anchor } = await rangeChange();
   await bob.comments.changeRange(id, anchor);
-  const own = bob.comments.deviceId(), selected = hintPath(id, "bob", own), hint = JSON.parse(vault.files.get(selected));
-  vault.files.set(selected, JSON.stringify({ ...hint, at: new Date(Date.now() - 31 * 864e5).toISOString() }));
-  const event = [...vault.files.keys()].find(file => file.includes("/events/") && vault.files.get(file).includes(id));
-  vault.files.set(event, JSON.stringify({ ...JSON.parse(vault.files.get(event)), patch: { ...JSON.parse(vault.files.get(event)).patch, mood: "from a newer build" } }));
-  const older = device(vault, { actor: "alice" });
-  await older.journal.load();
-  await older.workspace.scan();
-  await older.comments.hints.load();
-  assert.ok(older.journal.heldRecord("comment", id), "the thread is set aside on this device");
-  assert.deepEqual(older.journal.errors(), []);
-  await older.comments.cleanHints();
+  const selected = hintPath(id, "bob", bob.comments.deviceId());
+  vault.files.set(selected, JSON.stringify({ ...JSON.parse(vault.files.get(selected)), at: new Date(Date.now() - 31 * 864e5).toISOString() }));
+  if (packed) {
+    await alice.journal.mutate("comment", id, { resolved: true });
+    assert.equal((await alice.journal.compact({ now: Date.now() + 40 * 864e5, force: true })).packs.length, 1);
+  }
+  return { vault, id, selected };
+}
+
+for (const [reason, packed, damage] of [
+  ["a newer build wrote it", false, byNewerBuild],
+  ["a crash cut its file", false, raw => raw.slice(0, 120)],
+  ["a crash left its file empty", false, () => ""],
+  ["a crash cut the pack that holds it", true, raw => raw.slice(0, 120)],
+  ["a pull could not write the pack that holds it yet", true, () => null],
+]) test("the range a member chose for a comment stays for everybody while a device cannot see the comment: " + reason, async () => {
+  const { vault, id, selected } = await chosenLongAgo({ packed });
+  for (const file of recordsOf(vault, id)) {
+    const left = damage(vault.files.get(file));
+    if (left === null) vault.externalRemove(file); else vault.files.set(file, left);
+  }
+  const other = device(vault, { actor: "alice" });
+  await other.journal.load();
+  await other.workspace.scan();
+  await other.comments.hints.load();
+  assert.deepEqual([other.journal.get("comment", id), other.comments.healthy()], [null, true], "the device works and does not see the comment");
+  await other.comments.cleanHints();
   assert.deepEqual(hintNames(vault, id), [selected]);
 });
+
+for (const [reason, conflicted] of [["the file that moved the comment there is damaged", false], ["the comment was moved to two places at once", true]]) {
+  for (const actor of ["alice", "bob"]) test("the range a member chose stays on the device of " + actor + " while it is unclear which passage the comment is about: " + reason, async t => {
+    const written = Date.now(), { vault, alice, bob, id } = await rangeChange(), raw = vault.files.get("Notes/a.md");
+    const passage = (node, from, to) => node.comments.capture({ path: "Notes/a.md", expectedHash: md.digest(raw), from, to });
+    await alice.comments.changeRange(id, await passage(alice, 7, 17));
+    const [file] = recordsOf(vault, id).filter(path => JSON.parse(vault.files.get(path)).parents.length), moved = JSON.parse(vault.files.get(file));
+    await bob.journal.load();
+    await bob.comments.changeRange(id, await passage(bob, 0, 6));
+    const selected = hintPath(id, "bob", bob.comments.deviceId()), twin = randomUUID();
+    if (conflicted) vault.put(file.replace(moved.id, twin), JSON.stringify({ ...moved, id: twin, patch: { ...moved.patch, anchor: await passage(alice, 18, 25) } })); else vault.files.set(file, "");
+    t.mock.method(Date, "now", () => written + 31 * 864e5);
+    const node = device(vault, { actor, members: [{ id: "alice" }, { id: "bob" }] });
+    if (actor === "bob") node.comments.device = bob.comments.deviceId();
+    await node.journal.load(); await node.workspace.scan(); await node.comments.hints.load();
+    assert.equal(Boolean(node.journal.get("comment", id).conflicts.anchor), conflicted);
+    await node.comments.cleanHints();
+    assert.deepEqual(hintNames(vault, id), [selected]);
+  });
+}
 
 test("a device never deletes another device's hint for a thread that its own journal has not loaded yet", async () => {
   const vault = sharedVault(), alice = device(vault);
