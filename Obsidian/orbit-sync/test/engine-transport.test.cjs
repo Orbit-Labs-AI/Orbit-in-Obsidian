@@ -9,6 +9,28 @@ const { execFile } = require("node:child_process");
 const { GitError, createGit } = require("../src/git");
 const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
+test("a reftable clone syncs the actual checked-out branch and still refuses detached HEAD", async t => {
+  const s = scratchRepos(), dir = path.join(s.root, "table");
+  t.after(s.cleanup);
+  try { s.git(s.root, "clone", "-q", "--ref-format=reftable", s.remote, dir); }
+  catch (error) {
+    if (/unknown option|unknown (?:ref|reference) (?:storage )?format/i.test(error.stderr)) return t.skip("Git does not support reftable clones");
+    throw error;
+  }
+  s.git(dir, "config", "user.name", "bob");
+  s.git(dir, "config", "user.email", "bob@users.noreply.github.com");
+  s.git(dir, "tag", "collab");
+  s.write(dir, "notes/a.md", "from a reftable clone\n");
+  const engine = engineFor(s, dir, { settings: { branch: "collab", upstream: "origin/collab" } });
+  t.after(() => engine.stop());
+  await engine.cycle("startup");
+  assert.equal(engine.status().state, "synced", engine.status().message);
+  assert.equal(s.remoteText("notes/a.md"), "from a reftable clone\n");
+  s.git(dir, "checkout", "--detach", "-q", "HEAD");
+  await engine.cycle("manual");
+  assert.equal(engine.status().message, "No branch is checked out");
+});
+
 const AUTH = "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r.git/'";
 const ok = () => ({ code: 0, stdout: Buffer.alloc(0), stderr: "" });
 const authError = args => new GitError(AUTH, { code: 128, stderr: AUTH, args });

@@ -817,10 +817,11 @@ class SyncEngine {
   async currentBranch() {
     try {
       const t = await this.fs.readFile(this.gitFile("HEAD"), "utf8"), m = /^ref: refs\/heads\/(.+?)\s*$/.exec(t);
-      if (m) return m[1];
+      if (m && m[1] !== ".invalid") return m[1];
       if (HASH_RE.test(t.trim())) return "";
     } catch {}
-    return (await this.git.run(["symbolic-ref", "--short", "-q", "HEAD"], { ok: [0, 1] })).stdout.toString("utf8").trim();
+    const ref = await this.git.trimmed(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1] });
+    return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "";
   }
   async configFile() {
     if (this.configPath) return this.configPath;
