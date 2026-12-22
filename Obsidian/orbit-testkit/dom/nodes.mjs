@@ -509,6 +509,7 @@ export function createNodeClasses(realm) {
       const oldValue = attributes.get(wanted) ?? null;
       attributes.set(wanted, text);
       if (wanted === "style") this[NODE].style?.read(text);
+      else this[NODE].signature = undefined;
       this.attributeChanged(wanted, oldValue, text);
       changed(this, { type: "attributes", attributeName: wanted, oldValue });
     }
@@ -518,6 +519,7 @@ export function createNodeClasses(realm) {
       if (oldValue === undefined) return;
       this[NODE].attributes.delete(wanted);
       if (wanted === "style") this[NODE].style?.read("");
+      else this[NODE].signature = undefined;
       this.attributeChanged(wanted, oldValue, null);
       changed(this, { type: "attributes", attributeName: wanted, oldValue });
     }

@@ -8,9 +8,8 @@ const PLAN = "Notes/Plan.md", ASIDE = "Notes/Last year's plan.md";
 const commit = (count, status, path, oldPath) => ({ sha: String(count).repeat(40), login: "bob", email: "bob@users.noreply.github.com", at: 0, changes: [{ status, path, oldPath, oldBlob: "a".repeat(40), newBlob: "a".repeat(40) }] });
 
 test("another plugin can note what is known of a path and find that page later, also after its name went to a new page", async t => {
-  const host = await createIdentityHost();
-  await host.plugin.onload();
-  t.after(() => host.plugin.unload());
+  const host = await createIdentityHost(t);
+  await host.plugin.load();
   const { moves } = host.plugin.api;
   assert.equal(moves.leftFrom(PLAN), null, "nothing is known before the index has been read");
   host.state.moves.ready = true;

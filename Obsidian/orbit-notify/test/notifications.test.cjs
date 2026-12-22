@@ -1,106 +1,110 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const { NotificationDelivery, initialState, validateState, LIMIT } = require("../../orbit-collab-core/notifications");
+const { notifyHost, captureDelivery } = require("./helpers/notify.cjs");
 const { digest } = require("../../orbit-collab-core/markdown");
-require("../../orbit-collab-core/i18n").configureI18n(() => "en");
 const row = (key, extra = {}) => ({ id: digest(key), kind: "task", targetId: key, title: "Confidential project", reason: "Mentioned or assigned", acknowledged: false, ...extra });
-function fixture(options = {}) {
-  let actor = "bob", now = 1000, disk, saves = 0; const notices = [], reports = [], opens = [];
-  const delivery = new NotificationDelivery({ save: async state => { saves++; disk = state; }, notify: message => { notices.push(message); return { ok: true }; },
-    current: who => who === actor, clock: () => now, report: message => reports.push(message), open: (...args) => opens.push(args), ...options });
-  return { delivery, notices, reports, opens, get disk() { return disk; }, get saves() { return saves; }, setActor(value) { actor = value; }, setNow(value) { now = value; } };
+function fixture(t, options = {}) {
+  const env = notifyHost(t, { now: 1000 });
+  env.source("orbit-collab-core/i18n.js").configureI18n(() => "en");
+  let actor = "bob";
+  const f = captureDelivery(t, env, { current: who => who === actor, ...options });
+  return Object.assign(f, { setActor(value) { actor = value; }, setNow: env.clock.setWallClock });
 }
-test("quiet first baseline, new Git arrivals, persisted restart deduplication", async () => {
-  const f = fixture(), old = row("old"), next = row("new");
+test("quiet first baseline, new Git arrivals, persisted restart deduplication", async t => {
+  const f = fixture(t), old = row("old"), next = row("new");
   assert.equal((await f.delivery.refresh("bob", [old])).status, "baseline"); assert.equal(f.notices.length, 0);
   await f.delivery.refresh("bob", [old, next]); assert.equal(f.notices.length, 1);
   assert(!f.notices[0].body.includes(next.title)); assert.match(f.notices[0].body, /^Mentioned or assigned$/);
   await f.delivery.refresh("bob", [old, next]); assert.equal(f.notices.length, 1);
-  const resumed = fixture({ state: f.disk }); await resumed.delivery.refresh("bob", [old, next]); assert.equal(resumed.notices.length, 0);
+  const resumed = fixture(t, { state: f.disk }); await resumed.delivery.refresh("bob", [old, next]); assert.equal(resumed.notices.length, 0);
   await resumed.delivery.refresh("bob", [old, next, row("while-closed")]); assert.equal(resumed.notices.length, 1);
 });
-test("batches produce one banner, no duplicate IDs or content copied into receipts", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []);
+test("batches produce one banner, no duplicate IDs or content copied into receipts", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []);
   const rows = Array.from({ length: 50 }, (_, i) => row(String(i)));
   await f.delivery.refresh("bob", [...rows, rows[0]]);
   assert.equal(f.notices.length, 1); assert.match(f.notices[0].body, /^50 new updates · /); assert.equal(Object.keys(f.disk.actors.bob.receipts).length, 50);
   assert(!JSON.stringify(f.disk).includes("Confidential"));
 });
-test("known commenter login is shown, source observer is never invented", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []);
+test("known commenter login is shown, source observer is never invented", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []);
   await f.delivery.refresh("bob", [row("comment", { reason: "Mentioned in a comment", sender: "alice" })]);
   assert.match(f.notices[0].body, /^@alice mentioned you in a comment$/);
 });
-test("acknowledged work never generates a banner", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []); await f.delivery.refresh("bob", [row("a", { acknowledged: true })]); assert.equal(f.notices.length, 0);
+test("acknowledged work never generates a banner", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []); await f.delivery.refresh("bob", [row("a", { acknowledged: true })]); assert.equal(f.notices.length, 0);
 });
-test("identity switch cannot expose old banner click navigation", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []); await f.delivery.refresh("bob", [row("a")]);
+test("identity switch cannot expose old banner click navigation", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []); await f.delivery.refresh("bob", [row("a")]);
   f.setActor("alice"); await f.notices[0].onClick(); assert.equal(f.opens.length, 0);
   assert.equal((await f.delivery.refresh("bob", [row("b")])).status, "unavailable");
   await f.delivery.refresh("alice", [row("a")]); assert.equal(f.notices.length, 1);
 });
-test("normal single-item click passes only its current recipient and reminder ID", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []); const r = row("a"); await f.delivery.refresh("bob", [r], "api"); await f.notices[0].onClick();
+test("normal single-item click passes only its current recipient and reminder ID", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []); const r = row("a"); await f.delivery.refresh("bob", [r], "api"); await f.notices[0].onClick();
   assert.deepEqual(f.opens, [["bob", r.id, "api"]]);
 });
-test("save failure blocks native delivery and permits retry without lost receipt", async () => {
+test("save failure blocks native delivery and permits retry without lost receipt", async t => {
   let fail = false;
-  const f = fixture({ save: async () => { if (fail) throw new Error("disk full"); } }); await f.delivery.refresh("bob", []); fail = true;
+  const f = fixture(t, { save: async () => { if (fail) throw new Error("disk full"); } }); await f.delivery.refresh("bob", []); fail = true;
   await assert.rejects(f.delivery.refresh("bob", [row("new")]), /disk full/); assert.equal(f.notices.length, 0);
   assert.equal(f.delivery.state.actors.bob.receipts[row("new").id], undefined); fail = false;
   await f.delivery.refresh("bob", [row("new")]); assert.equal(f.notices.length, 1);
 });
-test("identity changes during reservation cannot send to the new actor", async () => {
+test("identity changes during reservation cannot send to the new actor", async t => {
   let active = true; const sent = [];
+  const env = notifyHost(t);
+  const { initialState } = env.source("orbit-collab-core/notifications.js");
   const state = initialState(); state.actors.bob = { receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2 };
-  const d = new NotificationDelivery({ state, current: () => active, save: async () => { active = false; }, notify: message => { sent.push(message); return { ok: true }; } });
+  const { delivery: d } = captureDelivery(t, env, { state, current: () => active, save: async () => { active = false; }, notify: message => { sent.push(message); return { ok: true }; } });
   assert.equal((await d.refresh("bob", [row("new")])).status, "changed"); assert.equal(sent.length, 0);
 });
-test("permission failures stay in inbox and retry only on explicit request", async () => {
+test("permission failures stay in inbox and retry only on explicit request", async t => {
   let granted = false, calls = 0;
-  const f = fixture({ notify: () => { calls++; return { ok: granted }; } }); await f.delivery.refresh("bob", []);
+  const f = fixture(t, { notify: () => { calls++; return { ok: granted }; } }); await f.delivery.refresh("bob", []);
   await f.delivery.refresh("bob", [row("x")]); await f.delivery.refresh("bob", [row("x")]); assert.equal(calls, 1);
   assert.equal(f.delivery.state.actors.bob.receipts[row("x").id].status, "failed"); assert.equal(f.reports.length, 1);
   granted = true; await f.delivery.retry("bob", [row("x")]); await f.delivery.refresh("bob", [row("x")]); assert.equal(calls, 2);
 });
-test("snooze survives restart, expires once, and does not resurrect acknowledged work", async () => {
-  const f = fixture(), r = row("a"); await f.delivery.refresh("bob", [r]); await f.delivery.snooze("bob", r.id, 60000, [r]);
-  const d = fixture({ state: f.disk }); d.setNow(60999); await d.delivery.refresh("bob", [r]); assert.equal(d.notices.length, 0);
+test("snooze survives restart, expires once, and does not resurrect acknowledged work", async t => {
+  const f = fixture(t), r = row("a"); await f.delivery.refresh("bob", [r]); await f.delivery.snooze("bob", r.id, 60000, [r]);
+  const d = fixture(t, { state: f.disk }); d.setNow(60999); await d.delivery.refresh("bob", [r]); assert.equal(d.notices.length, 0);
   d.setNow(61000); await d.delivery.refresh("bob", [r]); await d.delivery.refresh("bob", [r]); assert.equal(d.notices.length, 1);
   await d.delivery.snooze("bob", r.id, 60000, [r]); d.setNow(121000); await d.delivery.refresh("bob", [{ ...r, acknowledged: true }]); assert.equal(d.notices.length, 1);
 });
-test("disabled banners retain pending work; preview is explicit", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []); await f.delivery.settings({ enabled: false, previews: true });
+test("disabled banners retain pending work; preview is explicit", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []); await f.delivery.settings({ enabled: false, previews: true });
   await f.delivery.refresh("bob", [row("new")]); assert.equal(f.notices.length, 0);
   await f.delivery.settings({ enabled: true }); await f.delivery.refresh("bob", [row("new")]); assert.match(f.notices[0].title, /Confidential project/);
 });
-test("corrupt state, unsupported inputs and invalid snoozes fail closed", async () => {
+test("corrupt state, unsupported inputs and invalid snoozes fail closed", async t => {
+  const { initialState, validateState } = notifyHost(t).source("orbit-collab-core/notifications.js");
   for (const state of [null, {}, { ...initialState(), actors: { "bad/login": {} } }, { ...initialState(), actors: { bob: { bad: { status: "submitted", at: 1, until: 0 } } } }]) assert.throws(() => validateState(state));
   assert.throws(() => validateState({ ...initialState(), unknown: "Never persist arbitrary data" }));
-  const f = fixture(); await assert.rejects(f.delivery.refresh("bob", [row("x", { kind: "unknown" })]));
+  const f = fixture(t); await assert.rejects(f.delivery.refresh("bob", [row("x", { kind: "unknown" })]));
   await assert.rejects(f.delivery.refresh("bob", [row("x", { sender: { label: "alice" } })]));
   await assert.rejects(f.delivery.refresh("bob", [row("x", { acknowledged: "false" })]));
   await f.delivery.refresh("bob", [row("a")]);
   await assert.rejects(f.delivery.snooze("bob", row("a").id, 0, [row("a")])); await assert.rejects(f.delivery.settings({ enabled: "yes" }));
 });
-test("receipt capacity prunes the oldest unneeded receipts instead of failing", async () => {
+test("receipt capacity prunes the oldest unneeded receipts instead of failing", async t => {
+  const { initialState, LIMIT } = notifyHost(t).source("orbit-collab-core/notifications.js");
   const state = initialState(); state.actors.bob = { receipts: Object.fromEntries(Array.from({ length: LIMIT }, (_, i) => [digest(String(i)), { status: "baseline", at: 1 + i, until: 0 }])), folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2 };
-  const listed = row("0"), f = fixture({ state, clock: () => 2 * 86400000 }); await f.delivery.refresh("bob", [listed, row("extra")]);
+  const listed = row("0"), f = fixture(t, { state, clock: () => 2 * 86400000 }); await f.delivery.refresh("bob", [listed, row("extra")]);
   const receipts = f.disk.actors.bob.receipts;
   assert(Object.keys(receipts).length <= 15001); assert(receipts[listed.id]); assert.equal(f.notices.length, 1);
 });
-test("concurrent refresh and disposal do not duplicate or deliver late callbacks", async () => {
-  const f = fixture(); await f.delivery.refresh("bob", []);
+test("concurrent refresh and disposal do not duplicate or deliver late callbacks", async t => {
+  const f = fixture(t); await f.delivery.refresh("bob", []);
   await Promise.all([f.delivery.refresh("bob", [row("x")]), f.delivery.refresh("bob", [row("x")])]); assert.equal(f.notices.length, 1);
   f.delivery.dispose(); await f.notices[0].onClick(); assert.equal(f.opens.length, 0); await assert.rejects(f.delivery.refresh("bob", []), /disabled/);
 });
 
-const feed = require("../src/team-feed");
 const sha = n => String(n).padStart(40, "0"), HOUR_MS = 3600000, START = Date.parse("2026-11-09T08:00:00Z");
 const commit = (n, login, at, paths) => ({ sha: sha(n), login, at, parents: [sha(n - 1)], paths: paths.map(([status, path, oldPath = ""]) => ({ status, path, oldPath: oldPath || (status === "A" ? "" : path) })) });
 const places = (existing, extra = {}) => ({ exists: path => existing.has(path), resolve: () => null, fate: () => ({ state: "deleted" }), shown: () => true, ...extra });
-test("team activity: one row per person and page, one row for eight answer.md files, newest first across members", () => {
+test("team activity: one row per person and page, one row for eight answer.md files, newest first across members", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const answers = Array.from({ length: 8 }, (_, i) => `研究/原始结果/r1-00${i + 1}/answer.md`);
   const commits = [commit(1, "alice", START, answers.map(path => ["A", path])), commit(2, "carol", START + HOUR_MS, [["M", "产品/规划.md"]]),
     commit(3, "alice", START + 2 * HOUR_MS, [["M", "产品/规划.md"]]), commit(4, "alice", START + 3 * HOUR_MS, [["M", "产品/规划.md"]]), commit(5, "maint", START + 4 * HOUR_MS, [["A", "公司/周会.md"]])];
@@ -116,7 +120,8 @@ test("team activity: one row per person and page, one row for eight answer.md fi
   const groups = feed.groupRows([{ at: START, key: "a" }, { at: START + 30 * HOUR_MS, key: "b" }, { at: START + 2 * HOUR_MS, key: "c" }], "day");
   assert.deepEqual(groups.map(group => group.rows.map(item => item.key)), [["b"], ["c", "a"]]);
 });
-test("team activity: generic and repeated titles carry their folder", () => {
+test("team activity: generic and repeated titles carry their folder", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const rows = [{ type: "created", path: "A/index.md" }, { type: "edited", path: "B/index.md" }, { type: "edited", path: "x/raw-results-r1-001/answer.md" }, { type: "edited", path: "产品/规划.md" }];
   const repeated = feed.repeatedNames(rows);
   assert.equal(feed.pageTitle("A/index.md", repeated), "A / index");
@@ -126,7 +131,8 @@ test("team activity: generic and repeated titles carry their folder", () => {
   for (const name of ["answer", "README", "Untitled 2", "未命名", "notes", "index"]) assert.equal(feed.isGeneric(name), true, name);
   assert.equal(feed.isGeneric("产品规划"), false);
 });
-test("team activity: a moved page shows its present path, archived pages and edits of deleted pages are left out, deletions are one row", () => {
+test("team activity: a moved page shows its present path, archived pages and edits of deleted pages are left out, deletions are one row", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const commits = [commit(1, "alice", START, [["M", "项目/旧/方案.md"], ["M", "项目/旧/草稿.md"], ["M", "项目/旧/废弃.md"]]),
     commit(2, "maint", START + HOUR_MS, [["D", "项目/旧/方案.md"], ["D", "项目/旧/草稿.md"], ["D", "项目/旧/废弃.md"], ["D", "项目/旧/一.md"], ["A", "产品与研发/方案.md"]])];
   const existing = new Set(["产品与研发/方案.md", "Archive/项目/旧/草稿.md"]);
@@ -147,7 +153,8 @@ test("team activity: a moved page shows its present path, archived pages and edi
   assert.equal(feed.passes({ type: "edited", login: "bob" }, { actor: "bob", own: true }), true);
   assert.equal(feed.passes({ type: "edited", login: "carol" }, { actor: "bob", members: ["alice"] }), false);
 });
-test("team activity: records say what happened, and an edit of properties only shows nothing", () => {
+test("team activity: records say what happened, and an edit of properties only shows nothing", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const at = minutes => new Date(START + minutes * 60000).toISOString();
   const comments = [{ id: "t1", values: { documentId: "t1", text: "这里的口径要统一", owner: "alice" }, history: [{ at: at(5), actor: "alice", patch: {} }], conflicts: {} },
     { id: "r1", values: { documentId: "t1", parentId: "t1", text: "好的", owner: "carol" }, history: [{ at: at(6), actor: "carol", patch: {} }], conflicts: {} },
@@ -172,7 +179,8 @@ test("team activity: records say what happened, and an edit of properties only s
   assert.deepEqual(changed, { added: 1, removed: 0, sentence: "播客。", removedSentence: "" });
   assert.equal(feed.whatChanged(null, "---\na: 1\n---\n\n## 新页面\n\n第一句话。第二句。\n").sentence, "第一句话。");
 });
-test("team activity: 包括我自己的 adds the reader's own rows, also while members are chosen", () => {
+test("team activity: 包括我自己的 adds the reader's own rows, also while members are chosen", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const events = ["bob", "alice", "carol"].map(login => ({ type: "edited", login }));
   const shown = filters => events.filter(event => feed.passes(event, { actor: "bob", ...filters })).map(event => event.login);
   assert.deepEqual(shown({}), ["alice", "carol"]);
@@ -180,7 +188,8 @@ test("team activity: 包括我自己的 adds the reader's own rows, also while m
   assert.deepEqual(shown({ members: ["alice"] }), ["alice"]);
   assert.deepEqual(shown({ members: ["alice"], own: true }), ["bob", "alice"]);
 });
-test("team activity: an edit of a page renamed later by someone else is read at the path of the editor's own commit", () => {
+test("team activity: an edit of a page renamed later by someone else is read at the path of the editor's own commit", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const before = "团队/接口.md", after = "团队/接口（第二版）.md";
   const commits = [commit(1, "bob", START, [["M", before]]), commit(2, "maint", START + HOUR_MS, [["R", after, before]])];
   const placed = feed.placeRows(feed.pageRows(commits), places(new Set([after])));
@@ -188,7 +197,8 @@ test("team activity: an edit of a page renamed later by someone else is read at 
   assert.deepEqual([bob.type, bob.path, bob.start, bob.last, bob.gitPath], ["edited", after, before, sha(1), before]);
   assert.deepEqual([maint.path, maint.start, maint.last, maint.gitPath, maint.renamed], [after, before, sha(2), after, true]);
 });
-test("team activity: a deleted page is listed once, as its deletion, never as an edit", () => {
+test("team activity: a deleted page is listed once, as its deletion, never as an edit", t => {
+  const feed = notifyHost(t).source("orbit-notify/src/team-feed.js");
   const commits = [commit(1, "alice", START, [["M", "项目/甲.md"], ["M", "项目/乙.md"]]), commit(2, "alice", START + HOUR_MS, [["D", "项目/乙.md"]]),
     commit(3, "maint", START + 2 * HOUR_MS, [["D", "项目/甲.md"]])];
   const rows = feed.aggregate(feed.placeRows(feed.pageRows(commits), places(new Set())));
