@@ -203,6 +203,15 @@ test("a task change without heads is made on the note as it is now, not on the l
   await assert.rejects(f.service.updateTask(task.id, { status: "todo" }), /not found/);
   assert.equal(f.files.get("Notes/a.md"), "Start\nA pull adds this line.\n");
 });
+test("the check that a task change brings along reads the page as it is now, so a due date that no scan has seen yet is never replaced", async () => {
+  const f = fixture(), task = await legacyTask(f, "Send the report"), page = task.source.path, seen = [];
+  const pulled = f.files.get(page).replace('"orbit_assignees"', '"orbit_due": "2026-11-25",\n  "orbit_assignees"');
+  f.put(page, pulled);
+  const beforeWrite = () => { seen.push(f.service.get(task.id).values.due); if (seen.at(-1)) throw new Error("A colleague has set a date."); };
+  await assert.rejects(f.service.updateTask(task.id, { due: "2026-12-01" }, { beforeWrite }), /A colleague has set a date/);
+  assert.deepEqual([seen[0], seen.at(-1)], ["", "2026-11-25"]);
+  assert.equal(f.files.get(page), pulled);
+});
 test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
   for (const recur of [false, true]) {
     const before = "Start\r\nSome text\n\n", after = "\nNext line\r\nLast line\n", path = "Notes/mixed.md";
