@@ -15,6 +15,12 @@ function send(scene, thread, text) {
   scene.reply(thread).options.onSubmit();
 }
 
+test("a draft store cannot silently use another surface's storage keys when its prefix is missing", () => {
+  const scene = threadScene();
+  const { draftKeeper, KeptDrafts } = scene.box.core("drafts.js");
+  assert.throws(() => draftKeeper(scene.app, { replies: new KeptDrafts() }), /prefix/);
+});
+
 test("a reply that is still being sent when Obsidian closes is there afterwards, unsaved and with Retry", async () => {
   let blocked = true;
   const scene = threadScene({ refresh: () => (blocked ? new Promise(() => {}) : Promise.resolve()) }), before = scene.device();
@@ -459,4 +465,34 @@ test("a thread drawn before the account is known takes over the kept reply, the 
   device.keeper.flush();
   const kept = JSON.stringify(scene.stored());
   assert.ok(["Kept from yesterday", "The reply that failed", "Short, half rewritten"].every(words => kept.includes(words)));
+});
+
+test("An embedded discussion keeps a failed send and newer draft with the original account across reload", async () => {
+  let reject;
+  const scene = threadScene({ add: () => new Promise((_, fail) => { reject = fail; }) });
+  const { discussionDrafts } = scene.box.core("drafts.js");
+  const load = () => discussionDrafts(scene.app, scene.api.getActor);
+  const before = load(), thread = scene.open(before.open("embedded"));
+  send(scene, thread, "Offline");
+  thread.compose();
+  scene.reply(thread).type("A newer draft");
+  await settle();
+  assert.equal(before.busy(), true);
+  scene.state.actor = "bob";
+  thread.refresh();
+  assert.equal(scene.reply(thread)?.getValue() || "", "");
+  reject(new Error("offline"));
+  await settle();
+  assert.equal(before.busy(), false);
+  thread();
+  before.dispose();
+  assert.equal(scene.stored(), null);
+  const after = load();
+  assert.ok(!after.open("embedded").get(THREAD_KEY)?.text);
+  scene.state.actor = "alice";
+  const restored = after.open("embedded").get(THREAD_KEY);
+  assert.equal(restored?.text, "A newer draft");
+  assert.equal(restored.pendingPosts[0].text, "Offline");
+  assert.equal(restored.pendingPosts[0].state, "failed");
+  after.dispose();
 });
