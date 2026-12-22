@@ -43,6 +43,19 @@ for (const how of ["broken file", "throws in onload"]) {
   }));
 }
 
+for (const [id, other] of [["tasks", SELF], [SELF, "tasks"]]) test(`a device that missed a release runs the build of ${id} that the plugin list names, although newer files came in the same pull`, () => withTeam(listed, async team => {
+  const bob = await team.device("bob", { enabled: ["tasks"] }).start(), running = () => bob.plugins.plugins[id]?.version;
+  team.push("the release", { ...build(id, "v2").files, ...listOf({ [id]: "v2", [other]: "v1" }) });
+  team.push("newer files before their list", build(id, "v3").files);
+  await bob.cycle();
+  assert.deepEqual([bob.read(file(id)), running(), bob.config.reloads.size], [`${id} v2\n`, "v2", 0]);
+  await bob.restart();
+  assert.deepEqual([bob.read(file(id)), running()], [`${id} v2\n`, "v2"]);
+  team.push("their list", listOf({ [id]: "v3", [other]: "v1" }));
+  await bob.cycle();
+  assert.deepEqual([bob.read(file(id)), running(), bob.record().paths], [`${id} v3\n`, "v3", {}]);
+}));
+
 test("a held build is tried again by another Obsidian, and every file of it goes with the next update", () => withTeam(unlisted, async team => {
   const bob = await team.device("bob", { enabled: ["tasks"], fails: failing("v2")("throws in onload") }).start();
   team.push("the update", build("tasks", "v2").files);

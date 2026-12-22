@@ -113,6 +113,17 @@ test("giving one item in a quote an ID is no change of its neighbours for the hi
   assert.deepEqual(observedItem(f.service.get(pack.id)), before);
   assert.equal(f.service.get(pack.id).source.linkId, `orbit-${ship.id}`);
 });
+test("checking a to-do or commenting on a mention leaves the code example below it alone when that is indented with Tab", async t => {
+  const example = "\n\t```md\n\t- [ ] Example @bob\n\t```\n", f = fixture({ "Notes/a.md": "- [ ] Ship" + example, "Notes/b.md": "- Ask @bob" + example });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  const [todo, mention, ...rest] = f.service.list().sort((a, b) => a.source.path.localeCompare(b.source.path));
+  assert.deepEqual([todo.source.path, mention.source.path, rest.length], ["Notes/a.md", "Notes/b.md", 0]);
+  await f.service.updateTask(todo.id, { status: "done" }, { expectedHeads: todo.heads });
+  await f.service.pinTask(mention.id, mention.heads);
+  assert.equal(f.files.get("Notes/a.md"), `- [x] Ship ^orbit-${todo.id}${example}`);
+  assert.equal(f.files.get("Notes/b.md"), `- Ask @bob ^orbit-${mention.id}${example}`);
+});
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
   const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
   const record = f.service.list()[0]; await f.service.pinTask(record.id);

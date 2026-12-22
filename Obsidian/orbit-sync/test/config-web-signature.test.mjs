@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createTeam, syncFile, SYNC } from "./held-device.mjs";
+import { createTeam, syncFile, SYNC, APP } from "./held-device.mjs";
+import { require } from "./config-fixtures.mjs";
+
+const { t: say } = require("../../orbit-core/runtime/i18n");
 
 const SIGNERS = "Tools/obsidian/allowed_signers", FILE = "Tools/obsidian/projects.json", EMAIL = "maint@users.noreply.github.com";
 
@@ -42,5 +45,21 @@ for (const author of ["maint", "bob"]) {
     await device.cycle();
     assert.equal(await device.config.readTeamFile("projects.json"), "second", "the maintainer's next signed commit applies");
     assert.deepEqual(device.config.trustedMaintainers(), ["maint"]);
+  });
+}
+
+for (const [author, managed, setting] of [
+  ["maint", ...Array(2).fill("A change to {path} in the name of @{login} was not applied: it has no valid signature of that maintainer. Make it again on a maintainer's device.")],
+  ["bob", "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back."],
+]) {
+  test(`the notice about a refused change by @${author} in a team that signs names the ${author === "maint" ? "missing signature, not the maintainers" : "maintainers"}`, async t => {
+    const { signed, onGitHub, device } = signingTeam(t);
+    signed({ [APP]: "{\"a\":1}" });
+    await device.start();
+    onGitHub({ [SYNC]: syncFile(["maint", "bob"]), [APP]: "{\"a\":2}" }, author);
+    await device.cycle();
+    const told = p => device.config.problems.get(`untrusted-${p}`), said = (key, p) => say(key, { path: p, login: author, maintainers: "@maint" });
+    assert.deepEqual([told(SYNC), told(APP)], [said(managed, SYNC), said(setting, APP)]);
+    assert.equal(device.read(APP), "{\"a\":1}");
   });
 }
