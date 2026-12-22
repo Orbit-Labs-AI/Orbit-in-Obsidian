@@ -34,6 +34,7 @@ const notes = () => require("./blocks");
 const views = () => require("./vote-view");
 const ui = () => require("./ui");
 const gates = () => require("./owner-gate");
+const repairs = () => require("./conflict-repair");
 const blockedAtLine = (...a) => require("../../orbit-core/collab/placement").blockedAtLine(...a);
 const reviewsOf = app => require("../../orbit-core/collab/trajectory").reviewsByDecision(app);
 
@@ -296,21 +297,12 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  repairVote(id, { expectedHeads, actor, patch } = {}) {
+  repairVote(id, { expectedHeads, actor, patch, proposal = null } = {}) {
     return this.enqueue(async () => {
-      const { api, d } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: "Only the decision owner can resolve its conflict." });
-      const { repairable, savedVersions, stable, FROM_VOTES, optionIds, checkQuorum, repairView, voteState, newestBallot } = views();
-      need(repairable(d), "conflict", "This conflict cannot be resolved here.");
-      const fields = Object.keys(patch || {}), saved = f => savedVersions(d, f).some(e => stable(e.value) === stable(patch[f]));
-      need(
-        !fields.some(f => !FROM_VOTES.includes(f) && !saved(f)) && !Object.keys(d.conflicts).some(f => !fields.includes(f)),
-        "invalid", "Choose a value for every conflicting field: {fields}.", { fields: Object.keys(d.conflicts).join(", ") },
-      );
-      const kept = { ...d.values, ...patch }, ids = optionIds(kept);
-      if (fields.includes("quorum") || fields.includes("eligible")) checkQuorum(api, kept.quorum, kept.eligible);
-      need(kept.status !== "closed" || kept.mode === "multiple" || ids.includes(kept.outcome), "invalid", "Choose a result for a closed vote.");
-      need(kept.status === "closed" || !kept.outcome, "invalid", "An open vote has no result: choose Closed, or no result.");
-      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true, notBefore: newestBallot(voteState(api, repairView(d))) });
+      const notOwner = "Only the decision owner can resolve its conflict.", { api, d, me } = await this.loadOwned(id, expectedHeads, actor, { ownerErr: notOwner });
+      const gate = gates().ownerGate(this, api, id, me, { conflicted: true, reviewed: true, notOwner }), check = () => repairs().checkRepair(api, gate(), patch, proposal);
+      check();
+      return api.mutate("decision", id, patch, { expectedHeads: d.heads, resolve: true, beforeWrite: check });
     });
   }
 

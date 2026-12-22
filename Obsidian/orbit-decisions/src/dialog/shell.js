@@ -19,6 +19,7 @@ const U = require("../ui");
 const V = require("../vote-view");
 const P = require("../providers");
 const { needLive, ownerGate } = require("../owner-gate");
+const { repairOf } = require("../conflict-repair");
 const { decisionBlock } = require("../blocks");
 const { decisionChip } = require("../card");
 
@@ -1421,39 +1422,47 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   versionText(f, x, api) {
+    const none = t("None"), named = l => ({ title: this.linkRow(l, api).title, target: l.kind === "page" ? P.followPage(api, l.target) : l.target });
     switch (f) {
-      case "options": return x.map(o => plainLabel(o.label, 24)).join(" / ");
-      case "mode": return t(x === "multiple" ? "Multiple choices" : "Single choice");
-      case "allowOther": return t(x ? "Allow Other" : "No Other");
-      case "eligible": case "editors": return x.length ? U.namesOf(api, x) : t(f === "eligible" ? "All identified members" : "None");
-      case "quorum": return x ? t("{count} voters", { count: x }) : t("No minimum");
-      case "priority": return t(V.PRIORITY_LABELS[x]);
-      case "permission": return t(V.PERMISSION_LABELS[x]);
-      case "taskId": return x ? this.linkRow({ kind: "task", target: x }, api).title : t("None");
-      case "links": return x.map(l => this.linkRow(l, api).title).join(t(", ")) || t("None");
-      default: return plainLabel(x, 60) || t("None");
+      case "options": return { short: x.map(o => plainLabel(o.label, 24)).join(" / "), full: x.map(o => o.label).join("\n"), cut: x.some(o => plainLabel(o.label, 24).endsWith("…")) };
+      case "mode": return { short: t(x === "multiple" ? "Multiple choices" : "Single choice") };
+      case "allowOther": return { short: t(x ? "Allow Other" : "No Other") };
+      case "eligible": case "editors": return x.length ? { short: U.namesOf(api, x), full: x.map(l => `${personName(api, l)} @${l}`).join("\n"), cut: x.length > 3 } : { short: t(f === "eligible" ? "All identified members" : "None") };
+      case "quorum": return { short: x ? t("{count} voters", { count: x }) : t("No minimum") };
+      case "priority": return { short: t(V.PRIORITY_LABELS[x]) };
+      case "permission": return { short: t(V.PERMISSION_LABELS[x]) };
+      case "taskId": case "links": {
+        const list = (f === "links" ? x : x ? [{ kind: "task", target: x }] : []).map(named);
+        return list.length ? { short: list.map(l => l.title).join(t(", ")), full: list.map(l => `${l.title} · ${l.target}`).join("\n") } : { short: none };
+      }
+      default: return { short: plainLabel(x, 60) || none, full: x, cut: plainLabel(x, 60).endsWith("…") };
     }
+  }
+
+  versionChoices(f, saved, api) {
+    const texts = saved.map(e => this.versionText(f, e.value, api)), shorts = texts.map(x => x.short), alike = texts.some(x => x.cut) || new Set(shorts).size < shorts.length;
+    return saved.map((e, i) => {
+      const { short, full = short } = texts[i], who = `${personName(api, e.by || e.actor)} · ${dateLabel(e.at)}`;
+      return { value: e.value, text: alike ? `${short} · ${t("version {number}", { number: e.number })}` : short, hint: alike ? `${who}\n${full}` : who, full: alike ? full : "" };
+    });
   }
 
   renderRepair(d, api, writable) {
     const show = !!(api && this.actor && this.manages && V.repairable(d));
     if (!show) { this.repairDraft = null; memo(this, "repair", this.repairEl, false, "", () => {}, true); return; }
-    const conflicts = d.conflicts, recorded = V.revision(d);
-    if (this.repairDraft?.revision !== recorded) this.repairDraft = { revision: recorded, picks: V.newestVersions(d), chosen: {} };
-    const draft = this.repairDraft, { picks, chosen } = draft, v = { ...d.values, ...picks }, multiple = v.mode === "multiple";
-    const plan = V.repairPlan(d, voteState(api, V.repairView(d, picks)), picks), kept = draft.kept = { ...plan.target, ...chosen };
-    memo(this, "repair", this.repairEl, true, [recorded, picks, kept, plan.target, writable], box => {
+    const recorded = V.revision(d);
+    if (this.repairDraft?.revision !== recorded) this.repairDraft = { revision: recorded, picks: {}, chosen: {} };
+    const draft = this.repairDraft, plan = draft.plan = repairOf(api, d, draft), { versions, picks, quorum, values: v, kept, proposal, after } = plan, multiple = v.mode === "multiple";
+    const waits = kept.status === "open" && after?.phase === "ended" ? V.stateNote(after, api, d)?.text || (after.outcome ? optionLabel(v, after.outcome) : t("final counts")) : "";
+    memo(this, "repair", this.repairEl, true, [recorded, plan.patch, kept, proposal, quorum, plan.outcomes, plan.lost, plan.ready, waits, writable], box => {
       heading(box, "Resolve conflicts");
       el(box, "p", "orbit-ui-field-help", t("Two devices saved different versions of: {fields}. Choose what stays.", {
-        fields: Object.keys(conflicts).map(f => t(V.CONFLICT_LABELS[f])).join(t(", ")),
+        fields: Object.keys(d.conflicts).map(f => t(V.CONFLICT_LABELS[f])).join(t(", ")),
       }));
-      const ids = V.optionIds(v), rank = x => { const i = [...ids, "other"].indexOf(x); return i < 0 ? ids.length + 1 : i; };
-      const versions = f => [...new Set([...(conflicts[f] || []).map(e => e.value), plan.target[f]].filter(x => typeof x === "string"))]
-        .sort((a, b) => (f === "outcome" ? rank(a) - rank(b) : f === "closesAt" ? (Date.parse(a) || 0) - (Date.parse(b) || 0) : 0));
-      const recordedOutcomes = conflicts.outcome ? conflicts.outcome.map(e => e.value) : v.status === "closed" ? [v.outcome] : [];
-      const lost = [...new Set(recordedOutcomes.filter(x => x && !ids.includes(x)))], standing = versions("outcome").filter(x => ids.includes(x)), outcomes = standing.length ? standing : ids;
-      if (lost.length) el(box, "p", "od-sub is-warning", t("The recorded result “{label}” is no longer among the options.", { label: lost.map(x => (x === "other" ? t("Other") : plainLabel(V.historicLabel(d, x) || x))).join(t(", ")) }));
-      const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t("No result"));
+      const warn = (key, vals) => el(box, "p", "od-sub is-warning", t(key, vals)), quoted = list => list.map(x => `“${plainLabel(x)}”`).join(t(", "));
+      for (const labels of plan.shared) warn("Two devices added different options under one ID: {labels}. A vote for one cannot be told from a vote for the other, so these votes no longer count and their voters can vote again.", { labels: quoted(labels) });
+      if (plan.lost.length) warn("The recorded result “{label}” is no longer among the options.", { label: plan.lost.map(x => (x ? plainLabel(x) : t("Other"))).join(t(", ")) });
+      for (const { value, reached } of quorum.choices) if (!reached) { warn("The quorum ({quorum}) is more than the {count} people who can vote.", { quorum: value, count: quorum.most }); break; }
       const row = (f, choices) => {
         const line = el(box, "div", "od-flex"), title = el(line, "span", "od-rlbl od-note", t(V.CONFLICT_LABELS[f]), { id: U.uniqueId("orbit-decisions-repair") });
         const group = el(line, "div", "od-flex orbit-decisions-repair-choices", undefined, { role: "group", "aria-labelledby": title.id });
@@ -1461,40 +1470,45 @@ class DecisionRenderChild extends MarkdownRenderChild {
           const node = kit.button(group, { label: text, size: "small", pressed, disabled: disabled || !writable, onClick: () => { pick(); this.refresh(); } });
           if (hint) node.title = hint;
         }
+        const full = choices.find(c => c.pressed)?.full;
+        if (full) el(el(box, "div", "od-cfl"), "pre", "", full);
       };
-      const choose = (f, x) => { chosen[f] = x; if (f === "status") chosen.outcome = x === "closed" ? kept.outcome || plan.target.outcome || standing[0] || "" : ""; };
-      const counted = (f, list, disabled = false) => row(f, list.map(x => ({ text: label(f, x), pressed: kept[f] === x, disabled, pick: () => choose(f, x) })));
-      for (const f of Object.keys(picks)) {
-        const saved = V.savedVersions(d, f), texts = saved.map(e => this.versionText(f, e.value, api));
-        row(f, saved.map((e, i) => {
-          const hint = `${personName(api, e.by || e.actor)} · ${dateLabel(e.at)}`;
-          return { text: texts.indexOf(texts[i]) !== texts.lastIndexOf(texts[i]) ? `${texts[i]} · ${hint}` : texts[i], hint, pressed: V.stable(picks[f]) === V.stable(e.value), pick: () => { picks[f] = e.value; } };
-        }));
+      const label = (f, x) => (f === "status" ? t(x === "closed" ? "Closed" : "Voting") : f === "closesAt" ? (x ? dateLabel(x) : t("No deadline")) : x ? plainLabel(optionLabel(v, x)) : t(multiple ? "final counts" : "No result"));
+      const choose = (f, list, disabled = false) => row(f, list.map(x => ({ text: label(f, x), pressed: kept[f] === x, disabled, pick: () => { draft.chosen[f] = x; if (f === "status") delete draft.chosen.outcome; } })));
+      const quorums = () => row("quorum", quorum.choices.map(({ value, reached }) => ({
+        text: this.versionText("quorum", value, api).short, pressed: quorum.value === value, disabled: !reached, pick: () => { draft.picks.quorum = value; },
+        hint: (versions.quorum || []).filter(e => e.value === value).map(e => `${personName(api, e.by || e.actor)} · ${dateLabel(e.at)}`)[0] || "",
+      })));
+      for (const f of Object.keys(versions)) {
+        if (f === "quorum") quorums();
+        else row(f, this.versionChoices(f, versions[f], api).map(({ value, ...c }) => ({ ...c, pressed: V.stable(picks[f]) === V.stable(value), pick: () => { draft.picks[f] = value; } })));
       }
-      if (has(conflicts, "status") || has(conflicts, "outcome") || lost.length) { counted("status", ["open", "closed"]); if (!multiple) counted("outcome", outcomes, kept.status !== "closed"); }
-      if (has(conflicts, "closesAt")) counted("closesAt", versions("closesAt"));
+      if (!versions.quorum && quorum.choices.length) quorums();
+      if (plan.asked) { choose("status", ["open", "closed"]); if (plan.outcomes.length > 1 || !multiple) choose("outcome", plan.outcomes, kept.status !== "closed"); }
+      if (has(d.conflicts, "closesAt")) choose("closesAt", plan.deadlines);
+      if (waits) warn("Its deadline has passed, so the votes decide: {result}", { result: waits });
+      if (plan.fromVotes) {
+        const state = proposal.status !== "closed" ? [t("Voting"), ...(proposal.closesAt ? [t("Closes {date}", { date: dateLabel(proposal.closesAt) })] : [])]
+          : multiple || proposal.outcome ? [t("Closed"), label("outcome", proposal.outcome)] : [t("No result")];
+        el(box, "p", "od-note", t("From the votes: {state}", { state: state.join(" · ") }));
+      }
       const actions = el(box, "div", "od-flex");
       if (plan.fromVotes) {
-        const st = plan.target, summary = st.status === "closed"
-          ? [t("Closed"), multiple ? t("final counts") : label("outcome", st.outcome)].join(" · ")
-          : [t("Voting"), ...(st.closesAt ? [t("Closes {date}", { date: dateLabel(st.closesAt) })] : [])].join(" · ");
-        box.insertBefore(el(box, "p", "od-note", t("From the votes: {state}", { state: summary })), actions);
         const recompute = kb(actions, "Recompute from the votes", () => { draft.chosen = {}; this.refresh(); }, "qs", "refresh-cw");
-        recompute.disabled = !writable || V.FROM_VOTES.every(f => kept[f] === plan.target[f]);
+        recompute.disabled = !writable || Object.keys(proposal).every(f => kept[f] === proposal[f]);
       }
       spacer(actions);
       const resolve = kb(actions, "Resolve conflicts", () => this.act(resolve, () => this.resolveConflict()), "ps", "", "resolve-conflicts");
-      resolve.disabled = !writable || (kept.status === "closed" && !multiple && !kept.outcome);
+      resolve.disabled = !writable || !plan.ready;
     }, true);
   }
 
   async resolveConflict() {
-    const d = this.lastDecision, draft = this.repairDraft;
-    if (!d || !draft || this.busy || !V.repairable(d)) return;
-    const { picks, kept } = draft, outcome = kept.status === "closed" ? kept.outcome : "";
-    P.must(kept.status !== "closed" || (picks.mode || d.values.mode) === "multiple" || outcome, "Choose a result for a closed vote.");
+    const d = this.lastDecision, plan = this.repairDraft?.plan;
+    if (!d || !plan || this.busy || !V.repairable(d)) return;
+    P.must(plan.ready, "Choose a result for a closed vote.");
     await this.withBusy(async () => {
-      await this.plugin.repairVote(this.id, { expectedHeads: d.heads, actor: this.actor, patch: V.repairPatch(d, picks, { ...kept, outcome }) });
+      await this.plugin.repairVote(this.id, { expectedHeads: d.heads, actor: this.actor, patch: plan.patch, proposal: plan.proposal });
       this.repairDraft = null;
       this.say("Conflict resolved.");
     });

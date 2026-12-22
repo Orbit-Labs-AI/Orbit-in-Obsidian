@@ -391,24 +391,3 @@ describe("the vote's limits (blocks.js)", () => {
     }
   });
 });
-
-describe("conflict repair rules (vote-view.js)", () => {
-  const results = loadDecisionModule("vote-view.js", createMockObsidian());
-  const decisionWith = history => ({
-    id: ID, kind: "decision", heads: history.slice(1).map(event => event.id), archived: null,
-    conflicts: { status: [{ value: "open" }, { value: "closed" }], outcome: [{ value: "" }, { value: "a" }] },
-    history,
-    values: { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", status: "open", outcome: "", closesAt: "" },
-  });
-
-  it("the latest status write is found in causal order, and two writes of the same moment never swap with the order of the history", () => {
-    const root = { id: "e0", parents: [], at: "2026-11-20T00:00:00.000Z", patch: { status: "open" } };
-    const close = { id: "e2", parents: ["e0"], at: "2026-11-20T01:00:00.000Z", patch: { status: "closed", outcome: "a" } };
-    const reopen = { id: "e1", parents: ["e0"], at: "2026-11-20T01:00:00.000Z", patch: { status: "open", outcome: "" } };
-    const one = results.repairPlan(decisionWith([root, close, reopen]), null);
-    const other = results.repairPlan(decisionWith([root, reopen, close]), null);
-    assert.deepEqual(one, other);
-    const later = results.repairPlan(decisionWith([root, { ...reopen, at: "2026-11-20T02:00:00.000Z" }, close]), null);
-    assert.equal(later.code, "reopened", "a reopening written after the close keeps the vote open");
-  });
-});

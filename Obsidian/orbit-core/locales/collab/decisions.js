@@ -343,6 +343,11 @@ module.exports = Object.assign({}, require("./common"), {
   "This vote was changed on two devices at the same time. Choose what stays below; until then nobody can vote on it or change it.": "这项投票在两台设备上被同时修改。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
   "This vote was changed on two devices at the same time. {name} or a maintainer resolves it; until then nobody can vote on it or change it.": "这项投票在两台设备上被同时修改，由 {name} 或维护者解决；在此之前，任何人都不能投票或修改它。",
   "The recorded result “{label}” is no longer among the options.": "已记录的结果“{label}”已不在选项中。",
+  "Two devices added different options under one ID: {labels}. A vote for one cannot be told from a vote for the other, so these votes no longer count and their voters can vote again.":
+    "两台设备用同一个 ID 添加了不同的选项：{labels}。无法分辨选票投给了哪一个，因此这些票不再计入，投票人可以重新投票。",
+  "version {number}": "版本 {number}",
+  "Its deadline has passed, so the votes decide: {result}": "截止时间已过，结果由已有的选票决定：{result}",
+  "The votes changed while you chose. Look at the new proposal and resolve again.": "你选择时票数有了变化。请查看新的建议，再解决冲突。",
   "Two devices saved different versions of: {fields}. Choose what stays.": "两台设备保存了不同版本的：{fields}。请选择要保留的版本。",
   "No result": "无结果",
   "final counts": "最终计数",
