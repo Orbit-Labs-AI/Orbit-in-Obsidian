@@ -127,6 +127,72 @@ const view = journal => JSON.parse(JSON.stringify(["task", "decision", "ballot",
 const event = (fields) => ({ schema: 1, id: newId(), parents: [], ...fields });
 const text = value => `${JSON.stringify(value, null, 2)}\n`;
 
+async function offlineReplies(t, separate = false) {
+  t.after(() => layout.setLayout(1));
+  const local = storeVault(), away = storeVault();
+  const open = (store, actor) => {
+    const journal = new Journal({ adapter: store.adapter, actor: () => actor, storeEvents: true, checkIgnore: async () => false });
+    t.after(() => journal.dispose());
+    return journal;
+  };
+  const alice = open(local, "alice"), id = newId(), taskId = newId(), root = newId(), reply = newId(), child = newId();
+  const post = parentId => comment("", { decisionId: id, parentId, text: "Discuss" });
+  const d = await alice.mutate("decision", id, decision());
+  await alice.mutate("task", taskId, task({ decisionId: id }));
+  const c = await alice.mutate("comment", root, post(""));
+  for (const [path, body] of local.files) away.put(path, body);
+  const bob = open(away, "bob");
+  await bob.refresh();
+  if (separate) await alice.purge("comment", root, { expectedHeads: c.heads });
+  await alice.purge("decision", id, { expectedHeads: d.heads });
+  const receipts = alice.receiptList(), receipt = kind => receipts.find(r => r.entities[0].kind === kind).id;
+  await bob.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["yes"], otherText: "", withdrawn: false }, { expectedHeads: [] });
+  await bob.mutate("comment", reply, post(root));
+  await bob.mutate("comment", child, post(reply));
+  await bob.mutate("reaction", `${child}--bob`, { commentId: child, value: "like" }, { expectedHeads: [] });
+  const late = [...away.files].filter(([path]) => !local.files.has(path));
+  for (const [path, body] of late.reverse()) local.put(path, body);
+  const paths = late.map(([path]) => path);
+  alice.storeChanged(paths);
+  await alice.refresh({ paths });
+  return { alice, local, late, id, taskId, child, receipt, restart: () => open(local, "alice") };
+}
+
+test("deletion hides an offline vote, replies and reactions on pull and restart; restoring brings all of them back", async t => {
+  const { alice, local, late, id, taskId, child, receipt, restart } = await offlineReplies(t);
+  const counts = journal => ["decision", "ballot", "comment", "reaction"].map(kind => journal.list(kind).length);
+  const check = journal => {
+    assert.deepEqual(counts(journal), [0, 0, 0, 0]);
+    assert.equal(journal.decisionBallots(id).length, 0);
+    assert.equal(journal.hidden("reaction", `${child}--bob`)?.receipt, receipt("decision"));
+    assert.equal(journal.hiddenRecord("comment", child)?.values.text, "Discuss");
+    assert.equal(journal.get("task", taskId)?.values.decisionId, id);
+    assert.equal(journal.receiptList()[0].entities.length, 2);
+  };
+  check(alice);
+  await assert.rejects(alice.mutate("comment", child, { text: "edit" }), /deleted/);
+  assert.equal((await alice.compact({ now: Date.now() + 30 * 86400000, force: true })).topics, 1);
+  for (const [path, body] of late) assert.equal(local.files.get(path), body);
+  const fresh = restart();
+  await fresh.refresh();
+  await fresh.thaw({ hidden: true });
+  check(fresh);
+  await fresh.restore(receipt("decision"));
+  assert.deepEqual(counts(fresh), [1, 1, 3, 1]);
+  for (const [path, body] of late) assert.equal(local.files.get(path), body);
+});
+
+test("restoring a decision leaves its separately deleted thread and all late descendants hidden", async t => {
+  const { alice, receipt, child } = await offlineReplies(t, true);
+  await alice.restore(receipt("decision"));
+  assert.equal(alice.list("ballot").length, 1);
+  assert.equal(alice.list("comment").length, 0);
+  assert.equal(alice.hidden("reaction", `${child}--bob`)?.receipt, receipt("comment"));
+  await alice.restore(receipt("comment"));
+  assert.equal(alice.list("comment").length, 3);
+  assert.equal(alice.list("reaction").length, 1);
+});
+
 test("every place the installed build writes reads the same through named paths as through a full listing", async (t) => {
   t.after(() => layout.setLayout(1));
   const store = storeVault();

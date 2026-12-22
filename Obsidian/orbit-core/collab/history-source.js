@@ -14,8 +14,15 @@ function registerHistorySource(app, source) {
   if (!source || typeof source.versions !== "function") throw new TypeError("A history source gives versions(path, basis).");
   const list = sourcesOf(app);
   if (!list) return () => {};
+  const changed = () => { try { app.workspace?.trigger?.("orbit-history-source:changed"); } catch {} };
   list.push(source);
-  return () => { const at = list.indexOf(source); if (at !== -1) list.splice(at, 1); };
+  changed();
+  return () => {
+    const at = list.indexOf(source);
+    if (at === -1) return;
+    list.splice(at, 1);
+    if (at === list.length) changed();
+  };
 }
 
 function historySource(app) {
