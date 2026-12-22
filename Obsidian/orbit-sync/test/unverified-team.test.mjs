@@ -16,8 +16,8 @@ function shallow(s) {
   for (const [option, value] of [["user.name", "bob"], ["user.email", "bob@users.noreply.github.com"], ["commit.gpgsign", "false"]]) s.git(folder, "config", option, value);
   return folder;
 }
-function twoPeople(s) {
-  const folder = secondBeginning(s, "mallory", { [SYNC]: syncFile(["mallory"]) });
+function twoLists(s, author) {
+  const folder = secondBeginning(s, author, { [SYNC]: syncFile([author]) });
   s.git(folder, "checkout", "-q", "collab");
   s.git(folder, "merge", "-q", "-s", "ours", "--allow-unrelated-histories", "-m", "both", "beginning");
   s.git(folder, "push", "-q", "origin", "collab");
@@ -38,7 +38,7 @@ const told = bob => Object.fromEntries(bob.config.problems);
 describe("a device that has never known the team and cannot verify who maintains it", () => {
   for (const [why, arrive, next] of [
     ["was cloned without its full history", shallow, /not lost.*git fetch --unshallow|不会丢失.*git fetch --unshallow/],
-    ["has first lists of maintainers by two people", twoPeople, /not lost.*[Aa]sk a maintainer|不会丢失.*联系维护者/],
+    ["has first lists of maintainers by two people", s => twoLists(s, "mallory"), /not lost.*[Aa]sk a maintainer|不会丢失.*联系维护者/],
     ["begins with a list that does not name its author", notItsAuthor, /not lost.*[Aa]sk a maintainer|不会丢失.*联系维护者/],
   ]) it(`because the vault ${why} holds what the team's rules and the built-in ones protect, syncs every other note, and says once what to do`, async t => {
     const s = withBase(t), bob = newDevice(s, arrive(s));
@@ -81,6 +81,11 @@ describe("a device that has never known the team and cannot verify who maintains
     await bob.sync();
     assert.deepEqual([await leaves(s, bob, "repaired", [MONEY, NOTE]), told(bob).access], [[NOTE], undefined]);
   });
+});
+
+it("two first lists by the same maintainer can be verified, so a new device follows the team's rules and has nothing to say", async t => {
+  const s = withBase(t), bob = newDevice(s, twoLists(s, "maint"));
+  assert.deepEqual([await leaves(s, bob, "now"), told(bob), bob.held()], [[GUIDE, NOTE, IDEA], {}, [MONEY]]);
 });
 
 it("a vault without a list of maintainers has no rules to wait for", async t => {
