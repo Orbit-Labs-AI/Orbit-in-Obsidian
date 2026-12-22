@@ -6,6 +6,7 @@ const { span } = require("./properties");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PENDING_CALLOUT = Object.freeze({ type: "danger", state: "pending", decisionId: "", line: "" });
 const MARKER = "> [!danger] Agent 撰写";
 const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
 const BANNERS = Object.freeze({
@@ -61,7 +62,7 @@ function reviewState(fm, { decision = null, ballots = [], callout = null, held =
   if (!fm) return null;
   const reviewers = reviewersOf(fm);
   if (!reviewers.length) return null;
-  const authors = documentAuthors(fm);
+  const authors = documentAuthors(fm).filter(login => login !== "agent");
   if (legacyReview(fm)) {
     const declared = STATES.includes(fm.orbit_review) ? fm.orbit_review : "", open = fm.status === "review";
     if (!open && !declared) return null;
@@ -133,5 +134,5 @@ function recolor(raw, state, decisionId) {
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
   reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, OPTIONS,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };

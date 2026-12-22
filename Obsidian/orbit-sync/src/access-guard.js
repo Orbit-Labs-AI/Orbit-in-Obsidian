@@ -117,7 +117,9 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!actor) return "";
   const old = parsed(before), next = parsed(after);
   if (!old.span || old.refused || !next.span || next.refused) return "";
-  const legacy = legacyReview(old.frontmatter), info = reviewState(old.frontmatter, { callout: readCallout(before) });
+  const legacy = legacyReview(old.frontmatter), callout = readCallout(before);
+  if (!legacy && !callout && !readCallout(after)?.decisionId) return "";
+  const info = reviewState(old.frontmatter, { callout: callout || reviewMod.PENDING_CALLOUT });
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
   const target = frontOf(after);

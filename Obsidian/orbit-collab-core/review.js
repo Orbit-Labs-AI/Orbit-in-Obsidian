@@ -12,7 +12,7 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, replay,
-  waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
@@ -179,7 +179,6 @@ class ReviewService {
     try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch {}
     const info = reviewState(fm, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
     if (!info) return null;
-    info.authors = info.authors.filter(l => l !== props.AGENT_ID);
     const actor = this.plugin.getActor();
     let requester = "";
     try {
@@ -335,9 +334,8 @@ class ReviewService {
       if (propose && !actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
       const file = this.file(p), { raw, parsed } = await this.readFresh(file);
       await this.settleEditors(file, raw);
-      const pendingCallout = { type: "danger", state: "pending", decisionId: "", line: "" };
       const existingInfo = this.describe(file, parsed.frontmatter);
-      const info = existingInfo || (isReviewCandidate(parsed.frontmatter) ? this.describe(file, parsed.frontmatter, null, pendingCallout) : null);
+      const info = existingInfo || (isReviewCandidate(parsed.frontmatter) ? this.describe(file, parsed.frontmatter, null, PENDING_CALLOUT) : null);
       if (!info) throw new Error(t("This page is not under review."));
       if (propose && !info.canRequest) throw new Error(t("Only the page's reviewers can approve, request changes or reopen it."));
       this.refusedProperties(file, raw);
