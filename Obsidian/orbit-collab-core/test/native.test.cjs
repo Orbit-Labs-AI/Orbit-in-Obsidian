@@ -138,7 +138,7 @@ test("Board edits a task after a byte order mark and still refuses a change to t
   assert.equal(done.source.documentHash, md.digest(text.slice(1)));
   const changed = text.replace(/\r\n/g, "\n");
   f.put("Notes/a.md", changed);
-  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /document changed/);
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /changed after display/);
   assert.equal(f.files.get("Notes/a.md"), changed);
 });
 test("promoting a mention preserves the byte order marks on both the source and the member task page", async () => {
@@ -164,8 +164,19 @@ test("editing a document task keeps its byte order mark and returns the hash the
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
-  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
+  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /changed after display|not found/);
   assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
+});
+test("a task change without heads is made on the note as it is now, not on the last scan, and never on a line that is gone", async () => {
+  const f = fixture({ "Notes/a.md": "Start\n\n- [ ] Send the report @alice" });
+  await f.service.scan();
+  const [task] = f.service.list();
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n\n- [ ] Send the report @alice");
+  await f.service.updateTask(task.id, { status: "done" });
+  assert.match(f.files.get("Notes/a.md"), /^Start\nA pull adds this line\.\n\n- \[x\] Send the report/);
+  f.put("Notes/a.md", "Start\nA pull adds this line.\n");
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }), /not found/);
+  assert.equal(f.files.get("Notes/a.md"), "Start\nA pull adds this line.\n");
 });
 test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
   for (const recur of [false, true]) {
