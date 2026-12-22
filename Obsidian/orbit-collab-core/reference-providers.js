@@ -2,6 +2,7 @@
 
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const { todayIso } = require("../orbit-core/runtime/dates");
+const { KIND, T, O, A } = require("./lifecycle-records");
 
 const F = Object.freeze;
 const S = s => s.split(" ");
@@ -11,12 +12,8 @@ const RSTATES = S("active archived hidden");
 const CHOICES = S("keep archive delete");
 const FOLLOWS = S("rename archive restore delete");
 const WR = ["person", "derived"];
-const KIND = /^[a-z][a-z-]{0,31}$/;
 const ISO0 = /^\d{4}-\d{2}-\d{2}T/;
 
-const T = v => (typeof v === "string" ? v : "");
-const O = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const A = v => (Array.isArray(v) ? v : []);
 const nfc = p => (typeof p === "string" ? p.normalize("NFC") : "");
 const low = v => String(v).toLowerCase();
 const norm = p => nfc(String(p)).toLowerCase();

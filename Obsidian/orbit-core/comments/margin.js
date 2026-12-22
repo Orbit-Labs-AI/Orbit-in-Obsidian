@@ -503,8 +503,7 @@ class MarginRail {
 
   syncChanges(path = this.path) {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0;
-    const since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
-    const unseen = count > 0 && info.others.some(c => Date.parse(c.at) > since);
+    const unseen = count > 0 && (info.unseen ?? info.others.some(c => Date.parse(c.at) > (this.plugin.changesSince?.(path) ?? 0)));
     this.changeCount = count;
     this.changesUnseen = unseen;
     const text = unseen ? t(wordingOf("history-unseen", this.plugin?.adapter || undefined)) : t("Edit history of this note");

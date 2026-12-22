@@ -6,6 +6,7 @@ const { span } = require("./properties");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PENDING_CALLOUT = Object.freeze({ type: "danger", state: "pending", decisionId: "", line: "" });
 const MARKER = "> [!danger] Agent 撰写";
 const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
 const BANNERS = Object.freeze({
@@ -61,7 +62,7 @@ function reviewState(fm, { decision = null, ballots = [], callout = null, held =
   if (!fm) return null;
   const reviewers = reviewersOf(fm);
   if (!reviewers.length) return null;
-  const authors = documentAuthors(fm);
+  const authors = documentAuthors(fm).filter(login => login !== "agent");
   if (legacyReview(fm)) {
     const declared = STATES.includes(fm.orbit_review) ? fm.orbit_review : "", open = fm.status === "review";
     if (!open && !declared) return null;
@@ -84,19 +85,28 @@ function reviewRequester(info, decision, ballot) {
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
   const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if ((tagged && tagged === owner) || !info.reviewers.includes(owner)) return owner;
+  if (tagged) return tagged;
+  if (!info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : tagged;
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+
+function missingReviewer(eligible, reviewers, actor) {
+  return reviewers.includes(actor) && Array.isArray(eligible) && eligible.length > 0 && !eligible.includes(actor);
 }
 
 const waitsFor = (info, actor, requester = "") => require("./review-waits").waitsFor(info, actor, requester);
 
+function unboundReview(info) { return { ...info, state: "pending", decisionId: "", round: 1 }; }
+
+function canRequestReview(info, actor, { requester = "", canEditPage = false } = {}) {
+  return Boolean(actor) && (info.reviewers.includes(actor) || info.authors.includes(actor)
+    || (!info.authors.length && requester === actor) || Boolean(canEditPage));
+}
+
 function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
   if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor) || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor) || Boolean(canEditPage);
-  }
+  if (to === "pending") return canRequestReview(info, actor, { requester, canEditPage });
   if (to === "revised" && info.state === "changes-requested") {
     return info.authors.includes(actor)
       || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
@@ -117,6 +127,19 @@ const legacyPatch = (state, round, decisionId) => ({
   status: state === "approved" ? undefined : "review",
 });
 
+function staleBanner(row, callout, actor) {
+  if (!actor || row?.by !== actor || row.incomplete || !row.decisionId || !callout?.line || callout.decisionId !== row.decisionId || callout.state === row.state) return false;
+  const line = callout.line.replace(/\][+-]/, "]");
+  return ["", ...row.reviewers].some(by => bannerLine(callout.state, row.reviewers, by, row.decisionId) === line);
+}
+
+function reviewAttachment(fm, state, id, restart = false) {
+  const legacy = legacyReview(fm);
+  if (legacy && !restart) return { patch: { orbit_review_decision: id } };
+  const banner = bannerLine(state, reviewersOf(fm), "", id, { legacy });
+  return legacy ? { banner, patch: legacyPatch("pending", 0, id) } : { banner };
+}
+
 function withBanner(raw, line) {
   const found = findCallout(raw);
   if (found) return raw.slice(0, found.at) + line.replace(/^(> \[![^\]]*\])/, `$1${found.fold}`) + raw.slice(found.at + found.line.length);
@@ -132,6 +155,6 @@ function recolor(raw, state, decisionId) {
 
 module.exports = {
   HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, calloutRow, replay, roundAt,
-  reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, OPTIONS,
+  reviewRequester, missingReviewer, unboundReview, canRequestReview, waitsFor, canStepReview, reviewAttachment, staleBanner, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT_TYPES, PENDING_CALLOUT, OPTIONS,
 };
