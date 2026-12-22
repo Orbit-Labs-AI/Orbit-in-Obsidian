@@ -17,9 +17,9 @@ const TASK = {
 const voteRow = { id: hex(1), kind: "decision", category: "vote", targetId: "d1", title: "Launch", reason: "Your vote is requested" };
 const taskRow = { id: hex(2), kind: "task", category: "assignment", targetId: "t1", title: "Check report", due: "", reason: "Assigned" };
 
-async function scene({ row, records = {}, archived = false, board = { updateTask: async () => {}, openDecision: async () => true } }, run) {
+async function scene({ row, records = {}, api = {}, archived = false, board = { updateTask: async () => {}, openDecision: async () => true } }, run) {
   const env = await viewsEnv(), plugins = env.host.app.plugins.plugins;
-  const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: identityApi({ actor: login, records }), store: memoryStore({ "ui:tab": "todo" }) }]));
+  const people = Object.fromEntries(["bob", "carol"].map(login => [login, { api: { ...identityApi({ actor: login, records }), ...api }, store: memoryStore({ "ui:tab": "todo" }) }]));
   const plugin = inboxPlugin(env, { api: people.bob.api });
   delete plugin.store;
   plugin.snapshot = async () => {
@@ -278,3 +278,16 @@ test("a second date chosen while the first is still being saved is never dropped
   assert.deepEqual(s.writes, [{ by: "bob", due: "2026-12-01" }]);
   assert.match(s.line().textContent, /任务在打开后有了变化/);
 }));
+
+test("a vote with a ballot that cannot be read here still shows its state, its count and its closing time", async () => {
+  const closesAt = "2026-11-25T10:00:00.000Z", held = () => ({ records: [{ kind: "ballot", id: "d1--carol", hold: "newer" }] });
+  const cardOf = async values => {
+    let text = "";
+    const vote = { ...VOTE, values: { ...VOTE.values, closesAt, ...values } };
+    await scene({ row: { ...voteRow, due: closesAt }, records: { decision: [vote] }, api: { held } }, async s => { text = s.card().textContent; });
+    return text;
+  };
+  const running = await cardOf({});
+  for (const part of [/投票中/, /0\/2/, /11月25日/, /无法读取/]) assert.match(running, part);
+  assert.doesNotMatch(await cardOf({ mode: "single", status: "closed", outcome: "yes" }), /无法读取/, "its owner has ended it with a result");
+});
