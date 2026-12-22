@@ -368,6 +368,7 @@ class SyncEngine {
     this.stop();
     return Promise.resolve(this.running).then(() => {}, () => {});
   }
+  checkRetired() { if (this.retired) throw new SyncStop("retired", ""); }
   stop() {
     this.stopped = true;
     for (const k of ["timer", "touchTimer", "lazyTimer", "maintainTimer"]) { this.clock.clearTimeout(this[k]); this[k] = null; }
@@ -676,6 +677,7 @@ class SyncEngine {
       await this.finishPull(repo);
       const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
       const commitStep = async flush => {
+        this.checkRetired();
         await this.hooks.saveEditors?.(); await this.onBranch(repo);
         try { await this.step("commit", () => this.commitLocal(repo, { flush })); } catch (err) { this.dirty = true; throw err; }
       };
@@ -748,6 +750,7 @@ class SyncEngine {
     this.resetStats();
   }
   async fail(err) {
+    if (err?.state === "retired") return 0;
     if (err?.wait) { this.set({ state: "waiting", message: err.message, detail: err.detail || "" }); return 3000; }
     if (err instanceof SyncStop) {
       this.set({ state: err.state, message: err.message, detail: err.detail, nameClashes: err.clashes || [] });
