@@ -54,7 +54,7 @@ These files stay on the device:
 7. On a maintainer's device the file on the disk counts, so an edit applies there before it is committed.
 8. An invalid `sync.json`, or one with a newer `schema`, leaves the maintainers as they were. No shared setting is applied until it can be read again.
 9. If a device cannot verify the first list, because the history was replaced or a shallow clone ends before it, the maintainers it knows stay in charge and the rules read last stay in force. A device that knows nobody applies nothing.
-10. While the login is unknown, changes of team files and protected paths wait. After 2 minutes the team settings apply all the same; the changes go on waiting.
+10. While the login is unknown, changes of team files and protected paths wait. After at most 2 minutes the team settings apply all the same; the changes go on waiting.
 11. Without `sync.json` there are no maintainers. Then `protection.json` and `access.json` have no effect, and nobody checks who changed `<config>`.
 
 ## Signatures
@@ -136,8 +136,8 @@ A build is the `main.js`, `manifest.json` and `styles.css` of a plugin. The two 
 ```
 
 1. A device takes a pulled build when a maintainer wrote it and, if a list names the plugin, every file matches.
-2. From a maintainer's device go only builds of plugins in `community-plugins.json`, and Orbit Sync itself. A build of a listed plugin waits until the list names exactly these files, and a changed list waits for the files, so both leave together.
-3. A maintainer's device never publishes an older build by accident: files that all come from one earlier commit are replaced by the approved ones. To go back to an older build, change its files and the list together.
+2. From a maintainer's device go only builds of plugins in `community-plugins.json`, and Orbit Sync itself. A build of a listed plugin waits until the list names exactly these files. Meanwhile a change of its entry in the list waits, too, so both leave together.
+3. No older build of a listed plugin goes out by accident: when its files all come from one earlier commit, a maintainer's device puts the approved ones back. To go back to an older build, change its files and the list together.
 4. A new build is loaded when nobody is disturbed: 5 seconds without a key or a click, no dialog, menu or unsent text, no sync and no other work that holds Orbit Sync. A plugin whose view is in front or that has unsaved work waits. One plugin follows the other, Orbit Identity first and Orbit Sync last.
 5. If a new build does not start, the one that ran before comes back, on this device only, until the next update or another version of Obsidian.
 6. Orbit Sync's own update waits beside the running build and is written right before its reload, or at the next start.
@@ -213,7 +213,7 @@ While `access.json` has `enforce` on, a member's device commits only what the me
 | An edit of a member's Board page | The page is one that Orbit Board writes. Only its own member can create it |
 
 5. A change that also holds anything else stays as a whole (`mixed`). A change of only the line ends stays, too.
-6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that has never read the rules holds every change outside the store (`unread`).
+6. While the login is unknown, a change to a restricted folder or page waits (`account`). A device that cannot read the rules and never has holds every change outside the store (`unread`).
 7. Rules that cannot be read or are damaged are replaced as in [Protected paths](#protected-paths), rule 4. Damaged rules without an older version hold nobody.
 8. A pull never writes over a held file; the team's change is merged into it. Where both changed the same words, the member's text stays, and the conflict is recorded when the change goes out. A file that the team deleted or moved stays as a new held file.
 9. The member can ask for the right (**Ask to edit** creates a task for the owner) or discard the change; their version goes to the kept folder first.
