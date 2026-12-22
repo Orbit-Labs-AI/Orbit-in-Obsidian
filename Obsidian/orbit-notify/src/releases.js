@@ -63,6 +63,10 @@ function validRelease(v, name) {
   };
 }
 
+const committedAs = (blob, item) => {
+  try { return JSON.stringify(validRelease(JSON.parse(blob.text), item.name)) === JSON.stringify(item.entry.record); } catch { return false; }
+};
+
 class Releases {
   invalidateReleases() { this.releasesMemo = this.releasesRun = null; this.statsVersion = (this.statsVersion || 0) + 1; }
   releases({ force = false } = {}) {
@@ -70,40 +74,51 @@ class Releases {
     return (this.releasesRun ||= this.readReleases({ force }).finally(() => { this.releasesRun = null; }));
   }
   async readReleases({ force = false } = {}) {
-    const now = Date.now(), memo = this.releasesMemo;
-    if (!force && memo && now - memo.at < 600000 && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) return memo.rows;
+    const now = Date.now(), memo = this.releasesMemo, maintainers = this.verifiedMaintainers(), by = JSON.stringify(maintainers);
+    if (!force && memo?.by === by && now - memo.at < 600000 && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) return memo.rows;
+    const turn = (this.releaseTurn = (this.releaseTurn || 0) + 1), verified = () => [...(this.verifiedReleases?.records.values() || [])];
+    const remember = rows => {
+      if (turn !== this.releaseTurn) return verified();
+      this.verifiedReleases = { by, records: new Map(rows.map(r => [r.path, r])) };
+      this.releasesMemo = { at: now, by, rows };
+      return rows;
+    };
+    if (!maintainers) return verified();
+    if (!maintainers.length) return remember([]);
     const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
-    const remember = rows => ((this.releasesMemo = { at: now, rows }), rows);
-    try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return remember([]); } catch { return []; }
-    const maintainers = await this.maintainerLogins();
-    if (!maintainers.length) return [];
     let files = [];
     try {
+      if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return remember([]);
       files = ((await adapter.list(folder)).files || [])
         .map(p => ({ p, m: RELEASE_FILE.exec(p.slice(folder.length + 1)) }))
         .filter(i => i.m)
         .sort((a, b) => a.m[1].localeCompare(b.m[1]) || compareVersions(a.m[2], b.m[2]) || a.p.localeCompare(b.p))
         .slice(-50).map(i => i.p);
-    } catch {}
+    } catch { return verified(); }
     const listed = (await Promise.all(files.map(p => readJsonCached(adapter, cache, p, 16384, (raw, fp) => validRelease(raw, fp.slice(folder.length + 1)))
-      .then(entry => (entry ? { path: p, entry, key: digest(JSON.stringify([p, entry.text, maintainers])) } : null))))).filter(Boolean);
+      .then(entry => (entry ? { path: p, name: p.slice(folder.length + 1), entry, key: digest(JSON.stringify([p, entry.text, maintainers, "committed"])) } : null))))).filter(Boolean);
     const trusted = this.trustedReleases(), retry = (this.releaseRetry ||= new Map()), refused = (this.releaseRefused ||= new Set());
-    const pending = listed.filter(i => !trusted.has(i.key) && !refused.has(i.key) && !(retry.get(i.path) > now));
+    const pending = listed.filter(i => !trusted.has(i.key) && !refused.has(i.key) && (force || !(retry.get(i.path) > now)));
     let retryAt = 0;
     if (pending.length) {
-      let history = null;
+      let head = "", committed = null, history = null;
       const span = this.logger?.span?.("notify.releases");
-      try { history = await (await this.gitReader()).folderHistory(folder); } catch {}
+      try {
+        const git = await this.gitReader();
+        head = await git.head();
+        [committed, history] = await Promise.all([git.blobs(pending.map(i => `${head}:${i.path}`)), git.folderHistory(folder, head)]);
+      } catch {}
       span?.end?.({ records: pending.length });
       for (const item of pending) {
         const list = history?.get(item.path);
-        if (!list?.length) { const until = now + 60000; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
+        if (!list?.length || !committedAs(committed?.get(`${head}:${item.path}`), item)) { const until = now + 60000; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
         if (trustedRelease(item.entry.record, list, maintainers)) trusted.add(item.key); else refused.add(item.key);
       }
       writeLocal(this.app, RELEASES, { keys: [...trusted].slice(-100) });
     }
     this.nextReleaseRetry = retryAt;
-    return remember(listed.filter(i => trusted.has(i.key)).map(i => ({ ...i.entry.record, path: i.path })));
+    const before = this.verifiedReleases?.by === by ? this.verifiedReleases.records : new Map();
+    return remember(listed.map(i => (trusted.has(i.key) ? { ...i.entry.record, path: i.path } : refused.has(i.key) ? null : before.get(i.path))).filter(Boolean));
   }
   trustedReleases() {
     if (this.trusted) return this.trusted;
@@ -145,7 +160,7 @@ class Releases {
       .filter(r => !this.delivery.receipt(actor, r.id) && Number.isFinite(r.at));
     await this.ingestAged(actor, rows, api);
   }
-  releaseOf(path) { const e = this.releaseCache?.get(path); return e?.record ? { ...e.record, path } : null; }
+  releaseOf(path) { const r = this.verifiedReleases?.records.get(path); return r ? { ...r } : null; }
   async openRelease(path, which = "notes", event = null) {
     const target = this.releaseOf(path)?.[which];
     if (!target) throw new Error("This release record is no longer available.");

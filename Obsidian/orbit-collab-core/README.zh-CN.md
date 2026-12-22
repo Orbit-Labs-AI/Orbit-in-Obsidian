@@ -7,7 +7,7 @@
 ## 核心职责
 
 - **套件清单与打包安装（`suite.json`、`build.mjs`、`install.mjs`）**：基于 [`Obsidian/orbit-core`](../orbit-core/README.zh-CN.md) 将十款团队插件源码编译为纯 ASCII、零注释的单文件产物（`main.js`、`styles.css`），并支持安装到指定笔记库。
-- **统一中央协作库（`Collaboration/`）**：管理 Layout 2 五大顶层目录（`team/`、`records/`、`log/`、`state/`、`reports/`），在 `0.1.0-dev.20` 中新增结构化任务库（`records/tasks-db/`）及旧任务文档无损迁移（`OC-39`）、发布记录统一入库（`OC-36 B`）与看板/通知 1:1 对齐分区（`OC-38 B`）。
+- **统一中央协作库（`Collaboration/`）**：管理 Layout 2 五大顶层目录（`team/`、`records/`、`log/`、`state/`、`reports/`），其中 `records/tasks-db/` 保存各页面的优先级与权限（任务仍在成员的笔记里），并包含发布记录统一入库（`OC-36 B`）与看板/通知 1:1 对齐分区（`OC-38 B`）。
 - **文档生命周期、审阅与提醒**：承载十二类跨插件引用图谱、事务化归档/删除/恢复、附件清单自动维护、多轮 Agent 文稿审阅、跨设备提醒回执与 Git 历史源。
 - **本地 Agent 桥接**：将来自 [`Obsidian/orbit-core/node/agent.mjs`](../orbit-core/README.zh-CN.md) 的 JSON 请求路由至 `orbit-identity` 及各插件处理。详见 [CONTRACT.md](CONTRACT.md) 与 [Agent Bridge Reference](../../docs/agent/orbit-collab/agent-bridge-reference.md)。
 
