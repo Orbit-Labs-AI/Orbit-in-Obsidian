@@ -50,6 +50,7 @@ const isAlpha = c => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
 const isDigit = c => c >= "0" && c <= "9";
 const isIdStart = c => isAlpha(c) || c === "_" || c === "$" || c === "\\" || (c > "\u007f" && !JS_WS.has(c) && !isLT(c));
 const isIdPart = c => isIdStart(c) || isDigit(c);
+const escapeWidth = (text, i) => text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 2;
 const isCssNl = c => c === "\n" || c === "\r" || c === "\f";
 const isCssWs = c => c === " " || c === "\t" || isCssNl(c);
 const isCssName = c => isAlpha(c) || isDigit(c) || c === "_" || c === "-" || c > "\u007f";
@@ -83,7 +84,12 @@ const posDesc = (t, at) => { const p = posLocator(t)(at); return `line ${p.line}
 
 export function scanJavaScript(source) {
   const text = String(source), len = text.length, comments = [], tokens = [], braces = [], parens = [];
-  let i = 0, prev = null, prev2 = null, prevCtrl = false, prevBlock = false;
+  const root = { kind: "block", start: -1 };
+  const context = () => {
+    const outer = braces.at(-1) ?? root, paren = parens.at(-1);
+    return paren && paren.start > outer.start ? paren : outer;
+  };
+  let i = 0, prev = null, prev2 = null, prevCtrl = false, prevBlock = false, labelColon = false, asyncExpression = false;
   const fail = (msg, at) => { throw new SyntaxError(`${msg} at ${posDesc(text, at)}`); };
   const push = (type, start, end, ctrl = false, blk = false) => {
     const tok = { type, value: text.slice(start, end), start, end };
@@ -97,7 +103,9 @@ export function scanJavaScript(source) {
     if (prev.type !== "punct") return false;
     return prev.value === ")" ? prevCtrl : prev.value === "}" ? prevBlock : !["]", "++", "--"].includes(prev.value);
   };
-  const opensBlock = () => !prev || (prev.type === "punct" ? [")", "=>", ";", "{", "}"].includes(prev.value) : prev.type === "name" && (BLOCK_KW.has(prev.value) || !EXPR_KW.has(prev.value)));
+  const startsStatement = () => !prev || prevCtrl || prevBlock || prev.value === ";" || prev.value === "{" ||
+    (prev.value === ":" && labelColon) || (prev.type === "name" && BLOCK_KW.has(prev.value));
+  const opensBlock = () => startsStatement() || [")", "=>", "}"].includes(prev.value) || (prev.type === "name" && !EXPR_KW.has(prev.value));
   const opensCtrl = () => prev?.type === "name" && !isMember() && (CTRL_KW.has(prev.value) || (prev.value === "await" && prev2?.type === "name" && prev2.value === "for"));
   const scanTpl = (start, from) => {
     i = from;
@@ -133,7 +141,7 @@ export function scanJavaScript(source) {
     if (c === "'" || c === "\"") {
       const s = i++;
       while (i < len && text[i] !== c) {
-        if (text[i] === "\\") i += text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 2;
+        if (text[i] === "\\") i += escapeWidth(text, i);
         else if (text[i] === "\n" || text[i] === "\r") fail("Unterminated string", s);
         else i++;
       }
@@ -146,10 +154,16 @@ export function scanJavaScript(source) {
       const opened = braces.pop();
       if (!opened) fail("Unbalanced }", i);
       if (opened.kind === "template") { scanTpl(i, i + 1); continue; }
-      push("punct", i, ++i, false, opened.kind === "block");
+      push("punct", i, ++i, false, opened.kind === "block" && !opened.expressionBody);
       continue;
     }
-    if (c === "{") { braces.push({ kind: opensBlock() ? "block" : "expression", start: i }); push("punct", i, ++i); continue; }
+    if (c === "{") {
+      const scope = context(), expressionBody = scope.pendingExpression;
+      scope.pendingExpression = false;
+      braces.push({ kind: expressionBody || opensBlock() ? "block" : "expression", expressionBody, start: i });
+      push("punct", i, ++i);
+      continue;
+    }
     if (c === "(") { parens.push({ ctrl: opensCtrl(), start: i }); push("punct", i, ++i); continue; }
     if (c === ")") { const opened = parens.pop(); if (!opened) fail("Unbalanced )", i); push("punct", i, ++i, opened.ctrl, false); continue; }
     if (c === "/" && regexOk()) {
@@ -170,6 +184,12 @@ export function scanJavaScript(source) {
       if (c === "#") i++;
       scanIdChar();
       while (i < len && isIdPart(text[i])) scanIdChar();
+      const name = text.slice(s, i);
+      if (name === "async" || name === "function" || name === "class") {
+        const expression = regexOk() && !startsStatement() && ![".", "?.", "export", "default"].includes(prev.value);
+        if (name === "async") asyncExpression = expression;
+        else if (expression || (name === "function" && prev?.value === "async" && asyncExpression)) context().pendingExpression = true;
+      }
       push("name", s, i);
       continue;
     }
@@ -182,6 +202,15 @@ export function scanJavaScript(source) {
     if (c === "<" && text.startsWith("<!--", i)) fail("Unsupported HTML-like comment <!--", i);
     if (c === "-" && text.startsWith("-->", i) && (!prev || LINE_CH.test(text.slice(prev.end, i)))) fail("Unsupported HTML-like comment -->", i);
     const p = PUNCT_BY.get(c)?.find(cand => text.startsWith(cand, i) && !(cand === "?." && isDigit(text[i + 2] ?? ""))) ?? c;
+    if (p === "?") {
+      const scope = context();
+      scope.conditionals = (scope.conditionals ?? 0) + 1;
+    } else if (p === ":") {
+      const scope = context();
+      labelColon = scope.kind === "block" && !scope.conditionals;
+      if (scope.conditionals) scope.conditionals--;
+      scope.pendingExpression = false;
+    }
     push("punct", i, i + p.length);
     i += p.length;
   }
@@ -206,7 +235,7 @@ export function scanCss(source) {
       push("whitespace", s, i);
     } else if (c === "\"" || c === "'") {
       i++;
-      while (i < len && text[i] !== c && !isCssNl(text[i])) i += text[i] === "\\" ? 2 : 1;
+      while (i < len && text[i] !== c && !isCssNl(text[i])) i += text[i] === "\\" ? escapeWidth(text, i) : 1;
       if (text[i] === c) i++;
       push("string", s, Math.min(i, len));
     } else if (isCssName(c) || c === "\\") {
