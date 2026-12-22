@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { settle, threadScene } from "./helpers-threads.mjs";
 
-async function sidebar(t, ids = ["t1"]) {
-  const s = threadScene(), { app, api, box, state } = s;
+async function sidebar(t, ids = ["t1"], options = {}) {
+  const s = threadScene(options), { app, api, box, state } = s;
   const file = { path: "notes/a.md", basename: "a" };
   Object.assign(app.vault, {
     on: app.workspace.on, getAbstractFileByPath: p => p === file.path ? file : null,
@@ -83,6 +84,32 @@ for (const outage of ["offline", "missing"]) test(`the sidebar recovers at the s
   await view.reload();
   assert.equal(view.cards.size, 1);
   assert.ok(!view.addButton.disabled);
+});
+
+test("the sidebar shows the threads again on its own once the workspace reports that it has recovered", async t => {
+  const clock = createClock({ now: "2026-12-01T12:00:00Z" }), { view, state, app } = await sidebar(t, ["t1"], { globals: clock.globals() });
+  const report = async () => { app.workspace.trigger("orbit-workspace:changed"); await clock.advance(100); await settle(); };
+  state.offline = true;
+  await report();
+  assert.ok(view.addButton.disabled);
+  assert.match(view.status.textContent, /not ready/);
+  state.offline = false;
+  await report();
+  assert.ok(!view.addButton.disabled);
+  assert.ok(view.status.hidden);
+  assert.equal(view.cards.size, 1);
+});
+
+test("threads that arrive from a comment service replaced meanwhile are read again from its successor", async t => {
+  const { view, api, state } = await sidebar(t), former = api.comments, late = Promise.withResolvers();
+  const rows = await former.pathThreads(view.path);
+  state.revision++;
+  api.comments = { ...former, pathThreads: () => late.promise };
+  const reading = view.reload();
+  api.comments = { ...former, pathThreads: async () => [] };
+  late.resolve(rows);
+  await reading;
+  assert.equal(view.cards.size, 0);
 });
 
 test("a replacement comment service owns its revision even if the counters match", async t => {
