@@ -17,13 +17,17 @@ function nearest(path, others) {
   return (others.length === 1 || most > 0) && ends.filter(end => end === most).length === 1 ? others[ends.indexOf(most)] : "";
 }
 
+function cameFrom(told, to, left) {
+  let from = told.get(to);
+  for (let step = 1; from && !left.has(from) && step < STEPS; step++) from = told.get(from);
+  return left.has(from) ? from : "";
+}
+
 function seenMoves(entries, told) {
   const left = new Set(entries.filter(e => e.was).map(e => e.path)), moves = new Map();
   for (const { path: to, was } of entries) {
-    if (was) continue;
-    let from = told.get(to);
-    for (let step = 1; from && !left.has(from) && step < STEPS; step++) from = told.get(from);
-    if (left.has(from)) moves.set(from, to);
+    const from = was ? "" : cameFrom(told, to, left);
+    if (from) moves.set(from, to);
   }
   return moves;
 }
@@ -90,4 +94,4 @@ async function movesToMerge(git, { base, ours, theirs, told }) {
   });
 }
 
-module.exports = { knownMoves, movesToMerge };
+module.exports = { cameFrom, knownMoves, movesToMerge };

@@ -1,33 +1,21 @@
 "use strict";
 
 const { isObj } = require("./git");
+const { bodyOf, holdsMostOf, linesLeft } = require("./page-lines");
 const { isGone } = require("./replace-file");
 
 const FILE = "orbit-sync/emptied.json", END_BYTES = 65536, ZEROS = 16;
-const PROPERTIES = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\n)?---[ \t]*(?:\r?\n|$)/;
-const linesOf = text => text.split(/[\r\n\0]+/).map(line => line.trim()).filter(Boolean);
-const bodyOf = text => linesOf(text.replace(PROPERTIES, ""));
 const isZeros = data => data.every(byte => !byte);
 const endsInZeros = data => data.length > 0 && isZeros(data.subarray(-ZEROS));
 const readKnown = value => (isObj(value) && value.schema === 1 && isObj(value.paths) ? new Map(Object.entries(value.paths)) : null);
 
-function compared(now, was) {
-  const [text, before] = [now, was].map(data => data.toString("utf8")), body = bodyOf(before);
-  return body.length ? { left: bodyOf(text), lines: body } : { left: linesOf(text), lines: linesOf(before) };
-}
-
 function isEmptied(now, was) {
-  const { left, lines } = compared(now, was);
+  const { left, lines } = linesLeft(now, was);
   return lines.length > 0 && !left.length;
 }
 
 const isZeroed = (now, was) => endsInZeros(now) && !isZeros(was) && (isZeros(now) || !was.includes(0));
-
-function isBack(now, was) {
-  if (was.includes(0)) return !isEmptied(now, was);
-  const { left, lines } = compared(now, was), here = new Set(left);
-  return lines.filter(line => here.has(line)).length * 2 >= lines.length;
-}
+const isBack = (now, was) => (was.includes(0) ? !isEmptied(now, was) : holdsMostOf(now, was));
 
 async function endOf(fs, file) {
   const handle = await fs.open(file, "r");
@@ -58,7 +46,7 @@ class EmptiedFiles {
     const file = host.workFile(p), isFile = await host.fs.lstat(file).then(st => st.isFile(), err => { if (isGone(err)) return false; throw err; });
     if (!isFile && !waits) return null;
     const isNew = this.isNew(p), end = isFile && !waits ? await endOf(host.fs, file) : null;
-    if (end && !endsInZeros(end) && !(isNew && !bodyOf(end.toString("utf8")).length)) return null;
+    if (end && !endsInZeros(end) && !(isNew && !bodyOf(end).length)) return null;
     const was = await host.blobAt(`HEAD:${p}`), now = isFile ? await host.fs.readFile(file) : null;
     if (!was || (now && !isZeroed(now, was) && (waits ? isBack(now, was) : !isNew || !isEmptied(now, was)))) return null;
     return { here: now ? now.length : null, team: was.length };
