@@ -630,7 +630,10 @@ class ConfigSync {
     await this._needTops();
     let p = this.teamPath("sync.json"), text = null, who = null;
     this.problems.delete("sync");
-    const readText = async f => { who = this.git ? await this.authorship(f) : null; return this.trustedText(f); };
+    const readText = async f => {
+      who = this.git ? await this.authorship(f) : null;
+      return who && !who.untracked && !who.sha ? null : this.trustedText(f);
+    };
     try {
       text = await readText(p);
       if (text == null && this.git) {
@@ -645,7 +648,12 @@ class ConfigSync {
       return;
     }
     if (text == null && who && !who.untracked && !who.sha) {
-      this.problems.set("sync", t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path: p }));
+      const shallow = await this.git.text(["rev-parse", "--is-shallow-repository"], { ok: [0] }).then(text => text.trim() === "true", () => false);
+      if (shallow) this.invalidateTrust([p]);
+      else this.reportUntrusted(p, who.login);
+      this.problems.set("sync", shallow
+        ? t("This shallow clone lacks the history to verify {path}; your settings are unchanged. Run git fetch --unshallow and restart Obsidian.", { path: p })
+        : t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path: p }));
       if (!this.sync) this.syncError = { error: "untrusted" };
       return;
     }
