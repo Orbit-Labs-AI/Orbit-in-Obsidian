@@ -439,12 +439,14 @@ class WorkspaceService {
     return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.()
       || [...this.roster, ...this.journal.list("member").map(r => ({ id: r.id, ...r.values }))];
   }
-  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return res; }
+  get openWork() { return (this._openWork ||= new (require("../orbit-core/runtime/open-work").OpenWork)()); }
+  busy() { return Boolean(this._openWork?.busy); }
+  enqueue(op) { const res = this.queue.then(op); this.queue = res.catch(() => {}); return this.openWork.track(res); }
   queueEdit(path, op) {
     const res = (this.editQueue.get(path) || Promise.resolve()).then(op), tail = res.catch(() => {});
     this.editQueue.set(path, tail);
     tail.finally(() => { if (this.editQueue.get(path) === tail) this.editQueue.delete(path); });
-    return res;
+    return this.openWork.track(res);
   }
   queueEdits(paths, op) {
     const ordered = [...new Set(paths.filter(Boolean))].sort();
