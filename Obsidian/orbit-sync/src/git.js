@@ -265,8 +265,10 @@ function parseMergeTree(raw) {
       const paths = fields.slice(i, i + count);
       if (paths.every((p, j) => {
         const e = stages.get(p);
-        return e && Object.keys(e).length === 1 && e[j + 1]?.mode.startsWith("100");
+        return e && (j !== 0 || Object.keys(e).length === 1) && e[j + 1]?.mode.startsWith("100");
       })) renames.push({ base: paths[0], ours: paths[1], theirs: paths[2] });
+    } else if (count === 2 && type === "CONFLICT (rename involved in collision)") {
+      renames.push({ target: fields[i], base: fields[i + 1] });
     }
     i += count + 2;
   }

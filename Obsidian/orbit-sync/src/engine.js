@@ -1777,7 +1777,7 @@ class SyncEngine {
 
   async resolve({ stages, renames = [], ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
-    const allShas = [], paths = [...stages.keys()], renamed = new Set(renames.flatMap(r => [r.base, r.ours, r.theirs]));
+    const allShas = [], paths = [...stages.keys()], renamed = new Set(renames.flatMap(r => r.target ? [r.base, r.target] : [r.base, r.ours, r.theirs]));
     for (const [p, e] of stages) if (!renamed.has(p)) for (const k of [1, 2, 3]) if (e[k]?.sha) allShas.push(e[k].sha);
     const [blobCache, authOurs, authTheirs] = await Promise.all([
       allShas.length ? this.readBlobs(allShas) : new Map(), this.authorsFor(ours, paths, members), this.authorsFor(theirs, paths, members),
@@ -1820,13 +1820,36 @@ class SyncEngine {
     };
     const blob = async e => (!e ? null : blobCache.get(e.sha) ?? (await this.git.run(["cat-file", "blob", e.sha])).stdout);
     if (renames.length) {
-      const [left, right] = await Promise.all([this.treeEntries(ours, renames.map(r => r.ours)), this.treeEntries(theirs, renames.map(r => r.theirs))]);
+      const [left, right] = await Promise.all([this.treeEntries(ours, [...renamed]), this.treeEntries(theirs, [...renamed])]);
+      const verify = entry => {
+        if (!entry?.mode.startsWith("100")) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
+        return entry;
+      };
+      const collision = async (p, extra, rev) => {
+        if (!extra) return;
+        verify(extra);
+        const login = await author(rev, p);
+        let copy = copyPath(p, login, new Date(at));
+        for (let n = 2; touched.has(copy) || await this.present(tree, copy); n++) copy = copyPath(p, `${login}-${n}`, new Date(at));
+        await putEntry(copy, extra.mode, extra.sha);
+        const item = await record(p, { kind: "binary", copyPath: copy });
+        if (rev === ours) [item.oursLogin, item.theirsLogin] = [item.theirsLogin, item.oursLogin];
+      };
       for (const r of renames) {
-        const a = left.get(r.ours), b = right.get(r.theirs);
-        if (!a || !b) throw new SyncStop("blocked", "Orbit Sync could not verify both renamed files, so neither version was replaced.");
         await drop(r.base);
+        if (r.target) {
+          const movedHere = !left.has(r.base);
+          const a = verify(left.get(movedHere ? r.target : r.base)), b = verify(right.get(movedHere ? r.base : r.target));
+          const extra = verify((movedHere ? right : left).get(r.target));
+          await merge(r.target, await this.blobAt(`${mergeBase}:${r.base}`), await blob(a), await blob(b), a.mode);
+          await collision(r.target, extra, movedHere ? theirs : ours);
+          continue;
+        }
+        const a = verify(left.get(r.ours)), b = verify(right.get(r.theirs));
         await putEntry(r.ours, a.mode, a.sha);
         await putEntry(r.theirs, b.mode, b.sha);
+        await collision(r.ours, right.get(r.ours), theirs);
+        await collision(r.theirs, left.get(r.theirs), ours);
         if (![r.base, r.ours, r.theirs].some(p => derived(p) || diagnosticsPath(p) || deviceFile(p))) {
           await record(r.ours, { kind: "special", ...r, theirsPath: r.theirs });
         }
