@@ -168,3 +168,35 @@ test("failed review searches consume the five-minute focus interval for that acc
   await c.poll();
   assert.equal(calls, 5);
 });
+
+const publishedNote = (target = repo, path = "guide.md") => "---\norbit_published: " + target + ":docs/" + path + "@0123456789ab#4\n---\nGuide\n";
+
+test("Published settles after success and failure and updates pull badges without fetching or scanning again", async t => {
+  const pulls = [pullRequest(repo, 4)];
+  const h = await createViewEnv({ tab: "published", open: false, repos: { [repo]: { pulls } }, files: { "Projects/Demo/Guide.md": publishedNote() } });
+  t.after(() => h.close());
+  let scans = 0;
+  const scan = h.view.loadPublished.bind(h.view);
+  h.view.loadPublished = (...args) => { scans++; return scan(...args); };
+  const requests = () => h.fake.log.filter(entry => entry.path.endsWith("/pulls")).length;
+  h.view.onOpen();
+  await h.settle(35);
+  assert.equal(requests(), 1);
+  assert.equal(scans, 1);
+  assert.equal(h.view.published.rows[0].open, true);
+  pulls.pop();
+  await h.plugin.data.loadList({ repo, kind: "pulls", state: "open" });
+  await h.settle(35);
+  assert.equal(requests(), 2);
+  assert.equal(scans, 1);
+  assert.equal(h.view.published.rows[0].open, false);
+  h.plugin.changed("published");
+  await h.settle(35);
+  assert.equal(scans, 2);
+  assert.equal(requests(), 2);
+  h.fake.state.offline = true;
+  await h.view.refresh(true);
+  await h.settle(35);
+  assert.equal(scans, 3);
+  assert.ok(await h.settle(15) < 15);
+});
