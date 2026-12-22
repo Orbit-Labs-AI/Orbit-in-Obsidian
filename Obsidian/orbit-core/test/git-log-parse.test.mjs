@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import loader from "../../orbit-testkit/loader.cjs";
 
-const { parseLog, parseRaw, parseRawLog, parseFileLog, parseNumstat, diffGitPath, unquote, windowArgs, createCatFileParser } =
+const { parseLog, parseRaw, parseRawLog, parseFileLog, diffGitPath, unquote, windowArgs, createCatFileParser } =
   loader.createSandbox({}).source("orbit-core/node/git-log-parse.js");
 
 describe("recorded Git output", () => {
@@ -32,12 +32,13 @@ describe("recorded Git output", () => {
     assert.deepEqual(commit.parents, [first]);
     assert.equal(commit.message, "Move\n\nAssisted-by: Bot\n");
     assert.deepEqual(commit.paths, [moved]);
-    const [file] = parseFileLog(header + "Move\0Assisted-by: Bot\n\0" + paths);
+    const stats = `\n3\t4\tElsewhere.md\0\n0\t0\t\0${rename}`;
+    const [file] = parseFileLog(header + "Move\0Assisted-by: Bot\n\0" + stats, new Map([[sha, moved]]));
     assert.equal(file.subject, "Move");
     assert.equal(file.assisted, true);
     assert.equal(file.oldPath, moved.oldPath);
     assert.equal(file.path, moved.path);
-    assert.deepEqual(parseNumstat(`\0ORBIT//COMMIT\0${sha}\0\n0\t0\t\0${rename}`).get(sha), { added: 0, removed: 0 });
+    assert.deepEqual([file.added, file.removed], [0, 0]);
   });
 
   it("decodes quoted UTF-8 paths with either setting of core.quotepath", () => {

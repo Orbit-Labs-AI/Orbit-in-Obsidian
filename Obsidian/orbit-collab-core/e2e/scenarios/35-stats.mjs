@@ -85,7 +85,7 @@ async function windowWidth(host, width) {
 
 export default {
   name: 'stats', fixture: 'teamhub', devices: ['maint'], timeout: 900000,
-  title: 'Statistics dashboard: no tile spinner after Orbit Sync, Projects or Identity reloads, one end state after quick range clicks, a load that never answers ends with Retry, and the heatmap keeps its data through a resize',
+  title: 'The statistics dashboard recovers from plugin reloads, rapid range changes, resizing and stalled loads',
   async run(ctx) {
     const host = ctx.hosts.maint;
     await waitSynced(host);

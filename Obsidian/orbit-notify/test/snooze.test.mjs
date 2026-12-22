@@ -80,7 +80,7 @@ describe("a to-do that the member put off", () => {
     await team.clock.advance(MINUTE);
     await team.clock.until(desk.plugin.snooze(TASK.id, HOUR));
     await team.clock.advance(MINUTE);
-    desk.plugin.markTodos([TASK.id], true, { quiet: true });
+    desk.plugin.markTodos([TASK.id], true, { quiet: true, actor: desk.login });
     await team.clock.advance(HOUR);
     assert.equal(desk.banners.length, 1);
   });
