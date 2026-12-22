@@ -1,0 +1,23 @@
+{
+  "name": "orbit-testkit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test parts for Orbit in Obsidian Team: loader, clock, disk, schedule, crash, Git, devices, DOM, Obsidian, network and contracts",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git",
+    "directory": "Obsidian/orbit-testkit"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./*": "./*"
+  },
+  "scripts": {
+    "test": "node ../orbit-collab-core/test/run-suites.mjs orbit-testkit"
+  }
+}
