@@ -28,7 +28,7 @@ const SPECS = {
   "workspace.scan": "",
   "workspace.canvas": "ids title",
   "document.create": "path content authorship",
-  "document.update": "path patch expectedHash",
+  "document.update": "path patch expectedHash policyRevision",
   "document.author": "path member",
   "document.authors": "path add remove set",
   "document.owner": "path to",

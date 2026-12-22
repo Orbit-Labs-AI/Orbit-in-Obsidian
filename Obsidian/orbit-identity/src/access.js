@@ -201,7 +201,10 @@ class AccessHost {
       const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(p));
       const login = actor === undefined ? this.plugin.getActor() : actor;
       const verdict = access.can(this.context(), login, action, p, { doc: targetDoc, to });
-      if (verdict.reason === "document" && targetDoc?.state === "loading") return { ...verdict, reason: "loading", enforced: true };
+      if (verdict.reason === "document" && targetDoc?.state === "loading") {
+        if (targetDoc.waitingForAdmins && !verdict.enforced) return verdict;
+        return { ...verdict, reason: "loading", enforced: true };
+      }
       if (verdict.reason !== "folder" || to || this.plugin.settingsTrusted === false || !["edit", "create"].includes(action)) return verdict;
       const { boardPageExempt, memberRootOf } = require("../../orbit-core/collab/board-page");
       const team = { memberRoot: memberRootOf(this.plugin.settings), members: this.plugin.getMembers?.() };
