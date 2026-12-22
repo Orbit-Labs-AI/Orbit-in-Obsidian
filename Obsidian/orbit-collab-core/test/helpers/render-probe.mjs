@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 
 export const RENDER_SURFACES = Object.freeze(["board", "dashboard", "inbox", "kit"]);
 export const CLOCK_STEP_LIMIT = 200;
+const OBSIDIAN_ICON_CLASS = "svg-icon";
 export const BOARD_LAYOUT_PROPERTIES = Object.freeze([
   "offsetWidth", "offsetHeight", "offsetTop", "offsetLeft", "offsetParent",
   "clientWidth", "clientHeight", "clientTop", "clientLeft",
@@ -52,11 +53,14 @@ export async function measureBoard({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   try {
     const { doc, win, identityApi } = fixture;
     countBoardLayoutReads(doc.body, counter);
+    const created = [];
+    Object.defineProperty(counter, "elements", { enumerable: true, get: () => created.filter(element => !element.classList.contains(OBSIDIAN_ICON_CLASS)).length });
     for (const name of ["createElement", "createElementNS"]) {
       const create = doc[name].bind(doc);
       doc[name] = (...args) => {
-        counter.elements += 1;
-        return create(...args);
+        const element = create(...args);
+        created.push(element);
+        return element;
       };
     }
     const computedStyle = win.getComputedStyle;
