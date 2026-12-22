@@ -1356,9 +1356,11 @@ class SyncEngine {
     try { await this.tips(repo); } catch {}
     this.markSelfWrite(changed, 2000);
     try {
-      await this.verifyPulledObsidian(changed, before);
-      try { await this.settleHeld(held, session); }
-      finally { await this.settleEditors(session, before, held); }
+      try { await this.verifyPulledObsidian(changed, before); }
+      finally {
+        try { await this.settleHeld(held, session); }
+        finally { await this.settleEditors(session, before, held); }
+      }
       if (changed.length) {
         if (this.privateSeen && (!this.privateDue || this.privateRetryAt) && pull.deleted.length) { this.privateDue = true; this.privateRetryAt = 0; }
         await this.hooks.afterIntegrate?.({ changed, before, after, added: pull.added, modified: pull.modified, deleted: pull.deleted, git: this.git });
@@ -1489,7 +1491,10 @@ class SyncEngine {
           }
           if (finished && last) for (const conflict of last.conflicts) records.push({ path: p, conflict, theirs });
           else if (!finished && changed) await this.deferEditorMerge(p, before);
-        } catch (err) { this._log("warn", "sync.editor-merge-failed", { path: p, error: String(err?.name || "Error") }); }
+        } catch (err) {
+          this._log("warn", "sync.editor-merge-failed", { path: p, error: String(err?.name || "Error") });
+          await this.deferEditorMerge(p, before).catch(() => {});
+        }
       }
       if (records.length) await this.recordEditorConflicts(records, at);
     } finally { try { session.holdReload?.(false); } catch {} try { session.close?.(); } catch {} }

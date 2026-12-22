@@ -413,3 +413,42 @@ describe("a pull while somebody else works in the same repository", () => {
     assert.deepEqual(commitsBy(team, "bob"), ["mine.md"]);
   });
 });
+
+describe("a note that is open during a pull takes the team's change", () => {
+  const SETTINGS = ".obsidian/app.json", NOTE = "team/a.md", OLD = "first\n\nlast\n";
+  const busy = () => { throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); };
+
+  for (const [when, { verifyObsidian, read = value => value, state }] of Object.entries({
+    "also when the pulled settings cannot be checked": { verifyObsidian: busy, state: "error" },
+    "also when the note cannot be read at the first try": { read: (value, count) => (count === 1 ? busy() : value), state: "synced" },
+  })) {
+    it(`${when}, and its old text never goes back to the team`, async t => {
+      const opened = [], closed = [];
+      let typed = OLD, reads = 0;
+      const hooks = device => ({
+        verifyObsidian,
+        saveEditors: () => { if (device.text(NOTE) !== typed) device.write(NOTE, typed); },
+        editors: async list => {
+          if (!(await list()).includes(NOTE)) return null;
+          opened.push(NOTE);
+          return {
+            paths: [NOTE], composing: () => [], holdReload() {}, close: () => closed.push(NOTE),
+            read: async () => read({ text: typed, seen: [], base: OLD }, reads += 1),
+            write: async (name, text) => { typed = text; device.write(name, text); return true; },
+          };
+        },
+      });
+      const team = await createTeam(t, { devices: ["bob"], files: { ...START, [NOTE]: OLD, [SETTINGS]: "{}\n" }, hooks }), bob = team.device("bob");
+      await bob.sync();
+      team.lab.push("maint", { [NOTE]: "first by the team\n\nlast\n", [SETTINGS]: "{\"a\":1}\n" });
+      bob.faults.after("git merge", {}, () => { typed = "first\n\nlast by bob\n"; });
+      await bob.sync("timer");
+      assert.equal(bob.status().state, state, bob.status().detail);
+      await bob.sync("manual");
+      await bob.sync("manual");
+      assert.equal(typed, "first by the team\n\nlast by bob\n");
+      assert.equal(teamsText(team, NOTE), typed);
+      assert.deepEqual(closed, opened, "every editor session ends");
+    });
+  }
+});
