@@ -379,7 +379,14 @@ test("state-change news: a pull request of the member's that is approved, fails 
   entity = { ...entity, author: "bob", number: 6, state: "merged" };
   again.observe({ reason: "items", keys: ["o/r#6"] });
   assert.equal(again.newsRows().length, 3, "other people's pull requests are not the member's news");
+  now += 14 * 24 * 60 * 60 * 1000;
+  assert.equal(again.newsRows().length, 1, "the merge is exactly fourteen days old");
+  now += 1;
+  assert.equal(again.newsRows().length, 0, "a quiet project still ages out");
   again.dispose();
+  const later = createCollab({ plugin, now: () => now });
+  assert.equal(later.newsRows().length, 0, "restarting cannot bring expired news back");
+  later.dispose();
 });
 
 test("B-x-projects-product-05: Create a task writes a neutral title and a live card link, never the GitHub title, and does not file the same item twice", async () => {
@@ -412,6 +419,24 @@ test("B-x-projects-product-05: Create a task writes a neutral title and a live c
   } finally {
     plugin.onunload();
   }
+});
+
+test("linked notes distinguish GitHub, Enterprise origins and unrelated services even in one folder", async () => {
+  const app = createMockApp({ files: {
+    "Docs/Public.md": "https://github.com/o/r/issues/1",
+    "Docs/Alias.md": "http://www.github.com/O/R/pull/1/files",
+    "Docs/Enterprise.md": "https://git.example.org:8443/o/r/pull/1",
+    "Docs/Other.md": "https://git.example.org/o/r/issues/1",
+    "Docs/Unrelated.md": "https://other.example.org/o/r/issues/1",
+  } });
+  const plugin = { app, settings: { apiBase: "https://api.github.com" } };
+  const links = createLinks({ plugin });
+  const project = { folder: "Docs", repo: "o/r" };
+  const paths = async item => (await links.notesFor(project, item)).map(row => row.path);
+  assert.deepEqual(await paths({ url: "https://github.com/o/r/issues/1" }), ["Docs/Alias.md", "Docs/Public.md"]);
+  plugin.settings.apiBase = "https://git.example.org:8443/api/v3";
+  assert.deepEqual(await paths({ number: 1 }), ["Docs/Enterprise.md"]);
+  assert.deepEqual(await paths({ url: "https://git.example.org:8443/o/r/pull/1" }), ["Docs/Enterprise.md"]);
 });
 
 test("linked tasks match the item's reference exactly, and linked notes come from the project folder, read again only when a note changed", async () => {
@@ -543,10 +568,9 @@ test("the repository's default branch state loads with conditional requests, ans
   states.dispose();
   const restarted = createRepoStates({ plugin, now: () => now });
   assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure");
-  plugin.data.status = () => ({ offline: true, rate: {} });
-  calls.length = 0;
-  await restarted.load("o/r", { background: true });
-  assert.equal(calls.length, 0, "background loads wait while offline");
+  data.client = async () => { throw Object.assign(new Error("Offline"), { code: "offline" }); };
+  await assert.rejects(restarted.load("o/r", { background: true }), { code: "offline" });
+  assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure", "a load that GitHub does not answer leaves the stored state");
 });
 
 test("B-projects-14: a stored expected login with characters outside GitHub's login syntax is dropped", () => {

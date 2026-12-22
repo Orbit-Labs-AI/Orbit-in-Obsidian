@@ -17,7 +17,8 @@ const compiledFactories = new Map();
 const resolvedSpecifiers = new Map();
 let compiledFactoryCount = 0;
 
-const reachedFiles = () => (globalThis[REACHED_KEY] ??= new Set());
+const reached = new Set();
+const reachedFiles = () => reached;
 
 function isFile(candidate) {
   try {

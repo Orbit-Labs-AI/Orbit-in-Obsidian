@@ -25,6 +25,7 @@ module.exports = Object.assign({}, require("./common"), {
   "Previous month": "上个月",
   "Next month": "下个月",
   "Press Enter to set": "按 Enter 确认",
+  "Press Enter to confirm the new name or Escape to cancel.": "按 Enter 确认新名称，按 Esc 取消。",
   "Unrecognized date": "无法识别该日期",
   "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
   "Subtask of {title}": "父任务：{title}",

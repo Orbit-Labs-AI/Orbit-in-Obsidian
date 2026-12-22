@@ -344,14 +344,19 @@ function sideState(snapshot, plugin, task) {
   return ref ? { writable: false, reason: ref.text } : { writable: true, reason: "" };
 }
 
+function keptRelation(snapshot, plugin, task) {
+  const title = plainTitleOf(task);
+  return isQuarantinedTask(snapshot, task) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title })
+    : t("Stored on “{title}” and cannot be removed: {reason}", { title, reason: sideState(snapshot, plugin, task).reason });
+}
+
 function relatedLinkState(snapshot, plugin, record, otherId) {
   const other = taskIndexOf(snapshot?.tasks)?.byId.get(otherId) || null;
   const fromHas = Boolean((record?.values?.related || []).includes(otherId)), toHas = Boolean((other?.values?.related || []).includes(record?.id));
   const fromSt = sideState(snapshot, plugin, record), toSt = sideState(snapshot, plugin, other);
   if ((fromHas && fromSt.writable) || (toHas && toSt.writable)) return { canRemove: true, reason: "", other, fromHas, toHas };
   const reason = (!other || (!fromHas && !toHas)) ? t("Stored on an unavailable task and cannot be removed here.")
-    : isQuarantinedTask(snapshot, other) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title: plainTitleOf(other) })
-    : !toSt.writable ? t("Stored on “{title}” and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toSt.reason }) : fromSt.reason;
+    : !toSt.writable ? keptRelation(snapshot, plugin, other) : fromSt.reason;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
 
@@ -396,6 +401,7 @@ async function addRelation(plugin, kind, from, to) {
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to)?.values.parentId || "");
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.includes(from) ? l : [...l, from]);
+  if (relatedTasks(snap, find(from)).includes(to)) return false;
   const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && sideState(snap, plugin, find(id)).writable) || [];
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
   return editRelation(plugin, store, "related", l => l.includes(other) ? l : [...l, other]);
@@ -411,11 +417,12 @@ async function removeRelation(plugin, kind, from, to) {
     if (ref) throw new Error(ref.reason);
     return false;
   }
-  const editable = [], refused = [];
-  for (const [id, peer] of storing) { const s = sideState(snap, plugin, find(id)); (s.writable ? editable : refused).push(s.writable ? [id, peer] : s.reason); }
-  if (!editable.length) throw new Error(refused[0] || t("You do not have permission to edit this item."));
-  let changed = false;
-  for (const [id, peer] of editable) if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+  let changed = false, kept = "";
+  for (const [id, peer] of storing) {
+    if (!sideState(snap, plugin, find(id)).writable) kept ||= keptRelation(snap, plugin, find(id));
+    else if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+  }
+  if (kept) throw new Error(kept);
   return changed;
 }
 

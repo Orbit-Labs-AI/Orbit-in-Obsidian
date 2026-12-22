@@ -76,8 +76,12 @@ test("DiagramsPlugin patches file-menu Copy image for SVG/WebP, skips PNG, and r
     zoomBtns[4].dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
     assert.equal(copiedTarget, svg);
     modal.close();
-
+    const open = new FullView(plugin, svg);
+    open.open();
+    assert.ok(open.contentEl.children.length > 0);
     plugin.onunload();
+    assert.equal(open.contentEl.children.length, 0, "unload closes an open full-size diagram");
+    assert.ok(!open.cancelFit, "a closed dialog does not keep a frame scheduled");
     assert.equal(notices.length, 0);
   } finally {
     restoreGlobals();

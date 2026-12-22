@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { readableError } = require("../runtime/error-text.js");
+const { memberError, readableError } = require("../runtime/error-text.js");
 const { requestRefusal } = require("../runtime/request-errors.js");
 const { configureI18n, resetCatalogs } = require("../runtime/i18n.js");
 
 const system = (code, message) => Object.assign(new Error(message), { errno: -13, syscall: "open", code });
-const use = language => configureI18n({ language, catalogs: [{ "Choose a label.": "请选择标签。" }] });
+const use = language => configureI18n({ language, catalogs: [{ "Choose a label.": "请选择标签。", "Only maintainers can bind a project folder.": "只有维护者可以绑定项目文件夹。", "Connect GitHub first.": "请先连接 GitHub。" }] });
 
 afterEach(() => { configureI18n({ language: "zh-CN" }); resetCatalogs([]); });
 
@@ -16,7 +16,7 @@ describe("orbit-core runtime/error-text: what of an error a member can read", ()
   it("a message of the catalogs is shown translated, and text that was already translated is shown as it is, also with a code", () => {
     use("zh-CN");
     assert.equal(readableError(new Error("Choose a label.")), "请选择标签。");
-    assert.equal(readableError(new Error("发布在“提交”这一步停下。")), "发布在“提交”这一步停下。");
+    assert.equal(readableError(memberError("发布在“提交”这一步停下。")), "发布在“提交”这一步停下。");
     assert.equal(readableError(requestRefusal("只有维护者可以绑定项目文件夹。", "FORBIDDEN")), "只有维护者可以绑定项目文件夹。");
     assert.equal(readableError("请先连接 GitHub。"), "请先连接 GitHub。");
   });
@@ -31,12 +31,22 @@ describe("orbit-core runtime/error-text: what of an error a member can read", ()
     }
   });
 
-  it("text without a translation is not shown in a Chinese interface, and is shown in an English one", () => {
+  it("an uncatalogued exception is hidden in both languages unless the caller supplies a member message", () => {
     use("zh-CN");
     assert.equal(readableError(new Error("Destination file already exists!")), "");
     use("en");
-    assert.equal(readableError(new Error("Destination file already exists!")), "Destination file already exists!");
+    assert.equal(readableError(new Error("Destination file already exists!")), "");
+    assert.equal(readableError(memberError("Destination file already exists!")), "Destination file already exists!");
     assert.equal(readableError(new Error("Choose a label.")), "Choose a label.");
+  });
+
+  it("neither the interface language nor a Chinese folder makes arbitrary error text safe to display", () => {
+    for (const locale of ["zh-CN", "en"]) {
+      use(locale);
+      for (const message of ["Could not parse /private/客户/plan.json", "无法处理 C:\\Users\\reader\\draft.md", "Unexpected server response: internal failure"]) {
+        assert.equal(readableError(new Error(message)), "");
+      }
+    }
   });
 
   it("nothing readable gives an empty text", () => {

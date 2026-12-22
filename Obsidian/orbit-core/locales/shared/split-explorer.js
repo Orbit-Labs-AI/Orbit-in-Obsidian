@@ -1,6 +1,13 @@
 "use strict";
 
 module.exports = {
+  "{path} was moved, removed or replaced in the meantime, so nothing was done to it.": "{path} 刚刚被移动、删除或替换，这次没有动它。",
+  "Could not finish pasting. Your original files are safe.": "粘贴未完成，原文件仍在。",
+  "The path is invalid, so no file was created.": "路径无效，未创建文件。",
+  "The old section property was not added. Use a section rule instead.": "没有补写旧的分区属性，请改用分区规则。",
+  "An exact path rule overrides an existing section property.": "指定完整路径的规则优先于笔记里已有的分区属性。",
+  "Split View reads this property on older notes but saves section changes in rules.": "分区视图仍读取旧笔记中的这个属性，改分区时只保存规则。",
+  "Sync interrupted the save. The shared rules are unchanged; try again after syncing.": "同步中断了保存，未改动共享规则，请在同步结束后重试。",
   "Skipped damaged entries in {path}; the rest of the history is still available.": "已跳过 {path} 里损坏的记录，其他历史记录仍可使用。",
   "Moved {path}, but some links could not be updated.": "已移至 {path}，但部分链接未能更新。",
   "The change stopped and its completed steps were reversed. You can try again.": "操作中断，已退回本次完成的步骤，可以重试。",

@@ -604,7 +604,7 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   await assert.rejects(f.service.updateTask(a.id, { priority: "urgent" }, { expectedHeads: latestHeadsA }), /Task changed after display/);
 });
 
-test("S4-03: bilateral related persistence across edits, owner/quarantined safety, and archived/deleted cleanup", async () => {
+test("a relation is stored on the task that was edited, goes from both tasks where an earlier build stored it twice, and drops archived and deleted tasks", async () => {
   const f = createServiceFixture();
   const a = await f.service.createTask({ title: "Alice Task", assignees: ["alice"] });
   f.as("bob");
@@ -614,8 +614,9 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
 
   await f.service.updateTask(a.id, { related: [b.id] }, { expectedHeads: a.heads });
   assert.deepEqual(f.service.get(a.id).values.related, [b.id]);
-  assert.deepEqual(f.service.get(b.id).values.related, [a.id]);
+  assert.deepEqual([f.service.get(b.id).values.related || [], f.service.get(b.id).relatedIds], [[], [a.id]]);
 
+  await f.service.updateTask(b.id, { related: [a.id] }, { expectedHeads: f.service.get(b.id).heads });
   await f.service.updateTask(a.id, { related: [] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, []);
   assert.deepEqual(f.service.get(b.id).values.related, []);

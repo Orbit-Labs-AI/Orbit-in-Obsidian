@@ -1,4 +1,15 @@
 {
+  "plugin-private-read": {
+    "orbit-projects/src/plugin.js": [
+      "reads local of orbit-sync",
+      "reads splitActive of orbit-split-explorer"
+    ]
+  },
+  "registry-key-owner": {
+    "orbit-projects/src/plugin.js": [
+      "Symbol.for(\"orbit.shared.v1\")"
+    ]
+  },
   "view-writes-data-json": {
     "orbit-projects/src/workspace-view.js": [
       "plugin.connect("

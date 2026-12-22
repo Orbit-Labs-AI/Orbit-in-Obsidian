@@ -71,8 +71,12 @@ class MemberFolders {
     return a;
   }
   excl() { return [...(this.plugin.workspaceService.scope?.excludedFolders || []), ...(this.plugin.settings?.excludedFolders || [])]; }
+  assertActor(a) { if (this.actor() !== a) die(t("Identity changed before the member-folder operation.")); }
   guard(a, p, file = false) {
-    if (this.actor() !== a) die(t("Identity changed before the member-folder operation."));
+    this.assertActor(a);
+    this.checkPath(p, file);
+  }
+  checkPath(p, file = false) {
     this.plugin.validateNotePath(file ? (/\.md$/i.test(p) ? p : `${p}.md`) : `${p}/orbit-check.md`);
     if (!inStore(p) && (this.app.metadataCache?.isUserIgnored?.(p) || this.excl().some(f => under(p, f)))) {
       die(t("A member-folder path is excluded by the shared scope: {path}", { path: p }));
@@ -123,8 +127,12 @@ class MemberFolders {
     }
   }
   async readMap(a, l) {
+    this.assertActor(a);
+    return this.bindingMap(l);
+  }
+  async bindingMap(l) {
     const p = `${MAP_ROOT_OF()}/${l}.json`;
-    this.guard(a, p, true);
+    this.checkPath(p, true);
     const f = await this.lookup(p);
     if (!f) return { path: p, file: null, raw: "", map: null };
     if (isDir(f)) die(E.map());
@@ -167,7 +175,13 @@ class MemberFolders {
     return f;
   }
   async bound(p, m, k) {
-    try { const v = this.app.vault; return Boolean(isDir(v.getAbstractFileByPath(p)) && await this.mkOk(v.getAbstractFileByPath(`${p}/${MARKER}`), m, k)); } catch { return false; }
+    if (hiddenPath(p) || inStore(p)) return false;
+    try {
+      const v = this.app.vault, marker = `${p}/${MARKER}`;
+      this.checkPath(p);
+      this.checkPath(marker, true);
+      return Boolean(isDir(v.getAbstractFileByPath(p)) && await this.mkOk(v.getAbstractFileByPath(marker), m, k));
+    } catch { return false; }
   }
   syncT(fr, to) {
     const ws = this.plugin.workspaceService;
@@ -175,9 +189,10 @@ class MemberFolders {
     ws.personalPaths?.add(`${to}/${TASK}`);
     if (fr) ws.schedule?.();
   }
-  async locate(a, st, k) {
+  async boundPath(st, k) {
     const e = st.map?.folders?.[k];
-    if (!e?.path || e.pending || await this.bound(e.path, st.map, k)) return;
+    if (!e?.path || e.pending) return "";
+    if (await this.bound(e.path, st.map, k)) return e.path;
     const fd = [];
     for (const f of this.app.vault.getFiles?.() || []) {
       if (f.name !== MARKER || hiddenPath(f.path)) continue;
@@ -185,12 +200,25 @@ class MemberFolders {
       if (d && await this.bound(d, st.map, k)) fd.push(d);
     }
     if (fd.length > 1) die(t("Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying."));
-    if (!fd.length) return;
-    await this.owned(a, fd[0], st.map, k);
+    return fd[0] || "";
+  }
+  async taskFile(login) {
+    if (!validLogin(login)) return null;
+    const st = await this.bindingMap(login), folder = await this.boundPath(st, "member");
+    if (!folder) return null;
+    const p = `${folder}/${TASK}`;
+    try { this.checkPath(p, true); } catch { return null; }
+    const file = this.app.vault.getAbstractFileByPath(p);
+    return file?.extension === "md" ? file : null;
+  }
+  async locate(a, st, k) {
+    const folder = await this.boundPath(st, k), e = st.map?.folders?.[k];
+    if (!folder || folder === e.path) return;
+    await this.owned(a, folder, st.map, k);
     const bef = e.path;
-    e.path = fd[0];
+    e.path = folder;
     await this.save(a, st);
-    if (k === "member") this.syncT(bef, fd[0]);
+    if (k === "member") this.syncT(bef, folder);
   }
   tOf(k, e, des, lbl, l) {
     if (!e?.path) return des[`${k}Folder`];
