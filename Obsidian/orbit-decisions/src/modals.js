@@ -281,8 +281,8 @@ class CreateDecisionModal extends Modal {
     this.opened = true;
     this.draft ||= this.newDraft();
     this.scope?.register?.(["Mod"], "Enter", () => { this.submit(true); return false; });
-    this.identityRef = this.app.workspace?.on?.("orbit-identity:changed", () => this.show());
-    this.show();
+    this.buildForm(this.draft.creation.typed);
+    this.authorOnly = require("../../orbit-core/collab/open-draft").showToAuthor(this, { actor: () => P.provider(this.app)?.getActor(), author: this.actor, head: () => this.hero });
   }
 
   newDraft() {
@@ -293,23 +293,8 @@ class CreateDecisionModal extends Modal {
     return draft;
   }
 
-  show() {
-    const account = P.provider(this.app)?.getActor(), own = account ? account === this.actor : this.own !== false;
-    if (this.createdId || this.own === own) return;
-    this.readForm();
-    closeModal(this);
-    this.own = own;
-    this.form = null;
-    if (own) { this.buildForm(this.draft.creation.typed); return; }
-    openHero(this, ["orbit-decisions-create-modal"], "New decision");
-    el(this.contentEl, "p", "od-note", t("Another account started this decision. Its text is kept here and comes back with that account."), { role: "status" });
-    const foot = el(this.contentEl, "footer", "orbit-ui-modal-footer");
-    spacer(foot);
-    kb(foot, "Close", () => this.close(), "q");
-  }
-
   buildForm(f) {
-    const d = this.defaults, hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
+    const d = this.defaults, hero = this.hero = openHero(this, ["orbit-decisions-create-modal"], d.taskId ? "Propose a decision" : "New decision");
     const where = this.source?.path ? t(this.source.replace ? "Replaces the selected list in {path}" : "Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : d.taskId ? t("Linked to the task “{title}”", { title: d.title || t("Untitled task") }) : "";
     if (where) el(hero, "p", "orbit-ui-meta", where);
@@ -366,7 +351,6 @@ class CreateDecisionModal extends Modal {
     this.openButton = kb(foot, "Start voting", null, "p", "", "start-voting");
     this.openButton.type = "submit";
     this.summarize();
-    if (this.busy) this.setBusy(true);
     this.titleInput.focus();
   }
 
@@ -430,7 +414,7 @@ class CreateDecisionModal extends Modal {
   }
 
   submit(open) {
-    if (this.busy || this.createdId || !this.form) return;
+    if (this.busy || this.createdId || !this.form || this.authorOnly.away) return;
     this.openNow = open;
     void this.plugin.guard(() => busy(open ? this.openButton : this.createButton, () => this.create(), {
       onSlow: () => report(this.feedback, t("Still saving…"), "info"),
@@ -448,6 +432,7 @@ class CreateDecisionModal extends Modal {
       const id = newId();
       const record = await require("./owner-gate").writeNewDecision(this.plugin, api, this.actor, id, def, this.source?.assertCurrent);
       this.createdId = id;
+      this.authorOnly?.end();
       this.finish(record);
       if (!this.opened || !this.plugin.active) {
         U.showToast({
@@ -494,7 +479,7 @@ class CreateDecisionModal extends Modal {
     this.readForm();
     this.opened = false;
     this.form = null;
-    if (this.identityRef) this.app.workspace.offref?.(this.identityRef);
+    this.authorOnly?.end();
     closeModal(this);
     if (!this.busy) this.leave();
     try { restore?.focus?.(); } catch {}

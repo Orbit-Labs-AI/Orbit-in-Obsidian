@@ -585,7 +585,7 @@ class AccessHost {
 }
 
 class AccessModal extends OrbitModal {
-  constructor(host, p) { super(host.plugin); Object.assign(this, { host, path: p, tab: "rules" }); }
+  constructor(host, p) { super(host.plugin); Object.assign(this, { host, path: p, tab: "rules", drafts: {} }); }
   get folder() { return Array.isArray(this.app.vault.getAbstractFileByPath(stripSlash(this.path))?.children) || this.path.endsWith("/"); }
   get key() { const bare = stripSlash(this.path); return this.folder ? `${bare}/` : bare; }
   onOpen() {
@@ -656,9 +656,16 @@ class AccessModal extends OrbitModal {
     const footer = this.contentEl.querySelector(":scope > .orbit-ui-modal-footer");
     if (footer) this.contentEl.appendChild(footer);
   }
+  draftOf(own) {
+    const saved = { owners: own?.owners || [], editors: own?.editors || undefined, duty: own?.duty || "" };
+    const kept = this.drafts[this.plugin.getActor()] ||= { base: saved, draft: { ...saved } }, { base, draft } = kept;
+    const meaning = value => JSON.stringify(Array.isArray(value) ? [...value].sort() : typeof value === "string" ? value.trim() : value);
+    for (const field of Object.keys(saved)) if ([base, saved].some(rule => meaning(rule[field]) === meaning(draft[field]))) draft[field] = saved[field];
+    kept.base = saved;
+    return draft;
+  }
   renderEditor(own, members) {
-    const box = this.section(own ? t("Rule for this place") : t("Add a rule for this place"));
-    const draft = { owners: [...(own?.owners || [])], editors: own?.editors ? [...own.editors] : undefined, duty: own?.duty || "" };
+    const box = this.section(own ? t("Rule for this place") : t("Add a rule for this place")), draft = this.draftOf(own);
     const mkRow = (field, text) => {
       const r = div(box, "orbit-access-line", undefined, { "data-field": field });
       span(r, "orbit-ui-field-label", text);

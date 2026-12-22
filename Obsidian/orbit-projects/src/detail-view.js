@@ -85,7 +85,7 @@ class ItemPanel {
     const { Setting } = require("obsidian");
     let val = "";
     const check = require("./actions").actionGuard(this.view.plugin);
-    dialog(this.view.app, {
+    require("./own-dialog").ownDialog(this.view.plugin, {
       title, size: "narrow", cancel: true,
       primary: { label: t("Apply"), action: "apply", run: () => this.checkSession() && check() && onSubmit(val.trim()) },
       onOpen: h => { new Setting(h.body).setName(title).addText(c => c.setPlaceholder(placeholder).onChange(v => { val = v; })); },
