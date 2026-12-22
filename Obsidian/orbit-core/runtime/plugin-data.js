@@ -1,6 +1,6 @@
 "use strict";
 
-const { t, registerCatalogs } = require("./i18n");
+const { t, registerCatalogs } = require("../runtime/i18n");
 const { errorFields } = require("./error-fields");
 const { reportRecord } = require("./report");
 

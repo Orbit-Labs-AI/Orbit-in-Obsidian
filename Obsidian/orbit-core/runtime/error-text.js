@@ -1,6 +1,6 @@
 "use strict";
 
-const { t, language, hasTranslation } = require("./i18n");
+const { t, language, hasTranslation } = require("../runtime/i18n");
 
 const PROGRAM_ERRORS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "URIError", "EvalError"]);
 const SYSTEM_MESSAGE = /^E[A-Z0-9]+: /;
