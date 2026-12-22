@@ -1,6 +1,8 @@
 "use strict";
 
-const { bare, plain } = require("./note-text");
+const { getCapability } = require("../runtime/capabilities");
+const { t } = require("../runtime/i18n");
+const { bare, plain, withoutMark } = require("./note-text");
 
 const OPEN_NOTE_CHANGED = "This note changed a moment ago. Try again in a moment.";
 const ROUNDS = 20;
@@ -9,10 +11,13 @@ const cutShort = new WeakMap();
 const shownText = view => typeof view.getViewData === "function" ? view.getViewData() : view.editor?.getValue?.();
 const styleOf = raw => ({ bom: raw.startsWith("\uFEFF"), crlf: raw.includes("\r\n") });
 const inStyle = (text, { bom, crlf }) => (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+const inFile = (raw, text) => (text === plain(raw) ? raw : inStyle(text, styleOf(raw)));
 const textOf = view => plain(view.getViewData());
 const showing = (view, file) => Boolean(file) && view?.file === file && typeof view.lastSavedData === "string" && typeof view.getViewData === "function";
-const panesOf = (app, file) => app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => showing(view, file));
+const panesOf = (app, file) => (app.workspace?.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view).filter(view => showing(view, file));
+const holdsNothing = view => !view.saving && !view.dirty && textOf(view) === plain(view.lastSavedData);
 const isTorn = (found, { was, wanted }) => found !== was && found !== wanted && wanted.startsWith(found.replace(/\uFFFD+$/, ""));
+const noteChanged = () => Object.assign(new Error(t(OPEN_NOTE_CHANGED)), { code: "CONFLICT" });
 
 function takenIn(view, text) {
   const now = view.getViewData(), same = plain(now) === text;
@@ -29,28 +34,32 @@ const showInPane = (view, text) => require("./pane-text").showText(view, text);
 async function meet(app, file, { join = savedAlone, show = showInPane, keep = null } = {}) {
   const { path } = file;
   for (let round = 0; round < ROUNDS; round++) {
-    let met = null, open = [], shown = [], writing = false;
+    let met = null, open = [], shown = [], writing = false, takeBack = null;
     try {
       await app.vault.process(file, found => {
         if (file.path !== path) return found;
         const cut = cutShort.get(file), torn = cut && isTorn(found, cut) ? cut : null, raw = torn ? torn.was : found;
-        const panes = [...new Set(panesOf(app, file))], out = join(raw, panes, torn?.wanted);
+        const panes = [...new Set(panesOf(app, file))], out = join(raw, panes, torn?.kept);
         met = { answer: "changed", style: styleOf(raw) };
         open = out?.open || [];
         if (!out || open.length) return found;
-        const { text } = out, same = text === plain(raw), next = same ? raw : inStyle(text, met.style), base = bare(raw);
+        const { text, whole = inFile(raw, text), kept = text } = out, base = bare(raw), isTyped = shown => shown !== plain(raw);
         shown = panes.map(pane => {
           const level = show(pane, text, base);
           if (level && plain(pane.data) !== text) pane.loadFrontmatter?.(text);
-          Object.assign(pane, { data: pane.getViewData() }, level ? { lastSavedData: base, dirty: !same } : {});
+          Object.assign(pane, { data: pane.getViewData() }, level ? { lastSavedData: base, dirty: isTyped(text) } : {});
           return [pane, level ? text : textOf(pane)];
         });
-        Object.assign(met, { answer: same ? "clean" : "saved", text });
-        writing = next !== found;
-        if (writing) cutShort.set(file, { was: raw, wanted: next });
-        return next;
+        if (kept !== text) takeBack = pane => { if (textOf(pane) === text && show(pane, kept, base)) pane.dirty = isTyped(kept); };
+        Object.assign(met, { answer: whole === raw ? "clean" : "saved", text });
+        writing = whole !== found;
+        if (writing) cutShort.set(file, { was: raw, wanted: whole, kept });
+        return whole;
       });
-    } catch (error) { throw Object.assign(error, { cut: writing }); }
+    } catch (error) {
+      if (writing && takeBack) for (const [pane] of shown) if (showing(pane, file)) takeBack(pane);
+      throw Object.assign(error, { cut: writing });
+    }
     if (!met) return { answer: "moved" };
     if (met.text !== undefined) {
       cutShort.delete(file);
@@ -59,7 +68,7 @@ async function meet(app, file, { join = savedAlone, show = showInPane, keep = nu
     if (!open.length) return met;
     await keep(open);
   }
-  throw Object.assign(new Error(OPEN_NOTE_CHANGED), { code: "BUSY" });
+  throw noteChanged();
 }
 
 function hasUnsavedText(leaves, file, raw) {
@@ -82,11 +91,35 @@ function unsavedTexts(app) {
   return texts;
 }
 
-async function saveOpenNote(app, file) {
-  const open = panesOf(app, file);
-  if (!open.length) return "clean";
-  for (const view of open) if (view.saving) await Promise.resolve(view.savePromise).catch(() => {});
-  return (await meet(app, file)).answer;
+const savesOf = (app, file) => panesOf(app, file).filter(view => view.saving).map(view => Promise.resolve(view.savePromise).catch(() => {}));
+
+async function meetAlone(app, file, join) {
+  for (let round = 0; ; round++) {
+    for (const save of savesOf(app, file)) await save;
+    const met = await meet(app, file, { join });
+    if (met.text !== undefined || round === ROUNDS || !savesOf(app, file).length) return met;
+  }
 }
 
-module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, showing, panesOf, takenIn };
+const keeperOf = app => getCapability(app, "openNotes") || {
+  save: async file => (panesOf(app, file).length ? meetAlone(app, file) : { answer: "clean" }),
+  rewrite: (file, edit) => meetAlone(app, file, (raw, panes) => {
+    const { text: kept } = savedAlone(raw, panes.filter(view => !holdsNothing(view))) || {};
+    if (kept === undefined) return null;
+    const whole = edit(inFile(raw, kept), raw);
+    return { text: plain(whole), whole, kept };
+  }),
+};
+
+const saveOpenNote = async (app, file) => (await keeperOf(app).save(file)).answer;
+
+async function rewriteNote(app, file, edit) {
+  if ((await keeperOf(app).rewrite(file, edit)).text === undefined) throw noteChanged();
+}
+
+function rewriteProperties(app, file, change) {
+  const vault = Object.create(app.vault, { process: { value: (note, edit) => rewriteNote(app, note, withoutMark(edit)) } });
+  return app.fileManager.processFrontMatter.call(Object.create(app.fileManager, { vault: { value: vault } }), file, change);
+}
+
+module.exports = { OPEN_NOTE_CHANGED, saveOpenNote, rewriteNote, rewriteProperties, shownText, unsavedTexts, hasUnsavedText, meet, plain, inStyle, inFile, showing, panesOf, takenIn };
