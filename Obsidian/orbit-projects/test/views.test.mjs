@@ -429,7 +429,7 @@ test("while Orbit Sync starts the Projects tab and settings wait rather than rep
     assert.match(el.textContent, /Waiting for Orbit Sync/);
   }
   assert.equal(listRequests(h.fake).length, 0);
-  h.app.plugins.plugins["orbit-sync"] = { api: { readTeamFile: async () => h.app.vault.adapter.read("Tools/obsidian/projects.json") } };
+  h.app.plugins.plugins["orbit-sync"] = { unload() {}, api: { readTeamFile: async () => h.app.vault.adapter.read("Tools/obsidian/projects.json") } };
   h.app.workspace.trigger("orbit-sync:team-settings");
   await h.settle();
   assert.equal(h.plugin.project("demo")?.repo, "o/r");

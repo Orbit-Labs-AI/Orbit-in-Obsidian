@@ -107,7 +107,7 @@ test("a list that GitHub continues says that it holds only the newest items and 
   await h.settle();
   assert.match(h.view.bodyEl.textContent, /Nothing matches the filter\./);
   assert.ok(hint());
-  click(h.env, hint().querySelector('[data-action="github"]'));
+  click(hint().querySelector('[data-action="github"]'));
   assert.deepEqual(opened, ["https://github.com/o/r/pulls?q=is%3Apr%20is%3Aclosed"]);
   h.view.pick({ tab: "issues", state: "open" });
   await h.settle();
