@@ -3,9 +3,8 @@
 const { historySource } = require("./history-source");
 const { digest } = require("../markdown/markdown");
 const { trackAnchor, passageKey } = require("./anchor-track");
-const { normalized, anchorHash, weightedLength, EVIDENCE_MIN } = require("./comment-anchor");
-const { resolveEnds } = require("./comment-origin");
-const { parseStructure } = require("./structure");
+const { normalized, anchorHash, weightedLength, EVIDENCE_MIN, commonPrefix, ANCHOR_CONTEXT } = require("./comment-anchor");
+const { extendedEnds } = require("./comment-origin");
 
 const CACHE_MAX = 256, LAST_MAX = 600, TRAIL_MAX = 20, CHUNK = 128, SLICE_MS = 12, NOTIFY_MS = 1000, SAVE_MS = 2000;
 const STORE_KEY = "orbit-comments-anchor-follow", STORE_VERSION = 3, ENTRY_MAX = 32768, ENTRIES_MAX = 512, STORE_MAX_BYTES = 512 * 1024, HITS_MAX = 2000, TEXT_CAP = 2048;
@@ -67,26 +66,37 @@ function basisOf(root, chosen = null) {
 
 const basisKey = b => [b.blob, b.hash, b.from, b.to, b.mode, b.kind, b.quote.length, b.quote.slice(0, 64)].join("|");
 
-function wholeEnd(range, text, from) {
-  const { quote } = range.end, at = from + range.length - quote.length;
-  if (at >= from && text.startsWith(quote, at)) return at + quote.length;
-  const ends = resolveEnds(range, text, parseStructure(text));
-  return ends?.from === from ? ends.to : -1;
-}
-
 function standsIn(anchor, range = null) {
   const [quote, prefix, suffix] = ["quote", "prefix", "suffix"].map(key => (typeof anchor?.[key] === "string" ? anchor[key] : ""));
   if (!quote) return null;
-  return (raw, when = "far") => {
-    const text = normalized(raw), found = [];
-    for (let at = text.indexOf(quote), seen = 0; at !== -1 && seen < HITS_MAX; at = text.indexOf(quote, at + 1), seen++) {
-      const above = text.slice(Math.max(0, at - prefix.length), at) === prefix, below = text.startsWith(suffix, at + quote.length);
-      found.push({ from: at, proof: above && below ? PROOF.around : above ? PROOF.above : below && weightedLength(quote.trim()) >= EVIDENCE_MIN ? PROOF.below : 0 });
+  const proofAt = (text, at) => {
+    const end = at + quote.length;
+    const left = prefix ? (prefix.length === ANCHOR_CONTEXT || prefix.length < anchor.from || at === anchor.from) && text.slice(Math.max(0, at - prefix.length), at) === prefix : at === 0;
+    const right = suffix ? text.startsWith(suffix, end) : end === text.length;
+    if (left && right && (prefix.trim() || suffix.trim())) return PROOF.around;
+    if (left && prefix.trim()) return PROOF.above;
+    if (!prefix && at === 0) {
+      const shared = commonPrefix(suffix, text.slice(end, end + suffix.length));
+      if (weightedLength(suffix.slice(0, shared).trim()) >= EVIDENCE_MIN) return PROOF.above;
     }
-    const proof = Math.max(0, ...found.map(x => x.proof)), best = found.filter(x => x.proof === proof), place = best.length === 1 ? best[0] : best.find(x => proof === PROOF.around && x.from === anchor.from);
-    if (proof < NEEDED[when] || !place || (proof === PROOF.below && found.length > 1)) return null;
-    const to = range && range.length > quote.length ? wholeEnd(range, text, place.from) : place.from + quote.length;
-    return to > place.from ? { from: place.from, to, proof } : null;
+    return right && suffix.trim() && weightedLength(quote.trim()) >= EVIDENCE_MIN ? PROOF.below : 0;
+  };
+  return (raw, when = "far") => {
+    const text = normalized(raw);
+    if (range && range.length > quote.length) {
+      const ends = extendedEnds(range, text, quote);
+      if (!ends) return null;
+      const proof = ends.above && ends.below ? PROOF.around : ends.above ? PROOF.above : PROOF.below;
+      return proof >= NEEDED[when] ? { from: ends.from, to: ends.to, proof } : null;
+    }
+    let best = null, tied = false, seen = 0;
+    for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+      if (++seen > HITS_MAX) return null;
+      const proof = proofAt(text, at);
+      if (!best || proof > best.proof) { best = { from: at, to: at + quote.length, proof }; tied = false; }
+      else if (proof === best.proof) tied = true;
+    }
+    return !best || tied || best.proof < NEEDED[when] || (best.proof === PROOF.below && seen > 1) ? null : best;
   };
 }
 

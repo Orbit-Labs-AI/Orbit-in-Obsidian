@@ -505,8 +505,8 @@ class CommentsService {
   }
 
   async followed(root, doc, text, result, hints = []) {
-    if (result.status === "attached" && result.exact) return result;
-    const chosen = chosenHint(hints, anchorIdentity(root.values.anchor));
+    const anchor = root.values.anchor, chosen = chosenHint(hints, anchorIdentity(anchor));
+    if (anchor.kind !== "range" || (result.exact && (chosen || anchor).documentHash === text.hash)) return result;
     let follow = null;
     try { follow = await this.followerOf()?.follow(root, { path: doc.source.path, raw: text.raw, hash: text.hash, chosen }); }
     catch (e) { this.log().error("comments.follow-failed", e, { path: doc.source.path }); return result; }
@@ -527,9 +527,11 @@ class CommentsService {
   }
 
   placeIn(root, raw, hash, hints, ext = this.extensionOf(root)) {
-    const a = root.values.anchor, res = resolveAnchor(a, raw, hints, { documentHash: hash });
-    return !ext?.range || chosenHint(hints, anchorIdentity(a))
-      ? res : origins().resolveRange(ext.range, raw, res, { key: hash });
+    const a = root.values.anchor, chosen = chosenHint(hints, anchorIdentity(a));
+    const lookup = list => resolveAnchor(a, raw, list, { documentHash: hash });
+    const direct = hints.some(h => h.source === "confirmed") ? lookup(chosen ? [chosen] : []) : null;
+    const res = direct && direct.status !== "detached" ? direct : lookup(hints);
+    return !ext?.range || chosen ? res : origins().resolveRange(ext.range, raw, res, { key: hash, anchor: a });
   }
 
   originAt(values, raw, doc, options) {

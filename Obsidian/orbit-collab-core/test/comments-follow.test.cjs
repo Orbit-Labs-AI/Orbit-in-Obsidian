@@ -265,6 +265,88 @@ test("a long selection keeps its whole length when its version was never committ
   }
 });
 
+test("the choice at a note boundary does not bind to the same word or short prefix in an older sentence", async () => {
+  for (const prefix of ["", "状态："]) for (const owner of [true, false]) {
+    const older = "# 排期\n\nAlice " + prefix + "待定\n\nMeeting on Friday.\n", chosen = prefix + "待定：Bob 下周能不能参加？\n\n" + older, later = chosen.replace("Friday", "Monday");
+    const { vault, who, git, place } = await chooseAmong(older, chosen, spanOf(chosen, "待定"), { owner });
+    await edited(who, vault, chosen);
+    assert.equal(place().from, prefix.length);
+    await edited(who, vault, later);
+    assert.equal(place().from, prefix.length);
+    git.commit(later);
+    await edited(who, vault, later + "\nOne more line.\n");
+    assert.equal(place().from, prefix.length);
+    const answered = later.replace("待定：Bob", "周三：Bob");
+    git.commit(answered);
+    await edited(who, vault, answered);
+    assert.equal(place().quote, "周三");
+  }
+});
+
+test("an empty or duplicated context cannot choose between possible bases, even at the old offset", () => {
+  const prefix = "同一段话。".repeat(13).slice(-64), suffix = "相同的后文。".repeat(11).slice(0, 64), quote = "待定", line = prefix + quote + suffix;
+  const locate = standsIn({ quote, prefix, suffix, from: prefix.length });
+  assert.equal(locate(line + "\n" + line, "earlier"), null);
+  assert.equal(standsIn({ quote, prefix: "", suffix: "", from: 0 })("Alice " + quote, "earlier"), null);
+});
+
+test("an exact long selection uses the chosen offsets, but the legacy prefix cannot stand for a missing end", async () => {
+  const part = "words for the selection ".repeat(220), needle = "Selected start\n" + part + "\nEnd of this selection.";
+  const text = "Header\n\n" + needle + "\n\nFooter\n", vault = sharedVault({ "Notes/a.md": text }), node = device(vault);
+  const { id } = await documentThread(node, vault, spanOf(text, needle));
+  await edited(node, vault, text.replace("End of this selection.", "No evidence for the old end."));
+  assert.notEqual(node.comments.location(id).status, "attached");
+  const repeated = part.repeat(3), from = part.length, to = from + part.length;
+  vault.put("Notes/a.md", repeated);
+  const thread = await documentThread(node, vault, { from, to });
+  await node.comments.refresh();
+  assert.deepEqual([node.comments.location(thread.id).from, node.comments.location(thread.id).to], [from, to]);
+});
+
+test("a formatter can change the journal prefix before the first commit without hiding the next edit to a long selection", async () => {
+  const body = Array.from({ length: 160 }, (_, i) => "Line " + i + ": words in the selected paragraph." + (i === 3 ? "  " : "")).join("\n");
+  const chosen = "Header.  \n\n" + body + "\n\nFooter.\n", after = chosen.replace(/ +$/gm, ""), revised = after.replace("Line 90:", "Line ninety:");
+  const vault = sharedVault({ "Notes/a.md": chosen }), node = device(vault), git = committed("No selection yet.");
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(chosen, body));
+  git.commit(after);
+  await edited(node, vault, after);
+  git.commit(revised);
+  await edited(node, vault, revised);
+  const place = node.comments.location(id);
+  assert.deepEqual([place.from, place.to, place.follow?.state], [revised.indexOf("Line 0"), revised.indexOf("\n\nFooter"), "followed"]);
+});
+
+test("the first commit after a formatter trims spaces keeps the whole uncommitted selection", async () => {
+  const body = Array.from({ length: 90 }, (_, index) => "Line " + index + ": " + "words of the long selection ".repeat(2).trimEnd() + (index === 80 ? "  " : "")).join("\n"), long = "Start: 0\n" + body;
+  const chosen = "Opening.  \n\n" + long + "  \n\nClosing.\n", revised = long.replace(/ +$/gm, ""), after = chosen.replace(/ +$/gm, "");
+  const vault = sharedVault({ "Notes/a.md": chosen }), node = device(vault), git = committed("Some old version with no range.\n");
+  registerHistorySource(node.app, git.source);
+  const { id } = await documentThread(node, vault, spanOf(chosen, long));
+  git.commit(after);
+  await edited(node, vault, after);
+  const place = node.comments.location(id);
+  assert.deepEqual([place.status, place.from, place.to - place.from], ["attached", after.indexOf(revised), revised.length]);
+});
+
+for (const prior of [false, true]) test("an upgrade keeps the passage after trimming spaces " + (prior ? "with a dev.22 confirmed hint" : "without a hint"), async () => {
+  const { makeHint } = require("../anchor-hints");
+  const path = "Notes/a.md", phrase = "这一段是被评论的内容。", before = "# 周会  \n\n第一点  \n第二点  \n第三点  \n\n" + phrase + "\n\n结尾。\n", after = before.replace(/ +$/gm, "").replace("结尾。", "结尾，加了几个字。");
+  const members = [{ id: "alice" }, { id: "bob" }], vault = sharedVault({ [path]: before }), alice = device(vault, { members });
+  const span = spanOf(before, phrase), { id } = await documentThread(alice, vault, span);
+  vault.put(path, after);
+  if (prior) {
+    const anchor = alice.journal.get("comment", id).values.anchor;
+    await alice.comments.hints.write(makeHint({ topicId: id, writer: "alice", device: "12345678", source: "confirmed", anchor, path, raw: after, ...span }));
+  }
+  const bob = device(vault, { actor: "bob", members }), git = committed(before, after);
+  registerHistorySource(bob.app, git.source);
+  await bob.journal.load(); await bob.workspace.scan(); await bob.comments.hints.load();
+  await bob.comments.refresh(); await settle(bob);
+  const place = bob.comments.location(id);
+  assert.deepEqual([place.from, place.to, place.quote], [19, 30, phrase]);
+});
+
 test("a member who does not own a comment cannot move it to a passage that is too long to keep, and learns so", async () => {
   const long = "很长的一段。".repeat(900), text = "开头。\n\n被评论的一段。\n\n" + long + "\n", members = [{ id: "alice" }, { id: "bob" }], vault = sharedVault({ "Notes/a.md": text }), alice = device(vault, { members }), bob = device(vault, { actor: "bob", members });
   const { id } = await documentThread(alice, vault, spanOf(text, "被评论的一段。"));
