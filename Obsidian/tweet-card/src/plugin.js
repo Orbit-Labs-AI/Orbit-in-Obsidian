@@ -313,7 +313,7 @@ class TweetCardPlugin extends Plugin {
     const load = () => {
       if (!current() || (where?.view && !host.isConnected)) return;
       this.store.load(ref, { force }).then((res) => {
-        if (!known || res.state === 'ok') show(res);
+        if (!known || res.state === 'ok' || res.state === 'gone') show(res);
       });
     };
     if (!where?.view) this.whenNear(host, load);
