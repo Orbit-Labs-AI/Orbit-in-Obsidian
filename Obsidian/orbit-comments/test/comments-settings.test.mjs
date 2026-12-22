@@ -2,7 +2,78 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { documentFixture, host, loadLocal, srcDir } from "./helpers-margin.mjs";
+import { bootPlugin, cm, documentFixture, host, identityStub, loadLocal, srcDir, storageApp } from "./helpers-margin.mjs";
+
+const team = { margin: true, marginAutoFold: false, marginWidth: 340 };
+
+async function settingsScene(t, text = JSON.stringify(team)) {
+  const app = storageApp(documentFixture()), notices = [], writes = [], copies = [];
+  app.plugins.plugins["orbit-identity"] = { api: identityStub().api, settings: { language: "en" } };
+  const disk = { text };
+  Object.assign(app.vault.adapter, {
+    read: async () => disk.text,
+    readBinary: async () => new TextEncoder().encode(disk.text),
+    exists: async () => false,
+    writeBinary: async (_path, bytes) => copies.push(new TextDecoder().decode(bytes)),
+  });
+  const Plugin = loadLocal(path.join(srcDir, "plugin.js"), { ...host, Notice: class { constructor(message) { notices.push(message); } } }, { overrides: cm });
+  const plugin = await bootPlugin(Plugin, app, {
+    loadData: async () => { try { return JSON.parse(disk.text); } catch { return undefined; } },
+    saveData: async data => { writes.push(data); if (!disk.fail) disk.text = JSON.stringify(disk.replaced || data); },
+  });
+  t.after(() => plugin.onunload());
+  return { plugin, disk, notices, writes, copies, shown: () => Plugin.teamValues(plugin.settings) };
+}
+
+test("unreadable external settings leave the margin as it was and a device choice still stays local", async t => {
+  const { plugin, disk, shown, writes } = await settingsScene(t);
+  assert.deepEqual(shown(), team);
+  disk.text = "{";
+  await plugin.onExternalSettingsChange();
+  assert.deepEqual(shown(), team);
+  await plugin.updateSettings({ showResolved: true });
+  assert.equal(plugin.settings.showResolved, true);
+  assert.equal(writes.length, 0);
+  await plugin.updateSettings({ margin: false });
+  assert.equal(writes.length, 0);
+  assert.equal(disk.text, "{");
+  assert.deepEqual(shown(), team);
+});
+
+test("even with a copy kept, unreadable settings at startup cannot be overwritten by defaults", async t => {
+  const { plugin, writes, disk, copies } = await settingsScene(t, "{");
+  await plugin.updateSettings({ margin: false });
+  assert.equal(writes.length, 0);
+  assert.ok(copies.includes("{"));
+  disk.text = JSON.stringify(team);
+  await plugin.updateSettings({ margin: false });
+  assert.deepEqual(writes, [{ ...team, margin: false }]);
+});
+
+test("a margin change waits for an external read and preserves the settings just received", async t => {
+  const { plugin, disk, writes, shown } = await settingsScene(t);
+  const gate = Promise.withResolvers(), newer = { ...team, marginWidth: 370 };
+  plugin.loadData = () => gate.promise;
+  const read = plugin.onExternalSettingsChange();
+  const change = plugin.updateSettings({ margin: false });
+  disk.text = JSON.stringify(newer);
+  gate.resolve(newer);
+  await Promise.all([read, change]);
+  assert.deepEqual(writes, [{ ...newer, margin: false }]);
+  assert.deepEqual(shown(), writes[0]);
+});
+
+test("if Obsidian drops a save Comments reports it, and if another save wins Comments shows that version", async t => {
+  const { plugin, disk, notices, shown } = await settingsScene(t);
+  disk.fail = true;
+  await plugin.updateSettings({ margin: false });
+  assert.ok(notices.some(message => message.includes("Comments settings were not saved.")));
+  assert.deepEqual(shown(), team);
+  disk.fail = false;
+  disk.replaced = { ...team, marginWidth: 310 };
+  await plugin.updateSettings({ margin: false });
+  assert.deepEqual(shown(), disk.replaced);
+});
 
 function storage(initial = {}) {
   const stored = new Map(Object.entries(initial));

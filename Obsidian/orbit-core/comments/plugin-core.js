@@ -160,14 +160,10 @@ class CommentsCorePlugin extends Plugin {
     const signal = this.startupAbort.signal, after = Array.isArray(this.adapter?.after) ? [...this.adapter.after] : [];
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after, label: "orbit-comments:views", waitMs: 10000, signal }).catch(() => {});
     void this.startup.schedule(() => this.watchChanges(), { priority: "idle", label: "orbit-comments:changes", signal }).catch(() => {});
-    const [, data] = await Promise.all([
+    await Promise.all([
       Promise.resolve().then(() => this.followStore()).catch(() => null),
-      Promise.resolve().then(() => (typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.())).catch(() => undefined),
+      this.onExternalSettingsChange(),
     ]);
-    if (!this.active || data === undefined) return;
-    this.settingsAccount = this.account();
-    const next = { ...settingsFrom(data), ...deviceSettings(this.app, data, this.settingsAccount, this.deviceKey()) };
-    if (JSON.stringify(next) !== JSON.stringify(this.settings)) { this.settings = next; this.applySettings(); }
   }
 
   get popover() { return (this.popoverInstance ||= new (require("./popover").CommentPopover)(this)); }
@@ -234,8 +230,12 @@ class CommentsCorePlugin extends Plugin {
   fileAt(p) { return this.app.vault.getAbstractFileByPath?.(p) || null; }
   mdLeaves() { return this.app.workspace?.getLeavesOfType?.("markdown") || []; }
   activeView() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || null; }
-  loadRawSettings() { return typeof this.adapter?.loadSettings === "function" ? this.adapter.loadSettings() : this.loadData?.(); }
-  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : this.saveData?.(v); }
+  async loadRawSettings() {
+    if (typeof this.adapter?.loadSettings === "function") return this.adapter.loadSettings();
+    const { data, state } = await require("../runtime/plugin-data").readPluginData(this);
+    return state === "unreadable" ? undefined : data;
+  }
+  saveRawSettings(v) { return typeof this.adapter?.saveSettings === "function" ? this.adapter.saveSettings(v) : require("../runtime/plugin-data").savePluginData(this, v); }
   showsAny(paths) { return !Array.isArray(paths) || this.mdLeaves().some(l => paths.includes(l.view?.file?.path)); }
 
   startViews() {
@@ -837,28 +837,48 @@ class CommentsCorePlugin extends Plugin {
   syncBubbles() { if (this.active) for (const [v, e] of this.bubbles) this.syncBubble(v, e); }
 
   async updateSettings(patch) {
-    this.settingsAccount = this.account();
-    const merged = { ...this.settings, ...patch };
-    this.settings = { ...settingsFrom(merged), ...saveDeviceSettings(this.app, merged, this.settingsAccount, this.deviceKey()) };
-    this.applySettings();
-    if (Object.keys(patch).every(k => !Object.hasOwn(storedValues(this.settings), k))) return this.saving;
-    this.saving = (this.saving || Promise.resolve())
-      .then(() => (this.active ? this.saveRawSettings(storedValues(this.settings)) : undefined))
-      .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
+    if (!this.active) return;
+    if (Object.hasOwn(patch, "showResolved")) {
+      this.settingsAccount = this.account();
+      this.settings = { ...this.settings, ...saveDeviceSettings(this.app, patch, this.settingsAccount, this.deviceKey()) };
+      this.applySettings();
+    }
+    const shared = storedValues(patch);
+    if (!Object.keys(shared).length) return this.saving;
+    this.saving = (this.saving || Promise.resolve()).then(async () => {
+      if (!this.active) return;
+      if (!this.settingsReadable) await this.readSettings();
+      if (!this.active) return;
+      if (!this.settingsReadable) throw new Error("Comments settings were not saved.");
+      const values = storedValues(settingsFrom({ ...this.settings, ...shared }));
+      if (await this.saveRawSettings(values) === "changed") return this.readSettings();
+      if (!this.active) return;
+      this.settings = { ...this.settings, ...values };
+      this.applySettings();
+    }).catch(() => {
+      if (!this.active) return;
+      new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") }));
+      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    });
     return this.saving;
   }
 
-  async onExternalSettingsChange() {
+  onExternalSettingsChange() {
     if (!this.active || (typeof this.loadData !== "function" && typeof this.adapter?.loadSettings !== "function")) return;
-    const acc = this.account();
-    let next;
-    try {
-      const data = await this.loadRawSettings();
-      next = { ...settingsFrom(data), ...deviceSettings(this.app, data, acc, this.deviceKey()) };
-    } catch { return; }
-    if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.saving = (this.saving || Promise.resolve()).then(() => this.readSettings());
+    return this.saving;
+  }
+
+  async readSettings() {
+    if (!this.active) return;
+    this.settingsReadable = false;
+    const data = await this.loadRawSettings().catch(() => undefined);
+    if (!this.active || data === undefined) return;
+    this.settingsReadable = true;
+    this.settingsAccount = this.account();
+    const next = { ...settingsFrom(data), ...deviceSettings(this.app, data, this.settingsAccount, this.deviceKey()) };
+    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
-    this.settingsAccount = acc;
     this.applySettings();
     if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
   }
