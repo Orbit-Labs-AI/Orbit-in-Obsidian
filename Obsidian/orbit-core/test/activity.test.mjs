@@ -85,6 +85,23 @@ function pageBatch(file, before, after) {
 }
 
 describe("page mentions in the Git feed", () => {
+  it("a scoped change chooses its first line and row ID before grouping writers with no known login", async () => {
+    const file = "Notes/plan.md", prefix = "---\nOwner: bob\n---\n\n";
+    const input = pageBatch(file, prefix, prefix + "@bob sign the contract. #decision\n@bob check the total.\n");
+    const emails = ["first@example.org", "second@example.org"];
+    input.git.log = async () => emails.map((email, i) => ({ sha: i ? HEAD : "3".repeat(40), at: 1000 + i, email, paths: [{ path: file, status: "M" }] }));
+    input.git.blame = async (_commit, _path, lines) => new Map(lines.map(line => [line, { email: emails[line - 5] }]));
+    const { rows } = await analyzeBatch({
+      ...input, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({ Owner: "bob" }), members: [{ id: "bob" }],
+      scope: { paths: [file], key: "s:costs", sender: `email:${emails[1]}` },
+    });
+    const mention = rows.find(r => r.kind === "mention"), edit = rows.find(r => r.kind === "edit");
+    assert.equal(mention?.line, 6);
+    assert.equal(mention.reason, "mention");
+    assert.equal(mention.id, require("../collab/activity.js").rowId("bob", "mention", file, "@bob check the total.", 0));
+    assert.deepEqual([edit?.line, edit?.added], [6, 1]);
+  });
+
   it("a vote's own @ line is no mention row: the vote is the reader's to-do; another mention in the same change is", async () => {
     const before = "# 对照\n\n第一段。\n";
     const after = "# 对照\n\n第一段。\n\n@bob\n```orbit-decision\n{\"id\":\"d1\"}\n```\n\n第二段 @bob 请看。\n";
@@ -169,7 +186,7 @@ describe("what an analysis could not read", () => {
     assert.deepEqual([reasons(first), failures(first)], [["comment-mention"], [[file(reply), reply.entityId]]]);
     assert.deepEqual(asked.slice(1), [1], "only the record that is still cold is asked for by itself");
     const last = await run(input, { final: true });
-    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], []]);
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(reply), reply.entityId]]]);
   });
 
   it("a comment that may have been written back from a pack is not announced before the pack was read", async () => {
@@ -177,7 +194,8 @@ describe("what an analysis could not read", () => {
     const input = batchOf([event]);
     input.journal.packedEvent = async () => { throw Object.assign(new Error("EBUSY"), { code: "ORBIT_PACK" }); };
     assert.deepEqual([reasons(await run(input)), failures(await run(input))], [[], [[file(event), event.entityId]]]);
-    assert.deepEqual(reasons(await run(input, { final: true })), ["comment-mention"]);
+    const last = await run(input, { final: true });
+    assert.deepEqual([reasons(last), failures(last)], [["comment-mention"], [[file(event), event.entityId]]]);
   });
 
   it("an admin's change is not credited to its owner because its receipt could not be read once", async () => {

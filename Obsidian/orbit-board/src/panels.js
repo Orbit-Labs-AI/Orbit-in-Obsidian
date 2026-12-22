@@ -10,8 +10,9 @@ const {
   reviewsByDecision, stateChip, REVIEW_STATES,
 } = require("../../orbit-collab-core/trajectory");
 const { MOVES, VERDICTS, waitsFor, HELD_VERDICT_TEXT } = require("../../orbit-collab-core/review-state");
-const { PRIORITIES, VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
-const { tallyDecision, decisionState: computedState, heldBallotsOf, HELD_VOTE_TEXT } = require("../../orbit-core/collab/decisions-tally");
+const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision, decisionState: computedState, voteWakeAt, voteWakeDelay, heldBallotsOf } = require("../../orbit-core/collab/decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("../../orbit-core/collab/vote-status");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 const { decisionWaitsFor } = require("../../orbit-collab-core/relevance");
 const { flashElement } = require("../../orbit-core/collab/flash");
@@ -184,7 +185,16 @@ function shortDateTime(value) {
 }
 
 const readBallots = api => { try { return api?.list?.("ballot") || []; } catch { return []; } };
-const voteWake = st => st?.key === "open" && st.vote?.deadline ? Date.parse(st.vote.deadline) + (st.vote.counting ? VOTE_GRACE_MS : 0) : NaN;
+function watchVotes(previous, states, now, update) {
+  clearTimeout(previous);
+  let until = Infinity, next = null;
+  for (const state of states) {
+    const at = voteWakeAt(state?.vote);
+    if (at > now && at < until) { until = at; next = state.vote; }
+  }
+  const delay = voteWakeDelay(next, now);
+  return { until, timer: delay === null ? null : setTimeout(update, delay) };
+}
 function indexBallots(ballots) {
   const map = new Map();
   for (const i of Array.isArray(ballots) ? ballots : []) {
@@ -334,10 +344,14 @@ const mentionsPanel = {
         icon: "file-text", iconKey: "file-text", folder: folderOf(path), count: records.length, rowKey, rowSig, renderRow,
         actions: records[0].source && !records[0].source.managed && canUpdateDoc ? [{
           icon: "sliders-horizontal", label: t("Source document properties"),
-          onClick: e => kit.popover(e.currentTarget || e.target, p => {
-            p.classList.add("orbit-board-doc-popover");
-            this.plugin.documentControls(p, records[0], { compact: true });
-          }, { width: 300 }),
+          onClick: e => {
+            const owner = new Component();
+            owner.load();
+            return kit.popover(e.currentTarget || e.target, p => {
+              p.classList.add("orbit-board-doc-popover");
+              this.plugin.documentControls(p, records[0], { compact: true, owner });
+            }, { width: 300, owner: this.plugin, onClose: () => owner.unload() });
+          },
         }] : [],
       }));
     }
@@ -976,7 +990,7 @@ const postsPanel = {
     if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
     if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
     const thread = this.discussion(row, record, kind, "posts", marks, {
-      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: (this.plugin.postDrafts ||= new Map()),
+      className: "orbit-board-discussion-slot orbit-board-post-body", drafts: this.plugin.postDrafts,
       collapsed: true, peek: 2, foldStyle: "link",
     });
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
@@ -1045,28 +1059,16 @@ function heldBallotsFor(app) {
   let held = null;
   try { const api = pluginApi(app, "orbit-identity"); held = typeof api?.held === "function" ? api.held() : null; } catch {}
   const recs = Array.isArray(held?.records) ? held.records : [];
-  return { of: recs.length ? id => heldBallotsOf(held, id) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
+  return { of: recs.length ? heldBallotsOf.bind(null, held) : null, key: recs.map(e => String(e?.key || "")).sort().join("|") };
 }
 
 function decisionState(rec, ballots = [], { team = null, now = Date.now(), name = l => `@${l}`, heldBallots = null } = {}) {
-  if (conflicted(rec)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
+  if (conflicted(rec)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null, held: null };
   let vote = null;
   try { vote = Array.isArray(rec.values.options) ? computedState(rec, ballots, { team, now, heldBallots }) : null; } catch {}
-  const phase = vote?.phase || (rec.values.status === "open" ? "voting" : rec.values.status);
-  const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(Date.parse(vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
-  const held = Boolean(vote && (vote.tally?.held > 0 || vote.result?.incomplete === true || vote.tally?.result?.incomplete === true));
-  const note = !vote ? null
-    : held ? { text: t(HELD_VOTE_TEXT), tone: "orange" }
-    : phase === "voting" && vote.counting ? { text: readyAt ? t("Result at {time}", { time: readyAt }) : t("Counting votes"), tone: "orange" }
-    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || rec.values.owner) }), tone: "orange" }
-    : phase === "ended" && vote.waiting === "owner"
-      ? { text: t(vote.result?.other ? "Other leads, waiting for the owner" : vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
-    : phase === "voting" && vote.extensions > 0
-      ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: shortDateTime(vote.deadline) }), tone: "orange" }
-    : null;
-  if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note };
-  return { key: "closed", label: "Closed", tone: "green", vote, note };
+  const { state, label, tone } = voteStatus(vote || { phase: rec.values.status === "open" ? "voting" : rec.values.status });
+  const note = voteNote(vote, { name: () => name(team?.tieBreaker || rec.values.owner), time: shortTime, date: shortDateTime });
+  return { key: state === "counting" ? "open" : state, label, tone, vote, note, held: heldNote(vote), heldBallots };
 }
 
 const outcomeLabel = (rec, out = rec.values.outcome) => !out
@@ -1088,7 +1090,7 @@ function decisionWaits(rec, actor, state, { team = null, members = [], ballots =
   if (!actor || !state || state.key === "conflict") return false;
   const cands = ballotsByDecision ? (ballotsByDecision.get(rec.id) || []) : ballots;
   return decisionWaitsFor(rec, state.vote, actor, {
-    team, memberIds: members.map(m => m?.id).filter(Boolean),
+    team, heldBallots: state.heldBallots, memberIds: members.map(m => m?.id).filter(Boolean),
     ballot: cands.find(i => ballotBelongs(i, rec.id, actor)) || null,
   });
 }
@@ -1113,6 +1115,17 @@ function linkedDecisions(snap, task) {
   return found;
 }
 
+function linkedDecisionStates(plugin, snap, task, now) {
+  const linked = linkedDecisions(snap, task);
+  if (!linked.length) return linked;
+  const team = teamOf(plugin), heldBallots = heldBallotsFor(plugin.app).of;
+  for (const entry of linked) {
+    const ballots = snap.ballotsByDecision ? (snap.ballotsByDecision.get(entry.id) || []) : (snap.ballots || []);
+    if (entry.record) entry.state = decisionState(entry.record, ballots, { team, now, heldBallots });
+  }
+  return linked;
+}
+
 const decisionsPanel = {
   decisionContext(snap) {
     const now = Date.now(), team = teamOf(this.plugin), ballotKey = this.plugin.journalKindKey?.("ballot") ?? null;
@@ -1124,11 +1137,15 @@ const decisionsPanel = {
     const ballotsByDecision = snap.ballotsByDecision instanceof Map ? snap.ballotsByDecision : indexBallots(ballots);
     const name = l => this.memberLabel?.(l) || `@${l}`;
     const states = new Map(snap.decisions.map(r => [r.id, decisionState(r, ballotsByDecision.get(r.id) || [], { team, now, name, heldBallots: held.of })]));
-    const wakes = [...states.values()].map(voteWake).filter(tm => tm > now);
+    const wake = watchVotes(this.decisionTimer, states.values(), now, () => {
+      this.decisionCache = null;
+      this.refreshSafely();
+    });
+    this.decisionTimer = wake.timer;
     this.decisionEpoch = (this.decisionEpoch || 0) + 1;
     return this.decisionCache = {
       snapshot: snap, dataKey, decisionsRef: snap.decisions, membersRef: snap.members, ballots, ballotsByDecision,
-      team, now, validUntil: wakes.length ? Math.min(...wakes) : Infinity, states, members: snap.members || [], epoch: this.decisionEpoch,
+      team, validUntil: wake.until, states, members: snap.members || [], epoch: this.decisionEpoch,
     };
   },
 
@@ -1150,9 +1167,6 @@ const decisionsPanel = {
     const narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
     this.decisionStates = ctx.states;
     const done = r => this.decisionStates.get(r.id)?.key === "closed";
-    clearTimeout(this.decisionTimer);
-    const next = Math.min(...[...this.decisionStates.values()].map(voteWake).filter(ts => ts > ctx.now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - ctx.now + 50, 2147483647));
     const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("decisions", snap) || null : null;
     const waits = r => Boolean(waitingKeys?.has(`decision:${r.id}`));
     const joined = waitingKeys ? splitWaiting(this, "decisions", snap, records.filter(waits), r => [`decision:${r.id}`]) : { items: [], entries: [] };
@@ -1170,7 +1184,7 @@ const decisionsPanel = {
       const { rationale: _r, ...shown } = r.values || {};
       const people = shown.eligible?.length ? shown.eligible : shown.owner ? [shown.owner] : [];
       return JSON.stringify([
-        r.heads, shown, r.archived, r.conflicts, st?.key, st?.label, st?.note?.text,
+        r.heads, shown, r.archived, r.conflicts, st?.key, st?.label, st?.note?.text, st?.held,
         st?.vote?.counting, st?.vote?.deadline, st?.vote?.outcome, st?.vote?.waiting, st?.vote?.tally?.voters, st?.vote?.tally?.counts,
         rv?.path, rv?.state, rv?.title, snap.actor, snap.members?.length, canManage, canArchive, isAdmin,
         [...people, r.archived?.actor].filter(Boolean).map(l => labels.get(l) || ""), lang,
@@ -1226,7 +1240,7 @@ const decisionsPanel = {
       focusKey: `${rec.id}-card`, className: "orbit-board-decision", onOpen: () => openDetail(), kind,
       title: friendly(v.title) || t("Untitled decision"), titleTip: friendly(v.title),
       meta: { cls: "is-state", text: this.decisionText(rec, state, result, { archived, pageGone }) },
-      metaTip: state.note?.text || "",
+      metaTip: [state.note, state.held].filter(Boolean).map(note => note.text).join("\n"),
       num: { cls: "is-votes", text: result ? (total ? `${result.voters}/${total}` : String(result.voters)) : "" },
       numLabel: result ? (total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters })) : "",
       people: archived ? [] : (v.eligible?.length ? v.eligible : v.owner ? [v.owner] : []), snapshot: snap,
@@ -1283,8 +1297,8 @@ const decisionsPanel = {
     if (state.key === "closed") {
       const label = outcomeLabel(rec, state.vote ? state.vote.outcome : v.outcome);
       return label ? t("Outcome: {label}", { label })
-        : v.mode === "multiple" && result ? t("Result: {counts}", { counts: countsLine(v, result) })
-          : state.note?.text || t("No recorded outcome");
+        : v.mode === "multiple" && result && !state.held ? t("Result: {counts}", { counts: countsLine(v, result) })
+          : (state.note || state.held)?.text || t("No recorded outcome");
     }
     if (state.note) return state.note.text;
     if (state.key === "draft") return t("Draft");
@@ -1345,13 +1359,12 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
   const cold = rec ? null : coldRecord(plugin, "decision", id);
   const sig = JSON.stringify([
     rec?.heads, rec?.values, rec?.conflicts, rec?.archived, review?.state, ownBallots, team?.decisionFormat, team?.tieBreaker,
-    state?.key, state?.label, state?.note?.text, state?.vote?.deadline, state?.vote?.counting, decReady, snap.available,
+    state?.key, state?.label, state?.note?.text, state?.held, state?.vote?.deadline, state?.vote?.counting, decReady, snap.available,
     host.error, cold && [cold.loading, cold.error],
   ]);
+  host.voteTimer = watchVotes(host.voteTimer, [state], now, () => { if (!host.disposed) host.update(); }).timer;
   if (sig === host.signature) return;
   host.signature = sig;
-  clearTimeout(host.voteTimer);
-  host.voteTimer = null;
   for (const el of [host.chips, host.body, host.footerStart, host.footerEnd]) el.replaceChildren();
   if (host.markdownOwner) host.renderOwner.removeChild(host.markdownOwner);
   host.markdownOwner = new Component();
@@ -1364,9 +1377,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
     } else host.setStatus(host.banner, snap.available ? "The linked decision is not available in this journal." : snap.reason);
     return;
   }
-  const wake = voteWake(state);
-  if (Number.isFinite(wake) && wake > now) host.voteTimer = setTimeout(() => { if (!host.disposed) host.update(); }, Math.min(wake - now + 50, 2147483647));
-  const readyAt = state?.vote?.counting && state.vote.deadline ? shortTime(new Date(Date.parse(state.vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
+  const readyAt = state?.vote?.counting && state.vote.deadline ? shortTime(new Date(voteWakeAt(state.vote)).toISOString()) : "";
   const statusMsg = host.error
     || (state?.vote?.counting ? (readyAt ? t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: readyAt }) : t("Counting votes"))
       : !decReady ? "Enable Orbit Decisions to vote or manage this decision." : "");
@@ -1377,7 +1388,7 @@ function renderDecisionSummary(host, plugin, app, id, { embedded = false } = {})
   const out = outcomeLabel(rec, state.vote ? state.vote.outcome : v.outcome);
   host.heading.textContent = friendly(v.title) || t("Decision needs resolution");
   chip(host.chips, state.label, state.tone);
-  if (state.note && !rec.archived) chip(host.chips, state.note.text, state.note.tone, true);
+  for (const note of [state.note, state.held]) if (note && !rec.archived) chip(host.chips, note.text, note.tone, true);
   if (rec.archived) chip(host.chips, rec.archived.derived === "document-deleted" ? "Document deleted" : "Archived", "gray");
   if (review) { chip(host.chips, "Page review", "cyan"); stateChip(host.chips, review.state); }
   if (PRIORITY_TONES[v.priority] && state.key !== "closed") chip(host.chips, titleCase(v.priority), PRIORITY_TONES[v.priority]);
@@ -1914,6 +1925,7 @@ class NoticeModal extends BoardModal {
     form.addEventListener("submit", e => { e.preventDefault(); this.primary?.click(); });
     let known = [];
     try { known = typeof this.api.identities === "function" ? this.api.identities()?.agents || [] : []; } catch {}
+    this.draftActor = snap.actor;
     this.addressing = renderNoticeAddressing(form, { actor: snap.actor, members: snap.members || [], agents: known, onChange: () => this.check() });
     this.title = kitField(form, "Title (optional)", w => input(w, "text", ""), { field: "title" });
     this.title.maxLength = model.NOTICE_TITLE_MAX;
@@ -1924,7 +1936,7 @@ class NoticeModal extends BoardModal {
     this.body.addEventListener("input", () => this.check());
     this.status = this.statusLine();
     const { start, end } = this.footer();
-    kitButton(start, "Cancel", () => this.close(), { mods: ["quiet"] });
+    kitButton(start, "Cancel", () => this.discard(), { mods: ["quiet"] });
     this.primary = kitButton(end, "Send", () => { void this.send(); }, { icon: "send", mods: ["primary"] });
     this.primary.dataset.action = "send";
     this.check();
@@ -1939,12 +1951,33 @@ class NoticeModal extends BoardModal {
     this.setStatus(this.status, this.addressing.problem(), "info");
     return ready;
   }
+  reopenDraft() {
+    const { plugin } = this, title = this.title.value, body = this.body.value;
+    if (!title && !body) return null;
+    const recipients = this.recipients(), senders = this.addressing.senders();
+    return () => {
+      const api = notifyApi(plugin.app);
+      if (!api) throw new Error(NOTIFY_MISSING);
+      const modal = new NoticeModal(plugin, api);
+      modal.open();
+      modal.title.value = title;
+      modal.body.value = body;
+      for (const [key, selected] of Object.entries({ recipients, senders })) {
+        for (const [id, box] of modal.addressing.boxes[key]) box.checked = selected.includes(id);
+      }
+      modal.check();
+    };
+  }
   async send() {
     if (!this.check()) return;
     await this.attempt("Send", async () => {
       const senders = this.addressing.senders();
-      await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
-      this.close();
+      this.saving = true;
+      try {
+        await this.api.postNotice({ to: this.recipients(), ...(senders.length ? { with: senders } : {}), title: this.title.value, body: this.body.value });
+        this.saved = true;
+        this.close();
+      } finally { this.finishSave(); }
     }, this.primary);
   }
   showError(msg) { this.setStatus(this.status, msg, "error"); }
@@ -1954,7 +1987,7 @@ module.exports = {
   mentionsPanel, reviewsPanel, postsPanel, decisionsPanel, noticesPanel,
   MENTION_KINDS, mentionText, breadcrumb, fileName,
   waitingFor, refusal, INVOLVED, REVIEW_FLASH_MS, plainLine,
-  DecisionSummaryModal, mountDecisionSummary, linkMention, linkedDecisions, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
+  DecisionSummaryModal, mountDecisionSummary, linkMention, linkedDecisions, linkedDecisionStates, watchVotes, decisionState, heldBallotsFor, decisionRelated, decisionWaits,
   indexBallots, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow,
   notifyApi, followPath: followNoticePath,
   addressingOptions, dayKey, dayTitle, placeNotices, settleVisit,

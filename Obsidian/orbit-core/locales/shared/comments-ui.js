@@ -59,6 +59,7 @@ module.exports = {
   "No comments on this note yet. Select text and comment on it.": "这篇笔记还没有评论。选中文字即可评论。",
   "No comments match these filters.": "没有符合筛选条件的评论。",
   "The comments could not be read.": "无法读取评论。",
+  "Comments are not ready yet. Your comments are safe.": "评论暂时无法加载，已有评论已保留。",
   "Select text inside the note to comment on it.": "请在笔记中选中文字后再评论。",
   "Comment on a structure": "评论一个结构",
   "Select structures to comment on. Arrow keys move, Shift with an arrow adds the next structure, Left selects the enclosing structure, Right the first one inside, Enter comments, Tab reaches the comment button, Escape leaves.":

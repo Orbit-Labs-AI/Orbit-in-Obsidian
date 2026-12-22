@@ -4,6 +4,29 @@ import assert from "node:assert/strict";
 import { loadOrbitModule } from "./helpers/kit-dom.mjs";
 
 const { mergeRuleText } = loadOrbitModule("split-explorer/rules.js");
+const { RulePull } = loadOrbitModule("split-explorer/pull-rules.js");
+
+describe("rename evidence from a pull", () => {
+  const change = { deleted: ["Work/old.md"], added: ["Work/New.md"], modified: [] };
+
+  it("a failed pull never offers a rule repair, even with the proposed paths still attached", () => {
+    const pull = new RulePull("b", "a", 1);
+    pull.update(change, null, {});
+    pull.update({ ...change, failed: true, after: "a" }, 2, {});
+    assert.equal(pull.eligible, false);
+  });
+
+  it("the names that landed decide, not ones announced only before the pull", async () => {
+    const pull = new RulePull("b", "a", 1);
+    pull.update(change, null, {});
+    pull.observe("Work/old.md", "Work/New.md");
+    pull.update({ ...change, added: ["Other/name.md"] }, 2, {});
+    const index = { current: async () => true, history: () => [] };
+    const adapter = { exists: async p => p === "Work/New.md" };
+    const paths = await pull.moves([{ literal: "work/old.md" }], index, adapter);
+    assert.equal(paths.length, 0);
+  });
+});
 
 describe("split-explorer merge of concurrent rule edits", () => {
   it("the same edit of one line on two devices merges into that edit once", () => {

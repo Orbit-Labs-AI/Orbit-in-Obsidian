@@ -1,7 +1,93 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-import { keptTexts, loadMargin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+import { keptTexts, loadMargin, loadPlugin, railScene, topicOf, tick } from "./helpers-margin.mjs";
+
+test("a background tab cannot consume the new-changes mark before the history button is shown", async t => {
+  const { margin } = loadMargin(), scene = railScene({ settings: { marginAutoFold: true } });
+  const head = "a".repeat(40), visits = [];
+  const Plugin = loadPlugin({ "../../orbit-collab-core/changes": {
+    lastLook: (_app, actor) => ({ actor, at: 0, head: visits.at(-1)?.[2] }),
+    afterLook: change => change.afterLook,
+    readHistory: async (_app, _path, { look }) => ({ look, head, changes: [{ editor: "bob", afterLook: look.head !== head }] }),
+    markSeen: (_app, actor, path, _at, revision) => visits.push([actor, path, revision]),
+  } });
+  const plugin = Object.assign(new Plugin(), scene.plugin, {
+    active: true, bubbles: new Map(), changesOf: Plugin.prototype.changesOf, changesGit: async () => null, syncReadingRails() {},
+  });
+  const open = async () => {
+    const rail = new margin.MarginRail(plugin, scene.adapter);
+    t.after(() => rail.destroy());
+    rail.sync();
+    await tick();
+    return rail;
+  };
+  const close = rail => { rail.destroy(); plugin.endVisits(); };
+  scene.scroller.clientWidth = 0;
+  const background = await open();
+  background.write(background.read());
+  close(background);
+  assert.deepEqual(visits, []);
+  scene.scroller.clientWidth = 1400;
+  scene.doc.hidden = true;
+  const minimized = await open();
+  minimized.write(minimized.read());
+  close(minimized);
+  assert.deepEqual(visits, []);
+  scene.doc.hidden = false;
+  plugin.settings.marginAutoFold = false;
+  const hiddenButton = await open();
+  hiddenButton.write(hiddenButton.read());
+  close(hiddenButton);
+  assert.deepEqual(visits, []);
+  plugin.settings.marginAutoFold = true;
+  const shown = await open();
+  assert.equal(shown.changesUnseen, true);
+  assert.deepEqual(visits, []);
+  shown.write(shown.read());
+  shown.sync();
+  shown.write(shown.read());
+  assert.equal(shown.changesUnseen, true);
+  assert.deepEqual(visits, [["alice", "a.md", head]]);
+  close(shown);
+  assert.equal((await open()).changesUnseen, false);
+});
+
+for (const way of ["pointer", "keyboard"]) test(`in a margin that stays open, changes count as seen once the ${way} brings up the history button`, () => {
+  const { margin } = loadMargin(), scene = railScene({ settings: { marginAutoFold: false } }), seen = [];
+  Object.assign(scene.plugin, { changesOf: () => ({ others: [{}], unseen: true }), markChangesSeen: name => seen.push(name) });
+  const rail = new margin.MarginRail(scene.plugin, scene.adapter), measure = () => { while (rail.write(rail.read())); };
+  rail.sync();
+  measure();
+  assert.deepEqual(seen, []);
+  const asked = scene.state.measures;
+  if (way === "pointer") rail.setHeader(true);
+  else { scene.doc.activeElement = rail.changesTool; rail.header.emit("focusin"); }
+  assert.ok(scene.state.measures > asked, "nothing measures the margin again");
+  measure();
+  assert.deepEqual(seen, ["a.md"]);
+  rail.destroy();
+});
+
+test("changes read for one account are not marked as seen once another account is signed in", async () => {
+  const marks = [], scene = railScene();
+  const Plugin = loadPlugin({ "../../orbit-collab-core/changes": {
+    lastLook: (_app, actor) => ({ actor, at: 0 }), afterLook: () => true, markSeen: (_app, actor, name) => marks.push([actor, name]),
+    readHistory: async (_app, _path, { look }) => ({ look, head: "a".repeat(40), changes: [{ editor: "carol" }] }),
+  } });
+  let account = "alice";
+  const plugin = Object.assign(new Plugin(), scene.plugin, {
+    active: true, bubbles: new Map(), account: () => account, changesOf: Plugin.prototype.changesOf, changesGit: async () => null, syncReadingRails() {},
+  });
+  plugin.changesOf("a.md");
+  await tick();
+  account = "bob";
+  plugin.markChangesSeen("a.md");
+  assert.deepEqual(marks, []);
+  account = "alice";
+  plugin.markChangesSeen("a.md");
+  assert.deepEqual(marks, [["alice", "a.md"]]);
+});
 
 test("The margin keeps reserve mode when reserving room makes a scrollbar appear, and asks for no endless measure", () => {
   const { margin } = loadMargin();
@@ -56,6 +142,73 @@ function deferred() {
   const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
+
+test("opening the sidebar moves the margin draft with its capture and text to a single popover", async t => {
+  const { scene, rail, draft } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0] === draft.capture);
+  assert.equal(opened[0].draft.text, "A comment worth keeping");
+  assert.ok(!rail.draft);
+  rail.setHandedOff(false);
+  assert.ok(!rail.draft);
+});
+
+for (const hidden of ["background tab", "hidden window"]) test(`opening the sidebar offers to reopen a draft in a ${hidden} without taking focus`, async t => {
+  const { scene, rail } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  if (hidden === "background tab") scene.scroller.clientWidth = scene.scroller.clientHeight = 0;
+  else scene.doc.hidden = true;
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 0);
+  assert.deepEqual(keptTexts(scene.plugin), ["A comment worth keeping"]);
+  assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"]);
+});
+
+test("an empty draft needs no notice when a different draft occupies the popover", async t => {
+  const { scene, rail, editor } = draftScene();
+  t.after(() => rail.destroy());
+  scene.plugin.popover = { current: { capture: {} } };
+  editor.type("  ");
+  rail.setHandedOff(true);
+  await tick();
+  assert.deepEqual(scene.plugin.unsent, []);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+});
+
+test("opening the sidebar never replaces a different draft already open in the popover", async t => {
+  const { scene, rail } = draftScene();
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { current: { capture: {} }, compose: capture => opened.push(capture) };
+  rail.setHandedOff(true);
+  await tick();
+  assert.equal(opened.length, 0);
+  assert.deepEqual(scene.plugin.unsent, ["A comment worth keeping"]);
+});
+
+test("a margin comment already being sent is not offered to send a second time when the sidebar opens", async t => {
+  const write = deferred();
+  const { scene, rail, draft } = draftScene(() => write.promise);
+  t.after(() => rail.destroy());
+  const opened = [];
+  scene.plugin.popover = { compose: capture => opened.push(capture) };
+  const sending = draft.post();
+  rail.setHandedOff(true);
+  write.resolve({ id: "saved" });
+  await sending;
+  assert.equal(opened.length, 0);
+  assert.equal(scene.plugin.posts.length, 1);
+  assert.deepEqual(keptTexts(scene.plugin), []);
+});
 
 test("Sending a margin comment shows it in place at once and keeps its text until the journal holds the thread", async () => {
   const write = deferred();

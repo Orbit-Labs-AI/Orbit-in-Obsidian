@@ -1,6 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
+const { wakeDelay } = require("../runtime/schedule");
 const { fencedBlocks } = require("../markdown/fences");
 let _docAst = null;
 const compareIsoTime = (a, b) => (_docAst ||= require("../markdown/doc-ast")).compareIsoTime(a, b);
@@ -11,6 +12,7 @@ const {
 } = require("./core-constants");
 
 const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
+const heldVoteError = () => Object.assign(new Error(HELD_VOTE_TEXT), { code: "NOT_READY", detail: "held" });
 const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const historyCache = new WeakMap(), ballotsIndexCache = new WeakMap(), validBallotValuesCache = new WeakMap();
 const tallyWeak = new WeakMap(), stateWeak = new WeakMap();
@@ -18,15 +20,23 @@ const tallyCache = new Map(), stateCache = new Map();
 const CACHE_MAX = 4096;
 
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
-const heldBallotsOf = (held, decisionId) => (Array.isArray(held?.records) ? held.records : [])
-  .filter(e => (e.kind === "ballot" && String(e.id).startsWith(`${decisionId}--`)) || (e.kind === "decision" && e.id === decisionId)).length;
+const heldBallotsOf = (held, decisionId, actor = "") => (Array.isArray(held?.records) ? held.records : [])
+  .filter(e => e.kind === "decision" && e.id === decisionId
+    || e.kind === "ballot" && (actor ? e.id === `${decisionId}--${actor}` : String(e.id).startsWith(`${decisionId}--`))).length;
+function heldBallotsFor(api) {
+  let held;
+  try { held = api?.held?.(); } catch {}
+  return heldBallotsOf.bind(null, held);
+}
 const fieldsKey = f => (f === RECHECK_FIELDS ? "R" : f === TALLY_FIELDS ? "T" : f === DEFINITION ? "D" : f.join(","));
 
-function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt, held = 0) {
   const v = decision.values;
   ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
   ensure(!v.eligible.length || v.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!deadline || (Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(deadline)), "The decision deadline has passed.");
+  const inTime = !deadline || (Number.isFinite(Date.parse(at)) && Date.parse(at) <= Date.parse(deadline));
+  if (!inTime && held) throw heldVoteError();
+  ensure(inTime, "The decision deadline has passed.");
   ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
   if (ballot.withdrawn) {
     ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
@@ -122,7 +132,8 @@ function ballotAsOf(ballot, endMs) {
 }
 
 const answerOf = ({ values }) => ({ choices: [...(values.choices || [])], otherText: values.otherText || "", withdrawn: values.withdrawn === true });
-const sameAnswer = (a, b) => a === b || stable(answerOf(a)) === stable(answerOf(b));
+const sameBallotAnswer = (a, b) => a === b || ((a.withdrawn === true) === (b.withdrawn === true)
+  && (a.otherText || "") === (b.otherText || "") && sameRefs(a.choices || [], b.choices || []));
 
 function castIn(decision, ballot) {
   const values = ballot?.values, actor = values?.owner;
@@ -227,7 +238,7 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     const inTime = timely === ballot ? latest : castIn(decision, timely), cast = inTime || latest;
     if (!cast || seen.has(cast.actor)) { tally.excluded++; continue; }
     seen.add(cast.actor);
-    if (inTime && !sameAnswer(timely, ballot)) cast.late = { ...answerOf(ballot), at: latestBallotAt(ballot.history) };
+    if (inTime && !sameBallotAnswer(timely.values, ballot.values)) cast.late = { ...answerOf(ballot), at: latestBallotAt(ballot.history) };
     const reason = eligibleSet && !eligibleSet.has(cast.actor) ? "eligibility" : !inTime ? "deadline" : refusal(cast);
     if (reason) { tally.excluded++; tally.void.push({ ...cast, reason }); continue; }
     tally.voters++;
@@ -290,7 +301,7 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "", _frozen = null) {
+function voteDeadline(record, ballots, format, now, { held = 0, _bucket = null, _decSig = "", _balSig = "", _frozen = null } = {}) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const bucket = _bucket || getBallotsForDecision(ballots, record.id);
@@ -306,7 +317,7 @@ function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = ""
       unanswered = persisted.reason || (votersAt(startAt + (extensions - 1) * length) ? "quorum" : "empty");
     }
   }
-  while (at + VOTE_GRACE_MS <= now) {
+  while (!held && at + VOTE_GRACE_MS <= now) {
     const voters = votersAt(at);
     if (voters > 0 && voters >= values.quorum) break;
     unanswered = voters ? "quorum" : "empty";
@@ -384,6 +395,13 @@ function stateTimeBucket(record, settings, time) {
   return f2PhaseBucket(record, settings.decisionFormat, time);
 }
 
+function voteTally(record, ballots, time, { format, closing, ...inputs }) {
+  const closedAt = Date.parse(closing);
+  const info = voteDeadline(record, ballots, format, closedAt < time ? closedAt : time, inputs);
+  const deadline = closing && !(info.deadline && compareIsoTime(info.deadline, closing) <= 0) ? closing : info.deadline;
+  return { ...info, tally: tallyDecision(record, ballots, time, { deadline, format, ...inputs }) };
+}
+
 function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
   const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const held = heldOf(settings, record.id), bucket = getBallotsForDecision(ballots, record.id);
@@ -411,22 +429,46 @@ function decisionState(record, ballots = [], { team = null, now = Date.now(), he
     if (state.conflicted) state.waiting = "owner";
     return store(state);
   }
-  const closing = values.status === "closed" ? closedSince(record) : "", closedAt = Date.parse(closing);
-  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig, useWeak));
-  const end = closing && !(state.deadline && compareIsoTime(state.deadline, closing) <= 0) ? closing : state.deadline;
-  state.tally = tallyDecision(record, bucket, time, { deadline: end, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak });
+  Object.assign(state, voteTally(record, bucket, time, {
+    format: settings.decisionFormat, closing: values.status === "closed" ? closedSince(record) : "",
+    held, _bucket: bucket, _decSig: decSig, _balSig: balSig, _frozen: useWeak,
+  }));
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
   else if (state.deadline && time >= Date.parse(state.deadline)) {
     state.phase = "ended";
-    if (result.empty || result.belowQuorum || result.other) state.waiting = "owner";
+    if (result.incomplete) state.waiting = "held";
+    else if (result.empty || result.belowQuorum || result.other) state.waiting = "owner";
     else if (result.kind === "multiple") state.decidedBy = "votes";
     else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
   return store(state);
+}
+
+function voteInputs(api) {
+  let team = {};
+  try { team = api?.team?.() || team; } catch {}
+  return { team, heldBallots: heldBallotsFor(api) };
+}
+
+function voteOf(api, record, { now = Date.now(), patch = null, ballot = null } = {}) {
+  let ballots = require("./journal-listing").decisionRecords(api, "ballot", record.id);
+  if (ballot) ballots = [...ballots.filter(b => b.id !== ballot.id), ballot];
+  return decisionState(patch ? afterWrite(record, patch, ballots) : record, ballots, { ...voteInputs(api), now });
+}
+
+function voteWakeAt(state) {
+  if (state?.phase !== "voting" && state?.phase !== "ended") return Infinity;
+  const deadline = Date.parse(state.deadline);
+  return Number.isFinite(deadline) ? deadline + (state.counting || state.phase === "ended" ? VOTE_GRACE_MS : 0) : Infinity;
+}
+
+function voteWakeDelay(state, now = Date.now()) {
+  const at = voteWakeAt(state);
+  return at > now ? wakeDelay(at, now) : null;
 }
 
 function tiedAt(record, ballots, team, time) {
@@ -466,7 +508,7 @@ function decisionBlocks(text) {
 }
 
 module.exports = {
-  HELD_VOTE_TEXT, heldBallotsOf, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
-  extensionOf, latestWith, timesBeforeEnd, afterWrite, decisionState, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  HELD_VOTE_TEXT, heldVoteError, heldBallotsOf, heldBallotsFor, validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince,
+  extensionOf, latestWith, timesBeforeEnd, afterWrite, sameBallotAnswer, voteTally, decisionState, voteInputs, voteOf, voteWakeAt, voteWakeDelay, tiedAt, openedAt, tiebreakSince, tiebreakOf, parseDecisionBlock,
   isDecisionFence, decisionBlocks,
 };

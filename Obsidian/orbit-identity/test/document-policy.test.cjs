@@ -49,6 +49,30 @@ test("a page that its owner restricts in the dialog is restricted at once, after
   }
 });
 
+test("a repeated property leaves the page's owner in charge in both the editor and the permission dialog", async t => {
+  const host = await device(t, "alice", VAULT);
+  const { taskStoreOf } = host.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(host.app).saveDocument(PLAN, { permission: "owner" });
+  assert.equal(verdict(host, "bob"), "document");
+  host.app.metadataCache.getFileCache = () => ({ sections: [{ type: "yaml" }] });
+  const damaged = TEXT.replace("Owner:", "tags: one\ntags: two\nOwner:");
+  host.vault.files.set(PLAN, damaged);
+  host.resolveModule("../../orbit-collab-core/markdown").splitFrontmatter = () => { throw new Error("Duplicate key"); };
+  assert.deepEqual([verdict(host, "alice"), verdict(host, "bob")], ["may edit", "document"]);
+  const dialog = await save(host, { permission: "participants", editors: ["bob"] });
+  assert.equal(dialog.closed, true);
+  assert.deepEqual([verdict(host, "bob"), verdict(host, "dave")], ["may edit", "document"]);
+  assert.equal(host.vault.files.get(PLAN), damaged);
+});
+
+test("a restricted page stays restricted after a Mac moves it into a folder whose name ends in a dot", async t => {
+  const alice = await device(t, "alice", VAULT), moved = "Acme Inc./Plan.md";
+  await save(alice, { permission: "owner" });
+  const { can } = alice.plugin.api.access, policy = alice.plugin.access.docOf(PLAN), docOf = alice.plugin.access.docOf.bind(alice.plugin.access);
+  alice.plugin.access.docOf = path => (path === moved ? policy : docOf(path));
+  assert.deepEqual(["bob", "alice"].map(actor => can("edit", moved, { actor }).reason), ["document", ""]);
+});
+
 test("only the owner or a maintainer changes who may edit a page, whatever the dialog lets through", async t => {
   const bob = await device(t, "bob", VAULT), dialog = await save(bob, { permission: "owner" });
   assert.equal(dialog.closed, false);
@@ -109,4 +133,48 @@ test("until the permissions have been read, a page is closed to everybody whom t
   await host.layout();
   await host.clock.advance(1000);
   assert.equal(verdict(host, "bob"), "may edit");
+});
+
+for (const [member, changes, incoming] of [
+  ["carol", { priority: "high" }, { permission: "owner" }],
+  ["bob", { priority: "high" }, { permission: "participants", editors: ["bob"] }],
+  ["alice", { permission: "owner" }, { priority: "urgent" }],
+]) test("after another device changes a page, retrying saves only what " + member + " edited in the dialog", async t => {
+  const mine = await device(t, member, VAULT), owner = await device(t, "alice", VAULT);
+  mine.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = mine.state.modals.at(-1);
+  await mine.settle();
+  Object.assign(form.draft, changes);
+  assert.equal((await save(owner, incoming)).closed, true);
+  for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await mine.vault.adapter.write(file, text);
+  const { taskStoreOf, readDocument } = mine.resolveModule("../../orbit-core/collab/document-store");
+  await taskStoreOf(mine.app).reload();
+  await form.submit();
+  assert.equal(form.closed, false);
+  assert.deepEqual(form.patch(), changes);
+  const expected = { editors: [], ...incoming, ...changes };
+  assert.deepEqual(form.draft, expected);
+  await form.submit();
+  assert.equal(form.closed, true);
+  const { priority, permission, editors } = readDocument(mine.app, PLAN, { Owner: "alice" });
+  assert.deepEqual({ priority, permission, editors }, expected);
+  assert.equal(verdict(mine, "dave"), "document");
+});
+
+test("when a page changes again before the second try, the third try still saves only what the member edited", async t => {
+  const carol = await device(t, "carol", VAULT), owner = await device(t, "alice", VAULT);
+  carol.plugin.openDocumentPolicy(new TFile(PLAN));
+  const form = carol.state.modals.at(-1), { taskStoreOf, readDocument } = carol.resolveModule("../../orbit-core/collab/document-store");
+  await carol.settle();
+  form.draft.priority = "high";
+  for (const change of [{ permission: "owner" }, { permission: "participants", editors: ["bob"] }]) {
+    assert.equal((await save(owner, change)).closed, true);
+    for (const [file, text] of owner.vault.files) if (file.includes("/tasks-db/")) await carol.vault.adapter.write(file, text);
+    await taskStoreOf(carol.app).reload();
+    await form.submit();
+    assert.deepEqual([form.closed, form.patch()], [false, { priority: "high" }]);
+  }
+  await form.submit();
+  const { priority, permission, editors } = readDocument(carol.app, PLAN, { Owner: "alice" });
+  assert.deepEqual([form.closed, priority, permission, editors], [true, "high", "participants", ["bob"]]);
 });

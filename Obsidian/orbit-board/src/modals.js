@@ -60,11 +60,34 @@ function applyStatus(node, msg, tone = "warning") {
   node.hidden = !msg;
 }
 
+const controlChanges = new WeakMap();
+
+function savingControl(control, previous, action, key = "value") {
+  const submitted = control[key], token = { submitted };
+  const input = control.querySelector?.("input"), typed = input?.value;
+  return async () => {
+    const shown = controlChanges.get(control)?.submitted ?? previous;
+    controlChanges.set(control, token);
+    try { return await action(submitted, shown); }
+    catch (error) {
+      if (controlChanges.get(control) === token && same(control[key], submitted)) {
+        const later = input?.value;
+        control[key] = previous;
+        if (input && later !== typed) input.value = later;
+      }
+      throw error;
+    } finally { if (controlChanges.get(control) === token) controlChanges.delete(control); }
+  };
+}
+
 function runHostAttempt(host, plugin, label, action, ctrl) {
   return plugin.run(label, async () => {
     host.error = "";
     try { await action(); }
-    catch (err) { host.error = t("{field}: {value}", { field: t(label), value: errorText(err) }); }
+    catch (err) {
+      if (host.disposed) throw err;
+      host.error = t("{field}: {value}", { field: t(label), value: errorText(err) });
+    }
     if (!host.disposed) host.showError?.(host.error);
   }, ctrl);
 }
@@ -124,7 +147,26 @@ class BoardModal extends Modal {
   setStatus(n, msg, tone) { applyStatus(n, msg, tone); }
   attempt(l, a, c) { return runHostAttempt(this, this.plugin, l, a, c); }
   watch(cb) { this.unsubscribe?.(); this.unsubscribe = this.plugin.subscribe(() => { if (!this.disposed) cb(); }); }
-  onClose() { this.disposed = true; this.unsubscribe?.(); this.plugin.modals.delete(this); this.renderOwner.unload(); this.contentEl.replaceChildren(); }
+  discard() { this.discarded = true; this.close(); }
+  finishSave() {
+    this.saving = false;
+    if (this.disposed) this.offerUndo();
+  }
+  offerUndo() {
+    const { plugin, draftActor, reopen } = this;
+    this.reopen = null;
+    if (reopen && !this.saved) plugin.offerDraft(this.contentEl, draftActor, reopen);
+  }
+  onClose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.draftActor && this.plugin.active && !this.saved && !this.discarded) this.reopen = this.reopenDraft?.();
+    this.unsubscribe?.();
+    this.plugin.modals.delete(this);
+    this.renderOwner.unload();
+    this.contentEl.replaceChildren();
+    if (!this.saving) this.offerUndo();
+  }
 }
 
 class SaveViewModal extends BoardModal {
@@ -216,11 +258,17 @@ class ScopeModal extends BoardModal {
     const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
     save.type = "submit";
     const lines = n => n.value.split("\n").map(p => p.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    const expected = copy(svc.scope);
+    const lists = () => {
+      const folders = lines(watched);
+      return { watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) };
+    };
+    const shown = lists();
     form.addEventListener("submit", e => {
       e.preventDefault();
       void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        const api = await this.plugin.readyProvider(true);
+        await api.workspace.configure(changedFields(shown, lists()), { expected });
         this.close();
       }, save);
     });
@@ -266,7 +314,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       const ck = input(item, "checkbox", row.check.checked);
       ck.className = "orbit-ui-list-check"; ck.disabled = Boolean(row.check.disabled);
       ck.setAttribute("aria-label", row.check.label || row.hint || ""); ck.dataset.focusKey = `${focusKey}-${row.id}-check`;
-      ck.addEventListener("change", () => act("Toggle task", () => row.check.onChange(ck.checked), ck));
+      ck.addEventListener("change", () => act("Toggle task", savingControl(ck, row.check.checked, row.check.onChange, "checked"), ck));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
     const title = kit.el(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
     if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
@@ -344,14 +392,19 @@ function sideState(snapshot, plugin, task) {
   return ref ? { writable: false, reason: ref.text } : { writable: true, reason: "" };
 }
 
+function keptRelation(snapshot, plugin, task) {
+  const title = plainTitleOf(task);
+  return isQuarantinedTask(snapshot, task) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title })
+    : t("Stored on “{title}” and cannot be removed: {reason}", { title, reason: sideState(snapshot, plugin, task).reason });
+}
+
 function relatedLinkState(snapshot, plugin, record, otherId) {
   const other = taskIndexOf(snapshot?.tasks)?.byId.get(otherId) || null;
   const fromHas = Boolean((record?.values?.related || []).includes(otherId)), toHas = Boolean((other?.values?.related || []).includes(record?.id));
   const fromSt = sideState(snapshot, plugin, record), toSt = sideState(snapshot, plugin, other);
   if ((fromHas && fromSt.writable) || (toHas && toSt.writable)) return { canRemove: true, reason: "", other, fromHas, toHas };
   const reason = (!other || (!fromHas && !toHas)) ? t("Stored on an unavailable task and cannot be removed here.")
-    : isQuarantinedTask(snapshot, other) ? t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title: plainTitleOf(other) })
-    : !toSt.writable ? t("Stored on “{title}” and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toSt.reason }) : fromSt.reason;
+    : !toSt.writable ? keptRelation(snapshot, plugin, other) : fromSt.reason;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
 
@@ -396,6 +449,7 @@ async function addRelation(plugin, kind, from, to) {
   const find = id => taskIndexOf(snap.tasks)?.byId.get(id);
   if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to)?.values.parentId || "");
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", l => l.includes(from) ? l : [...l, from]);
+  if (relatedTasks(snap, find(from)).includes(to)) return false;
   const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && sideState(snap, plugin, find(id)).writable) || [];
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
   return editRelation(plugin, store, "related", l => l.includes(other) ? l : [...l, other]);
@@ -411,11 +465,12 @@ async function removeRelation(plugin, kind, from, to) {
     if (ref) throw new Error(ref.reason);
     return false;
   }
-  const editable = [], refused = [];
-  for (const [id, peer] of storing) { const s = sideState(snap, plugin, find(id)); (s.writable ? editable : refused).push(s.writable ? [id, peer] : s.reason); }
-  if (!editable.length) throw new Error(refused[0] || t("You do not have permission to edit this item."));
-  let changed = false;
-  for (const [id, peer] of editable) if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+  let changed = false, kept = "";
+  for (const [id, peer] of storing) {
+    if (!sideState(snap, plugin, find(id)).writable) kept ||= keptRelation(snap, plugin, find(id));
+    else if (await editRelation(plugin, id, "related", l => l.filter(x => x !== peer))) changed = true;
+  }
+  if (kept) throw new Error(kept);
   return changed;
 }
 
@@ -427,6 +482,6 @@ function relatedTasks(snapshot, record, idx) {
 }
 
 module.exports = {
-  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList,
+  BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, createDetailHost, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 };

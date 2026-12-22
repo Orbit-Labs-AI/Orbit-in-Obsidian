@@ -1,20 +1,19 @@
 "use strict";
 
-const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase } = require("./github");
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase, RETRY_MAX_MS: RETRY_MS, retryDelay, retryPending } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { memberError } = require("../../orbit-core/runtime/error-text");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-const RETRY_MS = 300000;
-const TRANSIENT_RETRY_FIRST_MS = 15000;
-const TRANSIENT_RETRY_MAX_MS = 300000;
 const PROBE_MEMO_MS = 600000;
 const CONNECT_DEADLINE_MS = 60000;
 const TRANSIENT_CODES = new Set(["offline", "rate", "failed"]);
 const LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 const plausible = v => typeof v === "string" && v.length >= 8 && v.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(v);
-const coded = (m, code) => Object.assign(new Error(m), { code });
+const coded = (m, code) => Object.assign(memberError(m), { code });
 const secretKeyFor = (a = "") => (LOGIN_RE.test(String(a || "").trim()) ? `${SECRET_ID}-${String(a).trim().toLowerCase()}` : SECRET_ID);
 const legacyKeyFor = (a = "") => (String(a || "").trim() ? `${SECRET_ID}:${String(a).trim().toLowerCase()}` : "");
 const secretIdsFor = a => [...new Set([secretKeyFor(a), legacyKeyFor(a), SECRET_ID].filter(Boolean))];
@@ -23,6 +22,7 @@ class GitHubIdentityMismatchError extends Error {
   constructor(viewer, actor) {
     super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
     this.name = "GitHubIdentityMismatchError";
+    this.memberMessage = this.message;
     this.code = "actor-mismatch";
     this.viewer = String(viewer || "");
     this.actor = String(actor || "");
@@ -153,7 +153,8 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   const norm = v => normalizeBase(v, { allowLoopbackHttp: allowLoopbackHttp() });
   const sameActor = a => activeActor.toLowerCase() === String(a || "").toLowerCase();
   const liveFor = (w, at, a, tgt, req) => Boolean(token && base === at && source === w && (!tgt ? !req : login.toLowerCase() === tgt.toLowerCase()) && sameActor(a));
-  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at && now() < failed.until);
+  const lockedOut = (w, at) => Boolean(failed && failed.source === w && failed.base === at
+    && (failed.code === "rate" ? now() < failed.until : retryPending(failed.until, now())));
 
   function invalidate(msg = "", code = "auth") {
     if (!token && !source) return;
@@ -175,7 +176,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   async function authenticate(wanted, at, { pasted, actor, expected, request, requireActor }) {
     if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
     if (wanted !== "token" && !isGitHubCom(at)) {
-      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
+      throw memberError(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(at).host }));
     }
     if (wanted === "auto") {
       if (requireActor && !actor) throw idReqErr();
@@ -243,7 +244,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
       const k = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
       const memo = probes.get(k);
-      if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
+      if (memo && !fresh && cacheAge(memo.at, now()) < PROBE_MEMO_MS) return memo.result;
       const result = (async () => {
         const found = (readSecret(app, actor) || getMem(actor))?.base === at ? ["token"] : [];
         if (allowProcess) {
@@ -304,10 +305,10 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
           reset();
           const tr = err instanceof GitHubError && TRANSIENT_CODES.has(err.code);
           const streak = tr && failed?.transient && failed.source === w && failed.base === at ? failed.streak + 1 : 1;
-          const wait = tr ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
+          const wait = tr ? retryDelay(streak) : RETRY_MS;
           failed = {
             source: w, base: at, at: now(), until: Math.max(now() + wait, tr && +err?.reset > now() ? +err.reset : 0),
-            transient: tr, streak, message: err?.message || t("GitHub could not be reached."), code: err?.code || "",
+            transient: tr, streak, message: require("./action-error").projectError(app, err, "restore"), code: err?.code || "",
           };
           return null;
         }
@@ -400,7 +401,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
             ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: r.login })
             : t("Connected as @{login}.", { login: r.login }));
         } catch (err) {
-          status.set(err?.message || t("GitHub could not be reached."), { tone: "error" });
+          status.set(require("./action-error").projectError(app, err, "connect"), { tone: "error" });
           if (err?.code === "actor-mismatch" && err.viewer) {
             mmBox.hidden = false;
             const offer = banner(mmBox, {
@@ -471,6 +472,6 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
 }
 
 module.exports = {
-  SECRET_ID, SOURCES, RETRY_MS, TRANSIENT_RETRY_FIRST_MS, TRANSIENT_RETRY_MAX_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
+  SECRET_ID, SOURCES, RETRY_MS, PROBE_MEMO_MS, CONNECT_DEADLINE_MS,
   GitHubIdentityMismatchError, secretKeyFor, createConnection, confirmApiHost, openConnectDialog,
 };

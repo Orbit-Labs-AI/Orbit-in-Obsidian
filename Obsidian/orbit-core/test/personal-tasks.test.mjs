@@ -45,10 +45,90 @@ describe("member task documents", () => {
     assert.match(written[0], /^## 已取消 <!-- orbit-status-section:canceled -->$/m);
   });
 
+  it("the time of a comment and the quarter of a period page follow the team's clock, wherever the device stands", () => {
+    const comment = at => ({ id: id(9), conflicts: {}, values: { taskId: id(1), owner: "bob", text: "Can we ship?", parentId: "", deleted: false }, history: [{ id: "e", at, parents: [] }] });
+    const live = "Team/Alice (@alice)/任务与待办.md", zone = process.env.TZ, told = new Set();
+    try {
+      for (process.env.TZ of ["Asia/Shanghai", "America/New_York", "America/Los_Angeles", "UTC", "Pacific/Kiritimati"]) {
+        told.add(JSON.stringify([
+          ["2026-10-20T01:30:00.000Z", "2026-07-01T16:00:00.000Z"].map(at => /· ([-\d :]+)：/.exec(tasks.projectComments([comment(at)], id(1)))[1]),
+          ["2026-03-31T15:59:59.000Z", "2026-03-31T16:30:00.000Z", "2026-12-31T16:00:00.000Z"].map(at => tasks.rolledTaskPath(live, Date.parse(at)).split("/").at(-1)),
+        ]));
+      }
+    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+    assert.deepEqual([...told].map(text => JSON.parse(text)), [[["2026-10-20 09:30", "2026-07-02 00:00"], ["已完成任务 2026 Q1.md", "已完成任务 2026 Q2.md", "已完成任务 2027 Q1.md"]]]);
+  });
+
   it("a region written in English by an older build still parses", () => {
     const english = tasks.emptyRegion().replace("待规划", "Backlog").replace("待处理", "To do").replace("进行中", "In progress").replace("待验收", "In review").replace("已完成", "Done").replace("已取消", "Canceled");
     const raw = tasks.appendTask(`# Tasks\n\n${english}`, task(1), "body");
     assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(item => item.data.id), [id(1)]);
+  });
+
+  it("creating and editing a description closes its last code fence before the managed delimiters", () => {
+    for (const marker of ["```", "~~~~"]) {
+      const text = "Try this:\n\n" + marker + "sh\nrun";
+      const raw = tasks.appendTask("# Tasks\r\n", task(1), text);
+      const first = tasks.parsePersonalTasks(raw).tasks[0];
+      assert.equal(first.description, (text + "\n" + marker).replaceAll("\n", "\r\n"));
+      const edited = tasks.updatePersonalTask(raw, id(1), { description: text + " again" });
+      assert.equal(tasks.parsePersonalTasks(edited).tasks[0].description, (text + " again\n" + marker).replaceAll("\n", "\r\n"));
+      assert.ok(!edited.replaceAll("\r\n", "").includes("\n"));
+    }
+  });
+
+  it("a fence on a list marker ends with its item without adding an orphan closer for older readers", () => {
+    for (const text of ["- ```sh\n  run", "1. ~~~sh\n   run", "> - ~~~\n>   run"]) {
+      const raw = tasks.appendTask(documentWith(1), task(2), text);
+      assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(t => t.description), [text, "Notes for task 1\nline two"]);
+      const edited = tasks.updatePersonalTask(raw, id(1), { description: text });
+      assert.deepEqual(tasks.parsePersonalTasks(edited).tasks.map(t => t.description), [text, text]);
+    }
+  });
+
+  it("the end of a quote, list or unambiguous task body bounds a manually opened fence without changing that task", () => {
+    for (const text of ["> ```js\n> body\n\nAfter", "1. ~~~\n   body\n\nAfter", "- step\n  ```\n  body", "```sh\nrun"]) {
+      const raw = documentWith(2).replace("Notes for task 2\nline two", text);
+      const parsed = tasks.parsePersonalTasks(raw);
+      assert.equal(parsed.tasks.length, 2);
+      assert.equal(parsed.tasks[0].description, text);
+      const edited = tasks.updatePersonalTask(raw, id(1), { status: "done" });
+      assert.ok(edited.includes(parsed.tasks[0].text));
+      assert.equal(tasks.parsePersonalTasks(edited).tasks.length, 2);
+    }
+  });
+
+  it("a later task's valid fence cannot close an earlier task's unfinished example", () => {
+    const text = "```sh\nrun";
+    const raw = documentWith(2).replace("Notes for task 2\nline two", text).replace("Notes for task 1\nline two", text + "\n```");
+    assert.deepEqual(tasks.parsePersonalTasks(raw).tasks.map(item => item.description), [text, text + "\n```"]);
+    const both = raw.replace(text + "\n```", text);
+    assert.deepEqual(tasks.parsePersonalTasks(both).tasks.map(item => item.description), [text, text]);
+  });
+
+  it("a projected comment does not take the place of a hand-written fence or hide the task that follows it", () => {
+    const raw = documentWith(2).replace("Notes for task 2", "```md");
+    const comments = [{ id: id(8), conflicts: {}, values: { taskId: id(2), owner: OWNER, text: "Question", parentId: "", deleted: false } }];
+    const next = tasks.syncComments(raw, id(2), comments);
+    const parsed = tasks.parsePersonalTasks(next);
+    assert.equal(parsed.tasks.length, 2);
+    assert.equal(parsed.tasks[0].description, "```md\nline two");
+    assert.equal(tasks.syncComments(next, id(2), comments), next);
+  });
+
+  it("a managed checkbox title that starts with a fence stays a title", () => {
+    const raw = tasks.appendTask("", task(1, { title: "```sh" }), "Steps");
+    assert.equal(tasks.parsePersonalTasks(raw).tasks[0].shown, "```sh");
+  });
+
+  it("an ambiguous task boundary inside unfinished code stops edits at the opening line, but a closed example stays literal", () => {
+    const fake = "<!-- orbit-content:end -->\n<!-- orbit-task:end " + id(1) + " -->";
+    const text = "```md\n" + fake + "\nMore";
+    const raw = documentWith(1).replace("Notes for task 1", text);
+    const line = raw.slice(0, raw.indexOf("```md")).split("\n").length;
+    assert.throws(() => tasks.updatePersonalTask(raw, id(1), { status: "done" }), e => e.line === line && /code fence/i.test(e.message));
+    const closed = tasks.appendTask("", task(1), text + "\n```");
+    assert.equal(tasks.parsePersonalTasks(closed).tasks[0].description, text + "\n```");
   });
 
   it("masking code fences scans the note a bounded number of times, wherever the first fence is", () => {
@@ -93,6 +173,15 @@ describe("member task documents", () => {
     };
     for (const [name, change] of Object.entries(different)) assert.equal(tasks.sameTaskBlock(plain, copy(change)), false, name);
     assert.equal(tasks.sameTaskBlock(plain, copy(undefined, { due: "2026-08-15" })), false, "other data");
+  });
+
+  it("a new title takes the place of the old one in the task's line and never takes away a word typed there", () => {
+    const raw = documentWith(2), line = text => text.match(new RegExp(`^- \\[ \\] (.*) \\^orbit-${id(1)}$`, "m"))[1];
+    const renamed = words => { const next = tasks.updatePersonalTask(raw.replace("- [ ] Task 1 ^", `- [ ] ${words} ^`), id(1), { title: "Release" }); return [line(next), tasks.parsePersonalTasks(next).tasks.find(item => item.data.id === id(1)).data.title]; };
+    for (const [typed, kept] of [
+      ["Task 1", "Release"], ["Task 1 下午请联系林老师", "Release 下午请联系林老师"], ["先看预算：Task 1", "先看预算：Release"],
+      ["联系林老师", "联系林老师"], ["Task 12 and more", "Task 12 and more"], ["Task 1下午", "Task 1下午"], ["Task 1 ✅ 2026-12-23", "Release"],
+    ]) assert.deepEqual(renamed(typed), [kept, "Release"], typed);
   });
 
   it("appending a task to a large member file parses it once", () => {

@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createClock } = require("../../orbit-testkit/clock.mjs");
+const { openPane } = require("./helpers/note-pane.cjs");
 const { createPageHost, page } = require("./helpers/page-host.cjs");
 
 const path = "Notes/Plan.md";
@@ -168,3 +169,19 @@ test("text typed before an account switch is never credited to the new account",
   assert.equal(disk.get(path), "Plan A\n");
   assert.equal(writes.length, 0);
 });
+
+for (const [name, disk, eol] of [["a byte order mark", "\uFEFFPlan\n", "\n"], ["a byte order mark and CRLF line ends", "\uFEFFPlan\r\n计划\r\n", "\r\n"]]) {
+  test(`a note without properties that another program wrote with ${name} gets its author, and the mark does not end up inside it`, async t => {
+    const h = await openPane(t, { path, disk });
+    h.type("typed by bob");
+    await h.clock.advance(1600);
+    assert.deepEqual(h.issues, {});
+    const { Author, updated } = h.properties(path), text = h.disk.get(path);
+    assert.deepEqual([Author, updated, text.includes("\uFEFF")], [["bob"], "2026-12-10", false]);
+    assert.ok(text.endsWith(`---${eol}${disk.slice(1)}typed by bob`), JSON.stringify(text));
+    h.takeBack("typed by bob");
+    await h.clock.advance(1600);
+    assert.equal(h.text(), disk.slice(1).replace(/\r/g, ""));
+    if (eol === "\n") assert.equal(h.disk.get(path), disk, "byte for byte, as Obsidian keeps no CRLF without Orbit Sync");
+  });
+}

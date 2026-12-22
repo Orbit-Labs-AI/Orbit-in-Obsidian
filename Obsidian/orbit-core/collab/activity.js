@@ -312,7 +312,7 @@ async function analyzeBatch({
     const token = {};
     const packedOf = async (ev, key) => {
       try { const copy = await journal?.packedEvent?.(ev.id, key, token); return Boolean(copy) && stable(copy) === stable(ev); }
-      catch (err) { if (!final) eventFails(ev, err); return false; }
+      catch (err) { eventFails(ev, err); return false; }
     };
     for (const { change } of fresh) {
       const ev = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
@@ -329,7 +329,7 @@ async function analyzeBatch({
     if (candidates.length) {
       let receipts = new Map();
       try { receipts = await git.blobs(candidates.map(e => `${head}:${receiptHome(paths.get(e.id), e)}`)); }
-      catch (err) { if (fatal(err)) throw err; if (!final) for (const e of candidates) eventFails(e, err); }
+      catch (err) { for (const e of candidates) eventFails(e, err); }
       for (const e of candidates) {
         const blob = receipts.get(`${head}:${receiptHome(paths.get(e.id), e)}`);
         if (typeof blob?.text !== "string") continue;
@@ -354,11 +354,14 @@ async function analyzeBatch({
         try { await journal.thaw({ keys }); }
         catch (err) {
           if (keys.length > 1) for (const k of keys.filter(cold)) await thaw([k]);
-          else if (err?.code === "ORBIT_PACK" && !final) for (const e of users.get(keys[0])) eventFails(e, err);
+          else if (err?.code === "ORBIT_PACK") for (const e of users.get(keys[0])) eventFails(e, err);
         }
       };
       const list = [...users.keys()];
-      for (let at = 0; at < list.length; at += 1000) await thaw(list.slice(at, at + 1000));
+      for (let at = 0; at < list.length; at += 1000) {
+        const keys = list.slice(at, at + 1000);
+        if (!scope?.eventPaths || keys.some(cold)) await thaw(keys);
+      }
     }
     records.clear();
     histories.clear();
@@ -416,7 +419,7 @@ async function analyzeBatch({
   };
 
   for (const ev of loaded.sort(byTime)) {
-    if (failed.has(paths.get(ev.id)) || senderOf(ev) === actor) continue;
+    if ((!final && failed.has(paths.get(ev.id))) || senderOf(ev) === actor) continue;
     try {
       if (ev.entity === "comment") {
         const id = ev.entityId, creation = !ev.parents.length, values = creation ? { ...ev.patch, owner: ev.actor } : valuesOf("comment", id);
@@ -653,7 +656,7 @@ async function analyzeBatch({
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occ = counted.get(item.key) || 0;
         counted.set(item.key, occ + 1);
-        if (item.author.login === actor) continue;
+        if (item.author.login === actor || !fromChange(item.author)) continue;
         const sender = item.author.login || "";
         const found = mentioned.get(sender) || { lines: [], request: false, direct: false };
         found.request ||= req;
@@ -689,7 +692,7 @@ async function analyzeBatch({
       const replaced = [], deletions = [];
       for (const h of edits) {
         const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
-        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(i => i.author.login !== actor) : [];
+        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(i => i.author.login !== actor && fromChange(i.author)) : [];
         for (const s of new Set(writers.map(i => i.author.login || ""))) grow(s, writers.filter(i => (i.author.login || "") === s).map(i => i.line), gone.length);
         if (pageOwner) for (const { line, author } of writers) mark(author, "page", line);
         if (!gone.length) continue;

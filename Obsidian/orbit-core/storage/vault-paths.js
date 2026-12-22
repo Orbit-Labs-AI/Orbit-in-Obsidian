@@ -18,6 +18,9 @@ function pathCheckRegistry() {
 
 const normalizePath = value => String(value ?? "").replace(/\\/g, "/");
 const within = (target, folder) => typeof target === "string" && typeof folder === "string" && (folder === "" || target === folder || target.startsWith(`${folder}/`));
+function renamedPath(path, to, from) {
+  return from && typeof to === "string" && to && within(path, from) ? to + path.slice(from.length) : "";
+}
 function archivedPath(p, app = null) {
   if (typeof p !== "string" || !p) return false;
   if (p.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
@@ -158,7 +161,8 @@ function queueFileChange(key, change) {
 function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHiddenRoots = [], current = () => true } = {}) {
   if (!adapter) return Promise.reject(new Error("atomicWriteFile requires an adapter."));
   return queueFileChange(queueKey || filePath, async () => {
-    if (!current()) return false;
+    const initial = current();
+    if (initial !== true && !await initial) return false;
     const parts = String(filePath || "").split("/");
     const matchedRoot = allowHiddenRoots.find(r => within(filePath, r));
     const visibleParts = matchedRoot ? filePath.slice(matchedRoot.length).replace(/^\/+/, "").split("/").filter(Boolean) : parts;
@@ -177,7 +181,8 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         let moved = false;
         try {
           await fs.promises.writeFile(tmp, content, "utf8");
-          if (!current()) return false;
+          const ready = current();
+          if (ready !== true && !await ready) return false;
           await fs.promises.rename(tmp, target);
           moved = true;
         }
@@ -193,13 +198,14 @@ function atomicWriteFile(adapter, filePath, content, { queueKey = "", allowHidde
         catch { await ensureParentDirs(adapter, filePath); }
       }
     }
-    if (!current()) return false;
+    const ready = current();
+    if (ready !== true && !await ready) return false;
     await adapter.write(filePath, content);
   });
 }
 
 module.exports = {
   ARCHIVE_FOLDER_SEGMENT, EXCLUDED_FOLDER_SEGMENT, PATH_CHECKS_REGISTRY_KEY, BASE_REALPATHS_MAX, DIR_REALPATHS_MAX,
-  normalizePath, within, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
+  normalizePath, within, renamedPath, archivedPath, excludedFolderPath, hiddenPath, protectedPath, safePath, safeNotePath,
   forgetPhysicalPaths, assertPhysicalPath, parentFolders, statMtimeMs, ensureParentDirs, atomicWriteFile, queueFileChange,
 };

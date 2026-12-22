@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { assertLinearCost } from "../../orbit-core/test/helpers/cpu-growth.mjs";
 import { createMockApp, installObsidianMock, obsidianState } from "./helpers/mock-env.mjs";
+import { projectModules } from "./helpers/project-session.mjs";
 
 installObsidianMock();
 const require = createRequire(import.meta.url);
 const publish = require("../src/publish.js");
 
 test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
-  const hostile = "` `` ``` ```` ".repeat(4000) + " [secret](<Folder/Private Note.md>)";
-  const t0 = performance.now();
-  const res = publish.prepare(hostile);
-  const dt = performance.now() - t0;
-  assert.ok(dt < 500, `Expected linear runtime (<500ms), took ${dt.toFixed(1)}ms`);
+  const res = assertLinearCost("inline code spans", 500, 4000, size => {
+    const hostile = "` `` ``` ```` ".repeat(size) + " [secret](<Folder/Private Note.md>)";
+    return () => publish.prepare(hostile);
+  });
   assert.ok(!res.text.includes("Folder/Private Note.md"));
   assert.equal(res.removed.links, 1);
 
@@ -137,6 +138,26 @@ test("SLICE7-16: publishing a page that carries orbit_published removes that pro
   assert.equal(parsed.pr, 42);
   assert.equal(parsed.hash, publish.textHash(publish.prepare(settledDiskRaw).text));
   assert.notEqual(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
+});
+
+test("publication keeps the failed step and branch visible but reports a filesystem cause separately", async () => {
+  const load = projectModules(), publish = load("publish"), i18n = load("orbit-core/runtime/i18n");
+  const { readableError } = load("orbit-core/runtime/error-text");
+  load("catalog").ensureCatalogs();
+  for (const language of ["en", "zh-CN"]) {
+    i18n.configureI18n({ language });
+    const { plugin, file } = publishHarness("Synthetic page");
+    const raw = new Error("EACCES: open '/Users/reader/客户/plan.md'");
+    (await plugin.client()).repo = async () => { throw raw; };
+    await assert.rejects(publish.publishPage(plugin, file, { target: "docs/plan.md" }), error => {
+      const logged = [];
+      const message = readableError(error, cause => logged.push(cause.message));
+      assert.doesNotMatch(error.message, /客户|EACCES|Users/);
+      assert.match(message, language === "en" ? /Publishing stopped.*branch/ : /发布.*分支/);
+      assert.deepEqual(logged, [raw.message]);
+      return true;
+    });
+  }
 });
 
 test("publication failure never deletes a remote ref by name, even after an ambiguous upload or PR response", async () => {

@@ -3,16 +3,16 @@
 const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { MAX_LINE, notePolicy: policyOf } = require("../../orbit-core/collab/note-policy");
 const reviewMod = require("../../orbit-collab-core/review-state");
-const { reviewState, bannerLine, withBanner, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
+const { reviewState, bannerLine, planReview, legacyReview, legacyPatch, readCallout, MOVES, VERDICTS } = reviewMod;
 const { mayResend } = require("../../orbit-core/collab/resend");
 const REVIEW_OPTION_IDS = reviewMod.OPTIONS.map(o => o.id).join(",");
 const { layout } = require("../../orbit-core/collab/placement");
 const { lf } = require("./git");
 
 const { boardPage, boardKind, boardNoteKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT } = require("../../orbit-core/collab/board-page");
-const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096, decoder = new TextDecoder("utf-8", { fatal: true });
+const MAX_TEXT = 2 * 1048576, decoder = new TextDecoder("utf-8", { fatal: true });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
@@ -35,11 +35,6 @@ function parsed(text) {
   return span?.lines.some(l => l.length > MAX_LINE) ? { span, entries: [], frontmatter: {}, refused: "long" } : props.parse(text);
 }
 
-function readFm(text) {
-  const v = textOf(text), r = v === null ? null : parsed(v);
-  return r?.span && !r.refused ? { v, fm: r.frontmatter } : null;
-}
-
 function frontOf(text) {
   const span = props.span(text);
   if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {}, lines: 0 };
@@ -53,17 +48,7 @@ function frontOf(text) {
   return { has: true, values, raw, body, fm, lines };
 }
 
-function notePolicy(text) {
-  const hit = readFm(text);
-  if (!hit) return null;
-  const fm = hit.fm;
-  return {
-    owner: documentOwner(fm) || "",
-    permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
-    editors: documentLogins(fm.orbit_editors),
-    assignees: documentLogins(fm.orbit_assignees),
-  };
-}
+function notePolicy(text, plain) { return policyOf(textOf(text), plain); }
 
 function noteKind(text, page = "") { return boardNoteKind(textOf(text), page); }
 
@@ -98,7 +83,12 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   if (!info) return "";
   const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
   const target = frontOf(after);
-  const same = txt => { if (txt === null) return false; const m = frontOf(txt); return !m.refused && sameValues(m.values, target.values) && m.body === target.body; };
+  const same = change => {
+    const planned = planReview(before, path, change);
+    if (planned.refused) return false;
+    const match = frontOf(planned.text);
+    return !match.refused && sameValues(match.values, target.values) && match.body === target.body;
+  };
   const oldDec = ask(info.decisionId), nextDec = (legacy ? next.frontmatter.orbit_review_decision : readCallout(after)?.decisionId) || undefined;
   const copied = oldDec?.home && oldDec.home !== path && liveReview(oldDec);
   const replacement = nextDec !== info.decisionId && liveReview(oldDec) && reviewMod.missingReviewer(oldDec.eligible, info.reviewers, actor)
@@ -115,23 +105,19 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     && reviewMod.staleBanner({ ...info, ...oldDec.review }, callout, actor)) {
     const to = oldDec.review.state;
     const mayWrite = reviewMod.STATES.some(state => reviewMod.canStepReview({ ...info, state }, to, actor, { requester: asked }));
-    const planned = props.plan(before);
-    if (mayWrite && !planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, nextDec)))) return to;
+    if (mayWrite && same({ banner: bannerLine(to, info.reviewers, actor, nextDec) })) return to;
   }
   for (const to of MOVES[info.state] || []) {
     if (!reviewMod.canStepReview(info, to, actor, { requester: asked })) continue;
     let id = info.decisionId || undefined;
     if (VERDICTS.includes(to) && nextDec !== id) { if (!newDec(nextDec)) continue; id = nextDec; }
-    const planned = props.plan(before, legacy ? { patch: legacyPatch(to, info.round, id) } : {});
-    if (!planned.refused && same(withBanner(planned.text, bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy })))) return to;
+    const patch = legacy ? legacyPatch(to, info.round, id) : null;
+    if (same({ patch, banner: bannerLine(to, info.reviewers, actor, legacy ? "" : id, { legacy }) })) return to;
   }
   const allowed = reviewMod.canRequestReview(info, actor, { requester: asked }) || (legacy && !info.authors.length);
   const canAttach = allowed && (info.authors.includes(actor) || ask(nextDec)?.owner === actor);
   if (nextDec !== (info.decisionId || undefined) && newDec(nextDec) && canAttach) {
-    const { patch, banner } = reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement);
-    const planned = props.plan(before, { patch });
-    const txt = planned.refused ? null : banner ? withBanner(planned.text, banner) : planned.text;
-    if (same(txt)) return "request";
+    if (same(reviewMod.reviewAttachment(old.frontmatter, info.state, nextDec, copied || replacement))) return "request";
   }
   return "";
 }

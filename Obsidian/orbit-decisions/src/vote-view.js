@@ -6,8 +6,10 @@ const {
   VOTE_GRACE_MS: GRACE_MS, PRIORITIES, EDITING_OFF, isReviewDecision: reviewShape, has, date: validDate, iso: validIso,
   RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID, stable,
 } = require("../../orbit-core/collab/core-constants");
-const { decisionState, heldBallotsOf, latestWith, tallyDecision, afterWrite } = require("../../orbit-core/collab/decisions-tally");
-const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { voteOf, latestWith, voteWakeDelay } = require("../../orbit-core/collab/decisions-tally");
+const { voteStatus, voteNote, heldNote } = require("../../orbit-core/collab/vote-status");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/journal-listing");
+const { relativeTime, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 const { boundDecision, documentArchived, reviewPagePath } = require("../../orbit-core/collab/notification-links");
 const { documentStates } = require("../../orbit-core/collab/document-state");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -20,7 +22,6 @@ const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
-const MAX_TIMER_MS = 2147483647;
 const linksCache = new WeakMap();
 
 const VOID_REASONS = {
@@ -120,30 +121,10 @@ function dateLabel(value, withTime = true) {
   catch { return d.toLocaleString(); }
 }
 
-const heldBallotsFor = api => { const held = safely(() => api?.held?.() ?? null, null); return id => heldBallotsOf(held, id); };
-const voteState = (api, r, now = Date.now()) => (!r ? null : safely(() => decisionState(r, decisionRecords(api, "ballot", r.id), { team: teamOf(api), now, heldBallots: heldBallotsFor(api) }), null));
-const voteAfter = (api, d, patch) => voteState(api, afterWrite(d, patch, decisionRecords(api, "ballot", d.id)));
-
-function stateLabel(s, { stale = false } = {}) {
-  if (stale || !s) return { state: "unavailable", label: "Unavailable", tone: "gray" };
-  if (s.conflicted) return { state: "unavailable", label: "Conflict", tone: "red" };
-  if (s.phase === "draft") return { state: "draft", label: "Draft", tone: "gray" };
-  if (s.phase === "voting") return s.counting ? { state: "counting", label: "Counting", tone: "orange" } : { state: "open", label: "Voting", tone: "accent" };
-  return { state: "closed", label: "Closed", tone: "green" };
-}
-
-function stateNote(s, api, d) {
-  if (!s || s.conflicted) return null;
-  let text = "";
-  if (s.phase === "voting" && s.counting) text = t("Result at {time}", { time: localTime(new Date(Date.parse(s.deadline) + GRACE_MS).toISOString()) });
-  else if (s.phase === "ended" && s.waiting === "owner" && s.result?.other) text = t("Other leads, waiting for the owner");
-  else if (s.phase === "ended" && s.waiting === "tiebreak") text = t("Tied, waiting for {name}", { name: personName(api, tieBreakerOf(api) || d?.values?.owner) });
-  else if (s.phase === "ended" && s.waiting === "owner") text = t(s.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline");
-  else if (s.phase === "voting" && s.extensions > 0) {
-    text = t(s.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}", { date: dateLabel(s.deadline) });
-  }
-  return text ? { text, tone: "orange" } : null;
-}
+const voteState = (api, r, now = Date.now(), what = {}) => (!r ? null : safely(() => voteOf(api, r, { now, ...what }), null));
+const voteAfter = (api, d, patch) => voteState(api, d, Date.now(), { patch });
+const stateLabel = (s, { stale = false } = {}) => voteStatus(stale ? null : s);
+const stateNote = (s, api, d) => voteNote(s, { name: () => personName(api, tieBreakerOf(api) || d?.values?.owner), time: localTime, date: dateLabel });
 
 const shownValues = (v, s) => (!s || s.conflicted || s.phase === "draft" || s.phase === "voting" ? v : { ...v, status: "closed", outcome: s.outcome || "" });
 const purgedDecision = (app, id) => safely(() => !!provider(app)?.hidden?.("decision", id), false);
@@ -275,20 +256,13 @@ function tiebreakReady(state, now = Date.now(), { graceMs = GRACE_MS } = {}) {
   return Number.isFinite(at) && now >= at + graceMs;
 }
 
-function nextDeadlineDelay(vote, now = Date.now()) {
-  if (!vote || (vote.phase !== "voting" && vote.phase !== "ended") || !vote.deadline) return NaN;
-  const at = Date.parse(vote.deadline);
-  if (!Number.isFinite(at)) return NaN;
-  const target = at > now ? at : at + GRACE_MS > now ? at + GRACE_MS : NaN;
-  return Number.isFinite(target) ? Math.min(target - now + 25, MAX_TIMER_MS) : NaN;
-}
-
 function endPlan(d, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const v = d?.values || {}, no = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!d || !state || state.conflicted || hasConflicts(d)) return no("conflict");
   if (d.archived) return no("archived", { pageDeleted: d.archived.derived === "document-deleted" });
   if (review || reviewShape(v)) return no("review");
   if (!actor || (v.owner !== actor && admin !== true)) return no("not-owner");
+  if (state.result?.incomplete) return no("held");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || v.owner;
   const otherAnswers = distinctOtherAnswers(state.tally), otherConflict = tied.includes("other") && otherAnswers.length > 1;
   const tieExtra = { result, tied, decider, ...(otherConflict ? { otherConflict: true, otherAnswers } : {}) };
@@ -375,11 +349,10 @@ function definitionChanges(v, draft) {
   return patch;
 }
 
-function editEffects(d, ballots, patch, now = Date.now(), { format = 1, held = 0 } = {}) {
+function editEffects(api, d, patch) {
   const recheck = RECHECK.some(f => has(patch || {}, f));
   try {
-    const before = tallyDecision(d, ballots, now, { format, held });
-    const after = tallyDecision({ ...d, values: { ...d.values, ...patch } }, ballots, now, { format, held });
+    const now = Date.now(), before = voteOf(api, d, { now }).tally, after = voteOf(api, d, { now, patch }).tally;
     const was = new Set((before.void || []).map(e => e.actor)), is = new Set((after.void || []).map(e => e.actor));
     return {
       recheck, counted: after.ballots || [],
@@ -510,11 +483,11 @@ module.exports = {
   PERMISSION_LABELS, EDITING_OFF, VOID_REASONS, VOID_EFFECTS, LINK_META, CONFLICT_LABELS,
   DEFINITION, RECHECK, RELATIONS, OPTION_ID, reviewShape, has, stable, priorityOf, hasConflicts,
   revision, safeList, sameHeads, optionIds, voteResult, cleanLogin, newDecisionValues, teamOf, tieBreakerOf,
-  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, heldBallotsFor, voteState, voteAfter, stateLabel,
-  stateNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
+  availableTask, checkTask, voterCount, checkQuorum, deadlineIso, localTime, localDate, dateLabel, voteState, voteAfter, stateLabel,
+  stateNote, heldNote, shownValues, purgedDecision, heldDecisionIds, needReadable, missingDecision, coldDecision, olderDecisions, optionLabel, outcomeLabel,
   voteCountText, plainLabel, resultCounts, countsLine, cascadeCounts, armedText, archivedText, effective,
   pageDeleted, deletedPage, isReviewDecision, decisionDocuments, showConflicts, distinctOtherAnswers,
-  tiebreakReady, nextDeadlineDelay, endPlan, repairable, savedVersions, outcomeRationale,
+  tiebreakReady, voteWakeDelay, endPlan, repairable, savedVersions, outcomeRationale,
   withNewOptionIds, assignOptionIds, optionText, optionRow, matchOptionId, definitionChanges, editEffects, historicLabel, normalizeLogins, parseClosesAt,
   validateDecisionInput, outgoingLinks, computeLinks, linkPatch, linksTo,
 };

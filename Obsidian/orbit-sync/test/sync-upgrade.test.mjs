@@ -153,7 +153,7 @@ function makeDomNode(tag, className = "", text = undefined) {
 }
 
 test("V3-01: trust authorship follows merge commits across >20 commits and verifies HEAD + worktree against manifest SHA-256", async () => {
-  const s = makeScratch();
+  const s = makeScratch(), device = await artifactDevice(s, s.bob);
   try {
     const manifestPayload = { schema: 1, plugins: { "demo-plugin": { version: "1.0.0", assets: {} } } };
     const goodMain = "console.log('trusted plugin');\n";
@@ -196,11 +196,12 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     const authDeep = await trust.authorship(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], null, opts);
     assert.equal(authDeep.trusted, true, "maintainer merge commit >20 commits deep authorizes reviewed artifact");
 
-    const verified = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const verified = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(verified.trusted, true, "HEAD and working tree match maintainer manifest SHA-256");
+    assert.equal(verified.head, s.git(s.bob, "rev-parse", "HEAD").trim(), "the verdict identifies the commit that supplied its manifest and files");
 
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
-    const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const diskTamper = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(diskTamper.trusted, false);
     assert.equal(diskTamper.reason, "worktree-mismatch", "only the working copy differs; the manifest still approves the committed build");
 
@@ -210,7 +211,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
     s.write(s.bob, ".obsidian/app.json", "{\"evil\":true}\n");
-    const appTamper = await trust.verifyObsidianArtifact(git, ".obsidian/app.json", ["maint"], [], opts);
+    const appTamper = await device.config.verifyObsidian(".obsidian/app.json");
     assert.equal(appTamper.trusted, false);
     assert.equal(appTamper.reason, "worktree-mismatch");
 
@@ -220,16 +221,17 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.git(s.maint, "commit", "-q", "-m", "maint mismatch commit");
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
-    const mismatchRes = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const mismatchRes = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(mismatchRes.trusted, false);
     assert.equal(mismatchRes.reason, "manifest-mismatch", "HEAD + worktree mismatch against manifest assets SHA-256 rejected");
 
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('member head tamper');\n");
     s.git(s.bob, "add", ".obsidian/plugins/demo-plugin/main.js");
     s.git(s.bob, "commit", "-q", "-m", "bob tampers plugin");
-    const memberCommit = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    const memberCommit = await device.config.verifyObsidian(".obsidian/plugins/demo-plugin/main.js");
     assert.equal(memberCommit.trusted, false, "unmerged member commit is rejected");
   } finally {
+    await device.close();
     s.cleanup();
   }
 });
@@ -342,6 +344,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
 
 test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-identity/agent.mjs are preserved cleanly", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     const idMain = "console.log('identity');\n";
     const idManifest = JSON.stringify({ id: "orbit-identity", version: "0.1.0" });
@@ -397,8 +400,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
       },
       plugins: { manifests: {}, plugins: {} },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, engine: { git }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, engine: s.engineFor(s.bob), manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
     cfg.sync = policy.parseSync(JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     cfg.state.maintainers = ["maint"];
     cfg.login = "bob";
@@ -415,6 +417,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     assert.equal(identityRes.ok, true, "orbit-identity passes even when agent.mjs is not in collaboration-plugins.json assets");
     assert.equal(s.read(s.bob, ".obsidian/plugins/orbit-identity/agent.mjs"), idAgent);
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });
@@ -912,7 +915,7 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   assert.equal(restoringLeaves(mockApp), false, "all pending restoreLeaves retry timers cancelled");
 });
 
-test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and drops hardcoded 私有 fallback", async () => {
+test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and sorts nothing without a private folder, while 私有 stays private", async () => {
   assert.equal(kindOf("venv/lib/python3.11/site.py"), "stay");
   assert.equal(kindOf("crate/target/debug/app"), "stay");
   assert.equal(kindOf("web/dist/bundle.js"), "stay");
@@ -933,8 +936,8 @@ test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/e
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
-    await bareEng.readPrivateNames();
-    assert.equal(bareEng.privatePath("私有/foo.md"), false);
+    assert.equal(await bareEng.readPrivateNames(), "");
+    assert.deepEqual(["私有/foo.md", "私有", "私有的/foo.md", "a/私有/foo.md"].map(item => bareEng.privatePath(item)), [true, true, false, false]);
 
     s.write(s.bob, "venv/bin/python", "py\n");
     s.write(s.bob, "target/release/bin", "rust\n");
@@ -1136,6 +1139,14 @@ function configPluginFor(dir) {
     manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" },
     render() {},
   };
+}
+
+async function artifactDevice(s, dir) {
+  const restore = makeStubWindow(), engine = s.engineFor(dir);
+  const config = new ConfigSync({ ...configPluginFor(dir), engine });
+  await config.prepare();
+  config.state.maintainers = ["maint"];
+  return { config, async close() { await config.saveTrustMemo(); config.stop(); engine.stop(); restore(); } };
 }
 
 function makeStubWindow() {
@@ -1426,7 +1437,7 @@ test("PERF-03: orbit-sync sources use orbit-core/runtime/i18n and cover every li
 });
 
 test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff member merges untrusted, blocks -s ours rollbacks, and handles allowed_signers merges", async () => {
-  const s = makeScratch();
+  const s = makeScratch(), device = await artifactDevice(s, s.maint);
   try {
     const opts = { manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"], signersPaths: ["Tools/obsidian/allowed_signers"] };
     const syncV1 = JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { demo: {} } }) + "\n";
@@ -1469,7 +1480,7 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
 
     const maintGit = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
     assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "member & maintainer pass-through pull merges stay trusted");
-    assert.equal((await trust.verifyObsidianArtifact(maintGit, ".obsidian/plugins/demo/main.js", ["maint"], [], opts)).trusted, true, "plugin artifact with pass-through merges stays verified");
+    assert.equal((await device.config.verifyObsidian(".obsidian/plugins/demo/main.js")).trusted, true, "plugin artifact with pass-through merges stays verified");
 
     const rollbackClone = path.join(s.root, "rollback");
     s.git(s.root, "clone", "-q", s.remote, rollbackClone);
@@ -1498,6 +1509,7 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
     assert.equal(blindMerge.trusted, false, "blind --no-ff merge of member 1-parent edit remains untrusted");
     assert.equal(blindMerge.login, "bob");
   } finally {
+    await device.close();
     s.cleanup();
   }
 });
@@ -1650,8 +1662,7 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
       workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
       plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
     };
-    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: { git }, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: s.engineFor(s.bob), render() {} });
     assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
     const verified = [];
     const verify = cfg.verifyObsidian.bind(cfg);

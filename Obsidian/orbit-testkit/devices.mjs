@@ -105,7 +105,7 @@ function createDevice({ spec, lab, clock, names, random, ledger, settings, hooks
     },
     running: () => runner.running(),
     async clearStaleLock() {
-      if (!lab.locks().some(lock => lock.startsWith(`${name}/`))) return false;
+      if (!lab.locks().some(lock => lock.startsWith(`${name}/`) && !lock.includes("/orbit-sync."))) return false;
       await clock.advance(STALE_LOCK_MS);
       await device.sync();
       assert.equal(engine.status().staleLock, true, `${name} does not offer to remove the lock that a killed Git command left`);

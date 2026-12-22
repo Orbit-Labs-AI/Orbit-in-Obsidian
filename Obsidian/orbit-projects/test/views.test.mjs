@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createViewEnv, mountView, shownRows, click, menus } from "./helpers/view-env.mjs";
 import { pullRequest, issue } from "./helpers/fake-github.mjs";
+import { obsidianState } from "./helpers/mock-env.mjs";
 
 const require = createRequire(import.meta.url);
 const { LIST_POLL_INTERVAL_MS } = require("../src/workspace-view.js");
@@ -200,6 +201,89 @@ test("R-projects-34: a refresh that changes nothing sends conditional requests a
   } finally {
     await h.close();
   }
+});
+
+test("a Projects tab moved out of a closing window keeps its filter and polls on the destination clock", async t => {
+  const old = await createViewEnv({ open: false, repos: { "o/r": { pulls: [pullRequest("o/r", 1, { author: "alice" })] } } });
+  const next = await mountView({ app: old.app, plugin: old.plugin, fake: old.fake, open: false });
+  t.after(async () => { if (!old.view.closed) await old.view.onClose(); await next.close(); });
+  let move, rebuilt;
+  const leaf = old.view.leaf;
+  old.view.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+  leaf.view = old.view;
+  leaf.rebuildView = () => (rebuilt = (async () => {
+    const state = old.view.getState(), transient = old.view.getEphemeralState?.();
+    await old.view.onClose();
+    leaf.view = next.view;
+    next.view.leaf = leaf;
+    next.view.onOpen();
+    await next.view.setState(state, {});
+    next.view.setEphemeralState?.(transient);
+    await next.settle();
+  })());
+  old.view.onOpen();
+  await old.settle();
+  typeInto(old, old.view.search.input, "alice");
+  old.view.containerEl.ownerDocument = next.env.doc;
+  move?.(next.env.win);
+  await rebuilt;
+  assert.ok(leaf.view === next.view, "the tab was rebuilt in the new window");
+  assert.equal(next.view.view.filter, "alice");
+  assert.equal(next.view.search.input.value, "alice");
+  assert.ok(!move, "the old window is no longer watched");
+  next.fake.reset();
+  for (let i = 0; i < 10; i++) { next.env.advance(LIST_POLL_INTERVAL_MS); await next.settle(); }
+  assert.equal(listRequests(next.fake).length, 10);
+});
+
+test("an unreadable binding hides the item and restores its draft only if the same repository returns", async t => {
+  const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  t.after(() => h.close());
+  const item = await openItem(h, 3);
+  typeInto(h, item.querySelector('textarea[data-field="body"]'), "Unfinished review");
+  const bindings = await h.plugin.readBindingsText();
+  const reload = async text => {
+    h.plugin.readBindingsText = async () => {
+      if (!text) throw Object.assign(new Error("Waiting for verification"), { code: "NOT_READY" });
+      return text;
+    };
+    await h.plugin.loadBindings();
+    await h.settle();
+  };
+  const before = obsidianState.notices.length;
+  await reload();
+  assert.equal(h.view.mode(), "none");
+  assert.ok(!h.view.item);
+  assert.match(h.view.bannersEl.textContent, /Waiting for verification/);
+  await reload(bindings);
+  assert.equal(h.view.item?.number, 3);
+  assert.equal(h.view.item.composer.value, "Unfinished review");
+  assert.equal(obsidianState.notices.length, before);
+  await reload();
+  await reload(bindings.replace("o/r", "o/s"));
+  assert.ok(!h.view.item && !h.view.detail);
+  assert.equal(h.view.mode(), "list");
+  assert.match(obsidianState.notices.at(-1), /project changed/);
+  assert.ok(!h.fake.log.some(call => call.path.endsWith("/o/s/issues/3")));
+});
+
+test("a moved Projects detail reopens the draft only in its original repository", async t => {
+  const old = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 3, { author: "alice" })] } } });
+  const next = await mountView({ app: old.app, plugin: old.plugin, fake: old.fake, open: false });
+  t.after(async () => { if (!old.view.closed) await old.view.onClose(); await next.close(); });
+  const item = await openItem(old, 3);
+  typeInto(old, item.querySelector('textarea[data-field="body"]'), "Unfinished review");
+  const state = old.view.getState(), transient = old.view.getEphemeralState();
+  await old.view.onClose();
+  next.view.onOpen();
+  await next.view.setState(state, {});
+  const changed = { ...transient.orbitProjects.detail, repo: "another/repository" };
+  next.view.setEphemeralState({ orbitProjects: { ...transient.orbitProjects, detail: changed } });
+  assert.ok(!next.view.detail);
+  next.view.setEphemeralState(transient);
+  await next.settle();
+  assert.equal(next.view.item?.number, 3);
+  assert.equal(next.view.item?.composer?.value, "Unfinished review");
 });
 
 test("lists of the shown view revalidate quietly every minute while visible, and not while hidden", async () => {
@@ -637,7 +721,7 @@ test("an offline first login shows the outage, not a token rejection, and return
   assert.deepEqual(numbers(h), ["42"]);
 });
 
-test("a quiet revalidation that fails leaves the stored rows on screen without an error, and a failed first load keeps its error and Retry until the member acts", async () => {
+test("a quiet revalidation that fails leaves the stored rows on screen without an error, and a failed first load keeps its error and the same Retry button while it waits for its next try", async () => {
   const h = await createViewEnv({ repos: { "o/r": { pulls: [pullRequest("o/r", 2, { author: "alice" })] } } });
   try {
     h.fake.state.offline = true;
@@ -654,11 +738,12 @@ test("a quiet revalidation that fails leaves the stored rows on screen without a
     failing.view.onOpen();
     await failing.settle();
     assert.equal(listSurface(failing).dataset.loadPhase, "error");
+    const retry = listSurface(failing).querySelector('[data-action="retry"]');
     failing.fake.reset();
     failing.env.advance(LIST_POLL_INTERVAL_MS);
     await failing.settle();
-    assert.equal(listRequests(failing.fake).length, 0, "nothing stored: no quiet retry behind the error");
-    assert.ok(listSurface(failing).querySelector('[data-action="retry"]'));
+    assert.equal(listRequests(failing.fake).length, 0, "no time has passed since the failure");
+    assert.ok(retry && listSurface(failing).querySelector('[data-action="retry"]') === retry);
   } finally {
     await failing.close();
   }

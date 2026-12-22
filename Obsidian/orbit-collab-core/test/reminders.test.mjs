@@ -26,6 +26,7 @@ class FakeStore {
     this.loads = 0; this.touches = 0; this.flushes = 0; this.disposed = false;
     FakeStore.instances.push(this);
   }
+  retryLoad() { return this.load(); }
   load() {
     this.loads++;
     if (FakeStore.plan.neverLoads) return new Promise(() => {});
@@ -58,7 +59,7 @@ class Modal {
 
 const host = { Modal, setIcon() {} };
 const reminders = loadLocal(path.join(testDir, "../reminders.js"), host, { overrides: { "./account-state": { AccountState: FakeStore } } });
-const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, STORE_RETRY_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
+const { ReminderService, computeReminders, STORE_FIRST_LOAD_WAIT_MS, BOUNDARY_RECHECK_MAX_MS } = reminders;
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -218,6 +219,29 @@ test("listing again without a change of its inputs computes nothing, and a chang
   service.dispose();
 });
 
+test("a review to-do follows the reviewers, authors and round start without a journal change", async t => {
+  const f = fixture({ device: null, notify: true });
+  const page = { path: "Docs/Plan.md", state: "pending", round: 1, reviewers: ["bob"], authors: ["bob"] };
+  f.plugin.reviewService = { list: () => [page], describe() {} };
+  const service = await started(new ReminderService(f.plugin));
+  t.after(() => service.dispose());
+  assert.deepEqual(service.list(), []);
+  page.reviewers = ["alice"];
+  f.app.workspace.trigger("orbit-workspace:changed", { documents: { changed: [page.path], removed: [] } });
+  assert.deepEqual(service.list().map(r => r.category), ["page-review"]);
+  page.updated = 123;
+  service.list();
+  assert.equal(f.counts.taskLists, 2);
+  page.reviewers = ["bob"];
+  assert.deepEqual(service.list(), []);
+  Object.assign(page, { state: "changes-requested", round: 2, since: "2026-01-01T00:00:00Z" });
+  assert.deepEqual(service.list(), []);
+  page.authors = ["alice"];
+  assert.deepEqual(service.list().map(r => r.category), ["page-revise"]);
+  page.since = "2026-01-02T00:00:00Z";
+  assert.equal(service.list()[0].since, page.since);
+});
+
 test("reminders read the workspace's shared snapshot instead of a copied task list", async () => {
   const f = fixture({ device: null, notify: true });
   const shared = Object.freeze([Object.freeze(task("t1"))]);
@@ -261,7 +285,7 @@ test("a reminder acknowledged in the account is not pending in the first listing
   service.dispose();
 });
 
-test("an account store that fails to load is retried after a while, and an acknowledgement retries it at once", async () => {
+test("an account store that failed to load signals recovery, and an acknowledgement retries it at once", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: new Date(2026, 10, 22, 9, 0).getTime() });
   try {
     FakeStore.reset({ failLoads: 1 });
@@ -274,7 +298,10 @@ test("an account store that fails to load is retried after a while, and an ackno
     assert.equal(store.loads, 1);
     assert.equal(service.storeReady, false);
     assert.deepEqual(f.warnings, ["reminders.store-load-failed"]);
-    mock.timers.tick(STORE_RETRY_MS); await settle(); mock.timers.tick(0); await settle();
+    mock.timers.tick(60000); await settle();
+    assert.equal(store.loads, 1);
+    store.options.onReadRecovery();
+    await settle(); mock.timers.tick(0); await settle();
     assert.equal(store.loads, 2);
     assert.equal(service.storeReady, true);
     service.dispose();
@@ -331,6 +358,23 @@ test("the reminder listing reads Identity's holds once, only for the affected de
     records = [];
     f.bumpJournal();
     assert.deepEqual(targets().sort(), ["d1", "d2"]);
+  } finally { service.dispose(); }
+});
+
+test("a held ballot only suppresses its own voter's invitation while voting is open", () => {
+  const f = fixture({ decisions: [decision("d1", { eligible: ["alice", "bob"] })] });
+  const service = new ReminderService(f.plugin);
+  let records = [{ kind: "ballot", id: "d1--bob" }];
+  f.api.held = () => ({ records });
+  const requests = () => service.currentListing().rows.map(row => row.category);
+  try {
+    assert.deepEqual(requests(), ["vote"]);
+    records.push({ kind: "ballot", id: "d1--alice" });
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
+    records = [{ kind: "decision", id: "d1" }];
+    f.bumpJournal();
+    assert.deepEqual(requests(), []);
   } finally { service.dispose(); }
 });
 

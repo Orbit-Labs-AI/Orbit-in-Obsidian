@@ -179,7 +179,7 @@ function mountDiscussion(host, { force = false, missingText = "", extra = {} } =
   if (!api) { if (missingText) el(host.discussionEl, "p", "od-note", t(missingText)); return; }
   host.discussionCleanup = api.renderDiscussion(host.discussionEl, {
     app: host.plugin.app, owner: host, topicKind: "decision", topicId: host.id,
-    sourcePath: host.sourcePath, drafts: host.discussionDrafts, notify: () => host.refreshSoon?.(), ...extra,
+    sourcePath: host.sourcePath, drafts: host.plugin.commentDrafts, notify: () => host.refreshSoon?.(), ...extra,
   });
   if (host.discussionCleanup?.toggle && host.headerActions) host.headerActions.appendChild(host.discussionCleanup.toggle);
 }
@@ -449,7 +449,8 @@ function buildRuleFields(grid, { app, mode = "single", closesAt = "", deadlineHe
     if (!canPickMembers(api)) { btn.disabled = true; btn.title = t(NO_IDENTITY); }
   };
   renderVoters();
-  return { modeInput, deadlineInput, timeInput, quorumInput, people, state };
+  const setVoters = logins => { state.eligible = [...logins]; renderVoters(); };
+  return { modeInput, deadlineInput, timeInput, quorumInput, people, state, setVoters };
 }
 
 module.exports = {

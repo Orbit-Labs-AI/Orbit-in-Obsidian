@@ -187,6 +187,17 @@ class ActivityFeed {
       git, actor, members: api.getMembers(), base: from, head: to, allowed: p => this.allowed(p, api),
       parseYaml: this.parseYaml, journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra,
     });
+    const analyzePages = async (from, to, scope) => {
+      const last = commits[index.get(to)];
+      let span;
+      if (last?.parents?.length === 1 && last.parents[0] === from) span = [last];
+      else if (graph.has(to) && (from === base || walk(graph, from, base))) {
+        const through = walk(graph, to), before = walk(graph, from), names = new Set(scope.paths);
+        span = commits.filter(c => through.has(c.sha) && !before.has(c.sha)
+          && (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
+      } else span = await git.log(from, to, { details: true, paths: scope.paths });
+      return analyze(from, to, { scope, commits: span, limits: UNLIMITED });
+    };
     if (mem.eventsTo !== head) {
       let from = base, since = commits;
       if (mem.eventsTo && mem.eventsTo !== base && graph.has(mem.eventsTo) && walk(graph, mem.eventsTo, base)) {
@@ -212,7 +223,7 @@ class ActivityFeed {
     };
     holdPages();
     let rows = [], notices = [], remove = [], pendingDone = [], next = 0, more = false, dirty = false;
-    const pendingRemembered = new Map(), mustBeUnread = new Set();
+    const pendingRemembered = new Map(), mustBeUnread = new Set(), replacements = [];
     const flush = async () => {
       if (!rows.length && !notices.length && !remove.length && !pendingRemembered.size) {
         for (const k of pendingDone) mem.done.add(k);
@@ -223,6 +234,12 @@ class ActivityFeed {
       for (const [k, v] of pendingRemembered) { merged.delete(k); merged.set(k, v); }
       const batch = { rows, notices, remove, quiet, recent: [...merged.values()].slice(-RECENT), unread: [...mustBeUnread] };
       if ((await this.ingest(actor, api, batch)).status === "stale") return false;
+      if (this.current(actor, api)) for (const { prior, change, head, ids } of replacements) {
+        if (rows.some(row => row.mentionChange === change) && (prior ? read(prior) : this.readHeads?.(actor, change)?.includes(head))) {
+          this.markAliases?.(actor, ids);
+        }
+      }
+      replacements.length = 0;
       mustBeUnread.clear();
       for (const k of pendingDone) mem.done.add(k);
       for (const [k, v] of pendingRemembered) { remembered.delete(k); remembered.set(k, v); }
@@ -234,12 +251,9 @@ class ActivityFeed {
         const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
         return { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       }
-      const names = new Set(unit.paths);
-      const span = commits.slice(index.get(unit.first) ?? 0, (index.get(unit.last) ?? commits.length - 1) + 1)
-        .filter(c => (c.paths || []).some(e => names.has(e.path) || names.has(e.oldPath)));
       const scope = { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false,
         mentionRead: id => read({ kind: "mention", id, path: unit.path, at: unit.at }) };
-      const part = await analyze(unit.base, unit.last, { scope, commits: span, limits: UNLIMITED });
+      const part = await analyzePages(unit.base, unit.last, scope);
       if (unit.early) part.rows = part.rows.filter(r => r.kind === "mention" || r.kind === "assignment");
       const alone = { addRows: part.rows, addNotices: part.notices, failed: part.failed || [], drop: null, gone: [] };
       if (alone.failed.length) return alone;
@@ -250,21 +264,34 @@ class ActivityFeed {
       const mentions = part.rows.filter(r => r.kind === "mention");
       if (!mentions.length) return other;
       const mentionChange = rowId(actor, "mentions", unit.paths[0], unit.sender, unit.key);
-      const prior = inbox.find(r => r.mentionChange === mentionChange);
-      let fresh = mentions;
-      if (prior?.head) {
-        const known = new Set(inbox.filter(r => r.mentionChange === mentionChange).flatMap(partsOf));
-        if (prior.head === unit.last || mentions.every(r => partsOf(r).every(id => known.has(id)))) fresh = [];
-        else {
-          const delta = await analyze(prior.head, unit.last, { scope, limits: UNLIMITED });
-          if (delta.failed?.length) throw delta.failed[0].error;
-          fresh = delta.rows.filter(r => r.kind === "mention" && !known.has(r.id));
+      const earlier = inbox.filter(r => r.mentionChange === mentionChange);
+      let prior = earlier[0], fresh = mentions;
+      const priorRead = prior && read(prior);
+      const marked = prior ? [] : this.readHeads?.(actor, mentionChange) || [];
+      const head = prior?.head || unit.shas?.findLast(sha => sha !== unit.last && marked.includes(sha));
+      if (head) {
+        const known = new Set(earlier.flatMap(partsOf));
+        if (head === unit.last || mentions.every(r => partsOf(r).every(id => known.has(id)))) return other;
+        const delta = await analyzePages(head, unit.last, scope);
+        if (delta.failed?.length) throw delta.failed[0].error;
+        fresh = delta.rows.filter(r => r.kind === "mention" && !known.has(r.id));
+        const added = new Set(fresh.flatMap(partsOf));
+        const ids = mentions.flatMap(partsOf).filter(id => !known.has(id) && !added.has(id));
+        if (ids.length) {
+          replacements.push({ prior, change: mentionChange, head, ids });
+          const mended = { ...mentions[0], id: ids[0], parts: ids, mentionChange };
+          if (!prior) other.push(mended);
+          else if (partsOf(prior).length + ids.length <= MAX_PARTS) {
+            prior = combined(prior, mended);
+            other.push(prior);
+          }
         }
       }
       for (const row of fresh) {
         const next = { ...row, mentionChange };
-        if (prior && !read(prior) && partsOf(prior).length + partsOf(next).length <= MAX_PARTS) {
-          if (!historical(prior)) mustBeUnread.add(prior);
+        if (prior && !priorRead && partsOf(prior).length + partsOf(next).length <= MAX_PARTS) {
+          if (!historical(earlier[0])) mustBeUnread.add(earlier[0]);
+          if (other.at(-1) === prior) other.pop();
           other.push(combined(prior, next));
         } else other.push(next);
       }
@@ -275,23 +302,38 @@ class ActivityFeed {
       const other = part.rows.filter(r => r.kind !== "edit" && r.kind !== "mention");
       other.push(...await resumedMentions(unit, part, scope, inbox));
       if (unit.early) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
-      const own = unit.paths.map(p => rowId(actor, "edit", p, unit.sender, unit.key));
-      const previous = inbox.find(r => r.kind === "edit" && r.parts?.some(id => own.includes(id)));
-      if (previous && unit.at <= previous.at) return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
+      const editId = (path, key) => rowId(actor, "edit", path, unit.sender, key);
+      const ids = unit.paths.map(p => editId(p, unit.key));
+      const previous = inbox.find(r => r.kind === "edit" && partsOf(r).some(id => ids.includes(id)));
+      const change = ids.find(id => previous?.editHeads?.[id]) || ids[0];
+      const prevHead = previous?.editHeads?.[change] || previous?.head;
+      if (previous && (prevHead === unit.last || (unit.at <= previous.at && await this.restored(git, sameText, prevHead, unit.last, unit.paths)))) {
+        return { addRows: other, addNotices: part.notices, failed: [], drop: null, gone: [] };
+      }
+      const marked = this.readHeads?.(actor, change) || [], previousRead = previous && read(previous);
+      const boundary = unit.shas?.findLast(sha => marked.includes(sha))
+        || (previousRead ? prevHead : marked.includes(previous?.base) ? previous.base : "");
+      const after = boundary && boundary !== unit.last ? boundary : "";
+      const key = after ? `${unit.key}:${after}` : unit.key;
+      const own = unit.paths.map(p => editId(p, key));
       const ep = this.episode(actor, unit, pending, read, own);
-      let edits = part.rows.filter(r => r.kind === "edit");
+      const since = ep?.change.base || after || unit.base;
+      const allPaths = ep ? [...new Set([...unit.paths, ep.path, ep.change.path])] : unit.paths;
       const extraNotices = [];
-      if (ep) {
-        const allPaths = [...new Set([...unit.paths, ep.path, ep.change.path])];
-        const epSpan = await git.log(ep.change.base, unit.last, { details: true, paths: allPaths });
-        const net = await analyze(ep.change.base, unit.last, { scope: { ...scope, paths: allPaths }, commits: epSpan, limits: UNLIMITED });
+      let net = part;
+      if (ep || after) {
+        net = await analyzePages(since, unit.last, { ...scope, key, paths: allPaths });
         if (net.failed?.length) throw net.failed[0].error;
-        edits = net.rows.filter(r => r.kind === "edit").slice(0, 1).map(r => combined(ep, r));
-        if (!historical(ep)) mustBeUnread.add(ep);
         extraNotices.push(...net.notices);
       }
+      const edits = net.rows.filter(r => r.kind === "edit").slice(0, 1).map(r => {
+        const next = { ...r, editHeads: { [change]: unit.last }, ...(change !== r.id ? { parts: [change] } : {}) };
+        return ep ? combined(ep, next) : next;
+      });
+      if (ep && !historical(ep)) mustBeUnread.add(ep);
+      if (previous && !historical(previous) && !previousRead) mustBeUnread.add(previous);
       const kept = new Set(edits.map(r => r.id));
-      const undone = !edits.length && await this.restored(git, sameText, ep ? ep.change.base : unit.base, unit.last, [...unit.paths, ...(ep ? [ep.path, ep.change.path] : [])]);
+      const undone = !edits.length && await this.restored(git, sameText, since, unit.last, allPaths);
       const gone = edits.length || undone ? [...own, ...(ep ? [ep.id] : [])].filter(id => !kept.has(id)) : [];
       return { addRows: [...other, ...edits], addNotices: [...extraNotices, ...part.notices], failed: [], drop: new Set([...gone, ...kept]), gone };
     };
@@ -374,11 +416,18 @@ class ActivityFeed {
     for (const sha of chain.reverse()) { if (held.has(sha)) break; found = sha; }
     return found;
   }
+  eventNotice(actor, { path, eventId, commentId }) {
+    return { id: rowId(actor, "notice", "git-failed", path, eventId), kind: "notice", reason: "git-failed", path, ...(commentId ? { commentId } : {}), at: this.clock() };
+  }
   async events(actor, api, git, analyze, from, head, quiet, commits) {
     const batch = (a, b, limits, given) => analyze(a, b, { scope: { pages: false }, limits, ...(given ? { commits: given } : {}) });
     const take = (part, a, b) => {
-      for (const f of part.failed || []) this.postpone(`event\0${f.path}`, f.error, { path: f.path, eventId: f.eventId, commentId: f.commentId, from: a, to: b, quiet });
-      return this.ingest(actor, api, { rows: part.rows, notices: part.notices, quiet });
+      const notices = [...(part.notices || [])];
+      for (const { path, eventId, commentId, error } of part.failed || []) {
+        const event = { path, eventId, commentId, from: a, to: b, quiet };
+        if (!this.postpone(`event\0${path}`, error, event)) notices.push(this.eventNotice(actor, event));
+      }
+      return this.ingest(actor, api, { rows: part.rows, notices, quiet });
     };
     const whole = await batch(from, head, LIMITS, commits);
     if (!whole.tooLarge) return take(whole, from, head);
@@ -406,10 +455,10 @@ class ActivityFeed {
       try { part = await analyze(e.from, e.to, { scope: { pages: false, eventPaths: [e.path] }, limits: UNLIMITED, final: retries.last(key) }); error = part.failed?.[0]?.error; }
       catch (err) { error = err; }
       if (error && this.postpone(key, error, e)) continue;
+      const rows = part?.rows || [], notices = [...(part?.notices || [])];
+      if (error && !rows.length) notices.push(this.eventNotice(actor, e));
+      await this.ingest(actor, api, { rows, notices, quiet: e.quiet });
       retries.drop(key);
-      const notices = [...(part?.notices || [])];
-      if (error) notices.push({ id: rowId(actor, "notice", "git-failed", e.path, e.eventId), kind: "notice", reason: "git-failed", path: e.path, ...(e.commentId ? { commentId: e.commentId } : {}), at: this.clock() });
-      await this.ingest(actor, api, { rows: part?.rows || [], notices, quiet: e.quiet });
     }
   }
   async splitPoint(git, from, rest, budget, head) {

@@ -346,6 +346,17 @@ test("peer APIs read the current member folder and store readiness and delegate 
   assert.deepEqual(calls, [["Notes/a.md", "bob"]]);
 });
 
+test("a refused edit request rejects the public API without also showing a notice", async t => {
+  const { plugin } = await started();
+  t.after(() => plugin.unload());
+  const notices = [];
+  plugin.notifyError = error => notices.push(error.message);
+  plugin.workspaceService.createTask = async () => { throw Object.assign(new Error("workspace still loading"), { code: "NOT_READY" }); };
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", "alice"), { code: "NOT_READY", message: "workspace still loading" });
+  await assert.rejects(plugin.api.access.askToEdit("Notes/a.md", ""), /Nobody is in charge|负责人/);
+  assert.deepEqual(notices, []);
+});
+
 test("access rules are read in onload, so verdicts need no layout", async t => {
   const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }) };
   const host = await started({ files, folders: ["Notes", "Restricted"] });
@@ -355,6 +366,27 @@ test("access rules are read in onload, so verdicts need no layout", async t => {
   await host.plugin.refresh({ identity: true });
   assert.equal(host.plugin.api.access.can("edit", "Notes/a.md").ok, true);
   assert.equal(host.plugin.api.access.can("edit", "Restricted/a.md").reason, "folder");
+});
+
+test("access.check refuses malformed source and destination paths before looking up a note", async t => {
+  const files = { "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Résumé/": { owners: ["bob"], editors: ["bob"] } } }) };
+  const host = await started({ files, folders: ["Notes", "Résumé"] });
+  t.after(() => host.plugin.unload());
+  await host.settle();
+  await host.plugin.refresh({ identity: true });
+  const check = (path, other) => host.plugin.api.request({ operation: "access.check", action: "move", path, ...other });
+  const seen = [], resolve = host.plugin.access.docOf.bind(host.plugin.access);
+  host.plugin.access.docOf = p => { seen.push(p); return resolve(p); };
+  for (const bad of ["./Résumé/a.md", "/Résumé/a.md", "Notes/../Résumé/a.md", "Résumé\\a.md", "Résumé//a.md", "Résumé./a.md", "C:/Résumé/a.md", "Résumé/a.md\0", "", null, 12]) {
+    await assert.rejects(check(bad), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(check("Notes/a.md", { to: bad }), { code: "INVALID_ARGUMENT" });
+  }
+  assert.deepEqual(seen, []);
+  const folded = await check("RÉSUMÉ/".normalize("NFD"));
+  assert.equal(folded.reason, "folder");
+  assert.deepEqual(plain(folded.effective.owners), ["bob"]);
+  assert.equal((await check("Notes/pic.png", { to: "Résumé/pic.png" })).reason, "folder");
+  assert.equal((await check("Notes/a.pdf", { to: "Notes/b.pdf" })).ok, true);
 });
 
 test("api.access.editRefusal answers with the suite's one refusal table: pending while the rules load, the owners once they refuse", async t => {
@@ -387,11 +419,109 @@ test("a new note submitted twice while the rules load is created once", async t 
   assert.equal(creates, 1);
 });
 
+test("an attributed note that takes longer than the load deadline is created once and still gets its coauthors", async t => {
+  const host = await started({ folders: ["Notes"], settings: { language: "zh-CN" } });
+  t.after(() => host.plugin.unload());
+  await host.plugin.refresh({ identity: true });
+  await host.plugin.access.ready();
+  const gate = deferred(), authors = [];
+  let creates = 0;
+  host.plugin.createAttributedNote = async note => { creates++; await gate.promise; return new TFile(note); };
+  host.plugin.request = async request => { authors.push([request.operation, request.path, request.member]); };
+  host.plugin.openNewNote("Notes");
+  const modal = host.state.modals.at(-1);
+  modal.noteTitle = "Outline";
+  modal.authors = ["bob"];
+  modal.createButton.nodeType = 1;
+  modal.createButton.ownerDocument.defaultView = host.win;
+  const first = modal.submit();
+  await host.clock.advance(20000);
+  const busy = modal.busy, progress = host.state.notices.at(-1);
+  const second = modal.submit();
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(creates, 1);
+  assert.deepEqual(authors, [["document.author", "Notes/Outline.md", "bob"]]);
+  assert.ok(busy && modal.closed);
+  assert.equal(progress, "仍在处理…");
+});
+
+test("a member picker keeps one slow write pending and closes only after it succeeds", async t => {
+  const host = await started({ settings: { language: "en" } });
+  t.after(() => host.plugin.unload());
+  let picker, writes = 0, closes = 0;
+  const messages = [], gate = deferred();
+  class Modal {
+    open() { picker = this; this.error = { setText(text) { if (text) messages.push(text); } }; }
+    close() { closes++; }
+  }
+  const obsidian = { Modal, EditorSuggest: class {}, Notice: class { constructor(text) { messages.push(text); } } };
+  const box = createSandbox(obsidian, { overrides: { "../runtime/i18n": host.resolveModule("../../orbit-core/runtime/i18n") } });
+  const people = box.require(path.resolve(__dirname, "../../orbit-core/collab/people.js"));
+  people.pickMember(host.app, async () => { writes++; await gate.promise; });
+  const control = host.plugin.statusEl;
+  control.nodeType = 1;
+  control.ownerDocument.defaultView = host.win;
+  const first = picker.run("bob", control);
+  await host.clock.advance(20000);
+  const busy = picker.busy, closed = closes;
+  const second = picker.run("alice", control);
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual([busy, closed, writes, closes], [true, 0, 1, 1]);
+  assert.deepEqual(messages, ["Still working…"]);
+});
+
 test("refusing another member's comment reaction speaks the member's language", async t => {
   const host = await started({ settings: { language: "zh-CN" } });
   t.after(() => host.plugin.unload());
   await host.plugin.refresh({ identity: true });
   await assert.rejects(host.plugin.api.mutate("reaction", "c1--someone", { commentId: "c1", value: "+1" }), /只能修改自己的评论回应/);
+});
+
+test("a change to access rules is worked out again in its write turn: what a pull brought meanwhile stays, a first file is never written over, and another account changes nothing", async t => {
+  const { createMemoryDisk } = await import("../../orbit-testkit/disk.mjs");
+  const { createAdapter } = await import("../../orbit-testkit/adapter.mjs");
+  const { app, resolveModule } = await createIdentityHost();
+  const { AccessHost } = resolveModule("./access");
+  const rule = who => ({ owners: [who], editors: [who], duty: "" });
+  const text = rules => JSON.stringify({ schema: 1, enforce: true, rules });
+  for (const present of [true, false]) {
+    const disk = createMemoryDisk(), adapter = createAdapter(disk);
+    app.vault.adapter = adapter;
+    const notices = [];
+    let actor = "maint", inTurn = null;
+    const host = new AccessHost({ app, getActor: () => actor, isAdmin: () => true, admins: () => ["maint"], notifyError: err => notices.push(err.message) });
+    t.after(() => { host.dispose(); disk.end(); });
+    const file = host.file, rules = { "Plans/": rule("maint") };
+    if (present) disk.outside.write(file, text(rules));
+    await host.ready();
+    for (const op of ["process", "write"]) {
+      const run = adapter[op];
+      adapter[op] = (p, ...args) => {
+        if (p === file && inTurn) { const act = inTurn; inTurn = null; act(); }
+        return run(p, ...args);
+      };
+    }
+    const pulled = text({ ...rules, "Salaries/": rule("carol") }), pull = () => { inTurn = () => disk.outside.write(file, pulled); };
+    pull();
+    if (!present) {
+      await assert.rejects(host.set("Notes/", rule("maint")), { code: "NOT_READY" });
+      assert.equal(disk.text(file), pulled);
+    }
+    await host.set("Notes/", rule("maint"));
+    assert.deepEqual(Object.keys(host.rules()).sort(), ["Notes/", "Plans/", "Salaries/"]);
+    disk.outside.mkdir("Budget");
+    pull();
+    host.followRename(new TFolder("Budget"), "Plans");
+    await host.queue;
+    const saved = disk.text(file);
+    assert.deepEqual(Object.keys(JSON.parse(saved).rules).sort(), ["Budget/", "Salaries/"]);
+    assert.deepEqual(notices, []);
+    inTurn = () => { actor = "carol"; };
+    await assert.rejects(host.set("Team/", rule("maint")), { code: "NOT_READY" });
+    assert.equal(disk.text(file), saved);
+  }
 });
 
 test("a rename of a ruled folder is followed after a sync cycle that pulled nothing, and held back only for the paths a pull names", async () => {
@@ -426,6 +556,15 @@ test("a rename of a ruled folder is followed after a sync cycle that pulled noth
   assert.equal(writes.length, 2);
 });
 
+test("Identity refuses a handoff when the device choice cannot be read", async () => {
+  const host = await createIdentityHost();
+  const { restoreObsidianGit } = host.resolveModule("./sync-takeover");
+  const writes = [];
+  const adapter = { exists: async () => true, read: async () => '{"enabled":', write: async p => writes.push(p) };
+  await assert.rejects(restoreObsidianGit({ vault: { configDir: ".obsidian", adapter } }), /device\.json/);
+  assert.deepEqual(writes, []);
+});
+
 test("letting Obsidian Git sync restores its timers and restarts them", async () => {
   const host = await createIdentityHost();
   const { restoreObsidianGit } = host.resolveModule("./sync-takeover");
@@ -456,7 +595,7 @@ test("letting Obsidian Git sync restores its timers and restarts them", async ()
 test("the Git identity stamp changes with the vault's Git config and is empty outside a repository", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-stamp-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { identityStamp } = loadLocal(path.resolve(__dirname, "../src/git-identity.js"), {});
+  const { identityStamp } = loadLocal(path.resolve(__dirname, "../../orbit-core/node/git-config-stamp.js"), {});
   const env = { HOME: root, XDG_CONFIG_HOME: path.join(root, "xdg") };
   assert.equal(await identityStamp(root, { env }), "");
   fs.mkdirSync(path.join(root, ".git"));
@@ -522,7 +661,7 @@ test("the access rules load reads the two rule files and only checks that the sy
   t.after(() => host.plugin.unload());
   await host.plugin.access.ready();
   const reads = host.state.io.filter(([kind]) => kind === "read").map(([, filePath]) => filePath);
-  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")), ["Tools/obsidian/access.json"]);
+  assert.deepEqual(reads.filter(filePath => filePath.startsWith("Tools/")).sort(), ["Tools/obsidian/access.json", "Tools/obsidian/protection.json"]);
   assert.equal(host.plugin.access.managed, true);
 });
 

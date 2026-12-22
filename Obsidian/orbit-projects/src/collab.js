@@ -1,6 +1,7 @@
 "use strict";
 
 const { t } = require("../../orbit-core/runtime/i18n");
+const { cacheAge } = require("../../orbit-core/runtime/cache-age");
 const { viewSnapshot } = require("../../orbit-core/storage/view-snapshot");
 
 const REVIEW_PROVIDER_ID = "orbit-projects:reviews";
@@ -143,7 +144,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
       const key = JSON.stringify([plugin.data.account(), repos]);
       const at = now();
       const previous = lastPoll?.key === key ? lastPoll : null;
-      if (!force && previous && at >= previous.at && at - previous.at < REVIEW_POLL_INTERVAL_MS) return null;
+      if (!force && cacheAge(previous?.at, at) < REVIEW_POLL_INTERVAL_MS) return null;
       const attempt = { key, at };
       lastPoll = attempt;
       const run = plugin.data.reviewRequests({ repos }, { background: !force })
@@ -151,6 +152,7 @@ function createCollab({ plugin, now = () => Date.now(), focused = () => true }) 
           const code = errCode(e);
           if (!disposed && lastPoll === attempt && previous?.code !== code && !QUIET_FAILURES.has(code)) plugin.logger?.warn?.("projects.inbox-failed", { code });
           attempt.code = code;
+          if (code === "offline" && lastPoll === attempt) lastPoll = previous;
           return null;
         })
         .finally(() => { if (polling === run) polling = null; });

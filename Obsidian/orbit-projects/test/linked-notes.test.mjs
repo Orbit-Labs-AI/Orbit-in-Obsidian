@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 import { createGate } from "../../orbit-testkit/gate.mjs";
 import { issue } from "./helpers/fake-github.mjs";
 import { createMockApp } from "./helpers/mock-env.mjs";
@@ -29,20 +30,53 @@ function holdFirstRead(app) {
 
 test("a scan invalidated during a read cannot restore an old backlink or erase a newer one", async () => {
   const app = createMockApp({ files: { [path]: cardUrl } });
-  const { index, hold } = holdFirstRead(app);
+  const { index, gate, hold } = holdFirstRead(app);
   const first = index.notesFor("Docs", repo, 1);
   await hold.reached;
+  const waiting = index.notesFor("Docs", repo, 2);
   app._files.set(path, cardUrl.replace(/1$/, "2"));
   index.forget(path);
   const current = await index.notesFor("Docs", repo, 2);
   hold.release();
-  await first;
+  assert.equal((await first).length, 0);
+  assert.equal((await waiting).length, 1);
+  assert.equal(gate.log.length, 2);
   assert.equal(current.length, 1);
   assert.equal((await index.notesFor("Docs", repo, 2)).length, 1);
   assert.equal((await index.notesFor("Docs", repo, 1)).length, 0);
 });
 
-test("concurrent item panels share a scan and a changing file stamp prevents its result being cached", async () => {
+test("a clock correction lets a new linked note appear on the next scan", async () => {
+  const clock = createClock(), app = createMockApp({ files: { [path]: cardUrl } });
+  const index = createLinkIndex({ app, now: clock.now });
+  assert.equal((await index.notesFor("Docs", repo, 1)).length, 1);
+  app._files.set("Docs/B.md", cardUrl);
+  clock.shiftWallClock(-3600_000);
+  assert.equal((await index.notesFor("Docs", repo, 1)).length, 2);
+});
+
+test("a change to another file during a scan does not hide the item's linked notes", async () => {
+  const app = createMockApp({ files: { [path]: cardUrl } });
+  const { index, hold } = holdFirstRead(app);
+  const notes = index.notesFor("Docs", repo, 1);
+  await hold.reached;
+  index.forget("Docs/Plan.canvas");
+  hold.release();
+  assert.deepEqual((await notes).map(row => row.path), [path]);
+});
+
+test("clearing the index stops a pending lookup instead of restarting it for a new session", async () => {
+  const app = createMockApp({ files: { [path]: cardUrl } });
+  const { index, gate, hold } = holdFirstRead(app);
+  const notes = index.notesFor("Docs", repo, 1);
+  await hold.reached;
+  index.forget();
+  hold.release();
+  assert.equal((await notes).length, 0);
+  assert.equal(gate.log.length, 1);
+});
+
+test("concurrent item panels share both the first read and the fresh read after a file stamp changes", async () => {
   const stat = { mtime: 1, size: 12 };
   const app = createMockApp({ files: { [path]: cardUrl }, fileStats: new Map([[path, stat]]) });
   const { index, gate, hold } = holdFirstRead(app);
@@ -53,9 +87,10 @@ test("concurrent item panels share a scan and a changing file stamp prevents its
   app._files.set(path, cardUrl.replace(/1$/, "2"));
   hold.release();
   const results = await Promise.all([first, second]);
-  assert.equal(gate.log.length, 1);
+  assert.equal(gate.log.length, 2);
   assert.ok(results.every(rows => !rows.length));
   assert.equal((await index.notesFor("Docs", repo, 2)).length, 1);
+  assert.equal(gate.log.length, 2);
 });
 
 test("an earlier panel lookup finishing late cannot replace the new linked notes", async t => {

@@ -1,10 +1,12 @@
 "use strict";
 
 const { t } = require("../runtime/i18n");
+const { cacheAge } = require("../runtime/cache-age");
 const { REPO_RE, itemKey } = require("./entities");
 const { GITHUB_WEB, webBase, webUrl } = require("./web-origin");
 
 const ITEM_URL_RE = /https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(?:pull|pulls|issues)\/(\d{1,9})(?=$|[^0-9])/gi;
+const LINK_SCAN_ATTEMPTS = 5;
 const LINKED_TASKS_REUSE_MS = 60000;
 const linkKey = (origin, repo, number) => `${origin}/${itemKey(repo, number)}`;
 function itemAddress(match) {
@@ -102,7 +104,7 @@ async function suggestBindings({ app, existing = {}, forbidden = [], workspaceFi
 function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
   const byPath = new Map();
   const inverted = new Map();
-  const scanned = new Map();
+  let scanned = new Map();
   const detach = fp => {
     for (const ref of byPath.get(fp)?.refs || []) {
       const s = inverted.get(ref);
@@ -143,23 +145,30 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
     for (const p of [...byPath.keys()]) if (p.toLowerCase().startsWith(prefix) && !seen.has(p)) detach(p);
     scan.at = now();
   }
+  function currentScan(folder, key) {
+    const current = scanned.get(key);
+    if (current && (current.at === null || cacheAge(current.at, now()) < scanTtlMs)) return current;
+    const scan = { at: null };
+    scanned.set(key, scan);
+    scan.work = scanFolder(folder, key, scan).catch(error => {
+      if (scanned.get(key) === scan) scanned.delete(key);
+      throw error;
+    });
+    return scan;
+  }
   return {
     async notesFor(folder, repo, number, origin = GITHUB_WEB) {
       if (!folder || !repo || !number) return [];
       const clean = cleanPath(folder);
       const fKey = clean.toLowerCase();
       if (!fKey) return [];
-      let scan = scanned.get(fKey);
-      if (!scan || (scan.at !== null && now() - scan.at >= scanTtlMs)) {
-        scan = { at: null };
-        scanned.set(fKey, scan);
-        scan.work = scanFolder(clean, fKey, scan).catch(error => {
-          if (scanned.get(fKey) === scan) scanned.delete(fKey);
-          throw error;
-        });
+      const session = scanned;
+      for (let attempt = 0; attempt < LINK_SCAN_ATTEMPTS; attempt++) {
+        const scan = currentScan(clean, fKey);
+        await scan.work;
+        if (scanned !== session) return [];
+        if (scanned.get(fKey) === scan) break;
       }
-      await scan.work;
-      if (scanned.get(fKey) !== scan) return [];
       const hits = inverted.get(linkKey(origin, repo, number));
       if (!hits?.size) return [];
       const pfx = `${fKey}/`;
@@ -172,7 +181,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
       return out.sort((a, b) => a.path.localeCompare(b.path));
     },
     forget(fp) {
-      if (!fp) { byPath.clear(); inverted.clear(); scanned.clear(); return; }
+      if (!fp) { byPath.clear(); inverted.clear(); scanned = new Map(); return; }
       detach(fp);
       const c = cleanPath(fp);
       if (!c) return;
@@ -187,7 +196,7 @@ function createLinkIndex({ app, now = () => Date.now(), scanTtlMs = 5000 }) {
 }
 
 function createLinks({ plugin, now = () => Date.now(), identityError = () => "Sign in first." }) {
-  const index = createLinkIndex({ app: plugin.app });
+  const index = createLinkIndex({ app: plugin.app, now });
   const taskCache = new Map();
   const creating = new Map();
   const taskKey = ref => JSON.stringify([plugin.sessionKey?.() ?? plugin.actor?.(), ref.toLowerCase()]);
@@ -214,7 +223,7 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const ref = `${repo}#${number}`;
     const key = taskKey(ref);
     const cached = taskCache.get(key);
-    if (!fresh && cached && now() - cached.at < LINKED_TASKS_REUSE_MS) return cached.tasks;
+    if (!fresh && cached && !cached.pending && cacheAge(cached.at, now()) < LINKED_TASKS_REUSE_MS) return cached.tasks;
     const pat = new RegExp(`(?:^|[^A-Za-z0-9._/-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i");
     const ans = await req({ operation: "workspace.query", text: ref });
     const rows = Array.isArray(ans) ? ans : ans?.records;
@@ -224,8 +233,12 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
       .slice(0, 20)
       .map(taskOf);
     const recent = taskCache.get(key);
-    if (!tasks.length && recent?.pending && now() - recent.at < LINKED_TASKS_REUSE_MS) return recent.tasks;
-    taskCache.set(key, { at: now(), tasks });
+    const at = now();
+    if (!tasks.length && recent?.pending) {
+      if (recent.at > at) recent.at = at;
+      if (cacheAge(recent.at, at) < LINKED_TASKS_REUSE_MS) return recent.tasks;
+    }
+    taskCache.set(key, { at, tasks });
     return tasks;
   }
 
@@ -238,7 +251,11 @@ function createLinks({ plugin, now = () => Date.now(), identityError = () => "Si
     const kind = item?.kind === "pull" || item?.kind === "issue" ? item.kind : (item?.pull_request || item?.head || /\/pull\/\d+$/.test(url) ? "pull" : "issue");
     const title = (kind === "pull" ? t("Review {ref}", { ref }) : t("Follow up {ref}", { ref })).slice(0, 1024);
     const task = await req({ operation: "task.create", values: { title, description: url ? `[${ref}](${url} "card")` : ref, project: project.name } });
-    if (key === taskKey(ref)) taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending: true });
+    if (key === taskKey(ref)) {
+      let pending = true;
+      try { pending = plugin.identity()?.workspace?.has?.(task.id) !== true; } catch {}
+      taskCache.set(key, { at: now(), tasks: [taskOf(task)], pending });
+    }
     return { created: true, task };
   }
 

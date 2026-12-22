@@ -29,9 +29,7 @@ const joinedDraft = (restored, cur) => (cur.trim() ? `${restored}\n\n${cur}` : r
 const timedOut = err => Boolean(err) && err.code === require("./load-state").LOAD_TIMEOUT_CODE;
 function failureMessage(err, win) {
   if (timedOut(err)) return t("No answer yet. It may still arrive; check before you retry.");
-  const text = readableError(err);
-  if (!text && err) reportUncaught(win, err, COMPOSER_SEND_FAILED_EVENT);
-  return text || t("Could not be sent.");
+  return readableError(err, cause => reportUncaught(win, cause, COMPOSER_SEND_FAILED_EVENT)) || t("Could not be sent.");
 }
 
 function appendContent(target, val) {
@@ -279,20 +277,31 @@ function draftStore(app, draftKey, win) {
   const key = `${DRAFT_PREFIX}${draftKey}`;
   return {
     read() { try { const s = app.loadLocalStorage(key); return typeof s?.text === "string" ? s.text : ""; } catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); return ""; } },
-    write(text) { try { app.saveLocalStorage(key, text ? { text, at: Date.now() } : null); } catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); } },
+    write(text) {
+      try { app.saveLocalStorage(key, text ? { text, at: Date.now() } : null); return this.read() === text; }
+      catch (e) { reportUncaught(win, e, COMPOSER_DRAFT_FAILED_EVENT); return false; }
+    },
   };
 }
 
 const sends = new WeakMap();
 
 function sendFor(app, draftKey) {
-  const fresh = { text: null, slow: false, watchers: new Set() };
-  if (!app || typeof app !== "object" || typeof draftKey !== "string" || !draftKey) return { outgoing: fresh, forget() {} };
-  let byKey = sends.get(app);
-  if (!byKey) sends.set(app, (byKey = new Map()));
-  const outgoing = byKey.get(draftKey) || fresh;
-  byKey.set(draftKey, outgoing);
-  return { outgoing, forget() { if (outgoing.text === null && !outgoing.watchers.size && byKey.get(draftKey) === outgoing) byKey.delete(draftKey); } };
+  let byKey;
+  if (app && typeof app === "object" && typeof draftKey === "string" && draftKey) {
+    byKey = sends.get(app);
+    if (!byKey) sends.set(app, (byKey = new Map()));
+  }
+  const outgoing = byKey?.get(draftKey) || { text: null, slow: false, watchers: new Set() };
+  byKey?.set(draftKey, outgoing);
+  return {
+    outgoing,
+    tellAll(what, answer) {
+      const current = byKey?.get(draftKey) || outgoing;
+      for (const each of [...current.watchers]) each[what](answer);
+    },
+    forget() { if (outgoing.text === null && !outgoing.watchers.size && byKey?.get(draftKey) === outgoing) byKey.delete(draftKey); },
+  };
 }
 
 function composer(parent, options = {}) {
@@ -303,7 +312,7 @@ function composer(parent, options = {}) {
     submit = {}, more = [], moreLabel = "", lead, note, draftKey = "",
     timeline: thread = null, pendingEntry = null, confirm = null, onSubmit, onCancel, deadlineMs,
   } = options;
-  const drafts = draftStore(app || win?.app, draftKey, win), { outgoing, forget } = sendFor(app || win?.app, draftKey);
+  const drafts = draftStore(app || win?.app, draftKey, win), { outgoing, tellAll, forget } = sendFor(app || win?.app, draftKey);
   const stored = drafts ? drafts.read() : "";
   const primary = { label: submit.label || t("Send"), action: submit.action || "submit", needsText: submit.needsText !== false };
   const extras = (Array.isArray(more) ? more : []).filter(x => x?.action && x.action !== primary.action);
@@ -333,25 +342,37 @@ function composer(parent, options = {}) {
   const sending = () => outgoing.text !== null;
   const say = (text, tone = "info") => { (status ||= require("./loading").statusLine(root)).set(text, { tone }); };
   const needsText = s => s.needsText !== false;
+  function shareDraft(text) {
+    if (!drafts.write(text)) return;
+    savedDraft = text;
+    tellAll("saved", text);
+  }
   function saveDraftNow() {
     cancelSave?.(); cancelSave = null;
     if (!drafts) return;
     const text = textOf(), kept = text.trim() ? text : "";
     if (kept === savedDraft) return;
-    savedDraft = kept; drafts.write(kept);
+    const current = drafts.read();
+    if (!current || current === savedDraft || current === kept || (kept && current === outgoing.text)) { shareDraft(kept); return; }
+    if (!kept) { savedDraft = ""; return; }
+    const combined = joinedDraft(current, kept);
+    savedDraft = current;
+    editor.setValue(combined);
+    shareDraft(combined);
+    require("./overlay").toast(doc, { text: t("You edited this draft in two panels, so both versions are here for you to check before sending.") });
   }
   function refresh() {
     if (disposed) return;
     const empty = !textOf().trim();
     cancel.hidden = empty || sending();
     if (!inFlight) send.setAttribute("aria-disabled", String(sending() || (needsText(primary) && empty)));
-    if (drafts && !cancelSave) cancelSave = whenIdle(win, () => { cancelSave = null; if (!disposed) saveDraftNow(); }, COMPOSER_DRAFT_SAVE_MS);
+    if (drafts && !cancelSave) cancelSave = whenIdle(win, () => { cancelSave = null; if (!disposed && !editor.composing) saveDraftNow(); }, COMPOSER_DRAFT_SAVE_MS);
   }
   const focus = () => { if (!disposed) editor.focus(); };
   const setText = text => { if (!disposed) { editor.setValue(String(text ?? "")); refresh(); } };
   function undoDiscard(text) {
     if (!disposed) { setText(joinedDraft(text, textOf())); saveDraftNow(); focus(); return; }
-    if (drafts) drafts.write(joinedDraft(text, drafts.read()));
+    if (drafts) shareDraft(joinedDraft(text, drafts.read()));
   }
   function cancelDraft() {
     const discarded = textOf();
@@ -372,6 +393,13 @@ function composer(parent, options = {}) {
     menu = opened?.el?.isConnected ? opened : null;
   }
   const watcher = {
+    saved(text) {
+      const local = textOf();
+      if (local === text) { savedDraft = text; return; }
+      if (sending() || editor.hasFocus() || editor.composing || local !== savedDraft) return;
+      savedDraft = text;
+      setText(text);
+    },
     changed() {
       editor.disabled = sending() && !outgoing.slow;
       if (sending() && outgoing.slow) say(t("Still sending. Your text stays here until the answer arrives."));
@@ -388,7 +416,6 @@ function composer(parent, options = {}) {
       refresh();
     },
   };
-  const tellAll = (what, answer) => { for (const each of [...outgoing.watchers]) each[what](answer); };
   function finishSend(answer) {
     if (answer.sent && drafts?.read() === answer.text) drafts.write("");
     tellAll("answered", answer);
@@ -396,13 +423,12 @@ function composer(parent, options = {}) {
   function saveDraft() {
     if (disposed || sending() || !drafts) return false;
     saveDraftNow();
-    if (drafts.read() === textOf()) return true;
-    savedDraft = null;
-    return false;
+    return drafts.read() === textOf();
   }
   async function sendText(action, text, ctrl) {
-    Object.assign(outgoing, { text, slow: false });
     saveDraftNow();
+    if (textOf() !== text) return false;
+    Object.assign(outgoing, { text, slow: false });
     status?.clear();
     tellAll("changed");
     const answer = { sent: false, text, message: "" };
@@ -456,10 +482,12 @@ function composer(parent, options = {}) {
   function dispose() {
     if (disposed) return;
     saveDraftNow(); disposed = true; closeMenu("quiet"); status?.clear();
+    if (drafts) editor.input.removeEventListener("compositionend", refresh);
     outgoing.watchers.delete(watcher); forget();
     try { editor.destroy(); } finally { owner.release(); }
     root.remove();
   }
+  if (drafts) editor.input.addEventListener("compositionend", refresh);
   outgoing.watchers.add(watcher);
   if (sending()) { outgoing.slow = true; watcher.changed(); } else refresh();
   return {

@@ -78,7 +78,7 @@ const NOTICES = {
   "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
   "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
   "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
-  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+  "git-failed": "Part of the history could not be read, so some activity may be missing here; your work is safe.",
 };
 const PAGE_NOTICES = {
   "git-failed": "Git could not read {item} after several tries, so changes to it may be missing here. The page itself is safe.",
@@ -129,6 +129,7 @@ const FIELDS = {
   endLine: stamp, lineKey: hex16, blockKey: hex16, change: validChange,
   parts: v => Array.isArray(v) && v.length > 0 && v.length <= activityParts().MAX_PARTS && v.every(id => FIELDS.id(id)),
   mentionChange: v => FIELDS.id(v),
+  editHeads: v => object(v) && Object.keys(v).length <= activityParts().MAX_PARTS && Object.entries(v).every(([id, head]) => FIELDS.id(id) && shaText(head)),
 };
 const validReceipt = (id, e) => HASH.test(id) && object(e) && exactKeys(e, RECEIPT_KEYS) && STATUSES.includes(e.status) && stamp(e.at) && stamp(e.until);
 const validFold = (g, tm) => FIELDS.group(g) && stamp(tm);
@@ -389,7 +390,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\r\n?/g, "\n")
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
+    .replace(/(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, l, _f, c) => l + keep(c))
     .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => keep(c))
     .replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, x) => keep(x))
@@ -666,15 +667,18 @@ class NotificationDelivery {
         reserve(row.group);
         if (row.kind === "agent") for (const p of row.paths || []) reserve(`review:${p}`);
       }
-      const docWin = st.foldMinutes * MINUTE;
+      const docWin = st.foldMinutes * MINUTE, wake = {};
       for (const r of rows) {
-        const e = b.receipts[r.id];
+        let e = b.receipts[r.id];
         if (r.kind === "page" && !r.acknowledged && !e && !this.recent(st, b, `review:${r.targetId}`, now)) {
-          b.setReceipt(r.id, receipt("pending", now, now + PAGE_GRACE));
-          continue;
+          e = receipt("pending", now, now + PAGE_GRACE);
+          b.setReceipt(r.id, e);
         }
         const waiting = r.kind === "page" && e?.status === "pending";
-        if (waiting && e.until > now) continue;
+        if (waiting && e.until > now) {
+          if (!r.acknowledged) wake.wakeAt = Math.min(wake.wakeAt ?? Infinity, e.until);
+          continue;
+        }
         if (r.acknowledged || shared.archived(r) || (e && !waiting && !(e.status === "snoozed" && e.until <= now))) continue;
         const kind = r.kind === "page" ? "review" : REMINDER_KIND[r.category] || "";
         const task = r.kind === "task" && TASK_REMINDERS.has(r.category), who = QUIET.has(r.category) ? teller(r) : "reminder";
@@ -698,7 +702,7 @@ class NotificationDelivery {
       for (const { row } of quiet) b.setReceipt(row.id, receipt("folded", now));
       if (!banner.length) {
         if (b.changed) await this.persist(actor, b);
-        return { status: baseline ? "baseline" : "unchanged", count: 0 };
+        return { status: baseline ? "baseline" : "unchanged", count: 0, ...wake };
       }
       const lead = banner[0];
       let facts = {}, excerpt = "", item = "";
@@ -735,7 +739,7 @@ class NotificationDelivery {
         await fail();
         this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
       }
-      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+      return { status: res?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id), ...wake };
     });
   }
   line({ activity, row }, st, ctx, facts = {}, excerpt = "") {

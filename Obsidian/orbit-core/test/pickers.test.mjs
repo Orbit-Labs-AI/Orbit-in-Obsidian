@@ -124,6 +124,67 @@ describe("suggestion list of the label and combo fields", () => {
     assert.equal(doc.querySelector(".orbit-picker-suggest").style.minWidth, "200px");
   });
 
+  for (const name of ["tokenField", "comboField"]) {
+    it(`${name} confirms a real blur, not a blur from removal or disposal`, async () => {
+      const env = setup(), changes = [];
+      const field = env.pickers[name](env.element("div"), { options: () => ["Web"], onChange: value => changes.push(value) });
+      const input = field.querySelector("input");
+      input.focus();
+      input.value = "Web";
+      env.event(input, "blur", { relatedTarget: null });
+      field.remove();
+      await Promise.resolve();
+      assert.deepEqual(changes, []);
+      assert.equal(input.value, "Web");
+      const parent = env.element("div");
+      parent.appendChild(field);
+      input.focus();
+      env.event(input, "blur", { relatedTarget: null });
+      await Promise.resolve();
+      assert.equal(changes.length, 1);
+      field.value = name === "tokenField" ? [] : "";
+      input.value = "Web";
+      field.destroy();
+      env.event(input, "blur");
+      assert.equal(changes.length, 1);
+    });
+  }
+
+  it("leaving a known project selects its original spelling once, including a full-width match", () => {
+    const env = setup(), changes = [];
+    const field = env.pickers.comboField(env.element("div"), { options: () => ["Web", "Website"], onChange: value => changes.push(value) });
+    const input = field.querySelector("input");
+    input.focus();
+    input.value = "  ＷＥＢsite  ";
+    env.event(input, "input");
+    input.blur();
+    assert.equal(input.value, "Website");
+    assert.equal(field.value, "Website");
+    assert.deepEqual(changes, ["Website"]);
+  });
+
+  it("a new project survives blur as uncommitted text and Enter after refocus chooses it, not the first other project", () => {
+    const env = setup(), changes = [];
+    const field = env.pickers.comboField(env.element("div"), { value: "Web", options: () => ["Web"], onChange: value => changes.push(value) });
+    const input = field.querySelector("input");
+    input.focus();
+    input.value = "Winter campaign";
+    env.event(input, "input");
+    input.blur();
+    assert.equal(input.value, "Winter campaign");
+    assert.equal(field.value, "Web");
+    assert.deepEqual(changes, []);
+    const hint = field.querySelector('[role="status"]');
+    assert.ok(hint && !hint.hidden && hint.textContent.includes("Enter"));
+    assert.equal(input.getAttribute("aria-describedby"), hint.id);
+    input.focus();
+    env.event(input, "keydown", { key: "Enter" });
+    input.blur();
+    assert.equal(field.value, "Winter campaign");
+    assert.deepEqual(changes, ["Winter campaign"]);
+    assert.ok(hint.hidden);
+  });
+
   it("Escape in a combo field closes its list and puts back the chosen value", () => {
     const app = { scope: {}, keymap: { scopes: [], pushScope(scope) { this.scopes.push(scope); }, popScope(scope) { this.scopes.splice(this.scopes.indexOf(scope), 1); } } };
     const environment = setup({ app });

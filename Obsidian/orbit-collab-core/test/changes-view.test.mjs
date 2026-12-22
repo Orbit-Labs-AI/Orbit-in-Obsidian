@@ -206,6 +206,33 @@ describe("the changes view", () => {
     assert.equal(view.unseen.length, 0);
   });
 
+  for (const switched of [false, true]) it("Edit history since then " + (switched ? "never marks a different account's history" : "marks only the revision it read, not a pull that landed during the read"), async t => {
+    const { createGate } = await import("../../orbit-testkit/gate.mjs");
+    const gate = createGate(), hold = gate.faults.hold("noteLog");
+    const path = "Plan.md", git = fakeGit(linearHistory({ editors: ["alice"] })), h = harness({ files: [path], git });
+    const view = await h.open({ path, since: 0, look: { actor: "bob", at: 0 } });
+    t.after(async () => { hold.release(); await view.onClose(); h.changes.flushSeen(h.app); });
+    const last = actor => h.changes.lastLook(h.app, actor, path).head;
+    assert.equal(last("bob"), sha(2));
+    const log = git.noteLog;
+    let read;
+    git.headSha = sha(3);
+    git.noteLog = (p, limit, { rev }) => gate.perform({ op: "noteLog", path: p }, { whole: () => { read = rev; return log(p, limit); } });
+    await h.changes.openChanges(h.app, path, { since: 42 });
+    await hold.reached;
+    const pending = last("bob");
+    if (switched) h.app.plugins.plugins["orbit-identity"].api.getActor = () => "carol";
+    git.headSha = sha(4);
+    hold.release();
+    await settle();
+    h.changes.flushSeen(h.app);
+    assert.equal(pending, sha(2));
+    assert.equal(read, sha(3));
+    assert.equal(view.since, 42);
+    assert.equal(last("bob"), switched ? sha(2) : sha(3));
+    assert.equal(last("carol"), undefined);
+  });
+
   it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
     const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
     const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
@@ -214,6 +241,40 @@ describe("the changes view", () => {
     assert.equal(leaf, restored);
     assert.equal(h.app.newLeaves, 0);
     assert.deepEqual(restored.setCalls.at(-1).state, { path: "Docs/Plan.md", since: 7 });
+  });
+
+  it("a moved Changes tab reapplies selection and member filters only to the same history, including the member's last look", async t => {
+    const history = linearHistory({ editors: ["alice", "carol"] });
+    const reader = () => ({ ...fakeGit(history), reachable: async base => new Set(base === sha(1) ? [sha(2), sha(3)] : [sha(3)]) });
+    const h = harness({ files: ["Plan.md"], git: reader() });
+    const look = { actor: "bob", path: "Plan.md", at: Date.UTC(2026, 10, 2), head: sha(1) };
+    const first = await h.open({ path: look.path, since: look.at, look });
+    t.after(() => h.changes.flushSeen(h.app));
+    first.setRange("all");
+    const key = `${sha(1)}:${sha(2)}:Plan.md`;
+    first.pick(key, false);
+    first.filter.add("alice");
+    const state = first.getState(), transient = first.getEphemeralState();
+    assert.deepEqual(state, { path: look.path, since: look.at, look });
+    await first.onClose();
+    const leaf = h.makeLeaf({ type: "orbit-changes", state });
+    const next = leaf.view = new h.viewModule.ChangesView(leaf);
+    let move;
+    next.containerEl.onWindowMigrated = fn => { move = fn; return () => { move = null; }; };
+    await next.onOpen();
+    assert.equal(typeof move, "function");
+    t.after(() => next.onClose());
+    next.git = reader();
+    await next.setState(state, {});
+    next.setEphemeralState(transient);
+    await settle();
+    assert.equal(next.sinceChange?.base, sha(1));
+    assert.deepEqual([next.range, next.selected, [...next.filter]], ["all", [key], ["alice"]]);
+    await next.setState({ ...state, look: { ...look, head: sha(2) } }, {});
+    await settle();
+    next.setEphemeralState(transient);
+    assert.equal(next.sinceChange?.base, sha(2));
+    assert.deepEqual([next.range, next.selected], ["since", ["since"]]);
   });
 
   it("follows its note when the folder that holds it is renamed, and saves the layout", async () => {

@@ -98,7 +98,11 @@ function obsidianModule(state) {
     close() { this.onClose(); }
   }
   class PluginSettingTab { constructor(app) { this.app = app; this.containerEl = new Element(); } }
-  class Notice { constructor(message) { state.notices.push(message); } hide() { this.hidden = true; } setMessage() {} }
+  class Notice {
+    constructor(message, duration) { this.hidden = false; state.notices.push(message); if (duration === 0) state.lasting.push(this); }
+    hide() { this.hidden = true; }
+    setMessage() {}
+  }
   return {
     Plugin, Modal, PluginSettingTab, Notice, TFile, TFolder,
     Setting: class { constructor() { this.settingEl = new Element(); this.controlEl = new Element(); this.infoEl = new Element(); this.descEl = new Element(); } setName() { return this; } setDesc() { return this; } setHeading() { return this; } addText() { return this; } addToggle() { return this; } addDropdown() { return this; } addSlider() { return this; } addTextArea() { return this; } },
@@ -273,7 +277,7 @@ async function createIdentityHost(options = {}) {
     login: options.login === undefined ? "octocat" : options.login,
     stamp: options.stamp === undefined ? "stamp-1" : options.stamp,
     settings: options.settings || null,
-    identityReads: 0, journalRefreshes: [], journalErrors: [], calls: [], io: [], notices: [], modals: [], settingsWrites: [],
+    identityReads: 0, journalRefreshes: [], journalErrors: [], calls: [], io: [], notices: [], lasting: [], modals: [], settingsWrites: [],
     storeChanges: [], heldPaths: new Set(), warmings: [],
     folders: options.folders || [],
     storage: new Map(Object.entries(options.storage || {})),
@@ -320,13 +324,13 @@ async function createIdentityHost(options = {}) {
     "../../orbit-collab-core/path-moves": { PathMoves: services.PathMoves },
     "../../orbit-collab-core/document-lifecycle": { DocumentLifecycle: services.DocumentLifecycle },
     "../../orbit-collab-core/review": { ReviewService: services.ReviewService },
-    "./git-identity": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; if (state.stampFailure) throw new Error(state.stampFailure); return state.stamp; } },
+    "../../orbit-core/node/git-config-stamp": { identityStamp: async () => { state.stampReads = (state.stampReads || 0) + 1; if (state.stampFailure) throw new Error(state.stampFailure); return state.stamp; } },
     "../../orbit-collab-core/git-history": { watchHead: ({ onChange }) => { state.headChanged = onChange; return () => { state.headChanged = null; }; }, useGitLogger() {}, GitHistory: class {}, gitBinary: async () => "git" },
   };
   const source = fs.readFileSync(path.join(SOURCE_DIR, "plugin.js"), "utf8");
   const module = { exports: {} };
   const factory = new Function("require", "module", "exports", "window", "document", source);
-  const bundle = createSandbox(obsidian, { overrides });
+  const bundle = createSandbox(obsidian, { overrides, globals: { globalThis, setTimeout: win.setTimeout, clearTimeout: win.clearTimeout } });
   const resolve = name => {
     if (name === "obsidian") return obsidian;
     if (Object.hasOwn(overrides, name)) return overrides[name];

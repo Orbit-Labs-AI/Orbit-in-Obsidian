@@ -124,12 +124,65 @@ test("incompatible concurrent legacy checkbox and status edits preserve the sour
   f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.quarantined()[0].message, /incompatibly/);
   assert.deepEqual(f.service.diagnostics, []);
 });
+async function markedNote(text) {
+  const f = fixture({ "Notes/a.md": "\uFEFF" + text }), { read } = f.app.vault;
+  f.app.vault.read = async file => (await read(file)).replace(/^\uFEFF/, "");
+  await f.service.scan();
+  return f;
+}
+test("Board edits a task after a byte order mark and still refuses a change to the line endings", async () => {
+  const f = await markedNote("- [ ] Call the printer @alice\r\n"), [task] = f.service.list();
+  const done = await f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads });
+  const text = f.files.get("Notes/a.md");
+  assert.match(text, /^\uFEFF- \[x\] Call the printer .*\r\n$/);
+  assert.equal(done.source.documentHash, md.digest(text.slice(1)));
+  const changed = text.replace(/\r\n/g, "\n");
+  f.put("Notes/a.md", changed);
+  await assert.rejects(f.service.updateTask(task.id, { status: "todo" }, { expectedHeads: done.heads }), /document changed/);
+  assert.equal(f.files.get("Notes/a.md"), changed);
+});
+test("promoting a mention preserves the byte order marks on both the source and the member task page", async () => {
+  const f = await markedNote("Please review @alice\n"), [mention] = f.service.list();
+  const first = await f.service.createTask({ title: "Existing" }), p = first.source.path;
+  f.put(p, "\uFEFF" + f.files.get(p));
+  await f.service.scan();
+  const task = await f.service.promote(mention.id);
+  assert.equal(task.values.sourceId, mention.id);
+  assert.match(f.files.get("Notes/a.md"), /^\uFEFFPlease review @alice \^orbit-/);
+  assert.match(f.files.get(p), /^\uFEFF---/);
+  assert.equal(task.source.documentHash, md.digest(f.files.get(p).slice(1)));
+});
+test("editing a document task keeps its byte order mark and returns the hash the next read sees", async () => {
+  const text = '---\n{"orbit_kind":"document-task","orbit_author":"alice"}\n---\n# Manual\n';
+  const f = await markedNote(text);
+  const result = await f.service.updateDocument("Notes/a.md", { status: "in-review" }, md.digest(text));
+  const changed = f.files.get("Notes/a.md");
+  assert.match(changed, /^\uFEFF---/);
+  assert.equal(result.documentHash, md.digest(changed.slice(1)));
+  assert.equal(f.service.list()[0].values.status, "in-review");
+});
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
   f.put("Notes/a.md", "- [ ] Different @alice");
   await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
   assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
 });
+test("checking a task changes only that line, including when Tasks inserts a new occurrence", async t => {
+  for (const recur of [false, true]) {
+    const before = "Start\r\nSome text\n\n", after = "\nNext line\r\nLast line\n", path = "Notes/mixed.md";
+    const f = fixture({ [path]: before + "- [ ] Send" + after });
+    t.after(() => f.service.dispose());
+    await f.service.scan();
+    const [task] = f.service.list();
+    if (recur) {
+      f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand: line => line.replace("[ ]", "[x]") + "\r\n" + line } };
+      await f.service.toggleTask(task.id, task.heads);
+    } else await f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads });
+    const following = recur ? "\n- [ ] Send ^orbit-" + f.service.list().find(item => item.id !== task.id).id : "";
+    assert.equal(f.files.get(path), before + "- [x] Send ^orbit-" + task.id + following + after);
+  }
+});
+
 test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {
   for (const doneFirst of [false, true]) for (const suffix of ["", " <!-- orbit-status:in-review --> ^existing"]) {
     const f = fixture({ "Notes/a.md": `- [ ] Repeat @alice 🔁 every day${suffix}` }); await f.service.scan(); const old = f.service.list()[0];

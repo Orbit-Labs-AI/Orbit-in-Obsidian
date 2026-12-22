@@ -2,7 +2,7 @@
 
 const {
   STATUSES, ARRAY_FIELDS, LABEL, META, stableJson, parsePersonalTasks, maskCodeFences, contentRange, commentMarks,
-  metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock,
+  metaLine, metadataLine, emptyRegion, insertBlocks, sameTaskBlock, retitled,
 } = require("./task-note-format");
 
 const REGION = "<!-- orbit-tasks:", MANAGED = /<!-- orbit-(?:tasks?|content|comments|status-section|meta)\b/, DATA_START = "<!-- orbit-task:{", CONTENT_BEGIN = "<!-- orbit-content:begin -->";
@@ -126,6 +126,14 @@ function readableLine(data, sides, path) {
   return rest ? `${parent && `${parent} · `}${rest}\n` : parent && `${parent} ${META}\n`;
 }
 
+function blockOf(text) {
+  const head = /^<!-- orbit-task:(\{[^\r\n]*\}) -->\n/.exec(text);
+  try {
+    const [task] = head ? parsePersonalTasks(insertBlocks(emptyRegion(), [{ data: JSON.parse(head[1]), text }])).tasks : [];
+    return task?.text === text ? task : null;
+  } catch { return null; }
+}
+
 function writeBlock({ data, disputed = new Map(), state, shown, sides, path, parts }) {
   const out = { text: "", conflicts: [] };
   const add = ({ text, conflicts = [] }) => {
@@ -136,8 +144,7 @@ function writeBlock({ data, disputed = new Map(), state, shown, sides, path, par
   const meta = readableLine(data, sides, path), [head, afterLine, beforeContent, afterContent, tail] = parts.words;
   const apart = meta && !sides.some(side => side.parts.meta) && !/(?:^|\n)[ \t]*\n$/.test(afterLine.text) ? "\n" : "";
   for (const part of [dataLine(data, disputed), head, { text: line }, afterLine, { text: apart + meta }, beforeContent, parts.content, afterContent, { text: parts.comments }, tail, { text: parts.end }]) add(part);
-  const [check] = parsePersonalTasks(insertBlocks(emptyRegion(), [{ data, text: out.text }])).tasks;
-  if (check.text !== out.text || Buffer.byteLength(out.text, "utf8") > BLOCK_MAX_BYTES) throw new Error("The merged task block cannot be read.");
+  if (!blockOf(out.text) || Buffer.byteLength(out.text, "utf8") > BLOCK_MAX_BYTES) throw new Error("The merged task block cannot be read.");
   return { data, text: out.text, section: state.section, conflicts: out.conflicts };
 }
 
@@ -161,7 +168,7 @@ function mergeBlocks(base, ours, theirs, { path, mergeText, pinned = new Set() }
   };
   const sides = [{ task: ours, parts: y, base: x && { parts: x } }, { task: theirs, parts: z }];
   return writeBlock({
-    data, disputed, state, sides, path, shown: shown !== CLASH ? shown : typed.length ? typed[0][0].shown : data.title,
+    data, disputed, state, sides, path, shown: shown !== CLASH ? shown : typed.length ? retitled(typed[0][0].shown, typed[0][1].data.title, data.title) : data.title,
     parts: {
       words: y.words.map((text, index) => words(x?.words[index], text, z.words[index])), content: words(x?.content, y.content, z.content),
       comments: comments === CLASH ? (z.typed ? z : y).comments : comments, end: y.end,
@@ -196,6 +203,18 @@ function loopIn(results) {
 }
 
 const byId = note => new Map((note?.tasks || []).map(task => [task.data.id, task]));
+
+function writableTaskNote(before, after) {
+  const next = readNote(after);
+  if (!next) return false;
+  const unfinished = next.tasks.filter(task => task.unfinishedFence);
+  if (!unfinished.length) return true;
+  const previous = byId(readNote(before));
+  return unfinished.every(task => {
+    const old = previous.get(task.data.id);
+    return old?.unfinishedFence && old.description === task.description;
+  });
+}
 
 function mergeTasks(base, ours, theirs, options) {
   const [x, y, z] = [base, ours, theirs].map(byId), results = new Map();
@@ -291,7 +310,7 @@ function mergeTaskNotes(base, ours, theirs, options) {
   const notes = [ours, theirs].map(readNote);
   if (!notes.every(Boolean)) return null;
   const joined = joinNotes(base, ours, theirs, notes, options) ?? options.mergeNote(base, ours, theirs);
-  const { text, conflicts } = readableTaskNote(joined.text) ? joined : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
+  const { text, conflicts } = writableTaskNote(ours, joined.text) ? joined : { text: ours, conflicts: [{ kind: "frontmatter", from: 0, to: ours.length, base: base ?? "", ours, theirs }] };
   return { text, conflicts: conflicts.map(entry => ([entry.base, entry.ours, entry.theirs].some(part => MANAGED.test(part)) ? { ...entry, kind: "frontmatter" } : entry)) };
 }
 
@@ -302,15 +321,36 @@ function taskFieldOf({ kind, pointer, ours, quote, theirs }) {
   try { return { id: task.id, title: String(task.title ?? ""), key, ours: valueIn(ours || quote), theirs: valueIn(theirs) }; } catch { return null; }
 }
 
-function chooseTaskField(raw, id, key, { from, to }, { path = "", stamp = {} } = {}) {
-  const note = readNote(raw), task = note?.tasks.find(item => item.data.id === id), parts = task && partsOf(task);
+const taskIn = (raw, id) => readNote(raw)?.tasks.find(item => item.data.id === id);
+
+function withTask(raw, task, block, section) {
+  if (section === task.section) return raw.slice(0, task.start) + block.text + raw.slice(task.end);
+  return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [block]);
+}
+
+function chooseField(raw, { id, key, ours: from, theirs: to }, { path = "", stamp = {} } = {}) {
+  const task = taskIn(raw, id), parts = task && partsOf(task);
   if (!parts || ![from, to].some(value => same(task.data[key], value))) return null;
   const data = { ...task.data, [key]: to, ...stamp }, moved = key === "status";
   const state = moved ? { checkbox: to === "done" ? "x" : " ", section: to } : { checkbox: task.checkbox, section: task.section };
   const written = { ...parts, words: parts.words.map(text => ({ text })), content: { text: parts.content } };
-  const { text } = writeBlock({ data, state, shown: key === "title" ? to : parts.shown, sides: [{ task, parts }], path, parts: written });
-  if (!moved || to === task.section) return raw.slice(0, task.start) + text + raw.slice(task.end);
-  return insertBlocks(raw.slice(0, task.start) + raw.slice(raw[task.end] === "\n" ? task.end + 1 : task.end), [{ data, text }]);
+  const { text } = writeBlock({ data, state, shown: key === "title" ? retitled(parts.shown, task.data.title, to) : parts.shown, sides: [{ task, parts }], path, parts: written });
+  return withTask(raw, task, { data, text }, moved ? to : task.section);
 }
 
-module.exports = { mergeTaskNotes, taskFieldOf, chooseTaskField, readableTaskNote };
+const unstamped = task => ({ ...task, data: { ...task.data, updatedAt: "", updatedBy: "" } });
+
+function chooseBlock(raw, ours, theirs, { stamp = {} } = {}) {
+  const task = taskIn(raw, ours.data.id), data = { ...theirs.data, ...stamp };
+  if (!task || ![ours, theirs].some(version => sameTaskBlock(unstamped(task), unstamped(version)))) return null;
+  return withTask(raw, task, { data, text: `${metadataLine(data)}\n${theirs.text.slice(theirs.metadataEnd - theirs.start)}` }, data.status);
+}
+
+function recordedTask(record) {
+  const field = taskFieldOf(record);
+  if (field) return { id: field.id, key: field.key, choose: (raw, options) => chooseField(raw, field, options) };
+  const [ours, theirs] = record.kind === "frontmatter" ? [record.ours || record.quote, record.theirs].map(text => blockOf(text || "")) : [];
+  return ours && ours.data.id === theirs?.data.id ? { id: ours.data.id, choose: (raw, options) => chooseBlock(raw, ours, theirs, options) } : null;
+}
+
+module.exports = { mergeTaskNotes, taskFieldOf, recordedTask, readableTaskNote, writableTaskNote };

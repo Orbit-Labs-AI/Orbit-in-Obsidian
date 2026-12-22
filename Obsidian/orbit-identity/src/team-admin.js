@@ -1,6 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../../orbit-core/runtime/login");
+const { readRuleFile } = require("../../orbit-core/storage/rule-file");
 const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
@@ -213,18 +214,18 @@ async function saveTeamPatch(plugin, patch) {
 }
 
 async function readSyncFileAdmins(plugin) {
-  const adapter = plugin.app.vault.adapter, file = syncFileOf(plugin.app);
-  let text;
-  try {
-    if (!await adapter.exists(file)) return [];
-    text = await adapter.read(file);
-  } catch { return null; }
-  try { return text.length <= SYNC_BYTES ? adminLogins(JSON.parse(text)?.maintainers) : []; } catch { return []; }
+  const read = await readRuleFile(plugin.app.vault.adapter, syncFileOf(plugin.app), text => {
+    const raw = text.length <= SYNC_BYTES ? JSON.parse(text) : null;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.maintainers !== undefined && !Array.isArray(raw.maintainers)) return null;
+    return adminLogins(raw.maintainers);
+  }, { had: Boolean(plugin.adminList?.length) });
+  return read.state === "missing" ? [] : read.value;
 }
 
 function verifiedAdmins(plugin) {
   const team = teamSettings(plugin.app, "orbit-identity");
-  return team?.managed === true ? adminLogins(team.maintainers) : null;
+  return team?.managed === true || team?.maintainers?.length ? adminLogins(team.maintainers) : null;
 }
 
 const nextAdminTurn = plugin => (plugin.adminTurn = (plugin.adminTurn || 0) + 1);

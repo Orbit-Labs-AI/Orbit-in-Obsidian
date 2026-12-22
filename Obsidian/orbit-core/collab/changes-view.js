@@ -11,6 +11,7 @@ const {
   el, cell, empty, rows: makeRows, row: makeRow, toolbar, avatarFilter, segmented,
   button, avatarStack, relativeTime,
 } = require("./ui-kit");
+const { renamedPath } = require("../storage/vault-paths");
 const { lineDiff, hunkWords } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
 const { sentinel, nextCount } = require("../ui/windowed-list");
@@ -61,10 +62,6 @@ function shownError(err, fb) {
     t("This note is over 1 MiB, so its changes are not shown."),
   ];
   return known.includes(msg) ? err : new Error(fb);
-}
-function renamedPath(cur, to, from) {
-  if (typeof cur !== "string" || !cur || typeof to !== "string" || !to || typeof from !== "string" || !from) return "";
-  return cur === from ? to : cur.startsWith(`${from}/`) ? `${to}${cur.slice(from.length)}` : "";
 }
 function exactTime(at) {
   const ms = timeOf(at);
@@ -150,6 +147,42 @@ class ChangesView extends ItemView {
   getIcon() { return "git-compare"; }
   getDisplayText() { return this.path ? t("Changes to {name}", { name: titleOf(this.path) }) : t("Changes"); }
   getState() { return { path: this.path, since: this.since, ...(this.look && { look: this.look }) }; }
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitChanges: this.restoreHistory ?? {
+      ...this.getState(), range: this.range, filter: [...this.filter], selected: [...this.selected], anchor: this.anchor,
+    } };
+  }
+  sameHistory(saved) {
+    return saved?.path === this.path && saved.since === this.since && saved.look?.actor === this.look?.actor
+      && saved.look?.path === this.look?.path && saved.look?.head === this.look?.head;
+  }
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitChanges;
+    if (!this.sameHistory(saved) || !["since", "week", "all"].includes(saved.range)
+      || !Array.isArray(saved.filter) || !Array.isArray(saved.selected)) return;
+    this.restoreHistory = saved;
+    if (this.all) {
+      this.restoreSelection();
+      this.renderPeople();
+      this.renderRail();
+      this.renderSelection();
+    }
+  }
+  restoreSelection() {
+    const saved = this.restoreHistory;
+    if (!this.sameHistory(saved)) { this.restoreHistory = null; return; }
+    this.range = saved.range;
+    this.filter = new Set(saved.filter);
+    const keys = new Set(this.nodesOf().map(keyOf));
+    if (this.sinceChange) keys.add("since");
+    const present = saved.selected.length && saved.selected.every(key => keys.has(key));
+    if (present) {
+      this.selected = [...saved.selected];
+      this.anchor = this.selected.includes(saved.anchor) ? saved.anchor : this.selected[0];
+    }
+    if (present || !this.full || this.historyLimit >= VIEW_HISTORY_LIMIT) this.restoreHistory = null;
+  }
   _setPath(next) {
     this.path = next;
     this.retitle();
@@ -177,6 +210,7 @@ class ChangesView extends ItemView {
     if (path && (fresh || hasSince || this.wanted)) void this.read({ fresh });
   }
   async onOpen() {
+    require("../runtime/visibility").rebuildWhenMoved(this);
     const root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
     this.closed = false;
     root.replaceChildren();
@@ -197,7 +231,7 @@ class ChangesView extends ItemView {
       renderPerson: (p, k, o) => this.lanes.render(p, editorOf(k), o),
       name: k => this.lanes.name(editorOf(k)),
       label: k => this.lanes.only(this.lanes.name(editorOf(k))),
-      onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); },
+      onChange: chosen => { this.restoreHistory = null; this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); },
     });
     this.people = this.peopleFilter.el;
     this.people.classList.add("orbit-changes-people");
@@ -370,6 +404,7 @@ class ChangesView extends ItemView {
     const resolved = this.path ? followPath(this.app, this.path) : "";
     if (resolved && resolved !== this.path) this._setPath(resolved);
     if (fresh) {
+      this.restoreHistory = null;
       this.filter.clear();
       this.selected = [];
       this.anchor = "";
@@ -394,10 +429,10 @@ class ChangesView extends ItemView {
         head = String(found.revision || "");
         extra = { state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
       } else {
-        const git = await this.reader();
-        found = await readHistory(this.app, path, { limit, git, look: this.look });
-        head = found.head || await git.head() || "";
-        extra = { look: found.look, base: found.base };
+        const look = this.look, actor = look?.actor ?? actorOf(this.app), git = await this.reader();
+        found = await readHistory(this.app, path, { limit, git, look });
+        head = found.head || "";
+        extra = { actor, look: found.look, base: found.base };
       }
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
       return { path, all: found.changes, full: Boolean(found.full), limit, head, keep, ...extra };
@@ -452,8 +487,8 @@ class ChangesView extends ItemView {
       if (value.look) {
         this.look = value.look;
         this.since = value.look.at;
-        if (!value.keep && actor === value.look.actor) markSeen(this.app, actor, this.path, Date.now(), this.head);
       }
+      if (!value.keep && actor === value.actor && SHA.test(this.head)) markSeen(this.app, actor, this.path, Date.now(), this.head);
       this.unseen = all.filter(c => this.isUnseen(c, actor));
       const oldest = this.unseen.at(-1), newest = all.find(c => !c.extra);
       this.sinceChange = oldest && newest ? {
@@ -472,6 +507,7 @@ class ChangesView extends ItemView {
         this.selected = this.sinceChange ? ["since"] : other ? [keyOf(other)] : [];
         this.anchor = this.selected[0] || "";
       }
+      if (this.restoreHistory) this.restoreSelection();
       this.renderTitle();
       this.renderPeople();
       if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
@@ -502,6 +538,7 @@ class ChangesView extends ItemView {
   }
   setRange(id) {
     if (id === this.range || !this.all) return;
+    this.restoreHistory = null;
     this.range = id;
     const nodes = this.nodesOf(), keys = new Set(nodes.map(keyOf));
     const kept = this.selected.length > 0 && this.selected.every(k => (k === "since" ? Boolean(this.sinceChange) : keys.has(k)));
@@ -787,6 +824,7 @@ class ChangesView extends ItemView {
     for (const c of wanted) this.factsPending.delete(keyOf(c));
   }
   pick(key, extend = false) {
+    this.restoreHistory = null;
     const order = this._rows().map(r => r.dataset.key).filter(i => i !== "since");
     if (extend && key !== "since" && this.anchor) this.selected = rangeKeys(order, this.anchor === "since" ? order[0] : this.anchor, key, true);
     else { this.selected = [key]; this.anchor = key; }

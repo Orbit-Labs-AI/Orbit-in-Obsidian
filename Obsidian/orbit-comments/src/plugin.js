@@ -74,6 +74,7 @@ const COMMENT_CATALOGS = Object.freeze([
   () => require("../../orbit-core/locales/collab/board-panels"),
   () => require("../../orbit-core/locales/collab/board-posts"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/collab/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   COMMENT_LOCAL_CATALOG,
   () => require("../../orbit-core/locales/shared/comment-copy"),
@@ -162,6 +163,13 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
   stopEdition() { void this.logger?.dispose().catch(() => {}); }
   useLanguage() { configureI18n(languageResolver(this.app, { preferredBy: TEAM_ADAPTER.host })); }
   addSettingsTab() { return addSettingsTab(this); }
+  settingsRecovery() {
+    const team = teamSettings(this.app, this.manifest.id);
+    if (!team) return this.app.plugins?.enabledPlugins?.has?.("orbit-sync") || this.app.plugins?.plugins?.["orbit-sync"]?.api ? "wait" : "local";
+    if (team.managed === false && team.policy === "local") return "local";
+    if (!team.managed || !this.account() || !team.maintainers?.length) return "wait";
+    return "sync";
+  }
   followStore() {
     return require("../../orbit-collab-core/store-layout").followLayout(this, () => {
       const h = this.service?.hints;
@@ -287,10 +295,6 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
     this.rememberChange(path, { ...entry, loading: token });
     const settle = value => {
       if (!this.active || cache.get(path)?.loading !== token) return;
-      if (value.look && value !== entry.value && visit?.actor !== actor && this.account() === actor) {
-        (this.visits ||= new Map()).set(path, value.look);
-        changes().markSeen(this.app, actor, path, Date.now(), value.head);
-      }
       this.rememberChange(path, { actor, value, stale: false, loading: null });
       this.changesShown(path);
       if (value?.all?.length && !this.readingRailFor(path)) this.syncReadingRails(undefined, new Set([path]));
@@ -329,12 +333,18 @@ class OrbitCommentsPlugin extends CommentsCorePlugin {
 
   changesSince(path) { return this.visits?.get(path)?.at ?? changes().lastSeen(this.app, this.account(), path); }
 
+  markChangesSeen(path) {
+    const entry = this.changeCache?.get(path), actor = entry?.actor, value = entry?.value;
+    if (!actor || !value?.look || this.visits?.get(path)?.actor === actor || this.account() !== actor) return;
+    (this.visits ||= new Map()).set(path, value.look);
+    changes().markSeen(this.app, actor, path, Date.now(), value.head);
+  }
+
   endVisits() {
-    if (!this.visits?.size) return;
+    if (!this.visits?.size && !this.changeCache?.size) return;
     const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(l => l.view?.file?.path).filter(Boolean));
-    for (const p of this.visits.keys()) if (!open.has(p)) {
-      this.visits.delete(p);
-      this.changeCache?.delete(p);
+    for (const cache of [this.visits, this.changeCache]) {
+      if (cache) for (const path of cache.keys()) if (!open.has(path)) cache.delete(path);
     }
   }
 

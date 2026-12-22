@@ -21,17 +21,17 @@ const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, property, titleCase,
   conflicted, same, copy, short, dateTime, taskTitle, friendly, richText, sourceMarkdown,
   renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank, changedFields, assertUnchanged,
-  renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
+  renderConflicts, canShowStatus, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation,
   openTaskLocation, commentsApi, commentsPlaceholder, localDay, options, collator,
-  followTasks, chip, kitControls, memberLabelMap, compareTasks, between, rank, adminState, MENTION_KINDS,
+  followTasks, chip, kitControls, memberLabelMap, compareTasks, rank, adminState, MENTION_KINDS,
   documentLinks, taskFields, noteName, holdsRelated, plainTitleOf, taskIndexOf, memberTaskNotePath,
   docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, isQuarantinedTask,
 } = require("./ui");
 const {
-  BoardModal, kitButton, kitField, sortableList,
+  BoardModal, kitButton, kitField, sortableList, savingControl,
   draftTasks, relatedLinkState, relationRefuser, addRelation, removeRelation, relatedTasks,
 } = require("./modals");
-const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisions, decisionState } = require("./panels");
+const { breadcrumb, fileName, coldRecord, retryCold, linkedDecisionStates, watchVotes } = require("./panels");
 
 const docState = () => require("../../orbit-core/collab/document-state");
 const ACTIVITY_DEADLINE_MS = 15000, MAX_LINKS = 20;
@@ -265,30 +265,67 @@ async function guardTaskWrite(plugin, app, id, { resolve = false, check = null, 
   return { api, current: cur };
 }
 
-function documentControls(plugin, parent, record, { compact = false } = {}) {
-  const api = plugin.provider();
-  if (!record.source || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
+function documentControls(plugin, parent, record, { compact = false, owner } = {}) {
+  const api = plugin.provider(), path = record.source?.path;
+  if (!path || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
+  const { readDocument, DOCUMENTS_CHANGED } = require("../../orbit-core/collab/document-store");
   const section = element(parent, compact ? "div" : "details", `orbit-board-document-controls${compact ? " is-compact" : ""}`);
   if (!compact) element(section, "summary", "orbit-board-help", "Source document properties");
   element(section, "p", "orbit-board-help", "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.");
+  const controls = new Map(), actor = api.getActor();
+  let hash = record.source.documentHash, shown, saving = false, refresh = false;
+  const policy = cur => {
+    const doc = readDocument(plugin.app, path);
+    return doc.state === "absent" ? { ...doc, ...docPolicyOf(cur), priority: cur.values.priority } : doc;
+  };
+  const allowed = (doc, field) => doc.state !== "loading" && canEdit(doc, actor) && (field !== "permission" || permissions.canChangePolicy(doc, actor));
+  const draw = doc => {
+    shown = doc;
+    const refused = noteAccessRefusal(plugin.app, plugin.provider(), path, { action: "edit", actor, doc });
+    for (const [field, ctrl] of controls) {
+      ctrl.value = doc[field] || (field === "priority" ? "none" : "team");
+      ctrl.disabled = !plugin.canWrite() || plugin.provider()?.getActor() !== actor || !allowed(doc, field) || Boolean(refused);
+      ctrl.title = refused?.text || (doc.state === "loading" ? t("Access rules are still loading. Wait a moment and try again.") : "");
+    }
+  };
   for (const [field, entries] of [["priority", PRIORITIES.map(id => [id, titleCase(id)])], ["permission", permEntries()]]) {
-    const ctrl = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
-    const refused = record.source?.path ? noteAccessRefusal(plugin.app, api, record.source.path, { action: "edit", actor: api.getActor(), doc: docPolicyOf(record) }) : null;
-    const locked = () => !plugin.canWrite() || !canEdit(record, api.getActor()) || Boolean(refused) || (field === "permission" && !permissions.canChangePolicy(record, api.getActor()));
-    ctrl.disabled = locked();
-    if (refused) ctrl.title = refused.text;
+    const ctrl = select(property(section, fieldLabel(field)), entries, "");
+    controls.set(field, ctrl);
     ctrl.addEventListener("change", () => {
-      ctrl.disabled = true;
+      if (saving) return;
+      const next = ctrl.value, baseline = shown;
       void plugin.run("Update document properties", async () => {
-        const live = await plugin.readyProvider(true), cur = live.get("task", record.id);
-        if (!cur || !canEdit(cur, live.getActor()) || (field === "permission" && !permissions.canChangePolicy(cur, live.getActor()))) throw new Error("Only the explicit owner can change document permissions.");
-        const target = cur.source?.path || record.source?.path;
-        if (target) await assertNoteAccess(plugin.app, live, target, { action: "edit", doc: docPolicyOf(cur) });
-        if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
-        await live.workspace.updateDocument(target, { [field]: ctrl.value }, record.source.documentHash);
-      }, ctrl).then(() => { ctrl.disabled = locked(); });
+        saving = true;
+        for (const input of controls.values()) input.disabled = true;
+        try {
+          const live = await plugin.readyProvider(true), cur = live.get("task", record.id);
+          if (!cur || cur.source?.path !== path || live.getActor() !== actor) throw new Error("The task changed since it was displayed. Review it and try again.");
+          const doc = policy(cur);
+          if (doc.state === "loading") throw new Error("Access rules are still loading. Wait a moment and try again.");
+          if (!allowed(doc, field)) throw new Error("You do not have permission to edit this item.");
+          await assertNoteAccess(plugin.app, live, path, { action: "edit", actor, doc });
+          if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
+          const result = await live.workspace.updateDocument(path, { [field]: next }, hash, { policyRevision: baseline.revision });
+          hash = result?.documentHash || hash;
+          shown = { ...baseline, [field]: next, revision: result?.policyRevision ?? baseline.revision };
+        } catch (error) {
+          refresh = true;
+          if (error?.code === "CONFLICT") throw new Error("The document properties changed elsewhere. Review the current values before trying again.");
+          throw error;
+        } finally {
+          saving = false;
+          draw(refresh ? policy(plugin.provider()?.get("task", record.id) || record) : shown);
+          refresh = false;
+        }
+      }, ctrl);
     });
   }
+  draw(policy(record));
+  owner?.registerEvent(plugin.app.workspace.on(DOCUMENTS_CHANGED, ({ paths } = {}) => {
+    if (paths && !paths.includes(path)) return;
+    if (saving) refresh = true;
+    else draw(policy(record));
+  }));
   return section;
 }
 
@@ -346,7 +383,11 @@ function extraDocRows(app, api, record, since = "") {
 
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), rec = api?.get?.("task", id);
-  const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
+  let audit = [];
+  if (typeof api?.workspace?.history === "function") {
+    try { audit = await api.workspace.history(id, 200); }
+    catch (cause) { throw require("../../orbit-core/runtime/error-text").memberError(t("History could not be read."), cause); }
+  }
   const intents = new Map(audit.map(e => [e.id, e])), obs = [];
   for (const e of audit.filter(i => OBSERVATIONS.has(i.action)).sort((a, b) => a.at.localeCompare(b.at))) {
     const ch = observedChange(e, id);
@@ -428,7 +469,12 @@ class TaskEditorModal extends BoardModal {
     (focusable.find(n => wrap.compareDocumentPosition(n) & following) || this.primary || this.modalEl).focus();
   }
 
-  onOpen() { this.showError = () => this.updateLive(); this.render(); this.watch(() => this.updateLive()); }
+  onOpen() {
+    this.draftActor = this.plugin.provider()?.getActor();
+    this.showError = () => this.updateLive();
+    this.render();
+    this.watch(() => this.updateLive());
+  }
 
   supports(field) {
     if (this.candidate) return CONVERT_FIELDS.has(field);
@@ -454,7 +500,7 @@ class TaskEditorModal extends BoardModal {
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
     const initial = {
       ...copy(DEFAULT_TASK),
-      ...(record ? this.base : { assignee: snap.actor || "", rank: firstRank(snap.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }),
+      ...(record ? this.base : { assignee: snap.actor || "", rank: firstRank(snap.tasks, this.id), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }),
     };
     const parentTask = !record && this.defaults.parentId ? known.byId.get(this.defaults.parentId) : null;
     if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
@@ -617,13 +663,14 @@ class TaskEditorModal extends BoardModal {
       if (this.supports("decisionId")) { this.wraps.decisionId = kitBlock(moreGrid, "Linked decision", w => { this.decisionBox = w; }, { field: "decisionId" }); this.renderDecision(); }
       if (permWrap) moreGrid.appendChild(permWrap);
     };
+    this.showMoreFields = () => { more.open = true; buildMore(); };
     more.addEventListener("toggle", () => { if (more.open) buildMore(); });
     const noteHelp = record?.source?.documentTask
       ? "Document tasks edit frontmatter only. Review status and original prose are preserved."
       : this.inline ? "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest." : "";
     if (noteHelp) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", noteHelp);
     if (!editable) this.lock();
-    this.initialControls = Object.fromEntries(TASK_FIELDS.map(f => [f, copy(this.rawField(f) ?? null)]));
+    this.initialControls = Object.fromEntries(Object.keys(this.fields).map(f => [f, copy(this.rawField(f) ?? null)]));
     const conflictKeys = Object.keys(this.conflictBase);
     this.unsupported = conflictKeys.filter(k => !TASK_FIELDS.includes(k));
     more.open = conflictKeys.some(k => !["title", "description", "status", "assignee", "priority", "due", "archived", "note"].includes(k));
@@ -652,12 +699,20 @@ class TaskEditorModal extends BoardModal {
     }
     this.updateDestination();
     const { end } = this.footer(form);
-    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    kitButton(end, "Cancel", () => this.discard(), { mods: ["quiet"] });
     this.save = this.primary = kitButton(end, conflictKeys.length ? "Resolve and save" : record ? "Save" : "Create task", null, { mods: ["primary"] });
     this.save.type = "submit";
+    if (convert) this.openExisting = kitButton(end, "Open the created task", () => {
+      const id = this.existing.id;
+      this.close();
+      void this.plugin.run("Open details", () => this.plugin.openTask(id));
+    });
     form.addEventListener("submit", e => {
       e.preventDefault();
-      if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
+      if (this.saving) return;
+      const project = this.fields.project?.el;
+      if (project && !project.acceptKnown()) { more.open = true; project.focus(); return; }
+      void this.attempt(convert ? "Convert to task" : "Save task", () => (convert ? this.convert() : this.submit()), this.save);
     });
     this.updateLive();
     title.focus();
@@ -739,6 +794,7 @@ class TaskEditorModal extends BoardModal {
     title.addEventListener("keydown", e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); add(); } });
     const adder = qBtn(line, "Add", add);
     const ready = () => { adder.disabled = !title.value.trim(); };
+    this.setChildTitle = text => { title.value = text; ready(); };
     title.addEventListener("input", ready);
     ready();
     qBtn(this.childrenBox, "Choose subtasks", () => {
@@ -852,6 +908,7 @@ class TaskEditorModal extends BoardModal {
   }
 
   async convert() {
+    if (this.existing) return;
     this.saving = true;
     try {
       const values = {
@@ -866,11 +923,15 @@ class TaskEditorModal extends BoardModal {
       if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
       const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), values, { candidate: live });
       if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
-      this.created = await api.workspace.promote(this.candidate.id, values, { notes });
+      let reused;
+      const task = await api.workspace.promote(this.candidate.id, values, { notes, onReuse: prior => { reused = prior; } });
+      if (reused) { this.reused = reused; return; }
+      this.created = task;
+      this.saved = true;
       this.plugin.notify();
       if (notes.length && !this.disposed) this.showCreated(notes[0]);
       else this.close();
-    } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
+    } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
   }
 
   showCreated(reason) {
@@ -891,7 +952,40 @@ class TaskEditorModal extends BoardModal {
     this.primary.focus();
   }
 
-  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || null); }
+  reopenDraft() {
+    if (!this.initialControls) return null;
+    const { plugin, record, defaults, candidate } = this;
+    const values = changedFields(this.initialControls, Object.fromEntries(Object.keys(this.fields).map(f => [f, this.rawField(f) ?? null])));
+    const children = copy(this.children), pending = this.childrenBox?.querySelector(".orbit-board-new-child input")?.value;
+    const unfinished = {};
+    for (const field of ["project", "labels"]) {
+      const input = this.fields[field]?.el?.querySelector("input");
+      if (input && input.value !== (field === "project" ? this.rawField(field) : "")) unfinished[field] = input.value;
+    }
+    if (!Object.keys(values).length && !children.length && !pending && !Object.keys(unfinished).length) return null;
+    const restore = editor => {
+      for (const [field, value] of Object.entries(values)) if (editor.fields[field]?.set) editor.setField(field, value);
+      if (children.length) { editor.children = children; editor.renderChildren(); }
+      if (pending) editor.setChildTitle?.(pending);
+      if (Object.keys(unfinished).length) {
+        editor.showMoreFields();
+        for (const [field, text] of Object.entries(unfinished)) {
+          const input = editor.fields[field]?.el?.querySelector("input");
+          if (input) input.value = text;
+        }
+      }
+      editor.updateDestination();
+      editor.updateLive();
+    };
+    return () => {
+      if (candidate) { void openConvertTask(plugin, candidate, restore); return; }
+      const editor = new TaskEditorModal(plugin, record, defaults);
+      editor.open();
+      restore(editor);
+    };
+  }
+
+  onClose() { super.onClose(); const done = this.done; this.done = null; done?.(this.created || this.existing || null, !this.created); }
 
   updateDestination() {
     if (!this.destination) return;
@@ -941,7 +1035,7 @@ class TaskEditorModal extends BoardModal {
   draft() {
     const values = this.inputs();
     if (!values.title) throw new Error("Enter a title.");
-    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
+    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks, this.id);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
     return values;
   }
@@ -950,6 +1044,12 @@ class TaskEditorModal extends BoardModal {
     const snap = this.plugin.snapshot(), byId = taskRelations(snap).byId, api = this.plugin.provider?.() || null, cur = byId.get(this.id);
     const changed = this.record && (!cur || !same(this.record.heads, cur.heads) || !same(this.base, cur.values) || !same(this.conflictBase, cur.conflicts || {}));
     const live = this.candidate && byId.get(this.candidate.id);
+    if (this.candidate) {
+      this.existing = this.reused || taskRelations(snap).converted.get(this.candidate.id);
+      this.save.hidden = Boolean(this.existing);
+      this.openExisting.hidden = !this.existing;
+      this.openExisting.disabled = this.saving;
+    }
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snap.available && !live, assignees = [...(this.selectedAssignees || [])];
     const targetPath = cur?.source?.path || (!this.record && api
@@ -957,7 +1057,7 @@ class TaskEditorModal extends BoardModal {
       : "");
     const accRef = targetPath && api ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snap.actor, ...(cur ? { doc: docPolicyOf(cur) } : {}) }) : null;
     const quarantined = Boolean(cur && isQuarantinedTask(snap, cur));
-    const msg = this.error
+    const msg = this.existing ? "This mention is already a task. Your text is still here and was not saved." : this.error
       || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
         : !snap.canWrite ? snap.reason : missing ? "Source is unavailable."
         : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(cur) }) : accRef ? accRef.text
@@ -976,7 +1076,7 @@ class TaskEditorModal extends BoardModal {
     }
     this.reload.hidden = !changed;
     this.reload.disabled = !snap.available || this.saving;
-    this.save.disabled = !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
+    this.save.disabled = Boolean(this.existing) || !snap.canWrite || (cur && !canWriteTask(cur, snap.actor, true, api, this.app)) || quarantined || Boolean(accRef) || this.unsupported.length > 0 || this.saving || missing;
   }
 
   async submit() {
@@ -1018,8 +1118,14 @@ class TaskEditorModal extends BoardModal {
           items: failed.map(i => `${i.title || plainTitleOf(byId.get(i.id) || { values: {} })}${i.error ? ` (${errorText(new Error(i.error))})` : ""}`).join(t(", ")),
         }), "error");
       }
+      const kept = [];
+      for (const id of this.initialRelated.filter(o => !this.related.includes(o) && result?.relatedIds?.includes(o))) {
+        await removeRelation(this.plugin, "related", this.id, id).catch(err => { kept.push(errorText(err)); });
+      }
+      if (kept.length) announce(this.plugin, kept.join(" "), "error");
+      this.saved = true;
       this.close();
-    } finally { this.saving = false; if (!this.disposed) this.updateLive(); }
+    } finally { this.finishSave(); if (!this.disposed) this.updateLive(); }
   }
 }
 
@@ -1029,6 +1135,7 @@ class TaskDetailPane {
       plugin, app: host.app || plugin.app, id, host, embedded: Boolean(opts.embedded),
       error: "", expanded: false, disposed: false, focusCommentId: typeof opts.commentId === "string" ? opts.commentId : "",
       drawnSections: new Map(), sectionOwners: new Map(), inputs: null, pendingFocus: null,
+      pickers: {}, drafts: opts.pickerDrafts || {},
       renderOwner: host.renderOwner || new Component(),
     });
     if (!host.renderOwner) this.renderOwner.load();
@@ -1075,8 +1182,21 @@ class TaskDetailPane {
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
   }
 
+  pickerDrafts() {
+    return { ...this.drafts, ...Object.fromEntries(Object.entries(this.pickers).map(([field, el]) => [field, el.editDraft()])) };
+  }
+
+  releasePickers() {
+    this.drafts = this.pickerDrafts();
+    for (const el of Object.values(this.pickers)) el.destroy();
+    this.pickers = {};
+  }
+
   dispose() {
     this.disposed = true;
+    this.releasePickers();
+    clearTimeout(this.voteTimer);
+    this.voteTimer = null;
     clearTimeout(this.copyLinkTimer);
     clearTimeout(this.focusCommentTimer);
     this.copyLinkTimer = this.focusCommentTimer = null;
@@ -1137,10 +1257,15 @@ class TaskDetailPane {
     this.host.setStatus(this.banner, msg, this.error ? "error" : "warning");
     const decId = rec?.values.decisionId, cold = decId && !decisionOf(snap, rel, decId) ? coldRecord(this.plugin, "decision", decId) : null;
     const inputs = [snap, rec, cold?.loading, cold?.error, conversionPending(this.plugin, this.id), language()];
-    if (this.inputs && inputs.every((v, i) => v === this.inputs[i])) return;
+    const now = Date.now();
+    if (this.inputs && now < this.voteUntil && inputs.every((v, i) => v === this.inputs[i])) return;
+    const linked = rec ? linkedDecisionStates(this.plugin, snap, rec, now) : [];
+    const wake = watchVotes(this.voteTimer, linked.map(e => e.state), now, () => { this.inputs = null; this.update(); });
+    this.voteTimer = wake.timer;
+    this.voteUntil = wake.until;
     this.inputs = inputs;
     this.discussion?.refresh?.();
-    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold });
+    this.drawSections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal: accRef, cold, linked });
   }
 
   sectionOwner(name) {
@@ -1156,6 +1281,7 @@ class TaskDetailPane {
     const rec = ctx.record, doc = this.contentEl.ownerDocument, active = doc?.activeElement;
     const focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     if (!rec) {
+      this.releasePickers();
       this.drawnSections.clear();
       const boxes = [
         this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites,
@@ -1184,7 +1310,7 @@ class TaskDetailPane {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(n => n.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold }) {
+  sections({ snapshot: snap, api, relations: rel, record: rec, quarantined, accessRefusal, cold, linked }) {
     const v = rec.values, native = MENTION_KINDS.includes(rec.nativeKind);
     const writable = snap.canWrite && !conflicted(rec) && !quarantined && canWriteTask(rec, snap.actor, false, api, this.app);
     const base = JSON.stringify([
@@ -1200,7 +1326,7 @@ class TaskDetailPane {
     const gone = p => Boolean(p && deletedDocument(this.app, p)), states = docState().documentStates(this.app);
     const prog = subtaskProgress(rec, snap.tasks, rel.index), children = rel.children.get(rec.id) || [], blocking = rel.blocking.get(rec.id) || [];
     const related = relatedTasks(snap, rec, rel.index), labels = memberLabelMap(snap);
-    const decisions = linkedDecisions(snap, rec).map(e => [e.id, e.own, e.record?.heads, e.record?.values?.status, e.record?.values?.title, Boolean(e.record?.archived)]);
+    const decisions = linked.map(e => [e.id, e.own, e.record?.heads, e.state?.label, e.record?.values?.title, Boolean(e.record?.archived)]);
     const args = [rec, snap, writable, native, rel];
     return [
       ["hero", sig([prog, v.note !== rec.source?.path && gone(v.note), localDay(), language()]), () => {
@@ -1227,8 +1353,9 @@ class TaskDetailPane {
         stateOf(v.parentId ? rel.byId.get(v.parentId) : null), decisions, cold?.loading || false, cold?.error || "",
         adminState(this.app).admin, [v.owner, ...assigneesOf(rec)].filter(Boolean).map(l => labels.get(l) || l), localDay(), language(),
       ]), () => {
+        this.releasePickers();
         this.side.replaceChildren();
-        this.renderProperties(...args);
+        this.renderProperties(...args, linked);
       }],
       ["footer", sig([rel.converted.get(rec.id)?.id || "", rel.holders.get(rec.id)?.id || "", conversionPending(this.plugin, rec.id), gone(v.note)]), () => {
         this.footerStart.replaceChildren();
@@ -1278,7 +1405,7 @@ class TaskDetailPane {
     else if (writable && !native && !(rec.source && !rec.source.managed)) {
       qBtn(this.summary, "Add a description", () => new TaskEditorModal(this.plugin, rec).open(), { icon: "pencil", mods: ["quiet", "small", "flush"] });
     }
-    if (rec.source && !rec.source.managed) documentControls(this.plugin, this.summary, rec);
+    if (rec.source && !rec.source.managed) documentControls(this.plugin, this.summary, rec, { owner: this.sectionOwners.get("summary") });
     this.summary.hidden = !this.summary.children.length;
   }
 
@@ -1302,8 +1429,16 @@ class TaskDetailPane {
       run: this.runAttempt,
       openDoc: target => this.openThenClose(() => this.plugin.openNote(target)),
       onMove: editable && personal ? order => this.saveField("links", order, null, rec, "Change order") : null,
-      onRemove: editable ? p => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(l => l !== p) : "", null, rec); } : null,
-      onAdd: (paths, add) => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? [...links, ...paths].slice(0, MAX_LINKS) : paths[0] || "", add, rec); },
+      onRemove: editable ? p => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [p], []);
+        else this.saveField("note", "", null, rec);
+      } : null,
+      onAdd: (paths, add) => {
+        this.pendingFocus = "documents-add";
+        if (personal) this.changeItems("links", [], paths, add);
+        else this.saveField("note", paths[0] || "", add, rec);
+      },
     });
   }
 
@@ -1351,19 +1486,11 @@ class TaskDetailPane {
     });
   }
 
-  async rankSubtask(children, order, id) {
-    const byId = new Map(children.map(tk => [tk.id, tk])), idx = order.indexOf(id);
-    const write = (tk, value, guarded = true) => this.guardedSave(tk.id, c => !guarded || rank(c) === rank(tk), ({ api: a, current: c }) => {
-      if (rank(c) !== value) return a.mutate("task", tk.id, { rank: value }, { expectedHeads: c.heads });
-    });
-    let value = null;
-    try { value = between(byId.get(order[idx - 1]), byId.get(order[idx + 1])); } catch {}
-    if (value !== null) return write(byId.get(id), value);
-    const api = await this.plugin.readyProvider(true), tasks = order.map(i => byId.get(i));
-    if (tasks.some(tk => conflicted(tk) || !canWriteTask(tk, api.getActor()) || (tk.source && !tk.source.managed))) {
-      throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
-    }
-    for (const [pos, tk] of tasks.entries()) await write(tk, (pos + 1) * 1024, pos === 0);
+  rankSubtask(children, order, id) {
+    const { rankPlan, saveRanks } = require("./task-order");
+    const byId = new Map(children.map(tk => [tk.id, tk])), actor = this.plugin.snapshot().actor;
+    const plan = rankPlan(order.map(key => byId.get(key)), order.indexOf(id));
+    return this.enqueueSave(async () => saveRanks(this.plugin, await this.plugin.readyProvider(true), actor, plan, id));
   }
 
   renderRelated(rec, snap, writable, native, rel) {
@@ -1402,14 +1529,14 @@ class TaskDetailPane {
     if (editable) {
       qBtn(hdr, "Add prerequisites", () => pickRelatedTasks(this.app, this.plugin, {
         kind: "blocks", ends: tk => [tk.id, rec.id], exclude: [rec.id], selected: blockedBy, multiple: true, title: "Blocked by",
-        onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", mergeOrder(blockedBy, ids), null, rec); },
+        onApply: ids => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", blockedBy, ids); },
       }), { focus: "blocked-add" });
     }
     this.list(this.prerequisites, {
       rows: blockedBy.map(id => taskListRow(rel.byId.get(id), id, rel.byId.get(id) ? this.openTaskOf(id) : null)),
       focusKey: "blocked", empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite",
       onMove: editable ? order => this.saveField("blockedBy", order, null, rec, "Change order") : null,
-      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(i => i !== id), null, rec); } : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.changeItems("blockedBy", [id], []); } : null,
     });
     if (!blocking.length) return;
     element(this.prerequisites, "h4", "orbit-board-subheading", "Blocking");
@@ -1439,13 +1566,13 @@ class TaskDetailPane {
   }
 
   unlinkMention(rec, id) {
-    return this.guardedSave(rec.id, c => same(c.values?.mentions || [], rec.values.mentions || []), async ({ api, current }) => {
+    return this.guardedSave(rec.id, c => c.values?.mentions?.includes(id), async ({ api, current }) => {
       await api.workspace.linkMention(id, rec.id, current.heads, false);
       this.plugin.notify();
     });
   }
 
-  renderProperties(rec, snap, writable, native, rel) {
+  renderProperties(rec, snap, writable, native, rel, linked) {
     const v = rec.values, inline = isInlineTask(rec), editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
     const row = (field, label, fill) => {
@@ -1461,7 +1588,7 @@ class TaskDetailPane {
       ctrl.dataset.focusKey = `prop-${field}`;
       ctrl.dataset.value = cur;
       ctrl.setAttribute("aria-label", fieldLabel(field));
-      ctrl.addEventListener("change", () => this.saveField(patch(ctrl.value), null, ctrl, rec, SAVE_LABELS[field]));
+      ctrl.addEventListener("change", () => this.saveField(patch(ctrl.value), null, ctrl, rec, SAVE_LABELS[field], ctrl));
     };
     const text = (cell, content, empty = false) => { element(cell, "span", `orbit-board-prop-text${empty ? " orbit-board-prop-empty" : ""}`).textContent = content; };
     const remBtn = (cell, label, onClick, key) => {
@@ -1483,7 +1610,7 @@ class TaskDetailPane {
       const field = dateField(cell, {
         value: v.due || "", label: t("Due date"), placeholder: t(editable ? "Set due date" : "None"), disabled: !editable,
         className: "mod-quiet orbit-board-prop-date", overdue: d => isOverdue({ ...v, due: d }),
-        onChange: next => { this.pendingFocus = "prop-due"; this.saveField("due", next, field, rec); },
+        onChange: next => { this.pendingFocus = "prop-due"; this.saveField("due", next, field, rec, "", field); },
       });
       field.dataset.focusKey = "prop-due";
     });
@@ -1495,7 +1622,12 @@ class TaskDetailPane {
       if (!editable && !(f === "labels" ? (v.labels || []).length : v[f])) continue;
       row(f, label, cell => {
         if (!editable) { drawRO(cell); return; }
-        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec));
+        const el = makeRichField(f, this.plugin, cell, v[f], next => this.saveField(f, next, null, rec, "", el));
+        if (el.restoreDraft) {
+          this.pickers[f] = el;
+          el.restoreDraft(this.drafts[f]);
+          delete this.drafts[f];
+        }
         el.classList.add(`orbit-board-prop-${cls}`);
         const target = el.querySelector?.("input, select");
         if (target) target.dataset.focusKey = `prop-${f}`;
@@ -1520,11 +1652,8 @@ class TaskDetailPane {
         }), { icon: v.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(v.parentId ? [] : ["flush"])], focus: "prop-parent" });
       });
     }
-    const linked = linkedDecisions(snap, rec);
     row("decisionId", linked.length > 1 ? "Linked decisions" : "Linked decision", cell => {
       const box = linked.length > 1 ? element(cell, "div", "orbit-board-prop-stack") : cell;
-      let team = null;
-      try { team = this.plugin.provider?.()?.team?.() || null; } catch {}
       for (const entry of linked) {
         const line = linked.length > 1 ? element(box, "div", "orbit-board-prop-line") : box;
         const cold = entry.own && !entry.record ? coldRecord(this.plugin, "decision", entry.id) : null;
@@ -1536,10 +1665,7 @@ class TaskDetailPane {
           const link = kit.button(line, { label: fieldValue("decisionId", entry.id, snap), variant: "quiet", onClick: this.act("Open decision", () => this.openDecision(entry.id)) });
           link.classList.add("orbit-board-relation");
           link.dataset.focusKey = `prop-decision-${entry.id}`;
-          if (entry.record) {
-            const st = decisionState(entry.record, snap.ballotsByDecision ? (snap.ballotsByDecision.get(entry.id) || []) : (snap.ballots || []), { team });
-            chip(link, st.label, st.tone);
-          }
+          if (entry.state) chip(link, entry.state.label, entry.state.tone);
         }
         if (entry.own && editable) remBtn(line, t("Linked decision"), () => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", "", null, rec); }, "prop-decision-remove");
       }
@@ -1555,17 +1681,37 @@ class TaskDetailPane {
     if (v.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, v.owner, null); });
   }
 
-  saveField(field, next, ctrl, rec, label = "") {
+  changeItems(field, before, after, ctrl = null) {
+    void this.attempt(SAVE_LABELS[field], () => this.writeItems(field, before, after), ctrl);
+  }
+
+  writeItems(field, before, after) {
+    const removed = before.filter(item => !after.includes(item));
+    const added = after.filter(item => !before.includes(item));
+    return this.guardedSave(this.id, null, ({ api, current }) => {
+      const list = current.values[field] || [];
+      const next = [...list.filter(item => !removed.includes(item)), ...added.filter(item => !list.includes(item))];
+      if (!same(next, list)) return api.mutate("task", this.id, { [field]: next }, { expectedHeads: current.heads });
+    });
+  }
+
+  saveField(field, next, ctrl, rec, label = "", input = null) {
     const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
     const shown = (tk, k) => k === "archived"
       ? Boolean(tk?.values?.[k])
       : (Array.isArray(tk?.values?.[k]) || ["labels", "blockedBy", "related", "links", "assignees"].includes(k))
         ? (tk?.values?.[k] || [])
         : (tk?.values?.[k] ?? "");
-    void this.attempt(label || SAVE_LABELS[name] || "Save task", () => this.guardedSave(
-      this.id, c => !Object.keys(patch).some(k => !same(shown(c, k), shown(rec, k))),
-      ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
-    ), ctrl);
+    const save = (_value, previous) => {
+      const before = k => k === field && previous !== undefined ? previous : shown(rec, k);
+      if (field === "labels") return this.writeItems(field, before(field), next);
+      return this.guardedSave(
+        this.id, c => Object.keys(patch).every(k => same(shown(c, k), before(k))),
+        ({ api, current }) => api.mutate("task", this.id, patch, { expectedHeads: current.heads }),
+      );
+    };
+    const action = input ? savingControl(input, input.dataset.value ?? shown(rec, name), save) : save;
+    void this.attempt(label || SAVE_LABELS[name] || "Save task", action, ctrl);
   }
 
   renderFooter(rec, snap, _w, native, rel) {
@@ -1652,14 +1798,13 @@ for (const m of ["update", "copyLink", "focusComment", "loadActivity", "saveFiel
 }
 
 function announce(plugin, text, tone = "success", action = null) {
-  const shown = v => Boolean(v?.contentEl?.isConnected && (typeof v.contentEl.isShown === "function" ? v.contentEl.isShown() : v.contentEl.offsetParent !== null));
-  const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).find(v => typeof v?.showStatus === "function" && shown(v));
+  const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(l => l.view).find(v => typeof v?.showStatus === "function" && canShowStatus(v));
   if (view) view.showStatus(text, tone, action); else new Notice(text);
 }
 
-function openConvertTask(plugin, record) {
+function openConvertTask(plugin, record, restore = null) {
   const tracked = taskRelations(plugin.snapshot()).converted.get(record.id);
-  if (tracked) return Promise.resolve(tracked);
+  if (tracked && !restore) return Promise.resolve(tracked);
   const open = conversionsOf(plugin), pending = open.get(record.id);
   if (pending) return pending;
   const conv = {};
@@ -1670,9 +1815,9 @@ function openConvertTask(plugin, record) {
     title: record.values.title || "", assignees: [...(record.assignees || [])],
     assignee: record.assignees?.[0] || "", priority: record.values.priority || "none", status: "todo",
   };
-  const done = task => {
+  const done = (task, reused) => {
     finish();
-    if (task) {
+    if (task && !reused) {
       const title = plainTitleOf(task);
       announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", {
         label: t("Open details"), run: () => plugin.openTask(task.id),
@@ -1681,7 +1826,11 @@ function openConvertTask(plugin, record) {
     conv.resolve(task || null);
     plugin.notify?.();
   };
-  try { new TaskEditorModal(plugin, null, defaults, { convert: record, done }).open(); }
+  try {
+    const editor = new TaskEditorModal(plugin, null, defaults, { convert: record, done });
+    editor.open();
+    restore?.(editor);
+  }
   catch (err) { finish(); conv.reject(err); }
   return conv.promise;
 }

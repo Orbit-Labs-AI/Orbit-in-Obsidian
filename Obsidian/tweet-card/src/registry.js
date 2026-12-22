@@ -125,7 +125,7 @@ async function ghPublicFetch(t, prev, ctx, suggest) {
     ...(prev?.etag ? { 'If-None-Match': prev.etag } : {}),
   };
   const url = `https://api.github.com/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${sub}`;
-  const res = await fixedHostRequest(url, { headers });
+  const res = await fixedHostRequest(url, { headers, signal: ctx.signal });
   const head = headersOf(res);
   if (res.status === 304 && prev) return { state: 'same' };
   if (res.status === 404 || res.status === 410) return suggest ? { state: 'connect' } : { state: 'gone' };
@@ -266,12 +266,13 @@ const webProvider = linkProvider({
     u.hash = '';
     return u.href;
   },
-  async fetch(ref) {
+  async fetch(ref, { signal } = {}) {
     if (!fetchable(ref.key)) return { state: 'gone' };
     const { request, headersOf, isRefusal, headMetadata } = require('./fetch');
     let res;
     try {
       res = await request(ref.key, {
+        signal,
         headers: {
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
           'Accept-Language': lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5',

@@ -503,7 +503,9 @@ test("one-step actions ask before anything is sent: Cancel sends nothing, Confir
     assert.equal(queries.length, 2);
     assert.deepEqual(queries[1].variables, { id: "PR1" });
     assert.match(queries[1].query, /markPullRequestReadyForReview/);
-    assert.deepEqual(loads.map(entry => [entry.what, entry.options.fresh === true, entry.options.background === true]), [["list", true, true], ["detail", false, true]]);
+    assert.deepEqual(loads.map(({ what, options = {} }) => [what, options.fresh === true, options.background === true]), [
+      ["list", true, true], ["detail", false, false],
+    ]);
     await assert.rejects(() => plugin.runAction(project, 4, "request-review", { logins: ["bad login\n"] }), /review/i);
   } finally {
     plugin.onunload();
@@ -568,10 +570,9 @@ test("the repository's default branch state loads with conditional requests, ans
   states.dispose();
   const restarted = createRepoStates({ plugin, now: () => now });
   assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure");
-  plugin.data.status = () => ({ offline: true, rate: {} });
-  calls.length = 0;
-  await restarted.load("o/r", { background: true });
-  assert.equal(calls.length, 0, "background loads wait while offline");
+  data.client = async () => { throw Object.assign(new Error("Offline"), { code: "offline" }); };
+  await assert.rejects(restarted.load("o/r", { background: true }), { code: "offline" });
+  assert.equal(restarted.get("o/r")?.head?.checks?.state, "failure", "a load that GitHub does not answer leaves the stored state");
 });
 
 test("B-projects-14: a stored expected login with characters outside GitHub's login syntax is dropped", () => {

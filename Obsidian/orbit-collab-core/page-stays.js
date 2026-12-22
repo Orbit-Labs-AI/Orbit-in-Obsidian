@@ -1,0 +1,185 @@
+"use strict";
+
+const { CommitGraph, sees } = require("../orbit-core/node/commit-graph");
+const { inStore } = require("./store-layout");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const PASTE_MS = 36e5, CLOCK_MS = 6e4, STEPS = 64;
+const EMPTY_FILES = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
+const push = (map, key, value) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+const knows = (later, earlier) => (earlier.sha ? Boolean(later.node) && sees(later.node, earlier.node) : !later.sha && later.turn >= earlier.turn);
+const inOrder = (a, b) => (a.sha && b.sha ? a.node.depth - b.node.depth || (a.sha < b.sha ? -1 : a.sha > b.sha ? 1 : 0) : a.sha ? -1 : b.sha ? 1 : a.turn - b.turn);
+const stepOf = exit => (exit.pasted ? exit.to.came : exit.by);
+const byStep = (a, b) => inOrder(stepOf(a), stepOf(b));
+const byArrival = (a, b) => inOrder(a.came, b.came) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+const isHere = stay => !stay.left.length;
+const hasText = blob => Boolean(blob) && !EMPTY_FILES.has(blob);
+const isRecord = path => /\.jsonl?$/i.test(path) && inStore(path);
+const once = (list, key) => [...new Map(list.map(item => [key(item), item])).values()];
+const need = ok => { if (!ok) throw new Error("The saved index of moves is damaged."); };
+const whole = (value, end = Infinity) => Number.isSafeInteger(value) && value >= 0 && value < end;
+
+class PageStays {
+  constructor() { Object.assign(this, { graph: new CommitGraph(), head: null, paths: new Map(), all: [], cuts: new Map(), turns: 0, left: 0, changes: 0 }); }
+
+  at(path) { return this.paths.get(nfc(path)) || []; }
+  keep(path, by, seen) {
+    const stay = { path, came: by, seen, prev: [], left: [] };
+    if (this.at(path).length) this.changes++;
+    push(this.paths, nfc(path), stay);
+    this.all.push(stay);
+    return stay;
+  }
+  leave(path, by, blob = "") {
+    let stays = this.at(path).filter(stay => stay.came !== by && knows(by, stay.came) && !stay.left.some(exit => knows(by, exit.by)));
+    if (!stays.length) stays = [this.keep(path, by, false)];
+    this.left++;
+    return stays.map(stay => { const exit = { by, to: null, blob, pasted: false }; stay.left.push(exit); return { stay, exit }; });
+  }
+  enter(path, by, from = [], pasted = false) {
+    const noted = by.sha && this.at(path).find(stay => !stay.came.sha && this.records(by, stay)), stay = noted || this.keep(path, by, true);
+    Object.assign(stay, { came: by, seen: true });
+    if (from.length) this.changes++;
+    for (const { stay: before, exit } of from) {
+      if (!exit.to) Object.assign(exit, { to: stay, pasted });
+      else before.left.push({ ...exit, to: stay, pasted });
+      before.left = before.left.filter(other => other.by.sha || other.by === exit.by || other.to !== stay);
+      if (!stay.prev.includes(before)) stay.prev.push(before);
+    }
+    return stay;
+  }
+  records(commit, noted) {
+    const origins = stay => stay.prev.flatMap(before => (before.came.sha ? [before] : origins(before))), pages = origins(noted);
+    return !pages.length || pages.some(page => page.left.some(exit => exit.by.sha && knows(commit, exit.by)));
+  }
+  cutOf(blob, by, here = []) {
+    if (here.length) return here.length === 1 ? here[0] : [];
+    const open = (this.cuts.get(blob) || []).filter(([{ exit }]) => exit.by.login && exit.by.login === by.login && by.at - exit.by.at <= PASTE_MS
+      && by.at >= exit.by.at - CLOCK_MS && knows(by, exit.by) && !(exit.to && knows(by, exit.to.came)));
+    return open.length === 1 ? open[0] : [];
+  }
+
+  record(commits, { head = commits.at(-1)?.sha, graph = [] } = {}) {
+    for (const [sha, parents] of graph) this.graph.add(sha, parents);
+    const nodeOf = sha => this.graph.of(sha) || this.graph.add(sha, this.head ? [this.head.sha] : []);
+    for (const { sha, login, email, at, changes } of commits) {
+      const node = nodeOf(sha), by = { sha, login: login || null, email, at, node };
+      this.head = node;
+      const renamed = [], removed = new Map(), added = new Map();
+      for (const change of changes) {
+        if (isRecord(change.path) && isRecord(change.oldPath || change.path)) continue;
+        if (change.status === "R") renamed.push([change.path, this.leave(change.oldPath, by)]);
+        else if (change.status === "D") push(removed, change.oldBlob, this.leave(change.oldPath, by, change.oldBlob));
+        else if (change.status === "A") push(added, change.newBlob, change.path);
+      }
+      for (const [path, from] of renamed) this.enter(path, by, from);
+      for (const [blob, paths] of added) {
+        const from = paths.length === 1 && hasText(blob) ? this.cutOf(blob, by, removed.get(blob)) : [];
+        for (const path of paths) this.enter(path, by, from, true);
+      }
+      for (const [blob, cuts] of removed) if (cuts.length === 1 && hasText(blob)) push(this.cuts, blob, cuts[0]);
+    }
+    if (head) this.head = nodeOf(head);
+  }
+
+  note({ from, to, login, at }) {
+    if (!from && !this.isLeft(to)) return;
+    const by = { sha: null, login, email: "", at, node: this.head, turn: ++this.turns };
+    this.enter(to, by, from ? this.leave(from, by) : []);
+  }
+  isLeft(path) {
+    const stays = this.at(path);
+    return stays.length > 0 && !stays.some(isHere);
+  }
+
+  last(path) {
+    const stays = this.at(path);
+    return stays.filter(stay => !stays.some(next => next !== stay && stay.left.some(exit => knows(next.came, exit.by))));
+  }
+  endsOf(page) {
+    const ends = [], seen = new Set(), go = stay => {
+      if (seen.has(stay)) return;
+      seen.add(stay);
+      if (isHere(stay)) ends.push({ stay, exit: null });
+      for (const exit of stay.left) if (exit.to) go(exit.to); else ends.push({ stay, exit });
+    };
+    go(page);
+    return ends;
+  }
+  whereabouts(path, exists, since = null) {
+    const pages = since === null ? this.last(path) : this.at(path).filter(stay => isHere(stay) || stay.left.some(exit => stepOf(exit).at >= since)).sort(byArrival).slice(0, 1);
+    const ends = pages.map(page => this.endsOf(page)), places = new Map();
+    const live = list => list.filter(({ stay, exit }) => !exit && exists(stay.path));
+    for (const { stay } of ends.flatMap(live).sort((a, b) => byArrival(a.stay, b.stay))) places.set(nfc(stay.path), stay.path);
+    const one = pages.length === 1 || (places.size === 1 && ends.every(list => live(list).length));
+    const told = pages.length === 1 || ends.every(list => list.every(({ exit }) => exit)) ? ends.flat() : [];
+    const sure = one && places.size === 1;
+    return { at: (one && [...places.values()].at(-1)) || null, sure, unclear: places.size > 0 && !sure, ends: told.map(({ stay, exit }) => ({ path: stay.path, exit, came: stay.came })) };
+  }
+
+  placesSince(path, { since = 0, gone = null, slack = 0 } = {}) {
+    const stays = [...this.at(path)].sort(byArrival), known = gone ? stays.flatMap(stay => stay.left).find(exit => exit.by.sha === gone)?.by : null, timed = gone === null || (gone !== "" && !known);
+    const from = since - since % 1000 - (timed ? slack : 0), isLater = exit => (exit.by.sha ? !(timed || exit.pasted) || stepOf(exit).at >= from : exit.by.at > since);
+    const page = stays.find(stay => !(known && stay.left.some(exit => knows(known, exit.by))) && (isHere(stay) || stay.left.some(isLater))), places = new Map(), seen = new Set();
+    const go = stay => {
+      if (seen.has(stay)) return;
+      seen.add(stay);
+      for (const exit of [...stay.left].sort(byStep)) if (exit.to) go(exit.to);
+      if (!stay.left.some(exit => exit.by.sha) || !stay.left.some(exit => exit.to)) places.set(nfc(stay.path), stay.path);
+    };
+    if (page) go(page);
+    return places.size ? [...places.values()] : [path];
+  }
+  departures(path) { return this.at(path).flatMap(stay => stay.left).sort(byStep); }
+  way(path) {
+    const steps = [], stays = [...this.at(path)].sort((a, b) => isHere(a) - isHere(b) || byArrival(a, b)), latest = (a, b) => Boolean(a.by.sha) - Boolean(b.by.sha) || byStep(a, b) || byArrival(a.before, b.before);
+    let stay = stays.at(-1);
+    for (let count = 0; stay && count < STEPS; count++) {
+      const [exit] = stay.prev.flatMap(before => before.left.filter(other => other.to === stay).map(other => ({ ...other, before }))).sort(latest).slice(-1);
+      if (!exit) break;
+      steps.unshift({ from: exit.before.path, to: stay.path, by: stepOf(exit), pasted: exit.pasted });
+      stay = exit.before;
+    }
+    return steps;
+  }
+  moves() {
+    const moves = this.all.flatMap(stay => stay.left.filter(exit => exit.to && exit.to.path !== stay.path).map(exit => ({ from: stay.path, to: exit.to.path, by: stepOf(exit), pasted: exit.pasted })));
+    return once(moves, ({ from, to, by }) => `${by.sha || by.turn}\0${from}\0${to}`)
+      .sort((a, b) => inOrder(a.by, b.by) || (a.from < b.from ? -1 : 1));
+  }
+
+  snapshot() {
+    const nodes = new Map([...this.graph.nodes.values()].map((node, index) => [node, index])), stays = this.all.filter(stay => stay.came.sha), index = new Map(stays.map((stay, at) => [stay, at]));
+    const commits = [], known = new Map(), commit = by => {
+      if (!known.has(by)) known.set(by, commits.push([nodes.get(by.node), by.login || "", by.email || "", by.at]) - 1);
+      return known.get(by);
+    };
+    const rows = stays.map(({ path, came, seen, left }) => [path, commit(came), seen ? 1 : 0, left.filter(exit => exit.by.sha).map(({ by, to, pasted, blob }) => [commit(by), to ? index.get(to) : -1, pasted ? 1 : 0, blob])]);
+    return { head: this.head?.sha || "", graph: this.graph.rows(), commits, stays: rows };
+  }
+  static from({ head, graph, commits, stays }) {
+    need([graph, commits, stays].every(Array.isArray) && graph.every((row, at) => Array.isArray(row) && SHA.test(row[0]) && row.slice(1).every(parent => whole(parent, at))));
+    const pages = new PageStays(), cuts = new Map();
+    pages.graph = CommitGraph.from(graph);
+    const nodes = [...pages.graph.nodes.values()], by = commits.map(row => {
+      need(Array.isArray(row) && row.length === 4 && whole(row[0], nodes.length) && typeof row[1] === "string" && typeof row[2] === "string" && Number.isFinite(row[3]));
+      return { sha: nodes[row[0]].sha, login: row[1] || null, email: row[2], at: row[3], node: nodes[row[0]] };
+    });
+    pages.head = pages.graph.of(head);
+    need(pages.head && nodes.length === graph.length);
+    const made = stays.map(row => { need(Array.isArray(row) && row.length === 4 && typeof row[0] === "string" && whole(row[1], by.length) && Array.isArray(row[3])); return pages.keep(row[0], by[row[1]], row[2] === 1); });
+    stays.forEach(([path, , , left], at) => left.forEach(row => {
+      need(Array.isArray(row) && row.length === 4 && whole(row[0], by.length) && (row[1] === -1 || whole(row[1], made.length)) && typeof row[3] === "string");
+      const stay = made[at], exit = { by: by[row[0]], to: made[row[1]] || null, blob: row[3], pasted: row[2] === 1 };
+      stay.left.push(exit);
+      if (exit.to && !exit.to.prev.includes(stay)) exit.to.prev.push(stay);
+      if (hasText(exit.blob)) push(cuts, `${row[0]}\0${exit.blob}`, { stay, exit });
+      pages.left++;
+    }));
+    for (const from of cuts.values()) if (new Set(from.map(({ stay }) => nfc(stay.path))).size === 1) push(pages.cuts, from[0].exit.blob, from);
+    return pages;
+  }
+}
+
+module.exports = { PageStays, SHA, inOrder, nfc, once, stepOf };

@@ -1,0 +1,240 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createClock } from "../../orbit-testkit/clock.mjs";
+import { settle, threadScene } from "./helpers-threads.mjs";
+
+async function sidebar(t, ids = ["t1"], options = {}) {
+  const s = threadScene(options), { app, api, box, state } = s;
+  const file = { path: "notes/a.md", basename: "a" };
+  Object.assign(app.vault, {
+    on: app.workspace.on, getAbstractFileByPath: p => p === file.path ? file : null,
+    cachedRead: async f => f.path,
+  });
+  const positions = new Map(ids.map((id, i) => [id, i + 1]));
+  Object.assign(api.comments, {
+    threadsRevision: () => String(state.revision),
+    healthy: () => !state.offline,
+    document: p => p === file.path && !state.offline && !state.scanning ? { path: p } : null,
+    pathThreads: async path => path !== file.path || state.offline || state.scanning ? [] : ids.map(id => ({
+      id, path, state: "open", anchor: { mode: "text", from: positions.get(id), headings: [], quote: id, original: id },
+      comments: [{ id, author: "bob", authors: ["bob"], body: "Reply" }],
+    })),
+  });
+  const { CommentsSidebarView } = box.core("sidebar.js"), { renderDiscussion } = box.core("discussion.js");
+  const plugin = {
+    adapter: box.source("team-adapter.js").TEAM_ADAPTER, drafts: new Map(),
+    provider: () => state.missing ? null : api, renderDiscussion: (el, options) => renderDiscussion(el, { ...options, app }),
+  };
+  const view = new CommentsSidebarView({ app }, plugin);
+  view.load();
+  t.after(async () => { await view.onClose(); view.unload(); });
+  await view.onOpen();
+  view.setPath(file.path);
+  await settle();
+  await view.reload();
+  assert.equal(view.cards.size, ids.length);
+  return { ...s, view, file, positions };
+}
+
+async function replying(t) {
+  const scene = await sidebar(t);
+  scene.view.cards.get("t1").discussion.compose();
+  const editor = scene.composer();
+  editor.focus();
+  editor.type("Half a reply");
+  return { ...scene, editor };
+}
+
+test("a reply being typed in the sidebar stays where it is while the comment service is unavailable for a moment", async t => {
+  const { view, state, editor } = await replying(t);
+  editor.composing = true;
+  state.offline = true;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus(), "the reply box was removed during the interruption");
+  state.offline = false;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus(), "the reply box was removed after the interruption");
+  assert.equal(editor.getValue(), "Half a reply");
+});
+
+test("after a rename the sidebar keeps the threads until the new path is indexed and does not call the note unshared", async t => {
+  const { view, state, file, app, editor } = await replying(t);
+  file.path = "notes/b.md";
+  file.basename = "b";
+  state.scanning = true;
+  app.workspace.trigger("rename", file, "notes/a.md");
+  await settle();
+  assert.equal(view.path, "notes/b.md");
+  assert.match(view.status.textContent, /not ready/);
+  assert.ok(view.addButton.disabled && view.structureButton.disabled);
+  assert.equal(view.cards.size, 1);
+  assert.ok(!editor.destroyed && editor.hasFocus(), "the reply box was removed by the rename");
+  state.scanning = false;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.hasFocus());
+  assert.equal(view.cards.get("t1").thread_.path, file.path);
+  assert.ok(!view.addButton.disabled && !view.structureButton.disabled);
+});
+
+test("during a scan the sidebar never keeps another note's threads or those of a note that has left the workspace", async t => {
+  const { view, state, file, api } = await sidebar(t);
+  state.scanning = true;
+  api.workspace.allowedSource = path => path !== "private.md";
+  file.path = "private.md";
+  view.setPath(file.path);
+  await settle();
+  assert.equal(view.cards.size, 0);
+  assert.match(view.status.textContent, /outside the shared workspace/);
+  file.path = "notes/a.md";
+  state.scanning = false;
+  view.setPath(file.path);
+  await settle();
+  assert.equal(view.cards.size, 1);
+  state.offline = true;
+  view.setPath("notes/other.md");
+  await settle();
+  assert.equal(view.cards.size, 0);
+  assert.equal(view.threads.length, 0);
+  assert.ok(view.countEl.hidden);
+  assert.match(view.status.textContent, /not ready/);
+});
+
+test("the sidebar follows the open file and its parent folder without losing the selected thread or filter", async t => {
+  const { view, app, file, state } = await sidebar(t);
+  view.focusThread("t1");
+  view.quoteToggled("t1", true);
+  view.state = "all";
+  for (const [from, to] of [["notes/a.md", "notes/b.md"], ["notes", "folder"]]) {
+    file.path = file.path.replace(from, to);
+    file.basename = "b";
+    state.scanning = true;
+    app.workspace.trigger("rename", { path: to }, from);
+    await settle();
+    assert.equal(view.path, file.path);
+    state.scanning = false;
+    await view.reload();
+    assert.equal(view.titleEl.title, file.path);
+    assert.equal(view.noteText(), file.path);
+    assert.equal(view.focusId, "t1");
+    assert.equal(view.state, "all");
+    assert.ok(view.openQuotes.has("t1"));
+    assert.equal(view.cards.get("t1")?.thread_.path, file.path);
+  }
+});
+
+test("a move pulled as a deletion and creation follows the recorded destination only after the original is gone", async t => {
+  const { view, api, app } = await sidebar(t);
+  api.moves = { resolve: () => "other.md" };
+  await view.reload();
+  assert.equal(view.path, "notes/a.md");
+  app.vault.getAbstractFileByPath = p => p === "other.md" ? { path: p } : null;
+  api.comments.document = p => ({ path: p });
+  const threads = await api.comments.pathThreads(view.path);
+  api.comments.pathThreads = async path => threads.map(th => ({ ...th, path }));
+  await view.reload();
+  assert.equal(view.path, "other.md");
+  assert.equal(view.cards.get("t1")?.thread_.path, "other.md");
+});
+
+for (const outage of ["offline", "missing"]) test(`the sidebar recovers at the same revision after the comment service is ${outage}`, async t => {
+  const { view, state } = await sidebar(t);
+  state[outage] = true;
+  await view.reload();
+  assert.equal(view.cards.size, outage === "missing" ? 0 : 1);
+  assert.ok(view.addButton.disabled);
+  assert.match(view.status.textContent, /not ready|Identity/);
+  state[outage] = false;
+  await view.reload();
+  assert.equal(view.cards.size, 1);
+  assert.ok(!view.addButton.disabled);
+});
+
+test("the sidebar shows the threads again on its own once the workspace reports that it has recovered", async t => {
+  const clock = createClock({ now: "2026-12-01T12:00:00Z" }), { view, state, app } = await sidebar(t, ["t1"], { globals: clock.globals() });
+  const report = async () => { app.workspace.trigger("orbit-workspace:changed"); await clock.advance(100); await settle(); };
+  state.offline = true;
+  await report();
+  assert.ok(view.addButton.disabled);
+  assert.match(view.status.textContent, /not ready/);
+  state.offline = false;
+  await report();
+  assert.ok(!view.addButton.disabled);
+  assert.ok(view.status.hidden);
+  assert.equal(view.cards.size, 1);
+});
+
+test("threads that arrive from a comment service replaced meanwhile are read again from its successor", async t => {
+  const { view, api, state } = await sidebar(t), former = api.comments, late = Promise.withResolvers();
+  const rows = await former.pathThreads(view.path);
+  state.revision++;
+  api.comments = { ...former, pathThreads: () => late.promise };
+  const reading = view.reload();
+  api.comments = { ...former, pathThreads: async () => [] };
+  late.resolve(rows);
+  await reading;
+  assert.equal(view.cards.size, 0);
+});
+
+test("a replacement comment service owns its revision even if the counters match", async t => {
+  const { view, api } = await sidebar(t);
+  api.comments = { ...api.comments, pathThreads: async () => [] };
+  await view.reload();
+  assert.equal(view.cards.size, 0);
+});
+
+test("moving an earlier passage does not move the reply editor or interrupt composition in the sidebar", async t => {
+  const { view, state, positions, doc, composer } = await sidebar(t, ["t2", "t1", "t3"]);
+  const card = view.cards.get("t1");
+  card.discussion.compose();
+  const editor = composer();
+  editor.focus();
+  editor.type("Composing");
+  const insert = view.list.insertBefore;
+  view.list.insertBefore = function (node, before) {
+    if (node.isConnected && node.contains(doc.activeElement)) doc.activeElement = doc.body;
+    return insert.call(this, node, before);
+  };
+  positions.set("t2", 4);
+  state.revision++;
+  await view.reload();
+  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t1", "t3", "t2"]);
+  assert.ok(editor.hasFocus());
+  editor.composing = true;
+  doc.activeElement = doc.body;
+  const remove = card.el.remove;
+  let interrupted = false;
+  card.el.remove = function () { interrupted = true; return remove.call(this); };
+  positions.set("t1", 5);
+  state.revision++;
+  await view.reload();
+  assert.deepEqual(view.list.children.map(c => c.dataset.topicId), ["t3", "t2", "t1"]);
+  assert.equal(interrupted, false);
+  assert.equal(editor.getValue(), "Composing");
+});
+
+test("a reply keeps focus even when new threads push its card past the first page", async t => {
+  const ids = ["t1"];
+  const { view, state, positions, composer } = await sidebar(t, ids);
+  view.cards.get("t1").discussion.compose();
+  const editor = composer();
+  editor.focus();
+  for (let i = 2; i <= 31; i++) { ids.push(`t${i}`); positions.set(`t${i}`, i); }
+  positions.set("t1", 32);
+  state.revision++;
+  await view.reload();
+  assert.ok(!editor.destroyed && editor.el.isConnected && editor.hasFocus());
+  assert.equal(view.list.children.at(-1).dataset.topicId, "t1");
+});
+
+test("an old sidebar read cannot restore cards after close", async t => {
+  const { view, state, api } = await sidebar(t);
+  const { promise, resolve } = Promise.withResolvers();
+  state.revision++;
+  const rows = await api.comments.pathThreads(view.path);
+  api.comments.pathThreads = () => promise;
+  const loading = view.reload();
+  await view.onClose();
+  resolve(rows);
+  await loading;
+  assert.equal(view.cards.size, 0);
+});

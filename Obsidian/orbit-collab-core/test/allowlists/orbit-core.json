@@ -8,6 +8,75 @@
       "Agent/templates"
     ]
   },
+  "core-layer-order": {
+    "orbit-core/collab/comment-anchor.js": [
+      "requires ../comments/edition"
+    ],
+    "orbit-core/markdown/safe-markdown.js": [
+      "requires ../ui/kit-styles-runtime"
+    ],
+    "orbit-core/ui/ui-charts.js": [
+      "requires ../stats/levels"
+    ]
+  },
+  "core-names-plugin": {
+    "orbit-core/collab/changes-people.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/changes-view.js": [
+      "names orbit-comments"
+    ],
+    "orbit-core/collab/changes.js": [
+      "names orbit-comments",
+      "names orbit-identity",
+      "names orbit-identity",
+      "names orbit-notify",
+      "names orbit-personal"
+    ],
+    "orbit-core/collab/document-state.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/document-store.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/journal.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/notification-links.js": [
+      "names orbit-decisions",
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/people.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/person-style.js": [
+      "names orbit-identity"
+    ],
+    "orbit-core/collab/shared-tab.js": [
+      "names orbit-board"
+    ],
+    "orbit-core/collab/trajectory.js": [
+      "names orbit-board",
+      "names orbit-decisions",
+      "names orbit-decisions",
+      "names orbit-identity"
+    ],
+    "orbit-core/comments/plugin-core.js": [
+      "names orbit-board",
+      "names orbit-board",
+      "names orbit-comments",
+      "names orbit-comments"
+    ],
+    "orbit-core/projects/repo-states.js": [
+      "names orbit-projects"
+    ],
+    "orbit-core/split-explorer/constants.js": [
+      "names orbit-split-explorer"
+    ],
+    "orbit-core/ui/trajectory.js": [
+      "names orbit-personal"
+    ]
+  },
   "hand-made-button": {
     "orbit-core/collab/people.js": [
       "createEl(\"button\")",
@@ -31,6 +100,23 @@
       "role=\"button\"",
       "role=\"button\"",
       "role=\"button\""
+    ]
+  },
+  "import-cycle": {
+    "orbit-core/collab/changes-view.js": [
+      "requires ./changes"
+    ],
+    "orbit-core/collab/changes.js": [
+      "requires ./changes-view"
+    ],
+    "orbit-core/collab/core-constants.js": [
+      "requires ./review-state"
+    ],
+    "orbit-core/collab/review-replay.js": [
+      "requires ./core-constants"
+    ],
+    "orbit-core/collab/review-state.js": [
+      "requires ./review-replay"
     ]
   },
   "kit-control-class": {
@@ -67,6 +153,64 @@
       "orbit-ui-pop-title"
     ]
   },
+  "module-only-reexports": {
+    "orbit-core/locales/collab/ui-widgets.js": [
+      "only re-exports"
+    ],
+    "orbit-core/locales/personal/ui-dialogs.js": [
+      "only re-exports"
+    ],
+    "orbit-core/locales/personal/ui-widgets.js": [
+      "only re-exports"
+    ]
+  },
+  "module-size": {
+    "orbit-core/collab/changes-view.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/collab/journal.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/comments/discussion.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/comments/margin.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/comments/plugin-core.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/projects/engine.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/split-explorer/explorer-core.js": [
+      "more than 1000 lines"
+    ],
+    "orbit-core/ui/ui-charts.js": [
+      "more than 1000 lines"
+    ]
+  },
+  "module-unreached": {
+    "orbit-core/ui/kit-styles.js": [
+      "no plugin loads it"
+    ]
+  },
+  "plugin-private-read": {
+    "orbit-core/collab/changes.js": [
+      "reads _loaded of orbit-identity, orbit-comments, orbit-notify, orbit-personal"
+    ],
+    "orbit-core/collab/trajectory.js": [
+      "reads openDecision of orbit-board"
+    ],
+    "orbit-core/runtime/i18n.js": [
+      "reads settings of [id]"
+    ]
+  },
+  "registry-key-owner": {
+    "orbit-core/node/git-history.js": [
+      "Symbol.for(\"orbit.changes.v1\")"
+    ]
+  },
   "stand-in-printing": {
     "orbit-core/test/changes-source.test.mjs": [
       "app app",
@@ -77,10 +221,6 @@
     ],
     "orbit-core/test/kit-styles.test.mjs": [
       "document without a name"
-    ],
-    "orbit-core/test/loading.test.mjs": [
-      "document doc",
-      "element FakeElement"
     ],
     "orbit-core/test/structures.test.mjs": [
       "document doc",

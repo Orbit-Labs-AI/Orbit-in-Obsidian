@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { createClock } from "../../orbit-testkit/clock.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -117,7 +118,7 @@ function workspaceFixture(entries = {}, options = {}) {
     },
     linkChildren: records => { counts.links++; return markdown.linkChildren(records); },
   };
-  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown } });
+  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown }, globals: options.clock?.globals() });
   const loaded = sandbox.require(path.join(__dirname, "../workspace.js"));
   const { place } = sandbox.require(path.join(__dirname, "../store-layout.js"));
   const vault = {
@@ -222,6 +223,21 @@ test("a save that changes no record raises neither recordsRevision nor the event
   assert.deepEqual(event.payload.records, { changed: [], removed: [], headsOnly: [] });
   assert.deepEqual(event.payload.documents, { changed: ["Notes/prose.md"], removed: [] });
   assert.deepEqual(f.published.map(entry => [entry.kind, entry.detail.paths]), [["vault.metadata", ["Notes/prose.md"]]]);
+});
+
+test("a replacement file with the same timestamps and size is read and published even when its text is unchanged", async t => {
+  const p = "Notes/plan.md", f = workspaceFixture({ [p]: "- [ ] Alpha @alice\n" });
+  t.after(() => f.service.dispose());
+  await f.service.scan();
+  for (const title of ["Alpha", "Bravo"]) {
+    const { documentsRevision } = f.service;
+    f.objects.set(p, new TFile(p, f.stats.get(p)));
+    f.put(p, `- [ ] ${title} @alice\n`, { keepStat: true });
+    await f.service.scan();
+    assert.ok(f.service.documents.get(p)?.file === f.objects.get(p), "the index publishes the current file");
+    assert.equal(f.service.documentsRevision, documentsRevision + 1);
+    assert.equal(f.service.list()[0].values.title.split(" ")[0], title);
+  }
 });
 
 test("a save of a note without records does not rebuild the index", async () => {
@@ -506,6 +522,50 @@ test("a Board edit and its scan never wait for history persistence", async () =>
   await flush;
 });
 
+test("a persistent journal error warns on its retry schedule, not on every note scan", async t => {
+  const clock = createClock(), path = "Notes/retry.md";
+  const f = workspaceFixture({ [path]: "Before\n" }, { clock });
+  t.after(() => { f.service.dispose(); clock.dispose(); });
+  const scan = async () => { await f.service.scan(); await f.service.quiet(); };
+  const warnings = () => f.warnings.filter(w => w.event === "workspace.persist-failed").map(w => w.data.error);
+  await scan();
+  const blocked = () => [{ message: "Unrecognized journal field" }];
+  f.plugin.journal.errors = blocked;
+  for (let i = 0; i < 20; i++) {
+    f.put(path, "- [ ] Note " + i + "\n");
+    await scan();
+    await clock.advance(1000);
+  }
+  assert.equal(f.service.list()[0].values.title, "Note 19");
+  assert.equal(warnings().length, 1);
+  assert.match(warnings()[0], /journal diagnostics/);
+  await clock.advance(9999);
+  assert.equal(warnings().length, 1);
+  await clock.advance(1);
+  assert.equal(warnings().length, 2);
+  await clock.advance(10000);
+  f.plugin.settingsTrusted = false;
+  await f.service.schedulePersist();
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 3);
+  assert.match(warnings()[2], /Local exclusions/);
+  assert.equal(f.changes().at(-1).payload.persistence, warnings()[2]);
+  await clock.advance(49999);
+  assert.equal(warnings().length, 3);
+  await clock.advance(1);
+  assert.equal(warnings().length, 4);
+  f.plugin.settingsTrusted = true;
+  f.plugin.journal.errors = () => [];
+  await f.service.schedulePersist();
+  assert.equal(f.changes().at(-1).payload.persistence, "");
+  assert.equal(f.service.persistRetryTimer, null);
+  f.plugin.journal.errors = blocked;
+  await f.service.schedulePersist();
+  assert.equal(warnings().length, 5);
+  await clock.advance(30000);
+  assert.equal(warnings().length, 6);
+});
+
 test("a failed history write never blocks task edits; it is reported apart and retried", async () => {
   const f = workspaceFixture();
   const one = await f.service.createTask({ title: "Task one" });
@@ -687,6 +747,193 @@ test("narrowing the shared scope never deletes a stored task relation", async ()
   assert.deepEqual(f.service.get(task.id).relatedIds, []);
 });
 
+async function linkedTask(t, pages, link) {
+  const f = workspaceFixture(pages), note = memberPath("alice");
+  t.after(() => f.service.dispose());
+  f.app.metadataCache = { getFirstLinkpathDest(target, source) {
+    const parts = target.startsWith("../") ? source.split("/").slice(0, -1) : [];
+    for (const part of target.split("/")) if (part === "..") parts.pop(); else parts.push(part);
+    const wanted = parts.join("/"), named = [...f.files.keys()].filter(p => p.split("/").at(-1) === wanted.split("/").at(-1));
+    return f.objects.get(named.find(p => p === wanted) || named.find(p => p.endsWith(wanted))) || null;
+  } };
+  const { id } = await f.service.createTask({ title: "Read it", assignees: ["alice"], links: [link] });
+  return Object.assign(f, {
+    shown: () => f.service.get(id).values.links,
+    stored: () => personal.parsePersonalTasks(f.files.get(note)).tasks[0].data.links,
+    async settle() { f.service.vaultGeneration++; await f.service.scan(); await f.service.repairRelations(); },
+    write: edit => f.put(note, edit(f.files.get(note))),
+  });
+}
+
+const BUDGET = "Notes/Budget.md", LAST_YEAR = "Notes/Budget 2025.md", NEXT_YEAR = "Notes/Budget 2026.md";
+const commitOf = (n, change, parents = n > 1 ? [n - 1] : []) => ({ sha: String(n).repeat(40), login: "bob", email: "", at: Date.parse("2026-01-10T08:00:00Z") + n * 6e4, changes: change ? [change] : [], parents: parents.map(p => String(p).repeat(40)) });
+const written = (path, text) => ({ status: "A", path, newBlob: String(text).repeat(40) });
+const removed = (oldPath, text) => ({ status: "D", oldPath, path: oldPath, oldBlob: String(text).repeat(40) });
+const renamed = (oldPath, path) => ({ status: "R", oldPath, path });
+function movesOf(t, f, history, index = null) {
+  const { PathMoves } = require("../path-moves"), from = base => history.slice(history.findIndex(c => c.sha === base) + 1);
+  const git = {
+    ready: Promise.resolve(), available: async () => true, head: async () => history.at(-1).sha, isAncestor: async () => true, dispose() {},
+    changes: async base => { await git.ready; return from(base).filter(c => c.changes.length); }, graph: async base => new Map(from(base).reverse().map(c => [c.sha, c.parents])),
+  };
+  const moves = f.plugin.moves = new PathMoves({ app: f.app, git, index });
+  t.after(() => moves.dispose());
+  return { git, moves };
+}
+
+test("a task keeps naming its page after the page is deleted, although an earlier page had the name and lives on under another", async t => {
+  const f = await linkedTask(t, { [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n" }, BUDGET);
+  await movesOf(t, f, [commitOf(1, renamed(BUDGET, LAST_YEAR)), commitOf(2, written(BUDGET, 3))]).moves.start();
+  f.drop(BUDGET);
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[BUDGET], [BUDGET]]);
+});
+
+test("a task whose page was renamed and then deleted never goes on to the next page of that name", async t => {
+  const f = await linkedTask(t, { "Notes/Idea.md": "An idea\n", [BUDGET]: "Another page\n" }, "Notes/Idea.md");
+  const history = [commitOf(1, written("Notes/Idea.md", 1)), commitOf(2, renamed("Notes/Idea.md", BUDGET)), commitOf(3, removed(BUDGET, 1)), commitOf(4, written(BUDGET, 2))], { moves } = movesOf(t, f, history);
+  f.drop("Notes/Idea.md");
+  await moves.start();
+  await f.settle();
+  f.drop(BUDGET);
+  f.put(NEXT_YEAR, "Another page\n");
+  history.push(commitOf(5, renamed(BUDGET, NEXT_YEAR)));
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [["Notes/Idea.md"], ["Notes/Idea.md"]]);
+});
+
+for (const when of ["while the newest commits are being read", "while Git does not answer"]) test(`the links of a task stay as they are ${when}, in the background and when the task is edited`, async t => {
+  const f = await linkedTask(t, { [LAST_YEAR]: "Last year\n", [BUDGET]: "This year\n", "Notes/Plan.md": "Plan\n" }, BUDGET), index = { async read() { return this.model && { model: JSON.parse(this.model) }; }, write(model) { this.model = JSON.stringify(model); } };
+  const history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR))], first = movesOf(t, f, history, index);
+  await first.moves.start();
+  history.push(commitOf(3, written(BUDGET, 2)), commitOf(4, removed(BUDGET, 2)));
+  f.drop(BUDGET);
+  const pending = deferred(), restarted = when.startsWith("while the newest"), { git, moves } = restarted ? movesOf(t, f, history, index) : first, { changes } = git;
+  if (restarted) git.ready = pending.promise; else git.changes = async () => { throw new Error("git log timed out"); };
+  const reading = restarted ? moves.start() : moves.refresh();
+  const [{ id }] = f.service.list();
+  await f.settle();
+  await f.service.updateTask(id, { title: "Read it again" });
+  assert.deepEqual(f.stored(), [BUDGET]);
+  Object.assign(git, { changes, ready: Promise.resolve() });
+  pending.resolve();
+  await reading;
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([moves.resolve(BUDGET), f.shown(), f.stored()], [null, [BUDGET], [BUDGET]]);
+});
+
+test("a task keeps its link while a page stands at two names after two members renamed it at once, and follows it when one is left", async t => {
+  const f = await linkedTask(t, { [BUDGET]: "Budget\n" }, BUDGET), history = [commitOf(1, written(BUDGET, 1)), commitOf(2, renamed(BUDGET, LAST_YEAR), [1]), commitOf(3, renamed(BUDGET, NEXT_YEAR), [1]), commitOf(4, null, [2, 3])], { moves } = movesOf(t, f, history);
+  f.drop(BUDGET);
+  for (const path of [LAST_YEAR, NEXT_YEAR]) f.put(path, "Budget\n");
+  await moves.start();
+  await f.settle();
+  assert.deepEqual([[LAST_YEAR, NEXT_YEAR].includes(moves.resolve(BUDGET)), f.shown(), f.stored()], [true, [BUDGET], [BUDGET]]);
+  f.drop(LAST_YEAR);
+  history.push(commitOf(5, removed(LAST_YEAR, 1)));
+  await moves.refresh();
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [[NEXT_YEAR], [NEXT_YEAR]]);
+});
+
+test("a task keeps naming a page that is gone, never another page that only has the same file name", async t => {
+  const f = await linkedTask(t, { "README.md": "Start here\n", "Projects/Orbit/README.md": "Orbit\n" }, "README.md");
+  f.drop("README.md");
+  await f.settle();
+  assert.deepEqual([f.shown(), f.stored()], [["README.md"], ["README.md"]]);
+});
+
+test("a task follows the link in its note that Obsidian rewrote when the page moved, also when no move is known", async t => {
+  for (const [link, history] of [["../../../Work/Plan.md", null], ["Work/Plan.md", null], ["Work/Plan.md", [commitOf(1, written("Notes/Plan.md", 1)), commitOf(2, removed("Notes/Plan.md", 1)), commitOf(3, written("Work/Plan.md", 2))]]]) {
+    const f = await linkedTask(t, { "Notes/Plan.md": "Plan\n" }, "Notes/Plan.md");
+    if (history) await movesOf(t, f, history).moves.start();
+    f.drop("Notes/Plan.md");
+    f.put("Work/Plan.md", "Plan\n");
+    f.write(raw => raw.replace("(../../../Notes/Plan.md)", `(${link})`));
+    await f.settle();
+    assert.deepEqual([f.shown(), f.stored()], [["Work/Plan.md"], ["Work/Plan.md"]], link);
+  }
+});
+
+async function parentAndChild(t) {
+  const f = workspaceFixture({}, { actor: "alice" }), [A, B] = [memberPath("alice"), memberPath("bob")];
+  const parent = (await f.service.createTask({ title: "Launch", assignees: ["alice"] })).id;
+  f.as("bob");
+  const child = (await f.service.createTask({ title: "Write the text", assignees: ["bob"], parentId: parent })).id;
+  const own = (await f.service.createTask({ title: "Bob's own work", assignees: ["bob"] })).id;
+  t.after(() => f.service.dispose());
+  const place = (service, id) => { const { depth, childIds, progress, values } = service.get(id); return [depth, childIds, progress.total, values.parentId]; };
+  return Object.assign(f, {
+    A, B, parent, child, own, place: id => place(f.service, id),
+    look: async edit => { edit?.(); await f.service.scan(); await f.service.quiet(); assert.deepEqual(f.service.quarantined().map(q => q.path).filter(p => p === B), [], "bob's note is not set aside"); },
+    async restarted() {
+      const again = workspaceFixture(Object.fromEntries(f.files), { actor: "bob" });
+      t.after(() => again.service.dispose());
+      await again.service.scan();
+      return { service: again.service, place: id => place(again.service, id) };
+    },
+  });
+}
+
+test("a member's note stays editable when a colleague removes the parent of one of its tasks", async t => {
+  const f = await parentAndChild(t), note = f.files.get(f.B);
+  assert.deepEqual([f.place(f.parent), f.place(f.child)], [[0, [f.child], 1, ""], [1, [], 0, f.parent]]);
+  const whole = f.files.get(f.A);
+  await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
+  assert.deepEqual(f.place(f.child), [0, [], 0, f.parent], "the subtask stands at the top and keeps its stored parent");
+  await f.service.repairRelations();
+  await f.look(() => f.put(f.A, whole));
+  assert.deepEqual([f.place(f.parent), f.place(f.child)], [[0, [f.child], 1, ""], [1, [], 0, f.parent]], "it hangs under its parent again");
+  assert.ok(f.files.get(f.B) === note, "nothing was written into bob's note meanwhile");
+  await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
+  await f.service.updateTask(f.own, { status: "in-progress" });
+  await f.service.updateTask(f.child, { title: "Write a better text" });
+  assert.equal(f.place(f.child)[3], f.parent, "an edit of the subtask keeps its stored parent");
+  await f.service.updateTask(f.child, { parentId: "" });
+  const next = await f.service.createTask({ title: "Bob's next task", assignees: ["bob"] });
+  assert.deepEqual([f.service.get(f.own).values.status, f.service.get(f.child).values.title, f.place(f.child)[3], f.service.has(next.id)], ["in-progress", "Write a better text", "", true]);
+});
+
+test("a member keeps all tasks after a restart while the note with a parent of one of them is damaged", async t => {
+  const f = await parentAndChild(t);
+  f.put(f.A, f.files.get(f.A).replace('"version":1}', '"ver[Plan](../Plan.md)'));
+  const { service, place } = await f.restarted();
+  assert.deepEqual(service.quarantined().map(q => q.path), [f.A], "only the damaged note is set aside");
+  assert.deepEqual([service.has(f.own), place(f.child)], [true, [0, [], 0, f.parent]]);
+});
+
+test("two members who make each other's task a subtask at once both keep their notes, and every device cuts the loop at the same task", async t => {
+  const f = await parentAndChild(t), loop = f.files.get(f.A);
+  await f.look(() => f.put(f.A, personal.updatePersonalTask(loop, f.parent, { parentId: f.child })));
+  const [top, below] = [f.parent, f.child].sort(), expected = [[0, [below], 1], [1, [], 0]], { place } = await f.restarted();
+  for (const of of [f.place, place]) assert.deepEqual([top, below].map(id => of(id).slice(0, 3)), expected);
+  await f.service.updateTask(f.child, { parentId: "" });
+  assert.deepEqual([f.place(f.child), f.place(f.parent)], [[0, [f.parent], 1, ""], [1, [], 0, f.child]], "one of the two edges is taken away by hand");
+});
+
+test("a loop of subtasks within one note does not lock the note", async t => {
+  const f = await parentAndChild(t), [top, below] = [f.child, f.own].sort();
+  await f.look(() => f.put(f.B, personal.updatePersonalTask(personal.updatePersonalTask(f.files.get(f.B), f.child, { parentId: f.own }), f.own, { parentId: f.child })));
+  assert.deepEqual([f.place(top).slice(0, 2), f.place(below).slice(0, 2)], [[0, [below]], [1, []]]);
+  await f.service.updateTask(f.own, { parentId: "" });
+  assert.deepEqual([f.place(f.own).slice(0, 2), f.place(f.child).slice(0, 2)], [[0, [f.child]], [1, []]]);
+});
+
+test("a page that is a task hangs below its parent again when the note with the parent returns, and its own to-dos below it", async t => {
+  const f = await parentAndChild(t), whole = f.files.get(f.A), page = core.newId(), path = "Notes/Launch text.md";
+  const front = { orbit_kind: "document-task", orbit_document_id: page, orbit_author: "alice", orbit_assignees: ["alice"], orbit_parent_id: f.parent };
+  await f.look(() => f.put(path, frontmatterNote(front, "# The text\n\n- [ ] Read it aloud\n")));
+  const todo = f.service.list().find(r => r.source.path === path && r.nativeKind === "todo").id, places = () => [f.parent, page, todo].map(id => f.place(id).slice(0, 3));
+  const hung = [[0, [f.child, page], 2], [1, [todo], 1], [2, [], 0]];
+  assert.deepEqual(places(), hung);
+  await f.look(() => f.put(f.A, personal.removeBlocks(whole, [f.parent]).raw));
+  assert.deepEqual([f.place(page)[0], f.place(page)[3]], [0, f.parent], "it stands at the top and keeps its stored parent");
+  await f.look(() => f.put(f.A, whole));
+  assert.deepEqual(places(), hung);
+});
+
 test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {
   const { patchProperties } = workspaceFixture();
   const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });
@@ -816,6 +1063,38 @@ test("a whiteboard save cannot change accounts in the queue or while creating th
   f.service.ensureFolder = async p => { await ensure(p); f.as("bob"); };
   await assert.rejects(f.service.setBoardLayout({ nodes }), /Identity changed/);
   assert.equal(f.writes.length, 0);
+});
+
+test("a whiteboard move waits for an unreadable device instead of treating it as an empty layout", async t => {
+  const f = workspaceFixture();
+  t.after(() => f.service.dispose());
+  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const id = core.newId(), at = new Date().toISOString();
+  f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
+  f.failures.read.set(peer, new Error("Busy layout"));
+  const nodes = [{ id, x: 200, y: 96, at, base: null }];
+  await assert.rejects(f.service.setBoardLayout({ nodes }), /Busy layout/);
+  assert.equal(f.writes.length, 0);
+  f.failures.read.delete(peer);
+  const result = await f.service.setBoardLayout({ nodes });
+  assert.equal(result.changed, false);
+  assert.equal(result.conflicts[0].current.x, 88);
+});
+
+test("a whiteboard save checks the team's positions after preparing the layout folder", async t => {
+  const f = workspaceFixture();
+  t.after(() => f.service.dispose());
+  const peer = f.service.boardFolder() + "/bob--22222222-2222-4222-8222-222222222222.jsonl";
+  const id = core.newId(), at = new Date().toISOString();
+  const ensure = f.service.ensureFolder.bind(f.service);
+  f.service.ensureFolder = async p => {
+    await ensure(p);
+    f.put(peer, JSON.stringify({ id, x: 88, y: 96, at }));
+    f.service.boardFileChanged(peer);
+  };
+  await f.service.setBoardLayout({ nodes: [{ id, x: 200, y: 96, at, base: null }] });
+  assert.equal(f.writes.length, 0);
+  assert.equal((await f.service.boardLayout()).nodes[0].x, 88);
 });
 
 test("the whiteboard layout reads each device file once until it changes, and a save folds without reading the peers again", async () => {
@@ -1094,12 +1373,18 @@ test("a box ticked by hand is brought into the task by the device it was ticked 
   bob.service.dispose();
 });
 
-test("boxes that a member ticks in a colleague's note are brought into the tasks at once, in that member's name", async () => {
-  const alice = await taskDevice("alice");
-  alice.put(BOBS, tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room"));
+test("two boxes ticked in a colleague's note are finished by the member who ticked them, not by the owner who pulled them", async () => {
+  const alice = await taskDevice("alice"), bob = await taskDevice("bob");
+  const ticked = tick(alice.note()).replace("- [ ] Book the room", "- [x] Book the room");
+  alice.put(BOBS, ticked);
+  await bob.pull(ticked);
   await alice.service.scan();
   assert.deepEqual([alice.task(), alice.task(ROOM)], [["done", "x", "done", "alice"], ["done", "x", "done", "alice"]]);
+  assert.equal(bob.note(), ticked);
+  await bob.pull(alice.note());
+  assert.equal(bob.note(), alice.note());
   alice.service.dispose();
+  bob.service.dispose();
 });
 
 test("a tick whose own device never finishes it is finished by the note owner's device after two minutes, and by no other", async t => {

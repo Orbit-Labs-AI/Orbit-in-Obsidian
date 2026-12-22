@@ -51,6 +51,13 @@ describe("HistoryStore", () => {
     assert.deepEqual([result.removed, result.records.duplicateItems, result.records.duplicate], [3, 1, 0]);
   });
 
+  it("compaction drops another observer's copy of a change within an hour and keeps one recorded later", async t => {
+    const store = new HistoryStore(memoryAdapter([observed(0, ["soon", "late"]), observed(60, ["soon"], "todo", "done", "bob"), observed(61, ["late"], "todo", "done", "bob")]));
+    t.after(() => store.dispose());
+    await compactHistory(store, { ignored: async () => false });
+    assert.deepEqual([(await store.query("soon")).length, (await store.query("late")).length], [1, 2]);
+  });
+
   it("neither a packed change nor an explicit action can be skipped when deciding if an observation is a duplicate", async t => {
     const ids = ["packed", "explicit", "twice"];
     const action = { ...recordOf(2), at: observed(2, []).at, action: "task-update-completed", taskId: "explicit" };
@@ -77,6 +84,34 @@ describe("HistoryStore", () => {
     assert.equal((await fresh.latest(["old"], "alice")).get("old")?.id, pack.records[0].id);
     assert.equal((await fresh.touched(["old"])).get("old"), pack.records[0].at);
     assert.equal((await fresh.query()).length, 3);
+  });
+
+  for (const type of ["loose", "listed", "index", "body"]) it(`a repeatedly unreadable ${type} file hides only its own history but cannot become an observation baseline`, async t => {
+    const records = [1, 2, 3].map(n => observed(n, ["task"]));
+    const packed = type === "index" || type === "body";
+    const adapter = memoryAdapter(packed ? records.slice(0, 1) : records);
+    const writer = new HistoryStore(adapter), reader = new HistoryStore(adapter);
+    t.after(() => writer.dispose());
+    t.after(() => reader.dispose());
+    const pack = packed && (await writer.writePack("alice", records.slice(1), observed(4, []).at)).pack;
+    const path = packed ? (type === "index" ? pack.file : pack.body) : [...adapter.files.keys()].at(-1);
+    if (type === "listed") assert.equal((await reader.query("task")).length, 3);
+    const read = adapter.read;
+    let attempts = 0;
+    adapter.read = async p => {
+      if (p !== path) return read(p);
+      attempts++;
+      throw Object.assign(new Error("access denied"), { code: "EACCES" });
+    };
+    await assert.rejects(reader.query("task"), { code: "EACCES" });
+    assert.deepEqual((await reader.query("task")).map(r => r.id), (packed ? [records[0]] : records.slice(0, 2).reverse()).map(r => r.id));
+    assert.equal(attempts, 2);
+    assert.ok(reader.problems.has(path));
+    await assert.rejects(reader.latest(["task"], "alice"), { code: "EACCES" });
+    if (type !== "body") await assert.rejects(compactHistory(reader, { ignored: async () => false }), { code: "EACCES" });
+    adapter.read = read;
+    assert.equal((await reader.query("task")).length, 3);
+    assert.equal(reader.problems.size, 0);
   });
 
   for (const type of ["loose", "index", "body"]) for (const named of [true, false]) {

@@ -1,6 +1,7 @@
 "use strict";
 
 const { compareVersions } = require("./config-policy");
+const { syncDevice: fileStore } = require("../../orbit-collab-core/sync-device");
 
 const APP_CONFIG_RELOAD_WAIT_MS = 800, PLUGIN_SETTLE_WAIT_MS = 60000;
 const LEAF_RETRY_MS = [300, 1000, 3000, 10000], GIT_PLUGIN = "obsidian-git";
@@ -9,7 +10,25 @@ const TAKEOVER = Object.freeze({
   autoPullOnBoot: false, autoBackupAfterFileChange: false,
 });
 const wait = ms => new Promise(r => window.setTimeout(r, ms));
-const leafRestoreState = new WeakMap();
+const leafRestoreState = new WeakMap(), pendingCalls = new WeakMap();
+const PLUGIN_WAIT_MS = 30000, PLUGIN_TIMEOUT = "ORBIT_PLUGIN_TIMEOUT";
+
+async function pluginCall(app, id, action, signal) {
+  let busy = pendingCalls.get(app);
+  if (!busy) pendingCalls.set(app, (busy = new Set()));
+  const timeout = pending => Object.assign(new Error("Plugin did not respond"), { code: PLUGIN_TIMEOUT, pending });
+  if (busy.has(id) || signal?.aborted) throw timeout();
+  busy.add(id);
+  const work = Promise.resolve().then(action).finally(() => busy.delete(id));
+  let timer, abort;
+  const limit = new Promise((_, reject) => {
+    abort = () => reject(timeout(work));
+    timer = setTimeout(abort, PLUGIN_WAIT_MS);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+  try { return await Promise.race([work, limit]); }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
+}
 const pluginPath = (app, id, file) => `${app.vault.configDir}/plugins/${id}/${file}`;
 
 async function pluginsSettled(plugins, waitMs = PLUGIN_SETTLE_WAIT_MS) {
@@ -23,14 +42,6 @@ async function readJson(adapter, p, onErr = undefined) {
     if (adapter.exists && !(await adapter.exists(p))) return null;
     return JSON.parse(await adapter.read(p));
   } catch { return onErr; }
-}
-
-function fileStore(app) {
-  const p = pluginPath(app, "orbit-sync", "device.json");
-  return {
-    read: async () => (await readJson(app.vault.adapter, p, null)) || {},
-    write: async v => app.vault.adapter.write(p, `${JSON.stringify(v, null, 2)}\n`),
-  };
 }
 
 async function applyValues(app, values) {
@@ -53,23 +64,21 @@ async function applyValues(app, values) {
 }
 
 async function takeOver(app, store = fileStore(app)) {
-  const local = await store.read();
-  if (local.letObsidianGit) return false;
+  const local = await store.read() || {};
+  if (local.letObsidianGit || local.enabled === false) return false;
   const cur = app.plugins?.plugins?.[GIT_PLUGIN]?.settings || await readJson(app.vault.adapter, pluginPath(app, GIT_PLUGIN, "data.json"), null);
   if (!cur || Object.entries(TAKEOVER).every(([k, v]) => cur[k] === undefined || cur[k] === v)) return false;
   if (!local.obsidianGit) {
-    local.obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(k => cur[k] !== undefined).map(k => [k, cur[k]]));
-    await store.write(local);
+    const obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(k => cur[k] !== undefined).map(k => [k, cur[k]]));
+    await store.write({ obsidianGit });
   }
   return applyValues(app, TAKEOVER);
 }
 
 async function restoreObsidianGit(app, store = fileStore(app)) {
   const local = await store.read();
-  if (!local.obsidianGit) return false;
-  await applyValues(app, local.obsidianGit);
-  local.obsidianGit = null;
-  await store.write(local);
+  if (!local?.obsidianGit || !await applyValues(app, local.obsidianGit)) return false;
+  await store.write({ obsidianGit: null });
   return true;
 }
 
@@ -82,30 +91,35 @@ async function buildKey(app, m) {
   } catch { return `${m.version || ""}:`; }
 }
 
-async function unloadBuild(app, id) {
+async function unloadBuild(app, id, signal) {
   const plugins = app.plugins;
   if (!plugins.plugins?.[id]) return;
-  try { await plugins.disablePlugin(id); } catch (e) { console.error("Orbit Sync: unloading", id, e); }
+  try { await pluginCall(app, id, () => plugins.disablePlugin(id), signal); }
+  catch (e) { if (e?.code === PLUGIN_TIMEOUT) throw e; console.error("Orbit Sync: unloading", id, e); }
   if (plugins.plugins[id]) delete plugins.plugins[id];
 }
 
-async function enableBuild(app, id, { rollback = null, undo = null } = {}) {
+async function enableBuild(app, id, { attempt, signal } = {}) {
   const plugins = app.plugins;
   const enable = async () => {
-    await unloadBuild(app, id);
-    try { return Boolean(await plugins.enablePlugin(id)); } catch { return false; }
+    await unloadBuild(app, id, signal);
+    try { return Boolean(await pluginCall(app, id, () => plugins.enablePlugin(id), signal)); }
+    catch (e) { if (e?.code === PLUGIN_TIMEOUT) throw e; return false; }
   };
-  if (await enable()) return { ok: true, rolledBack: false };
+  if (await enable()) {
+    await attempt?.started();
+    return { ok: true, rolledBack: false };
+  }
   let back = false;
-  try { back = Boolean(await rollback?.()); } catch {}
+  try { back = Boolean(await attempt?.rollback()); } catch {}
   if (!back) return { ok: false, rolledBack: false };
   try { await plugins.loadManifests?.(); } catch {}
   if (await enable()) return { ok: true, rolledBack: true };
-  try { await undo?.(); await plugins.loadManifests?.(); } catch {}
+  try { await attempt?.undo(); await plugins.loadManifests?.(); } catch {}
   return { ok: false, rolledBack: false };
 }
 
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS, rollback = null, undo = null }) {
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null, settleMs = PLUGIN_SETTLE_WAIT_MS, capture, signal }) {
   const res = { enabled: [], disabled: [], skipped: [], failed: [], rolledBack: [] }, plugins = app.plugins;
   if (!Array.isArray(list) || !plugins?.enablePlugin || (plugins.isEnabled && !plugins.isEnabled())) return res;
   const settled = await pluginsSettled(plugins, settleMs), loading = settled ? "" : plugins.loadingPluginId;
@@ -117,9 +131,10 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
   const extra = set && settled ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
   if (!missing.length && !extra.length && !unverified.length) return res;
   if (missing.length) await plugins.loadManifests?.();
+  const failedCall = (id, e) => res.failed.push(e?.code === PLUGIN_TIMEOUT ? { id, error: "timeout", pending: e.pending } : { id, error: String(e?.message || e) });
   for (const id of extra) {
-    try { await plugins.disablePlugin(id); res.disabled.push(id); }
-    catch (e) { res.failed.push({ id, error: String(e?.message || e) }); }
+    try { await pluginCall(app, id, () => plugins.disablePlugin(id), signal); res.disabled.push(id); }
+    catch (e) { failedCall(id, e); }
   }
   for (const id of missing) {
     const m = plugins.manifests?.[id];
@@ -128,9 +143,17 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
       res.skipped.push({ id, reason: "version", version: m.minAppVersion, name: m.name || id });
       continue;
     }
-    const key = await buildKey(app, m);
+    const attempt = await capture?.(id);
+    if (attempt === false) { res.skipped.push({ id, reason: "unverified" }); continue; }
+    const key = attempt?.key || await buildKey(app, m);
     if (failed.get(id) === key) { res.failed.push({ id, error: "load" }); continue; }
-    const { ok, rolledBack } = await enableBuild(app, id, { rollback: () => rollback?.(id), undo: () => undo?.(id) });
+    let ok, rolledBack;
+    try { ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal })); }
+    catch (e) {
+      if (e?.code !== PLUGIN_TIMEOUT) throw e;
+      failedCall(id, e);
+      continue;
+    }
     if (rolledBack) res.rolledBack.push(id);
     if (ok) { res.enabled.push(id); failed.delete(id); }
     else { res.failed.push({ id, error: "load" }); failed.set(id, key); }
@@ -198,29 +221,30 @@ const sideLeaf = (app, place) => (
 );
 const registered = (app, type) => Boolean(app.viewRegistry?.getViewCreatorByType?.(type) || app.viewRegistry?.viewByType?.[type]);
 
-async function reloadPlugin(app, id, between = null, { rollback = null, undo = null, busy = null, settleMs = PLUGIN_SETTLE_WAIT_MS } = {}) {
+async function reloadPlugin(app, id, between = null, { capture, busy = null, settleMs = PLUGIN_SETTLE_WAIT_MS, resume = null, signal } = {}) {
   const plugins = app.plugins;
-  if (!plugins?.plugins?.[id]) return { reloaded: false };
+  if (!plugins?.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
   if (!(await pluginsSettled(plugins, settleMs))) return { reloaded: false, error: "loading" };
-  if (!plugins.plugins?.[id]) return { reloaded: false };
+  if (!plugins.plugins?.[id] && !resume) return { reloaded: false, error: "gone" };
   if (busy?.()) return { reloaded: false, error: "busy" };
   const before = allLeaves(app).map(leaf => {
     const parent = leaf.parent, root = leaf.getRoot?.();
     const side = root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
     return { leaf, state: leaf.getViewState(), parent, index: parent?.children?.indexOf(leaf) ?? -1, side };
   });
-  await unloadBuild(app, id);
+  await unloadBuild(app, id, signal);
   let betweenError = "", lost = [], ok = false, rolledBack = false;
   try {
     try { if (between) await between(); } catch (e) { betweenError = String(e?.message || e); }
     const attached = new Set(allLeaves(app));
-    lost = before.filter(x => x.state?.type && !registered(app, x.state.type) && (!attached.has(x.leaf) || x.leaf.getViewState().type !== x.state.type));
+    lost = resume || before.filter(x => x.state?.type && !registered(app, x.state.type) && (!attached.has(x.leaf) || x.leaf.getViewState().type !== x.state.type));
   } finally {
     try { await plugins.loadManifests?.(); } catch {}
-    ({ ok, rolledBack } = await enableBuild(app, id, { rollback, undo }));
+    const attempt = await capture?.(id);
+    if (attempt !== false) ({ ok, rolledBack } = await enableBuild(app, id, { attempt, signal }));
   }
   const extra = betweenError ? { betweenError } : {};
-  return ok ? { reloaded: true, restored: await restoreLeaves(app, lost), rolledBack, ...extra } : { reloaded: false, error: "load", rolledBack, ...extra };
+  return ok ? { reloaded: true, restored: await restoreLeaves(app, lost), rolledBack, ...extra } : { reloaded: false, error: "load", rolledBack, lost, ...extra };
 }
 
 function pluginBusy(app, id) {
@@ -305,7 +329,7 @@ async function runStartup(app, steps) {
 }
 
 module.exports = {
-  APP_CONFIG_RELOAD_WAIT_MS, TAKEOVER, pluginsSettled, readJson, applyCommunityPlugins, applyCorePlugins,
+  APP_CONFIG_RELOAD_WAIT_MS, TAKEOVER, PLUGIN_TIMEOUT, pluginCall, pluginsSettled, readJson, applyCommunityPlugins, applyCorePlugins,
   applyAppConfig, unloadBuild, enableBuild, reloadPlugin, pluginBusy, runStartup, restoreLeaves, restoringLeaves, cancelRestoreLeaves,
   takeOver, restoreObsidianGit, restoreValues, fileStore,
 };

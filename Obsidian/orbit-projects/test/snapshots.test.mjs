@@ -36,6 +36,29 @@ test("long repository names keep separate snapshots and only their own legacy ro
   assert.equal((await open().ready(b)).entities.size, 0);
 });
 
+test("snapshots keep whole patches up to the UTF-8 byte limit per pull request without trimming the open diff", async t => {
+  const h = await projectSession(t);
+  const { createProjectsStore, MAX_PATCH_BYTES } = h.load("orbit-core/projects/engine");
+  const store = createProjectsStore({ app: h.app });
+  t.after(() => store.dispose());
+  store.setAccount("alice@github.com");
+  const first = "文".repeat(Math.floor(MAX_PATCH_BYTES / 3));
+  const last = "a".repeat(MAX_PATCH_BYTES - Buffer.byteLength(first));
+  const large = "示".repeat(100000);
+  store.putDetail(repo, 1, { files: [{ patch: first }, { patch: last }, { path: "extra", patch: "x" }] });
+  store.putDetail(repo, 2, { files: [{ patch: "📝" }, { path: "large", additions: 1, patch: large }] });
+  await store.flush();
+  const part = store.rp(repo);
+  const saved = JSON.parse(h.app._configFiles.get(part.file)).details;
+  assert.ok(saved[1].files[0].patch === first);
+  assert.equal(saved[1].files[1].patch, last);
+  assert.equal(saved[1].files[2].patchDropped, true);
+  assert.equal(saved[2].files[0].patch, "📝");
+  assert.equal("patch" in saved[2].files[1], false);
+  assert.deepEqual(saved[2].files[1], { path: "large", additions: 1, patchDropped: true });
+  assert.ok(part.details.get(2).files[1].patch === large);
+});
+
 for (const op of ["mkdir", "write"]) {
   test("a failed snapshot " + op + " is reported once and retried on the next flush without a new edit", async t => {
     const h = await projectSession(t, () => answer([]));
@@ -90,4 +113,35 @@ test("a retiring account's snapshot retry cannot overwrite the new account's off
   await Promise.all([saving, replacement]);
   await h.data.dispose();
   assert.equal(JSON.parse([...h.app._configFiles.values()][0]).entities[1].title, "bob");
+});
+
+test("a full disk is reported once until a save works again, and a removed snapshot folder is made again", async t => {
+  let title = "First";
+  const h = await projectSession(t, () => answer([{ number: 1, title }]));
+  const adapter = h.app.vault.adapter, write = adapter.write, warnings = [];
+  let folder = false, full = false;
+  h.plugin.logger.warn = (event, data) => warnings.push(data.code);
+  adapter.mkdir = async () => { folder = true; };
+  adapter.write = async (...args) => {
+    if (full || !folder) throw Object.assign(new Error("synthetic"), { code: full ? "ENOSPC" : "ENOENT" });
+    return write(...args);
+  };
+  const save = async next => {
+    title = next;
+    await h.data.loadList({ repo }, { fresh: true });
+    await h.data.flush();
+    return JSON.parse([...h.app._configFiles.values()][0]).entities[1].title;
+  };
+  assert.equal(await save("Second"), "Second");
+  full = true;
+  assert.equal(await save("Third"), "Second");
+  assert.equal(await save("Fourth"), "Second");
+  assert.deepEqual(warnings, ["ENOSPC"]);
+  full = false;
+  assert.equal(await save("Fifth"), "Fifth");
+  folder = false;
+  h.app._configFiles.clear();
+  await assert.rejects(save("Sixth"), SyntaxError);
+  assert.equal(await save("Sixth"), "Sixth");
+  assert.deepEqual(warnings, ["ENOSPC", "ENOENT"]);
 });

@@ -1,7 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml, Notice } = require("obsidian");
-const { saveOpenNote, OPEN_NOTE_CHANGED } = require("../orbit-core/storage/open-editor");
+const { saveOpenNote, OPEN_NOTE_CHANGED, hasUnsavedText, plain } = require("../orbit-core/storage/open-editor");
 const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
@@ -13,13 +13,12 @@ const { t } = require("../orbit-core/runtime/i18n");
 const { isReviewDecision } = require("../orbit-core/collab/core-constants");
 const {
   reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, missingReviewer, replay,
-  PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
+  PENDING_CALLOUT, reviewAttachment, staleBanner, unboundReview, canRequestReview, waitsFor, canStepReview, bannerLine, planReview, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT,
 } = require("./review-state");
 const { heldBallotsOf } = require("../orbit-core/collab/decisions-tally");
 
 const titleOf = p => String(p).split("/").at(-1).replace(/\.md$/i, "");
-const normText = s => String(s ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-const digest = s => createHash("sha256").update(normText(s)).digest("hex");
+const digest = s => createHash("sha256").update(plain(s)).digest("hex");
 const isReviewCandidate = fm => reviewersOf(fm).length > 0;
 const { startedAt, homePage, namedPage } = require("./review-pages");
 const notReady = () => Object.assign(new Error(t("The review could not be verified. Try again when Orbit Identity is ready.")), { code: "NOT_READY" });
@@ -137,12 +136,9 @@ class ReviewService {
   isAdmin(actor) { return Boolean(actor && (this.plugin.isAdmin?.(actor) || this.plugin.api?.isAdmin?.(actor))); }
 
   async settleEditors(file, diskText = null) {
-    const base = diskText === null ? await this.app.vault.read(file) : diskText, expected = digest(base);
-    for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) {
-      const v = leaf?.view;
-      if (v?.file?.path === file.path && typeof v.editor?.getValue === "function" && digest(v.editor.getValue()) !== expected) {
-        throw new Error(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."));
-      }
+    const base = diskText === null ? await this.app.vault.read(file) : diskText;
+    if (hasUnsavedText(this.app.workspace?.getLeavesOfType?.("markdown") || [], file, base)) {
+      throw new Error(t("The source editor has unsaved or newer text. Save it and refresh before a board/API edit."));
     }
     return base;
   }
@@ -319,9 +315,8 @@ class ReviewService {
     const info = await this.ensureDecision(p, { propose: true });
     return info.state === "approved" ? this.transition(p, "pending", { expected: "approved", request: true }) : info;
   }
-  planOptions(p) { const ext = this.plugin.extension; return { path: p, section: ext?.sectionOf?.(p) ?? null, location: ext?.locationOf?.(p) ?? null }; }
   refusedProperties(file, raw, patch = null) {
-    const preview = props.plan(raw, { ...this.planOptions(file.path), ...(patch ? { patch } : {}) });
+    const preview = planReview(raw, file.path, { patch });
     if (preview.refused) throw propsRefusal(file.path, preview.refused);
   }
 
@@ -416,15 +411,15 @@ class ReviewService {
     const p = file.path;
     if (this.app.workspace?.getLeavesOfType && await saveOpenNote(this.app, file) === "changed") throw new Error(t(OPEN_NOTE_CHANGED));
     await this.settleEditors(file, expectedRaw);
-    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw), opts = this.planOptions(file.path);
+    const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     let written = "", replaced = "";
     await this.app.vault.process(file, raw => {
       replaced = raw;
       if (this.disposed || this.file(p) !== file || (expectedDigest && digest(raw) !== expectedDigest)) throw new Error(t("This review changed. Review the page again before choosing."));
-      const read = props.parse(raw), { banner, patch = null } = read.refused ? {} : change(read.frontmatter);
-      const res = read.refused ? read : props.plan(raw, { ...opts, patch });
+      const read = props.parse(raw);
+      const res = read.refused ? read : planReview(raw, p, change(read.frontmatter));
       if (res.refused) throw propsRefusal(file.path, res.refused);
-      written = banner !== undefined ? withBanner(res.text, banner) : res.text;
+      written = res.text;
       return written;
     });
     this.rememberWrite(file, replaced, written);
@@ -549,11 +544,11 @@ class ReviewService {
         }
       }
     }
-    const comments = api.list("comment"), roots = new Map(comments.filter(r => r.values.documentId === r.id).map(r => [r.id, r]));
-    const resolvePath = raw => { try { return api.moves?.resolve?.(raw) || raw; } catch { return raw; } };
+    const { reviewRoots } = require("../orbit-core/collab/history-paths");
+    const comments = api.list("comment"), roots = reviewRoots(api, comments, file.path);
     for (const r of comments) {
       const root = roots.get(r.values.documentId);
-      if (!root || r.values.deleted || resolvePath(root.values.anchor?.path) !== file.path) continue;
+      if (!root || r.values.deleted) continue;
       events.push({
         type: "comment", at: Date.parse(r.history?.[0]?.at || "") || 0, actor: r.values.owner, id: r.id,
         reply: Boolean(r.values.parentId), text: String(r.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved),

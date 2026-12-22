@@ -105,7 +105,14 @@ function Rm-Empty([string]$p) {
   try { if ((Has $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { [System.IO.Directory]::Delete($p) } }
   catch { Write-Warning "Could not remove the empty folder $p." }
 }
-function Real-Dir([string]$p) { [OrbitInstallFiles]::DirectoryPath((Get-Item -LiteralPath $p -Force).FullName) }
+function Real-Dir([string]$p) {
+  $full = (Get-Item -LiteralPath $p -Force).FullName
+  try { [OrbitInstallFiles]::DirectoryPath($full) }
+  catch {
+    if ($full.Length -gt [System.IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+  }
+}
 function Read-Json([string]$p) { ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($p, $Utf8)) }
 function Staged-Name([string]$d) { P $d ('.orbit-new.' + [guid]::NewGuid().ToString('N')) }
 function Is-Interactive { if ($Yes) { return $false }; try { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { $false } }
@@ -188,10 +195,17 @@ function Team-Reason([string]$v) {
 function Assert-Vault {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   $enabled = Read-Plugins $enabledFile
+  $installed = $false
+  foreach ($id in $Plugins) {
+    $dir = P $pluginsDir $id
+    Assert-Path $dir $true
+    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+    if ($Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
+  }
   foreach ($id in $Refuses) {
     $dir = P $pluginsDir $id
     Assert-Path $dir $true
-    $present = $enabled -ccontains $id
+    $present = -not $installed -and $enabled -ccontains $id
     foreach ($name in $BuildFiles) {
       if (Has (P $dir $name)) { $present = $true; break }
     }
@@ -201,10 +215,6 @@ function Assert-Vault {
         "Keep $OtherProduct in this vault, or remove it first with its own installer (-Edition $OtherEdition -Uninstall) and run this one again."
       Stop-Install "This vault runs ${OtherProduct}: it has the plugin $id$hint. $Product is never installed beside $OtherProduct, $tail"
     }
-  }
-  foreach ($id in $Plugins) {
-    Assert-Path (P $pluginsDir $id) $true
-    foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $pluginsDir $id $n) $false }
   }
 }
 
@@ -466,7 +476,7 @@ try {
           if (-not (Fetch "$ApiBase/repos/$Repo/releases?per_page=100&page=$pg" $pf 'application/vnd.github+json')) {
             Stop-U "Cannot reach the releases of ${Repo}: no network, or a private repository without a token (set GITHUB_TOKEN or run gh auth login)." 4
           }
-          $list = @(Read-Json $pf)
+          $list = @((Read-Json $pf))
           foreach ($r in $list) {
             $name = [string]$r.tag_name
             if (-not $name.StartsWith($TagPrefix) -or $r.draft -or ($r.prerelease -and -not $Pre)) { continue }

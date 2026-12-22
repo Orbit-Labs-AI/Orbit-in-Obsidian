@@ -98,8 +98,23 @@ test("the owner of a page hands it over where the rules let the owner edit, and 
   const rules = { schema: 1, enforce: true, rules: { "Notes/": { owners: ["carol"], editors: ["dave"] } } };
   const owner = await open({ access: rules });
   assert.deepEqual(await owner.request("document.owner", { path: PLAN, to: "bob" }), { path: PLAN, owner: "bob" });
-  const maintainer = await open({ access: rules, actor: "carol", protection: { paths: ["Notes/"], allow: [] } });
+  const protection = { paths: ["Notes/"], allow: [] }, maintainer = await open({ access: rules, actor: "carol", protection });
   assert.deepEqual(await maintainer.request("document.owner", { path: PLAN, to: "dave" }), { path: PLAN, owner: "dave" });
+  const successor = await open({ access: rules, actor: "dave", protection, files: { [PLAN]: maintainer.disk.get(PLAN) } });
+  await assert.rejects(successor.request("document.owner", { path: PLAN, to: "bob" }), { code: "FORBIDDEN" });
+  assert.equal(successor.properties(PLAN).Owner, "dave");
+});
+
+test("an author can be added in Reading view after a pull updates only the visible text", async () => {
+  const host = await open(), view = pane(host), old = view.text;
+  view.getMode = () => "preview";
+  view.editor.getValue = () => old;
+  host.disk.set(PLAN, old + "New paragraph.\n");
+  view.reload();
+  await host.request("document.author", { path: PLAN, member: "bob" });
+  assert.deepEqual(host.properties(PLAN).Author, ["alice", "bob"]);
+  assert.match(host.disk.get(PLAN), /New paragraph/);
+  assert.equal(view.saves, 0);
 });
 
 test("choosing people never brings an old text back: a pane that still shows the text from before a pull is not saved, and the choice is refused", async () => {
@@ -139,7 +154,7 @@ test("a page that is moved, replaced or protected right before its people change
   const happenings = {
     moved: [host => host.app.vault.rename(host.fileAt(PLAN), GUIDE), "CONFLICT", GUIDE],
     replaced: [async host => { await host.app.vault.delete(host.fileAt(PLAN)); await host.app.vault.create(PLAN, UNSORTED); }, "CONFLICT", PLAN],
-    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
+    protected: [async host => { host.disk.set("Tools/obsidian/protection.json", JSON.stringify({ schema: 1, paths: ["Notes/"], allow: [] })); await host.plugin.access.load(); }, "FORBIDDEN", PLAN],
     "another account": [async host => { host.state.actor = "carol"; }, "CONFLICT", PLAN],
   };
   for (const [name, [happen, code, where]] of Object.entries(happenings)) {

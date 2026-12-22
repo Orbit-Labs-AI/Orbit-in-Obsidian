@@ -5,6 +5,7 @@ const permissions = require("../../orbit-collab-core/permissions");
 const { t, configureI18n, registerCatalogs, language, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
+const pluginData = () => require("../../orbit-core/runtime/plugin-data");
 
 const VIEW_TYPE = "orbit-board";
 const pluginApi = (app, id) => { try { return app?.plugins?.plugins?.[id]?.api || null; } catch { return null; } };
@@ -40,6 +41,7 @@ registerCatalogs([
   () => require("../../orbit-core/locales/collab/reviews"),
   () => require("../../orbit-core/locales/collab/discussion"),
   () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/plugin-data"),
   () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/shared/overlay"),
   () => require("../../orbit-core/locales/shared/keyed-list"),
@@ -65,7 +67,6 @@ const TAB_DATA = {
 };
 const PANEL_RENDERERS = { decisions: "renderDecisions", reviews: "renderReviews", mentions: "renderMentions", posts: "renderPosts", notices: "renderNotices" };
 const EMPTY_MAP = new Map();
-const QUIT_SAVE_MS = 3000;
 const ballotIndexCache = new WeakMap();
 let viewSerial = 0;
 let panelsInstalled = false;
@@ -159,7 +160,7 @@ function statusView(plugin, control) {
 
 function reportActionFailure(_plugin, label, error, target) {
   const text = t("{field}: {value}", { field: t(label), value: ui().errorText(error) });
-  if (target) { target.showStatus(text); target.refreshSafely?.(true); }
+  if (ui().canShowStatus(target)) { target.showStatus(text); target.refreshSafely?.(true); }
   else new Notice(text);
 }
 
@@ -182,7 +183,6 @@ class OrbitBoardView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.app = plugin.app || this.app;
-    this.plugin.drafts ||= new Map();
     const view = this;
     this.state = {
       filters: defaultFilters(),
@@ -203,12 +203,46 @@ class OrbitBoardView extends ItemView {
   getDisplayText() { return t("Orbit Board"); }
   getIcon() { return "kanban-square"; }
 
+  detailState() {
+    const d = this.activeDetail;
+    return d ? { kind: d.kind, id: d.id, pickerDrafts: d.pane?.pickerDrafts(), editDraft: d.editDraft?.() } : null;
+  }
+
+  getEphemeralState() {
+    return { ...super.getEphemeralState?.(), orbitBoard: {
+      mode: this.mode, filters: { ...this.state.filters, query: this.search?.value ?? this.state.filters.query },
+      members: [...this.memberByTab], selectedViewId: this.selectedViewId,
+      detail: this.detailState(),
+      camera: this.wb ? { x: this.wb.x, y: this.wb.y, zoom: this.wb.zoom } : null,
+    } };
+  }
+
+  setEphemeralState(state) {
+    super.setEphemeralState?.(state);
+    const saved = state?.orbitBoard;
+    if (!saved || !isTab(saved.mode) || !Array.isArray(saved.members)) return;
+    this.mode = saved.mode;
+    for (const key of Object.keys(defaultFilters())) if (typeof saved.filters?.[key] === "string") this.state.filters[key] = saved.filters[key];
+    this.memberByTab = new Map(saved.members.filter(pair => Array.isArray(pair) && isTab(pair[0]) && typeof pair[1] === "string"));
+    if (typeof saved.selectedViewId === "string") this.selectedViewId = saved.selectedViewId;
+    this.setSearch(this.state.filters.query);
+    this.refreshSafely(true);
+    const { camera, detail } = saved;
+    if (this.wb && camera && [camera.x, camera.y, camera.zoom].every(Number.isFinite) && camera.zoom > 0) {
+      Object.assign(this.wb, { x: camera.x, y: camera.y, zoom: camera.zoom });
+      this.wbApply();
+    }
+    if (["task", "decision"].includes(detail?.kind) && typeof detail.id === "string") this.openDetail(detail.kind, detail.id, detail);
+  }
+
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
     if (this.wb) this.wb.closing = false;
     this.paint();
     if (this.plugin.isLoading?.()) this.startLoad();
     this.unsubscribe?.();
     this.unsubscribe = this.plugin.subscribe(() => this.refreshVisible());
+    this.watchDay();
     this.refreshSafely(true);
   }
 
@@ -241,10 +275,10 @@ class OrbitBoardView extends ItemView {
 
   openDetail(kind, id, options = {}) {
     if (!this.board || !id) return false;
-    const { element } = ui(), kit = kitMod();
-    this.closeDetail();
+    const { element } = ui(), kit = kitMod(), shown = this.activeDetail;
+    if (shown?.kind === kind && shown.id === id) { options = { ...this.detailState(), ...options }; this.closeDetail(); } else this.leaveDetail();
     const entry = { kind, id, cleanup: null };
-    const closeSelf = () => { if (this.activeDetail === entry) this.closeDetail(); };
+    const closeSelf = () => { if (this.activeDetail === entry) this.leaveDetail(); };
     this.activeDetail = entry;
     try {
       const split = this.splitEl = this.board.ownerDocument.createElement("div");
@@ -258,9 +292,11 @@ class OrbitBoardView extends ItemView {
       kit.iconButton(head, {
         icon: "external-link", label: t("Pop out"), size: "small",
         onClick: () => {
-          closeSelf();
           const isDec = kind === "decision";
-          void this.plugin.run(isDec ? "Open decision" : "Open task", () => (isDec ? this.plugin.openDecision(id, { modal: true }) : this.plugin.openTask(id, { modal: true })), null, this);
+          void this.plugin.run(isDec ? "Open decision" : "Open task", async () => {
+            const opened = await (isDec ? this.plugin.openDecision(id, { modal: true, editDraft: entry.editDraft?.() }) : this.plugin.openTask(id, { modal: true }));
+            if (opened !== false && this.activeDetail === entry) this.closeDetail();
+          }, null, this);
         },
       });
       kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: closeSelf });
@@ -270,7 +306,7 @@ class OrbitBoardView extends ItemView {
       if (kind === "task") {
         const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Task details" });
         entry.cleanup = () => host.dispose();
-        const pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId });
+        const pane = entry.pane = new (taskModals().TaskDetailPane)(this.plugin, id, host, { embedded: true, commentId: options?.commentId, pickerDrafts: options?.pickerDrafts });
         host.showError = err => { pane.error = err; pane.update(); };
         entry.cleanup = () => { pane.dispose(); host.dispose(); };
         pane.mount();
@@ -280,8 +316,9 @@ class OrbitBoardView extends ItemView {
         if (decApi?.version === 1 && typeof decApi.mountDecisionDetail === "function") {
           const mounted = decApi.mountDecisionDetail(body, id, {
             embedded: true, ballot: Boolean(options?.ballot), discussion: Boolean(options?.discussion),
-            commentId: options?.commentId || "", close: closeSelf,
+            commentId: options?.commentId || "", close: closeSelf, editDraft: options?.editDraft,
           });
+          Object.assign(entry, { editDraft: () => mounted?.editDraft?.(), leave: () => mounted?.leave?.() });
           entry.cleanup = typeof mounted === "function" ? mounted : () => mounted?.destroy?.();
         } else {
           const host = createDetailHost(this.plugin, body, { ...hostOpts, title: "Linked decision" });
@@ -295,6 +332,12 @@ class OrbitBoardView extends ItemView {
       this.closeDetail();
       throw err;
     }
+  }
+
+  leaveDetail() {
+    const { id, leave } = this.activeDetail || {}, author = this.plugin.provider()?.getActor(), left = leave?.();
+    this.closeDetail();
+    void left?.then(editDraft => { if (editDraft) this.plugin.offerDraft(this.contentEl, author, () => this.plugin.openDecision(id, { inBoard: true, editDraft })); });
   }
 
   closeDetail() {
@@ -323,6 +366,29 @@ class OrbitBoardView extends ItemView {
 
   retryLoad() { this.startLoad(); this.refreshSafely(true); }
 
+  watchDay() {
+    this.stopDayWatch?.();
+    const { localDay } = ui(), { wakeDelay } = require("../../orbit-core/runtime/schedule");
+    const doc = this.contentEl.ownerDocument, win = doc.defaultView;
+    let day = localDay(), timer;
+    const check = () => {
+      clearTimeout(timer);
+      const now = new Date(), today = localDay(now);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(check, wakeDelay(midnight.getTime(), now.getTime()));
+      timer.unref?.();
+      if (today !== day) { day = today; this.refreshVisible(); }
+    };
+    doc.addEventListener?.("visibilitychange", check);
+    win?.addEventListener?.("focus", check);
+    this.stopDayWatch = () => {
+      clearTimeout(timer);
+      doc.removeEventListener?.("visibilitychange", check);
+      win?.removeEventListener?.("focus", check);
+    };
+    check();
+  }
+
   refreshVisible() {
     const { leafVisible, whenVisible } = require("../../orbit-core/runtime/visibility");
     if (leafVisible(this)) { this.refreshSafely(); return; }
@@ -330,6 +396,7 @@ class OrbitBoardView extends ItemView {
   }
 
   languageChanged() {
+    const detail = this.detailState();
     this.closeDetail();
     this.disposeCachedPanels();
     this.disposeDiscussions();
@@ -339,6 +406,7 @@ class OrbitBoardView extends ItemView {
     this.paint();
     this.setSearch(query);
     this.refreshSafely(true);
+    if (detail) this.openDetail(detail.kind, detail.id, detail);
   }
 
   disposeHeader() { for (const c of [this.bar, this.sub, this.tabsControl, this.layoutControl]) c?.destroy?.(); }
@@ -433,12 +501,15 @@ class OrbitBoardView extends ItemView {
   }
 
   onClose() {
-    const win = this.contentEl?.ownerDocument?.defaultView;
+    this.stopDayWatch?.();
+    this.stopDayWatch = null;
     clearTimeout(this.statusTimer);
     clearTimeout(this.decisionTimer);
+    this.decisionTimer = this.decisionCache = null;
     clearTimeout(this.postFocusTimer);
-    (typeof win?.clearTimeout === "function" ? win.clearTimeout : clearTimeout)(this.idleRefresh);
-    this.idleRefresh = this.postFocusTimer = 0;
+    this.cancelIdleRefresh?.();
+    this.cancelIdleRefresh = null;
+    this.postFocusTimer = 0;
     this.clearReviewTimers?.();
     this.endNoticeVisit?.();
     this.closeDetail();
@@ -524,7 +595,7 @@ class OrbitBoardView extends ItemView {
     let cacheKey = "";
     if (idx) {
       cacheKey = JSON.stringify([
-        mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled,
+        mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, ui().localDay(),
         sortBy, dir, sortBy === "title" ? language() : "", filters, query,
         held ? [...held].sort() : null, todo ? [...todo] : null,
       ]);
@@ -638,7 +709,7 @@ class OrbitBoardView extends ItemView {
       : tab === "decisions" ? this.decisionContext(snapshot).epoch
       : tab === "notices" ? this.noticeAudience() : null;
     const sources = revisions ? (TAB_DATA[tab] || []).map(n => revisions[n]) : (this.countSerial = (this.countSerial || 0) + 1);
-    return JSON.stringify([this.tabMember(tab), filters, options, this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources, this.notifyCount(tab, snapshot)]);
+    return JSON.stringify([this.tabMember(tab), filters, options, ui().localDay(), this.state.filters.query, this.state.filters.cycle, snapshot.actor, sources, this.notifyCount(tab, snapshot)]);
   }
 
   drawCount(tab, snapshot, revisions) {
@@ -731,14 +802,11 @@ class OrbitBoardView extends ItemView {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
     if (this.drawnListing !== undefined && Object.hasOwn(NOTIFY_PANES, this.mode) && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) {
-      const { whenIdle } = require("../../orbit-core/runtime/frame");
-      const win = this.contentEl.ownerDocument?.defaultView || globalThis;
-      const clear = typeof win.clearTimeout === "function" ? win.clearTimeout.bind(win) : clearTimeout;
-      const set = typeof win.setTimeout === "function" ? win.setTimeout.bind(win) : setTimeout;
-      clear(this.idleRefresh);
-      this.idleRefresh = set(() => {
-        this.idleRefresh = 0;
-        whenIdle(win, () => {
+      const timing = require("../../orbit-core/runtime/frame").windowTiming(this.contentEl.ownerDocument?.defaultView);
+      this.cancelIdleRefresh?.();
+      this.cancelIdleRefresh = timing.later(() => {
+        this.cancelIdleRefresh = timing.whenIdle(() => {
+          this.cancelIdleRefresh = null;
           if (this.board?.isConnected && this.notifyListing(this.mode, this.plugin.snapshot?.() || null) !== this.drawnListing) this.refreshSafely(true);
         }, 1500);
       }, 600);
@@ -787,7 +855,7 @@ class OrbitBoardView extends ItemView {
   viewKey(snapshot) {
     const { folded: _f, ...tabOptions } = this.device().tabs[this.mode] || {};
     return [
-      this.mode, this.state, this.selectedViewId, tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
+      this.mode, this.state, this.selectedViewId, ui().localDay(), tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic],
       snapshot.actor, snapshot.canWrite, snapshot.available, Boolean(snapshot.loading), snapshot.loading ? this.dataLoad?.snapshot.phase || "" : "", language(),
     ];
@@ -804,8 +872,9 @@ class OrbitBoardView extends ItemView {
     force ||= !revisions;
     const whiteboard = this.mode === "tasks" && this.layout === "whiteboard";
     const bodySources = (TAB_DATA[this.mode] || []).filter(n => n !== "boardLayout");
-    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null]);
-    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n])]);
+    const votes = snapshot.available && !snapshot.loading ? this.decisionContext(snapshot).epoch : null;
+    const headerKey = JSON.stringify([view, revisions ? { ...revisions, boardLayout: undefined } : null, votes]);
+    const bodyKey = JSON.stringify([view, bodySources.map(n => revisions?.[n]), this.mode === "decisions" ? votes : null]);
     const layoutKey = whiteboard ? JSON.stringify([view, revisions?.boardLayout]) : "";
     const header = force || headerKey !== this.headerKey;
     const body = force || bodyKey !== this.bodyKey;
@@ -964,7 +1033,7 @@ class OrbitBoardPlugin extends Plugin {
     configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
     permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     Object.assign(this, {
-      active: true, drafts: new Map(), subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
+      active: true, subscribers: new Set(), modals: new Set(), readyWaiters: new Set(), reported: new Set(), routeDisposers: [], unsavedLayouts: new Set(),
       serials: { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0, notices: 0 },
       data: null,
     });
@@ -987,14 +1056,10 @@ class OrbitBoardPlugin extends Plugin {
     this.labelRibbon();
     this.commands = COMMANDS.map(([id, name, run]) => this.addCommand({ id, name: t(name), callback: () => { void this.run(name, () => run(this)); } }));
     this.api = this.publicApi();
-    const [data] = await Promise.all([this.readData(), followLayout(this, () => this.changed("layout"))]);
-    if (!this.active) return;
-    if (this.boardViews().length) this.applyTeamData(data);
-    else this.data = data;
+    await Promise.all([this.onExternalSettingsChange(), followLayout(this, () => this.changed("layout"))]);
   }
 
   get model() { return this.readModelState ||= new (readModel().ReadModel)(); }
-  async readData() { if (typeof this.loadData !== "function") return null; try { return await this.loadData(); } catch { return null; } }
   get teamPrefs() {
     if (this.teamPrefsMemo?.data !== this.data) this.teamPrefsMemo = { data: this.data, value: viewOptionsMod().teamPrefsFrom(this.data) };
     return this.teamPrefsMemo.value;
@@ -1030,7 +1095,7 @@ class OrbitBoardPlugin extends Plugin {
     });
     on("orbit-notify:counts", () => { for (const v of this.boardViews()) v.notifyCountsChanged?.(); });
     on("orbit-language:changed", () => this.languageChanged());
-    on("quit", tasks => { if (this.unsavedLayouts.size) tasks.addPromise(Promise.race([this.saveLayouts(), new Promise(done => { setTimeout(done, QUIT_SAVE_MS); })])); });
+    this.offQuit = require("../../orbit-core/runtime/quit").onQuit(this.app, () => this.unsavedLayouts.size ? this.saveLayouts() : null);
     this.reviewSignatures = new Map();
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (f, _d, m) => this.reviewPageChanged(f?.path, m?.frontmatter)));
     if (typeof vault?.on === "function") {
@@ -1065,6 +1130,18 @@ class OrbitBoardPlugin extends Plugin {
       });
     });
   }
+
+  replies(namespace) {
+    const { discussionDrafts, NOT_KEPT } = require("../../orbit-core/comments/draft-store");
+    this.keptReplies ||= discussionDrafts(this.app, () => this.provider()?.getActor(), kept => {
+      if (!kept && this.active) new Notice(t(NOT_KEPT), 10000);
+    });
+    return this.keptReplies.open(namespace);
+  }
+
+  get drafts() { return this.replies("orbit-board"); }
+  get postDrafts() { return this.replies("orbit-board-posts"); }
+  hasUnsavedWork() { return Boolean(this.active && (this.unsavedLayouts?.size || this.keptReplies?.busy())); }
 
   saveLayouts() { return Promise.all([...(this.unsavedLayouts || [])].map(v => v.wbSave())); }
   labelRibbon() { this.ribbon?.setAttribute?.("aria-label", t("Open Orbit Board")); }
@@ -1125,9 +1202,12 @@ class OrbitBoardPlugin extends Plugin {
 
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    let data;
-    try { data = await this.loadData(); } catch { return; }
-    if (this.active && !sameJson(data, this.data)) this.applyTeamData(data);
+    const read = this.teamRead = pluginData().readPluginData(this);
+    const { state, data } = await read;
+    if (!this.active || this.teamRead !== read) return;
+    this.teamRead = null;
+    this.settingsUnreadable = state === "unreadable";
+    if (!this.settingsUnreadable && !sameJson(data, this.data)) this.applyTeamData(data);
   }
 
   applyTeamData(data) {
@@ -1138,10 +1218,28 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   async saveTeamPrefs(values) {
-    if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
-    const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
-    await this.saveData(data);
-    this.applyTeamData(data);
+    const shown = this.data;
+    const changed = "The team settings changed. Your view is kept on this device. Review the settings and try again.";
+    const checkAccess = () => {
+      if (!this.active || !this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
+    };
+    const check = () => {
+      checkAccess();
+      if (this.settingsUnreadable) throw new Error("The team settings cannot be read, so your view stays on this device only.");
+      if (this.teamRead || this.data !== shown) throw new Error(changed);
+    };
+    checkAccess();
+    await this.onExternalSettingsChange();
+    check();
+    const data = { ...shown, ...values };
+    if (await pluginData().savePluginData(this, data, { check }) !== "saved") {
+      await this.onExternalSettingsChange();
+      throw new Error(changed);
+    }
+    if (this.teamRead || this.data !== shown || this.settingsUnreadable) {
+      await this.onExternalSettingsChange();
+      if (this.settingsUnreadable || !sameJson(data, this.data)) throw new Error(changed);
+    } else if (this.active) this.applyTeamData(data);
   }
 
   teamEditable() {
@@ -1500,6 +1598,11 @@ class OrbitBoardPlugin extends Plugin {
     (await this.openBoard())?.selectTab(panel, member, true);
   }
 
+  offerDraft(target, author, reopen) {
+    if (!this.active) return;
+    require("../../orbit-core/collab/closed-draft").offerDraft(target, { owner: this, author, reopen, run: fn => this.run("Undo", fn), actor: () => this.provider()?.getActor() });
+  }
+
   async propose(id) {
     await this.readyProvider(true);
     const api = pluginApi(this.app, "orbit-decisions");
@@ -1607,6 +1710,7 @@ class OrbitBoardPlugin extends Plugin {
     for (const off of this.routeDisposers || []) { try { off(); } catch {} }
     this.routeDisposers = [];
     this.notifySoon?.cancel();
+    this.offQuit?.();
     void this.saveLayouts();
     void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
@@ -1614,6 +1718,8 @@ class OrbitBoardPlugin extends Plugin {
     this.api = undefined;
     this.releaseDrag();
     for (const m of [...(this.modals || [])]) m.close();
+    this.keptReplies?.dispose();
+    this.keptReplies = null;
     this.subscribers?.clear();
     try { require("../../orbit-core/ui/floating").closeOverlays(this); }
     catch (e) { this.logger?.warn?.("board.overlays-close-failed", { error: e instanceof Error ? e.message : String(e) }); }

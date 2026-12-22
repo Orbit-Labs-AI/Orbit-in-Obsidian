@@ -30,6 +30,7 @@ const docState = () => require("../../orbit-core/collab/document-state");
 const revState = () => require("../../orbit-core/collab/review-state");
 const controls = () => require("../../orbit-core/ui/controls");
 
+const IDENTITY_ERROR = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
 const HELD = {
   task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
   decision: ["This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.", "A newer Orbit build changed this decision. Update Orbit to show it."],
@@ -179,6 +180,7 @@ class ReminderView extends ItemView {
   getIcon() { return "bell"; }
   defer(fn, ms) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) fn(); }, ms); this.timers.add(id); return id; }
   async onOpen() {
+    require("../../orbit-core/runtime/visibility").rebuildWhenMoved(this);
     this.alive = true;
     this.openedAt = Date.now();
     this.contentEl.classList.add("orbit-notify-inbox");
@@ -336,9 +338,18 @@ class ReminderView extends ItemView {
     if (read !== this.reading) return;
     let rows = [], error = "", actor, api;
     if (loaded.phase === "error" || !loaded.value) {
-      if (this.canKeep(safely(() => this.plugin.provider()?.getActor()))) return this.stall();
-      if (this.starting(loaded.error)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
-      error = "Enable matching Orbit Identity and resolve its diagnostics to read notifications.";
+      const failure = loaded.error;
+      if (failure?.message && !failure.notReady && failure.code !== loadState().LOAD_TIMEOUT_CODE) {
+        error = failure.message;
+        if (read.actor && read.actor === this.actor && this.plugin.sameIdentity(read.actor, read.api) && this.shell?.list.isConnected && (this.data || this.startShown === "stored")) {
+          this.endStart();
+          return this.renderStatus(this.shell, { error });
+        }
+      } else {
+        if (this.canKeep(safely(() => this.plugin.provider()?.getActor()))) return this.stall();
+        if (this.starting(failure)) { this.paintStart(this.ensureShell()); return this.waitForIdentity(); }
+        error = IDENTITY_ERROR;
+      }
     } else {
       ({ rows, actor, api } = loaded.value);
       if (!this.plugin.sameIdentity(actor, api)) return this.queue();
@@ -496,7 +507,10 @@ class ReminderView extends ItemView {
     const st = p.bannerState(), [ic, txt, tone] = BANNER_STATUS[st] || BANNER_STATUS.unavailable;
     if (tone === "warning") add(ic, txt, tone);
     const feed = FEED_STATUS[p.feed?.status?.state] || FEED_STATUS.idle, accErr = p.account?.store?.lastError;
-    if (accErr) add("cloud-off", "Your read marks could not be saved for your other devices", "warning", String(accErr?.message || accErr));
+    if (accErr) {
+      const reading = accErr.readingState || (data.error && data.error === accErr.message);
+      add("cloud-off", reading ? "Orbit will try to read your marks again" : "Your read marks could not be saved for your other devices", "warning", t(String(accErr.message || accErr)));
+    }
     if (p.feed?.status?.catchingUp) add("history", "Loading the last 30 days of activity…", "", p.feedDetails());
     else if (feed[1] !== "ok") add("git-branch", feed[0], feed[1], p.feedDetails());
     const drawn = JSON.stringify(items);
@@ -536,7 +550,7 @@ class ReminderView extends ItemView {
     for (const [k, entry] of this.banners) if (!wanted.has(k)) { entry.el.remove(); this.banners.delete(k); }
   }
   notices(data, state) {
-    if (data.error) return [{ key: "identity", tone: "error", lines: [t(data.error)] }];
+    if (data.error) return [{ key: data.error === IDENTITY_ERROR ? "identity" : "load", tone: "error", lines: [t(data.error)] }];
     const p = this.plugin, os = platform(), list = [];
     const act = (l, fn, primary = false) => [l, e => this.act(e.currentTarget, fn), primary];
     const sys = (primary = false) => (SETTINGS_URL[os] ? [act("Open System Settings", () => p.openSystemSettings(), primary)] : []);
@@ -614,7 +628,7 @@ class ReminderView extends ItemView {
       this.resetPanes();
       this.menus = new Map();
       list.replaceChildren();
-      node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
+      if (data.error === IDENTITY_ERROR) node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
       list.dataset.tab = "";
       return;
     }
@@ -977,7 +991,7 @@ class ReminderView extends ItemView {
     return JSON.stringify([
       "t", language(), data.dayStamp, row.id, row.kind, row.category, row.title, row.reason, row.due, row.ended, row.archivedAt, row.settled, row.held, row.round,
       facts.item, facts.sender, facts.archived, facts.review?.state, facts.review?.round, facts.review?.next, facts.review?.incomplete,
-      facts.vote?.phase, facts.vote?.tally?.voters, facts.vote?.total, facts.context,
+      facts.vote?.phase, facts.vote?.tally?.voters, facts.vote?.total, facts.voteRequested, facts.context,
       p.todoRead(row.id), rc?.status || "", rc?.until > data.now ? rc.until : 0,
       tk && [tk.values?.status, tk.values?.priority, tk.values?.due, tk.source?.path || "", tk.assignees || null],
       dec && [dec.values?.status, dec.values?.mode, dec.values?.allowOther, dec.values?.options, dec.values?.document, Boolean(dec.archived)],
@@ -1353,7 +1367,7 @@ class ReminderView extends ItemView {
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !p.allowed(path, api) || !fileOf(this.app, path), act((_c, e) => p.openTopic(actor, null, { kind: "page", path, line: 0 }, api, e)));
     if (arch) { if (!row.acknowledged && !row.settled) btn(bar, "Restore", () => p.restoreTodo(row.id), { variant: "quiet", action: "restore" }); }
-    else if (!row.held && !facts.vote?.result?.incomplete) this.todoActions(bar, row, data, facts, error, menu);
+    else if (!row.held && (!facts.vote?.result?.incomplete || facts.voteRequested)) this.todoActions(bar, row, data, facts, error, menu);
     if (!arch && !ended) menu.push(archiveItem);
     if (!bar.childElementCount) bar.remove();
     this.finishCard(item, main, bar, error, menu, open);

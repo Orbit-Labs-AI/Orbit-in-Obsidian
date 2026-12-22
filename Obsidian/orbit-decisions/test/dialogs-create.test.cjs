@@ -2,7 +2,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { dialogHost } = require("./helpers/dialogs-host.cjs");
+const { dialogHost, identity, memoryStore } = require("./helpers/dialogs-host.cjs");
 
 function liveEditorStub(counts) {
   return {
@@ -77,6 +77,30 @@ describe("new decision", () => {
     modal?.close();
   });
 
+  it("a blocked section refuses the vote before creation and keeps a reference if the fence appears later", async () => {
+    const host = await dialogHost(), { app, api, plugin, obsidian } = host;
+    const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
+    const blocked = "# Sprint\n\n```sh\nrun\n";
+    let text = blocked, saved = "";
+    app.workspace.getLeavesOfType = () => [];
+    app.vault.getAbstractFileByPath = () => file;
+    app.vault.read = async () => text;
+    app.vault.process = async (_, change) => { text = blocked; text = change(text); };
+    api.access = { can: () => ({ ok: true }) };
+    plugin.saveReference = async id => { saved = id; return "Notes/Ref.md"; };
+    const create = insert => plugin.request({
+      operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path: file.path, ...insert },
+    });
+    for (const insert of [{}, { heading: "Sprint" }]) {
+      await assert.rejects(create(insert), error => error.detail === "invalid" && error.message.includes("line 3"));
+      assert.equal(api.list("decision").length, 0);
+    }
+    text = "# Sprint\n";
+    await assert.rejects(create({ heading: "Sprint" }), error => error.detail === "insert-failed" && error.message.includes("line 3"));
+    assert.equal(text, blocked);
+    assert.deepEqual(api.list("decision").map(d => d.id), [saved]);
+  });
+
   it("protection applied after the journal write leaves the page untouched and saves the agent's reference", async () => {
     const host = await dialogHost(), { app, api, plugin, obsidian } = host;
     const file = Object.assign(new obsidian.TFile(), { path: "Notes/Plan.md", extension: "md" });
@@ -92,6 +116,48 @@ describe("new decision", () => {
     }), error => error.detail === "insert-failed" && error.values.reference === "Notes/Ref.md");
     assert.equal(text, "Plan");
     assert.deepEqual(api.list("decision").map(d => d.id), [saved]);
+  });
+
+  async function openNote(t) {
+    const { createObsidian } = await import("../../orbit-testkit/obsidian.mjs");
+    const path = "Notes/Plan.md", device = identity(memoryStore());
+    const host = createObsidian({ files: { [path]: "Intro\nEnd\n" } });
+    t.after(async () => { await host.dispose(); await device.journal.dispose(); });
+    host.app.plugins.plugins["orbit-identity"] = { api: device.api };
+    await host.start();
+    const plugin = await host.load("orbit-decisions");
+    const leaf = host.workspace.getLeaf(false);
+    await leaf.openFile(host.vault.getFileByPath(path));
+    const { view } = leaf;
+    const type = text => view.editor.replaceRange(text, { line: 1, ch: 0 });
+    const create = () => plugin.api.request({ operation: "decision.create", values: { title: "Pick", options: ["First", "Second"] }, insert: { path } });
+    return { host, device, path, view, type, create };
+  }
+
+  it("an agent's vote goes into an open note without losing what the member types before and while it is written", async t => {
+    const { host, device, path, view, type, create } = await openNote(t), gate = device.holdNextWrite();
+    type("Typed before\n");
+    const created = create();
+    await host.clock.settle();
+    assert.equal(device.counts.mutate, 1);
+    assert.equal(host.disk.text(path), "Intro\nTyped before\nEnd\n");
+    type("Typed meanwhile\n");
+    gate.resolve();
+    const { decision } = await created;
+    await host.clock.settle();
+    assert.equal(host.disk.text(path), `Intro\nTyped meanwhile\nTyped before\nEnd\n\n\`\`\`orbit-decision\n{"id":"${decision.id}"}\n\`\`\`\n`);
+    assert.equal(view.editor.getValue(), host.disk.text(path));
+  });
+
+  it("an agent's vote is refused before it is published while the open note and its file both hold new text", async t => {
+    const { host, device, path, view, type, create } = await openNote(t);
+    type("Typed\n");
+    host.disk.outside.write(path, "Pulled\nIntro\nEnd\n");
+    await assert.rejects(create(), error => error.detail === "stale");
+    assert.equal(device.counts.mutate, 0);
+    assert.equal(device.api.list("decision").length, 0);
+    assert.deepEqual([host.disk.text(path), view.editor.getValue()], ["Pulled\nIntro\nEnd\n", "Intro\nTyped\nEnd\n"]);
+    assert.deepEqual([view.lastSavedData, view.dirty], ["Intro\nEnd\n", true]);
   });
 
   it("a cancelled task proposal resolves without creating a decision", async () => {

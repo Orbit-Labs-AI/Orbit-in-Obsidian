@@ -103,13 +103,13 @@ export function threadService(records, { add = null, edit = null, refresh = asyn
   return { api, state, create, save };
 }
 
-export function threadSandbox() {
-  const live = threadEditors(), box = createSandbox(host, { overrides: { ...cm, "../ui/live-editor": live.module } });
+export function threadSandbox(globals) {
+  const live = threadEditors(), box = createSandbox(host, { globals, overrides: { ...cm, "../ui/live-editor": live.module } });
   return { editors: live.editors, core: name => box.require(path.join(coreDir, name)), source: name => box.require(path.join(srcDir, name)) };
 }
 
 export function threadScene(options = {}) {
-  const doc = documentFixture(), box = threadSandbox(), records = options.records || [commentRecord("t1", { owner: "bob" })];
+  const doc = documentFixture(), box = threadSandbox(options.globals), records = options.records || [commentRecord("t1", { owner: "bob" })];
   const { api, state, create, save } = threadService(records, options), app = storageApp(doc);
   app.plugins.plugins["orbit-identity"] = { api, settings: { language: "en" } };
   box.core("edition.js").useEdition(box.source("team-adapter.js").TEAM_ADAPTER);
@@ -117,7 +117,7 @@ export function threadScene(options = {}) {
   const device = ({ account = "alice" } = {}) => {
     let keeper = null, due = null;
     const reports = [], changed = now => keeper?.changed(now), compose = new ComposeDrafts(changed), replies = new KeptDrafts(changed);
-    keeper = draftKeeper(app, { compose, replies, report: kept => reports.push(kept), setTimer: save => (due = save), clearTimer() { due = null; } });
+    keeper = draftKeeper(app, { prefix: "orbit-comments-", compose, replies, report: kept => reports.push(kept), setTimer: save => (due = save), clearTimer() { due = null; } });
     if (account) keeper.useAccount(account);
     return { compose, replies, keeper, reports, saveWhenDue() { const save = due; due = null; save?.(); } };
   };

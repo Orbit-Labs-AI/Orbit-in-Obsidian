@@ -55,6 +55,35 @@ describe("decision dialog rendering", () => {
     modal.close();
   });
 
+  for (const refused of [false, true]) it(`a language change while an edit is being saved ${refused ? "keeps an edit that is then refused" : "does not bring back an edit that is then saved"}`, async t => {
+    const host = await dialogHost(), id = await host.decision(), modal = host.openDialog(id), child = modal.child;
+    const day = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    t.after(() => modal.close());
+    host.click(child.editButton);
+    host.type(child.titleInput, "Mine");
+    child.editing.deadline.value = day;
+    const gate = host.device.holdNextWrite();
+    host.click(child.editSaveButton);
+    await host.settle();
+    host.load("orbit-core/runtime/i18n.js").configureI18n({ language: "zh-CN" });
+    host.app.workspace.trigger("orbit-language:changed");
+    host.env.flushFrames();
+    if (refused) {
+      const laptop = host.another();
+      await laptop.journal.refresh();
+      await laptop.journal.mutate("decision", id, { title: "Theirs" });
+    }
+    gate.resolve();
+    await host.settle(20);
+    assert.equal(host.api.get("decision", id).values.title, refused ? "Theirs" : "Mine");
+    assert.equal(child.root.classList.contains("is-editing"), refused);
+    assert.equal(host.app.keymap.stack.length, refused ? 1 : 0);
+    if (refused) {
+      assert.deepEqual([child.titleInput.value, child.editing.deadline.value, child.editing.time.disabled], ["Mine", day, false]);
+      assert.ok(child.editSaveButton.disabled);
+    }
+  });
+
   it("an embedded edit waits through a missing provider, missing vote and diagnostics without writing as a different maintainer", async () => {
     const host = await dialogHost(), id = await host.decision();
     const identity = host.app.plugins.plugins["orbit-identity"], { api } = host;
@@ -87,12 +116,13 @@ describe("decision dialog rendering", () => {
     assert.equal(child.titleInput.value, "Revised locally");
     assert.equal(child.editing?.rows[0].input.value, "Local option");
     assert.equal(child.editSaveButton.disabled, false);
+    child.titleInput.focus();
     assert.equal(host.app.keymap.stack.length, 1);
     mounted.destroy();
     assert.equal(host.app.keymap.stack.length, 0);
   });
 
-  it("remounting a vote keeps unsaved fields against the original heads, not the newer vote", async () => {
+  it("remounting a vote keeps unsaved fields against the version they were begun from, not the newer vote", async () => {
     const host = await dialogHost(), id = await host.decision(), box = host.doc.createElement("div");
     host.doc.body.appendChild(box);
     const first = host.plugin.mountDecisionDetail(box, id);
@@ -104,7 +134,7 @@ describe("decision dialog rendering", () => {
     const d = host.api.get("decision", id);
     await host.api.mutate("decision", id, { title: "From elsewhere" }, { expectedHeads: d.heads });
     const second = host.plugin.mountDecisionDetail(box, id, { editDraft });
-    assert.deepEqual(second.child.editing?.heads, d.heads);
+    assert.match(second.child.editing.effects.textContent, /From elsewhere/);
     assert.equal(second.child.titleInput.value, "Unsaved");
     assert.equal(second.child.editing.rows[1].input.value, "Second changed");
     await assert.rejects(second.child.saveEdit(), /changed elsewhere/);
