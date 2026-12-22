@@ -1466,14 +1466,14 @@ class WorkspaceService {
     if (!unloading()) { await this.ensureStore(); check(); }
     const sameId = id => p.oldItems.has(id) && p.newItems.has(id);
     const stableItem = id => (p.oldItems.get(id) || p.newItems.get(id))?.source?.stable !== false;
-    const { involved, changedPair, sameChange } = historyMod();
+    const { involved, changedPair, stable } = historyMod();
     let kept = p.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(p.oldItems.get(id), p.newItems.get(id), actor));
     const writes = [], pairs = new Map(kept.filter(sameId).map(id => [id, changedPair(p.before(id).item, p.after(id).item)]));
     for (const [id, pair] of pairs) if (this.movedBetweenTaskFiles(pair)) pairs.delete(id);
     kept = kept.filter(id => !sameId(id) || pairs.has(id));
     if (pairs.size) {
-      const latest = await this.historyStore.latest([...pairs.keys()], actor);
-      kept = kept.filter(id => !pairs.has(id) || !latest.has(id) || !sameChange(latest.get(id), id, pairs.get(id)));
+      const repeated = await this.historyStore.repeated(new Map([...pairs].map(([id, pair]) => [id, stable(pair)])), actor);
+      kept = kept.filter(id => !repeated.has(id));
       check();
     }
     if (kept.length) {
